@@ -1,0 +1,2557 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Greenfield — Complete UI Mockup (discussion draft)</title>
+<style>
+  :root {
+    --bg: #0f0f11; --elev: #191920; --card: #232329; --line: #2b2b33;
+    --text: #f4f4f6; --dim: #9a9aa3; --faint: #62626b;
+    --accent: #2dd4bf; --accent-dim: rgba(45,212,191,.15); --accent-line: rgba(45,212,191,.4);
+    --ok: #34d399; --warn: #fbbf24; --err: #f87171;
+    --r: 14px;
+  }
+  * { margin:0; padding:0; box-sizing:border-box; }
+  body { background:#07070a; color:var(--text); font-family:Inter,system-ui,-apple-system,sans-serif; padding:32px 40px 80px; }
+  h1 { font-size:24px; }
+  h2 { font-size:14px; letter-spacing:.14em; text-transform:uppercase; color:var(--accent); margin:60px 0 4px; }
+  .sec-sub { color:var(--dim); font-size:13px; margin-bottom:22px; max-width:920px; line-height:1.5; }
+  .gallery { display:flex; flex-wrap:wrap; gap:30px; align-items:flex-start; }
+  .plabel { font-size:12.5px; font-weight:700; margin-bottom:3px; }
+  .pdesc { font-size:11.5px; color:var(--dim); margin-bottom:10px; max-width:430px; line-height:1.45; }
+  .toc { background:var(--elev); border:1px solid var(--line); border-radius:var(--r); padding:16px 20px; max-width:920px; font-size:12.5px; color:var(--dim); line-height:2; margin-top:14px; }
+  .toc b { color:var(--text); font-weight:600; }
+  .toc a { color:var(--accent); text-decoration:none; }
+
+  .a1 { background:radial-gradient(circle at 30% 30%, #e8a24a, #7a3b2e 60%, #241512); }
+  .a2 { background:radial-gradient(circle at 70% 20%, #4ac3e8, #24507a 55%, #101c2e); }
+  .a3 { background:radial-gradient(circle at 50% 80%, #c47ae8, #5a2e7a 55%, #1a102e); }
+  .a4 { background:radial-gradient(circle at 20% 70%, #7ae8a2, #2e7a4a 55%, #102e1a); }
+  .a5 { background:radial-gradient(circle at 60% 60%, #f08080, #7a2e3b 55%, #2a0f16); }
+  .art { background:repeating-linear-gradient(45deg,#2a2a32 0 8px,#23232a 8px 16px); display:flex; align-items:center; justify-content:center; color:#4a4a55; font-size:16px; }
+
+  /* ---------- phone frame ---------- */
+  .phone {
+    width:302px; height:624px; background:var(--bg); border:1px solid #35353f;
+    border-radius:36px; overflow:hidden; position:relative; flex:none;
+    box-shadow:0 14px 44px rgba(0,0,0,.55); display:flex; flex-direction:column;
+  }
+  .statusbar { height:34px; flex:none; display:flex; justify-content:space-between; align-items:center; padding:8px 22px 0; font-size:11px; font-weight:600; color:var(--dim); }
+  .pbody { flex:1; overflow:hidden; position:relative; display:flex; flex-direction:column; }
+  .phead { flex:none; display:flex; align-items:center; gap:8px; padding:10px 16px; font-size:16px; font-weight:700; }
+  .phead .back { color:var(--dim); font-size:18px; width:22px; }
+  .phead .spacer { flex:1; }
+  .phead .act { color:var(--dim); font-size:16px; width:26px; text-align:center; }
+  .phead .act.on { color:var(--accent); }
+  .scroll { flex:1; overflow:hidden; padding:4px 16px 12px; }
+  .tabbar { flex:none; height:62px; background:rgba(18,18,22,.92); border-top:1px solid var(--line); display:flex; align-items:flex-start; padding-top:10px; }
+  .tab { flex:1; text-align:center; font-size:10px; color:var(--faint); }
+  .tab .ic { font-size:18px; display:block; margin-bottom:3px; }
+  .tab.on { color:var(--accent); }
+  .minicard { flex:none; margin:10px 12px 8px; background:var(--card); border:1px solid var(--line); border-radius:16px; padding:8px 10px; display:flex; align-items:center; gap:10px; position:relative; overflow:hidden; }
+  .minicard .mc-prog { position:absolute; left:0; bottom:0; height:2px; background:var(--accent); width:38%; }
+  .minicard .cov { width:38px; height:38px; border-radius:9px; flex:none; }
+  .minicard .mt { flex:1; min-width:0; }
+  .minicard .mt b { display:block; font-size:12px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  .minicard .mt span { font-size:10.5px; color:var(--dim); }
+  .minicard .pbtn { font-size:16px; color:var(--accent); padding:4px; }
+
+  /* ---------- desktop window ---------- */
+  .win { background:var(--bg); border:1px solid #35353f; border-radius:12px; overflow:hidden; box-shadow:0 14px 44px rgba(0,0,0,.55); display:flex; flex-direction:column; flex:none; }
+  .wtitle { height:30px; flex:none; background:#141417; display:flex; align-items:center; padding:0 12px; gap:6px; border-bottom:1px solid var(--line); }
+  .wtitle .dot { width:10px; height:10px; border-radius:50%; background:#333; }
+  .wtitle span { margin-left:8px; font-size:11px; color:var(--dim); }
+  .winbody { display:flex; flex:1; min-height:0; }
+  .sidebar { width:186px; flex:none; border-right:1px solid var(--line); display:flex; flex-direction:column; padding:14px 10px; gap:2px; background:var(--bg); }
+  .logo { display:flex; align-items:center; gap:8px; padding:4px 8px 14px; font-weight:800; font-size:15px; }
+  .logo .mark { width:22px; height:22px; border-radius:7px; background:var(--accent); color:#04211d; display:flex; align-items:center; justify-content:center; font-size:13px; font-weight:900; }
+  .nav { font-size:12.5px; color:var(--dim); padding:8px 10px; border-radius:9px; display:flex; gap:9px; align-items:center; }
+  .sb-sec { font-size:9px; letter-spacing:.14em; text-transform:uppercase; color:var(--faint); padding:14px 10px 4px; }
+  .qchip { flex:none; font-size:8px; font-weight:700; letter-spacing:.04em; padding:2px 7px; border-radius:8px; border:1px solid var(--accent-line); background:var(--accent-dim); color:var(--accent); white-space:nowrap; }
+  .nav.on { background:var(--elev); color:var(--text); font-weight:600; }
+  .nav .ic { width:16px; text-align:center; }
+  .sb-foot { margin-top:auto; border-top:1px solid var(--line); padding-top:10px; display:flex; flex-direction:column; gap:8px; }
+  .sb-user { display:flex; align-items:center; gap:8px; padding:4px 6px; }
+  .sb-user .av { width:26px; height:26px; border-radius:50%; background:var(--a3bg, #5a2e7a); flex:none; }
+  .sb-user .nm { flex:1; min-width:0; }
+  .sb-user .nm b { display:block; font-size:11.5px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  .sb-user .nm span { font-size:10px; color:var(--faint); white-space:nowrap; display:block; overflow:hidden; text-overflow:ellipsis; }
+  .chip { font-size:9.5px; color:var(--dim); border:1px solid var(--line); border-radius:20px; padding:2px 8px; display:inline-flex; gap:5px; align-items:center; width:fit-content; }
+  .chip .led { width:6px; height:6px; border-radius:50%; background:var(--faint); }
+  .chip.busy .led { background:var(--warn); box-shadow:0 0 6px var(--warn); }
+  .wmain { flex:1; min-width:0; display:flex; flex-direction:column; position:relative; }
+  .wscroll { flex:1; overflow:hidden; padding:18px 22px; }
+  .wtabs { display:flex; gap:6px; margin-bottom:14px; }
+  .wt { font-size:12px; padding:6px 14px; border-radius:20px; color:var(--dim); border:1px solid var(--line); }
+  .wt.on { background:var(--accent-dim); color:var(--accent); border-color:rgba(45,212,191,.4); font-weight:600; }
+  .minibar { flex:none; height:58px; border-top:1px solid var(--line); background:#121216; display:flex; align-items:center; gap:12px; padding:0 14px; position:relative; }
+  .minibar .cov { width:38px; height:38px; border-radius:8px; flex:none; }
+  .minibar .mt { width:200px; min-width:0; }
+  .minibar .mt b { display:block; font-size:12px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  .minibar .mt span { font-size:10.5px; color:var(--dim); }
+  .minicard .mt .qchip, .minibar .mt .qchip { font-size:8px; color:var(--accent); }
+  .mb-ctr { flex:1; display:flex; flex-direction:column; align-items:center; gap:4px; }
+  .mb-ctrl { display:flex; gap:16px; align-items:center; font-size:14px; color:var(--dim); }
+  .mb-ctrl .big { font-size:18px; color:var(--accent); }
+  .seek { width:100%; max-width:420px; height:3px; background:#2c2c34; border-radius:2px; position:relative; }
+  .seek i { position:absolute; left:0; top:0; bottom:0; background:var(--accent); border-radius:2px; }
+  .seek b { position:absolute; top:50%; width:9px; height:9px; background:#fff; border-radius:50%; transform:translate(-50%,-50%); }
+  .mb-time { font-size:9.5px; color:var(--faint); display:flex; gap:10px; width:100%; max-width:420px; justify-content:space-between; }
+  .mb-right { width:170px; display:flex; align-items:center; justify-content:flex-end; gap:12px; color:var(--dim); font-size:13px; }
+  .viz { display:flex; gap:2px; align-items:flex-end; height:16px; }
+  .viz i { width:3px; background:var(--accent); border-radius:1px; opacity:.85; }
+
+  /* ---------- shared bits ---------- */
+  .grid { display:grid; grid-template-columns:repeat(3,1fr); gap:12px; }
+  .grid4 { grid-template-columns:repeat(4,1fr); }
+  .acard { }
+  .acard .cv { width:100%; aspect-ratio:1; border-radius:10px; margin-bottom:6px; }
+  .acard b { display:block; font-size:11px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  .acard span { font-size:10px; color:var(--dim); display:block; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  .rowh { display:flex; align-items:baseline; justify-content:space-between; margin:16px 0 10px; }
+  .rowh b { font-size:13.5px; }
+  .rowh a { font-size:11px; color:var(--dim); text-decoration:none; }
+  .hrow { display:flex; gap:10px; overflow:hidden; }
+  .hrow .acard { width:92px; flex:none; }
+  .track { display:flex; align-items:center; gap:10px; padding:7px 8px; border-radius:10px; }
+  .track:hover {}
+  .track .idx { width:16px; text-align:center; font-size:11px; color:var(--faint); flex:none; }
+  .track .cov { width:34px; height:34px; border-radius:7px; flex:none; }
+  .track .tt { flex:1; min-width:0; }
+  .track .tt b { display:block; font-size:12px; font-weight:500; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  .track .tt span { font-size:10.5px; color:var(--dim); }
+  .track .dur { font-size:10.5px; color:var(--faint); flex:none; }
+  .track .more { color:var(--faint); font-size:14px; width:20px; text-align:center; flex:none; }
+  .track.cur .tt b { color:var(--accent); }
+  .track.cur .idx { color:var(--accent); }
+  .hero { height:96px; border-radius:16px; position:relative; overflow:hidden; margin-bottom:6px; display:flex; align-items:flex-end; }
+  .hero .hbg { position:absolute; inset:-24px; filter:blur(26px) saturate(1.3); opacity:.55; }
+  .hero .hfade { position:absolute; inset:0; background:linear-gradient(180deg,rgba(15,15,17,.05),rgba(15,15,17,.78)); }
+  .hero .hc { position:relative; z-index:1; display:flex; align-items:flex-end; gap:12px; padding:14px; width:100%; }
+  .hero .hc .t b { display:block; font-size:14px; }
+  .hero .hc .t span { font-size:11px; color:var(--dim); }
+  .hero .hplay { margin-left:auto; width:34px; height:34px; border-radius:50%; background:var(--accent); color:#04211d; display:flex; align-items:center; justify-content:center; font-size:13px; flex:none; }
+  .hero .tag { font-size:9px; letter-spacing:.1em; text-transform:uppercase; color:var(--accent); margin-bottom:4px; display:block; }
+  .listrow { display:flex; align-items:center; gap:10px; padding:8px; border-radius:10px; }
+  .listrow .cov { width:44px; height:44px; border-radius:9px; flex:none; }
+  .listrow .tt { flex:1; min-width:0; }
+  .listrow .tt b { display:block; font-size:12.5px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  .listrow .tt span { font-size:10.5px; color:var(--dim); }
+  .listrow .act { color:var(--dim); font-size:14px; width:22px; text-align:center; }
+  .input { background:var(--elev); border:1px solid var(--line); border-radius:10px; padding:10px 12px; font-size:12px; color:var(--dim); display:flex; gap:8px; align-items:center; }
+  .input.focus { border-color:var(--accent); color:var(--text); }
+  .btn { background:var(--accent); color:#04211d; font-weight:700; font-size:12.5px; border-radius:10px; padding:10px 16px; display:inline-flex; align-items:center; gap:7px; }
+  .btn.ghost { background:transparent; color:var(--text); border:1px solid var(--line); font-weight:500; }
+  .seg { display:flex; background:var(--elev); border:1px solid var(--line); border-radius:10px; padding:3px; gap:3px; }
+  .segx { overflow-x:auto; scrollbar-width:none; }
+  .segx span { flex:none; white-space:nowrap; }
+  .seg span { font-size:10.5px; padding:6px 10px; border-radius:8px; color:var(--dim); flex:1; text-align:center; }
+  .seg span.on { background:var(--accent-dim); color:var(--accent); font-weight:600; }
+  .card { background:var(--elev); border:1px solid var(--line); border-radius:12px; padding:12px; }
+  .card h4 { font-size:11px; letter-spacing:.08em; text-transform:uppercase; color:var(--faint); margin-bottom:10px; }
+  .setrow { display:flex; align-items:center; gap:10px; padding:9px 2px; border-bottom:1px solid rgba(43,43,51,.6); font-size:12px; }
+  .setrow:last-child { border-bottom:none; }
+  .setrow .si { width:20px; text-align:center; color:var(--dim); }
+  .setrow .sl { flex:1; }
+  .setrow .sl b { display:block; font-weight:500; }
+  .setrow .sl span { font-size:10.5px; color:var(--faint); }
+  .setrow .sv { color:var(--dim); font-size:11.5px; display:flex; align-items:center; gap:8px; }
+  .tgl { width:30px; height:17px; border-radius:10px; background:#33333d; position:relative; display:inline-block; }
+  .tgl::after { content:""; position:absolute; top:2px; left:2px; width:13px; height:13px; border-radius:50%; background:#888; }
+  .tgl.on { background:var(--accent); }
+  .tgl.on::after { left:15px; background:#04211d; }
+  .sel { background:var(--elev); border:1px solid var(--line); border-radius:8px; font-size:11px; padding:5px 8px; color:var(--text); }
+  .badge { font-size:9px; padding:2px 7px; border-radius:20px; background:var(--accent-dim); color:var(--accent); font-weight:600; }
+  .badge.gray { background:var(--elev); color:var(--dim); border:1px solid var(--line); }
+  .skeleton { background:linear-gradient(90deg,#1d1d24 25%,#26262e 50%,#1d1d24 75%); border-radius:10px; }
+  .banner { border-radius:10px; padding:8px 12px; font-size:11px; display:flex; align-items:center; gap:8px; }
+  .banner.off { background:rgba(251,191,36,.1); border:1px solid rgba(251,191,36,.35); color:var(--warn); }
+  .banner.info { background:var(--accent-dim); border:1px solid rgba(45,212,191,.3); color:var(--accent); }
+  .toast { background:#26262e; border:1px solid var(--line); border-radius:10px; padding:9px 14px; font-size:11.5px; display:flex; gap:8px; align-items:center; width:fit-content; box-shadow:0 8px 24px rgba(0,0,0,.5); }
+  .ctx { background:#1c1c23; border:1px solid var(--line); border-radius:10px; padding:5px; width:210px; box-shadow:0 14px 40px rgba(0,0,0,.6); }
+  .ctx .ci { font-size:12px; padding:7px 10px; border-radius:7px; display:flex; gap:9px; align-items:center; color:var(--text); }
+  .ctx .ci .ic { width:16px; text-align:center; color:var(--dim); }
+  .ctx .ci.danger { color:var(--err); }
+  .ctx .ci.danger .ic { color:var(--err); }
+  .ctx hr { border:none; border-top:1px solid var(--line); margin:5px 4px; }
+  .sheet { background:#1a1a21; border:1px solid var(--line); border-radius:20px 20px 0 0; padding:14px 16px 18px; position:absolute; left:0; right:0; bottom:0; }
+  .sheet .grab { width:34px; height:4px; border-radius:2px; background:#3a3a44; margin:0 auto 12px; }
+  .sheet h3 { font-size:13.5px; margin-bottom:12px; display:flex; justify-content:space-between; align-items:center; }
+  .sheet h3 a { font-size:11px; color:var(--accent); text-decoration:none; }
+  .dialog { background:#1c1c23; border:1px solid var(--line); border-radius:14px; padding:16px; width:280px; box-shadow:0 14px 40px rgba(0,0,0,.6); }
+  .dialog h3 { font-size:13.5px; margin-bottom:8px; }
+  .dialog p { font-size:11.5px; color:var(--dim); line-height:1.5; margin-bottom:14px; }
+  .dialog .drow { display:flex; justify-content:flex-end; gap:8px; }
+  .lyrics { display:flex; flex-direction:column; gap:10px; font-size:15px; line-height:1.45; }
+  .lyrics div { color:rgba(255,255,255,.32); }
+  .lyrics div.active { color:#fff; font-weight:700; text-shadow:0 0 16px rgba(45,212,191,.6); }
+  .tabs2 { display:flex; gap:4px; margin-bottom:14px; }
+  .tab2 { font-size:10.5px; letter-spacing:.05em; text-transform:uppercase; padding:5px 12px; border-radius:20px; color:var(--dim); border:1px solid var(--line); }
+  .tab2.on { background:var(--accent-dim); color:var(--accent); border-color:rgba(45,212,191,.4); font-weight:600; }
+  .qrow { display:flex; gap:9px; align-items:center; font-size:11.5px; color:rgba(255,255,255,.45); padding:5px 0; }
+  .qrow .qi { font-size:9.5px; color:var(--faint); width:13px; flex:none; }
+  .qrow.now { color:var(--accent); font-weight:600; }
+  .bigcov { border-radius:12px; }
+  .controls { display:flex; gap:20px; align-items:center; }
+  .controls .c { font-size:16px; color:var(--text); opacity:.85; }
+  .controls .c.big { font-size:26px; color:var(--accent); }
+  .controls .c.sm { font-size:12px; color:var(--dim); }
+  .picons { display:flex; gap:26px; justify-content:center; color:var(--dim); font-size:15px; }
+  .picons .on { color:var(--accent); }
+  .theme-card { border-radius:12px; height:56px; position:relative; border:2px solid transparent; display:flex; align-items:flex-end; padding:6px 8px; font-size:10px; font-weight:600; }
+  .theme-card.on { border-color:var(--accent); }
+  .swatches { display:flex; gap:8px; }
+  .sw { width:34px; height:34px; border-radius:10px; border:2px solid transparent; }
+  .sw.on { border-color:#fff; }
+  .empty { text-align:center; padding:36px 16px; color:var(--faint); }
+  .empty .eic { font-size:30px; margin-bottom:10px; }
+  .empty b { display:block; color:var(--dim); font-size:12.5px; margin-bottom:4px; }
+  .empty span { font-size:11px; }
+
+  /* ================= LIVE CONTROLS (mockup only) ================= */
+  :root { --page:#07070a; }
+  body { background:var(--page); }
+
+  /* --- accents --- */
+  html[data-accent="teal"]   { --accent:#2dd4bf; --accent-dim:rgba(45,212,191,.15);  --accent-line:rgba(45,212,191,.4); }
+  html[data-accent="green"]  { --accent:#3ddc84; --accent-dim:rgba(61,220,132,.15);  --accent-line:rgba(61,220,132,.4); }
+  html[data-accent="blue"]   { --accent:#60a5fa; --accent-dim:rgba(96,165,250,.15);  --accent-line:rgba(96,165,250,.4); }
+  html[data-accent="purple"] { --accent:#a78bfa; --accent-dim:rgba(167,139,250,.15); --accent-line:rgba(167,139,250,.4); }
+  html[data-accent="orange"] { --accent:#fb923c; --accent-dim:rgba(251,146,60,.15);  --accent-line:rgba(251,146,60,.4); }
+  html[data-accent="pink"]   { --accent:#f472b6; --accent-dim:rgba(244,114,182,.15); --accent-line:rgba(244,114,182,.4); }
+  .seg span.on, .tab2.on, .wt.on { border-color:var(--accent-line); }
+  .lyrics div.active { text-shadow:0 0 16px var(--accent-line); }
+
+  /* --- themes --- */
+  html[data-theme="light"] {
+    --page:#d9d9e2; --bg:#e9e9ef; --elev:#f5f5f9; --card:#ffffff; --line:#d2d2dc;
+    --text:#17171c; --dim:#54545f; --faint:#8e8e9a;
+  }
+  html[data-theme="amole"] {
+    --page:#000000; --bg:#000000; --elev:#0b0b0f; --card:#111116; --line:#23232e;
+    --text:#f2f2f5; --dim:#9a9aa3; --faint:#5f5f6a;
+  }
+  html[data-theme="light"] .tabbar { background:rgba(250,250,253,.95); }
+  html[data-theme="light"] .minibar { background:#f0f0f5; }
+  html[data-theme="light"] .wtitle { background:#ececf2; }
+  html[data-theme="light"] .sheet { background:#f7f7fb; }
+  html[data-theme="light"] .dialog, html[data-theme="light"] .ctx { background:#fbfbfd; }
+  html[data-theme="light"] .toast { background:#ffffff; }
+  html[data-theme="light"] .skeleton { background:linear-gradient(90deg,#e2e2ea 25%,#efeff5 50%,#e2e2ea 75%); }
+  html[data-theme="light"] .setrow { border-color:rgba(0,0,0,.08); }
+  html[data-theme="light"] .lyrics div { color:rgba(0,0,0,.35); }
+  html[data-theme="light"] .lyrics div.active { color:#111111; }
+  html[data-theme="light"] .qrow { color:rgba(0,0,0,.5); }
+  html[data-theme="light"] .seek b { background:#333; }
+  html[data-theme="light"] .wtitle .dot { background:#c2c2cc; }
+  html[data-theme="light"] .art { background:repeating-linear-gradient(45deg,#d8d8e0 0 8px,#cfcfd8 8px 16px); color:#9a9aa5; }
+  html[data-theme="light"] .sw.on { border-color:#444; }
+  html[data-theme="light"] .pnr { background:rgba(255,255,255,.82) !important; }
+  html[data-theme="light"] .phone, html[data-theme="light"] .win, html[data-theme="light"] .tablet { border-color:#c4c4d0; }
+  html[data-theme="light"] .sheet .grab { background:#d0d0d8; }
+  html[data-theme="light"] .tgl { background:#c4c4d0; }
+  html[data-theme="light"] .tgl::after { background:#fff; border:1px solid #aaa; }
+  html[data-theme="amole"] .tabbar { background:rgba(4,4,6,.96); }
+  html[data-theme="amole"] .minibar { background:#050507; }
+  html[data-theme="amole"] .wtitle { background:#050507; }
+  html[data-theme="amole"] .sheet { background:#0b0b10; }
+  html[data-theme="amole"] .dialog, html[data-theme="amole"] .ctx { background:#0d0d13; }
+  html[data-theme="amole"] .toast { background:#101016; }
+  html[data-theme="amole"] .skeleton { background:linear-gradient(90deg,#101014 25%,#17171d 50%,#101014 75%); }
+  html[data-theme="amole"] .wtitle .dot { background:#222; }
+  html[data-theme="amole"] .art { background:repeating-linear-gradient(45deg,#141419 0 8px,#0f0f14 8px 16px); color:#33333d; }
+  html[data-theme="amole"] .sheet .grab { background:#2a2a34; }
+
+  /* --- dynamic-background style modes (applies to .amb / .wamb layers) --- */
+  html[data-bg="gradient"] .amb { filter:none !important; opacity:.34 !important; }
+  html[data-bg="solid"] .amb { filter:blur(110px) saturate(.35) !important; opacity:.36 !important; }
+  html[data-bg="none"] .amb { opacity:0 !important; }
+  html[data-bg="solid"] .wamb { background:rgba(127,127,140,.06) !important; }
+  html[data-bg="none"] .wamb { background:transparent !important; }
+
+  /* --- the control panel itself --- */
+  #ctrl {
+    position:fixed; top:14px; right:14px; z-index:999; width:196px;
+    background:rgba(16,16,22,.97); border:1px solid #34343e; border-radius:14px;
+    padding:12px 14px; font-family:Inter,system-ui,sans-serif;
+    box-shadow:0 14px 44px rgba(0,0,0,.55);
+  }
+  #ctrl .cg { display:flex; flex-direction:column; gap:6px; margin-bottom:11px; }
+  #ctrl .cg > span { font-size:9px; letter-spacing:.12em; text-transform:uppercase; color:#8b8b95; }
+  #ctrl .row { display:flex; gap:4px; flex-wrap:wrap; }
+  #ctrl button {
+    background:#23232b; border:1px solid #34343e; color:#c9c9d2; border-radius:7px;
+    padding:5px 8px; font-size:10.5px; cursor:pointer; font-family:inherit;
+  }
+  #ctrl button:hover { border-color:#4a4a56; }
+  #ctrl button.on { background:var(--accent-dim,rgba(45,212,191,.15)); color:var(--accent,#2dd4bf); border-color:var(--accent-line,rgba(45,212,191,.4)); font-weight:600; }
+  #ctrl .swb { width:22px; height:22px; border-radius:7px; padding:0; border:1px solid rgba(255,255,255,.18); background:var(--c); }
+  #ctrl .swb.on { outline:2px solid #fff; outline-offset:1px; }
+  #ctrl #reset { width:100%; background:transparent; border:1px dashed #3d3d48; color:#8b8b95; font-size:10px; padding:5px; }
+</style>
+</head>
+<body>
+
+<div id="ctrl">
+  <div class="cg"><span>Theme</span>
+    <div class="row">
+      <button data-t="dark" class="on">Dark</button>
+      <button data-t="light">Light</button>
+      <button data-t="amole">AMOLED</button>
+    </div>
+  </div>
+  <div class="cg"><span>Accent</span>
+    <div class="row">
+      <button class="swb on" data-a="teal" style="--c:#2dd4bf" title="teal"></button>
+      <button class="swb" data-a="green" style="--c:#3ddc84" title="green"></button>
+      <button class="swb" data-a="blue" style="--c:#60a5fa" title="blue"></button>
+      <button class="swb" data-a="purple" style="--c:#a78bfa" title="purple"></button>
+      <button class="swb" data-a="orange" style="--c:#fb923c" title="orange"></button>
+      <button class="swb" data-a="pink" style="--c:#f472b6" title="pink"></button>
+    </div>
+  </div>
+  <div class="cg"><span>Background style</span>
+    <div class="row">
+      <button data-b="blur" class="on">Blur</button>
+      <button data-b="gradient">Gradient</button>
+      <button data-b="solid">Solid</button>
+      <button data-b="none">None</button>
+    </div>
+  </div>
+  <button id="reset">Reset</button>
+</div>
+
+<h1>Greenfield — complete UI mockup</h1>
+<div class="toc">
+  <b>Contents:</b>
+  <a href="#s1">01 · Design tokens</a> ·
+  <a href="#s2">02 · Shells</a> ·
+  <a href="#s2b">02b · Tablet &amp; foldable</a> ·
+  <a href="#s3">03 · Auth</a> ·
+  <a href="#s4">04 · Home</a> ·
+  <a href="#s5">05 · Search</a> ·
+  <a href="#s6">06 · Library</a> ·
+  <a href="#s7">07 · Album</a> ·
+  <a href="#s8">08 · Artist</a> ·
+  <a href="#s9">09 · Playlist</a> ·
+  <a href="#s10">10 · Favorites & Shares</a> ·
+  <a href="#s11">11 · Downloads</a> ·
+  <a href="#s12">12 · Settings</a> ·
+  <a href="#s13">13 · Player (all states)</a> ·
+  <a href="#s14">14 · Menus, modals & overlays</a> ·
+  <a href="#s15">15 · System states</a>
+</div>
+
+<!-- ================= 01 TOKENS ================= -->
+<h2 id="s1">01 · Design tokens</h2>
+<div class="sec-sub">Single source of truth. Accent is user-selectable in Settings → Appearance; teal is the default. AMOLED = true-black backgrounds.</div>
+<div class="gallery">
+  <div>
+    <div class="plabel">Color system</div>
+    <div class="pdesc">Dark theme (default). Light + AMOLED derive from the same tokens.</div>
+    <div class="card" style="width:340px">
+      <h4>Neutral scale</h4>
+      <div class="swatches" style="margin-bottom:14px">
+        <div class="sw" style="background:#0f0f11; border-color:#333" title="background"></div>
+        <div class="sw" style="background:#191920; border-color:#333" title="elevated"></div>
+        <div class="sw" style="background:#232329" title="card"></div>
+        <div class="sw" style="background:#2b2b33" title="line"></div>
+        <div class="sw" style="background:#9a9aa3" title="text dim"></div>
+        <div class="sw" style="background:#f4f4f6" title="text"></div>
+      </div>
+      <h4>Semantic</h4>
+      <div class="swatches" style="margin-bottom:14px">
+        <div class="sw" style="background:var(--ok)"></div>
+        <div class="sw" style="background:var(--warn)"></div>
+        <div class="sw" style="background:var(--err)"></div>
+      </div>
+      <h4>Accent palette (user-selectable, default teal)</h4>
+      <div class="swatches">
+        <div class="sw on" style="background:#2dd4bf"></div>
+        <div class="sw" style="background:#3ddc84"></div>
+        <div class="sw" style="background:#60a5fa"></div>
+        <div class="sw" style="background:#a78bfa"></div>
+        <div class="sw" style="background:#fb923c"></div>
+        <div class="sw" style="background:#f472b6"></div>
+      </div>
+    </div>
+  </div>
+  <div>
+    <div class="plabel">Cover sizes</div>
+    <div class="pdesc">Conventional sizes for grids/lists/mini. The <b>large tier is used by the full player only</b>.</div>
+    <div class="card" style="width:340px">
+      <div style="display:flex; align-items:flex-end; gap:16px">
+        <div style="text-align:center"><div style="width:34px; height:34px; border-radius:7px" class="a2"></div><span style="font-size:9px; color:var(--faint)">34 · rows</span></div>
+        <div style="text-align:center"><div style="width:44px; height:44px; border-radius:9px" class="a3"></div><span style="font-size:9px; color:var(--faint)">44 · lists</span></div>
+        <div style="text-align:center"><div style="width:72px; height:72px; border-radius:10px" class="a1"></div><span style="font-size:9px; color:var(--faint)">72 · home row</span></div>
+        <div style="text-align:center"><div style="width:110px; height:110px; border-radius:12px" class="a4"></div><span style="font-size:9px; color:var(--faint)">110 · grid</span></div>
+        <div style="text-align:center"><div style="width:150px; height:150px; border-radius:14px; box-shadow:0 12px 40px rgba(0,0,0,.6)" class="a5"></div><span style="font-size:9px; color:var(--faint)">150–300 · full player</span></div>
+      </div>
+    </div>
+  </div>
+  <div>
+    <div class="plabel">Type & motion</div>
+    <div class="pdesc">Inter variable, self-bundled. Motion: 200ms UI, 600–900ms ambience crossfade.</div>
+    <div class="card" style="width:340px">
+      <div style="font-size:22px; font-weight:800; margin-bottom:2px">Display — album/hero</div>
+      <div style="font-size:16px; font-weight:700; margin-bottom:10px">Title — screen headers</div>
+      <div style="font-size:13px; font-weight:500; margin-bottom:2px">Body — track titles</div>
+      <div style="font-size:11.5px; color:var(--dim); margin-bottom:12px">Caption — artists, metadata</div>
+      <div style="font-size:10px; color:var(--faint); letter-spacing:.08em; text-transform:uppercase">Overline — section labels</div>
+    </div>
+  </div>
+</div>
+
+
+<!-- ================= 02 SHELLS ================= -->
+<h2 id="s2">02 · Shells</h2>
+<div class="sec-sub">Two shells, one design system. Mobile: Tidal-immersive (ambient background, bottom nav, mini player card). Desktop: Spotify-structural (sidebar — nav <b>+ top playlists with a "See all" link</b>, dense content, full-width mini bar). Settings lives in the header (mobile) / sidebar footer (desktop) — never a nav tab.</div>
+<div class="gallery">
+  <div>
+    <div class="plabel">Mobile shell — anatomy</div>
+    <div class="pdesc">Status bar · header w/ settings · scrollable content · mini player card (<b>quality chip next to the title</b>) · bottom nav (Home / Search / Library / Downloads).</div>
+    <div class="phone">
+      <div class="statusbar">9:41 <span>📶 &nbsp;🔋</span></div>
+      <div class="pbody">
+        <div class="phead">Good evening <span class="spacer"></span><span class="act">⚙</span></div>
+        <div class="scroll">
+          <div class="skeleton" style="height:88px; margin-bottom:14px"></div>
+          <div class="rowh"><b>Recently played</b><a>See all</a></div>
+          <div class="hrow" style="margin-bottom:14px">
+            <div class="skeleton" style="width:88px; aspect-ratio:1"></div>
+            <div class="skeleton" style="width:88px; aspect-ratio:1"></div>
+            <div class="skeleton" style="width:88px; aspect-ratio:1"></div>
+            <div class="skeleton" style="width:88px; aspect-ratio:1"></div>
+          </div>
+          <div class="rowh"><b>Playlists</b><a>See all</a></div>
+          <div class="hrow">
+            <div class="skeleton" style="width:88px; aspect-ratio:1"></div>
+            <div class="skeleton" style="width:88px; aspect-ratio:1"></div>
+            <div class="skeleton" style="width:88px; aspect-ratio:1"></div>
+          </div>
+        </div>
+        <div class="minicard">
+          <div class="cov a2"></div>
+          <div class="mt"><div style="display:flex; align-items:center; gap:6px; min-width:0"><b style="flex:1; min-width:0">Static Bloom</b><span class="qchip">320 MP3</span></div><span>Cassette Summer</span></div>
+          <span class="pbtn">⏸</span>
+          <div class="mc-prog"></div>
+        </div>
+        <div class="tabbar">
+          <div class="tab on"><span class="ic">⌂</span>Home</div>
+          <div class="tab"><span class="ic">🔍</span>Search</div>
+          <div class="tab"><span class="ic">▤</span>Library</div>
+          <div class="tab"><span class="ic">⤓</span>Downloads</div>
+        </div>
+      </div>
+    </div>
+  </div>
+  <div>
+    <div class="plabel">Desktop shell — anatomy</div>
+    <div class="pdesc">Sidebar: wordmark, 4 nav items, <b>top playlists (3 + "See all")</b>, user block (account, server, settings gear) — scan status lives in Settings, not the sidebar. Content + full-width mini bar (<b>quality chip next to the title</b>). Never a dense-background screen.</div>
+    <div class="win" style="width:660px; height:430px">
+      <div class="wtitle"><div class="dot"></div><div class="dot"></div><div class="dot"></div><span>Greenfield</span></div>
+      <div class="winbody">
+        <div class="sidebar">
+          <div class="logo"><div class="mark">G</div>Greenfield</div>
+          <div class="nav on"><span class="ic">⌂</span>Home</div>
+          <div class="nav"><span class="ic">🔍</span>Search</div>
+          <div class="nav"><span class="ic">▤</span>Library</div>
+          <div class="nav"><span class="ic">⤓</span>Downloads</div>
+          <div class="sb-sec">Playlists</div>
+          <div class="nav"><span class="ic">♫</span>Driving Mix</div>
+          <div class="nav"><span class="ic">♫</span>Late Night Drive</div>
+          <div class="nav"><span class="ic">♫</span>Workout</div>
+          <div class="nav" style="color:var(--faint); font-size:11px; padding:6px 10px">See all →</div>
+          <div class="sb-foot">
+            <div class="sb-user">
+              <div class="av a3"></div>
+              <div class="nm"><b>rapid</b><span>music.fuge.dev</span></div>
+              <span class="act" style="color:var(--dim)">⚙</span>
+            </div>
+          </div>
+        </div>
+        <div class="wmain">
+          <div class="wscroll">
+            <div style="font-size:17px; font-weight:800; margin-bottom:14px">Good evening, rapid</div>
+            <div class="skeleton" style="height:120px; margin-bottom:16px"></div>
+            <div class="rowh"><b>Recently played</b><a>See all</a></div>
+            <div class="hrow" style="gap:14px">
+              <div class="skeleton" style="width:104px; aspect-ratio:1"></div>
+              <div class="skeleton" style="width:104px; aspect-ratio:1"></div>
+              <div class="skeleton" style="width:104px; aspect-ratio:1"></div>
+              <div class="skeleton" style="width:104px; aspect-ratio:1"></div>
+              <div class="skeleton" style="width:104px; aspect-ratio:1"></div>
+            </div>
+            <div class="rowh"><b>Playlists</b><a>See all</a></div>
+            <div class="hrow" style="gap:14px">
+              <div class="skeleton" style="width:104px; aspect-ratio:1"></div>
+              <div class="skeleton" style="width:104px; aspect-ratio:1"></div>
+              <div class="skeleton" style="width:104px; aspect-ratio:1"></div>
+            </div>
+          </div>
+          <div class="minibar">
+            <div class="cov a2"></div>
+            <div class="mt"><div style="display:flex; align-items:center; gap:6px; min-width:0"><b style="flex:1; min-width:0">Static Bloom</b><span class="qchip">320 MP3</span></div><span>Cassette Summer</span></div>
+            <div class="mb-ctr">
+              <div class="mb-ctrl"><span>⟲</span><span>⏮</span><span class="big">⏸</span><span>⏭</span><span>⟳</span></div>
+              <div style="display:flex; align-items:center; gap:8px; width:100%">
+                <span style="font-size:9.5px; color:var(--faint)">1:24</span>
+                <div class="seek"><i style="width:38%"></i><b style="left:38%"></b></div>
+                <span style="font-size:9.5px; color:var(--faint)">-2:47</span>
+              </div>
+            </div>
+            <div class="mb-right">
+              <div class="viz"><i style="height:6px"></i><i style="height:12px"></i><i style="height:4px"></i><i style="height:14px"></i><i style="height:8px"></i></div>
+              <span>🔊</span><span>☰</span><span>⤢</span>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- ================= 02B TABLET / FOLDABLE ================= -->
+<style>
+  .tablet { background:var(--bg); border:1px solid #35353f; border-radius:28px; overflow:hidden; box-shadow:0 14px 44px rgba(0,0,0,.55); display:flex; flex-direction:column; position:relative; flex:none; }
+</style>
+<h2 id="s2b">02b · Tablet &amp; foldable <span style="font-weight:400; color:var(--faint); font-size:13px">— layout depends on width only, never on the device</span></h2>
+<div class="sec-sub">There is no "foldable mode". The app reads one number — the window width — and picks the breakpoint. A foldable phone and a tablet at the same width render <b>identically</b>. Two physical fold patterns change <b>different dimensions</b>: <b>book-style (Z Fold class) folds left–right — opening grows its WIDTH</b> (cover display is a normal 19:9 phone; the inner display is <b>nearly square, ≈1:1.16</b>). <b>Wallet/clamshell-style (Z Flip class) folds top–bottom — opening grows its HEIGHT</b> (width never changes). The frames below are drawn to the real aspect ratios — a square screen is not a 16:9 crop.</div>
+<table style="border-collapse:collapse; font-size:11px; margin:12px 0 6px; width:100%; max-width:980px">
+  <tr style="font-size:9px; text-transform:uppercase; letter-spacing:.1em; color:var(--faint); border-bottom:1px solid var(--line)">
+    <th style="text-align:left; padding:7px 12px">Device / state</th><th style="text-align:left; padding:7px 12px">Window width (dp)</th><th style="text-align:left; padding:7px 12px">Breakpoint</th><th style="text-align:left; padding:7px 12px">Shell</th><th style="text-align:left; padding:7px 12px">Full player</th>
+  </tr>
+  <tr style="border-bottom:1px solid var(--line)"><td style="padding:7px 12px">Phone, portrait</td><td style="padding:7px 12px">~390×850 · 19.5:9</td><td style="padding:7px 12px">compact</td><td style="padding:7px 12px">mobile</td><td style="padding:7px 12px">centered</td></tr>
+  <tr style="border-bottom:1px solid var(--line)"><td style="padding:7px 12px">Foldable phone (book, Z Fold class), closed</td><td style="padding:7px 12px">~380×850 · 19:9 (cover display)</td><td style="padding:7px 12px">compact</td><td style="padding:7px 12px">mobile</td><td style="padding:7px 12px">centered — it's a phone</td></tr>
+  <tr style="border-bottom:1px solid var(--line)"><td style="padding:7px 12px">Foldable phone (book), open, portrait</td><td style="padding:7px 12px">~730×850 · <b>≈1:1.16 — nearly square inner display</b></td><td style="padding:7px 12px">medium</td><td style="padding:7px 12px">mobile</td><td style="padding:7px 12px">split</td></tr>
+  <tr style="border-bottom:1px solid var(--line)"><td style="padding:7px 12px">Foldable phone (book), open, landscape</td><td style="padding:7px 12px">~850×730 · same square rotated (1.16:1)</td><td style="padding:7px 12px">expanded</td><td style="padding:7px 12px">desktop</td><td style="padding:7px 12px">split</td></tr>
+  <tr style="border-bottom:1px solid var(--line)"><td style="padding:7px 12px">Wallet / clamshell foldable (Z Flip class), closed <i>or</i> open</td><td style="padding:7px 12px">~380 wide, <b>opening only adds ~2× height</b></td><td style="padding:7px 12px">compact (always)</td><td style="padding:7px 12px">mobile</td><td style="padding:7px 12px">centered, more vertical room</td></tr>
+  <tr style="border-bottom:1px solid var(--line)"><td style="padding:7px 12px">Tablet, portrait (8–11″)</td><td style="padding:7px 12px">~600–830 wide</td><td style="padding:7px 12px">medium</td><td style="padding:7px 12px">mobile</td><td style="padding:7px 12px">split</td></tr>
+  <tr><td style="padding:7px 12px"><b>Tablet, landscape</b> — widest device of all</td><td style="padding:7px 12px"><b>~1120–1370 wide</b></td><td style="padding:7px 12px">expanded</td><td style="padding:7px 12px">desktop</td><td style="padding:7px 12px">split</td></tr>
+</table>
+<div class="sec-sub" style="margin-top:8px">So: the tablet really is the widest thing you own — but "widest" and "gets the sidebar" are different questions. The sidebar (desktop shell) attaches to the <b>expanded breakpoint (&gt;840)</b>, so tablet landscape <b>and</b> foldable-open-landscape both get it; at medium (600–840) both a tablet portrait and a foldable open in portrait keep the <b>mobile shell</b> (bottom nav + mini card). <b>Locked (owner-confirmed):</b> mobile shell at medium — incl. portrait tablet with bottom nav; a rotated phone at ~900 lands in expanded (width-only rule, accepted). The frames below are the spec.</div>
+<div class="gallery">
+  <div>
+    <div class="plabel">Foldable phone (book) — closed</div>
+    <div class="pdesc">The cover display is just a phone: ~380dp wide. Phone layout, centered player, done — nothing foldable-specific. Cropped frame.</div>
+    <div class="tablet" style="width:340px; height:480px">
+      <div class="statusbar" style="padding:8px 14px 0">9:41 <span>📶 &nbsp;🔋</span></div>
+      <div style="flex:1; display:flex; flex-direction:column; min-height:0">
+        <div class="phead" style="font-size:14px; padding:8px 16px 4px">Good evening <span class="spacer"></span><span class="act">⚙</span></div>
+        <div style="flex:1; overflow:hidden; padding:2px 16px 8px">
+          <div class="hero" style="height:96px">
+            <div class="hbg a1"></div><div class="hfade"></div>
+            <div class="hc">
+              <div class="t"><span class="tag">Resume</span><b style="font-size:14px">Night Roads</b><span>Cassette Summer — 42:18 left</span></div>
+              <div class="hplay" style="width:34px; height:34px; font-size:13px">▶</div>
+            </div>
+          </div>
+          <div class="rowh"><b>Recently played</b><a>See all</a></div>
+          <div class="hrow" style="gap:10px">
+            <div class="acard" style="width:78px"><div class="cv a2"></div><b>Modem Prayer</b><span>Modem Choir</span></div>
+            <div class="acard" style="width:78px"><div class="cv a3"></div><b>Chrome Sunset</b><span>Vhs Youth</span></div>
+            <div class="acard" style="width:78px"><div class="cv a4"></div><b>Last Exit N.</b><span>Modem Choir</span></div>
+          </div>
+        </div>
+        <div class="minicard" style="margin:4px 14px 8px">
+          <div class="cov a2"></div>
+          <div class="mt"><div style="display:flex; align-items:center; gap:6px; min-width:0"><b style="flex:1; min-width:0">Static Bloom</b><span class="qchip">320 MP3</span></div><span>Cassette Summer</span></div>
+          <span class="pbtn">⏸</span>
+          <div class="mc-prog"></div>
+        </div>
+        <div class="tabbar">
+          <div class="tab on"><span class="ic">⌂</span>Home</div>
+          <div class="tab"><span class="ic">🔍</span>Search</div>
+          <div class="tab"><span class="ic">▤</span>Library</div>
+          <div class="tab"><span class="ic">⤓</span>Downloads</div>
+        </div>
+      </div>
+    </div>
+  </div>
+  <div>
+    <div class="plabel">Foldable phone (book) — open, portrait (~730×850 — inner display is nearly square)</div>
+    <div class="pdesc">Book-style folds left–right, so opening <b>grows the width</b>: ~380 → ~730, crossing into <b>medium</b> live. Look at the frame shape — the inner display is a <b>square (≈1:1.16), not a 16:9 slab</b>, which is why this frame is almost as tall as it is wide. Mobile shell kept, grid gains columns, split player unlocks. Same width class as a portrait tablet: identical rendering, the app cannot tell them apart.</div>
+    <div class="tablet" style="width:700px; height:740px">
+      <div class="statusbar" style="padding:8px 24px 0">9:41 <span>📶 &nbsp;🔋</span></div>
+      <div style="flex:1; display:flex; flex-direction:column; min-height:0">
+        <div class="phead">Library<span class="spacer"></span><span class="act">⇅</span></div>
+        <div style="flex:none; padding:0 20px 10px">
+          <div class="seg segx"><span class="on">Albums</span><span>Artists</span><span>Tracks</span><span>Favorites</span><span>Playlists</span></div>
+        </div>
+        <div style="flex:1; overflow:hidden; padding:0 20px">
+          <div class="grid" style="grid-template-columns:repeat(4,1fr)">
+            <div class="acard"><div class="cv a1"></div><b>Night Roads</b><span>Cassette Summer</span></div>
+            <div class="acard"><div class="cv a2"></div><b>Modem Prayer</b><span>Modem Choir</span></div>
+            <div class="acard"><div class="cv a3"></div><b>Chrome Sunset</b><span>Vhs Youth</span></div>
+            <div class="acard"><div class="cv a4"></div><b>Last Exit North</b><span>Modem Choir</span></div>
+            <div class="acard"><div class="cv a5"></div><b>Ghost Signal</b><span>Antenna</span></div>
+            <div class="acard"><div class="cv a1"></div><b>Tape Hiss</b><span>Cassette Summer</span></div>
+            <div class="acard"><div class="cv art"></div><b>No Cover</b><span>Unknown Artist</span></div>
+            <div class="acard"><div class="cv a2"></div><b>Deep Cuts</b><span>Modem Choir</span></div>
+          </div>
+        </div>
+        <div class="minicard" style="margin:4px 18px 8px">
+          <div class="cov a2"></div>
+          <div class="mt"><div style="display:flex; align-items:center; gap:6px; min-width:0"><b style="flex:1; min-width:0">Static Bloom</b><span class="qchip">320 MP3</span></div><span>Cassette Summer</span></div>
+          <span class="pbtn">⏸</span>
+          <div class="mc-prog"></div>
+        </div>
+        <div class="tabbar">
+          <div class="tab"><span class="ic">⌂</span>Home</div>
+          <div class="tab"><span class="ic">🔍</span>Search</div>
+          <div class="tab on"><span class="ic">▤</span>Library</div>
+          <div class="tab"><span class="ic">⤓</span>Downloads</div>
+        </div>
+      </div>
+    </div>
+  </div>
+  <div>
+    <div class="plabel">Foldable phone (book) — open, landscape (~850×730 — the same square, rotated)</div>
+    <div class="pdesc">Landscape is the <b>same square turned sideways</b>: only ~120dp wider than portrait — but that's enough to cross >840, so the <b>desktop shell takes over</b> (sidebar + mini bar) on Android. Neither orientation is 16:9; the breakpoint, not the device, decides. A landscape tablet shares this exact shell with more room (next next frame).</div>
+    <div class="tablet" style="width:850px; height:740px">
+      <div style="display:flex; flex:1; min-height:0">
+        <div class="sidebar" style="border-right:1px solid var(--line)">
+          <div class="logo"><div class="mark">G</div>Greenfield</div>
+          <div class="nav on"><span class="ic">⌂</span>Home</div>
+          <div class="nav"><span class="ic">🔍</span>Search</div>
+          <div class="nav"><span class="ic">▤</span>Library</div>
+          <div class="nav"><span class="ic">⤓</span>Downloads</div>
+          <div class="sb-sec">Playlists</div>
+          <div class="nav"><span class="ic">♫</span>Driving Mix</div>
+          <div class="nav"><span class="ic">♫</span>Late Night Drive</div>
+          <div class="nav"><span class="ic">♫</span>Workout</div>
+          <div class="nav" style="color:var(--faint); font-size:11px; padding:6px 10px">See all →</div>
+          <div class="sb-foot">
+            <div class="sb-user">
+              <div class="av a3"></div>
+              <div class="nm"><b>rapid</b><span>music.fuge.dev</span></div>
+              <span style="color:var(--dim)">⚙</span>
+            </div>
+          </div>
+        </div>
+        <div style="flex:1; min-width:0; display:flex; flex-direction:column; position:relative">
+          <div class="wamb" style="flex:1; overflow:hidden; padding:18px 22px; background:linear-gradient(160deg, rgba(232,162,74,.13), rgba(15,15,17,0) 55%)">
+            <div style="font-size:17px; font-weight:800; margin-bottom:14px">Good evening, rapid</div>
+            <div class="hero" style="height:120px">
+              <div class="hbg a1"></div><div class="hfade"></div>
+              <div class="hc">
+                <div class="t"><span class="tag">Resume</span><b style="font-size:17px">Night Roads</b><span>Cassette Summer — 42:18 left in album</span></div>
+                <div class="hplay" style="width:40px; height:40px; font-size:15px">▶</div>
+              </div>
+            </div>
+            <div class="rowh"><b>Recently played</b><a>See all</a></div>
+            <div class="hrow" style="gap:14px">
+              <div class="acard" style="width:104px"><div class="cv a2"></div><b>Modem Prayer</b><span>Modem Choir</span></div>
+              <div class="acard" style="width:104px"><div class="cv a3"></div><b>Chrome Sunset</b><span>Vhs Youth</span></div>
+              <div class="acard" style="width:104px"><div class="cv a4"></div><b>Last Exit North</b><span>Modem Choir</span></div>
+              <div class="acard" style="width:104px"><div class="cv a5"></div><b>Ghost Signal</b><span>Antenna</span></div>
+            </div>
+          </div>
+          <div class="minibar">
+            <div class="cov a2"></div>
+            <div class="mt"><div style="display:flex; align-items:center; gap:6px; min-width:0"><b style="flex:1; min-width:0">Static Bloom</b><span class="qchip">320 MP3</span></div><span>Cassette Summer</span></div>
+            <div class="mb-ctr">
+              <div class="mb-ctrl"><span>⟲</span><span>⏮</span><span class="big">⏸</span><span>⏭</span><span>⟳</span></div>
+              <div style="display:flex; align-items:center; gap:8px; width:100%">
+                <span style="font-size:9.5px; color:var(--faint)">1:24</span>
+                <div class="seek"><i style="width:38%"></i><b style="left:38%"></b></div>
+                <span style="font-size:9.5px; color:var(--faint)">-2:47</span>
+              </div>
+            </div>
+            <div class="mb-right"><div class="viz"><i style="height:6px"></i><i style="height:12px"></i><i style="height:4px"></i><i style="height:14px"></i><i style="height:8px"></i></div><span>🔊</span><span>☰</span><span>⤢</span></div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+  <div>
+    <div class="plabel">Wallet / clamshell foldable (Z Flip class) — open</div>
+    <div class="pdesc">Folds top–bottom, so opening grows <b>height, not width</b> (~380 wide either way, ≈2× the height) — this is the style where the <i>height</i> is what changes. Always compact: phone layout, centered player — here with twice the vertical room. Cropped to the center of the tall screen.</div>
+    <div class="tablet" style="width:300px; height:680px; position:relative">
+      <div class="amb" style="position:absolute; inset:-30px; z-index:0; filter:blur(40px) saturate(1.5); opacity:.5; background:radial-gradient(circle at 70% 20%, #4ac3e8, #24507a 55%, #101c2e)"></div>
+      <div class="statusbar" style="position:relative; z-index:1; padding:8px 16px 0">9:41 <span>📶 &nbsp;🔋</span></div>
+      <div style="position:relative; z-index:1; flex:1; display:flex; flex-direction:column; align-items:center; justify-content:center; gap:12px; padding:0 24px">
+        <div class="a2" style="width:170px; height:170px; border-radius:14px; box-shadow:0 16px 46px rgba(0,0,0,.6)"></div>
+        <div style="text-align:center">
+          <div style="font-size:14px; font-weight:800">Static Bloom</div>
+          <div style="font-size:11px; color:var(--dim)">Cassette Summer</div>
+        </div>
+        <div style="display:flex; align-items:center; gap:10px; width:100%">
+          <span style="font-size:9.5px; color:var(--faint)">1:24</span>
+          <div class="seek" style="flex:1"><i style="width:38%"></i><b style="left:38%"></b></div>
+          <span style="font-size:9.5px; color:var(--faint)">-2:47</span>
+        </div>
+        <div class="controls"><span class="c sm">⟲</span><span class="c">⏮</span><span class="c big">⏸</span><span class="c">⏭</span><span class="c sm">⟳</span></div>
+      </div>
+    </div>
+  </div>
+  <div>
+    <div class="plabel">Tablet, portrait (~720) — home</div>
+    <div class="pdesc">The canonical <b>medium</b> frame. Same shell the opened foldable keeps (frame 2), same rules, same ambience (hero = source). Wider content: hero and rows reflow to larger multi-up rows. Cropped to top of screen.</div>
+    <div class="tablet" style="width:720px; height:500px">
+      <div class="statusbar" style="padding:8px 28px 0">9:41 <span>📶 &nbsp;🔋</span></div>
+      <div style="flex:1; display:flex; flex-direction:column; min-height:0">
+        <div class="phead">Good evening <span class="spacer"></span><span class="act">⚙</span></div>
+        <div style="flex:1; overflow:hidden; padding:2px 22px 8px">
+          <div class="hero" style="height:118px">
+            <div class="hbg a1"></div><div class="hfade"></div>
+            <div class="hc">
+              <div class="t"><span class="tag">Resume</span><b style="font-size:17px">Night Roads</b><span>Cassette Summer — 42:18 left in album</span></div>
+              <div class="hplay" style="width:40px; height:40px; font-size:15px">▶</div>
+            </div>
+          </div>
+          <div class="rowh"><b>Recently played</b><a>See all</a></div>
+          <div class="hrow" style="gap:14px">
+            <div class="acard" style="width:104px"><div class="cv a1"></div><b>Night Roads</b><span>Cassette Summer</span></div>
+            <div class="acard" style="width:104px"><div class="cv a2"></div><b>Modem Prayer</b><span>Modem Choir</span></div>
+            <div class="acard" style="width:104px"><div class="cv a3"></div><b>Chrome Sunset</b><span>Vhs Youth</span></div>
+            <div class="acard" style="width:104px"><div class="cv a4"></div><b>Last Exit North</b><span>Modem Choir</span></div>
+            <div class="acard" style="width:104px"><div class="cv a5"></div><b>Ghost Signal</b><span>Antenna</span></div>
+          </div>
+        </div>
+        <div class="minicard" style="margin:4px 18px 8px">
+          <div class="cov a2"></div>
+          <div class="mt"><div style="display:flex; align-items:center; gap:6px; min-width:0"><b style="flex:1; min-width:0">Static Bloom</b><span class="qchip">320 MP3</span></div><span>Cassette Summer</span></div>
+          <span class="pbtn">⏸</span>
+          <div class="mc-prog"></div>
+        </div>
+        <div class="tabbar">
+          <div class="tab on"><span class="ic">⌂</span>Home</div>
+          <div class="tab"><span class="ic">🔍</span>Search</div>
+          <div class="tab"><span class="ic">▤</span>Library</div>
+          <div class="tab"><span class="ic">⤓</span>Downloads</div>
+        </div>
+      </div>
+    </div>
+  </div>
+  <div>
+    <div class="plabel">Tablet, landscape (~1120) — home — widest device</div>
+    <div class="pdesc">The tablet really is the widest thing in the matrix (1120+ vs the foldable's ~850) — but both are "expanded", so they share this exact desktop shell. The tablet simply has more room: the row shows more cards per row. If the foldable-open frame above looks right, this one does too.</div>
+    <div class="tablet" style="width:1120px; height:500px">
+      <div style="display:flex; flex:1; min-height:0">
+        <div class="sidebar" style="border-right:1px solid var(--line)">
+          <div class="logo"><div class="mark">G</div>Greenfield</div>
+          <div class="nav on"><span class="ic">⌂</span>Home</div>
+          <div class="nav"><span class="ic">🔍</span>Search</div>
+          <div class="nav"><span class="ic">▤</span>Library</div>
+          <div class="nav"><span class="ic">⤓</span>Downloads</div>
+          <div class="sb-sec">Playlists</div>
+          <div class="nav"><span class="ic">♫</span>Driving Mix</div>
+          <div class="nav"><span class="ic">♫</span>Late Night Drive</div>
+          <div class="nav"><span class="ic">♫</span>Workout</div>
+          <div class="nav" style="color:var(--faint); font-size:11px; padding:6px 10px">See all →</div>
+          <div class="sb-foot">
+            <div class="sb-user">
+              <div class="av a3"></div>
+              <div class="nm"><b>rapid</b><span>music.fuge.dev</span></div>
+              <span style="color:var(--dim)">⚙</span>
+            </div>
+          </div>
+        </div>
+        <div style="flex:1; min-width:0; display:flex; flex-direction:column; position:relative">
+          <div class="wamb" style="flex:1; overflow:hidden; padding:18px 22px; background:linear-gradient(160deg, rgba(232,162,74,.13), rgba(15,15,17,0) 55%)">
+            <div style="font-size:17px; font-weight:800; margin-bottom:14px">Good evening, rapid</div>
+            <div class="hero" style="height:120px">
+              <div class="hbg a1"></div><div class="hfade"></div>
+              <div class="hc">
+                <div class="t"><span class="tag">Resume</span><b style="font-size:17px">Night Roads</b><span>Cassette Summer — 42:18 left in album</span></div>
+                <div class="hplay" style="width:40px; height:40px; font-size:15px">▶</div>
+              </div>
+            </div>
+            <div class="rowh"><b>Recently played</b><a>See all</a></div>
+            <div class="hrow" style="gap:14px">
+              <div class="acard" style="width:104px"><div class="cv a2"></div><b>Modem Prayer</b><span>Modem Choir</span></div>
+              <div class="acard" style="width:104px"><div class="cv a3"></div><b>Chrome Sunset</b><span>Vhs Youth</span></div>
+              <div class="acard" style="width:104px"><div class="cv a4"></div><b>Last Exit North</b><span>Modem Choir</span></div>
+              <div class="acard" style="width:104px"><div class="cv a5"></div><b>Ghost Signal</b><span>Antenna</span></div>
+              <div class="acard" style="width:104px"><div class="cv a1"></div><b>Tape Hiss</b><span>Cassette Summer</span></div>
+              <div class="acard" style="width:104px"><div class="cv a4"></div><b>Deep Cuts</b><span>Modem Choir</span></div>
+            </div>
+          </div>
+          <div class="minibar">
+            <div class="cov a2"></div>
+            <div class="mt"><div style="display:flex; align-items:center; gap:6px; min-width:0"><b style="flex:1; min-width:0">Static Bloom</b><span class="qchip">320 MP3</span></div><span>Cassette Summer</span></div>
+            <div class="mb-ctr">
+              <div class="mb-ctrl"><span>⟲</span><span>⏮</span><span class="big">⏸</span><span>⏭</span><span>⟳</span></div>
+              <div style="display:flex; align-items:center; gap:8px; width:100%">
+                <span style="font-size:9.5px; color:var(--faint)">1:24</span>
+                <div class="seek"><i style="width:38%"></i><b style="left:38%"></b></div>
+                <span style="font-size:9.5px; color:var(--faint)">-2:47</span>
+              </div>
+            </div>
+            <div class="mb-right"><div class="viz"><i style="height:6px"></i><i style="height:12px"></i><i style="height:4px"></i><i style="height:14px"></i><i style="height:8px"></i></div><span>🔊</span><span>☰</span><span>⤢</span></div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+  <div>
+    <div class="plabel">Medium full player — foldable open portrait <i>or</i> tablet portrait (~730)</div>
+    <div class="pdesc">Both medium-width devices get the <b>split</b> player — the left column (cover + controls) is <b>deliberately narrower</b> than the right panel, because Lyrics / Queue hold more information (same balance as desktop). It fits at ~730dp, as proven here. Phones stay cover-centered. Same player, either device. Cropped to the top of the square screen.</div>
+    <div class="tablet" style="width:720px; height:440px">
+      <div style="flex:1; display:flex; position:relative; min-height:0">
+        <div class="amb" style="position:absolute; inset:-24px; filter:blur(40px) saturate(1.5); opacity:.45; background:radial-gradient(circle at 70% 20%, #4ac3e8, #24507a 55%, #101c2e)"></div>
+        <div style="width:300px; flex:none; position:relative; z-index:1; display:flex; flex-direction:column; padding:14px 20px 16px">
+          <div style="position:relative; display:flex; align-items:center; flex:none; height:18px"><span style="color:var(--dim); font-size:15px">⌃</span><span style="position:absolute; left:50%; transform:translateX(-50%); font-size:10px; letter-spacing:.12em; text-transform:uppercase; color:var(--dim)">Now playing</span><span style="margin-left:auto; color:var(--dim); font-size:14px; width:16px; text-align:center">⤢</span></div>
+          <div style="flex:none; display:flex; justify-content:center; padding-top:8px"><span class="qchip">320 MP3</span></div>
+          <div style="flex:1; display:flex; flex-direction:column; align-items:center; justify-content:center; gap:12px; min-height:0">
+            <div class="a2" style="width:160px; height:160px; border-radius:14px; box-shadow:0 16px 46px rgba(0,0,0,.6)"></div>
+            <div style="text-align:center">
+              <div style="font-size:15px; font-weight:800">Static Bloom</div>
+              <div style="font-size:11.5px; color:var(--dim)">Cassette Summer · Night Roads</div>
+            </div>
+            <div style="display:flex; align-items:center; gap:10px; width:100%; max-width:330px">
+              <span style="font-size:9.5px; color:var(--faint)">1:24</span>
+              <div class="seek" style="flex:1"><i style="width:38%"></i><b style="left:38%"></b></div>
+              <span style="font-size:9.5px; color:var(--faint)">-2:47</span>
+            </div>
+            <div class="controls"><span class="c sm">⟲</span><span class="c">⏮</span><span class="c big">⏸</span><span class="c">⏭</span><span class="c sm">⟳</span></div>
+          </div>
+        </div>
+        <div class="pnr" style="flex:1; position:relative; z-index:1; border-left:1px solid var(--line); background:rgba(12,12,15,.82); backdrop-filter:blur(8px); display:flex; flex-direction:column; padding:16px">
+          <div class="tabs2"><span class="tab2 on">Lyrics</span><span class="tab2">Queue</span></div>
+          <div class="lyrics" style="flex:1">
+            <div>Headlights cutting through the rain</div>
+            <div>Radio static and the sound of your name</div>
+            <div class="active">We drive all night, we never slow down</div>
+            <div>Every exit sign a different town</div>
+            <div>The engine hums a lullaby</div>
+            <div>and the dashboard lights glow low</div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- ================= 03 AUTH ================= -->
+<h2 id="s3">03 · Auth</h2>
+<div class="sec-sub">Three auth modes per server: <b>API token (recommended)</b> · auth token · legacy username/password. Legacy u/p stays on all platforms. Servers are managed in a list; each has its own namespaced cache.</div>
+<div class="gallery">
+  <div>
+    <div class="plabel">Server list</div>
+    <div class="pdesc">First run is an empty state with a big "Add server" button. Multiple servers switchable at any time.</div>
+    <div class="phone">
+      <div class="statusbar">9:41 <span>📶 &nbsp;🔋</span></div>
+      <div class="pbody">
+        <div class="phead" style="font-size:18px">Choose a server</div>
+        <div class="scroll">
+          <div class="listrow" style="background:var(--elev); margin-bottom:8px; border:1px solid rgba(45,212,191,.35)">
+            <div class="cov a1" style="border-radius:50%; width:40px; height:40px"></div>
+            <div class="tt"><b>Fuge Home</b><span>music.fuge.dev · API token</span></div>
+            <span style="color:var(--accent)">✓</span>
+          </div>
+          <div class="listrow" style="background:var(--elev); margin-bottom:12px">
+            <div class="cov a2" style="border-radius:50%; width:40px; height:40px"></div>
+            <div class="tt"><b>Vibe Station</b><span>vibe.example.com · legacy u/p</span></div>
+            <span class="act">›</span>
+          </div>
+          <div class="btn ghost" style="width:100%; justify-content:center; border:1px dashed var(--line)">＋ &nbsp;Add server</div>
+        </div>
+      </div>
+    </div>
+  </div>
+  <div>
+    <div class="plabel">Add server</div>
+    <div class="pdesc">Auth mode selector; only the fields for the chosen mode are shown. API token recommended, with a hint pointing at server settings.</div>
+    <div class="phone">
+      <div class="statusbar">9:41 <span>📶 &nbsp;🔋</span></div>
+      <div class="pbody">
+        <div class="phead"><span class="back">‹</span>Add server<span class="spacer"></span></div>
+        <div class="scroll">
+          <div style="font-size:10px; letter-spacing:.08em; text-transform:uppercase; color:var(--faint); margin:2px 0 6px">Name</div>
+          <div class="input focus" style="margin-bottom:12px">Fuge Home</div>
+          <div style="font-size:10px; letter-spacing:.08em; text-transform:uppercase; color:var(--faint); margin:2px 0 6px">URL</div>
+          <div class="input" style="margin-bottom:14px">https://music.fuge.dev</div>
+          <div style="font-size:10px; letter-spacing:.08em; text-transform:uppercase; color:var(--faint); margin:2px 0 6px">Authentication</div>
+          <div class="seg" style="margin-bottom:8px">
+            <span class="on">API token</span><span>Token</span><span>Legacy u/p</span>
+          </div>
+          <div style="font-size:10px; color:var(--faint); line-height:1.5; margin-bottom:12px">Recommended. Create one in your server's account settings — it never expires and works on all clients.</div>
+          <div style="font-size:10px; letter-spacing:.08em; text-transform:uppercase; color:var(--faint); margin:2px 0 6px">API token</div>
+          <div class="input">••••••••••••••••••••</div>
+        </div>
+        <div style="flex:none; padding:12px 16px 16px">
+          <div class="btn" style="width:100%; justify-content:center">Connect</div>
+        </div>
+      </div>
+    </div>
+  </div>
+  <div>
+    <div class="plabel">Login — legacy u/p with error</div>
+    <div class="pdesc">Credentials entered per attempt (never stored raw). Error is a visible inline banner, not a toast that vanishes.</div>
+    <div class="phone">
+      <div class="statusbar">9:41 <span>📶 &nbsp;🔋</span></div>
+      <div class="pbody">
+        <div class="phead"><span class="back">‹</span>Vibe Station<span class="spacer"></span></div>
+        <div class="scroll">
+          <div class="listrow" style="margin-bottom:14px">
+            <div class="cov a2" style="border-radius:50%; width:44px; height:44px"></div>
+            <div class="tt"><b>vibe.example.com</b><span>Legacy username / password</span></div>
+          </div>
+          <div style="font-size:10px; letter-spacing:.08em; text-transform:uppercase; color:var(--faint); margin:2px 0 6px">Username</div>
+          <div class="input" style="margin-bottom:12px">rapid</div>
+          <div style="font-size:10px; letter-spacing:.08em; text-transform:uppercase; color:var(--faint); margin:2px 0 6px">Password</div>
+          <div class="input">••••••••••</div>
+          <div class="banner off" style="margin-top:14px">⚠ &nbsp;401 — wrong username or password. Try again.</div>
+        </div>
+        <div style="flex:none; padding:12px 16px 16px">
+          <div class="btn" style="width:100%; justify-content:center">Connect</div>
+        </div>
+      </div>
+    </div>
+  </div>
+  <div>
+    <div class="plabel">Desktop — connect dialog</div>
+    <div class="pdesc">Desktop auth is a modal dialog over the (empty) window, same form as mobile.</div>
+    <div class="win" style="width:520px; height:360px; position:relative">
+      <div class="wtitle"><div class="dot"></div><div class="dot"></div><div class="dot"></div><span>Greenfield</span></div>
+      <div class="winbody" style="position:relative; flex:1">
+        <div style="flex:1; display:flex; flex-direction:column; align-items:center; justify-content:center; gap:10px; background:rgba(10,10,12,.75)">
+          <div style="font-size:15px; font-weight:700">Not connected</div>
+          <div style="font-size:11.5px; color:var(--dim); margin-bottom:6px">Add a server to start listening.</div>
+          <div class="dialog" style="width:320px">
+            <h3>Add server</h3>
+            <div class="input" style="margin-bottom:8px">https://music.fuge.dev</div>
+            <div class="seg" style="margin-bottom:8px"><span class="on">API token</span><span>Token</span><span>Legacy u/p</span></div>
+            <div class="input" style="margin-bottom:12px">••••••••••••••••••••</div>
+            <div class="drow"><span class="btn ghost" style="font-size:11px; padding:7px 12px">Cancel</span><span class="btn" style="font-size:11px; padding:7px 12px">Connect</span></div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- ================= 04 HOME ================= -->
+<h2 id="s4">04 · Home</h2>
+<div class="sec-sub">One scrollable page of horizontal rows — no expand/collapse. Hero banner (resume / featured) drives the ambience on this screen. Rows: Recently played, Most played, Playlists, New arrivals, Random mix.</div>
+<div class="gallery">
+  <div>
+    <div class="plabel">Mobile home</div>
+    <div class="pdesc">Ambient blur behind content comes from the hero artwork (a1) — stable while you're on Home, animated crossfade when the hero item changes.</div>
+    <div class="phone" style="position:relative">
+      <div class="amb" style="position:absolute; inset:-30px; z-index:0; filter:blur(46px) saturate(1.4); opacity:.5; background:radial-gradient(circle at 30% 20%, #e8a24a, #7a3b2e 55%, #241512)"></div>
+      <div class="statusbar" style="position:relative; z-index:1">9:41 <span>📶 &nbsp;🔋</span></div>
+      <div class="pbody" style="position:relative; z-index:1">
+        <div class="phead">Good evening <span class="spacer"></span><span class="act">⚙</span></div>
+        <div class="scroll">
+          <div class="hero">
+            <div class="hbg a1"></div><div class="hfade"></div>
+            <div class="hc">
+              <div class="t"><span class="tag">Resume</span><b>Night Roads</b><span>Cassette Summer — 42:18 left</span></div>
+              <div class="hplay">▶</div>
+            </div>
+          </div>
+          <div class="rowh"><b>Recently played</b><a>See all</a></div>
+          <div class="hrow" style="margin-bottom:14px">
+            <div class="acard"><div class="cv a1"></div><b>Night Roads</b><span>Cassette Summer</span></div>
+            <div class="acard"><div class="cv a2"></div><b>Modem Prayer</b><span>Modem Choir</span></div>
+            <div class="acard"><div class="cv a3"></div><b>Chrome Sunset</b><span>Vhs Youth</span></div>
+            <div class="acard"><div class="cv a4"></div><b>Last Exit North</b><span>Modem Choir</span></div>
+          </div>
+          <div class="rowh"><b>Playlists</b><a>See all</a></div>
+          <div class="hrow">
+            <div class="acard"><div class="cv a5"></div><b>Driving Mix</b><span>24 tracks</span></div>
+            <div class="acard"><div class="cv a3"></div><b>Late Night</b><span>41 tracks</span></div>
+            <div class="acard"><div class="cv a2"></div><b>Focus</b><span>18 tracks</span></div>
+          </div>
+        </div>
+        <div class="minicard">
+          <div class="cov a2"></div>
+          <div class="mt"><div style="display:flex; align-items:center; gap:6px; min-width:0"><b style="flex:1; min-width:0">Static Bloom</b><span class="qchip">320 MP3</span></div><span>Cassette Summer</span></div>
+          <span class="pbtn">⏸</span>
+          <div class="mc-prog"></div>
+        </div>
+        <div class="tabbar">
+          <div class="tab on"><span class="ic">⌂</span>Home</div>
+          <div class="tab"><span class="ic">🔍</span>Search</div>
+          <div class="tab"><span class="ic">▤</span>Library</div>
+          <div class="tab"><span class="ic">⤓</span>Downloads</div>
+        </div>
+      </div>
+    </div>
+  </div>
+  <div>
+    <div class="plabel">Desktop home</div>
+    <div class="pdesc">Denser rows, wider hero. Ambience: subtle two-color gradient behind the header area only — never behind dense rows.</div>
+    <div class="win" style="width:700px; height:470px">
+      <div class="wtitle"><div class="dot"></div><div class="dot"></div><div class="dot"></div><span>Greenfield</span></div>
+      <div class="winbody">
+        <div class="sidebar">
+          <div class="logo"><div class="mark">G</div>Greenfield</div>
+          <div class="nav on"><span class="ic">⌂</span>Home</div>
+          <div class="nav"><span class="ic">🔍</span>Search</div>
+          <div class="nav"><span class="ic">▤</span>Library</div>
+          <div class="nav"><span class="ic">⤓</span>Downloads</div>
+          <div class="sb-sec">Playlists</div>
+          <div class="nav"><span class="ic">♫</span>Driving Mix</div>
+          <div class="nav"><span class="ic">♫</span>Late Night Drive</div>
+          <div class="nav"><span class="ic">♫</span>Workout</div>
+          <div class="nav" style="color:var(--faint); font-size:11px; padding:6px 10px">See all →</div>
+          <div class="sb-foot">
+            <div class="sb-user">
+              <div class="av a3"></div>
+              <div class="nm"><b>rapid</b><span>music.fuge.dev</span></div>
+              <span style="color:var(--dim)">⚙</span>
+            </div>
+          </div>
+        </div>
+        <div class="wmain">
+          <div class="wscroll wamb" style="background:linear-gradient(160deg, rgba(232,162,74,.13), rgba(15,15,17,0) 55%)">
+            <div style="font-size:17px; font-weight:800; margin-bottom:14px">Good evening, rapid</div>
+            <div class="hero" style="height:130px">
+              <div class="hbg a1"></div><div class="hfade"></div>
+              <div class="hc">
+                <div class="t"><span class="tag">Resume</span><b style="font-size:18px">Night Roads</b><span>Cassette Summer — 42:18 left in album</span></div>
+                <div class="hplay" style="width:42px; height:42px; font-size:15px">▶</div>
+              </div>
+            </div>
+            <div class="rowh"><b>Recently played</b><a>See all</a></div>
+            <div class="hrow" style="gap:14px; margin-bottom:14px">
+              <div class="acard" style="width:104px"><div class="cv a1"></div><b>Night Roads</b><span>Cassette Summer</span></div>
+              <div class="acard" style="width:104px"><div class="cv a2"></div><b>Modem Prayer</b><span>Modem Choir</span></div>
+              <div class="acard" style="width:104px"><div class="cv a3"></div><b>Chrome Sunset</b><span>Vhs Youth</span></div>
+              <div class="acard" style="width:104px"><div class="cv a4"></div><b>Last Exit North</b><span>Modem Choir</span></div>
+              <div class="acard" style="width:104px"><div class="cv a5"></div><b>Ghost Signal</b><span>Antenna</span></div>
+            </div>
+            <div class="rowh"><b>Playlists</b><a>See all</a></div>
+            <div class="hrow" style="gap:14px">
+              <div class="acard" style="width:104px"><div class="cv a5"></div><b>Driving Mix</b><span>24 tracks</span></div>
+              <div class="acard" style="width:104px"><div class="cv a3"></div><b>Late Night</b><span>41 tracks</span></div>
+              <div class="acard" style="width:104px"><div class="cv a2"></div><b>Focus</b><span>18 tracks</span></div>
+              <div class="acard" style="width:104px"><div class="cv a4"></div><b>Rainy Days</b><span>9 tracks</span></div>
+            </div>
+          </div>
+          <div class="minibar">
+            <div class="cov a2"></div>
+            <div class="mt"><div style="display:flex; align-items:center; gap:6px; min-width:0"><b style="flex:1; min-width:0">Static Bloom</b><span class="qchip">320 MP3</span></div><span>Cassette Summer</span></div>
+            <div class="mb-ctr">
+              <div class="mb-ctrl"><span>⟲</span><span>⏮</span><span class="big">⏸</span><span>⏭</span><span>⟳</span></div>
+              <div style="display:flex; align-items:center; gap:8px; width:100%">
+                <span style="font-size:9.5px; color:var(--faint)">1:24</span>
+                <div class="seek"><i style="width:38%"></i><b style="left:38%"></b></div>
+                <span style="font-size:9.5px; color:var(--faint)">-2:47</span>
+              </div>
+            </div>
+            <div class="mb-right">
+              <div class="viz"><i style="height:6px"></i><i style="height:12px"></i><i style="height:4px"></i><i style="height:14px"></i><i style="height:8px"></i></div>
+              <span>🔊</span><span>☰</span><span>⤢</span>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- ================= 05 SEARCH ================= -->
+<h2 id="s5">05 · Search</h2>
+<div class="sec-sub">One input, Songs / Albums / Artists result tabs. Debounced, server-side (OpenSubsonic search2). No local index in v1.</div>
+<div class="gallery">
+  <div>
+    <div class="plabel">Search — results</div>
+    <div class="pdesc">Songs tab active. Results are Spotify-style rows; current track is accented.</div>
+    <div class="phone">
+      <div class="statusbar">9:41 <span>📶 &nbsp;🔋</span></div>
+      <div class="pbody">
+        <div style="flex:none; padding:6px 16px 10px">
+          <div class="input focus">🔍 &nbsp;static</div>
+          <div class="seg" style="margin-top:10px"><span class="on">Songs</span><span>Albums</span><span>Artists</span></div>
+        </div>
+        <div class="scroll">
+          <div class="track cur"><span class="idx">▶</span><div class="cov a2"></div><div class="tt"><b>Static Bloom</b><span>Cassette Summer</span></div><span class="dur">3:11</span></div>
+          <div class="track"><span class="idx">1</span><div class="cov a3"></div><div class="tt"><b>Static (Remix)</b><span>Antenna</span></div><span class="dur">4:02</span></div>
+          <div class="track"><span class="idx">2</span><div class="cov a4"></div><div class="tt"><b>Radio Static</b><span>Vhs Youth</span></div><span class="dur">2:58</span></div>
+          <div class="track"><span class="idx">3</span><div class="cov a5"></div><div class="tt"><b>Static City</b><span>Modem Choir</span></div><span class="dur">3:44</span></div>
+          <div class="track"><span class="idx">4</span><div class="cov a1"></div><div class="tt"><b>Static Hymn</b><span>Cassette Summer</span></div><span class="dur">5:12</span></div>
+        </div>
+        <div class="minicard">
+          <div class="cov a2"></div>
+          <div class="mt"><div style="display:flex; align-items:center; gap:6px; min-width:0"><b style="flex:1; min-width:0">Static Bloom</b><span class="qchip">320 MP3</span></div><span>Cassette Summer</span></div>
+          <span class="pbtn">⏸</span>
+          <div class="mc-prog"></div>
+        </div>
+        <div class="tabbar">
+          <div class="tab"><span class="ic">⌂</span>Home</div>
+          <div class="tab on"><span class="ic">🔍</span>Search</div>
+          <div class="tab"><span class="ic">▤</span>Library</div>
+          <div class="tab"><span class="ic">⤓</span>Downloads</div>
+        </div>
+      </div>
+    </div>
+  </div>
+  <div>
+    <div class="plabel">Search — empty state</div>
+    <div class="pdesc">Before typing. No results gets the same treatment with the query quoted. (The "Browse downloads" secondary action lives on the *error* state, not here — see System states.)</div>
+    <div class="phone">
+      <div class="statusbar">9:41 <span>📶 &nbsp;🔋</span></div>
+      <div class="pbody">
+        <div style="flex:none; padding:6px 16px 10px">
+          <div class="input">🔍 &nbsp;Search songs, albums, artists…</div>
+        </div>
+        <div class="scroll">
+          <div class="empty">
+            <div class="eic">🔍</div>
+            <b>Search your library</b>
+            <span>Type to find songs, albums and artists.<br>Search runs on the server — it finds what<br>your library contains.</span>
+          </div>
+        </div>
+        <div class="minicard">
+          <div class="cov a2"></div>
+          <div class="mt"><div style="display:flex; align-items:center; gap:6px; min-width:0"><b style="flex:1; min-width:0">Static Bloom</b><span class="qchip">320 MP3</span></div><span>Cassette Summer</span></div>
+          <span class="pbtn">⏸</span>
+          <div class="mc-prog"></div>
+        </div>
+        <div class="tabbar">
+          <div class="tab"><span class="ic">⌂</span>Home</div>
+          <div class="tab on"><span class="ic">🔍</span>Search</div>
+          <div class="tab"><span class="ic">▤</span>Library</div>
+          <div class="tab"><span class="ic">⤓</span>Downloads</div>
+        </div>
+      </div>
+    </div>
+  </div>
+  <div>
+    <div class="plabel">Desktop — search</div>
+    <div class="pdesc">Same search, two-column result layout on wide screens. Album results are <b>compact list rows</b> (small cover + text) — no big album tiles in a results column.</div>
+    <div class="win" style="width:700px; height:400px">
+      <div class="wtitle"><div class="dot"></div><div class="dot"></div><div class="dot"></div><span>Greenfield</span></div>
+      <div class="winbody">
+        <div class="sidebar">
+          <div class="logo"><div class="mark">G</div>Greenfield</div>
+          <div class="nav"><span class="ic">⌂</span>Home</div>
+          <div class="nav on"><span class="ic">🔍</span>Search</div>
+          <div class="nav"><span class="ic">▤</span>Library</div>
+          <div class="nav"><span class="ic">⤓</span>Downloads</div>
+          <div class="sb-sec">Playlists</div>
+          <div class="nav"><span class="ic">♫</span>Driving Mix</div>
+          <div class="nav"><span class="ic">♫</span>Late Night Drive</div>
+          <div class="nav"><span class="ic">♫</span>Workout</div>
+          <div class="nav" style="color:var(--faint); font-size:11px; padding:6px 10px">See all →</div>
+        </div>
+        <div class="wmain">
+          <div class="wscroll">
+            <div class="input focus" style="max-width:340px; margin-bottom:12px">🔍 &nbsp;static</div>
+            <div class="wtabs"><span class="wt on">Songs</span><span class="wt">Albums</span><span class="wt">Artists</span></div>
+            <div style="display:flex; gap:24px">
+              <div style="flex:1">
+                <div class="track cur"><span class="idx">▶</span><div class="cov a2"></div><div class="tt"><b>Static Bloom</b><span>Cassette Summer</span></div><span class="dur">3:11</span></div>
+                <div class="track"><span class="idx">1</span><div class="cov a3"></div><div class="tt"><b>Static (Remix)</b><span>Antenna</span></div><span class="dur">4:02</span></div>
+                <div class="track"><span class="idx">2</span><div class="cov a4"></div><div class="tt"><b>Radio Static</b><span>Vhs Youth</span></div><span class="dur">2:58</span></div>
+                <div class="track"><span class="idx">3</span><div class="cov a5"></div><div class="tt"><b>Static City</b><span>Modem Choir</span></div><span class="dur">3:44</span></div>
+              </div>
+              <div style="width:220px; flex:none">
+                <div class="rowh" style="margin:0 0 8px"><b>Albums</b></div>
+                <div class="listrow" style="background:var(--elev); margin-bottom:6px"><div class="cov a2" style="width:34px; height:34px; border-radius:7px"></div><div class="tt"><b>Modem Prayer</b><span>Modem Choir</span></div></div>
+                <div class="listrow" style="background:var(--elev)"><div class="cov a1" style="width:34px; height:34px; border-radius:7px"></div><div class="tt"><b>Night Roads</b><span>Cassette Summer</span></div></div>
+              </div>
+            </div>
+          </div>
+          <div class="minibar">
+            <div class="cov a2"></div>
+            <div class="mt"><div style="display:flex; align-items:center; gap:6px; min-width:0"><b style="flex:1; min-width:0">Static Bloom</b><span class="qchip">320 MP3</span></div><span>Cassette Summer</span></div>
+            <div class="mb-ctr">
+              <div class="mb-ctrl"><span>⟲</span><span>⏮</span><span class="big">⏸</span><span>⏭</span><span>⟳</span></div>
+              <div style="display:flex; align-items:center; gap:8px; width:100%">
+                <span style="font-size:9.5px; color:var(--faint)">1:24</span>
+                <div class="seek"><i style="width:38%"></i><b style="left:38%"></b></div>
+                <span style="font-size:9.5px; color:var(--faint)">-2:47</span>
+              </div>
+            </div>
+            <div class="mb-right"><div class="viz"><i style="height:6px"></i><i style="height:12px"></i><i style="height:4px"></i><i style="height:14px"></i><i style="height:8px"></i></div><span>🔊</span><span>☰</span><span>⤢</span></div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+
+
+<!-- ================= 06 LIBRARY ================= -->
+<h2 id="s6">06 · Library</h2>
+<div class="sec-sub">One tab per collection: Albums / Artists / <b>Tracks</b> / Favorites / Playlists — <b>tabs scroll horizontally on narrow widths, never wrap to a second line</b>. <b>Albums and Tracks both get a sort control</b> (Recent · A–Z · Artist · Year · Random). Grid on wide, list on compact. Server-side data, cached with TTL.</div>
+<div class="gallery">
+  <div>
+    <div class="plabel">Library — Albums (grid + sort)</div>
+    <div class="pdesc">Sort control: Recent · A–Z · Artist · Year · Random. Pull to refresh re-pulls from server.</div>
+    <div class="phone">
+      <div class="statusbar">9:41 <span>📶 &nbsp;🔋</span></div>
+      <div class="pbody">
+        <div class="phead">Library<span class="spacer"></span><span class="act">⇅</span></div>
+        <div style="flex:none; padding:0 16px 8px">
+          <div class="seg segx"><span class="on">Albums</span><span>Artists</span><span>Tracks</span><span>Favorites</span><span>Playlists</span></div>
+          <div style="display:flex; align-items:center; gap:8px; margin-top:8px">
+            <span style="font-size:9px; letter-spacing:.1em; text-transform:uppercase; color:var(--faint)">Sort</span>
+            <span class="sel">Recent ▾</span>
+          </div>
+        </div>
+        <div class="scroll">
+          <div class="grid" style="grid-template-columns:repeat(3,1fr)">
+            <div class="acard"><div class="cv a1"></div><b>Night Roads</b><span>Cassette Summer</span></div>
+            <div class="acard"><div class="cv a2"></div><b>Modem Prayer</b><span>Modem Choir</span></div>
+            <div class="acard"><div class="cv a3"></div><b>Chrome Sunset</b><span>Vhs Youth</span></div>
+            <div class="acard"><div class="cv a4"></div><b>Last Exit North</b><span>Modem Choir</span></div>
+            <div class="acard"><div class="cv a5"></div><b>Ghost Signal</b><span>Antenna</span></div>
+            <div class="acard"><div class="cv art"></div><b>No Cover</b><span>Unknown Artist</span></div>
+          </div>
+        </div>
+        <div class="minicard">
+          <div class="cov a2"></div>
+          <div class="mt"><div style="display:flex; align-items:center; gap:6px; min-width:0"><b style="flex:1; min-width:0">Static Bloom</b><span class="qchip">320 MP3</span></div><span>Cassette Summer</span></div>
+          <span class="pbtn">⏸</span>
+          <div class="mc-prog"></div>
+        </div>
+        <div class="tabbar">
+          <div class="tab"><span class="ic">⌂</span>Home</div>
+          <div class="tab"><span class="ic">🔍</span>Search</div>
+          <div class="tab on"><span class="ic">▤</span>Library</div>
+          <div class="tab"><span class="ic">⤓</span>Downloads</div>
+        </div>
+      </div>
+    </div>
+  </div>
+  <div>
+    <div class="plabel">Library — Tracks (list + sort)</div>
+    <div class="pdesc">The whole library as one track list — same sort control as Albums (shown: Random). Play / Shuffle the whole list from the header; long-press / right-click for the track menu.</div>
+    <div class="phone">
+      <div class="statusbar">9:41 <span>📶 &nbsp;🔋</span></div>
+      <div class="pbody">
+        <div class="phead">Library<span class="spacer"></span><span class="act">▶</span><span class="act">🔀</span></div>
+        <div style="flex:none; padding:0 16px 8px">
+          <div class="seg segx"><span>Albums</span><span>Artists</span><span class="on">Tracks</span><span>Favorites</span><span>Playlists</span></div>
+          <div style="display:flex; align-items:center; gap:8px; margin-top:8px">
+            <span style="font-size:9px; letter-spacing:.1em; text-transform:uppercase; color:var(--faint)">Sort</span>
+            <span class="sel">Random ▾</span>
+          </div>
+        </div>
+        <div class="scroll">
+          <div class="track"><span class="idx">1</span><div class="cov a2"></div><div class="tt"><b>Static Bloom</b><span>Cassette Summer</span></div><span class="dur">3:11</span></div>
+          <div class="track"><span class="idx">2</span><div class="cov a4"></div><div class="tt"><b>Radio Static</b><span>Vhs Youth</span></div><span class="dur">2:58</span></div>
+          <div class="track"><span class="idx">3</span><div class="cov a1"></div><div class="tt"><b>Night Roads</b><span>Cassette Summer</span></div><span class="dur">3:48</span></div>
+          <div class="track"><span class="idx">4</span><div class="cov a3"></div><div class="tt"><b>Chrome Sunset</b><span>Vhs Youth</span></div><span class="dur">4:02</span></div>
+          <div class="track"><span class="idx">5</span><div class="cov a5"></div><div class="tt"><b>Ghost Signal</b><span>Antenna</span></div><span class="dur">3:26</span></div>
+          <div class="track"><span class="idx">6</span><div class="cov a2"></div><div class="tt"><b>Deep Cuts</b><span>Modem Choir</span></div><span class="dur">3:55</span></div>
+        </div>
+        <div class="minicard">
+          <div class="cov a2"></div>
+          <div class="mt"><div style="display:flex; align-items:center; gap:6px; min-width:0"><b style="flex:1; min-width:0">Static Bloom</b><span class="qchip">320 MP3</span></div><span>Cassette Summer</span></div>
+          <span class="pbtn">⏸</span>
+          <div class="mc-prog"></div>
+        </div>
+        <div class="tabbar">
+          <div class="tab"><span class="ic">⌂</span>Home</div>
+          <div class="tab"><span class="ic">🔍</span>Search</div>
+          <div class="tab on"><span class="ic">▤</span>Library</div>
+          <div class="tab"><span class="ic">⤓</span>Downloads</div>
+        </div>
+      </div>
+    </div>
+  </div>
+  <div>
+    <div class="plabel">Library — Playlists tab</div>
+    <div class="pdesc">Server playlists. Local-only playlists are MAYBE (not v1) — they'd get a "device" badge here.</div>
+    <div class="phone">
+      <div class="statusbar">9:41 <span>📶 &nbsp;🔋</span></div>
+      <div class="pbody">
+        <div class="phead">Library<span class="spacer"></span><span class="act">＋</span></div>
+        <div style="flex:none; padding:0 16px 8px">
+          <div class="seg segx"><span>Albums</span><span>Artists</span><span>Tracks</span><span>Favorites</span><span class="on">Playlists</span></div>
+        </div>
+        <div class="scroll">
+          <div class="listrow" style="background:var(--elev); margin-bottom:8px">
+            <div class="cov a5"></div>
+            <div class="tt"><b>Driving Mix</b><span>24 tracks · 1:42:10 · updated 2d ago</span></div>
+            <span class="badge">⤓ 18/24</span>
+          </div>
+          <div class="listrow" style="background:var(--elev); margin-bottom:8px">
+            <div class="cov a3"></div>
+            <div class="tt"><b>Late Night</b><span>41 tracks · 2:51:33</span></div>
+            <span class="badge">✓ full</span>
+          </div>
+          <div class="listrow" style="background:var(--elev); margin-bottom:8px">
+            <div class="cov a2"></div>
+            <div class="tt"><b>Focus</b><span>18 tracks · 1:12:04</span></div>
+            <span class="act">⋯</span>
+          </div>
+          <div class="listrow" style="background:var(--elev)">
+            <div class="cov a4"></div>
+            <div class="tt"><b>Rainy Days</b><span>9 tracks · 34:21</span></div>
+            <span class="act">⋯</span>
+          </div>
+        </div>
+        <div class="minicard">
+          <div class="cov a2"></div>
+          <div class="mt"><div style="display:flex; align-items:center; gap:6px; min-width:0"><b style="flex:1; min-width:0">Static Bloom</b><span class="qchip">320 MP3</span></div><span>Cassette Summer</span></div>
+          <span class="pbtn">⏸</span>
+          <div class="mc-prog"></div>
+        </div>
+        <div class="tabbar">
+          <div class="tab"><span class="ic">⌂</span>Home</div>
+          <div class="tab"><span class="ic">🔍</span>Search</div>
+          <div class="tab on"><span class="ic">▤</span>Library</div>
+          <div class="tab"><span class="ic">⤓</span>Downloads</div>
+        </div>
+      </div>
+    </div>
+  </div>
+  <div>
+    <div class="plabel">Desktop — library (Artists)</div>
+    <div class="pdesc">Denser grid, alphabetical jump bar on the right (A–Z) — desktop-only affordance. Same tabs as mobile (incl. Tracks) and the same sort control, right-aligned.</div>
+    <div class="win" style="width:700px; height:400px">
+      <div class="wtitle"><div class="dot"></div><div class="dot"></div><div class="dot"></div><span>Greenfield</span></div>
+      <div class="winbody">
+        <div class="sidebar">
+          <div class="logo"><div class="mark">G</div>Greenfield</div>
+          <div class="nav"><span class="ic">⌂</span>Home</div>
+          <div class="nav"><span class="ic">🔍</span>Search</div>
+          <div class="nav on"><span class="ic">▤</span>Library</div>
+          <div class="nav"><span class="ic">⤓</span>Downloads</div>
+          <div class="sb-sec">Playlists</div>
+          <div class="nav"><span class="ic">♫</span>Driving Mix</div>
+          <div class="nav"><span class="ic">♫</span>Late Night Drive</div>
+          <div class="nav"><span class="ic">♫</span>Workout</div>
+          <div class="nav" style="color:var(--faint); font-size:11px; padding:6px 10px">See all →</div>
+        </div>
+        <div class="wmain">
+          <div class="wscroll">
+            <div style="display:flex; gap:18px">
+              <div style="flex:1">
+                <div style="display:flex; gap:14px; margin-bottom:12px; align-items:center">
+                  <span class="wt on">Albums</span><span class="wt on" style="background:var(--accent-dim)">Artists</span><span class="wt">Tracks</span><span class="wt">Favorites</span><span class="wt">Playlists</span>
+                  <span class="sel" style="margin-left:auto">A–Z ▾</span>
+                </div>
+                <div class="grid grid4">
+                  <div class="acard"><div class="cv" style="border-radius:50%; background:radial-gradient(circle at 40% 40%, #d4b06a, #6a4a2a)"></div><b>Antenna</b><span>4 albums</span></div>
+                  <div class="acard"><div class="cv" style="border-radius:50%; background:radial-gradient(circle at 40% 40%, #6ad4b0, #2a6a4a)"></div><b>Cassette Summer</b><span>2 albums</span></div>
+                  <div class="acard"><div class="cv" style="border-radius:50%; background:radial-gradient(circle at 40% 40%, #b06ad4, #4a2a6a)"></div><b>Modem Choir</b><span>3 albums</span></div>
+                  <div class="acard"><div class="cv" style="border-radius:50%; background:radial-gradient(circle at 40% 40%, #6a8ad4, #2a3a6a)"></div><b>Vhs Youth</b><span>1 album</span></div>
+                </div>
+              </div>
+              <div style="width:14px; display:flex; flex-direction:column; justify-content:space-between; font-size:8.5px; color:var(--faint); padding:4px 0">
+                <span>A</span><span>B</span><span>C</span><span style="color:var(--accent)">D</span><span>E</span><span>F</span><span>G</span><span>H</span><span>I</span><span>J</span>
+              </div>
+            </div>
+          </div>
+          <div class="minibar">
+            <div class="cov a2"></div>
+            <div class="mt"><div style="display:flex; align-items:center; gap:6px; min-width:0"><b style="flex:1; min-width:0">Static Bloom</b><span class="qchip">320 MP3</span></div><span>Cassette Summer</span></div>
+            <div class="mb-ctr">
+              <div class="mb-ctrl"><span>⟲</span><span>⏮</span><span class="big">⏸</span><span>⏭</span><span>⟳</span></div>
+              <div style="display:flex; align-items:center; gap:8px; width:100%">
+                <span style="font-size:9.5px; color:var(--faint)">1:24</span>
+                <div class="seek"><i style="width:38%"></i><b style="left:38%"></b></div>
+                <span style="font-size:9.5px; color:var(--faint)">-2:47</span>
+              </div>
+            </div>
+            <div class="mb-right"><div class="viz"><i style="height:6px"></i><i style="height:12px"></i><i style="height:4px"></i><i style="height:14px"></i><i style="height:8px"></i></div><span>🔊</span><span>☰</span><span>⤢</span></div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- ================= 07 ALBUM ================= -->
+<h2 id="s7">07 · Album</h2>
+<div class="sec-sub">Cover, metadata, star/share/actions, Play + Shuffle + Add to queue. Tracks in server order. Long-press / right-click on a track opens its context menu.</div>
+<div class="gallery">
+  <div>
+    <div class="plabel">Mobile — album detail</div>
+    <div class="pdesc">Same layout pattern as the artist page — header row (art + meta + Play / Shuffle / Favorite / Download), then the track list. Ambience follows this album's art while on screen.</div>
+    <div class="phone" style="position:relative">
+      <div class="amb" style="position:absolute; inset:-30px; z-index:0; filter:blur(46px) saturate(1.4); opacity:.45; background:radial-gradient(circle at 30% 30%, #e8a24a, #7a3b2e 60%, #241512)"></div>
+      <div class="statusbar" style="position:relative; z-index:1">9:41 <span>📶 &nbsp;🔋</span></div>
+      <div class="pbody" style="position:relative; z-index:1">
+        <div class="phead"><span class="back">‹</span>Night Roads<span class="spacer"></span><span class="act">🔗</span><span class="act">⋯</span></div>
+        <div class="scroll">
+          <div style="display:flex; gap:12px; align-items:center; margin-bottom:12px">
+            <div class="a1" style="width:84px; height:84px; border-radius:14px; flex:none; box-shadow:0 10px 26px rgba(0,0,0,.5)"></div>
+            <div style="flex:1">
+              <div style="font-size:17px; font-weight:800">Night Roads</div>
+              <div style="font-size:10.5px; color:var(--dim); margin-top:2px">Cassette Summer · 2024 · 12 tracks · 48:22</div>
+              <div style="display:flex; gap:8px; margin-top:8px">
+                <span class="btn" style="font-size:10.5px; padding:7px 12px">▶ Play</span>
+                <span class="btn ghost" style="font-size:10.5px; padding:7px 10px">🔀</span>
+                <span style="color:var(--dim); font-size:12px">♥</span>
+                <span style="color:var(--dim); font-size:12px">⤓</span>
+              </div>
+            </div>
+          </div>
+          <div class="rowh"><b>Tracks</b><a>12</a></div>
+          <div style="display:flex; justify-content:space-between; padding:0 8px 4px; font-size:9.5px; color:var(--faint)"><span># · TITLE</span><span>⏱</span></div>
+          <div class="track cur"><span class="idx">2</span><div class="tt"><b>Static Bloom</b><span>Cassette Summer</span></div><span class="dur">3:11</span></div>
+          <div class="track"><span class="idx">1</span><div class="tt"><b>Night Roads</b><span>Cassette Summer</span></div><span class="dur">4:02</span></div>
+          <div class="track"><span class="idx">3</span><div class="tt"><b>Analog Ghosts</b><span>Cassette Summer</span></div><span class="dur">3:44</span></div>
+          <div class="track"><span class="idx">4</span><div class="tt"><b>Chrome Sunset</b><span>Cassette Summer</span></div><span class="dur">2:58</span></div>
+          <div class="track"><span class="idx">5</span><div class="tt"><b>Last Exit North</b><span>Cassette Summer</span></div><span class="dur">5:12</span></div>
+        </div>
+        <div class="tabbar">
+          <div class="tab"><span class="ic">⌂</span>Home</div>
+          <div class="tab"><span class="ic">🔍</span>Search</div>
+          <div class="tab"><span class="ic">▤</span>Library</div>
+          <div class="tab"><span class="ic">⤓</span>Downloads</div>
+        </div>
+      </div>
+    </div>
+  </div>
+  <div>
+    <div class="plabel">Desktop — album detail</div>
+    <div class="pdesc">Two columns: cover + actions left, track table right (with #, title, disc, duration). Cover is the <b>standard detail tier (~120px)</b> — the enlarged cover exists only in the full player. Instant mix available from the header actions.</div>
+    <div class="win" style="width:700px; height:420px">
+      <div class="wtitle"><div class="dot"></div><div class="dot"></div><div class="dot"></div><span>Greenfield</span></div>
+      <div class="winbody">
+        <div class="sidebar">
+          <div class="logo"><div class="mark">G</div>Greenfield</div>
+          <div class="nav"><span class="ic">⌂</span>Home</div>
+          <div class="nav"><span class="ic">🔍</span>Search</div>
+          <div class="nav"><span class="ic">▤</span>Library</div>
+          <div class="nav"><span class="ic">⤓</span>Downloads</div>
+          <div class="sb-sec">Playlists</div>
+          <div class="nav"><span class="ic">♫</span>Driving Mix</div>
+          <div class="nav"><span class="ic">♫</span>Late Night Drive</div>
+          <div class="nav"><span class="ic">♫</span>Workout</div>
+          <div class="nav" style="color:var(--faint); font-size:11px; padding:6px 10px">See all →</div>
+        </div>
+        <div class="wmain wamb" style="background:linear-gradient(150deg, rgba(232,162,74,.1), transparent 50%)">
+          <div class="wscroll">
+            <div style="display:flex; gap:18px">
+              <div style="width:120px; flex:none; display:flex; flex-direction:column; align-items:center">
+                <div class="a1" style="width:120px; height:120px; border-radius:12px; box-shadow:0 12px 32px rgba(0,0,0,.5)"></div>
+                <div style="font-size:13px; font-weight:800; margin-top:10px; text-align:center">Night Roads</div>
+                <div style="font-size:10.5px; color:var(--dim); text-align:center; margin:3px 0 10px">Cassette Summer · 2024<br>12 tracks, 48:22</div>
+                <div style="display:flex; gap:6px; flex-wrap:wrap; justify-content:center">
+                  <span class="btn" style="font-size:10px; padding:6px 10px">▶ Play</span>
+                  <span class="btn ghost" style="font-size:10px; padding:6px 8px">🔀</span>
+                  <span class="btn ghost" style="font-size:10px; padding:6px 8px">⤓</span>
+                </div>
+                <div style="font-size:10.5px; color:var(--faint); margin-top:10px">♥ 128 · ⤓ 9/12 downloaded</div>
+              </div>
+              <div style="flex:1">
+                <div style="display:flex; justify-content:space-between; font-size:9.5px; color:var(--faint); padding:0 8px 6px; border-bottom:1px solid var(--line)"><span># · TITLE · DISC</span><span>⏱</span></div>
+                <div class="track cur"><span class="idx">2</span><div class="cov a1"></div><div class="tt"><b>Static Bloom</b><span>Cassette Summer · Disc 1</span></div><span class="dur">3:11</span><span class="more">⋯</span></div>
+                <div class="track"><span class="idx">1</span><div class="cov a1"></div><div class="tt"><b>Night Roads</b><span>Cassette Summer · Disc 1</span></div><span class="dur">4:02</span><span class="more">⋯</span></div>
+                <div class="track"><span class="idx">3</span><div class="cov a1"></div><div class="tt"><b>Analog Ghosts</b><span>Cassette Summer · Disc 1</span></div><span class="dur">3:44</span><span class="more">⋯</span></div>
+                <div class="track"><span class="idx">4</span><div class="cov a1"></div><div class="tt"><b>Chrome Sunset</b><span>Cassette Summer · Disc 1</span></div><span class="dur">2:58</span><span class="more">⋯</span></div>
+                <div class="track"><span class="idx">5</span><div class="cov a1"></div><div class="tt"><b>Last Exit North</b><span>Cassette Summer · Disc 1</span></div><span class="dur">5:12</span><span class="more">⋯</span></div>
+              </div>
+            </div>
+          </div>
+          <div class="minibar">
+            <div class="cov a1"></div>
+            <div class="mt"><div style="display:flex; align-items:center; gap:6px; min-width:0"><b style="flex:1; min-width:0">Static Bloom</b><span class="qchip">320 MP3</span></div><span>Cassette Summer</span></div>
+            <div class="mb-ctr">
+              <div class="mb-ctrl"><span>⟲</span><span>⏮</span><span class="big">⏸</span><span>⏭</span><span>⟳</span></div>
+              <div style="display:flex; align-items:center; gap:8px; width:100%">
+                <span style="font-size:9.5px; color:var(--faint)">1:24</span>
+                <div class="seek"><i style="width:38%"></i><b style="left:38%"></b></div>
+                <span style="font-size:9.5px; color:var(--faint)">-1:47</span>
+              </div>
+            </div>
+            <div class="mb-right"><div class="viz"><i style="height:6px"></i><i style="height:12px"></i><i style="height:4px"></i><i style="height:14px"></i><i style="height:8px"></i></div><span>🔊</span><span>☰</span><span>⤢</span></div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- ================= 08 ARTIST ================= -->
+<h2 id="s8">08 · Artist</h2>
+<div class="sec-sub">Banner (blurred artist/first-album art → ambience source), biography with <b>"View on Last.fm" link when the server provides it</b>, Play all / Shuffle, top songs, <b>albums in chronological order (newest → oldest)</b>, then <b>singles &amp; EPs in their own section</b> (detected via <b>releaseTypes metadata</b> — same rule as the old apps: any album tagged <code>single</code> or <code>ep</code>, case-insensitive), then <b>similar artists</b>.</div>
+<div class="gallery">
+  <div>
+    <div class="plabel">Mobile — artist</div>
+    <div class="pdesc">Section order: bio (+ <b>Last.fm link</b> when the server provides it) → top songs → <b>albums, chronological newest→oldest</b> → <b>singles &amp; EPs, separate section</b> (releaseTypes metadata: any album tagged <code>single</code>/<code>ep</code>) → similar artists (horizontal scroll).</div>
+    <div class="phone" style="position:relative">
+      <div class="statusbar" style="position:relative; z-index:1">9:41 <span>📶 &nbsp;🔋</span></div>
+      <div class="pbody" style="position:relative; z-index:1">
+        <div class="phead"><span class="back">‹</span>Cassette Summer<span class="spacer"></span><span class="act">🔗</span></div>
+        <div class="scroll">
+          <div style="display:flex; gap:12px; align-items:center; margin-bottom:12px">
+            <div class="a2" style="width:76px; height:76px; border-radius:14px; flex:none; box-shadow:0 10px 26px rgba(0,0,0,.5)"></div>
+            <div style="flex:1">
+              <div style="font-size:17px; font-weight:800">Cassette Summer</div>
+              <div style="font-size:10.5px; color:var(--dim); margin-top:2px">3 releases · 24 songs · 1.2k listeners</div>
+              <div style="display:flex; gap:8px; margin-top:8px">
+                <span class="btn" style="font-size:10.5px; padding:7px 12px">▶ Play</span>
+                <span class="btn ghost" style="font-size:10.5px; padding:7px 10px">🔀</span>
+                <span style="color:var(--dim); font-size:12px">♥</span>
+              </div>
+            </div>
+          </div>
+          <div style="font-size:10.5px; color:var(--dim); line-height:1.5; margin-bottom:4px; display:-webkit-box; -webkit-line-clamp:3; -webkit-box-orient:vertical; overflow:hidden">Synth-wave duo from the Pacific Northwest. Debut LP "Night Roads" (2024) spent six months in their local top-10 after a viral drive-time radio run.</div>
+          <div style="margin-bottom:6px"><span class="btn ghost" style="font-size:10px; padding:5px 10px">View on Last.fm ↗</span></div>
+          <div class="rowh"><b>Top songs</b></div>
+          <div class="track cur"><span class="idx">▶</span><div class="tt"><b>Static Bloom</b><span>Night Roads</span></div><span class="dur">3:11</span></div>
+          <div class="track"><span class="idx">1</span><div class="tt"><b>Night Roads</b><span>Night Roads</span></div><span class="dur">4:02</span></div>
+          <div class="track"><span class="idx">2</span><div class="tt"><b>Analog Ghosts</b><span>Night Roads</span></div><span class="dur">3:44</span></div>
+          <div class="rowh"><b>Albums</b><a>2</a></div>
+          <div class="hrow">
+            <div class="acard"><div class="cv a1"></div><b>Night Roads</b><span>2024</span></div>
+            <div class="acard"><div class="cv a4"></div><b>Tape Hiss</b><span>2022</span></div>
+          </div>
+          <div class="rowh"><b>Singles &amp; EPs</b><a>1</a></div>
+          <div class="hrow">
+            <div class="acard"><div class="cv a5"></div><b>Neon Interlude</b><span>2025 · EP</span></div>
+          </div>
+          <div class="rowh"><b>Similar artists</b></div>
+          <div style="display:flex; gap:10px; overflow-x:auto; scrollbar-width:none; padding-bottom:2px">
+            <div style="text-align:center; flex:none; width:52px"><div class="a3" style="width:52px; height:52px; border-radius:50%; margin:0 auto"></div><div style="font-size:9px; color:var(--dim); margin-top:4px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis">Neon Arcade</div></div>
+            <div style="text-align:center; flex:none; width:52px"><div class="a1" style="width:52px; height:52px; border-radius:50%; margin:0 auto"></div><div style="font-size:9px; color:var(--dim); margin-top:4px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis">VHS Dreams</div></div>
+            <div style="text-align:center; flex:none; width:52px"><div class="a4" style="width:52px; height:52px; border-radius:50%; margin:0 auto"></div><div style="font-size:9px; color:var(--dim); margin-top:4px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis">Chrome Heart</div></div>
+          </div>
+        </div>
+        <div class="minicard">
+          <div class="cov a2"></div>
+          <div class="mt"><div style="display:flex; align-items:center; gap:6px; min-width:0"><b style="flex:1; min-width:0">Static Bloom</b><span class="qchip">320 MP3</span></div><span>Cassette Summer</span></div>
+          <span class="pbtn">⏸</span>
+          <div class="mc-prog"></div>
+        </div>
+        <div class="tabbar">
+          <div class="tab"><span class="ic">⌂</span>Home</div>
+          <div class="tab"><span class="ic">🔍</span>Search</div>
+          <div class="tab"><span class="ic">▤</span>Library</div>
+          <div class="tab"><span class="ic">⤓</span>Downloads</div>
+        </div>
+      </div>
+    </div>
+  </div>
+  <div>
+    <div class="plabel">Desktop — artist</div>
+    <div class="pdesc">Wide banner (art + bio with <b>Last.fm link</b> + actions), then top songs, <b>albums chronological</b>, <b>singles &amp; EPs separate</b>, similar artists — same section order as mobile.</div>
+    <div class="win" style="width:700px; height:640px">
+      <div class="wtitle"><div class="dot"></div><div class="dot"></div><div class="dot"></div><span>Greenfield</span></div>
+      <div class="winbody">
+        <div class="sidebar">
+          <div class="logo"><div class="mark">G</div>Greenfield</div>
+          <div class="nav"><span class="ic">⌂</span>Home</div>
+          <div class="nav"><span class="ic">🔍</span>Search</div>
+          <div class="nav"><span class="ic">▤</span>Library</div>
+          <div class="nav"><span class="ic">⤓</span>Downloads</div>
+          <div class="sb-sec">Playlists</div>
+          <div class="nav"><span class="ic">♫</span>Driving Mix</div>
+          <div class="nav"><span class="ic">♫</span>Late Night Drive</div>
+          <div class="nav"><span class="ic">♫</span>Workout</div>
+          <div class="nav" style="color:var(--faint); font-size:11px; padding:6px 10px">See all →</div>
+        </div>
+        <div class="wmain wamb" style="background:linear-gradient(160deg, rgba(74,195,232,.12), transparent 60%)">
+          <div class="wscroll">
+            <div style="display:flex; gap:20px; align-items:center; margin-bottom:16px">
+              <div class="a2" style="width:120px; height:120px; border-radius:12px; flex:none; box-shadow:0 12px 32px rgba(0,0,0,.5)"></div>
+              <div style="flex:1">
+                <div style="font-size:22px; font-weight:800">Cassette Summer</div>
+                <div style="font-size:11.5px; color:var(--dim); margin:4px 0 10px">3 releases · 24 songs · 1.2k listeners</div>
+                <div style="font-size:11px; color:var(--dim); max-width:380px; line-height:1.5">Synth-wave duo from the Pacific Northwest. Debut LP "Night Roads" (2024) spent six months in their local top-10 after a viral drive-time radio run.</div>
+                <div style="display:flex; gap:8px; margin-top:12px">
+                  <span class="btn" style="font-size:11px; padding:8px 16px">▶ Play</span>
+                  <span class="btn ghost" style="font-size:11px; padding:8px 10px">🔀</span>
+                  <span class="btn ghost" style="font-size:11px; padding:8px 10px">♥</span>
+                  <span class="btn ghost" style="font-size:11px; padding:8px 10px">Last.fm ↗</span>
+                </div>
+              </div>
+            </div>
+            <div class="rowh"><b>Top songs</b></div>
+            <div class="track cur"><span class="idx">▶</span><div class="tt"><b>Static Bloom</b><span>Night Roads</span></div><span class="dur">3:11</span></div>
+            <div class="track"><span class="idx">1</span><div class="tt"><b>Night Roads</b><span>Night Roads</span></div><span class="dur">4:02</span></div>
+            <div class="track"><span class="idx">2</span><div class="tt"><b>Analog Ghosts</b><span>Night Roads</span></div><span class="dur">3:44</span></div>
+            <div class="rowh"><b>Albums</b><a>2</a></div>
+            <div class="hrow" style="gap:14px">
+              <div class="acard" style="width:110px"><div class="cv a1"></div><b>Night Roads</b><span>2024 · 12 tracks</span></div>
+              <div class="acard" style="width:110px"><div class="cv a4"></div><b>Tape Hiss</b><span>2022 · 12 tracks</span></div>
+            </div>
+            <div class="rowh"><b>Singles &amp; EPs</b><a>1</a></div>
+            <div class="hrow" style="gap:14px">
+              <div class="acard" style="width:110px"><div class="cv a5"></div><b>Neon Interlude</b><span>2025 · EP · 3 tracks</span></div>
+            </div>
+            <div class="rowh"><b>Similar artists</b></div>
+            <div style="display:flex; gap:14px; overflow:hidden">
+              <div style="text-align:center; flex:none; width:60px"><div class="a3" style="width:60px; height:60px; border-radius:50%; margin:0 auto"></div><div style="font-size:10px; color:var(--dim); margin-top:5px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis">Neon Arcade</div></div>
+              <div style="text-align:center; flex:none; width:60px"><div class="a1" style="width:60px; height:60px; border-radius:50%; margin:0 auto"></div><div style="font-size:10px; color:var(--dim); margin-top:5px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis">VHS Dreams</div></div>
+              <div style="text-align:center; flex:none; width:60px"><div class="a4" style="width:60px; height:60px; border-radius:50%; margin:0 auto"></div><div style="font-size:10px; color:var(--dim); margin-top:5px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis">Chrome Heart</div></div>
+              <div style="text-align:center; flex:none; width:60px"><div class="a2" style="width:60px; height:60px; border-radius:50%; margin:0 auto"></div><div style="font-size:10px; color:var(--dim); margin-top:5px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis">Midi Rain</div></div>
+            </div>
+          </div>
+          <div class="minibar">
+            <div class="cov a2"></div>
+            <div class="mt"><div style="display:flex; align-items:center; gap:6px; min-width:0"><b style="flex:1; min-width:0">Static Bloom</b><span class="qchip">320 MP3</span></div><span>Cassette Summer</span></div>
+            <div class="mb-ctr">
+              <div class="mb-ctrl"><span>⟲</span><span>⏮</span><span class="big">⏸</span><span>⏭</span><span>⟳</span></div>
+              <div style="display:flex; align-items:center; gap:8px; width:100%">
+                <span style="font-size:9.5px; color:var(--faint)">1:24</span>
+                <div class="seek"><i style="width:38%"></i><b style="left:38%"></b></div>
+                <span style="font-size:9.5px; color:var(--faint)">-2:47</span>
+              </div>
+            </div>
+            <div class="mb-right"><div class="viz"><i style="height:6px"></i><i style="height:12px"></i><i style="height:4px"></i><i style="height:14px"></i><i style="height:8px"></i></div><span>🔊</span><span>☰</span><span>⤢</span></div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- ================= 09 PLAYLIST ================= -->
+<h2 id="s9">09 · Playlist</h2>
+<div class="sec-sub">Full §6.8 scope: server-side playlists, first-class. Detail screen with edit (name/comment inline), track add (search dialog) / remove / reorder, playlist art, play/shuffle, share, offline download. Queue ≠ playlist — "Play" replaces the queue, "Add to queue" enqueues without disturbing playback.</div>
+<div class="gallery">
+  <div>
+    <div class="plabel">Mobile — playlist detail</div>
+    <div class="pdesc">Same header-row pattern as the album/artist pages (art + meta + actions, then the track list). Ambience from playlist art (server coverArt → first-track fallback). "⤓ 18/24" = offline download progress for this playlist as a unit.</div>
+    <div class="phone" style="position:relative">
+      <div class="amb" style="position:absolute; inset:-30px; z-index:0; filter:blur(46px) saturate(1.4); opacity:.5; background:radial-gradient(circle at 60% 60%, #f08080, #7a2e3b 55%, #2a0f16)"></div>
+      <div class="statusbar" style="position:relative; z-index:1">9:41 <span>📶 &nbsp;🔋</span></div>
+      <div class="pbody" style="position:relative; z-index:1">
+        <div class="phead"><span class="back">‹</span>Driving Mix<span class="spacer"></span><span class="act">✎</span><span class="act">⋯</span></div>
+        <div class="scroll">
+          <div style="display:flex; gap:12px; align-items:center; margin-bottom:12px">
+            <div class="a5" style="width:84px; height:84px; border-radius:14px; flex:none; box-shadow:0 10px 26px rgba(0,0,0,.5)"></div>
+            <div style="flex:1">
+              <div style="font-size:17px; font-weight:800">Driving Mix</div>
+              <div style="font-size:10.5px; color:var(--dim); margin-top:2px">"songs for the 405, no skips"</div>
+              <div style="font-size:10px; color:var(--faint); margin-top:2px">24 tracks · 1:42:10</div>
+              <div style="display:flex; gap:8px; margin-top:8px; align-items:center">
+                <span class="btn" style="font-size:10.5px; padding:7px 12px">▶ Play</span>
+                <span class="btn ghost" style="font-size:10.5px; padding:7px 10px">🔀</span>
+                <span class="badge">⤓ 18/24</span>
+              </div>
+            </div>
+          </div>
+          <div class="rowh"><b>Tracks</b><a>24</a></div>
+          <div class="track"><span class="idx">1</span><div class="cov a5"></div><div class="tt"><b>Highway 88</b><span>Antenna</span></div><span class="dur">3:44</span><span class="more">⋯</span></div>
+          <div class="track"><span class="idx">2</span><div class="cov a1"></div><div class="tt"><b>Night Roads</b><span>Cassette Summer</span></div><span class="dur">4:02</span><span class="more">⋯</span></div>
+          <div class="track"><span class="idx">3</span><div class="cov a3"></div><div class="tt"><b>Chrome Sunset</b><span>Vhs Youth</span></div><span class="dur">2:58</span><span class="more">⋯</span></div>
+          <div class="track"><span class="idx">4</span><div class="cov a2"></div><div class="tt"><b>Static Bloom</b><span>Cassette Summer</span></div><span class="dur">3:11</span><span class="more">⋯</span></div>
+        </div>
+        <div class="minicard">
+          <div class="cov a2"></div>
+          <div class="mt"><div style="display:flex; align-items:center; gap:6px; min-width:0"><b style="flex:1; min-width:0">Static Bloom</b><span class="qchip">320 MP3</span></div><span>Cassette Summer</span></div>
+          <span class="pbtn">⏸</span>
+          <div class="mc-prog"></div>
+        </div>
+        <div class="tabbar">
+          <div class="tab"><span class="ic">⌂</span>Home</div>
+          <div class="tab"><span class="ic">🔍</span>Search</div>
+          <div class="tab"><span class="ic">▤</span>Library</div>
+          <div class="tab"><span class="ic">⤓</span>Downloads</div>
+        </div>
+      </div>
+    </div>
+  </div>
+  <div>
+    <div class="plabel">Desktop — playlist edit mode</div>
+    <div class="pdesc">Edit toggle: name/comment become inline inputs, tracks get drag handles (≡). Optimistic updates, rollback on failure. "＋ Add songs" opens the search dialog.</div>
+    <div class="win" style="width:700px; height:430px">
+      <div class="wtitle"><div class="dot"></div><div class="dot"></div><div class="dot"></div><span>Greenfield</span></div>
+      <div class="winbody">
+        <div class="sidebar">
+          <div class="logo"><div class="mark">G</div>Greenfield</div>
+          <div class="nav"><span class="ic">⌂</span>Home</div>
+          <div class="nav"><span class="ic">🔍</span>Search</div>
+          <div class="nav on"><span class="ic">▤</span>Library</div>
+          <div class="nav"><span class="ic">⤓</span>Downloads</div>
+          <div class="sb-sec">Playlists</div>
+          <div class="nav"><span class="ic">♫</span>Driving Mix</div>
+          <div class="nav"><span class="ic">♫</span>Late Night Drive</div>
+          <div class="nav"><span class="ic">♫</span>Workout</div>
+          <div class="nav" style="color:var(--faint); font-size:11px; padding:6px 10px">See all →</div>
+        </div>
+        <div class="wmain wamb" style="background:linear-gradient(150deg, rgba(240,128,128,.08), transparent 50%)">
+          <div class="wscroll">
+            <div style="display:flex; gap:18px; margin-bottom:12px">
+              <div class="a5" style="width:120px; height:120px; border-radius:12px; flex:none; box-shadow:0 14px 40px rgba(0,0,0,.55)"></div>
+              <div style="flex:1">
+                <div style="font-size:10px; letter-spacing:.08em; text-transform:uppercase; color:var(--faint); margin-bottom:4px">Playlist name</div>
+                <div class="input focus" style="margin-bottom:8px; max-width:320px">Driving Mix</div>
+                <div style="font-size:10px; letter-spacing:.08em; text-transform:uppercase; color:var(--faint); margin-bottom:4px">Description</div>
+                <div class="input" style="margin-bottom:12px; max-width:320px">songs for the 405, no skips</div>
+                <div style="display:flex; gap:8px; align-items:center">
+                  <span class="btn" style="font-size:11px; padding:8px 14px">▶ Play</span>
+                  <span class="btn ghost" style="font-size:11px; padding:8px 10px">＋ Add songs</span>
+                  <span class="btn ghost" style="font-size:11px; padding:8px 10px">🔗 Share</span>
+                  <span class="badge" style="margin-left:auto">Editing — changes save automatically</span>
+                </div>
+              </div>
+            </div>
+            <div style="display:flex; gap:8px; font-size:9.5px; color:var(--faint); padding:0 8px 6px; border-bottom:1px solid var(--line)"><span>↕ drag to reorder</span><span style="flex:1"></span><span>⏱</span></div>
+            <div class="track" style="background:rgba(45,212,191,.05); border:1px solid rgba(45,212,191,.25)"><span class="more" style="order:-1; cursor:grab">≡</span><span class="idx">1</span><div class="cov a5"></div><div class="tt"><b>Highway 88</b><span>Antenna</span></div><span class="dur">3:44</span><span class="more" style="color:var(--err)">✕</span></div>
+            <div class="track"><span class="more">≡</span><span class="idx">2</span><div class="cov a1"></div><div class="tt"><b>Night Roads</b><span>Cassette Summer</span></div><span class="dur">4:02</span><span class="more" style="color:var(--faint)">✕</span></div>
+            <div class="track"><span class="more">≡</span><span class="idx">3</span><div class="cov a3"></div><div class="tt"><b>Chrome Sunset</b><span>Vhs Youth</span></div><span class="dur">2:58</span><span class="more" style="color:var(--faint)">✕</span></div>
+            <div class="track"><span class="more">≡</span><span class="idx">4</span><div class="cov a2"></div><div class="tt"><b>Static Bloom</b><span>Cassette Summer</span></div><span duration="dur"></span><span class="dur">3:11</span><span class="more" style="color:var(--faint)">✕</span></div>
+          </div>
+          <div class="minibar">
+            <div class="cov a5"></div>
+            <div class="mt"><b>Highway 88</b><span>Antenna</span></div>
+            <div class="mb-ctr">
+              <div class="mb-ctrl"><span>⟲</span><span>⏮</span><span class="big">⏸</span><span>⏭</span><span>⟳</span></div>
+              <div style="display:flex; align-items:center; gap:8px; width:100%">
+                <span style="font-size:9.5px; color:var(--faint)">0:31</span>
+                <div class="seek"><i style="width:14%"></i><b style="left:14%"></b></div>
+                <span style="font-size:9.5px; color:var(--faint)">-3:13</span>
+              </div>
+            </div>
+            <div class="mb-right"><div class="viz"><i style="height:6px"></i><i style="height:12px"></i><i style="height:4px"></i><i style="height:14px"></i><i style="height:8px"></i></div><span>🔊</span><span>☰</span><span>⤢</span></div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+
+
+<!-- ================= 10 FAVORITES & SHARES ================= -->
+<h2 id="s10">10 · Favorites &amp; Shares</h2>
+<div class="sec-sub">Favorites = starred songs (also albums/artists from their detail screens). Shares = shareable server links with expiry (OpenSubsonic share API), editable per share.</div>
+<div class="gallery">
+  <div>
+    <div class="plabel">Favorites (Library tab)</div>
+    <div class="pdesc">Starred songs as Spotify-style rows; unstar from the row action. Albums/artists favorites get their own sub-views.</div>
+    <div class="phone">
+      <div class="statusbar">9:41 <span>📶 &nbsp;🔋</span></div>
+      <div class="pbody">
+        <div class="phead">Favorites<span class="spacer"></span><span class="act">⇅</span></div>
+        <div style="flex:none; padding:0 16px 8px">
+          <div class="seg" style="flex-wrap:wrap"><span>Songs</span><span>Albums</span><span>Artists</span></div>
+        </div>
+        <div class="scroll">
+          <div class="track"><span class="idx">1</span><div class="cov a2"></div><div class="tt"><b>Static Bloom</b><span>Cassette Summer</span></div><span class="dur">3:11</span><span style="color:var(--accent); font-size:13px">♥</span></div>
+          <div class="track"><span class="idx">2</span><div class="cov a3"></div><div class="tt"><b>Analog Hearts</b><span>Vhs Youth</span></div><span class="dur">4:02</span><span style="color:var(--accent); font-size:13px">♥</span></div>
+          <div class="track"><span class="idx">3</span><div class="cov a1"></div><div class="tt"><b>Night Roads</b><span>Cassette Summer</span></div><span class="dur">4:02</span><span style="color:var(--accent); font-size:13px">♥</span></div>
+          <div class="track"><span class="idx">4</span><div class="cov a5"></div><div class="tt"><b>Ghost Signal</b><span>Antenna</span></div><span class="dur">3:44</span><span style="color:var(--accent); font-size:13px">♥</span></div>
+          <div class="track"><span class="idx">5</span><div class="cov a4"></div><div class="tt"><b>Last Exit North</b><span>Modem Choir</span></div><span class="dur">5:12</span><span style="color:var(--accent); font-size:13px">♥</span></div>
+        </div>
+        <div class="minicard">
+          <div class="cov a2"></div>
+          <div class="mt"><div style="display:flex; align-items:center; gap:6px; min-width:0"><b style="flex:1; min-width:0">Static Bloom</b><span class="qchip">320 MP3</span></div><span>Cassette Summer</span></div>
+          <span class="pbtn">⏸</span>
+          <div class="mc-prog"></div>
+        </div>
+        <div class="tabbar">
+          <div class="tab"><span class="ic">⌂</span>Home</div>
+          <div class="tab"><span class="ic">🔍</span>Search</div>
+          <div class="tab on"><span class="ic">▤</span>Library</div>
+          <div class="tab"><span class="ic">⤓</span>Downloads</div>
+        </div>
+      </div>
+    </div>
+  </div>
+  <div>
+    <div class="plabel">Shares — list</div>
+    <div class="pdesc">Each share: name, what it covers, expiry, and a copy-link affordance. No active/paused states — OpenSubsonic shares are live until they expire or are deleted. Tapping a row opens the edit dialog (next panel).</div>
+    <div class="phone">
+      <div class="statusbar">9:41 <span>📶 &nbsp;🔋</span></div>
+      <div class="pbody">
+        <div class="phead">Shares<span class="spacer"></span><span class="act">＋</span></div>
+        <div class="scroll">
+          <div class="listrow" style="background:var(--elev); margin-bottom:8px">
+            <div class="cov a5"></div>
+            <div class="tt"><b>Driving Mix — Sam</b><span>24 songs · expires in 3d</span></div>
+            <span style="color:var(--dim); font-size:13px">🔗</span>
+          </div>
+          <div class="listrow" style="background:var(--elev); margin-bottom:8px">
+            <div class="cov a1"></div>
+            <div class="tt"><b>Night Roads — Alex</b><span>1 album · expires in 21d</span></div>
+            <span style="color:var(--dim); font-size:13px">🔗</span>
+          </div>
+          <div class="listrow" style="background:var(--elev); margin-bottom:8px">
+            <div class="cov a3"></div>
+            <div class="tt"><b>Try the new stuff</b><span>12 songs · no expiry</span></div>
+            <span style="color:var(--dim); font-size:13px">🔗</span>
+          </div>
+          <div style="font-size:10px; color:var(--faint); line-height:1.5; padding:10px 4px">Shares are served by the server — recipients only need the link, no account required (if the server allows it). 🔗 copies the link directly.</div>
+        </div>
+        <div class="minicard">
+          <div class="cov a2"></div>
+          <div class="mt"><div style="display:flex; align-items:center; gap:6px; min-width:0"><b style="flex:1; min-width:0">Static Bloom</b><span class="qchip">320 MP3</span></div><span>Cassette Summer</span></div>
+          <span class="pbtn">⏸</span>
+          <div class="mc-prog"></div>
+        </div>
+        <div class="tabbar">
+          <div class="tab"><span class="ic">⌂</span>Home</div>
+          <div class="tab"><span class="ic">🔍</span>Search</div>
+          <div class="tab"><span class="ic">▤</span>Library</div>
+          <div class="tab"><span class="ic">⤓</span>Downloads</div>
+        </div>
+      </div>
+    </div>
+  </div>
+  <div>
+    <div class="plabel">Share — create / edit dialog</div>
+    <div class="pdesc">Name, optional description, covered content (chosen from a context menu before opening), expiry picker, the link itself with copy. Same dialog on desktop.</div>
+    <div class="win" style="width:460px; height:360px; position:relative">
+      <div class="wtitle"><div class="dot"></div><div class="dot"></div><div class="dot"></div><span>Greenfield</span></div>
+      <div style="flex:1; display:flex; align-items:center; justify-content:center; background:rgba(10,10,12,.75)">
+        <div class="dialog" style="width:320px">
+          <h3>New share — Driving Mix</h3>
+          <div style="font-size:10px; letter-spacing:.08em; text-transform:uppercase; color:var(--faint); margin-bottom:4px">Share name</div>
+          <div class="input" style="margin-bottom:10px">Driving Mix — Sam</div>
+          <div style="font-size:10px; letter-spacing:.08em; text-transform:uppercase; color:var(--faint); margin-bottom:4px">Description <span style="text-transform:none; letter-spacing:0; color:var(--faint)">(optional)</span></div>
+          <div class="input" style="margin-bottom:10px; color:var(--faint)">songs for the 405, no skips</div>
+          <div style="font-size:10px; letter-spacing:.08em; text-transform:uppercase; color:var(--faint); margin-bottom:4px">Expires</div>
+          <div style="display:flex; gap:6px; margin-bottom:10px">
+            <span class="wt on">7 days</span><span class="wt">30 days</span><span class="wt">Never</span>
+          </div>
+          <div style="font-size:10px; letter-spacing:.08em; text-transform:uppercase; color:var(--faint); margin-bottom:4px">Link</div>
+          <div class="input" style="margin-bottom:12px; font-size:10.5px; color:var(--dim)">music.fuge.dev/sh/x9f2k…</div>
+          <div class="drow"><span class="btn ghost" style="font-size:11px; padding:7px 12px">Cancel</span><span class="btn" style="font-size:11px; padding:7px 12px">Copy link</span></div>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- ================= 11 DOWNLOADS ================= -->
+<h2 id="s11">11 · Downloads</h2>
+<div class="sec-sub">Offline playback. Downloads are permanent (explicitly removed by the user); the *cache* (covers, lyrics, streamed audio) is disposable and cleared automatically under pressure. Playlists/albums download as units; the queue-ops invariant applies — downloading never disturbs playback.</div>
+<div class="gallery">
+  <div>
+    <div class="plabel">Downloads — main screen</div>
+    <div class="pdesc">Storage meter up top, then grouped by type with per-item state (queued / downloading % / paused / done). Header actions: <b>▶ Play all</b> · <b>🔀 Shuffle</b> · <b>🗑 Delete all</b> (confirm dialog before deleting anything).</div>
+    <div class="phone">
+      <div class="statusbar">9:41 <span>📶 &nbsp;🔋</span></div>
+      <div class="pbody">
+        <div class="phead">Downloads<span class="spacer"></span><span class="act">⚙</span></div>
+        <div style="flex:none; display:flex; align-items:center; gap:12px; padding:0 16px 8px; font-size:11px; font-weight:600">
+          <span style="color:var(--accent)">▶ Play all</span>
+          <span style="color:var(--dim)">🔀 Shuffle</span>
+          <span style="margin-left:auto; color:var(--err)">🗑 Delete all</span>
+        </div>
+        <div class="scroll">
+          <div class="card" style="margin-bottom:12px">
+            <div style="display:flex; justify-content:space-between; font-size:10.5px; color:var(--dim); margin-bottom:6px"><span>Storage used</span><span>4.6 GB / 12 GB</span></div>
+            <div style="height:5px; background:#2c2c34; border-radius:3px"><div style="width:38%; height:100%; background:var(--accent); border-radius:3px"></div></div>
+            <div style="font-size:9.5px; color:var(--faint); margin-top:6px">Music 3.2 GB · Covers 412 MB · Cache 980 MB</div>
+          </div>
+          <div class="rowh" style="margin-top:6px"><b>Albums</b><a style="cursor:pointer">Manage</a></div>
+          <div class="listrow" style="background:var(--elev); margin-bottom:8px">
+            <div class="cov a1"></div>
+            <div class="tt"><b>Night Roads</b><span>12 tracks · 96 MB</span></div>
+            <span style="color:var(--ok); font-size:12px">✓</span>
+          </div>
+          <div class="listrow" style="background:var(--elev); margin-bottom:8px">
+            <div class="cov a3"></div>
+            <div class="tt"><b>Chrome Sunset</b><span>12 tracks · downloading</span></div>
+            <span style="color:var(--accent); font-size:11px">62%</span>
+          </div>
+          <div class="rowh"><b>Playlists</b></div>
+          <div class="listrow" style="background:var(--elev); margin-bottom:8px">
+            <div class="cov a5"></div>
+            <div class="tt"><b>Driving Mix</b><span>18/24 downloaded · paused</span></div>
+            <span style="color:var(--warn); font-size:12px">⏸</span>
+          </div>
+          <div class="listrow" style="background:var(--elev)">
+            <div class="cov a4"></div>
+            <div class="tt"><b>Rainy Days</b><span>9 tracks · 84 MB</span></div>
+            <span style="color:var(--ok); font-size:12px">✓</span>
+          </div>
+        </div>
+        <div class="minicard">
+          <div class="cov a2"></div>
+          <div class="mt"><div style="display:flex; align-items:center; gap:6px; min-width:0"><b style="flex:1; min-width:0">Static Bloom</b><span class="qchip">320 MP3</span></div><span>Cassette Summer</span></div>
+          <span class="pbtn">⏸</span>
+          <div class="mc-prog"></div>
+        </div>
+        <div class="tabbar">
+          <div class="tab"><span class="ic">⌂</span>Home</div>
+          <div class="tab"><span class="ic">🔍</span>Search</div>
+          <div class="tab"><span class="ic">▤</span>Library</div>
+          <div class="tab on"><span class="ic">⤓</span>Downloads</div>
+        </div>
+      </div>
+    </div>
+  </div>
+  <div>
+    <div class="plabel">Cache manager (sheet)</div>
+    <div class="pdesc">The ⚙ in the header opens this. Downloads vs cache explained in plain language; "Clear cache" is instant and safe, "Remove downloads" asks per item.</div>
+    <div class="phone" style="position:relative">
+      <div class="statusbar">9:41 <span>📶 &nbsp;🔋</span></div>
+      <div class="pbody">
+        <div class="phead">Downloads<span class="spacer"></span><span class="act">⚙</span></div>
+        <div class="scroll" style="opacity:.35">
+          <div class="card" style="margin-bottom:12px"><div class="skeleton" style="height:14px; width:60%; margin-bottom:8px"></div><div class="skeleton" style="height:5px"></div></div>
+          <div class="skeleton" style="height:44px; margin-bottom:8px"></div>
+          <div class="skeleton" style="height:44px; margin-bottom:8px"></div>
+          <div class="skeleton" style="height:44px"></div>
+        </div>
+        <div class="sheet">
+          <div class="grab"></div>
+          <h3>Storage</h3>
+          <div class="card" style="background:var(--elev)">
+            <div class="setrow"><span class="si">♫</span><div class="sl"><b>Downloaded music</b><span>Permanent — only removed by you</span></div><span class="sv">3.2 GB</span></div>
+            <div class="setrow"><span class="si">🖼</span><div class="sl"><b>Covers</b><span>Re-downloadable automatically</span></div><span class="sv">412 MB</span></div>
+            <div class="setrow"><span class="si">📄</span><div class="sl"><b>Streamed audio cache</b><span>Disposable — freed under pressure</span></div><span class="sv">980 MB</span></div>
+            <div class="setrow"><span class="si">📝</span><div class="sl"><b>Lyrics</b><span>Re-downloadable</span></div><span class="sv">18 MB</span></div>
+          </div>
+          <div style="display:flex; gap:8px; margin-top:12px">
+            <span class="btn ghost" style="flex:1; justify-content:center; font-size:11px; padding:8px">Clear cache (980 MB)</span>
+            <span class="btn" style="flex:1; justify-content:center; font-size:11px; padding:8px">Manage downloads</span>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+  <div>
+    <div class="plabel">Desktop — downloads</div>
+    <div class="pdesc">Same data, table layout + pause/resume/remove per row. Header actions: ▶ Play all · 🔀 Shuffle · 🗑 Delete all (confirm). Bulk actions via checkboxes.</div>
+    <div class="win" style="width:640px; height:380px">
+      <div class="wtitle"><div class="dot"></div><div class="dot"></div><div class="dot"></div><span>Greenfield</span></div>
+      <div class="winbody">
+        <div class="sidebar">
+          <div class="logo"><div class="mark">G</div>Greenfield</div>
+          <div class="nav"><span class="ic">⌂</span>Home</div>
+          <div class="nav"><span class="ic">🔍</span>Search</div>
+          <div class="nav"><span class="ic">▤</span>Library</div>
+          <div class="nav on"><span class="ic">⤓</span>Downloads</div>
+          <div class="sb-sec">Playlists</div>
+          <div class="nav"><span class="ic">♫</span>Driving Mix</div>
+          <div class="nav"><span class="ic">♫</span>Late Night Drive</div>
+          <div class="nav"><span class="ic">♫</span>Workout</div>
+          <div class="nav" style="color:var(--faint); font-size:11px; padding:6px 10px">See all →</div>
+        </div>
+        <div class="wmain">
+          <div class="wscroll">
+            <div style="display:flex; align-items:center; gap:14px; margin-bottom:10px">
+              <span style="font-size:16px; font-weight:800">Downloads</span>
+              <span style="font-size:11px; font-weight:600; color:var(--accent)">▶ Play all</span>
+              <span style="font-size:11px; font-weight:600; color:var(--dim)">🔀 Shuffle</span>
+              <span style="font-size:11px; font-weight:600; color:var(--err)">🗑 Delete all</span>
+            </div>
+            <div class="card" style="margin-bottom:14px">
+              <div style="display:flex; justify-content:space-between; font-size:11px; color:var(--dim); margin-bottom:6px"><span>4.6 GB of 12 GB used</span><span>Cache: 980 MB · <a style="color:var(--accent); text-decoration:none">clear</a></span></div>
+              <div style="height:5px; background:#2c2c34; border-radius:3px"><div style="width:38%; height:100%; background:var(--accent); border-radius:3px"></div></div>
+            </div>
+            <div style="font-size:9.5px; color:var(--faint); padding:0 8px 6px; border-bottom:1px solid var(--line)"><span>ITEM · TYPE · SIZE</span><span style="float:right">STATE</span></div>
+            <div class="track"><span class="idx">✓</span><div class="cov a1"></div><div class="tt"><b>Night Roads</b><span>Album · 96 MB</span></div><span class="dur" style="color:var(--ok)">Downloaded</span></div>
+            <div class="track"><span class="idx">↓</span><div class="cov a3"></div><div class="tt"><b>Chrome Sunset</b><span>Album · 94 MB</span></div><span class="dur" style="color:var(--accent)">62%</span></div>
+            <div class="track"><span class="idx">⏸</span><div class="cov a5"></div><div class="tt"><b>Driving Mix</b><span>Playlist · 18/24</span></div><span class="dur" style="color:var(--warn)">Paused</span></div>
+            <div class="track"><span class="idx">✓</span><div class="cov a4"></div><div class="tt"><b>Rainy Days</b><span>Playlist · 84 MB</span></div><span class="dur" style="color:var(--ok)">Downloaded</span></div>
+          </div>
+          <div class="minibar">
+            <div class="cov a2"></div>
+            <div class="mt"><div style="display:flex; align-items:center; gap:6px; min-width:0"><b style="flex:1; min-width:0">Static Bloom</b><span class="qchip">320 MP3</span></div><span>Cassette Summer</span></div>
+            <div class="mb-ctr">
+              <div class="mb-ctrl"><span>⟲</span><span>⏮</span><span class="big">⏸</span><span>⏭</span><span>⟳</span></div>
+              <div style="display:flex; align-items:center; gap:8px; width:100%">
+                <span style="font-size:9.5px; color:var(--faint)">1:24</span>
+                <div class="seek"><i style="width:38%"></i><b style="left:38%"></b></div>
+                <span style="font-size:9.5px; color:var(--faint)">-2:47</span>
+              </div>
+            </div>
+            <div class="mb-right"><div class="viz"><i style="height:6px"></i><i style="height:12px"></i><i style="height:4px"></i><i style="height:14px"></i><i style="height:8px"></i></div><span>🔊</span><span>☰</span><span>⤢</span></div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- ================= 12 SETTINGS ================= -->
+<h2 id="s12">12 · Settings</h2>
+<div class="sec-sub">One grouped, scrollable list + search-as-you-type (filters rows across all sections). Sections: Servers · Playback · Network · Library · Appearance · Desktop (desktop only) · About. No nested maze — every setting is one scroll away.</div>
+<div class="gallery">
+  <div>
+    <div class="plabel">Settings — main (top of scroll)</div>
+    <div class="pdesc">Mobile. Section headers are sticky. Tapping a row either toggles inline or opens a small sub-page (Appearance shown next).</div>
+    <div class="phone">
+      <div class="statusbar">9:41 <span>📶 &nbsp;🔋</span></div>
+      <div class="pbody">
+        <div class="phead">Settings<span class="spacer"></span></div>
+        <div style="flex:none; padding:0 16px 8px">
+          <div class="input">🔍 &nbsp;Search settings…</div>
+        </div>
+        <div class="scroll" style="padding:2px 16px">
+          <div style="font-size:9.5px; letter-spacing:.1em; text-transform:uppercase; color:var(--faint); margin:8px 0 4px">Servers</div>
+          <div class="setrow"><span class="si">🖧</span><div class="sl"><b>Fuge Home</b><span>music.fuge.dev · API token · active</span></div><span class="sv">›</span></div>
+          <div class="setrow"><span class="si">🖧</span><div class="sl"><b>Vibe Station</b><span>vibe.example.com · legacy u/p</span></div><span class="sv">›</span></div>
+          <div style="font-size:9.5px; letter-spacing:.1em; text-transform:uppercase; color:var(--faint); margin:10px 0 4px">Playback</div>
+          <div class="setrow"><span class="si">♫</span><div class="sl"><b>Replay gain</b><span>Native on desktop · software on mobile</span></div><span class="tgl on"></span></div>
+          <div class="setrow"><span class="si">⏱</span><div class="sl"><b>Resume position</b><span>Remember where you left off</span></div><span class="tgl on"></span></div>
+          <div class="setrow"><span class="si">🌙</span><div class="sl"><b>Sleep timer</b><span>Off</span></div><span class="sv">›</span></div>
+          <div style="font-size:9.5px; letter-spacing:.1em; text-transform:uppercase; color:var(--faint); margin:10px 0 4px">Network</div>
+          <div class="setrow"><span class="si">📶</span><div class="sl"><b>Adaptive quality</b><span>Switch bitrates as the connection changes</span></div><span class="tgl on"></span></div>
+          <div class="setrow"><span class="si">📶</span><div class="sl"><b>Max quality</b><span>Original / 320 / 256 / 192 / 128</span></div><span class="sv">320</span></div>
+          <div style="font-size:9.5px; letter-spacing:.1em; text-transform:uppercase; color:var(--faint); margin:10px 0 4px">Library</div>
+          <div class="setrow"><span class="si">🗄</span><div class="sl"><b>Library scan</b><span>Idle · last scan 2h ago · 2,431 files</span></div><span class="sv" style="color:var(--accent)">Scan now</span></div>
+        </div>
+        <div class="tabbar">
+          <div class="tab"><span class="ic">⌂</span>Home</div>
+          <div class="tab"><span class="ic">🔍</span>Search</div>
+          <div class="tab"><span class="ic">▤</span>Library</div>
+          <div class="tab"><span class="ic">⤓</span>Downloads</div>
+        </div>
+      </div>
+    </div>
+  </div>
+  <div>
+    <div class="plabel">Settings — Appearance sub-page</div>
+    <div class="pdesc">Theme (Dark / Light / AMOLED), accent palette (6, default teal), dynamic background mode (Blur / Gradient / Solid / None), ambience animation toggle.</div>
+    <div class="phone">
+      <div class="statusbar">9:41 <span>📶 &nbsp;🔋</span></div>
+      <div class="pbody">
+        <div class="phead"><span class="back">‹</span>Appearance<span class="spacer"></span></div>
+        <div class="scroll" style="padding:2px 16px">
+          <div style="font-size:9.5px; letter-spacing:.1em; text-transform:uppercase; color:var(--faint); margin:6px 0 6px">Theme</div>
+          <div style="display:flex; gap:8px; margin-bottom:14px">
+            <div class="theme-card on" style="flex:1; background:#0f0f11; border:2px solid var(--accent); color:var(--text)">Dark</div>
+            <div class="theme-card" style="flex:1; background:#e8e8ec; color:#222">Light</div>
+            <div class="theme-card" style="flex:1; background:#000; color:var(--text); border:2px solid #333">AMOLED</div>
+          </div>
+          <div style="font-size:9.5px; letter-spacing:.1em; text-transform:uppercase; color:var(--faint); margin:6px 0 6px">Accent</div>
+          <div class="swatches" style="margin-bottom:14px">
+            <div class="sw on" style="background:#2dd4bf"></div>
+            <div class="sw" style="background:#3ddc84"></div>
+            <div class="sw" style="background:#60a5fa"></div>
+            <div class="sw" style="background:#a78bfa"></div>
+            <div class="sw" style="background:#fb923c"></div>
+            <div class="sw" style="background:#f472b6"></div>
+          </div>
+          <div style="font-size:9.5px; letter-spacing:.1em; text-transform:uppercase; color:var(--faint); margin:6px 0 6px">Dynamic background</div>
+          <div class="seg" style="margin-bottom:10px; flex-wrap:wrap"><span class="on">Blur</span><span>Gradient</span><span>Solid</span><span>None</span></div>
+          <div class="setrow"><span class="si">✦</span><div class="sl"><b>Animated ambience</b><span>Crossfade colors when they change</span></div><span class="tgl on"></span></div>
+          <div class="setrow"><span class="si">◐</span><div class="sl"><b>Reduce motion</b><span>Shorter transitions everywhere</span></div><span class="tgl"></span></div>
+        </div>
+        <div class="tabbar">
+          <div class="tab"><span class="ic">⌂</span>Home</div>
+          <div class="tab"><span class="ic">🔍</span>Search</div>
+          <div class="tab"><span class="ic">▤</span>Library</div>
+          <div class="tab"><span class="ic">⤓</span>Downloads</div>
+        </div>
+      </div>
+    </div>
+  </div>
+  <div>
+    <div class="plabel">Desktop — Settings (Desktop section)</div>
+    <div class="pdesc">Desktop-only section: MPRIS, Discord RPC (with live preview), auto-update, keyboard shortcuts. Same grouped list layout, two-column on wide.</div>
+    <div class="win" style="width:640px; height:400px">
+      <div class="wtitle"><div class="dot"></div><div class="dot"></div><div class="dot"></div><span>Greenfield</span></div>
+      <div class="winbody">
+        <div class="sidebar">
+          <div class="logo"><div class="mark">G</div>Greenfield</div>
+          <div class="nav"><span class="ic">⌂</span>Home</div>
+          <div class="nav"><span class="ic">🔍</span>Search</div>
+          <div class="nav"><span class="ic">▤</span>Library</div>
+          <div class="nav"><span class="ic">⤓</span>Downloads</div>
+          <div class="sb-sec">Playlists</div>
+          <div class="nav"><span class="ic">♫</span>Driving Mix</div>
+          <div class="nav"><span class="ic">♫</span>Late Night Drive</div>
+          <div class="nav"><span class="ic">♫</span>Workout</div>
+          <div class="nav" style="color:var(--faint); font-size:11px; padding:6px 10px">See all →</div>
+        </div>
+        <div class="wmain">
+          <div class="wscroll">
+            <div style="font-size:16px; font-weight:800; margin-bottom:10px">Settings</div>
+            <div class="input" style="max-width:300px; margin-bottom:14px">🔍 &nbsp;Search settings…</div>
+            <div style="font-size:9.5px; letter-spacing:.1em; text-transform:uppercase; color:var(--faint); margin:8px 0 6px">Desktop</div>
+            <div class="card" style="margin-bottom:10px">
+              <div class="setrow"><span class="si">🎵</span><div class="sl"><b>Media key support (MPRIS)</b><span>System-wide play/pause/next from taskbar & keys</span></div><span class="tgl on"></span></div>
+              <div class="setrow"><span class="si">🌙</span><div class="sl"><b>Prevent system sleep while playing</b><span>Wake lock — desktop only</span></div><span class="tgl on"></span></div>
+            </div>
+            <div class="card" style="margin-bottom:10px">
+              <div class="setrow" style="border-bottom:none"><span class="si">👾</span><div class="sl"><b>Discord rich presence</b><span>Show what you're listening to</span></div><span class="tgl on"></span></div>
+              <div style="margin:8px 0 4px 30px; background:var(--bg); border:1px solid var(--line); border-radius:8px; padding:8px 10px; font-size:10px; color:var(--dim); display:flex; gap:8px; align-items:center"><span style="width:8px; height:8px; border-radius:50%; background:var(--accent)"></span><b style="color:var(--text)">Now playing</b> Static Bloom — Cassette Summer · <span style="color:var(--accent)">Greenfield</span></div>
+            </div>
+            <div class="card">
+              <div class="setrow" style="border-bottom:none"><span class="si">⬆</span><div class="sl"><b>Auto-update</b><span>0.4.2 · updated 3d ago · check for updates nightly</span></div><span class="btn ghost" style="font-size:10px; padding:5px 10px">Check now</span></div>
+            </div>
+          </div>
+          <div class="minibar">
+            <div class="cov a2"></div>
+            <div class="mt"><div style="display:flex; align-items:center; gap:6px; min-width:0"><b style="flex:1; min-width:0">Static Bloom</b><span class="qchip">320 MP3</span></div><span>Cassette Summer</span></div>
+            <div class="mb-ctr">
+              <div class="mb-ctrl"><span>⟲</span><span>⏮</span><span class="big">⏸</span><span>⏭</span><span>⟳</span></div>
+              <div style="display:flex; align-items:center; gap:8px; width:100%">
+                <span style="font-size:9.5px; color:var(--faint)">1:24</span>
+                <div class="seek"><i style="width:38%"></i><b style="left:38%"></b></div>
+                <span style="font-size:9.5px; color:var(--faint)">-2:47</span>
+              </div>
+            </div>
+            <div class="mb-right"><div class="viz"><i style="height:6px"></i><i style="height:12px"></i><i style="height:4px"></i><i style="height:14px"></i><i style="height:8px"></i></div><span>🔊</span><span>☰</span><span>⤢</span></div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+
+
+<!-- ================= 13 PLAYER ================= -->
+<h2 id="s13">13 · Player — all states</h2>
+<div class="sec-sub">Owner decision: <b>compact (phone/portrait)</b> = cover-centered; <b>Lyrics and Queue are each their own full-screen section</b> (not half sheets). <b>Wide (tablet / foldable / desktop / web)</b> = always-split — left cover+controls column is <b>narrower than the right tabbed panel (Lyrics / Queue)</b>, which carries more information (queue gets a permanent home, drag-reorder here). Mini surface: card (mobile) / full-width bar (desktop). The <b>tappable quality chip</b> (effective streaming quality — "320 MP3", "MAX", or "DOWNLOADED" for offline — tap opens the quality/format setting) sits <b>inline next to the title text in the mini player</b>, and <b>below the centered "NOW PLAYING" label</b> in the full player — same treatment on mobile (chip under the header label) and on the split tablet/desktop player (which gets the same header, incl. the ⤢ fullscreen toggle). Background always from the current track; every ambience change crossfades.</div>
+<div class="gallery">
+  <div>
+    <div class="plabel">Mobile — full player (compact, selected)</div>
+    <div class="pdesc">Tap mini card to open. Blurred track art behind, <b>big cover</b> centered. "NOW PLAYING" is <b>truly centered on the screen</b> (not between the flanking buttons); the <b>quality chip sits below that label</b>, centered. Cast in the <b>top-right corner</b>; Queue · Lyrics · Favorite pinned to the <b>bottom edge</b>, each opening as its own full section (next).</div>
+    <div class="phone" style="position:relative">
+      <div class="amb" style="position:absolute; inset:-30px; z-index:0; filter:blur(46px) saturate(1.5); opacity:.55; background:radial-gradient(circle at 70% 20%, #4ac3e8, #24507a 55%, #101c2e)"></div>
+      <div class="statusbar" style="position:relative; z-index:1">9:41 <span>📶 &nbsp;🔋</span></div>
+      <div class="pbody" style="position:relative; z-index:1">
+        <div style="position:relative; display:flex; align-items:center; padding:4px 20px 0"><span style="color:var(--dim); font-size:16px">⌄</span><span style="position:absolute; left:50%; transform:translateX(-50%); font-size:10px; letter-spacing:.12em; text-transform:uppercase; color:var(--dim)">Now playing</span><span style="margin-left:auto; color:var(--dim); font-size:15px">📡</span><span style="color:var(--dim); font-size:15px; width:16px; text-align:center">⋯</span></div>
+        <div style="display:flex; justify-content:center; padding:7px 0 0"><span class="qchip">320 MP3</span></div>
+        <div style="flex:1; display:flex; flex-direction:column; align-items:center; justify-content:center; gap:14px; padding:0 28px">
+          <div class="a2" style="width:220px; height:220px; border-radius:18px; box-shadow:0 18px 50px rgba(0,0,0,.6)"></div>
+          <div style="text-align:center; width:100%">
+            <div style="font-size:17px; font-weight:800">Static Bloom</div>
+            <div style="font-size:12px; color:var(--dim); margin-top:2px">Cassette Summer</div>
+          </div>
+          <div style="display:flex; align-items:center; gap:10px; width:100%">
+            <span style="font-size:9.5px; color:var(--faint)">1:24</span>
+            <div class="seek" style="flex:1; max-width:none"><i style="width:38%"></i><b style="left:38%"></b></div>
+            <span style="font-size:9.5px; color:var(--faint)">-2:47</span>
+          </div>
+          <div class="controls"><span class="c sm">⟲</span><span class="c">⏮</span><span class="c big">⏸</span><span class="c">⏭</span><span class="c sm">⟳</span></div>
+        </div>
+        <div style="flex:none; display:flex; justify-content:space-around; align-items:center; padding:8px 36px 22px; color:var(--dim); font-size:16px"><span>☰</span><span>🎤</span><span>♥</span></div>
+      </div>
+    </div>
+  </div>
+  <div>
+    <div class="plabel">Mobile — lyrics (its own full section, not a sheet)</div>
+    <div class="pdesc">🎤 opens lyrics as a <b>full-screen section</b> over the player — no awkward half popup. Back chevron returns. Synced highlight when available; "No lyrics yet" otherwise (probing is exhaustive: embedded → server → LRC file → synced extension).</div>
+    <div class="phone" style="position:relative">
+      <div class="amb" style="position:absolute; inset:-30px; z-index:0; filter:blur(46px) saturate(1.5); opacity:.4; background:radial-gradient(circle at 70% 20%, #4ac3e8, #24507a 55%, #101c2e)"></div>
+      <div class="statusbar" style="position:relative; z-index:1">9:41 <span>📶 &nbsp;🔋</span></div>
+      <div class="pbody" style="position:relative; z-index:1">
+        <div class="phead"><span class="back">‹</span>Lyrics<span class="spacer"></span><span class="act">⋯</span></div>
+        <div class="scroll" style="padding:26px 24px">
+          <div class="lyrics">
+            <div>Headlights cutting through the rain</div>
+            <div>Radio static and the sound of your name</div>
+            <div class="active">We drive all night, we never slow down</div>
+            <div>Every exit sign a different town</div>
+            <div>The engine hums a lullaby</div>
+            <div>and the dashboard lights glow low</div>
+            <div>Headlights cutting through the rain</div>
+            <div>Radio static and the sound of your name</div>
+          </div>
+        </div>
+        <div style="flex:none; text-align:center; font-size:9.5px; color:var(--faint); padding:8px 0 18px">1:24 / 4:11 · Static Bloom — Cassette Summer</div>
+      </div>
+    </div>
+  </div>
+  <div>
+    <div class="plabel">Mobile — queue (its own full section, like lyrics)</div>
+    <div class="pdesc">☰ opens the queue as a <b>full-screen section</b> over the player — same treatment as lyrics, no half sheet. Every row has its cover. Actions row: <b>↻ get server queue</b> (the server queue is the source of truth), <b>⤒ save to server</b>, <b>📃 save to playlist</b>; "Clear up next" in the header. Long-press a row → context menu (play next, remove, …). "Now playing" pinned on top; auto-extend keeps filling. Queue ops never disturb playback.</div>
+    <div class="phone" style="position:relative">
+      <div class="amb" style="position:absolute; inset:-30px; z-index:0; filter:blur(46px) saturate(1.5); opacity:.4; background:radial-gradient(circle at 70% 20%, #4ac3e8, #24507a 55%, #101c2e)"></div>
+      <div class="statusbar" style="position:relative; z-index:1">9:41 <span>📶 &nbsp;🔋</span></div>
+      <div class="pbody" style="position:relative; z-index:1">
+        <div class="phead"><span class="back">‹</span>Queue<span class="spacer"></span><span class="act" style="font-size:10px">Clear up next</span></div>
+        <div class="scroll" style="padding:14px 16px">
+          <div style="display:flex; gap:6px; margin:0 0 10px">
+            <span class="btn ghost" style="flex:1; justify-content:center; font-size:10px; padding:6px 4px">↻ Server queue</span>
+            <span class="btn ghost" style="flex:1; justify-content:center; font-size:10px; padding:6px 4px">⤒ Save to server</span>
+            <span class="btn ghost" style="flex:1; justify-content:center; font-size:10px; padding:6px 4px">📃 To playlist</span>
+          </div>
+          <div style="font-size:9.5px; letter-spacing:.1em; text-transform:uppercase; color:var(--faint); margin:2px 0 6px">Now playing</div>
+          <div class="qrow now"><span class="qi">▶</span><div class="a2" style="width:26px; height:26px; border-radius:6px; flex:none"></div>Static Bloom — Cassette Summer</div>
+          <div style="font-size:9.5px; letter-spacing:.1em; text-transform:uppercase; color:var(--faint); margin:10px 0 6px">Up next · auto-extend on</div>
+          <div class="qrow"><span class="qi">1</span><div class="a1" style="width:26px; height:26px; border-radius:6px; flex:none"></div>Night Roads — Cassette Summer</div>
+          <div class="qrow"><span class="qi">2</span><div class="a2" style="width:26px; height:26px; border-radius:6px; flex:none"></div>Analog Ghosts — Modem Prayer</div>
+          <div class="qrow"><span class="qi">3</span><div class="a3" style="width:26px; height:26px; border-radius:6px; flex:none"></div>Chrome Sunset — Vhs Youth</div>
+          <div class="qrow"><span class="qi">4</span><div class="a4" style="width:26px; height:26px; border-radius:6px; flex:none"></div>Last Exit North — Modem Prayer</div>
+          <div class="qrow" style="color:var(--faint)">＋ more from "Night Roads" (8)</div>
+        </div>
+      </div>
+    </div>
+  </div>
+  <div>
+    <div class="plabel">Wide — expanded player, Lyrics tab (selected)</div>
+    <div class="pdesc">Tablet landscape / foldable / desktop / web. ⤢ from the mini bar. Same header treatment as the mobile player: <b>NOW PLAYING label, quality chip below it</b>, ⌃ collapses to mini, <b>⤢ fullscreen toggle</b> top-right. The left column (cover + controls) is <b>narrower than the right panel</b> — Lyrics / Queue carry more information. Right panel = Lyrics / Queue tabs; the queue's permanent home on wide screens.</div>
+    <div class="win" style="width:660px; height:400px">
+      <div class="wtitle"><div class="dot"></div><div class="dot"></div><div class="dot"></div><span>Greenfield</span></div>
+      <div class="winbody">
+        <div style="flex:1; display:flex; position:relative; min-height:0">
+          <div class="amb" style="position:absolute; inset:-24px; filter:blur(40px) saturate(1.5); opacity:.45; background:radial-gradient(circle at 70% 20%, #4ac3e8, #24507a 55%, #101c2e)"></div>
+          <div style="width:300px; flex:none; position:relative; z-index:1; display:flex; flex-direction:column; padding:14px 20px 16px">
+            <div style="position:relative; display:flex; align-items:center; flex:none; height:18px"><span style="color:var(--dim); font-size:15px">⌃</span><span style="position:absolute; left:50%; transform:translateX(-50%); font-size:10px; letter-spacing:.12em; text-transform:uppercase; color:var(--dim)">Now playing</span><span style="margin-left:auto; color:var(--dim); font-size:14px; width:16px; text-align:center">⤢</span></div>
+            <div style="flex:none; display:flex; justify-content:center; padding-top:8px"><span class="qchip">320 MP3</span></div>
+            <div style="flex:1; display:flex; flex-direction:column; align-items:center; justify-content:center; gap:12px; min-height:0">
+              <div class="a2" style="width:170px; height:170px; border-radius:14px; box-shadow:0 16px 46px rgba(0,0,0,.6)"></div>
+              <div style="text-align:center">
+                <div style="font-size:16px; font-weight:800">Static Bloom</div>
+                <div style="font-size:12px; color:var(--dim)">Cassette Summer · Night Roads</div>
+              </div>
+              <div style="display:flex; align-items:center; gap:10px; width:100%; max-width:360px">
+                <span style="font-size:9.5px; color:var(--faint)">1:24</span>
+                <div class="seek" style="flex:1"><i style="width:38%"></i><b style="left:38%"></b></div>
+                <span style="font-size:9.5px; color:var(--faint)">-2:47</span>
+              </div>
+              <div class="controls"><span class="c sm">⟲</span><span class="c">⏮</span><span class="c big">⏸</span><span class="c">⏭</span><span class="c sm">⟳</span></div>
+            </div>
+          </div>
+          <div class="pnr" style="flex:1; position:relative; z-index:1; border-left:1px solid var(--line); background:rgba(12,12,15,.82); backdrop-filter:blur(8px); display:flex; flex-direction:column; padding:16px">
+            <div class="tabs2"><span class="tab2 on">Lyrics</span><span class="tab2">Queue</span></div>
+            <div class="lyrics" style="flex:1">
+              <div>Headlights cutting through the rain</div>
+              <div>Radio static and the sound of your name</div>
+              <div class="active">We drive all night, we never slow down</div>
+              <div>Every exit sign a different town</div>
+              <div>The engine hums a lullaby</div>
+              <div>and the dashboard lights glow low</div>
+              <div>We keep the windows down tonight</div>
+              <div>let the whole night wind us through</div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+  <div>
+    <div class="plabel">Wide — expanded player, Queue tab</div>
+    <div class="pdesc">Same layout, Queue tab active. Drag-reorder with ≡ handles; every row has its cover. Header actions match mobile: <b>↻ get server queue</b> · <b>⤒ save to server</b> · <b>📃 save to playlist</b>; right-click a row for its context menu. "Auto-extend" indicator shows the queue will keep filling from the source.</div>
+    <div class="win" style="width:660px; height:400px">
+      <div class="wtitle"><div class="dot"></div><div class="dot"></div><div class="dot"></div><span>Greenfield</span></div>
+      <div class="winbody">
+        <div style="flex:1; display:flex; position:relative; min-height:0">
+          <div class="amb" style="position:absolute; inset:-24px; filter:blur(40px) saturate(1.5); opacity:.45; background:radial-gradient(circle at 70% 20%, #4ac3e8, #24507a 55%, #101c2e)"></div>
+          <div style="width:300px; flex:none; position:relative; z-index:1; display:flex; flex-direction:column; padding:14px 20px 16px">
+            <div style="position:relative; display:flex; align-items:center; flex:none; height:18px"><span style="color:var(--dim); font-size:15px">⌃</span><span style="position:absolute; left:50%; transform:translateX(-50%); font-size:10px; letter-spacing:.12em; text-transform:uppercase; color:var(--dim)">Now playing</span><span style="margin-left:auto; color:var(--dim); font-size:14px; width:16px; text-align:center">⤢</span></div>
+            <div style="flex:none; display:flex; justify-content:center; padding-top:8px"><span class="qchip">320 MP3</span></div>
+            <div style="flex:1; display:flex; flex-direction:column; align-items:center; justify-content:center; gap:12px; min-height:0">
+              <div class="a2" style="width:170px; height:170px; border-radius:14px; box-shadow:0 16px 46px rgba(0,0,0,.6)"></div>
+              <div style="text-align:center">
+                <div style="font-size:16px; font-weight:800">Static Bloom</div>
+                <div style="font-size:12px; color:var(--dim)">Cassette Summer · Night Roads</div>
+              </div>
+              <div style="display:flex; align-items:center; gap:10px; width:100%; max-width:360px">
+                <span style="font-size:9.5px; color:var(--faint)">1:24</span>
+                <div class="seek" style="flex:1"><i style="width:38%"></i><b style="left:38%"></b></div>
+                <span style="font-size:9.5px; color:var(--faint)">-2:47</span>
+              </div>
+              <div class="controls"><span class="c sm">⟲</span><span class="c">⏮</span><span class="c big">⏸</span><span class="c">⏭</span><span class="c sm">⟳</span></div>
+            </div>
+          </div>
+          <div class="pnr" style="flex:1; position:relative; z-index:1; border-left:1px solid var(--line); background:rgba(12,12,15,.82); backdrop-filter:blur(8px); display:flex; flex-direction:column; padding:16px">
+            <div class="tabs2"><span class="tab2">Lyrics</span><span class="tab2 on">Queue</span></div>
+            <div style="display:flex; gap:6px; margin:0 0 10px">
+              <span class="btn ghost" style="flex:1; justify-content:center; font-size:10px; padding:6px 4px">↻ Server queue</span>
+              <span class="btn ghost" style="flex:1; justify-content:center; font-size:10px; padding:6px 4px">⤒ Save to server</span>
+              <span class="btn ghost" style="flex:1; justify-content:center; font-size:10px; padding:6px 4px">📃 To playlist</span>
+            </div>
+            <div style="font-size:9.5px; letter-spacing:.1em; text-transform:uppercase; color:var(--faint); margin-bottom:8px">Now playing</div>
+            <div class="qrow now" style="padding:6px; background:var(--accent-dim); border-radius:8px"><span class="qi">▶</span><div class="a2" style="width:28px; height:28px; border-radius:6px; flex:none"></div>Static Bloom — Cassette Summer</div>
+            <div style="font-size:9.5px; letter-spacing:.1em; text-transform:uppercase; color:var(--faint); margin:12px 0 8px">Up next · auto-extend on</div>
+            <div class="qrow"><span class="more" style="color:var(--faint); font-size:11px">≡</span><span class="qi">1</span><div class="a1" style="width:28px; height:28px; border-radius:6px; flex:none"></div>Night Roads — Cassette Summer</div>
+            <div class="qrow"><span class="more" style="color:var(--faint); font-size:11px">≡</span><span class="qi">2</span><div class="a2" style="width:28px; height:28px; border-radius:6px; flex:none"></div>Analog Ghosts — Modem Prayer</div>
+            <div class="qrow"><span class="more" style="color:var(--faint); font-size:11px">≡</span><span class="qi">3</span><div class="a3" style="width:28px; height:28px; border-radius:6px; flex:none"></div>Chrome Sunset — Vhs Youth</div>
+            <div class="qrow"><span class="more" style="color:var(--faint); font-size:11px">≡</span><span class="qi">4</span><div class="a4" style="width:28px; height:28px; border-radius:6px; flex:none"></div>Last Exit North — Modem Prayer</div>
+            <div class="qrow" style="color:var(--faint)">＋ more from "Night Roads" (8)</div>
+            <div style="margin-top:auto; font-size:9.5px; color:var(--faint); text-align:right">Server queue is the source of truth · synced</div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+  <div>
+    <div class="plabel">Desktop — mini bar (resting state)</div>
+    <div class="pdesc">Always visible. Left: track. Center: transport + seek. Right: visualizer (M1 spike), volume, queue, expand. Click track/cover to open expanded.</div>
+    <div style="width:560px">
+      <div class="minibar" style="border:1px solid var(--line); border-radius:12px; height:62px">
+        <div class="cov a2"></div>
+        <div class="mt"><div style="display:flex; align-items:center; gap:6px; min-width:0"><b style="flex:1; min-width:0">Static Bloom</b><span class="qchip">320 MP3</span></div><span>Cassette Summer</span></div>
+        <div class="mb-ctr">
+          <div class="mb-ctrl"><span>⟲</span><span>⏮</span><span class="big">⏸</span><span>⏭</span><span>⟳</span></div>
+          <div style="display:flex; align-items:center; gap:8px; width:100%">
+            <span style="font-size:9.5px; color:var(--faint)">1:24</span>
+            <div class="seek"><i style="width:38%"></i><b style="left:38%"></b></div>
+            <span style="font-size:9.5px; color:var(--faint)">-2:47</span>
+          </div>
+        </div>
+        <div class="mb-right">
+          <div class="viz"><i style="height:6px"></i><i style="height:12px"></i><i style="height:4px"></i><i style="height:14px"></i><i style="height:8px"></i><i style="height:11px"></i></div>
+          <span>🔊</span><span>☰</span><span>⤢</span>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- ================= 14 MENUS, MODALS, OVERLAYS ================= -->
+<h2 id="s14">14 · Menus, modals &amp; overlays</h2>
+<div class="sec-sub">Every surface-level interaction. Context menus: right-click (desktop) / long-press (mobile → bottom sheet). All dialogs are small, one job each.</div>
+<div class="gallery">
+  <div>
+    <div class="plabel">Track context menu (desktop)</div>
+    <div class="pdesc">Right-click on any track row. Same items on album/playlist/favorites rows. "New playlist" is NOT here — it lives only inside the Add-to-playlist picker (next panel), so the menu stays a flat list of actions.</div>
+    <div class="ctx" style="margin-top:8px">
+      <div class="ci"><span class="ic">▶</span>Play</div>
+      <div class="ci"><span class="ic">⏭</span>Play next</div>
+      <div class="ci"><span class="ic">＋</span>Add to queue</div>
+      <hr>
+      <div class="ci"><span class="ic">▤</span>Go to album</div>
+      <div class="ci"><span class="ic">🔀</span>Instant mix</div>
+      <div class="ci"><span class="ic">📃</span>Add to playlist…</div>
+      <hr>
+      <div class="ci"><span class="ic">♥</span>Add to favorites</div>
+      <div class="ci"><span class="ic">⤓</span>Download</div>
+      <div class="ci"><span class="ic">🔗</span>Share link…</div>
+      <hr>
+      <div class="ci danger"><span class="ic">✕</span>Remove from queue</div>
+    </div>
+  </div>
+  <div>
+    <div class="plabel">Track long-press (mobile sheet)</div>
+    <div class="pdesc">Same actions, sheet format. Long-press on a row anywhere (album, playlist, search, downloads).</div>
+    <div class="phone" style="position:relative">
+      <div class="statusbar">9:41 <span>📶 &nbsp;🔋</span></div>
+      <div class="pbody">
+        <div class="phead"><span class="back">‹</span>Night Roads<span class="spacer"></span><span class="act">⋯</span></div>
+        <div class="scroll" style="opacity:.35">
+          <div class="track"><span class="idx">1</span><div class="tt"><b>Night Roads</b><span>Cassette Summer</span></div><span class="dur">4:02</span></div>
+          <div class="track" style="background:var(--elev)"><span class="idx">2</span><div class="tt"><b>Static Bloom</b><span>Cassette Summer</span></div><span class="dur">3:11</span></div>
+          <div class="track"><span class="idx">3</span><div class="tt"><b>Analog Ghosts</b><span>Cassette Summer</span></div><span class="dur">3:44</span></div>
+          <div class="track"><span class="idx">4</span><div class="tt"><b>Chrome Sunset</b><span>Cassette Summer</span></div><span class="dur">2:58</span></div>
+        </div>
+        <div class="sheet">
+          <div class="grab"></div>
+          <div class="card" style="background:var(--elev); display:flex; gap:10px; align-items:center; margin-bottom:8px">
+            <div class="a2" style="width:40px; height:40px; border-radius:8px"></div>
+            <div class="tt" style="flex:1"><b style="font-size:12px">Static Bloom</b><span style="font-size:10.5px; color:var(--dim)">Cassette Summer</span></div>
+          </div>
+          <div class="setrow"><span class="si">▶</span><div class="sl"><b>Play</b></div></div>
+          <div class="setrow"><span class="si">⏭</span><div class="sl"><b>Play next</b></div></div>
+          <div class="setrow"><span class="si">＋</span><div class="sl"><b>Add to queue</b></div></div>
+          <div class="setrow"><span class="si">📃</span><div class="sl"><b>Add to playlist…</b></div></div>
+          <div class="setrow"><span class="si">♥</span><div class="sl"><b>Add to favorites</b></div></div>
+          <div class="setrow"><span class="si">⤓</span><div class="sl"><b>Download</b></div></div>
+          <div class="setrow" style="border-bottom:none"><span class="si">🔗</span><div class="sl"><b>Share link…</b></div></div>
+        </div>
+      </div>
+    </div>
+  </div>
+  <div>
+    <div class="plabel">Add to playlist</div>
+    <div class="pdesc">Picker with all server playlists + create-new at the bottom. Multi-select; saves on confirm.</div>
+    <div class="dialog" style="margin-top:8px">
+      <h3>Add to playlist</h3>
+      <p>Static Bloom — Cassette Summer</p>
+      <div style="max-height:150px; overflow:hidden; margin-bottom:10px">
+        <div class="setrow"><span class="si" style="color:var(--accent)">☑</span><div class="sl"><b>Driving Mix</b><span>24 tracks</span></div></div>
+        <div class="setrow"><span class="si">☐</span><div class="sl"><b>Late Night</b><span>41 tracks</span></div></div>
+        <div class="setrow"><span class="si">☐</span><div class="sl"><b>Focus</b><span>18 tracks</span></div></div>
+        <div class="setrow" style="border-bottom:none"><span class="si">＋</span><div class="sl"><b style="color:var(--accent)">New playlist…</b></div></div>
+      </div>
+      <div class="drow"><span class="btn ghost" style="font-size:11px; padding:7px 12px">Cancel</span><span class="btn" style="font-size:11px; padding:7px 12px">Add to 1</span></div>
+    </div>
+  </div>
+  <div>
+    <div class="plabel">New playlist</div>
+    <div class="pdesc">Name only — created server-side (createPlaylist), optionally with the triggering track(s) pre-added.</div>
+    <div class="dialog" style="margin-top:8px">
+      <h3>New playlist</h3>
+      <div class="input focus" style="margin-bottom:12px">Playlist name…</div>
+      <div class="drow"><span class="btn ghost" style="font-size:11px; padding:7px 12px">Cancel</span><span class="btn" style="font-size:11px; padding:7px 12px">Create</span></div>
+    </div>
+  </div>
+  <div>
+    <div class="plabel">Sleep timer</div>
+    <div class="pdesc">From the player's ⋯ menu. Fixed presets + "after current track". Countdown shown in the mini surface while active.</div>
+    <div class="phone" style="position:relative">
+      <div class="statusbar">9:41 <span>📶 &nbsp;🔋</span></div>
+      <div class="pbody">
+        <div style="flex:1; display:flex; align-items:center; justify-content:center"><div class="a2" style="width:120px; height:120px; border-radius:14px; opacity:.4"></div></div>
+        <div class="sheet">
+          <div class="grab"></div>
+          <h3>Sleep timer</h3>
+          <div class="seg" style="margin-bottom:8px"><span>15</span><span class="on">30</span><span>45</span><span>60</span></div>
+          <div style="font-size:10.5px; color:var(--dim); margin-bottom:12px">minutes — or:</div>
+          <div class="setrow"><span class="si">⏹</span><div class="sl"><b>After current track</b></div></div>
+          <div style="display:flex; gap:8px; margin-top:12px">
+            <span class="btn ghost" style="flex:1; justify-content:center; font-size:11px; padding:8px">Cancel</span>
+            <span class="btn" style="flex:1; justify-content:center; font-size:11px; padding:8px">Start (30 min)</span>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+  <div>
+    <div class="plabel">Cast picker (remote devices)</div>
+    <div class="pdesc">📡 from the player. Chromecast only (UPnP cut). Downloaded tracks and covers are served from the embedded local HTTP server — the known pain point from the old app, with the audio/mpeg hardcode fixed.</div>
+    <div class="phone" style="position:relative">
+      <div class="statusbar">9:41 <span>📶 &nbsp;🔋</span></div>
+      <div class="pbody">
+        <div style="flex:1; display:flex; align-items:center; justify-content:center"><div class="a2" style="width:120px; height:120px; border-radius:14px; opacity:.4"></div></div>
+        <div class="sheet">
+          <div class="grab"></div>
+          <h3>Cast to a device</h3>
+          <div class="setrow"><span class="si">📱</span><div class="sl"><b>This device</b><span>Playing on phone</span></div><span style="color:var(--accent); font-size:11px">active</span></div>
+          <div class="setrow"><span class="si">📺</span><div class="sl"><b>Living room TV</b><span>Chromecast · wifi</span></div><span class="act">›</span></div>
+          <div class="setrow" style="border-bottom:none"><span class="si">📺</span><div class="sl"><b>Bedroom Cast</b><span>Chromecast · 5.0</span></div><span class="act">›</span></div>
+          <div style="font-size:9.5px; color:var(--faint); margin-top:10px; line-height:1.5">Downloaded tracks are served locally, so casting works fully offline.</div>
+        </div>
+      </div>
+    </div>
+  </div>
+  <div>
+    <div class="plabel">Share link (track)</div>
+    <div class="pdesc">dino:// deep link kept for continuity with old share links. Copy button + native share sheet on mobile.</div>
+    <div class="dialog" style="margin-top:8px">
+      <h3>Share "Static Bloom"</h3>
+      <div class="input" style="margin-bottom:10px; font-size:10.5px; color:var(--dim)">dino.app/t/8f3k2a…</div>
+      <div style="font-size:10px; color:var(--faint); margin-bottom:12px">Old Greenfield (Dino) links keep working.</div>
+      <div class="drow"><span class="btn" style="font-size:11px; padding:7px 12px">Copy link</span></div>
+    </div>
+  </div>
+  <div>
+    <div class="plabel">Confirm — destructive action</div>
+    <div class="pdesc">Delete playlist / remove downloads / clear cache. Named button ("Delete playlist"), never a bare "OK".</div>
+    <div class="dialog" style="margin-top:8px">
+      <h3>Delete "Focus"?</h3>
+      <p>This removes the playlist from the server. Downloaded tracks stay on this device.</p>
+      <div class="drow"><span class="btn ghost" style="font-size:11px; padding:7px 12px">Cancel</span><span class="btn" style="font-size:11px; padding:7px 12px; background:var(--err); color:#2a0f16">Delete playlist</span></div>
+    </div>
+  </div>
+  <div>
+    <div class="plabel">Toasts</div>
+    <div class="pdesc">Short confirmations only — never the only place an error is reported. Errors are 3-retry → visible error → skip (per the reliability rule).</div>
+    <div style="display:flex; flex-direction:column; gap:10px; margin-top:8px">
+      <div class="toast" style="width:240px"><span style="color:var(--ok)">✓</span>Added to "Driving Mix"</div>
+      <div class="toast" style="width:240px"><span style="color:var(--ok)">✓</span>Library scan started (2,431 files)</div>
+      <div class="toast" style="width:240px; border-color:rgba(248,113,113,.4)"><span style="color:var(--err)">✕</span>Couldn't reach music.fuge.dev — retrying…</div>
+    </div>
+  </div>
+  <div>
+    <div class="plabel">Offline banner + scan status</div>
+    <div class="pdesc">Offline = amber banner on Home, playback continues from downloads. Scan status no longer has a dedicated sidebar slot — it lives in Settings → Library, with toasts on start/finish.</div>
+    <div style="display:flex; flex-direction:column; gap:12px; margin-top:8px; width:300px">
+      <div class="banner off">⚠ &nbsp;Offline — playing from downloads. <span style="margin-left:auto; color:var(--warn); text-decoration:underline">View</span></div>
+      <div class="setrow" style="border:1px solid var(--line); border-radius:10px; padding:9px"><span class="si">🗄</span><div class="sl"><b>Library scan</b><span>Settings → Library · busy/idle + progress live here</span></div><span class="sv" style="color:var(--accent)">Scan now</span></div>
+    </div>
+  </div>
+</div>
+
+<!-- ================= 15 SYSTEM STATES ================= -->
+<h2 id="s15">15 · System states</h2>
+<div class="sec-sub">Every list/content surface must define: loading (skeletons, already shown in shells), empty, error (3 retries → visible error with retry → skip), and desktop's not-found. Plus the cold-start <b>splash animation</b>.</div>
+<div class="gallery">
+  <div>
+    <div class="plabel">Splash — cold start (animated, this is a mid-animation frame)</div>
+    <div class="pdesc"><b>Cold start only.</b> ~1.2s animation: the logo mark scales up from 80% with a spring, an accent-colored light sweep passes across it once, the wordmark fades up, then a crossfade (~200ms) into Home. <b>Warm start skips it</b> — backgrounded → foregrounded goes straight to restored content (the mini card is already there). No tap-to-skip, no server dependency: it plays while the first library request is in flight behind it.</div>
+    <div class="phone">
+      <div style="position:relative; height:100%; background:var(--bg); display:flex; flex-direction:column; align-items:center; justify-content:center; gap:16px; overflow:hidden">
+        <div style="position:absolute; inset:0; background:radial-gradient(circle at 50% 55%, var(--accent-dim), transparent 62%); opacity:.5"></div>
+        <div style="position:relative; width:64px; height:64px; border-radius:16px; background:var(--accent); display:flex; align-items:center; justify-content:center; font-size:30px; font-weight:800; color:#fff; box-shadow:0 10px 30px var(--accent-dim); overflow:hidden; transform:scale(1)">G<span style="position:absolute; top:-20%; bottom:-20%; width:34px; left:58%; background:linear-gradient(100deg, transparent, rgba(255,255,255,.4), transparent); transform:rotate(12deg)"></span></div>
+        <div style="position:relative; font-size:15px; font-weight:700; letter-spacing:.06em; color:var(--text)">Greenfield</div>
+        <div style="position:relative; width:110px; height:3px; border-radius:2px; background:var(--line); overflow:hidden"><i style="display:block; height:100%; width:65%; border-radius:2px; background:var(--accent)"></i></div>
+      </div>
+    </div>
+  </div>
+  <div>
+    <div class="plabel">Error state — network</div>
+    <div class="pdesc">After 3 retries fail. The failing item is skipped, the queue continues; the error is always visible (toast + this state if it's the whole screen). Secondary action: **⤓ Browse downloads** — the network error isn't a dead end, local music still plays.</div>
+    <div class="phone">
+      <div class="statusbar">9:41 <span>📶 &nbsp;🔋</span></div>
+      <div class="pbody">
+        <div class="phead"><span class="back">‹</span>Albums<span class="spacer"></span></div>
+        <div class="scroll">
+          <div class="empty">
+            <div class="eic">📡</div>
+            <b>Can't reach music.fuge.dev</b>
+            <span>Tried 3 times. You're offline, or the server<br>isn't answering. Playback continues from<br>your downloads.</span>
+            <div class="btn" style="margin-top:14px; font-size:11px; padding:8px 16px">Retry now</div>
+            <div style="margin-top:10px; font-size:11px; color:var(--accent)">⤓ Browse downloads</div>
+          </div>
+        </div>
+        <div class="minicard">
+          <div class="cov a2"></div>
+          <div class="mt"><div style="display:flex; align-items:center; gap:6px; min-width:0"><b style="flex:1; min-width:0">Static Bloom</b><span class="qchip">DOWNLOADED</span></div><span>Cassette Summer · offline</span></div>
+          <span class="pbtn">⏸</span>
+          <div class="mc-prog"></div>
+        </div>
+        <div class="tabbar">
+          <div class="tab"><span class="ic">⌂</span>Home</div>
+          <div class="tab"><span class="ic">🔍</span>Search</div>
+          <div class="tab on"><span class="ic">▤</span>Library</div>
+          <div class="tab"><span class="ic">⤓</span>Downloads</div>
+        </div>
+      </div>
+    </div>
+  </div>
+  <div>
+    <div class="plabel">Empty state — fresh library</div>
+    <div class="pdesc">Connected but nothing here yet. Primary CTA starts the scan; a secondary link to Downloads so a fresh/empty library isn't a dead end.</div>
+    <div class="phone">
+      <div class="statusbar">9:41 <span>📶 &nbsp;🔋</span></div>
+      <div class="pbody">
+        <div class="phead">Library<span class="spacer"></span></div>
+        <div style="flex:none; padding:0 16px 8px">
+          <div class="seg segx"><span class="on">Albums</span><span>Artists</span><span>Tracks</span><span>Favorites</span><span>Playlists</span></div>
+        </div>
+        <div class="scroll">
+          <div class="empty">
+            <div class="eic">▤</div>
+            <b>No albums yet</b>
+            <span>Once your server finishes its first scan,<br>your library appears here automatically.</span>
+            <div class="btn ghost" style="margin-top:14px; font-size:11px; padding:8px 16px">Start library scan</div>
+            <div style="margin-top:10px; font-size:11px; color:var(--accent)">⤓ Browse downloads</div>
+          </div>
+        </div>
+        <div class="minicard">
+          <div class="cov a2"></div>
+          <div class="mt"><div style="display:flex; align-items:center; gap:6px; min-width:0"><b style="flex:1; min-width:0">Static Bloom</b><span class="qchip">320 MP3</span></div><span>Cassette Summer</span></div>
+          <span class="pbtn">⏸</span>
+          <div class="mc-prog"></div>
+        </div>
+        <div class="tabbar">
+          <div class="tab"><span class="ic">⌂</span>Home</div>
+          <div class="tab"><span class="ic">🔍</span>Search</div>
+          <div class="tab on"><span class="ic">▤</span>Library</div>
+          <div class="tab"><span class="ic">⤓</span>Downloads</div>
+        </div>
+      </div>
+    </div>
+  </div>
+  <div>
+    <div class="plabel">Desktop — not found</div>
+    <div class="pdesc">Deep link to a deleted album / bad route. One way out.</div>
+    <div class="win" style="width:520px; height:300px">
+      <div class="wtitle"><div class="dot"></div><div class="dot"></div><div class="dot"></div><span>Greenfield</span></div>
+      <div class="winbody">
+        <div style="flex:1; display:flex; flex-direction:column; align-items:center; justify-content:center; gap:8px">
+          <div style="font-size:34px; font-weight:800; color:var(--faint)">404</div>
+          <div style="font-size:12.5px; color:var(--dim)">This album is no longer on the server.</div>
+          <div class="btn" style="margin-top:8px; font-size:11px; padding:8px 16px">Back to Home</div>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<div style="margin-top:64px; padding-top:20px; border-top:1px solid var(--line); max-width:920px">
+  <div style="font-size:12px; color:var(--dim); line-height:1.7">
+    <b style="color:var(--text)">Notes.</b> Static mockup for discussion — colors, spacing and copy are approximations; real tokens, fonts and icon set (lucide vs bundled SVGs, open item) come from the M0 scaffold. Breakpoints: compact &lt;600 · medium 600–840 · expanded &gt;840. All decisions shown here are from <code style="color:var(--accent)">greenfield-tech-spec.md</code> §6 — anything changed in discussion gets written back there.
+  </div>
+</div>
+
+<script>
+(function(){
+  var d = document.documentElement, K = 'gfmock';
+  function get(){ try { return JSON.parse(localStorage.getItem(K)) || {}; } catch(e){ return {}; } }
+  function save(){
+    localStorage.setItem(K, JSON.stringify({ t: d.dataset.theme||'dark', a: d.dataset.accent||'teal', b: d.dataset.bg||'blur' }));
+  }
+  function mark(){
+    var t = d.dataset.theme||'dark', a = d.dataset.accent||'teal', b = d.dataset.bg||'blur';
+    document.querySelectorAll('#ctrl [data-t]').forEach(function(x){ x.classList.toggle('on', x.dataset.t===t); });
+    document.querySelectorAll('#ctrl [data-a]').forEach(function(x){ x.classList.toggle('on', x.dataset.a===a); });
+    document.querySelectorAll('#ctrl [data-b]').forEach(function(x){ x.classList.toggle('on', x.dataset.b===b); });
+  }
+  function bind(attr, key){
+    document.querySelectorAll('#ctrl [data-'+attr+']').forEach(function(x){
+      x.addEventListener('click', function(){ d.setAttribute('data-'+key, x.dataset[attr]); save(); mark(); });
+    });
+  }
+  bind('t','theme'); bind('a','accent'); bind('b','bg');
+  document.getElementById('reset').addEventListener('click', function(){
+    d.setAttribute('data-theme','dark'); d.setAttribute('data-accent','teal'); d.setAttribute('data-bg','blur'); save(); mark();
+  });
+  var s = get();
+  if (s.t) d.setAttribute('data-theme', s.t);
+  if (s.a) d.setAttribute('data-accent', s.a);
+  if (s.b) d.setAttribute('data-bg', s.b);
+  mark();
+})();
+</script>
+</body>
+</html>
