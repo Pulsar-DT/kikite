@@ -340,7 +340,8 @@
   <a href="#s12">12 · Settings</a> ·
   <a href="#s13">13 · Player (all states)</a> ·
   <a href="#s14">14 · Menus, modals & overlays</a> ·
-  <a href="#s15">15 · System states</a>
+  <a href="#s15">15 · System states</a> ·
+  <a href="#s16">16 · Lyra ops dashboard</a>
 </div>
 
 <!-- ================= 01 TOKENS ================= -->
@@ -2512,6 +2513,171 @@
           <div style="font-size:34px; font-weight:800; color:var(--faint)">404</div>
           <div style="font-size:12.5px; color:var(--dim)">This album is no longer on the server.</div>
           <div class="btn" style="margin-top:8px; font-size:11px; padding:8px 16px">Back to Home</div>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- ================= 16 LYRA OPS DASHBOARD ================= -->
+<style>
+  /* ---------- server ops dashboard (web, browser chrome) ---------- */
+  .browser { width:760px; background:var(--bg); border:1px solid #35353f; border-radius:12px; overflow:hidden; box-shadow:0 14px 44px rgba(0,0,0,.55); flex:none; }
+  .bbar { height:36px; flex:none; background:#141417; border-bottom:1px solid var(--line); display:flex; align-items:center; gap:10px; padding:0 12px; }
+  .bbar .dot { width:10px; height:10px; border-radius:50%; background:#333; }
+  .bbar .url { flex:1; background:#1e1e24; border:1px solid var(--line); border-radius:8px; font-size:11px; color:var(--dim); padding:4px 10px; display:flex; align-items:center; gap:7px; }
+  .bpage { display:flex; min-height:430px; }
+  .bnav { width:150px; flex:none; border-right:1px solid var(--line); padding:14px 8px; display:flex; flex-direction:column; gap:2px; }
+  .bnav .logo { padding:4px 8px 14px; }
+  .bmain { flex:1; min-width:0; padding:16px 18px; display:flex; flex-direction:column; gap:14px; }
+  .dbar2 { display:flex; align-items:center; gap:10px; }
+  .dbar2 .t { flex:1; }
+  .dbar2 .t b { display:block; font-size:13px; }
+  .dbar2 .t span { font-size:10.5px; color:var(--dim); }
+  .pct { font-size:12px; font-weight:700; color:var(--accent); width:44px; text-align:right; }
+  .statline { display:flex; gap:22px; }
+  .statline .st b { display:block; font-size:15px; }
+  .statline .st span { font-size:10px; color:var(--faint); text-transform:uppercase; letter-spacing:.08em; }
+  .kv { display:flex; justify-content:space-between; font-size:11.5px; padding:5px 0; }
+  .kv span { color:var(--dim); }
+  .kv b { font-weight:500; }
+  .keyrow { display:flex; align-items:center; gap:9px; padding:7px 0; border-bottom:1px solid rgba(43,43,51,.6); font-size:11.5px; }
+  .keyrow:last-child { border-bottom:none; }
+  .keyrow .kid { flex:1; font-family:ui-monospace,monospace; font-size:10.5px; color:var(--dim); }
+  .keyrow .x { color:var(--faint); cursor:pointer; width:18px; text-align:center; }
+  .keyrow .x:hover { color:var(--err); }
+  .urow { display:flex; align-items:center; gap:9px; padding:7px 0; border-bottom:1px solid rgba(43,43,51,.6); font-size:11.5px; }
+  .urow:last-child { border-bottom:none; }
+  .urow .av { width:22px; height:22px; border-radius:50%; flex:none; }
+  .urow .un { flex:1; }
+  .urow .un b { font-weight:500; display:block; }
+  .urow .un span { font-size:10px; color:var(--faint); }
+  .card .cact { display:flex; gap:8px; margin-top:12px; }
+  html[data-theme="light"] .bbar { background:#ececf2; }
+  html[data-theme="light"] .bbar .dot { background:#c2c2cc; }
+  html[data-theme="light"] .bbar .url { background:#ffffff; }
+  html[data-theme="light"] .browser { border-color:#c4c4d0; }
+  html[data-theme="light"] .keyrow, html[data-theme="light"] .urow { border-color:rgba(0,0,0,.08); }
+  html[data-theme="amole"] .bbar { background:#050507; }
+  html[data-theme="amole"] .bbar .dot { background:#222; }
+  html[data-theme="amole"] .bbar .url { background:#0b0b10; }
+</style>
+<h2 id="s16">16 · Lyra ops dashboard <span style="font-weight:400; color:var(--faint); font-size:13px">— server-side, embedded at /admin/</span></h2>
+<div class="sec-sub">The <b>ops-essentials dashboard</b> baked into the Lyra server binary and served at <b>/admin/</b> (decision #28). It is NOT the client app and NOT the full admin panel — it's the lightweight headless surface for when you don't have the app open: scan trigger + status, server info, API key quick create/revoke, user list. Same design tokens (teal accent, Inter, dark). No framework, ~50–200 KB. Full admin (permissions, OAuth, transcoding profiles) lives in the client's native Server section. The client detects this server via the advertised Lyra extension + <code>isAdmin</code>.</div>
+<div class="gallery">
+  <div>
+    <div class="plabel">Lyra ops dashboard — full page</div>
+    <div class="pdesc">Single page, left nav for the four ops areas. Default view = Overview: server vitals, current scan status with real progress (true total from walk phase), library counts. Accent follows the server's configured accent (default teal).</div>
+    <div class="browser">
+      <div class="bbar">
+        <div class="dot"></div><div class="dot"></div><div class="dot"></div>
+        <div class="url">🔒 <span>http://192.168.1.40:4100/admin/</span></div>
+      </div>
+      <div class="bpage">
+        <div class="bnav">
+          <div class="logo"><div class="mark">L</div>Lyra</div>
+          <div class="nav on"><span class="ic">▦</span>Overview</div>
+          <div class="nav"><span class="ic">⟳</span>Scan</div>
+          <div class="nav"><span class="ic">⚷</span>API keys</div>
+          <div class="nav"><span class="ic">👤</span>Users</div>
+          <div class="sb-foot">
+            <div class="chip"><span class="led"></span>v0.4.1</div>
+          </div>
+        </div>
+        <div class="bmain">
+          <div class="statline">
+            <div class="st"><b>12,847</b><span>Tracks</span></div>
+            <div class="st"><b>1,204</b><span>Albums</span></div>
+            <div class="st"><b>342</b><span>Artists</span></div>
+            <div class="st"><b>3.2 TB</b><span>Library size</span></div>
+            <div class="st"><b>2</b><span>Users</span></div>
+          </div>
+          <div class="card">
+            <h4>Library scan</h4>
+            <div class="dbar2" style="margin-bottom:8px">
+              <div class="t"><b>Scanning</b><span>Phase: parse · worker 4/8 · last file: 09 — Bittersweet.svch</span></div>
+              <div class="pct">64%</div>
+            </div>
+            <div class="seek" style="max-width:none"><i style="width:64%"></i><b style="left:64%"></b></div>
+            <div class="kv" style="margin-top:8px"><span>Started</span><b>14:02:11 · 8m ago</b></div>
+            <div class="kv"><span>Processed / total</span><b>8,224 / 12,847 files</b></div>
+            <div class="kv"><span>Estimated finish</span><b>~6 min</b></div>
+            <div class="kv"><span>Errors</span><b style="color:var(--warn)">3 (skipped, see log)</b></div>
+            <div class="cact">
+              <span class="btn ghost" style="font-size:11px; padding:8px 14px">⏸ Pause</span>
+              <span class="btn" style="font-size:11px; padding:8px 14px">▸ Trigger scan</span>
+            </div>
+          </div>
+          <div class="card">
+            <h4>Server</h4>
+            <div class="kv"><span>Version</span><b>Lyra v0.4.1 · build 2026-10-28</b></div>
+            <div class="kv"><span>Uptime</span><b>6d 4h 12m</b></div>
+            <div class="kv"><span>Database</span><b>SQLite · 412 MB · FTS5 ok</b></div>
+            <div class="kv"><span>FFmpeg</span><b style="color:var(--ok)">6.1 present</b></div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+  <div>
+    <div class="plabel">Lyra ops dashboard — API keys</div>
+    <div class="pdesc">Quick create/revoke only. Keys are the same hashed, expiring, cached tokens the client and deep links use. The full key scope/expiry editor is in the client's admin section; here it's just generate + name + revoke.</div>
+    <div class="browser">
+      <div class="bbar">
+        <div class="dot"></div><div class="dot"></div><div class="dot"></div>
+        <div class="url">🔒 <span>http://192.168.1.40:4100/admin/#keys</span></div>
+      </div>
+      <div class="bpage">
+        <div class="bnav">
+          <div class="logo"><div class="mark">L</div>Lyra</div>
+          <div class="nav"><span class="ic">▦</span>Overview</div>
+          <div class="nav"><span class="ic">⟳</span>Scan</div>
+          <div class="nav on"><span class="ic">⚷</span>API keys</div>
+          <div class="nav"><span class="ic">👤</span>Users</div>
+          <div class="sb-foot"><div class="chip"><span class="led"></span>v0.4.1</div></div>
+        </div>
+        <div class="bmain">
+          <div class="card">
+            <h4>New API key</h4>
+            <div class="input" style="margin-bottom:10px"><span>🔑</span><span style="color:var(--faint)">Label — e.g. "rapid's phone"</span></div>
+            <div class="kv"><span>Expires</span><b>Never · 30d · 1y <span class="badge gray" style="margin-left:4px">optional</span></b></div>
+            <div class="cact"><span class="btn" style="font-size:11px; padding:8px 14px">+ Generate key</span></div>
+          </div>
+          <div class="card">
+            <h4>Existing keys</h4>
+            <div class="keyrow"><span class="badge gray">rapid's phone</span><span class="kid">lyra_k_9f3ab…c21d</span><span class="badge gray">never</span><span class="x">✕</span></div>
+            <div class="keyrow"><span class="badge gray">dino-desktop</span><span class="kid">lyra_k_77aa0…9be4</span><span class="badge gray">30d</span><span class="x">✕</span></div>
+            <div class="keyrow"><span class="badge gray">old-cast</span><span class="kid">lyra_k_1c2d4…77f0</span><span class="badge" style="background:rgba(248,113,113,.15); color:var(--err)">expired</span><span class="x">✕</span></div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+  <div>
+    <div class="plabel">Lyra ops dashboard — Users</div>
+    <div class="pdesc">Quick list + inline enable/disable. Per-user permissions, library access and the full account editor live in the client's native admin section — this is the at-a-glance ops list (who exists, who's active, quick toggle).</div>
+    <div class="browser">
+      <div class="bbar">
+        <div class="dot"></div><div class="dot"></div><div class="dot"></div>
+        <div class="url">🔒 <span>http://192.168.1.40:4100/admin/#users</span></div>
+      </div>
+      <div class="bpage">
+        <div class="bnav">
+          <div class="logo"><div class="mark">L</div>Lyra</div>
+          <div class="nav"><span class="ic">▦</span>Overview</div>
+          <div class="nav"><span class="ic">⟳</span>Scan</div>
+          <div class="nav"><span class="ic">⚷</span>API keys</div>
+          <div class="nav on"><span class="ic">👤</span>Users</div>
+          <div class="sb-foot"><div class="chip"><span class="led"></span>v0.4.1</div></div>
+        </div>
+        <div class="bmain">
+          <div class="card">
+            <h4>Users</h4>
+            <div class="urow"><div class="av a3"></div><div class="un"><b>rapid</b><span>admin · last seen 2m ago</span></div><span class="badge">admin</span><span class="tgl on"></span></div>
+            <div class="urow"><div class="av a4"></div><div class="un"><b>sam</b><span>last seen 3d ago</span></div><span class="badge gray">user</span><span class="tgl on"></span></div>
+            <div class="urow" style="opacity:.5"><div class="av a2"></div><div class="un"><b>guest-old</b><span>disabled · created 2026-02</span></div><span class="badge gray">user</span><span class="tgl"></span></div>
+            <div class="cact"><span class="btn" style="font-size:11px; padding:8px 14px">+ Add user</span></div>
+          </div>
         </div>
       </div>
     </div>
