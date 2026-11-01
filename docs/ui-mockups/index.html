@@ -1964,17 +1964,25 @@
         </div>
         <div class="scroll" style="padding:2px 16px">
           <div style="font-size:9.5px; letter-spacing:.1em; text-transform:uppercase; color:var(--faint); margin:8px 0 4px">Servers</div>
-          <div class="setrow"><span class="si">🖧</span><div class="sl"><b>Fuge Home</b><span>music.fuge.dev · API token · active</span></div><span class="sv">›</span></div>
-          <div class="setrow"><span class="si">🖧</span><div class="sl"><b>Vibe Station</b><span>vibe.example.com · legacy u/p</span></div><span class="sv">›</span></div>
+          <div class="card" style="padding:2px 12px; margin-bottom:10px">
+            <div class="setrow"><span class="si">🖧</span><div class="sl"><b>Fuge Home</b><span>music.fuge.dev · API token · active</span></div><span class="sv">›</span></div>
+            <div class="setrow"><span class="si">🖧</span><div class="sl"><b>Vibe Station</b><span>vibe.example.com · legacy u/p</span></div><span class="sv">›</span></div>
+          </div>
           <div style="font-size:9.5px; letter-spacing:.1em; text-transform:uppercase; color:var(--faint); margin:10px 0 4px">Playback</div>
-          <div class="setrow"><span class="si">♫</span><div class="sl"><b>Replay gain</b><span>Native on desktop · software on mobile</span></div><span class="tgl on"></span></div>
-          <div class="setrow"><span class="si">⏱</span><div class="sl"><b>Resume position</b><span>Remember where you left off</span></div><span class="tgl on"></span></div>
-          <div class="setrow"><span class="si">🌙</span><div class="sl"><b>Sleep timer</b><span>Off</span></div><span class="sv">›</span></div>
+          <div class="card" style="padding:2px 12px; margin-bottom:10px">
+            <div class="setrow"><span class="si">♫</span><div class="sl"><b>Replay gain</b><span>Native on desktop · software on mobile</span></div><span class="tgl on"></span></div>
+            <div class="setrow"><span class="si">⏱</span><div class="sl"><b>Resume position</b><span>Remember where you left off</span></div><span class="tgl on"></span></div>
+            <div class="setrow"><span class="si">🌙</span><div class="sl"><b>Sleep timer</b><span>Off</span></div><span class="sv">›</span></div>
+          </div>
           <div style="font-size:9.5px; letter-spacing:.1em; text-transform:uppercase; color:var(--faint); margin:10px 0 4px">Network</div>
-          <div class="setrow"><span class="si">📶</span><div class="sl"><b>Adaptive quality</b><span>Switch bitrates as the connection changes</span></div><span class="tgl on"></span></div>
-          <div class="setrow"><span class="si">📶</span><div class="sl"><b>Max quality</b><span>Original / 320 / 256 / 192 / 128</span></div><span class="sv">320</span></div>
+          <div class="card" style="padding:2px 12px; margin-bottom:10px">
+            <div class="setrow"><span class="si">📶</span><div class="sl"><b>Adaptive quality</b><span>Switch bitrates as the connection changes</span></div><span class="tgl on"></span></div>
+            <div class="setrow"><span class="si">📶</span><div class="sl"><b>Max quality</b><span>Original / 320 / 256 / 192 / 128</span></div><span class="sv">320</span></div>
+          </div>
           <div style="font-size:9.5px; letter-spacing:.1em; text-transform:uppercase; color:var(--faint); margin:10px 0 4px">Library</div>
-          <div class="setrow"><span class="si">🗄</span><div class="sl"><b>Library scan</b><span>Idle · last scan 2h ago · 2,431 files</span></div><span class="sv" style="color:var(--accent)">Scan now</span></div>
+          <div class="card" style="padding:2px 12px">
+            <div class="setrow"><span class="si">🗄</span><div class="sl"><b>Library scan</b><span>Idle · last scan 2h ago · 2,431 files</span></div><span class="sv" style="color:var(--accent)">Scan now</span></div>
+          </div>
         </div>
         <div class="tabbar">
           <div class="tab"><span class="ic">⌂</span>Home</div>
@@ -2010,8 +2018,10 @@
           </div>
           <div style="font-size:9.5px; letter-spacing:.1em; text-transform:uppercase; color:var(--faint); margin:6px 0 6px">Dynamic background</div>
           <div class="seg" style="margin-bottom:10px; flex-wrap:wrap"><span class="on">Blur</span><span>Gradient</span><span>Solid</span><span>None</span></div>
-          <div class="setrow"><span class="si">✦</span><div class="sl"><b>Animated ambience</b><span>Crossfade colors when they change</span></div><span class="tgl on"></span></div>
-          <div class="setrow"><span class="si">◐</span><div class="sl"><b>Reduce motion</b><span>Shorter transitions everywhere</span></div><span class="tgl"></span></div>
+          <div class="card" style="padding:2px 12px">
+            <div class="setrow"><span class="si">✦</span><div class="sl"><b>Animated ambience</b><span>Crossfade colors when they change</span></div><span class="tgl on"></span></div>
+            <div class="setrow"><span class="si">◐</span><div class="sl"><b>Reduce motion</b><span>Shorter transitions everywhere</span></div><span class="tgl"></span></div>
+          </div>
         </div>
         <div class="tabbar">
           <div class="tab"><span class="ic">⌂</span>Home</div>
@@ -2564,7 +2574,7 @@
   html[data-theme="amole"] .bbar .url { background:#0b0b10; }
 </style>
 <h2 id="s16">16 · Lyra ops dashboard <span style="font-weight:400; color:var(--faint); font-size:13px">— server-side, embedded at /admin/</span></h2>
-<div class="sec-sub">The <b>ops-essentials dashboard</b> baked into the Lyra server binary and served at <b>/admin/</b> (decision #28). It is NOT the client app and NOT the full admin panel — it's the lightweight headless surface for when you don't have the app open: scan trigger + status, server info, API key quick create/revoke, user list, <b>and a server log viewer</b> (decision #30). Same design tokens (teal accent, Inter, dark). No framework, ~50–200 KB. Full admin (permissions, OAuth, transcoding profiles) lives in the client's native Server section. The client detects this server via the advertised Lyra extension + <code>isAdmin</code>.</div>
+<div class="sec-sub">The <b>ops-essentials dashboard</b> baked into the Lyra server binary and served at <b>/admin/</b> (decision #28). It is NOT the client app and NOT the full admin panel — it's the lightweight headless surface for when you don't have the app open: scan trigger + status, server info, API key quick create/revoke, user list, <b>and a server log viewer</b> (decision #30). Same design tokens (teal accent, Inter, dark). No framework, ~50–200 KB. It shares the client admin's area set — the five ops-essentials (**Overview · Scan · Users · Keys · Logs**); the client's native admin adds **Integrations** and **Transcode** (permissions, OAuth, transcoding profiles). One admin API, one area model, three surfaces (web, client desktop/tablet, client mobile). The client detects this server via the advertised Lyra extension + <code>isAdmin</code>.</div>
 <div class="gallery">
   <div>
     <div class="plabel">Lyra ops dashboard — full page</div>
@@ -2579,8 +2589,8 @@
           <div class="logo"><div class="mark">L</div>Lyra</div>
           <div class="nav on"><span class="ic">▦</span>Overview</div>
           <div class="nav"><span class="ic">⟳</span>Scan</div>
-          <div class="nav"><span class="ic">⚷</span>API keys</div>
           <div class="nav"><span class="ic">👤</span>Users</div>
+          <div class="nav"><span class="ic">⚷</span>Keys</div>
           <div class="nav"><span class="ic">▤</span>Logs</div>
           <div class="sb-foot">
             <div class="chip"><span class="led"></span>v0.4.1</div>
@@ -2634,8 +2644,8 @@
           <div class="logo"><div class="mark">L</div>Lyra</div>
           <div class="nav"><span class="ic">▦</span>Overview</div>
           <div class="nav"><span class="ic">⟳</span>Scan</div>
-          <div class="nav on"><span class="ic">⚷</span>API keys</div>
           <div class="nav"><span class="ic">👤</span>Users</div>
+          <div class="nav on"><span class="ic">⚷</span>Keys</div>
           <div class="nav"><span class="ic">▤</span>Logs</div>
           <div class="sb-foot"><div class="chip"><span class="led"></span>v0.4.1</div></div>
         </div>
@@ -2669,8 +2679,8 @@
           <div class="logo"><div class="mark">L</div>Lyra</div>
           <div class="nav"><span class="ic">▦</span>Overview</div>
           <div class="nav"><span class="ic">⟳</span>Scan</div>
-          <div class="nav"><span class="ic">⚷</span>API keys</div>
           <div class="nav on"><span class="ic">👤</span>Users</div>
+          <div class="nav"><span class="ic">⚷</span>Keys</div>
           <div class="nav"><span class="ic">▤</span>Logs</div>
           <div class="sb-foot"><div class="chip"><span class="led"></span>v0.4.1</div></div>
         </div>
@@ -2699,8 +2709,8 @@
           <div class="logo"><div class="mark">L</div>Lyra</div>
           <div class="nav"><span class="ic">▦</span>Overview</div>
           <div class="nav"><span class="ic">⟳</span>Scan</div>
-          <div class="nav"><span class="ic">⚷</span>API keys</div>
           <div class="nav"><span class="ic">👤</span>Users</div>
+          <div class="nav"><span class="ic">⚷</span>Keys</div>
           <div class="nav on"><span class="ic">▤</span>Logs</div>
           <div class="sb-foot"><div class="chip"><span class="led"></span>v0.4.1</div></div>
         </div>
@@ -2747,7 +2757,7 @@
   html[data-theme="amole"] .logbox { background:#050507; }
 </style>
 <h2 id="s16b">16b · Client admin panel + logs</h2>
-<div class="sec-sub">The full admin panel is a <b>native client section</b> (decision #28): a dedicated screen with its own sub-nav, entered <b>only from Settings → [server] → Server admin</b>, visible only when the server advertises the Lyra extension AND the account is <code>isAdmin</code>. It opens as a <b>standalone surface</b> (Jellyfin-style) — the app shell (tabs/sidebar, mini player) is *not* behind it; playback keeps going in the background, and <b>back / Exit returns to the client</b> exactly where you left off. <b>Logs (decision #30):</b> server logs come from the admin API ring buffer and are viewable in both the web dashboard (§16) and the client admin's Server area; client app logs live in <b>Settings → Diagnostics → App logs</b> (view · filter · clear · export via OS share).</div>
+<div class="sec-sub">The full admin panel is a <b>native client section</b> (decision #28): a dedicated screen with its own sub-nav, entered <b>only from Settings → [server] → Server admin</b>, visible only when the server advertises the Lyra extension AND the account is <code>isAdmin</code>. It opens as a <b>standalone surface</b> (Jellyfin-style) — the app shell (tabs/sidebar, mini player) is *not* behind it; playback keeps going in the background, and <b>back / Exit returns to the client</b> exactly where you left off. <b>One panel, three surfaces:</b> the client desktop/tablet admin is the web dashboard's chrome (same sidebar, same <b>Overview · Scan · Users · Keys · Integrations · Transcode · Logs</b> areas in the same order) with one addition — <b>‹ Exit admin</b> at the top of the sidebar; at phone width the sidebar becomes horizontal segments. Per-area content is identical on every surface, because it's the same admin API. <b>Logs (decision #30):</b> the server log viewer (level filter · search · auto-refresh · download) is the same layout in the web dashboard and the client admin's Logs area; client app logs live in <b>Settings → Diagnostics → App logs</b> (view · filter · clear · export via OS share).</div>
 <div class="gallery">
   <div>
     <div class="plabel">Settings → server detail — admin entry</div>
@@ -2764,7 +2774,7 @@
           <div style="font-size:9.5px; letter-spacing:.1em; text-transform:uppercase; color:var(--faint); margin:4px 0 4px">Library</div>
           <div class="setrow"><span class="si">🗄</span><div class="sl"><b>Library scan</b><span>Idle · last scan 2h ago · 12,847 files</span></div><span class="sv" style="color:var(--accent)">Scan now</span></div>
           <div style="font-size:9.5px; letter-spacing:.1em; text-transform:uppercase; color:var(--faint); margin:12px 0 4px">Server admin</div>
-          <div class="setrow"><span class="si">🛠</span><div class="sl"><b>Server admin</b><span>Scan · users · keys · integrations · transcoding · logs</span></div><span class="sv">›</span></div>
+          <div class="setrow"><span class="si">🛠</span><div class="sl"><b>Server admin</b><span>Overview · scan · users · keys · integrations · transcode · logs</span></div><span class="sv">›</span></div>
         </div>
         <div class="tabbar">
           <div class="tab"><span class="ic">⌂</span>Home</div>
@@ -2777,28 +2787,29 @@
   </div>
   <div>
     <div class="plabel">Client admin — dedicated screen (mobile)</div>
-    <div class="pdesc">Standalone surface — the app shell (tab bar, mini player) is *not* behind it; playback keeps going in the background. The ‹ back returns to the client exactly where you left off (Jellyfin-style). Sub-nav = scrollable segments (same areas on every shell, auto-scrolled to the active one). Shown: the <b>Server</b> area — server info + a server-log preview from the admin API ring buffer; "View all" opens the full filterable list. Other areas: Scan, Users (permissions + library access), Keys, Integrations (Last.fm / ListenBrainz OAuth), Transcode.</div>
+    <div class="pdesc">Standalone surface — the app shell (tab bar, mini player) is *not* behind it; playback keeps going in the background. The ‹ back returns to the client exactly where you left off (Jellyfin-style). The seven areas are the same on every surface; at phone width the sidebar becomes these scrollable segments (auto-scrolled to the active one). Shown: the <b>Logs</b> area — the same log viewer as the web dashboard: level filter, auto-refresh, download. No "View all" step: the full viewer lives here, because it's the same admin API.</div>
     <div class="phone">
       <div class="statusbar">9:41 <span>📶 &nbsp;🔋</span></div>
       <div class="pbody">
         <div class="phead"><span class="back">‹</span>Server admin<span class="spacer"></span><span class="chip" style="font-size:8px">Fuge Home</span></div>
         <div style="flex:none; padding:0 16px 8px">
-          <div class="seg segx"><span>Scan</span><span>Users</span><span>Keys</span><span>Integr.</span><span>Transcode</span><span class="on">Server</span></div>
+          <div class="seg segx"><span>Overview</span><span>Scan</span><span>Users</span><span>Keys</span><span>Integr.</span><span>Transcode</span><span class="on">Logs</span></div>
         </div>
         <div class="scroll">
-          <div class="card" style="margin-bottom:10px">
-            <h4>Server</h4>
-            <div class="kv"><span>Version</span><b>Lyra v0.4.1</b></div>
-            <div class="kv"><span>Uptime</span><b>6d 4h 12m</b></div>
-            <div class="kv" style="border-bottom:none"><span>FFmpeg</span><b style="color:var(--ok)">6.1 present</b></div>
-          </div>
           <div class="card">
-            <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px"><h4 style="margin:0">Server logs</h4><a style="font-size:10px; color:var(--accent); text-decoration:none">View all</a></div>
+            <div style="display:flex; align-items:center; gap:8px; margin-bottom:8px">
+              <div class="seg" style="flex:none"><span class="on">All</span><span>Info</span><span>Warn</span><span>Error</span></div>
+              <span class="chip busy" style="margin-left:auto"><span class="led"></span>auto</span>
+            </div>
+            <div class="input" style="padding:7px 10px; font-size:11px; margin-bottom:8px">🔍 &nbsp;Filter…</div>
             <div class="logbox">
               <div class="logline"><span class="lt">14:09:38</span><span class="ll i">INFO</span><span class="lm">http: 206 stream trk_8f2a · 8.2 MB</span></div>
               <div class="logline"><span class="lt">14:09:33</span><span class="ll w">WARN</span><span class="lm">tag: "07 — Low.mp3" missing TPE2</span></div>
               <div class="logline"><span class="lt">14:08:44</span><span class="ll e">ERR</span><span class="lm">cover: CAA fill 429 — backoff 60s</span></div>
               <div class="logline"><span class="lt">14:08:12</span><span class="ll i">INFO</span><span class="lm">scan: walk complete · 41 changed</span></div>
+            </div>
+            <div class="cact">
+              <span class="btn ghost" style="font-size:11px; padding:8px 14px">⤓ Download .log</span>
             </div>
           </div>
         </div>
@@ -2807,52 +2818,46 @@
   </div>
   <div>
     <div class="plabel">Client admin — desktop (standalone surface)</div>
-    <div class="pdesc">Standalone surface — the app's shell (sidebar, mini bar) is *not* behind it; playback keeps going in the background. <b>Exit admin</b> (top bar) returns to the client exactly where you left off (Jellyfin-style). The nav covers the six areas — same as the mobile segments — and the content layout mirrors the web dashboard, because it's the same admin API. Shown: the Scan area with per-library status.</div>
+    <div class="pdesc">Standalone surface — the app's shell (sidebar, mini bar) is *not* behind it; playback keeps going in the background. The chrome is the web dashboard's, with exactly one addition: <b>‹ Exit admin</b> as the top row of the sidebar, returning to the client exactly where you left off (Jellyfin-style). Same seven areas, same order, same content as every other surface — it's the same admin API. Shown: the Scan area with per-library status.</div>
     <div class="win" style="width:700px; height:440px">
       <div class="wtitle"><div class="dot"></div><div class="dot"></div><div class="dot"></div><span>Greenfield — Server admin</span></div>
       <div class="winbody">
-        <div style="flex:1; min-width:0; display:flex; flex-direction:column">
-        <div style="flex:none; display:flex; align-items:center; gap:10px; padding:8px 14px; border-bottom:1px solid var(--line)">
-          <span style="font-size:11px; color:var(--accent); cursor:pointer">‹ Exit admin</span>
-          <span style="font-size:13px; font-weight:800">Server admin</span>
-          <span class="chip" style="margin-left:auto"><span class="led"></span>Fuge Home · Lyra v0.4.1</span>
-        </div>
-        <div style="display:flex; flex:1; min-height:0">
-          <div class="arail">
-            <div class="nav on"><span class="ic">⟳</span>Scan</div>
-            <div class="nav"><span class="ic">👤</span>Users</div>
-            <div class="nav"><span class="ic">⚷</span>Keys</div>
-            <div class="nav"><span class="ic">🔗</span>Integr.</div>
-            <div class="nav"><span class="ic">⚙</span>Transcode</div>
-            <div class="nav"><span class="ic">▤</span>Server</div>
-          </div>
-          <div class="wscroll">
-            <div style="display:flex; align-items:center; gap:8px; margin-bottom:14px">
-              <span style="font-size:15px; font-weight:800">Libraries</span>
-            </div>
-            <div class="card">
-              <div class="dbar2"><div class="t"><b>Music</b><span>12,847 tracks · last scan 2h ago</span></div><span class="badge gray">idle</span></div>
-              <div class="dbar2" style="margin-top:6px"><div class="t"><b>Podcasts</b><span>412 episodes · 3 channels</span></div><span class="badge gray">up to date</span></div>
-              <div class="cact">
-                <span class="btn" style="font-size:11px; padding:8px 14px">▸ Trigger scan</span>
-                <span class="chip">auto: every 6h</span>
-              </div>
-            </div>
+        <div class="bnav">
+          <div class="logo" style="padding:4px 8px 10px; font-size:11px; font-weight:700; color:var(--accent); cursor:pointer"><span class="ic">‹</span>Exit admin</div>
+          <div class="nav"><span class="ic">▦</span>Overview</div>
+          <div class="nav on"><span class="ic">⟳</span>Scan</div>
+          <div class="nav"><span class="ic">👤</span>Users</div>
+          <div class="nav"><span class="ic">⚷</span>Keys</div>
+          <div class="nav"><span class="ic">🔗</span>Integr.</div>
+          <div class="nav"><span class="ic">⚙</span>Transcode</div>
+          <div class="nav"><span class="ic">▤</span>Logs</div>
+          <div class="sb-foot">
+            <div class="chip"><span class="led"></span>Fuge Home · v0.4.1</div>
           </div>
         </div>
+        <div class="bmain">
+          <div class="card">
+            <h4>Libraries</h4>
+            <div class="dbar2"><div class="t"><b>Music</b><span>12,847 tracks · last scan 2h ago</span></div><span class="badge gray">idle</span></div>
+            <div class="dbar2" style="margin-top:6px"><div class="t"><b>Podcasts</b><span>412 episodes · 3 channels</span></div><span class="badge gray">up to date</span></div>
+            <div class="cact">
+              <span class="btn" style="font-size:11px; padding:8px 14px">▸ Trigger scan</span>
+              <span class="chip">auto: every 6h</span>
+            </div>
+          </div>
         </div>
       </div>
     </div>
   </div>
   <div>
     <div class="plabel">Settings → Diagnostics — app logs (client)</div>
-    <div class="pdesc">The client's own log: in-app ring buffer (drift-backed). View, filter (All / Warnings / Errors), clear, and <b>Export</b> — shares a .log via the OS share sheet with app + server versions attached, ready to paste into a bug report. Lives in a new Diagnostics section of Settings (below About) — visible to everyone, no admin needed.</div>
+    <div class="pdesc">The client's own log: in-app ring buffer (drift-backed). View, filter (All / Warn / Error), clear, and <b>Export</b> — shares a .log via the OS share sheet with app + server versions attached, ready to paste into a bug report. Same filter controls as the server log viewer, one step fewer since there's no search/auto-refresh on the client's own buffer. Lives in a new Diagnostics section of Settings (below About) — visible to everyone, no admin needed.</div>
     <div class="phone">
       <div class="statusbar">9:41 <span>📶 &nbsp;🔋</span></div>
       <div class="pbody">
         <div class="phead"><span class="back">‹</span>App logs<span class="spacer"></span></div>
         <div style="flex:none; padding:0 16px 8px">
-          <div class="seg"><span class="on">All</span><span>Warnings</span><span>Errors</span></div>
+          <div class="seg"><span class="on">All</span><span>Warn</span><span>Error</span></div>
         </div>
         <div class="scroll">
           <div class="logbox" style="padding:10px 12px">
@@ -2898,7 +2903,7 @@
               <span style="font-size:16px; font-weight:800">App logs</span>
               <span class="chip" style="margin-left:auto">2,148 lines in buffer</span>
             </div>
-            <div class="seg" style="margin-bottom:10px; width:max-content"><span class="on">All</span><span>Warnings</span><span>Errors</span></div>
+            <div class="seg" style="margin-bottom:10px; width:max-content"><span class="on">All</span><span>Warn</span><span>Error</span></div>
             <div class="logbox" style="padding:8px 12px">
               <div class="logline"><span class="lt">14:08:02</span><span class="ll i">INFO</span><span class="lm">player: audio_kit backend ready (mpv 0.38)</span></div>
               <div class="logline"><span class="lt">14:08:30</span><span class="ll e">ERR</span><span class="lm">stream: 500 trk_8f2a — 3 retries exhausted, skipped, queue continues</span></div>
