@@ -341,7 +341,8 @@
   <a href="#s13">13 · Player (all states)</a> ·
   <a href="#s14">14 · Menus, modals & overlays</a> ·
   <a href="#s15">15 · System states</a> ·
-  <a href="#s16">16 · Lyra ops dashboard</a>
+  <a href="#s16">16 · Lyra ops dashboard</a> ·
+  <a href="#s16b">16b · Client admin &amp; logs</a>
 </div>
 
 <!-- ================= 01 TOKENS ================= -->
@@ -2563,7 +2564,7 @@
   html[data-theme="amole"] .bbar .url { background:#0b0b10; }
 </style>
 <h2 id="s16">16 · Lyra ops dashboard <span style="font-weight:400; color:var(--faint); font-size:13px">— server-side, embedded at /admin/</span></h2>
-<div class="sec-sub">The <b>ops-essentials dashboard</b> baked into the Lyra server binary and served at <b>/admin/</b> (decision #28). It is NOT the client app and NOT the full admin panel — it's the lightweight headless surface for when you don't have the app open: scan trigger + status, server info, API key quick create/revoke, user list. Same design tokens (teal accent, Inter, dark). No framework, ~50–200 KB. Full admin (permissions, OAuth, transcoding profiles) lives in the client's native Server section. The client detects this server via the advertised Lyra extension + <code>isAdmin</code>.</div>
+<div class="sec-sub">The <b>ops-essentials dashboard</b> baked into the Lyra server binary and served at <b>/admin/</b> (decision #28). It is NOT the client app and NOT the full admin panel — it's the lightweight headless surface for when you don't have the app open: scan trigger + status, server info, API key quick create/revoke, user list, <b>and a server log viewer</b> (decision #30). Same design tokens (teal accent, Inter, dark). No framework, ~50–200 KB. Full admin (permissions, OAuth, transcoding profiles) lives in the client's native Server section. The client detects this server via the advertised Lyra extension + <code>isAdmin</code>.</div>
 <div class="gallery">
   <div>
     <div class="plabel">Lyra ops dashboard — full page</div>
@@ -2580,6 +2581,7 @@
           <div class="nav"><span class="ic">⟳</span>Scan</div>
           <div class="nav"><span class="ic">⚷</span>API keys</div>
           <div class="nav"><span class="ic">👤</span>Users</div>
+          <div class="nav"><span class="ic">▤</span>Logs</div>
           <div class="sb-foot">
             <div class="chip"><span class="led"></span>v0.4.1</div>
           </div>
@@ -2604,8 +2606,8 @@
             <div class="kv"><span>Estimated finish</span><b>~6 min</b></div>
             <div class="kv"><span>Errors</span><b style="color:var(--warn)">3 (skipped, see log)</b></div>
             <div class="cact">
-              <span class="btn ghost" style="font-size:11px; padding:8px 14px">⏸ Pause</span>
-              <span class="btn" style="font-size:11px; padding:8px 14px">▸ Trigger scan</span>
+              <span class="btn" style="font-size:11px; padding:8px 14px">⏸ Pause</span>
+              <span class="btn ghost" style="font-size:11px; padding:8px 14px">▸ Trigger scan</span>
             </div>
           </div>
           <div class="card">
@@ -2634,6 +2636,7 @@
           <div class="nav"><span class="ic">⟳</span>Scan</div>
           <div class="nav on"><span class="ic">⚷</span>API keys</div>
           <div class="nav"><span class="ic">👤</span>Users</div>
+          <div class="nav"><span class="ic">▤</span>Logs</div>
           <div class="sb-foot"><div class="chip"><span class="led"></span>v0.4.1</div></div>
         </div>
         <div class="bmain">
@@ -2668,6 +2671,7 @@
           <div class="nav"><span class="ic">⟳</span>Scan</div>
           <div class="nav"><span class="ic">⚷</span>API keys</div>
           <div class="nav on"><span class="ic">👤</span>Users</div>
+          <div class="nav"><span class="ic">▤</span>Logs</div>
           <div class="sb-foot"><div class="chip"><span class="led"></span>v0.4.1</div></div>
         </div>
         <div class="bmain">
@@ -2678,6 +2682,235 @@
             <div class="urow" style="opacity:.5"><div class="av a2"></div><div class="un"><b>guest-old</b><span>disabled · created 2026-02</span></div><span class="badge gray">user</span><span class="tgl"></span></div>
             <div class="cact"><span class="btn" style="font-size:11px; padding:8px 14px">+ Add user</span></div>
           </div>
+        </div>
+      </div>
+    </div>
+  </div>
+  <div>
+    <div class="plabel">Lyra ops dashboard — Logs</div>
+    <div class="pdesc">The log area (decision #30): the server's ring buffer (last 5,000 lines) with level filter, text search, auto-refresh, and download as .log. Served from the <b>same admin API the client's admin panel uses</b> — one endpoint, two frontends. This is the headless case: fix the problem from a browser tab, no app needed.</div>
+    <div class="browser">
+      <div class="bbar">
+        <div class="dot"></div><div class="dot"></div><div class="dot"></div>
+        <div class="url">🔒 <span>http://192.168.1.40:4100/admin/#logs</span></div>
+      </div>
+      <div class="bpage">
+        <div class="bnav">
+          <div class="logo"><div class="mark">L</div>Lyra</div>
+          <div class="nav"><span class="ic">▦</span>Overview</div>
+          <div class="nav"><span class="ic">⟳</span>Scan</div>
+          <div class="nav"><span class="ic">⚷</span>API keys</div>
+          <div class="nav"><span class="ic">👤</span>Users</div>
+          <div class="nav on"><span class="ic">▤</span>Logs</div>
+          <div class="sb-foot"><div class="chip"><span class="led"></span>v0.4.1</div></div>
+        </div>
+        <div class="bmain">
+          <div class="card">
+            <h4>Server logs</h4>
+            <div style="display:flex; align-items:center; gap:8px; margin-bottom:10px">
+              <div class="seg" style="flex:none"><span class="on">All</span><span>Info</span><span>Warn</span><span>Error</span></div>
+              <div class="input" style="flex:1; padding:7px 10px; font-size:11px">🔍 &nbsp;Filter…</div>
+              <span class="chip busy"><span class="led"></span>auto</span>
+              <span class="btn ghost" style="font-size:10px; padding:6px 10px">⤓ .log</span>
+            </div>
+            <div class="logbox">
+              <div class="logline"><span class="lt">14:07:58</span><span class="ll i">INFO</span><span class="lm">auth: api-key "dino-desktop" (user rapid)</span></div>
+              <div class="logline"><span class="lt">14:08:12</span><span class="ll i">INFO</span><span class="lm">scan: walk complete — 12,847 files · 41 changed</span></div>
+              <div class="logline"><span class="lt">14:08:44</span><span class="ll e">ERR</span><span class="lm">cover: CAA fill 429 for "Night Roads" — backoff 60s</span></div>
+              <div class="logline"><span class="lt">14:08:57</span><span class="ll i">INFO</span><span class="lm">http: 200 getAlbumList2 · 12 ms</span></div>
+              <div class="logline"><span class="lt">14:09:20</span><span class="ll i">INFO</span><span class="lm">transcode: flac→mp3 320k for dino-desktop (trk_4f2a)</span></div>
+              <div class="logline"><span class="lt">14:09:33</span><span class="ll w">WARN</span><span class="lm">tag: "07 — Low.mp3" missing TPE2 — using album artist</span></div>
+              <div class="logline"><span class="lt">14:09:38</span><span class="ll i">INFO</span><span class="lm">http: 206 stream trk_8f2a · 8.2 MB · resumed @41:22</span></div>
+              <div class="logline"><span class="lt">14:09:41</span><span class="ll i">INFO</span><span class="lm">scan: Music — parse 9,012 / 12,847 (70%)</span></div>
+            </div>
+            <div class="kv" style="margin-top:8px"><span>Ring buffer 5,000 lines · newest at bottom · persisted to lyra.log</span><b>~2.1 MB</b></div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- ================= 16B CLIENT ADMIN + LOGS ================= -->
+<style>
+  .logbox { background:#121216; border:1px solid var(--line); border-radius:10px; padding:8px 10px; overflow:hidden; }
+  .logline { display:flex; gap:7px; font-family:ui-monospace,SFMono-Regular,Menlo,monospace; font-size:9.5px; line-height:1.75; white-space:nowrap; }
+  .logline .lt { color:var(--faint); flex:none; }
+  .logline .ll { flex:none; width:38px; font-weight:700; }
+  .logline .ll.i { color:var(--dim); }
+  .logline .ll.w { color:var(--warn); }
+  .logline .ll.e { color:var(--err); }
+  .logline .lm { color:var(--dim); overflow:hidden; text-overflow:ellipsis; }
+  .arail { width:124px; flex:none; border-right:1px solid var(--line); display:flex; flex-direction:column; padding:12px 8px; gap:2px; }
+  .arail .ar-h { font-size:9px; letter-spacing:.14em; text-transform:uppercase; color:var(--faint); padding:2px 8px 8px; }
+  html[data-theme="light"] .logbox { background:#f0f0f5; }
+  html[data-theme="amole"] .logbox { background:#050507; }
+</style>
+<h2 id="s16b">16b · Client admin panel + logs</h2>
+<div class="sec-sub">The full admin panel is a <b>native client section</b> (decision #28): a dedicated screen with its own sub-nav, entered <b>only from Settings → [server] → Server admin</b>, visible only when the server advertises the Lyra extension AND the account is <code>isAdmin</code>. The app shell stays — playback continues, mini player visible. <b>Logs (decision #30):</b> server logs come from the admin API ring buffer and are viewable in both the web dashboard (§16) and the client admin's Server area; client app logs live in <b>Settings → Diagnostics → App logs</b> (view · filter · clear · export via OS share).</div>
+<div class="gallery">
+  <div>
+    <div class="plabel">Settings → server detail — admin entry</div>
+    <div class="pdesc">Tapping a server in Settings opens its detail page. "Server admin" appears only when the server advertises the Lyra extension and the account is admin — on any other server there is no admin surface anywhere in the app.</div>
+    <div class="phone">
+      <div class="statusbar">9:41 <span>📶 &nbsp;🔋</span></div>
+      <div class="pbody">
+        <div class="phead"><span class="back">‹</span>Fuge Home<span class="spacer"></span></div>
+        <div class="scroll" style="padding:2px 16px">
+          <div class="card" style="margin-bottom:14px">
+            <div class="setrow"><span class="si">🖧</span><div class="sl"><b>music.fuge.dev:4100</b><span>API token · connected</span></div><span class="badge">Lyra</span></div>
+            <div class="setrow" style="border-bottom:none"><span class="si">ℹ</span><div class="sl"><b>Server version</b><span>self-reported</span></div><span class="sv">Lyra v0.4.1</span></div>
+          </div>
+          <div style="font-size:9.5px; letter-spacing:.1em; text-transform:uppercase; color:var(--faint); margin:4px 0 4px">Library</div>
+          <div class="setrow"><span class="si">🗄</span><div class="sl"><b>Library scan</b><span>Idle · last scan 2h ago · 12,847 files</span></div><span class="sv" style="color:var(--accent)">Scan now</span></div>
+          <div style="font-size:9.5px; letter-spacing:.1em; text-transform:uppercase; color:var(--faint); margin:12px 0 4px">Server admin</div>
+          <div class="setrow"><span class="si">🛠</span><div class="sl"><b>Server admin</b><span>Scan · users · keys · integrations · transcoding · logs</span></div><span class="sv">›</span></div>
+        </div>
+        <div class="tabbar">
+          <div class="tab"><span class="ic">⌂</span>Home</div>
+          <div class="tab"><span class="ic">🔍</span>Search</div>
+          <div class="tab"><span class="ic">▤</span>Library</div>
+          <div class="tab"><span class="ic">⤓</span>Downloads</div>
+        </div>
+      </div>
+    </div>
+  </div>
+  <div>
+    <div class="plabel">Client admin — dedicated screen (mobile)</div>
+    <div class="pdesc">Full-page admin mode with its own sub-nav (scrollable segments — same areas on every shell). Shown: the <b>Server</b> area — server info + a server-log preview from the admin API ring buffer; "View all" opens the full filterable list. Other areas: Scan, Users (permissions + library access), Keys, Integrations (Last.fm / ListenBrainz OAuth), Transcode. Playback continues underneath.</div>
+    <div class="phone">
+      <div class="statusbar">9:41 <span>📶 &nbsp;🔋</span></div>
+      <div class="pbody">
+        <div class="phead"><span class="back">‹</span>Server admin<span class="spacer"></span><span class="chip" style="font-size:8px">Fuge Home</span></div>
+        <div style="flex:none; padding:0 16px 8px">
+          <div class="seg segx"><span>Scan</span><span>Users</span><span>Keys</span><span>Integr.</span><span>Transcode</span><span class="on">Server</span></div>
+        </div>
+        <div class="scroll">
+          <div class="card" style="margin-bottom:10px">
+            <h4>Server</h4>
+            <div class="kv"><span>Version</span><b>Lyra v0.4.1</b></div>
+            <div class="kv"><span>Uptime</span><b>6d 4h 12m</b></div>
+            <div class="kv" style="border-bottom:none"><span>FFmpeg</span><b style="color:var(--ok)">6.1 present</b></div>
+          </div>
+          <div class="card">
+            <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px"><h4 style="margin:0">Server logs</h4><a style="font-size:10px; color:var(--accent); text-decoration:none">View all</a></div>
+            <div class="logbox">
+              <div class="logline"><span class="lt">14:09:38</span><span class="ll i">INFO</span><span class="lm">http: 206 stream trk_8f2a · 8.2 MB</span></div>
+              <div class="logline"><span class="lt">14:09:33</span><span class="ll w">WARN</span><span class="lm">tag: "07 — Low.mp3" missing TPE2</span></div>
+              <div class="logline"><span class="lt">14:08:44</span><span class="ll e">ERR</span><span class="lm">cover: CAA fill 429 — backoff 60s</span></div>
+              <div class="logline"><span class="lt">14:08:12</span><span class="ll i">INFO</span><span class="lm">scan: walk complete · 41 changed</span></div>
+            </div>
+          </div>
+        </div>
+        <div class="minicard">
+          <div class="cov a2"></div>
+          <div class="mt"><div style="display:flex; align-items:center; gap:6px; min-width:0"><b style="flex:1; min-width:0">Static Bloom</b><span class="qchip">320 MP3</span></div><span>Cassette Summer</span></div>
+          <span class="pbtn">⏸</span>
+          <div class="mc-prog"></div>
+        </div>
+        <div class="tabbar">
+          <div class="tab"><span class="ic">⌂</span>Home</div>
+          <div class="tab"><span class="ic">🔍</span>Search</div>
+          <div class="tab"><span class="ic">▤</span>Library</div>
+          <div class="tab"><span class="ic">⤓</span>Downloads</div>
+        </div>
+      </div>
+    </div>
+  </div>
+  <div>
+    <div class="plabel">Client admin — desktop (sub-rail in content area)</div>
+    <div class="pdesc">The app shell stays — sidebar, mini bar, playback all live. The content area gets a thin sub-rail for the admin areas; same areas as the mobile segments and the same layout as the web dashboard, because it's the same admin API. Shown: the Scan area with per-library status.</div>
+    <div class="win" style="width:700px; height:440px">
+      <div class="wtitle"><div class="dot"></div><div class="dot"></div><div class="dot"></div><span>Greenfield</span></div>
+      <div class="winbody">
+        <div class="sidebar">
+          <div class="logo"><div class="mark">G</div>Greenfield</div>
+          <div class="nav"><span class="ic">⌂</span>Home</div>
+          <div class="nav"><span class="ic">🔍</span>Search</div>
+          <div class="nav"><span class="ic">▤</span>Library</div>
+          <div class="nav"><span class="ic">⤓</span>Downloads</div>
+          <div class="sb-sec">Playlists</div>
+          <div class="nav"><span class="ic">♫</span>Driving Mix</div>
+          <div class="nav"><span class="ic">♫</span>Late Night Drive</div>
+          <div class="sb-foot">
+            <div class="sb-user">
+              <div class="av a3"></div>
+              <div class="nm"><b>rapid</b><span>music.fuge.dev</span></div>
+              <span class="act" style="color:var(--dim)">⚙</span>
+            </div>
+          </div>
+        </div>
+        <div class="wmain">
+          <div style="display:flex; flex:1; min-height:0">
+            <div class="arail">
+              <div class="ar-h">Server admin</div>
+              <div class="nav on"><span class="ic">⟳</span>Scan</div>
+              <div class="nav"><span class="ic">👤</span>Users</div>
+              <div class="nav"><span class="ic">⚷</span>Keys</div>
+              <div class="nav"><span class="ic">🔗</span>Integr.</div>
+              <div class="nav"><span class="ic">⚙</span>Transcode</div>
+              <div class="nav"><span class="ic">▤</span>Server</div>
+            </div>
+            <div class="wscroll">
+              <div style="display:flex; align-items:center; gap:8px; margin-bottom:14px">
+                <span style="font-size:15px; font-weight:800">Libraries</span>
+                <span class="chip" style="margin-left:auto"><span class="led"></span>Fuge Home · v0.4.1</span>
+              </div>
+              <div class="card">
+                <div class="dbar2"><div class="t"><b>Music</b><span>12,847 tracks · last scan 2h ago</span></div><span class="badge gray">idle</span></div>
+                <div class="dbar2" style="margin-top:6px"><div class="t"><b>Podcasts</b><span>412 episodes · 3 channels</span></div><span class="badge gray">up to date</span></div>
+                <div class="cact">
+                  <span class="btn" style="font-size:11px; padding:8px 14px">▸ Trigger scan</span>
+                  <span class="chip">auto: every 6h</span>
+                </div>
+              </div>
+            </div>
+          </div>
+          <div class="minibar">
+            <div class="cov a2"></div>
+            <div class="mt"><div style="display:flex; align-items:center; gap:6px; min-width:0"><b style="flex:1; min-width:0">Static Bloom</b><span class="qchip">320 MP3</span></div><span>Cassette Summer</span></div>
+            <div class="mb-ctr">
+              <div class="mb-ctrl"><span>⟲</span><span>⏮</span><span class="big">⏸</span><span>⏭</span><span>⟳</span></div>
+              <div style="display:flex; align-items:center; gap:8px; width:100%">
+                <span style="font-size:9.5px; color:var(--faint)">1:24</span>
+                <div class="seek"><i style="width:38%"></i><b style="left:38%"></b></div>
+                <span style="font-size:9.5px; color:var(--faint)">-2:47</span>
+              </div>
+            </div>
+            <div class="mb-right"><div class="viz"><i style="height:6px"></i><i style="height:12px"></i><i style="height:4px"></i><i style="height:14px"></i><i style="height:8px"></i></div><span>🔊</span><span>☰</span><span>⤢</span></div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+  <div>
+    <div class="plabel">Settings → Diagnostics — app logs (client)</div>
+    <div class="pdesc">The client's own log: in-app ring buffer (drift-backed). View, filter (All / Warnings / Errors), clear, and <b>Export</b> — shares a .log via the OS share sheet with app + server versions attached, ready to paste into a bug report. Lives in a new Diagnostics section of Settings (below About) — visible to everyone, no admin needed.</div>
+    <div class="phone">
+      <div class="statusbar">9:41 <span>📶 &nbsp;🔋</span></div>
+      <div class="pbody">
+        <div class="phead"><span class="back">‹</span>App logs<span class="spacer"></span></div>
+        <div style="flex:none; padding:0 16px 8px">
+          <div class="seg"><span class="on">All</span><span>Warnings</span><span>Errors</span></div>
+        </div>
+        <div class="scroll">
+          <div class="logbox" style="padding:10px 12px">
+            <div class="logline"><span class="lt">14:08:02</span><span class="ll i">INFO</span><span class="lm">player: audio_kit backend ready</span></div>
+            <div class="logline"><span class="lt">14:08:30</span><span class="ll e">ERR</span><span class="lm">stream: 500 trk_8f2 — skipped, queue continues</span></div>
+            <div class="logline"><span class="lt">14:08:57</span><span class="ll w">WARN</span><span class="lm">net: retry 2/3 — timeout music.fuge.dev</span></div>
+            <div class="logline"><span class="lt">14:09:12</span><span class="ll i">INFO</span><span class="lm">stream: resumed @41:22 (Range)</span></div>
+            <div class="logline"><span class="lt">14:09:41</span><span class="ll i">INFO</span><span class="lm">queue: +3 tracks (album: Night Roads)</span></div>
+          </div>
+          <div style="display:flex; justify-content:space-between; margin-top:12px">
+            <span class="btn ghost" style="font-size:11px; padding:8px 14px">Clear</span>
+            <span class="btn" style="font-size:11px; padding:8px 14px">⤴ Export .log</span>
+          </div>
+        </div>
+        <div class="tabbar">
+          <div class="tab"><span class="ic">⌂</span>Home</div>
+          <div class="tab"><span class="ic">🔍</span>Search</div>
+          <div class="tab"><span class="ic">▤</span>Library</div>
+          <div class="tab"><span class="ic">⤓</span>Downloads</div>
         </div>
       </div>
     </div>
@@ -2709,6 +2942,10 @@
     });
   }
   bind('t','theme'); bind('a','accent'); bind('b','bg');
+  document.querySelectorAll('.segx').forEach(function(c){
+    var on = c.querySelector('.on');
+    if (on) c.scrollLeft = on.offsetLeft - (c.clientWidth - on.clientWidth)/2;
+  });
   document.getElementById('reset').addEventListener('click', function(){
     d.setAttribute('data-theme','dark'); d.setAttribute('data-accent','teal'); d.setAttribute('data-bg','blur'); save(); mark();
   });
