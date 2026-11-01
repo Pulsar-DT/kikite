@@ -2747,7 +2747,7 @@
   html[data-theme="amole"] .logbox { background:#050507; }
 </style>
 <h2 id="s16b">16b · Client admin panel + logs</h2>
-<div class="sec-sub">The full admin panel is a <b>native client section</b> (decision #28): a dedicated screen with its own sub-nav, entered <b>only from Settings → [server] → Server admin</b>, visible only when the server advertises the Lyra extension AND the account is <code>isAdmin</code>. The app shell stays — playback continues, mini player visible. <b>Logs (decision #30):</b> server logs come from the admin API ring buffer and are viewable in both the web dashboard (§16) and the client admin's Server area; client app logs live in <b>Settings → Diagnostics → App logs</b> (view · filter · clear · export via OS share).</div>
+<div class="sec-sub">The full admin panel is a <b>native client section</b> (decision #28): a dedicated screen with its own sub-nav, entered <b>only from Settings → [server] → Server admin</b>, visible only when the server advertises the Lyra extension AND the account is <code>isAdmin</code>. It opens as a <b>standalone surface</b> (Jellyfin-style) — the app shell (tabs/sidebar, mini player) is *not* behind it; playback keeps going in the background, and <b>back / Exit returns to the client</b> exactly where you left off. <b>Logs (decision #30):</b> server logs come from the admin API ring buffer and are viewable in both the web dashboard (§16) and the client admin's Server area; client app logs live in <b>Settings → Diagnostics → App logs</b> (view · filter · clear · export via OS share).</div>
 <div class="gallery">
   <div>
     <div class="plabel">Settings → server detail — admin entry</div>
@@ -2777,7 +2777,7 @@
   </div>
   <div>
     <div class="plabel">Client admin — dedicated screen (mobile)</div>
-    <div class="pdesc">Full-page admin mode with its own sub-nav (scrollable segments — same areas on every shell). Shown: the <b>Server</b> area — server info + a server-log preview from the admin API ring buffer; "View all" opens the full filterable list. Other areas: Scan, Users (permissions + library access), Keys, Integrations (Last.fm / ListenBrainz OAuth), Transcode. Playback continues underneath.</div>
+    <div class="pdesc">Standalone surface — the app shell (tab bar, mini player) is *not* behind it; playback keeps going in the background. The ‹ back returns to the client exactly where you left off (Jellyfin-style). Sub-nav = scrollable segments (same areas on every shell, auto-scrolled to the active one). Shown: the <b>Server</b> area — server info + a server-log preview from the admin API ring buffer; "View all" opens the full filterable list. Other areas: Scan, Users (permissions + library access), Keys, Integrations (Last.fm / ListenBrainz OAuth), Transcode.</div>
     <div class="phone">
       <div class="statusbar">9:41 <span>📶 &nbsp;🔋</span></div>
       <div class="pbody">
@@ -2802,82 +2802,41 @@
             </div>
           </div>
         </div>
-        <div class="minicard">
-          <div class="cov a2"></div>
-          <div class="mt"><div style="display:flex; align-items:center; gap:6px; min-width:0"><b style="flex:1; min-width:0">Static Bloom</b><span class="qchip">320 MP3</span></div><span>Cassette Summer</span></div>
-          <span class="pbtn">⏸</span>
-          <div class="mc-prog"></div>
-        </div>
-        <div class="tabbar">
-          <div class="tab"><span class="ic">⌂</span>Home</div>
-          <div class="tab"><span class="ic">🔍</span>Search</div>
-          <div class="tab"><span class="ic">▤</span>Library</div>
-          <div class="tab"><span class="ic">⤓</span>Downloads</div>
-        </div>
       </div>
     </div>
   </div>
   <div>
     <div class="plabel">Client admin — desktop (sub-rail in content area)</div>
-    <div class="pdesc">The app shell stays — sidebar, mini bar, playback all live. The content area gets a thin sub-rail for the admin areas; same areas as the mobile segments and the same layout as the web dashboard, because it's the same admin API. Shown: the Scan area with per-library status.</div>
+    <div class="pdesc">Standalone surface — the app's shell (sidebar, mini bar) is *not* behind it; playback keeps going in the background. <b>Exit admin</b> (top bar) returns to the client exactly where you left off (Jellyfin-style). The nav covers the six areas — same as the mobile segments — and the content layout mirrors the web dashboard, because it's the same admin API. Shown: the Scan area with per-library status.</div>
     <div class="win" style="width:700px; height:440px">
-      <div class="wtitle"><div class="dot"></div><div class="dot"></div><div class="dot"></div><span>Greenfield</span></div>
+      <div class="wtitle"><div class="dot"></div><div class="dot"></div><div class="dot"></div><span>Greenfield — Server admin</span></div>
       <div class="winbody">
-        <div class="sidebar">
-          <div class="logo"><div class="mark">G</div>Greenfield</div>
-          <div class="nav"><span class="ic">⌂</span>Home</div>
-          <div class="nav"><span class="ic">🔍</span>Search</div>
-          <div class="nav"><span class="ic">▤</span>Library</div>
-          <div class="nav"><span class="ic">⤓</span>Downloads</div>
-          <div class="sb-sec">Playlists</div>
-          <div class="nav"><span class="ic">♫</span>Driving Mix</div>
-          <div class="nav"><span class="ic">♫</span>Late Night Drive</div>
-          <div class="sb-foot">
-            <div class="sb-user">
-              <div class="av a3"></div>
-              <div class="nm"><b>rapid</b><span>music.fuge.dev</span></div>
-              <span class="act" style="color:var(--dim)">⚙</span>
-            </div>
-          </div>
+        <div style="flex:none; display:flex; align-items:center; gap:10px; padding:8px 14px; border-bottom:1px solid var(--line)">
+          <span style="font-size:11px; color:var(--accent); cursor:pointer">‹ Exit admin</span>
+          <span style="font-size:13px; font-weight:800">Server admin</span>
+          <span class="chip" style="margin-left:auto"><span class="led"></span>Fuge Home · Lyra v0.4.1</span>
         </div>
-        <div class="wmain">
-          <div style="display:flex; flex:1; min-height:0">
-            <div class="arail">
-              <div class="ar-h">Server admin</div>
-              <div class="nav on"><span class="ic">⟳</span>Scan</div>
-              <div class="nav"><span class="ic">👤</span>Users</div>
-              <div class="nav"><span class="ic">⚷</span>Keys</div>
-              <div class="nav"><span class="ic">🔗</span>Integr.</div>
-              <div class="nav"><span class="ic">⚙</span>Transcode</div>
-              <div class="nav"><span class="ic">▤</span>Server</div>
-            </div>
-            <div class="wscroll">
-              <div style="display:flex; align-items:center; gap:8px; margin-bottom:14px">
-                <span style="font-size:15px; font-weight:800">Libraries</span>
-                <span class="chip" style="margin-left:auto"><span class="led"></span>Fuge Home · v0.4.1</span>
-              </div>
-              <div class="card">
-                <div class="dbar2"><div class="t"><b>Music</b><span>12,847 tracks · last scan 2h ago</span></div><span class="badge gray">idle</span></div>
-                <div class="dbar2" style="margin-top:6px"><div class="t"><b>Podcasts</b><span>412 episodes · 3 channels</span></div><span class="badge gray">up to date</span></div>
-                <div class="cact">
-                  <span class="btn" style="font-size:11px; padding:8px 14px">▸ Trigger scan</span>
-                  <span class="chip">auto: every 6h</span>
-                </div>
-              </div>
-            </div>
+        <div style="display:flex; flex:1; min-height:0">
+          <div class="arail">
+            <div class="nav on"><span class="ic">⟳</span>Scan</div>
+            <div class="nav"><span class="ic">👤</span>Users</div>
+            <div class="nav"><span class="ic">⚷</span>Keys</div>
+            <div class="nav"><span class="ic">🔗</span>Integr.</div>
+            <div class="nav"><span class="ic">⚙</span>Transcode</div>
+            <div class="nav"><span class="ic">▤</span>Server</div>
           </div>
-          <div class="minibar">
-            <div class="cov a2"></div>
-            <div class="mt"><div style="display:flex; align-items:center; gap:6px; min-width:0"><b style="flex:1; min-width:0">Static Bloom</b><span class="qchip">320 MP3</span></div><span>Cassette Summer</span></div>
-            <div class="mb-ctr">
-              <div class="mb-ctrl"><span>⟲</span><span>⏮</span><span class="big">⏸</span><span>⏭</span><span>⟳</span></div>
-              <div style="display:flex; align-items:center; gap:8px; width:100%">
-                <span style="font-size:9.5px; color:var(--faint)">1:24</span>
-                <div class="seek"><i style="width:38%"></i><b style="left:38%"></b></div>
-                <span style="font-size:9.5px; color:var(--faint)">-2:47</span>
+          <div class="wscroll">
+            <div style="display:flex; align-items:center; gap:8px; margin-bottom:14px">
+              <span style="font-size:15px; font-weight:800">Libraries</span>
+            </div>
+            <div class="card">
+              <div class="dbar2"><div class="t"><b>Music</b><span>12,847 tracks · last scan 2h ago</span></div><span class="badge gray">idle</span></div>
+              <div class="dbar2" style="margin-top:6px"><div class="t"><b>Podcasts</b><span>412 episodes · 3 channels</span></div><span class="badge gray">up to date</span></div>
+              <div class="cact">
+                <span class="btn" style="font-size:11px; padding:8px 14px">▸ Trigger scan</span>
+                <span class="chip">auto: every 6h</span>
               </div>
             </div>
-            <div class="mb-right"><div class="viz"><i style="height:6px"></i><i style="height:12px"></i><i style="height:4px"></i><i style="height:14px"></i><i style="height:8px"></i></div><span>🔊</span><span>☰</span><span>⤢</span></div>
           </div>
         </div>
       </div>
@@ -2911,6 +2870,64 @@
           <div class="tab"><span class="ic">🔍</span>Search</div>
           <div class="tab"><span class="ic">▤</span>Library</div>
           <div class="tab"><span class="ic">⤓</span>Downloads</div>
+        </div>
+      </div>
+    </div>
+  </div>
+  <div>
+    <div class="plabel">App logs — desktop (same controls, denser)</div>
+    <div class="pdesc">Same surface in the desktop shell — <b>same controls</b> (filter segments, Clear, Export), laid out denser: full timestamps, untruncated messages, more lines in view. Export on desktop opens the OS save-file dialog instead of a share sheet. Still everyone-visible, no admin needed. Tablet (medium) renders the mobile frame at a wider width — no separate treatment.</div>
+    <div class="win" style="width:640px; height:400px">
+      <div class="wtitle"><div class="dot"></div><div class="dot"></div><div class="dot"></div><span>Greenfield</span></div>
+      <div class="winbody">
+        <div class="sidebar">
+          <div class="logo"><div class="mark">G</div>Greenfield</div>
+          <div class="nav"><span class="ic">⌂</span>Home</div>
+          <div class="nav"><span class="ic">🔍</span>Search</div>
+          <div class="nav"><span class="ic">▤</span>Library</div>
+          <div class="nav"><span class="ic">⤓</span>Downloads</div>
+          <div class="sb-sec">Playlists</div>
+          <div class="nav"><span class="ic">♫</span>Driving Mix</div>
+          <div class="nav"><span class="ic">♫</span>Late Night Drive</div>
+        </div>
+        <div class="wmain">
+          <div class="wscroll">
+            <div style="display:flex; align-items:center; gap:8px; margin-bottom:10px">
+              <span style="font-size:16px; font-weight:800">App logs</span>
+              <span class="chip" style="margin-left:auto">2,148 lines in buffer</span>
+            </div>
+            <div class="seg" style="margin-bottom:10px; width:max-content"><span class="on">All</span><span>Warnings</span><span>Errors</span></div>
+            <div class="logbox" style="padding:8px 12px">
+              <div class="logline"><span class="lt">14:08:02</span><span class="ll i">INFO</span><span class="lm">player: audio_kit backend ready (mpv 0.38)</span></div>
+              <div class="logline"><span class="lt">14:08:30</span><span class="ll e">ERR</span><span class="lm">stream: 500 trk_8f2a — 3 retries exhausted, skipped, queue continues</span></div>
+              <div class="logline"><span class="lt">14:08:57</span><span class="ll w">WARN</span><span class="lm">net: retry 2/3 — connect timeout music.fuge.dev:4100</span></div>
+              <div class="logline"><span class="lt">14:09:12</span><span class="ll i">INFO</span><span class="lm">stream: resumed @41:22 (Range: bytes=5947904-)</span></div>
+              <div class="logline"><span class="lt">14:09:41</span><span class="ll i">INFO</span><span class="lm">queue: +3 tracks (album: Night Roads) — auto-extend</span></div>
+              <div class="logline"><span class="lt">14:10:03</span><span class="ll i">INFO</span><span class="lm">cache: evicted 12 covers (cap 512 MB)</span></div>
+              <div class="logline"><span class="lt">14:10:28</span><span class="ll i">INFO</span><span class="lm">scrobble: submitted 4 — Last.fm ok · ListenBrainz ok</span></div>
+              <div class="logline"><span class="lt">14:11:05</span><span class="ll w">WARN</span><span class="lm">api: getAlbumList2 slow (1.9s) — possible server load</span></div>
+            </div>
+            <div style="display:flex; justify-content:space-between; align-items:center; margin-top:12px">
+              <span style="font-size:10px; color:var(--faint)">Ring buffer · last 5,000 lines · export attaches app + server versions</span>
+              <span style="display:flex; gap:8px">
+                <span class="btn ghost" style="font-size:11px; padding:8px 14px">Clear</span>
+                <span class="btn" style="font-size:11px; padding:8px 14px">⤴ Export .log</span>
+              </span>
+            </div>
+          </div>
+          <div class="minibar">
+            <div class="cov a2"></div>
+            <div class="mt"><div style="display:flex; align-items:center; gap:6px; min-width:0"><b style="flex:1; min-width:0">Static Bloom</b><span class="qchip">320 MP3</span></div><span>Cassette Summer</span></div>
+            <div class="mb-ctr">
+              <div class="mb-ctrl"><span>⟲</span><span>⏮</span><span class="big">⏸</span><span>⏭</span><span>⟳</span></div>
+              <div style="display:flex; align-items:center; gap:8px; width:100%">
+                <span style="font-size:9.5px; color:var(--faint)">1:24</span>
+                <div class="seek"><i style="width:38%"></i><b style="left:38%"></b></div>
+                <span style="font-size:9.5px; color:var(--faint)">-2:47</span>
+              </div>
+            </div>
+            <div class="mb-right"><div class="viz"><i style="height:6px"></i><i style="height:12px"></i><i style="height:4px"></i><i style="height:14px"></i><i style="height:8px"></i></div><span>🔊</span><span>☰</span><span>⤢</span></div>
+          </div>
         </div>
       </div>
     </div>
