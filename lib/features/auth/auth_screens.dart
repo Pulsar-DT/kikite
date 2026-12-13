@@ -151,9 +151,38 @@ class ServerListScreen extends ConsumerWidget {
                                   ),
                                   IconButton(
                                     tooltip: 'Remove server',
-                                    onPressed: () => ref
-                                        .read(serversProvider.notifier)
-                                        .removeServer(s.id),
+                                    onPressed: () async {
+                                      final confirmed = await showDialog<bool>(
+                                        context: context,
+                                        builder: (ctx) => AlertDialog(
+                                          title: const Text('Remove server?'),
+                                          content: Text(
+                                            'Remove "${s.name}" (${s.baseUrl}) from your saved servers?',
+                                          ),
+                                          actions: [
+                                            TextButton(
+                                              onPressed: () =>
+                                                  Navigator.of(ctx).pop(false),
+                                              child: const Text('Cancel'),
+                                            ),
+                                            FilledButton(
+                                              style: FilledButton.styleFrom(
+                                                backgroundColor: c.err,
+                                                foregroundColor: Colors.white,
+                                              ),
+                                              onPressed: () =>
+                                                  Navigator.of(ctx).pop(true),
+                                              child: const Text('Remove'),
+                                            ),
+                                          ],
+                                        ),
+                                      );
+                                      if (confirmed == true) {
+                                        await ref
+                                            .read(serversProvider.notifier)
+                                            .removeServer(s.id);
+                                      }
+                                    },
                                     icon: Icon(
                                       LucideIcons.trash2,
                                       size: 16,

@@ -121,6 +121,7 @@ class _UploadDialogState extends ConsumerState<_UploadDialog> {
   String? _browsingLibName;
   bool _loadingAlbums = false;
   List<Album> _browsedAlbums = const [];
+  int _browseSeq = 0;
 
   @override
   void initState() {
@@ -137,6 +138,7 @@ class _UploadDialogState extends ConsumerState<_UploadDialog> {
   Future<void> _browseLibraryAlbums(int libId, String libName) async {
     final client = ref.read(subsonicClientProvider);
     if (client == null) return;
+    final seq = ++_browseSeq;
     setState(() {
       _browsingLibId = libId;
       _browsingLibName = libName;
@@ -149,19 +151,17 @@ class _UploadDialogState extends ConsumerState<_UploadDialog> {
         size: 30,
         musicFolderId: '$libId',
       );
-      if (mounted) {
-        setState(() {
-          _browsedAlbums = albums;
-          _loadingAlbums = false;
-        });
-      }
+      if (!mounted || seq != _browseSeq) return;
+      setState(() {
+        _browsedAlbums = albums;
+        _loadingAlbums = false;
+      });
     } catch (e) {
-      if (mounted) {
-        setState(() {
-          _loadingAlbums = false;
-          _actionStatus = 'Failed to list albums: $e';
-        });
-      }
+      if (!mounted || seq != _browseSeq) return;
+      setState(() {
+        _loadingAlbums = false;
+        _actionStatus = 'Failed to list albums: $e';
+      });
     }
   }
 
@@ -175,6 +175,7 @@ class _UploadDialogState extends ConsumerState<_UploadDialog> {
     setState(() => _actionStatus = null);
     try {
       await op(client);
+      if (!mounted) return;
       ref.read(serverCacheProvider).invalidate(srv.id, 'homeFeed');
       ref.read(serverCacheProvider).invalidate(srv.id, 'libraryOverview');
       ref.invalidate(onzokuUploadLibraryProvider);
@@ -182,9 +183,7 @@ class _UploadDialogState extends ConsumerState<_UploadDialog> {
       ref.invalidate(musicFoldersProvider);
       ref.invalidate(homeFeedProvider);
       ref.invalidate(libraryOverviewProvider);
-      if (mounted) {
-        setState(() => _actionStatus = message);
-      }
+      setState(() => _actionStatus = message);
     } on SubsonicException catch (e) {
       if (mounted) {
         setState(() => _actionStatus = 'Error: ${e.message}');
@@ -343,15 +342,14 @@ class _UploadDialogState extends ConsumerState<_UploadDialog> {
       }
     }
 
+    if (!mounted) return;
     ref.read(serverCacheProvider).invalidate(srv.id, 'homeFeed');
     ref.read(serverCacheProvider).invalidate(srv.id, 'libraryOverview');
     ref.invalidate(homeFeedProvider);
     ref.invalidate(libraryOverviewProvider);
     ref.invalidate(onzokuUploadLibraryProvider);
     ref.invalidate(onzokuAdminLibrariesProvider);
-    if (mounted) {
-      setState(() => _uploading = false);
-    }
+    setState(() => _uploading = false);
   }
 
   @override
@@ -971,6 +969,7 @@ class _ShareUploadDialogState extends ConsumerState<_ShareUploadDialog> {
           _logLines.add('FAIL Playlist "$plName": $e');
         }
       }
+      if (!mounted) return;
       _invalidateLibraryCaches(ref, srv.id);
     } finally {
       if (ownedHttp) downloader.close();
@@ -993,7 +992,7 @@ class _ShareUploadDialogState extends ConsumerState<_ShareUploadDialog> {
     final shareLabel = widget.share.description.trim().isNotEmpty
         ? widget.share.description.trim()
         : (widget.kind == ShareKind.track
-              ? widget.share.entries.first.title
+              ? (widget.share.entries.firstOrNull?.title ?? 'Shared items')
               : 'Shared items');
 
     return Dialog(

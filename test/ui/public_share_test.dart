@@ -319,7 +319,8 @@ void main() {
       expect(find.textContaining('Shared by admin'), findsOneWidget);
 
       await tester.tap(find.text('Play'));
-      await tester.pumpAndSettle();
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 350));
 
       expect(fake.sources, hasLength(2));
       expect(

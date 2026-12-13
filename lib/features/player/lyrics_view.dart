@@ -315,10 +315,12 @@ class _LyricsViewState extends ConsumerState<LyricsView>
     final ctrl = ref.read(playbackControllerProvider);
     final wasPlaying = ref.read(playbackProvider).playing;
     await ctrl.seek(Duration(milliseconds: ms));
+    if (!mounted) return;
     _lastPlayingSyncWall = DateTime.now();
     _lastPlayingSyncPos = Duration(milliseconds: ms);
     if (!wasPlaying) {
       await ctrl.togglePlayPause();
+      if (!mounted) return;
     }
     _recomputeSnapshot();
   }
@@ -352,17 +354,20 @@ class _LyricsViewState extends ConsumerState<LyricsView>
     }
 
     if (track.id != _trackId) {
+      final prevTrackId = _trackId;
       _trackId = track.id;
       _lastFocusIndex = -2;
       _cachedEntry = null;
       _cachedPrep = null;
       _lineKeys.clear();
       _clearLineNotifiers();
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (!mounted) return;
-        ref.read(lyricsTimingOffsetProvider.notifier).reset();
-        ref.read(lyricsSelectionProvider.notifier).clear();
-      });
+      if (prevTrackId.isNotEmpty) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (!mounted) return;
+          ref.read(lyricsTimingOffsetProvider.notifier).reset();
+          ref.read(lyricsSelectionProvider.notifier).clear();
+        });
+      }
     }
 
     if (playing != _wasPlaying) {

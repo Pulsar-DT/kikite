@@ -11,6 +11,7 @@ import '../../app/providers.dart';
 import '../../core/api/subsonic_auth.dart';
 import '../../core/api/subsonic_client.dart';
 import '../../core/api/subsonic_models.dart';
+import '../../core/logging/app_logger.dart';
 import '../../core/theme/haptics.dart';
 import '../../core/theme/tokens.dart';
 import '../../core/theme/widgets.dart';
@@ -57,6 +58,8 @@ class PublicShareScreen extends ConsumerStatefulWidget {
 
 class _PublicShareScreenState extends ConsumerState<PublicShareScreen> {
   final TextEditingController _passCtrl = TextEditingController();
+  late final PublicShareSessionNotifier _shareSessionNotifier;
+  bool _hasPublishedSession = false;
   bool _loading = true;
   bool _needsPassword = false;
   bool _wrongPassword = false;
@@ -65,10 +68,12 @@ class _PublicShareScreenState extends ConsumerState<PublicShareScreen> {
   ShareInfo? _share;
   String _activePassword = '';
   String _lastCoverKey = '';
+  int _loadSeq = 0;
 
   @override
   void initState() {
     super.initState();
+    _shareSessionNotifier = ref.read(publicShareSessionProvider.notifier);
     _activePassword = (widget.initialPassword ?? '').trim();
     if (_activePassword.isNotEmpty) {
       _passCtrl.text = _activePassword;
@@ -93,22 +98,46 @@ class _PublicShareScreenState extends ConsumerState<PublicShareScreen> {
 
   @override
   void dispose() {
+    _loadSeq++;
     _passCtrl.dispose();
+    if (_hasPublishedSession) {
+      final notifier = _shareSessionNotifier;
+      final shareId = widget.shareId;
+      Future.microtask(() {
+        try {
+          notifier.clearSessionIfMatches(shareId);
+        } catch (_) {
+          // Ignore if ProviderContainer was already disposed.
+        }
+      });
+    }
     super.dispose();
   }
 
   String _resolveBaseUrl() {
-    final explicit = (widget.serverUrl ?? '').trim();
-    if (explicit.isNotEmpty) return explicit;
+    final webSettings = ref.read(webSettingsProvider);
+    if (!webSettings.serverLock) {
+      final explicit = (widget.serverUrl ?? '').trim();
+      if (explicit.isNotEmpty) {
+        final parsed = Uri.tryParse(explicit);
+        if (parsed != null &&
+            (parsed.scheme == 'http' || parsed.scheme == 'https') &&
+            parsed.host.isNotEmpty &&
+            parsed.userInfo.isEmpty) {
+          return explicit;
+        }
+      }
+    }
     final active = ref.read(activeServerProvider)?.baseUrl.trim() ?? '';
     if (active.isNotEmpty) return active;
-    final webUrl = ref.read(webSettingsProvider).effectiveServerUrl.trim();
+    final webUrl = webSettings.effectiveServerUrl.trim();
     if (webUrl.isNotEmpty) return webUrl;
     if (kIsWeb) return Uri.base.origin;
     return '';
   }
 
   Future<void> _loadShare({String? passwordOverride}) async {
+    final seq = ++_loadSeq;
     final pass = (passwordOverride ?? _activePassword).trim();
     final baseUrl = _resolveBaseUrl();
     setState(() {
@@ -120,7 +149,7 @@ class _PublicShareScreenState extends ConsumerState<PublicShareScreen> {
     });
 
     if (baseUrl.isEmpty) {
-      if (!mounted) return;
+      if (!mounted || seq != _loadSeq) return;
       setState(() {
         _loading = false;
         _errorMessage = 'No server URL provided for this share link.';
@@ -135,9 +164,9 @@ class _PublicShareScreenState extends ConsumerState<PublicShareScreen> {
         widget.shareId,
         password: pass.isEmpty ? null : pass,
       );
-      if (!mounted) return;
+      if (!mounted || seq != _loadSeq) return;
       _activePassword = pass;
-      ref.read(publicShareSessionProvider.notifier).setSession(
+      _shareSessionNotifier.setSession(
             PublicShareSession(
               shareId: widget.shareId,
               baseUrl: baseUrl,
@@ -145,6 +174,7 @@ class _PublicShareScreenState extends ConsumerState<PublicShareScreen> {
               trackIds: {for (final t in share.entries) t.id},
             ),
           );
+      _hasPublishedSession = true;
       setState(() {
         _loading = false;
         _needsPassword = false;
@@ -153,7 +183,7 @@ class _PublicShareScreenState extends ConsumerState<PublicShareScreen> {
         _share = share;
       });
     } on SubsonicException catch (e) {
-      if (!mounted) return;
+      if (!mounted || seq != _loadSeq) return;
       if (e.code == 10) {
         setState(() {
           _loading = false;
@@ -171,10 +201,10 @@ class _PublicShareScreenState extends ConsumerState<PublicShareScreen> {
         });
       }
     } catch (e) {
-      if (!mounted) return;
+      if (!mounted || seq != _loadSeq) return;
       setState(() {
         _loading = false;
-        _errorMessage = e.toString();
+        _errorMessage = AppLogger.redactText(e.toString());
         _share = null;
       });
     }
@@ -187,7 +217,7 @@ class _PublicShareScreenState extends ConsumerState<PublicShareScreen> {
       ref,
       ref.read(activeServerProvider),
       coverIdOrUrl,
-      mounted,
+      () => mounted,
       cacheScope: 'share::${widget.shareId}',
     );
   }
@@ -212,11 +242,12 @@ class _PublicShareScreenState extends ConsumerState<PublicShareScreen> {
 
   String _buildOpenInAppUri() {
     final baseUrl = _resolveBaseUrl();
+    // Intentionally omit share passwords from the kikite:// handoff URI so
+    // secrets are not exposed to OS URI handlers or system intent logs.
     final qp = <String, String>{
       if (baseUrl.isNotEmpty) 'server': baseUrl,
       if ((widget.kindHint ?? '').trim().isNotEmpty)
         'kind': widget.kindHint!.trim(),
-      if (_activePassword.isNotEmpty) 'pass': _activePassword,
     };
     return Uri(
       scheme: 'kikite',
@@ -886,7 +917,7 @@ class _SharedAlbumView extends ConsumerWidget {
   }
 }
 
-class _SharedTrackView extends ConsumerWidget {
+class _SharedTrackView extends ConsumerStatefulWidget {
   const _SharedTrackView({
     required this.share,
     required this.track,
@@ -901,24 +932,34 @@ class _SharedTrackView extends ConsumerWidget {
   final String? uploadTargetName;
   final VoidCallback? onUploadToServer;
 
-  Future<void> _playAndExpand(WidgetRef ref, {bool expand = false}) async {
+  @override
+  ConsumerState<_SharedTrackView> createState() => _SharedTrackViewState();
+}
+
+class _SharedTrackViewState extends ConsumerState<_SharedTrackView> {
+  Future<void> _playAndExpand({bool expand = false}) async {
     AppHaptics.light();
     final ctrl = ref.read(playbackControllerProvider);
     final pb = ref.read(playbackProvider);
-    if (pb.currentTrack?.id != track.id) {
-      await ctrl.playTracks([track], startIndex: 0);
+    if (pb.currentTrack?.id != widget.track.id) {
+      await ctrl.playTracks([widget.track], startIndex: 0);
     } else if (!pb.playing) {
       await ctrl.togglePlayPause();
     } else if (!expand) {
       await ctrl.togglePlayPause();
     }
+    if (!mounted) return;
     if (expand) {
       ref.read(playerSurfaceProvider.notifier).openExpanded();
     }
   }
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  Widget build(BuildContext context) {
+    final track = widget.track;
+    final attribution = widget.attribution;
+    final uploadTargetName = widget.uploadTargetName;
+    final onUploadToServer = widget.onUploadToServer;
     final c = context.colors;
     final width = MediaQuery.sizeOf(context).width;
     final isWide = width >= AppLayoutClass.compactMax;
@@ -1009,7 +1050,7 @@ class _SharedTrackView extends ConsumerWidget {
                   SizedBox(
                     height: 44,
                     child: FilledButton.icon(
-                      onPressed: () => unawaited(_playAndExpand(ref)),
+                      onPressed: () => unawaited(_playAndExpand()),
                       style: FilledButton.styleFrom(
                         padding: const EdgeInsets.symmetric(horizontal: 22),
                       ),
@@ -1025,7 +1066,7 @@ class _SharedTrackView extends ConsumerWidget {
                   SizedBox(
                     height: 44,
                     child: OutlinedButton.icon(
-                      onPressed: () => unawaited(_playAndExpand(ref, expand: true)),
+                      onPressed: () => unawaited(_playAndExpand(expand: true)),
                       style: OutlinedButton.styleFrom(
                         backgroundColor: c.elevated.withValues(alpha: 0.72),
                         foregroundColor: c.text,
@@ -1038,9 +1079,9 @@ class _SharedTrackView extends ConsumerWidget {
                   ),
                   if (uploadTargetName != null && onUploadToServer != null)
                     _UploadToServerButton(
-                      serverName: uploadTargetName!,
+                      serverName: uploadTargetName,
                       height: 44,
-                      onPressed: onUploadToServer!,
+                      onPressed: onUploadToServer,
                     ),
                 ],
               ),

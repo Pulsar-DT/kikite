@@ -1,3 +1,7 @@
+import 'dart:io';
+
+import 'package:file_selector/file_selector.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
@@ -5,6 +9,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../app/providers.dart';
 import '../../core/logging/app_logger.dart';
+import '../../core/persistence/app_database.dart';
 import '../../core/theme/tokens.dart';
 
 /// Client diagnostics ring-buffer log viewer.
@@ -17,6 +22,10 @@ class AppLogsScreen extends ConsumerStatefulWidget {
 
 class _AppLogsScreenState extends ConsumerState<AppLogsScreen> {
   String _levelFilter = 'all';
+  final Set<int> _expandedIds = {};
+
+  bool get _isDesktop =>
+      !kIsWeb && (Platform.isLinux || Platform.isWindows || Platform.isMacOS);
 
   @override
   void initState() {
@@ -24,14 +33,49 @@ class _AppLogsScreenState extends ConsumerState<AppLogsScreen> {
     Future.microtask(() => ref.read(appLogsProvider.notifier).refresh());
   }
 
+  Future<void> _saveExportToFile(
+    List<AppLog> allEntries, {
+    String? serverSummary,
+  }) async {
+    try {
+      final text = AppLogger.formatExport(
+        allEntries,
+        serverSummary: serverSummary,
+      );
+      final loc = await getSaveLocation(
+        suggestedName: 'kikite-logs.txt',
+        acceptedTypeGroups: const [
+          XTypeGroup(label: 'Log / Text files', extensions: ['txt', 'log']),
+        ],
+      );
+      if (loc == null) return;
+      await File(loc.path).writeAsString(text);
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Saved logs to ${loc.path}')),
+        );
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Failed to save logs: $e')),
+        );
+      }
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final c = context.colors;
     final allEntries = ref.watch(appLogsProvider);
     final srv = ref.watch(activeServerProvider);
+    final serverSummary = srv == null
+        ? null
+        : '${srv.name} (${srv.serverType} ${srv.serverVersion})';
     final entries = _levelFilter == 'all'
         ? allEntries
         : allEntries.where((e) => e.level == _levelFilter).toList();
+    final compact = MediaQuery.sizeOf(context).width < AppLayoutClass.compactMax;
 
     return Scaffold(
       appBar: AppBar(
@@ -39,14 +83,21 @@ class _AppLogsScreenState extends ConsumerState<AppLogsScreen> {
         surfaceTintColor: Colors.transparent,
         title: const Text('App logs'),
         actions: [
+          if (_isDesktop)
+            IconButton(
+              tooltip: 'Save to file',
+              onPressed: () => _saveExportToFile(
+                allEntries,
+                serverSummary: serverSummary,
+              ),
+              icon: const Icon(LucideIcons.download, size: 18),
+            ),
           IconButton(
             tooltip: 'Copy export',
             onPressed: () async {
               final text = AppLogger.formatExport(
                 allEntries,
-                serverSummary: srv == null
-                    ? null
-                    : '${srv.name} (${srv.serverType} ${srv.serverVersion})',
+                serverSummary: serverSummary,
               );
               await Clipboard.setData(ClipboardData(text: text));
               if (context.mounted) {
@@ -59,7 +110,10 @@ class _AppLogsScreenState extends ConsumerState<AppLogsScreen> {
           ),
           IconButton(
             tooltip: 'Clear logs',
-            onPressed: () => ref.read(appLogsProvider.notifier).clear(),
+            onPressed: () {
+              setState(() => _expandedIds.clear());
+              ref.read(appLogsProvider.notifier).clear();
+            },
             icon: Icon(LucideIcons.trash2, size: 18, color: c.err),
           ),
         ],
@@ -105,32 +159,73 @@ class _AppLogsScreenState extends ConsumerState<AppLogsScreen> {
                         'warn' => c.warn,
                         _ => c.dim,
                       };
-                      return Padding(
-                        padding: const EdgeInsets.symmetric(vertical: 8),
-                        child: Row(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(
-                              e.createdAt.toIso8601String().substring(11, 19),
-                              style: TextStyle(color: c.faint, fontSize: 11.5),
-                            ),
-                            const SizedBox(width: 10),
-                            Text(
-                              e.level.toUpperCase(),
-                              style: TextStyle(
-                                color: color,
-                                fontSize: 11,
-                                fontWeight: FontWeight.w700,
+                      final isLong =
+                          e.message.contains('\n') ||
+                          e.message.length > (compact ? 96 : 220);
+                      final isExpanded = _expandedIds.contains(e.id);
+                      return InkWell(
+                        borderRadius: BorderRadius.circular(AppTokens.radiusSm),
+                        onTap: isLong
+                            ? () => setState(() {
+                                if (isExpanded) {
+                                  _expandedIds.remove(e.id);
+                                } else {
+                                  _expandedIds.add(e.id);
+                                }
+                              })
+                            : null,
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(
+                            vertical: 8,
+                            horizontal: 4,
+                          ),
+                          child: Row(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                e.createdAt.toIso8601String().substring(11, 19),
+                                style: TextStyle(
+                                  color: c.faint,
+                                  fontSize: 11.5,
+                                ),
                               ),
-                            ),
-                            const SizedBox(width: 10),
-                            Expanded(
-                              child: Text(
-                                e.message,
-                                style: TextStyle(color: c.text, fontSize: 12.5),
+                              const SizedBox(width: 10),
+                              Text(
+                                e.level.toUpperCase(),
+                                style: TextStyle(
+                                  color: color,
+                                  fontSize: 11,
+                                  fontWeight: FontWeight.w700,
+                                ),
                               ),
-                            ),
-                          ],
+                              const SizedBox(width: 10),
+                              Expanded(
+                                child: Text(
+                                  e.message,
+                                  maxLines: (!isLong || isExpanded)
+                                      ? null
+                                      : (compact ? 2 : 4),
+                                  overflow: (!isLong || isExpanded)
+                                      ? TextOverflow.visible
+                                      : TextOverflow.ellipsis,
+                                  style: TextStyle(
+                                    color: c.text,
+                                    fontSize: 12.5,
+                                  ),
+                                ),
+                              ),
+                              if (isLong) ...[
+                                const SizedBox(width: 6),
+                                Icon(
+                                  isExpanded
+                                      ? LucideIcons.chevronUp
+                                      : LucideIcons.chevronDown,
+                                  size: 14,
+                                  color: c.dim,
+                                ),
+                              ],
+                            ],
+                          ),
                         ),
                       );
                     },

@@ -1822,6 +1822,28 @@ class OnzokuLyricProviderItem {
 }
 
 @immutable
+class OnzokuLyricProviders {
+  const OnzokuLyricProviders({
+    this.providers = const [],
+    this.allowByModel = false,
+  });
+
+  final List<OnzokuLyricProviderItem> providers;
+  final bool allowByModel;
+
+  factory OnzokuLyricProviders.fromJson(Map<String, dynamic> json) {
+    final raw = json['provider'] as List<dynamic>? ?? const [];
+    return OnzokuLyricProviders(
+      providers: raw
+          .whereType<Map<String, dynamic>>()
+          .map(OnzokuLyricProviderItem.fromJson)
+          .toList(growable: false),
+      allowByModel: json['allowByModel'] == true,
+    );
+  }
+}
+
+@immutable
 class OnzokuLyricsStep {
   const OnzokuLyricsStep({
     required this.provider,

@@ -14,6 +14,7 @@ import 'admin_logs_view.dart';
 import 'admin_lyrics_view.dart';
 import 'admin_overview_scan_views.dart';
 import 'admin_users_keys_views.dart';
+import 'admin_widgets.dart';
 
 enum AdminArea {
   overview('Overview', LucideIcons.layoutGrid),
@@ -42,8 +43,11 @@ class ServerAdminScreen extends ConsumerStatefulWidget {
 class _ServerAdminScreenState extends ConsumerState<ServerAdminScreen> {
   AdminArea _area = AdminArea.overview;
   Timer? _scanPollTimer;
+  Duration? _scanPollInterval;
+  bool _scanPollInFlight = false;
   bool _loading = true;
   String? _error;
+  Map<AdminArea, String> _areaErrors = const {};
 
   OnzokuServerInfo? _serverInfo;
   OnzokuScanStatus? _scanStatus;
@@ -51,7 +55,7 @@ class _ServerAdminScreenState extends ConsumerState<ServerAdminScreen> {
   List<SubsonicUser> _users = const [];
   List<OnzokuApiKeyItem> _keys = const [];
   OnzokuIntegrationsStatus? _integrations;
-  List<OnzokuLyricProviderItem> _lyricProviders = const [];
+  OnzokuLyricProviders _lyricProvidersConfig = const OnzokuLyricProviders();
   OnzokuTranscodeList? _transcode;
   String _integrationsUser = '';
 
@@ -59,20 +63,37 @@ class _ServerAdminScreenState extends ConsumerState<ServerAdminScreen> {
   void initState() {
     super.initState();
     unawaited(_loadAll());
-    _scanPollTimer = Timer.periodic(const Duration(seconds: 2), (_) {
-      final scanning = _scanStatus?.scanning == true;
-      if (scanning ||
-          _area == AdminArea.overview ||
-          _area == AdminArea.scan) {
-        unawaited(_refreshScanOnly());
-      }
-    });
+    _syncScanPollTimer();
   }
 
   @override
   void dispose() {
     _scanPollTimer?.cancel();
     super.dispose();
+  }
+
+  void _setArea(AdminArea area) {
+    setState(() => _area = area);
+    _syncScanPollTimer();
+  }
+
+  void _syncScanPollTimer() {
+    final scanning = _scanStatus?.scanning == true;
+    final Duration? desired = scanning
+        ? const Duration(seconds: 2)
+        : ((_area == AdminArea.overview || _area == AdminArea.scan)
+              ? const Duration(seconds: 15)
+              : null);
+    if (desired == _scanPollInterval) return;
+    _scanPollTimer?.cancel();
+    _scanPollTimer = null;
+    _scanPollInterval = desired;
+    if (desired != null) {
+      _scanPollTimer = Timer.periodic(
+        desired,
+        (_) => unawaited(_refreshScanOnly()),
+      );
+    }
   }
 
   void _exitAdmin() {
@@ -84,13 +105,35 @@ class _ServerAdminScreenState extends ConsumerState<ServerAdminScreen> {
   }
 
   Future<void> _refreshScanOnly() async {
+    if (_scanPollInFlight) return;
     final client = ref.read(subsonicClientProvider);
     if (client == null || !mounted) return;
+    _scanPollInFlight = true;
     try {
       final scan = await client.getOnzokuScanStatus();
-      if (mounted) setState(() => _scanStatus = scan);
+      if (!mounted) return;
+      final wasScanning = _scanStatus?.scanning == true;
+      setState(() => _scanStatus = scan);
+      if (wasScanning != scan.scanning) {
+        _syncScanPollTimer();
+      }
     } catch (_) {
       // Background poll failure surfaces on manual refresh.
+    } finally {
+      _scanPollInFlight = false;
+    }
+  }
+
+  Future<T?> _guardEndpoint<T>(
+    AdminArea area,
+    Future<T> Function() call,
+    Map<AdminArea, String> errors,
+  ) async {
+    try {
+      return await call();
+    } catch (e) {
+      errors.putIfAbsent(area, () => '$e');
+      return null;
     }
   }
 
@@ -101,6 +144,7 @@ class _ServerAdminScreenState extends ConsumerState<ServerAdminScreen> {
         setState(() {
           _loading = false;
           _error = 'No active server connected.';
+          _areaErrors = const {};
         });
       }
       return;
@@ -109,37 +153,77 @@ class _ServerAdminScreenState extends ConsumerState<ServerAdminScreen> {
       _loading = true;
       _error = null;
     });
-    try {
-      final results = await Future.wait([
-        client.getOnzokuServerInfo(),
-        client.getOnzokuScanStatus(),
-        client.getOnzokuLibraries(),
-        client.getUsers(),
-        client.listOnzokuApiKeys(),
-        client.getOnzokuIntegrations(user: _integrationsUser),
-        client.getLyricProviders(),
-        client.listOnzokuTranscodeProfiles(),
-      ]);
-      if (!mounted) return;
-      setState(() {
-        _serverInfo = results[0] as OnzokuServerInfo;
-        _scanStatus = results[1] as OnzokuScanStatus;
-        _libraries = results[2] as List<OnzokuLibraryItem>;
-        _users = results[3] as List<SubsonicUser>;
-        _keys = results[4] as List<OnzokuApiKeyItem>;
-        _integrations = results[5] as OnzokuIntegrationsStatus;
-        _lyricProviders = results[6] as List<OnzokuLyricProviderItem>;
-        _transcode = results[7] as OnzokuTranscodeList;
-        _loading = false;
-      });
-    } catch (e) {
-      if (mounted) {
-        setState(() {
-          _loading = false;
-          _error = '$e';
-        });
+
+    final areaErrors = <AdminArea, String>{};
+    OnzokuServerInfo? serverInfo;
+    OnzokuScanStatus? scanStatus;
+    List<OnzokuLibraryItem>? libraries;
+    List<SubsonicUser>? users;
+    List<OnzokuApiKeyItem>? keys;
+    OnzokuIntegrationsStatus? integrations;
+    OnzokuLyricProviders? lyricProvidersConfig;
+    OnzokuTranscodeList? transcode;
+
+    await Future.wait<void>([
+      _guardEndpoint(
+        AdminArea.overview,
+        client.getOnzokuServerInfo,
+        areaErrors,
+      ).then((v) => serverInfo = v),
+      _guardEndpoint(
+        AdminArea.scan,
+        client.getOnzokuScanStatus,
+        areaErrors,
+      ).then((v) => scanStatus = v),
+      _guardEndpoint(
+        AdminArea.scan,
+        client.getOnzokuLibraries,
+        areaErrors,
+      ).then((v) => libraries = v),
+      _guardEndpoint(
+        AdminArea.users,
+        client.getUsers,
+        areaErrors,
+      ).then((v) => users = v),
+      _guardEndpoint(
+        AdminArea.keys,
+        client.listOnzokuApiKeys,
+        areaErrors,
+      ).then((v) => keys = v),
+      _guardEndpoint(
+        AdminArea.integrations,
+        () => client.getOnzokuIntegrations(user: _integrationsUser),
+        areaErrors,
+      ).then((v) => integrations = v),
+      _guardEndpoint(
+        AdminArea.lyrics,
+        client.getLyricProvidersConfig,
+        areaErrors,
+      ).then((v) => lyricProvidersConfig = v),
+      _guardEndpoint(
+        AdminArea.transcode,
+        client.listOnzokuTranscodeProfiles,
+        areaErrors,
+      ).then((v) => transcode = v),
+    ]);
+
+    if (!mounted) return;
+    setState(() {
+      if (serverInfo != null) _serverInfo = serverInfo;
+      if (scanStatus != null) _scanStatus = scanStatus;
+      if (libraries != null) _libraries = libraries!;
+      if (users != null) _users = users!;
+      if (keys != null) _keys = keys!;
+      if (integrations != null) _integrations = integrations;
+      if (lyricProvidersConfig != null) {
+        _lyricProvidersConfig = lyricProvidersConfig!;
       }
-    }
+      if (transcode != null) _transcode = transcode;
+      _areaErrors = areaErrors;
+      _error = areaErrors[AdminArea.overview];
+      _loading = false;
+    });
+    _syncScanPollTimer();
   }
 
   Widget _buildActiveArea(SubsonicClient? client, ServerConfig? srv) {
@@ -151,14 +235,15 @@ class _ServerAdminScreenState extends ConsumerState<ServerAdminScreen> {
         ),
       );
     }
-    return switch (_area) {
+    final areaError = _area == AdminArea.overview ? null : _areaErrors[_area];
+    final content = switch (_area) {
       AdminArea.overview => AdminOverviewTab(
         info: _serverInfo,
         scan: _scanStatus,
         loading: _loading,
         error: _error,
         onRefresh: _loadAll,
-        onOpenScan: () => setState(() => _area = AdminArea.scan),
+        onOpenScan: () => _setArea(AdminArea.scan),
       ),
       AdminArea.scan => AdminScanTab(
         client: client,
@@ -192,7 +277,8 @@ class _ServerAdminScreenState extends ConsumerState<ServerAdminScreen> {
       ),
       AdminArea.lyrics => AdminLyricsTab(
         client: client,
-        lyricProviders: _lyricProviders,
+        lyricProviders: _lyricProvidersConfig.providers,
+        allowByModel: _lyricProvidersConfig.allowByModel,
         onRefresh: _loadAll,
       ),
       AdminArea.transcode => AdminTranscodeTab(
@@ -203,6 +289,22 @@ class _ServerAdminScreenState extends ConsumerState<ServerAdminScreen> {
       ),
       AdminArea.logs => AdminLogsTab(client: client),
     };
+    if (areaError == null) return content;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(
+            AppTokens.spaceLg,
+            AppTokens.spaceMd,
+            AppTokens.spaceLg,
+            0,
+          ),
+          child: AdminErrorBanner(message: areaError, onRetry: _loadAll),
+        ),
+        Expanded(child: content),
+      ],
+    );
   }
 
   @override
@@ -266,7 +368,7 @@ class _ServerAdminScreenState extends ConsumerState<ServerAdminScreen> {
                   return ChoiceChip(
                     label: Text(area.label),
                     selected: selected,
-                    onSelected: (_) => setState(() => _area = area),
+                    onSelected: (_) => _setArea(area),
                   );
                 },
               ),
@@ -359,7 +461,7 @@ class _ServerAdminScreenState extends ConsumerState<ServerAdminScreen> {
                     _AdminNavItem(
                       area: area,
                       selected: _area == area,
-                      onTap: () => setState(() => _area = area),
+                      onTap: () => _setArea(area),
                     ),
                     const SizedBox(height: 3),
                   ],

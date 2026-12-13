@@ -20,16 +20,40 @@ class AppLogger {
 
   final AppDatabase _db;
   final void Function(List<AppLog>)? _onChanged;
+  final Set<void Function(List<AppLog>)> _listeners = {};
+
+  void addListener(void Function(List<AppLog>) listener) {
+    _listeners.add(listener);
+  }
+
+  void removeListener(void Function(List<AppLog>) listener) {
+    _listeners.remove(listener);
+  }
+
+  bool get _hasListeners => _onChanged != null || _listeners.isNotEmpty;
+
+  void _notify(List<AppLog> entries) {
+    _onChanged?.call(entries);
+    for (final listener in List.of(_listeners)) {
+      listener(entries);
+    }
+  }
 
   Future<List<AppLog>> refresh() async {
     final entries = await _db.loadAppLogs();
-    _onChanged?.call(entries);
+    _notify(entries);
     return entries;
   }
 
   Future<void> log(AppLogLevel level, String message) async {
-    await _db.insertAppLog(level.id, message);
-    await refresh();
+    try {
+      await _db.insertAppLog(level.id, redactText(message));
+      if (_hasListeners) {
+        await refresh();
+      }
+    } catch (_) {
+      // Best-effort diagnostics persistence; ignore errors during DB shutdown.
+    }
   }
 
   void info(String message) => unawaited(log(AppLogLevel.info, message));
@@ -39,6 +63,155 @@ class AppLogger {
   Future<void> clear() async {
     await _db.clearAppLogs();
     await refresh();
+  }
+
+  static const Set<String> _redactedQueryKeys = {
+    'p',
+    't',
+    's',
+    'apikey',
+    'password',
+    'pass',
+    'token',
+    'auth',
+    'secret',
+    'key',
+    'session',
+    'jwt',
+  };
+
+  static final RegExp _uriPattern = RegExp(
+    r'''\b(?:https?|kikite(?:dev)?|dino(?:dev)?)://[^\s<>"'`)\]]+''',
+    caseSensitive: false,
+  );
+
+  static final RegExp _fallbackQueryParamPattern = RegExp(
+    r'([?&](?:p|t|s|pass|password|apikey|token|auth|secret|key|session|jwt)=)[^&\s]+',
+    caseSensitive: false,
+  );
+
+  static final RegExp _fallbackUserInfoPattern = RegExp(r'://[^@\s/]+@');
+
+  static final RegExp _fallbackAuthHeaderPattern = RegExp(
+    r'(Authorization\s*:\s*(?:Bearer|Basic)\s+)[^\s,;]+',
+    caseSensitive: false,
+  );
+
+  static const int _maxNestedRedactDepth = 3;
+
+  static String _redactFallback(String text) {
+    var result = text.replaceAllMapped(
+      _fallbackAuthHeaderPattern,
+      (m) => '${m.group(1)}REDACTED',
+    );
+    result = result.replaceAll(_fallbackUserInfoPattern, '://REDACTED@');
+    result = result.replaceAllMapped(
+      _fallbackQueryParamPattern,
+      (m) => '${m.group(1)}REDACTED',
+    );
+    return result;
+  }
+
+  /// Finds any `http(s)://`, `kikite(dev)://`, or `dino(dev)://` URIs inside
+  /// [message] and redacts their credentials, fragments, and sensitive query
+  /// parameters, with regex fallbacks for malformed URIs, relative paths, and
+  /// `Authorization` headers.
+  static String redactText(String message) {
+    if (message.isEmpty) return message;
+    final uriRedacted = message.replaceAllMapped(_uriPattern, (match) {
+      var raw = match.group(0)!;
+      var trailing = '';
+      while (raw.isNotEmpty) {
+        final last = raw[raw.length - 1];
+        if (last == '.' || last == ',' || last == ';' || last == ':') {
+          trailing = '$last$trailing';
+          raw = raw.substring(0, raw.length - 1);
+        } else {
+          break;
+        }
+      }
+      final parsed = Uri.tryParse(raw);
+      if (parsed == null) return '${_redactFallback(raw)}$trailing';
+      return '${_redactUri(parsed, 0)}$trailing';
+    });
+    return _redactFallback(uriRedacted);
+  }
+
+  /// Returns [uri] as a string with sensitive credential parameters
+  /// (`p`, `t`, `s`, `apiKey`, `password`, `pass`, `token`, `auth`, `secret`,
+  /// `key`, `session`, `jwt`), nested URIs, fragments, and userInfo redacted.
+  static String redactUri(Uri uri) => _redactUri(uri, 0);
+
+  static String _redactUri(Uri uri, int depth) {
+    final hasUserInfo = uri.userInfo.isNotEmpty;
+    final hasFragment = uri.fragment.isNotEmpty;
+    final params = uri.queryParametersAll;
+    if (params.isEmpty) {
+      if (!hasUserInfo && !hasFragment) return uri.toString();
+      return uri
+          .replace(
+            userInfo: hasUserInfo ? 'REDACTED' : null,
+            fragment: hasFragment ? 'REDACTED' : null,
+          )
+          .toString();
+    }
+    var changed = hasUserInfo || hasFragment;
+    final sanitized = <String, List<String>>{};
+    for (final entry in params.entries) {
+      if (_redactedQueryKeys.contains(entry.key.toLowerCase())) {
+        changed = true;
+        sanitized[entry.key] = List<String>.filled(
+          entry.value.length,
+          'REDACTED',
+        );
+      } else if (depth < _maxNestedRedactDepth) {
+        final nextValues = <String>[];
+        for (final val in entry.value) {
+          final redactedVal = _redactNestedParamValue(val, depth + 1);
+          if (redactedVal != val) {
+            changed = true;
+          }
+          nextValues.add(redactedVal);
+        }
+        sanitized[entry.key] = nextValues;
+      } else {
+        final nextValues = <String>[];
+        for (final val in entry.value) {
+          final redactedVal = _redactFallback(val);
+          if (redactedVal != val) {
+            changed = true;
+          }
+          nextValues.add(redactedVal);
+        }
+        sanitized[entry.key] = nextValues;
+      }
+    }
+    if (!changed) return uri.toString();
+    return uri
+        .replace(
+          userInfo: hasUserInfo ? 'REDACTED' : null,
+          queryParameters: sanitized,
+          fragment: hasFragment ? 'REDACTED' : null,
+        )
+        .toString();
+  }
+
+  static String _redactNestedParamValue(String value, int nextDepth) {
+    if (value.isEmpty) return value;
+    final looksLikeUri =
+        value.contains('://') ||
+        value.startsWith('/') ||
+        value.contains('?') ||
+        value.contains('#');
+    if (!looksLikeUri) {
+      return _redactFallback(value);
+    }
+    final nested = Uri.tryParse(value);
+    if (nested == null) {
+      return _redactFallback(value);
+    }
+    final redacted = _redactUri(nested, nextDepth);
+    return _redactFallback(redacted);
   }
 
   static String formatExport(

@@ -1,8 +1,22 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 import 'dart:math';
 
+import 'package:flutter/foundation.dart';
+import 'package:kikite/core/logging/app_logger.dart';
+
 import 'local_cast_server_stub.dart';
+
+void _logCastServerDebug(String message) {
+  if (kDebugMode) {
+    debugPrint(AppLogger.redactText('[local-cast-server] $message'));
+  }
+}
+
+void _logCastServerWarn(String message) {
+  debugPrint(AppLogger.redactText('[local-cast-server] WARN $message'));
+}
 
 class _RegisteredAsset {
   const _RegisteredAsset({
@@ -19,10 +33,11 @@ PlatformLocalCastServer createPlatformLocalCastServer() => IoLocalCastServer();
 class IoLocalCastServer implements PlatformLocalCastServer {
   HttpServer? _server;
   String? _host;
+  Future<Uri?>? _startFuture;
+  int _startEpoch = 0;
   final Map<String, _RegisteredAsset> _tokenToAsset = {};
   final Map<String, String> _pathToToken = {};
   final Random _random = Random.secure();
-  int _counter = 0;
 
   @override
   bool get isSupported => true;
@@ -34,18 +49,62 @@ class IoLocalCastServer implements PlatformLocalCastServer {
   String? get host => _host;
 
   @override
-  Future<Uri?> start({String? bindHost}) async {
+  Future<Uri?> start({String? bindHost}) {
     if (_server != null && _host != null) {
-      return Uri(scheme: 'http', host: _host, port: _server!.port);
+      return Future.value(
+        Uri(scheme: 'http', host: _host, port: _server!.port),
+      );
     }
+    final pending = _startFuture;
+    if (pending != null) return pending;
+    final future = _startInternal(bindHost: bindHost);
+    _startFuture = future;
+    return future.whenComplete(() {
+      if (identical(_startFuture, future)) {
+        _startFuture = null;
+      }
+    });
+  }
+
+  Future<Uri?> _startInternal({String? bindHost}) async {
+    final epoch = _startEpoch;
     final resolvedHost = bindHost ?? await _resolveLanIpv4Host();
-    final server = await HttpServer.bind(InternetAddress.anyIPv4, 0);
+    if (epoch != _startEpoch) return null;
+
+    final bindAddress = InternetAddress.tryParse(resolvedHost);
+    HttpServer server;
+    var effectiveHost = resolvedHost;
+    if (bindAddress != null &&
+        bindAddress.type == InternetAddressType.IPv4 &&
+        bindAddress != InternetAddress.anyIPv4) {
+      try {
+        server = await HttpServer.bind(bindAddress, 0);
+      } catch (e) {
+        _logCastServerDebug(
+          'Failed to bind local cast server on $resolvedHost, '
+          'falling back to loopbackIPv4: $e',
+        );
+        server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+        effectiveHost = InternetAddress.loopbackIPv4.address;
+      }
+    } else {
+      server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+      effectiveHost = InternetAddress.loopbackIPv4.address;
+    }
+
+    if (epoch != _startEpoch) {
+      await server.close(force: true);
+      return null;
+    }
+
     _server = server;
-    _host = resolvedHost;
+    _host = effectiveHost;
     unawaited(
-      server.forEach(_handleRequest).catchError((_) {}),
+      server.forEach(_handleRequest).catchError((Object e) {
+        _logCastServerWarn('Local cast server loop error: $e');
+      }),
     );
-    return Uri(scheme: 'http', host: resolvedHost, port: server.port);
+    return Uri(scheme: 'http', host: effectiveHost, port: server.port);
   }
 
   @override
@@ -67,9 +126,7 @@ class IoLocalCastServer implements PlatformLocalCastServer {
       }
     }
 
-    _counter++;
-    final nonce = _random.nextInt(1 << 30).toRadixString(36);
-    final token = 'a${_counter}_$nonce';
+    final token = _generateToken();
     _pathToToken[path] = token;
     _tokenToAsset[token] = _RegisteredAsset(
       path: path,
@@ -83,6 +140,15 @@ class IoLocalCastServer implements PlatformLocalCastServer {
     );
   }
 
+  String _generateToken() {
+    final bytes = List<int>.generate(
+      16,
+      (_) => _random.nextInt(256),
+      growable: false,
+    );
+    return base64UrlEncode(bytes).replaceAll('=', '');
+  }
+
   @override
   void clearRegistry() {
     _tokenToAsset.clear();
@@ -91,6 +157,8 @@ class IoLocalCastServer implements PlatformLocalCastServer {
 
   @override
   Future<void> stop() async {
+    _startEpoch++;
+    _startFuture = null;
     final server = _server;
     _server = null;
     _host = null;
@@ -101,7 +169,16 @@ class IoLocalCastServer implements PlatformLocalCastServer {
   }
 
   Future<void> _handleRequest(HttpRequest request) async {
+    var headersSent = false;
     try {
+      final method = request.method.toUpperCase();
+      if (method != 'GET' && method != 'HEAD') {
+        request.response.statusCode = HttpStatus.methodNotAllowed;
+        request.response.headers.set(HttpHeaders.allowHeader, 'GET, HEAD');
+        await request.response.close();
+        return;
+      }
+
       final segments = request.uri.pathSegments;
       if (segments.length != 2 || segments[0] != 'media') {
         request.response.statusCode = HttpStatus.notFound;
@@ -130,7 +207,7 @@ class IoLocalCastServer implements PlatformLocalCastServer {
         ..set(HttpHeaders.cacheControlHeader, 'no-store')
         ..set('Access-Control-Allow-Origin', '*');
 
-      if (request.method.toUpperCase() == 'HEAD') {
+      if (method == 'HEAD') {
         res.statusCode = HttpStatus.ok;
         res.contentLength = totalLength;
         await res.close();
@@ -153,6 +230,7 @@ class IoLocalCastServer implements PlatformLocalCastServer {
           HttpHeaders.contentRangeHeader,
           'bytes $start-$end/$totalLength',
         );
+        headersSent = true;
         await res.addStream(file.openRead(start, end + 1));
         await res.close();
         return;
@@ -160,13 +238,29 @@ class IoLocalCastServer implements PlatformLocalCastServer {
 
       res.statusCode = HttpStatus.ok;
       res.contentLength = totalLength;
+      headersSent = true;
       await res.addStream(file.openRead());
       await res.close();
-    } catch (_) {
+    } catch (e) {
+      _logCastServerWarn(
+        'Local cast request error for ${_redactCastPath(request.uri)}: $e',
+      );
+      if (!headersSent) {
+        try {
+          request.response.statusCode = HttpStatus.internalServerError;
+        } catch (statusErr) {
+          _logCastServerDebug(
+            'Ignoring error setting 500 status on cast response: $statusErr',
+          );
+        }
+      }
       try {
-        request.response.statusCode = HttpStatus.internalServerError;
         await request.response.close();
-      } catch (_) {}
+      } catch (closeErr) {
+        _logCastServerDebug(
+          'Ignoring error closing cast response: $closeErr',
+        );
+      }
     }
   }
 
@@ -203,23 +297,35 @@ class IoLocalCastServer implements PlatformLocalCastServer {
     return (start: start, end: end);
   }
 
+  static String _redactCastPath(Uri uri) {
+    final segments = uri.pathSegments;
+    if (segments.length >= 2 && segments[0] == 'media') {
+      return uri
+          .replace(pathSegments: ['media', 'REDACTED', ...segments.skip(2)])
+          .toString();
+    }
+    return uri.toString();
+  }
+
   static Future<String> _resolveLanIpv4Host() async {
     try {
       final interfaces = await NetworkInterface.list(
         type: InternetAddressType.IPv4,
         includeLinkLocal: false,
       );
-      String? fallbackNonLoopback;
       for (final iface in interfaces) {
         for (final addr in iface.addresses) {
           if (addr.isLoopback) continue;
           final ip = addr.address;
           if (_isRfc1918Private(ip)) return ip;
-          fallbackNonLoopback ??= ip;
         }
       }
-      if (fallbackNonLoopback != null) return fallbackNonLoopback;
-    } catch (_) {}
+    } catch (e) {
+      _logCastServerDebug(
+        'Failed to enumerate network interfaces for local cast host, '
+        'falling back to loopback: $e',
+      );
+    }
     return InternetAddress.loopbackIPv4.address;
   }
 

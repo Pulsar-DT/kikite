@@ -1,3 +1,7 @@
+import 'dart:async';
+import 'dart:math' as math;
+
+import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
@@ -6,9 +10,12 @@ import 'package:material_ui/material_ui.dart';
 import '../../app/providers.dart';
 import '../../core/api/subsonic_client.dart';
 import '../../core/api/subsonic_models.dart';
+import '../../core/audio/playback_helpers.dart';
+import '../../core/desktop/desktop_shortcuts.dart';
 import '../../core/theme/haptics.dart';
 import '../../core/theme/tokens.dart';
 import '../../core/theme/widgets.dart';
+import '../../core/utils/formatters.dart';
 import '../player/player_widgets.dart';
 import '../playlists/playlist_dialogs.dart';
 import '../shares/shares_sheet.dart';
@@ -112,40 +119,246 @@ String artistAlphabetBucket(String name) {
 
 /// Library browser with single-line horizontally scrollable tabs.
 class LibraryScreen extends ConsumerStatefulWidget {
-  const LibraryScreen({super.key, this.initialTab = LibraryTab.albums});
+  const LibraryScreen({super.key, this.initialTab});
 
-  final LibraryTab initialTab;
+  /// Accepts either a [LibraryTab] or a tab ID string (`'albums'`, `'artists'`,
+  /// `'tracks'`, `'favorites'`, `'playlists'`).
+  final Object? initialTab;
+
+  static LibraryTab resolveTab(Object? raw) {
+    if (raw is LibraryTab) return raw;
+    if (raw is String) return LibraryTab.fromId(raw);
+    return LibraryTab.albums;
+  }
 
   @override
   ConsumerState<LibraryScreen> createState() => _LibraryScreenState();
 }
 
 class _LibraryScreenState extends ConsumerState<LibraryScreen> {
+  static const int _albumPageSize = 80;
+  static const int _trackPageSize = 100;
+
   late LibraryTab _tab;
   AlbumSortMode _albumSort = AlbumSortMode.nameAsc;
   ArtistSortMode _artistSort = ArtistSortMode.nameAsc;
   TrackSortMode _trackSort = TrackSortMode.titleAsc;
   PlaylistSortMode _playlistSort = PlaylistSortMode.nameAsc;
 
+  final TextEditingController _filterCtrl = TextEditingController();
+  String _filterQuery = '';
+
+  final List<Album> _extraAlbums = [];
+  List<Album>? _cachedBaseAlbums;
+  int _cachedExtraAlbumCount = 0;
+  List<Album> _cachedMergedAlbums = const [];
+  bool _loadingMoreAlbums = false;
+  bool _albumsExhausted = false;
+  String? _loadMoreError;
+
+  List<Track> _libraryTracks = const [];
+  final Set<String> _libraryTrackIds = {};
+  bool _tracksInitialLoaded = false;
+  bool _loadingTracks = false;
+  bool _tracksExhausted = false;
+  bool _tracksUsingRandomFallback = false;
+  String? _tracksError;
+  int _tracksOffset = 0;
+
   @override
   void initState() {
     super.initState();
-    _tab = widget.initialTab;
+    _tab = LibraryScreen.resolveTab(widget.initialTab);
+    if (_tab == LibraryTab.tracks) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) unawaited(_loadMoreTracks(initial: true));
+      });
+    }
   }
 
   @override
   void didUpdateWidget(covariant LibraryScreen oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (widget.initialTab != oldWidget.initialTab) {
-      _tab = widget.initialTab;
+    final nextTab = LibraryScreen.resolveTab(widget.initialTab);
+    final prevTab = LibraryScreen.resolveTab(oldWidget.initialTab);
+    if (nextTab != prevTab) {
+      _tab = nextTab;
+      _filterCtrl.clear();
+      _filterQuery = '';
+      if (_tab == LibraryTab.tracks &&
+          !_tracksInitialLoaded &&
+          !_loadingTracks) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted) unawaited(_loadMoreTracks(initial: true));
+        });
+      }
+    }
+  }
+
+  @override
+  void dispose() {
+    _filterCtrl.dispose();
+    super.dispose();
+  }
+
+  void _resetAlbumPagination() {
+    _extraAlbums.clear();
+    _cachedBaseAlbums = null;
+    _cachedExtraAlbumCount = 0;
+    _cachedMergedAlbums = const [];
+    _loadingMoreAlbums = false;
+    _albumsExhausted = false;
+    _loadMoreError = null;
+  }
+
+  List<Album> _mergedAlbums(List<Album> base) {
+    if (_extraAlbums.isEmpty) return base;
+    if (identical(_cachedBaseAlbums, base) &&
+        _cachedExtraAlbumCount == _extraAlbums.length) {
+      return _cachedMergedAlbums;
+    }
+    final seenIds = <String>{for (final a in base) a.id};
+    final merged = <Album>[
+      ...base,
+      for (final a in _extraAlbums)
+        if (seenIds.add(a.id)) a,
+    ];
+    _cachedBaseAlbums = base;
+    _cachedExtraAlbumCount = _extraAlbums.length;
+    _cachedMergedAlbums = merged;
+    return merged;
+  }
+
+  void _resetTrackPagination() {
+    _libraryTracks = const [];
+    _libraryTrackIds.clear();
+    _tracksInitialLoaded = false;
+    _loadingTracks = false;
+    _tracksExhausted = false;
+    _tracksUsingRandomFallback = false;
+    _tracksError = null;
+    _tracksOffset = 0;
+  }
+
+  Future<void> _loadMoreTracks({bool initial = false}) async {
+    if (_loadingTracks || (_tracksExhausted && !initial)) return;
+    final client = ref.read(subsonicClientProvider);
+    if (client == null) return;
+    setState(() {
+      _loadingTracks = true;
+      _tracksError = null;
+    });
+    try {
+      List<Track> page;
+      var usingRandom = _tracksUsingRandomFallback;
+      if (!usingRandom) {
+        final env = await client.call(
+          'search3',
+          params: {
+            'query': '',
+            'artistCount': '0',
+            'albumCount': '0',
+            'songCount': '$_trackPageSize',
+            'songOffset': '$_tracksOffset',
+          },
+        );
+        final box = env['searchResult3'] as Map<String, dynamic>? ?? const {};
+        page = SearchResult.fromJson(box).songs;
+        if (page.isEmpty && _tracksOffset == 0) {
+          usingRandom = true;
+          page = await client.getRandomSongs(size: _trackPageSize);
+        }
+      } else {
+        page = await client.getRandomSongs(size: _trackPageSize);
+      }
+      if (!mounted) return;
+      var added = 0;
+      setState(() {
+        _tracksUsingRandomFallback = usingRandom;
+        final nextTracks = List<Track>.of(_libraryTracks);
+        for (final t in page) {
+          if (t.id.isNotEmpty && _libraryTrackIds.add(t.id)) {
+            nextTracks.add(t);
+            added++;
+          }
+        }
+        if (added > 0) {
+          _libraryTracks = nextTracks;
+        }
+        _tracksOffset += page.length;
+        _tracksInitialLoaded = true;
+        _loadingTracks = false;
+        if (!usingRandom && page.length < _trackPageSize) {
+          _tracksExhausted = true;
+        } else if (usingRandom && added == 0) {
+          _tracksExhausted = true;
+        }
+      });
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _loadingTracks = false;
+        _tracksError = e.toString();
+      });
+    }
+  }
+
+  Future<void> _loadMoreAlbums(int baseCount) async {
+    if (_loadingMoreAlbums || _albumsExhausted) return;
+    final client = ref.read(subsonicClientProvider);
+    if (client == null) return;
+    setState(() {
+      _loadingMoreAlbums = true;
+      _loadMoreError = null;
+    });
+    try {
+      final offset = baseCount + _extraAlbums.length;
+      final page = await client.getAlbumList2(
+        type: 'alphabeticalByName',
+        size: _albumPageSize,
+        offset: offset,
+      );
+      if (!mounted) return;
+      setState(() {
+        _extraAlbums.addAll(page);
+        if (page.length < _albumPageSize) {
+          _albumsExhausted = true;
+        }
+        _loadingMoreAlbums = false;
+      });
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _loadingMoreAlbums = false;
+        _loadMoreError = e.toString();
+      });
     }
   }
 
   @override
   Widget build(BuildContext context) {
     final c = context.colors;
+    ref.listen<String?>(
+      activeServerProvider.select((s) => s?.id),
+      (prev, next) {
+        if (prev != next) {
+          setState(() {
+            _resetAlbumPagination();
+            _resetTrackPagination();
+          });
+          if (_tab == LibraryTab.tracks && next != null) {
+            WidgetsBinding.instance.addPostFrameCallback((_) {
+              if (mounted) unawaited(_loadMoreTracks(initial: true));
+            });
+          }
+        }
+      },
+    );
     final srv = ref.watch(activeServerProvider);
     final libAsync = ref.watch(libraryOverviewProvider);
+    final isTableView = ref.watch(
+      settingsProvider.select((s) => s.libraryTableView),
+    );
 
     if (srv == null) {
       return Center(
@@ -198,7 +411,16 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
                                 ),
                                 onTap: () {
                                   AppHaptics.selection();
-                                  setState(() => _tab = tab);
+                                  setState(() {
+                                    _tab = tab;
+                                    _filterCtrl.clear();
+                                    _filterQuery = '';
+                                  });
+                                  if (tab == LibraryTab.tracks &&
+                                      !_tracksInitialLoaded &&
+                                      !_loadingTracks) {
+                                    unawaited(_loadMoreTracks(initial: true));
+                                  }
                                 },
                                 child: Container(
                                   padding: const EdgeInsets.symmetric(
@@ -258,7 +480,9 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
                       ? null
                       : () async {
                           try {
-                            await SubsonicClient(srv).startScan();
+                            final client = ref.read(subsonicClientProvider);
+                            if (client == null) return;
+                            await client.startScan();
                             await ref
                                 .read(serversProvider.notifier)
                                 .refreshActiveStatus();
@@ -292,43 +516,178 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
         ),
         Expanded(
           child: libAsync.when(
-            loading: () => const Center(child: CircularProgressIndicator()),
+            loading: () => _tab == LibraryTab.albums
+                ? const SkeletonAlbumGrid()
+                : const SkeletonTrackList(),
             error: (e, _) => NetworkErrorView(
               message: e.toString(),
               onRetry: () {
+                setState(() {
+                  _resetAlbumPagination();
+                  _resetTrackPagination();
+                });
                 ref
                     .read(serverCacheProvider)
                     .invalidate(srv.id, 'libraryOverview');
                 ref.invalidate(libraryOverviewProvider);
+                if (_tab == LibraryTab.tracks) {
+                  unawaited(_loadMoreTracks(initial: true));
+                }
               },
               onBrowseDownloads: () => context.go('/downloads'),
             ),
-            data: (data) => switch (_tab) {
-              LibraryTab.albums => _AlbumGrid(
-                albums: data.albums,
-                sortMode: _albumSort,
-                onSortChanged: (m) => setState(() => _albumSort = m),
-              ),
-              LibraryTab.artists => _ArtistList(
-                artists: data.artists,
-                sortMode: _artistSort,
-                onSortChanged: (m) => setState(() => _artistSort = m),
-              ),
-              LibraryTab.tracks => _TrackList(
-                tracks: data.starred.songs,
-                sortMode: _trackSort,
-                onSortChanged: (m) => setState(() => _trackSort = m),
-              ),
-              LibraryTab.favorites => _FavoritesView(starred: data.starred),
-              LibraryTab.playlists => _PlaylistsView(
-                playlists: data.playlists,
-                sortMode: _playlistSort,
-                onSortChanged: (m) => setState(() => _playlistSort = m),
-              ),
+            data: (data) {
+              final mergedAlbums = _mergedAlbums(data.albums);
+              final hasMoreAlbums =
+                  !_albumsExhausted && data.albums.length >= _albumPageSize;
+              void onFilterChanged(String v) =>
+                  setState(() => _filterQuery = v);
+              void onClearFilter() {
+                _filterCtrl.clear();
+                setState(() => _filterQuery = '');
+              }
+              void onToggleTableView() {
+                AppHaptics.selection();
+                unawaited(
+                  ref
+                      .read(settingsProvider.notifier)
+                      .setLibraryTableView(!isTableView),
+                );
+              }
+              return switch (_tab) {
+                LibraryTab.albums => _AlbumGrid(
+                  albums: mergedAlbums,
+                  sortMode: _albumSort,
+                  onSortChanged: (m) => setState(() => _albumSort = m),
+                  filterController: _filterCtrl,
+                  filterQuery: _filterQuery,
+                  onFilterChanged: onFilterChanged,
+                  onClearFilter: onClearFilter,
+                  isTableView: isTableView,
+                  onToggleViewMode: onToggleTableView,
+                  hasMore: hasMoreAlbums,
+                  loadingMore: _loadingMoreAlbums,
+                  loadMoreError: _loadMoreError,
+                  onLoadMore: () => _loadMoreAlbums(data.albums.length),
+                ),
+                LibraryTab.artists => _ArtistList(
+                  artists: data.artists,
+                  sortMode: _artistSort,
+                  onSortChanged: (m) => setState(() => _artistSort = m),
+                  filterController: _filterCtrl,
+                  filterQuery: _filterQuery,
+                  onFilterChanged: onFilterChanged,
+                  onClearFilter: onClearFilter,
+                ),
+                LibraryTab.tracks => _TrackList(
+                  tracks: _libraryTracks,
+                  sortMode: _trackSort,
+                  onSortChanged: (m) => setState(() => _trackSort = m),
+                  filterController: _filterCtrl,
+                  filterQuery: _filterQuery,
+                  onFilterChanged: onFilterChanged,
+                  onClearFilter: onClearFilter,
+                  loadingInitial: !_tracksInitialLoaded && _loadingTracks,
+                  hasMore: _tracksInitialLoaded && !_tracksExhausted,
+                  loadingMore: _tracksInitialLoaded && _loadingTracks,
+                  loadMoreError: _tracksError,
+                  onLoadMore: () => _loadMoreTracks(),
+                  onRetryInitial: () => _loadMoreTracks(initial: true),
+                ),
+                LibraryTab.favorites => _FavoritesView(
+                  starred: data.starred,
+                  filterController: _filterCtrl,
+                  filterQuery: _filterQuery,
+                  onFilterChanged: onFilterChanged,
+                  onClearFilter: onClearFilter,
+                ),
+                LibraryTab.playlists => _PlaylistsView(
+                  playlists: data.playlists,
+                  sortMode: _playlistSort,
+                  onSortChanged: (m) => setState(() => _playlistSort = m),
+                  filterController: _filterCtrl,
+                  filterQuery: _filterQuery,
+                  onFilterChanged: onFilterChanged,
+                  onClearFilter: onClearFilter,
+                  isTableView: isTableView,
+                  onToggleViewMode: onToggleTableView,
+                ),
+              };
             },
           ),
         ),
       ],
+    );
+  }
+}
+
+String _formatTotalDuration(int seconds) =>
+    seconds <= 0 ? '—' : formatDurationSeconds(seconds);
+
+class _InlineFilterField extends StatelessWidget {
+  const _InlineFilterField({
+    required this.controller,
+    required this.hintText,
+    required this.onChanged,
+    required this.onClear,
+  });
+
+  final TextEditingController controller;
+  final String hintText;
+  final ValueChanged<String> onChanged;
+  final VoidCallback onClear;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.colors;
+    return SizedBox(
+      height: 34,
+      child: TextField(
+        controller: controller,
+        onChanged: onChanged,
+        style: TextStyle(fontSize: 12.5, color: c.text),
+        decoration: InputDecoration(
+          isDense: true,
+          hintText: hintText,
+          hintStyle: TextStyle(fontSize: 12.5, color: c.faint),
+          contentPadding: const EdgeInsets.symmetric(
+            horizontal: 10,
+            vertical: 7,
+          ),
+          prefixIcon: Icon(LucideIcons.search, size: 14, color: c.dim),
+          prefixIconConstraints: const BoxConstraints(
+            minWidth: 32,
+            minHeight: 32,
+          ),
+          suffixIcon: controller.text.isNotEmpty
+              ? IconButton(
+                  tooltip: 'Clear filter',
+                  padding: EdgeInsets.zero,
+                  visualDensity: VisualDensity.compact,
+                  onPressed: onClear,
+                  icon: Icon(LucideIcons.x, size: 14, color: c.dim),
+                )
+              : null,
+          suffixIconConstraints: const BoxConstraints(
+            minWidth: 30,
+            minHeight: 30,
+          ),
+          filled: true,
+          fillColor: c.elevated,
+          border: OutlineInputBorder(
+            borderRadius: BorderRadius.circular(AppTokens.radiusSm),
+            borderSide: BorderSide(color: c.line),
+          ),
+          enabledBorder: OutlineInputBorder(
+            borderRadius: BorderRadius.circular(AppTokens.radiusSm),
+            borderSide: BorderSide(color: c.line),
+          ),
+          focusedBorder: OutlineInputBorder(
+            borderRadius: BorderRadius.circular(AppTokens.radiusSm),
+            borderSide: BorderSide(color: c.accentLine),
+          ),
+        ),
+      ),
     );
   }
 }
@@ -340,7 +699,14 @@ class _LibraryToolbar<T> extends StatelessWidget {
     required this.sortOptions,
     required this.labelOf,
     required this.onSortChanged,
+    this.filterController,
+    this.filterHint = 'Filter…',
+    this.onFilterChanged,
+    this.onClearFilter,
+    this.isTableView,
+    this.onToggleViewMode,
     this.trailing,
+    this.compactTrailing,
   });
 
   final String countLabel;
@@ -348,163 +714,451 @@ class _LibraryToolbar<T> extends StatelessWidget {
   final List<T> sortOptions;
   final String Function(T) labelOf;
   final ValueChanged<T> onSortChanged;
+  final TextEditingController? filterController;
+  final String filterHint;
+  final ValueChanged<String>? onFilterChanged;
+  final VoidCallback? onClearFilter;
+  final bool? isTableView;
+  final VoidCallback? onToggleViewMode;
   final Widget? trailing;
+  final Widget? compactTrailing;
 
   @override
   Widget build(BuildContext context) {
     final c = context.colors;
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(
-        AppTokens.spaceLg,
-        4,
-        AppTokens.spaceLg,
-        8,
-      ),
-      child: Row(
-        children: [
-          Text(
-            countLabel,
-            style: TextStyle(color: c.dim, fontSize: 12.5),
-          ),
-          const Spacer(),
-          if (trailing != null) ...[
-            trailing!,
-            const SizedBox(width: 8),
-          ],
-          PopupMenuButton<T>(
-            initialValue: sortMode,
-            onSelected: onSortChanged,
-            tooltip: 'Sort order',
-            color: c.elevated,
-            itemBuilder: (_) => [
-              for (final opt in sortOptions)
-                PopupMenuItem<T>(
-                  value: opt,
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Icon(
-                        opt == sortMode ? LucideIcons.check : null,
-                        size: 14,
-                        color: c.accent,
-                      ),
-                      const SizedBox(width: 8),
-                      Text(labelOf(opt)),
-                    ],
-                  ),
+    final sortButton = PopupMenuButton<T>(
+      initialValue: sortMode,
+      onSelected: onSortChanged,
+      tooltip: 'Sort order',
+      color: c.elevated,
+      itemBuilder: (_) => [
+        for (final opt in sortOptions)
+          PopupMenuItem<T>(
+            value: opt,
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Icon(
+                  opt == sortMode ? LucideIcons.check : null,
+                  size: 14,
+                  color: c.accent,
                 ),
-            ],
-            child: Container(
-              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-              decoration: BoxDecoration(
-                color: c.elevated,
-                borderRadius: BorderRadius.circular(AppTokens.radiusSm),
-                border: Border.all(color: c.line),
-              ),
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Icon(LucideIcons.arrowUpDown, size: 13, color: c.accent),
-                  const SizedBox(width: 6),
-                  Text(
-                    labelOf(sortMode),
-                    style: TextStyle(
-                      fontSize: 12,
-                      fontWeight: FontWeight.w600,
-                      color: c.text,
-                    ),
-                  ),
-                  const SizedBox(width: 4),
-                  Icon(LucideIcons.chevronDown, size: 13, color: c.dim),
-                ],
-              ),
+                const SizedBox(width: 8),
+                Text(labelOf(opt)),
+              ],
             ),
           ),
-        ],
+      ],
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+        decoration: BoxDecoration(
+          color: c.elevated,
+          borderRadius: BorderRadius.circular(AppTokens.radiusSm),
+          border: Border.all(color: c.line),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(LucideIcons.arrowUpDown, size: 13, color: c.accent),
+            const SizedBox(width: 6),
+            Text(
+              labelOf(sortMode),
+              style: TextStyle(
+                fontSize: 12,
+                fontWeight: FontWeight.w600,
+                color: c.text,
+              ),
+            ),
+            const SizedBox(width: 4),
+            Icon(LucideIcons.chevronDown, size: 13, color: c.dim),
+          ],
+        ),
       ),
+    );
+    final filterField =
+        filterController != null &&
+            onFilterChanged != null &&
+            onClearFilter != null
+        ? _InlineFilterField(
+            controller: filterController!,
+            hintText: filterHint,
+            onChanged: onFilterChanged!,
+            onClear: onClearFilter!,
+          )
+        : null;
+
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final inlineBreakpoint = trailing != null ? 760.0 : 640.0;
+        final isCompact = constraints.maxWidth < inlineBreakpoint;
+        final isVeryNarrow = constraints.maxWidth < 420;
+        final inlineFilter = !isCompact && filterField != null;
+        final effectiveTrailing =
+            isVeryNarrow && compactTrailing != null ? compactTrailing : trailing;
+        final viewToggleButton =
+            isTableView != null && onToggleViewMode != null
+            ? IconButton(
+                tooltip: isTableView!
+                    ? 'Switch to grid view'
+                    : 'Switch to table view',
+                visualDensity: VisualDensity.compact,
+                style: IconButton.styleFrom(
+                  backgroundColor: c.elevated,
+                  side: BorderSide(color: c.line),
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(AppTokens.radiusSm),
+                  ),
+                  minimumSize: const Size(34, 34),
+                  padding: EdgeInsets.zero,
+                ),
+                onPressed: onToggleViewMode,
+                icon: Icon(
+                  isTableView!
+                      ? LucideIcons.layoutGrid
+                      : Icons.table_rows_rounded,
+                  size: 16,
+                  color: c.text,
+                ),
+              )
+            : null;
+
+        return Padding(
+          padding: const EdgeInsets.fromLTRB(
+            AppTokens.spaceLg,
+            4,
+            AppTokens.spaceLg,
+            8,
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              if (isVeryNarrow)
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
+                  alignment: WrapAlignment.spaceBetween,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  children: [
+                    Text(
+                      countLabel,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(color: c.dim, fontSize: 12.5),
+                    ),
+                    Wrap(
+                      spacing: 8,
+                      runSpacing: 6,
+                      crossAxisAlignment: WrapCrossAlignment.center,
+                      children: [
+                        ?effectiveTrailing,
+                        ?viewToggleButton,
+                        sortButton,
+                      ],
+                    ),
+                  ],
+                )
+              else
+                Row(
+                  children: [
+                    if (inlineFilter) ...[
+                      Text(
+                        countLabel,
+                        style: TextStyle(color: c.dim, fontSize: 12.5),
+                      ),
+                      const SizedBox(width: 12),
+                      SizedBox(width: 220, child: filterField),
+                      const Spacer(),
+                    ] else ...[
+                      Expanded(
+                        child: Text(
+                          countLabel,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(color: c.dim, fontSize: 12.5),
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                    ],
+                    if (effectiveTrailing != null) ...[
+                      effectiveTrailing,
+                      const SizedBox(width: 8),
+                    ],
+                    if (viewToggleButton != null) ...[
+                      viewToggleButton,
+                      const SizedBox(width: 8),
+                    ],
+                    sortButton,
+                  ],
+                ),
+              if (isCompact && filterField != null) ...[
+                const SizedBox(height: 8),
+                filterField,
+              ],
+            ],
+          ),
+        );
+      },
     );
   }
 }
 
-class _AlbumGrid extends ConsumerWidget {
+class _AlbumGrid extends ConsumerStatefulWidget {
   const _AlbumGrid({
     required this.albums,
     required this.sortMode,
     required this.onSortChanged,
+    required this.filterController,
+    required this.filterQuery,
+    required this.onFilterChanged,
+    required this.onClearFilter,
+    required this.isTableView,
+    required this.onToggleViewMode,
+    required this.hasMore,
+    required this.loadingMore,
+    this.loadMoreError,
+    required this.onLoadMore,
   });
 
   final List<Album> albums;
   final AlbumSortMode sortMode;
   final ValueChanged<AlbumSortMode> onSortChanged;
+  final TextEditingController filterController;
+  final String filterQuery;
+  final ValueChanged<String> onFilterChanged;
+  final VoidCallback onClearFilter;
+  final bool isTableView;
+  final VoidCallback onToggleViewMode;
+  final bool hasMore;
+  final bool loadingMore;
+  final String? loadMoreError;
+  final Future<void> Function() onLoadMore;
 
-  List<Album> _sorted() {
-    final copy = [...albums];
+  @override
+  ConsumerState<_AlbumGrid> createState() => _AlbumGridState();
+}
+
+class _AlbumGridState extends ConsumerState<_AlbumGrid> {
+  List<Album>? _cachedSource;
+  AlbumSortMode? _cachedSort;
+  String? _cachedQuery;
+  List<Album> _cachedResult = const [];
+
+  List<Album> _filteredAndSorted() {
+    if (identical(_cachedSource, widget.albums) &&
+        _cachedSort == widget.sortMode &&
+        _cachedQuery == widget.filterQuery) {
+      return _cachedResult;
+    }
+    final q = widget.filterQuery.trim().toLowerCase();
+    final copy = q.isEmpty
+        ? [...widget.albums]
+        : widget.albums
+              .where(
+                (a) =>
+                    a.name.toLowerCase().contains(q) ||
+                    a.formattedArtist.toLowerCase().contains(q) ||
+                    a.genre.toLowerCase().contains(q),
+              )
+              .toList();
     int cmpText(String a, String b) =>
         a.toLowerCase().compareTo(b.toLowerCase());
-    copy.sort((a, b) => switch (sortMode) {
-      AlbumSortMode.nameAsc => cmpText(a.name, b.name),
-      AlbumSortMode.nameDesc => cmpText(b.name, a.name),
-      AlbumSortMode.yearDesc =>
-        b.year != a.year ? b.year.compareTo(a.year) : cmpText(a.name, b.name),
-      AlbumSortMode.yearAsc =>
-        a.year != b.year ? a.year.compareTo(b.year) : cmpText(a.name, b.name),
-      AlbumSortMode.artistAsc =>
-        cmpText(a.formattedArtist, b.formattedArtist) != 0
-            ? cmpText(a.formattedArtist, b.formattedArtist)
-            : cmpText(a.name, b.name),
-      AlbumSortMode.playsDesc =>
-        b.playCount != a.playCount
-            ? b.playCount.compareTo(a.playCount)
-            : cmpText(a.name, b.name),
+    copy.sort((a, b) {
+      switch (widget.sortMode) {
+        case AlbumSortMode.nameAsc:
+          return cmpText(a.name, b.name);
+        case AlbumSortMode.nameDesc:
+          return cmpText(b.name, a.name);
+        case AlbumSortMode.yearDesc:
+          return b.year != a.year
+              ? b.year.compareTo(a.year)
+              : cmpText(a.name, b.name);
+        case AlbumSortMode.yearAsc:
+          return a.year != b.year
+              ? a.year.compareTo(b.year)
+              : cmpText(a.name, b.name);
+        case AlbumSortMode.artistAsc:
+          final artistCmp = cmpText(a.formattedArtist, b.formattedArtist);
+          return artistCmp != 0 ? artistCmp : cmpText(a.name, b.name);
+        case AlbumSortMode.playsDesc:
+          return b.playCount != a.playCount
+              ? b.playCount.compareTo(a.playCount)
+              : cmpText(a.name, b.name);
+      }
     });
+    _cachedSource = widget.albums;
+    _cachedSort = widget.sortMode;
+    _cachedQuery = widget.filterQuery;
+    _cachedResult = copy;
     return copy;
   }
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  Widget build(BuildContext context) {
     final c = context.colors;
-    if (albums.isEmpty) {
+    if (widget.albums.isEmpty) {
       return Center(child: Text('No albums', style: TextStyle(color: c.dim)));
     }
-    final sorted = _sorted();
+    final sorted = _filteredAndSorted();
+    final countText = widget.filterQuery.trim().isEmpty
+        ? '${sorted.length}${widget.hasMore ? '+' : ''} albums'
+        : '${sorted.length} of ${widget.albums.length} albums';
     return Column(
       children: [
         _LibraryToolbar<AlbumSortMode>(
-          countLabel: '${sorted.length} albums',
-          sortMode: sortMode,
+          countLabel: countText,
+          sortMode: widget.sortMode,
           sortOptions: AlbumSortMode.values,
           labelOf: (m) => m.label,
-          onSortChanged: onSortChanged,
+          onSortChanged: widget.onSortChanged,
+          filterController: widget.filterController,
+          filterHint: 'Filter albums…',
+          onFilterChanged: widget.onFilterChanged,
+          onClearFilter: widget.onClearFilter,
+          isTableView: widget.isTableView,
+          onToggleViewMode: widget.onToggleViewMode,
         ),
         Expanded(
-          child: GridView.builder(
-            scrollCacheExtent: const ScrollCacheExtent.pixels(640),
-            padding: const EdgeInsets.fromLTRB(
-              AppTokens.spaceLg,
-              4,
-              AppTokens.spaceLg,
-              AppTokens.spaceLg,
-            ),
-            gridDelegate: const SliverGridDelegateWithMaxCrossAxisExtent(
-              maxCrossAxisExtent: 205,
-              mainAxisSpacing: AppTokens.spaceLg,
-              crossAxisSpacing: AppTokens.spaceLg,
-              childAspectRatio: 0.74,
-            ),
-            itemCount: sorted.length,
-            itemBuilder: (context, idx) {
-              final al = sorted[idx];
-              return LayoutBuilder(
-                builder: (context, box) => AlbumCard(
-                  album: al,
-                  coverSize: box.maxWidth,
-                  onTap: () => context.push('/album/${al.id}'),
-                  onContextMenu: (pos) =>
-                      showAlbumContextMenu(context, ref, al, pos),
+          child: sorted.isEmpty
+              ? Center(
+                  child: Text(
+                    'No albums match "${widget.filterQuery}"',
+                    style: TextStyle(color: c.dim),
+                  ),
+                )
+              : widget.isTableView
+              ? _AlbumTableView(
+                  albums: sorted,
+                  sortMode: widget.sortMode,
+                  onSortChanged: widget.onSortChanged,
+                  hasMore: widget.hasMore,
+                  loadingMore: widget.loadingMore,
+                  loadMoreError: widget.loadMoreError,
+                  onLoadMore: widget.onLoadMore,
+                )
+              : NotificationListener<ScrollNotification>(
+                  onNotification: (n) {
+                    if (widget.hasMore &&
+                        !widget.loadingMore &&
+                        widget.loadMoreError == null &&
+                        n.metrics.extentAfter < 320) {
+                      unawaited(widget.onLoadMore());
+                    }
+                    return false;
+                  },
+                  child: LayoutBuilder(
+                    builder: (context, gridConstraints) {
+                      final gridWidth =
+                          (gridConstraints.maxWidth - AppTokens.spaceLg * 2)
+                              .clamp(160.0, double.infinity);
+                      final crossAxisCount = math.max(
+                        1,
+                        ((gridWidth + AppTokens.spaceLg) /
+                                (205 + AppTokens.spaceLg))
+                            .ceil(),
+                      );
+                      final itemWidth =
+                          (gridWidth -
+                              AppTokens.spaceLg * (crossAxisCount - 1)) /
+                          crossAxisCount;
+                      final textAllowance =
+                          MediaQuery.textScalerOf(context).scale(46) + 12;
+
+                      return CustomScrollView(
+                        scrollCacheExtent: const ScrollCacheExtent.pixels(640),
+                        slivers: [
+                          SliverPadding(
+                            padding: const EdgeInsets.fromLTRB(
+                              AppTokens.spaceLg,
+                              4,
+                              AppTokens.spaceLg,
+                              AppTokens.spaceLg,
+                            ),
+                            sliver: SliverGrid(
+                              gridDelegate:
+                                  SliverGridDelegateWithFixedCrossAxisCount(
+                                crossAxisCount: crossAxisCount,
+                                mainAxisSpacing: AppTokens.spaceLg,
+                                crossAxisSpacing: AppTokens.spaceLg,
+                                mainAxisExtent: itemWidth + textAllowance,
+                              ),
+                              delegate: SliverChildBuilderDelegate(
+                                (context, idx) {
+                                  final al = sorted[idx];
+                                  return LayoutBuilder(
+                                    builder: (context, box) => AlbumCard(
+                                      album: al,
+                                      coverSize: box.maxWidth,
+                                      onTap: () =>
+                                          context.push('/album/${al.id}'),
+                                      onPlay: () => unawaited(
+                                        playAlbumById(
+                                          context,
+                                          ref,
+                                          al.id,
+                                          albumName: al.name,
+                                          prefetchedTracks: al.songs,
+                                        ),
+                                      ),
+                                      onContextMenu: (pos) =>
+                                          showAlbumContextMenu(
+                                            context,
+                                            ref,
+                                            al,
+                                            pos,
+                                          ),
+                                    ),
+                                  );
+                                },
+                                childCount: sorted.length,
+                              ),
+                            ),
+                          ),
+                          if (widget.hasMore ||
+                              widget.loadingMore ||
+                              widget.loadMoreError != null)
+                            SliverToBoxAdapter(
+                              child: Padding(
+                                padding: const EdgeInsets.only(
+                                  bottom: AppTokens.spaceXl,
+                                ),
+                                child: Center(
+                                  child: widget.loadingMore
+                                      ? const SizedBox(
+                                          width: 24,
+                                          height: 24,
+                                          child: CircularProgressIndicator(
+                                            strokeWidth: 2.2,
+                                          ),
+                                        )
+                                      : widget.loadMoreError != null
+                                      ? OutlinedButton.icon(
+                                          onPressed: () =>
+                                              unawaited(widget.onLoadMore()),
+                                          icon: const Icon(
+                                            LucideIcons.refreshCw,
+                                            size: 15,
+                                          ),
+                                          label: const Text(
+                                            'Retry loading albums',
+                                          ),
+                                        )
+                                      : OutlinedButton.icon(
+                                          onPressed: () =>
+                                              unawaited(widget.onLoadMore()),
+                                          icon: const Icon(
+                                            LucideIcons.chevronDown,
+                                            size: 15,
+                                          ),
+                                          label: const Text('Load more albums'),
+                                        ),
+                                ),
+                              ),
+                            ),
+                        ],
+                      );
+                    },
+                  ),
                 ),
-              );
-            },
-          ),
         ),
       ],
     );
@@ -516,11 +1170,19 @@ class _ArtistList extends ConsumerStatefulWidget {
     required this.artists,
     required this.sortMode,
     required this.onSortChanged,
+    required this.filterController,
+    required this.filterQuery,
+    required this.onFilterChanged,
+    required this.onClearFilter,
   });
 
   final List<Artist> artists;
   final ArtistSortMode sortMode;
   final ValueChanged<ArtistSortMode> onSortChanged;
+  final TextEditingController filterController;
+  final String filterQuery;
+  final ValueChanged<String> onFilterChanged;
+  final VoidCallback onClearFilter;
 
   @override
   ConsumerState<_ArtistList> createState() => _ArtistListState();
@@ -533,14 +1195,30 @@ class _ArtistListState extends ConsumerState<_ArtistList> {
   final ScrollController _scrollCtrl = ScrollController();
   String? _activeScrubBucket;
 
+  List<Artist>? _cachedSource;
+  ArtistSortMode? _cachedSort;
+  String? _cachedQuery;
+  List<Artist> _cachedSorted = const [];
+  Map<String, int> _cachedBuckets = const {};
+
   @override
   void dispose() {
     _scrollCtrl.dispose();
     super.dispose();
   }
 
-  List<Artist> _sorted() {
-    final copy = [...widget.artists];
+  (List<Artist>, Map<String, int>) _filteredAndSorted() {
+    if (identical(_cachedSource, widget.artists) &&
+        _cachedSort == widget.sortMode &&
+        _cachedQuery == widget.filterQuery) {
+      return (_cachedSorted, _cachedBuckets);
+    }
+    final q = widget.filterQuery.trim().toLowerCase();
+    final copy = q.isEmpty
+        ? [...widget.artists]
+        : widget.artists
+              .where((a) => a.name.toLowerCase().contains(q))
+              .toList();
     int cmpText(String a, String b) =>
         a.toLowerCase().compareTo(b.toLowerCase());
     copy.sort((a, b) => switch (widget.sortMode) {
@@ -551,7 +1229,16 @@ class _ArtistListState extends ConsumerState<_ArtistList> {
             ? b.albumCount.compareTo(a.albumCount)
             : cmpText(a.name, b.name),
     });
-    return copy;
+    final showAlphabetRail =
+        q.isEmpty && widget.sortMode != ArtistSortMode.releasesDesc;
+    final buckets =
+        showAlphabetRail ? _buildBucketOffsets(copy) : const <String, int>{};
+    _cachedSource = widget.artists;
+    _cachedSort = widget.sortMode;
+    _cachedQuery = widget.filterQuery;
+    _cachedSorted = copy;
+    _cachedBuckets = buckets;
+    return (copy, buckets);
   }
 
   Map<String, int> _buildBucketOffsets(List<Artist> list) {
@@ -611,22 +1298,35 @@ class _ArtistListState extends ConsumerState<_ArtistList> {
     if (widget.artists.isEmpty) {
       return Center(child: Text('No artists', style: TextStyle(color: c.dim)));
     }
-    final sorted = _sorted();
-    final showAlphabetRail = widget.sortMode != ArtistSortMode.releasesDesc;
-    final bucketIndexes =
-        showAlphabetRail ? _buildBucketOffsets(sorted) : const <String, int>{};
+    final (sorted, bucketIndexes) = _filteredAndSorted();
+    final isFiltering = widget.filterQuery.trim().isNotEmpty;
+    final showAlphabetRail =
+        !isFiltering && widget.sortMode != ArtistSortMode.releasesDesc;
 
     return Column(
       children: [
         _LibraryToolbar<ArtistSortMode>(
-          countLabel: '${sorted.length} artists',
+          countLabel: isFiltering
+              ? '${sorted.length} of ${widget.artists.length} artists'
+              : '${sorted.length} artists',
           sortMode: widget.sortMode,
           sortOptions: ArtistSortMode.values,
           labelOf: (m) => m.label,
           onSortChanged: widget.onSortChanged,
+          filterController: widget.filterController,
+          filterHint: 'Filter artists…',
+          onFilterChanged: widget.onFilterChanged,
+          onClearFilter: widget.onClearFilter,
         ),
         Expanded(
-          child: Stack(
+          child: sorted.isEmpty
+              ? Center(
+                  child: Text(
+                    'No artists match "${widget.filterQuery}"',
+                    style: TextStyle(color: c.dim),
+                  ),
+                )
+              : Stack(
             children: [
               ListView.builder(
                 controller: _scrollCtrl,
@@ -779,76 +1479,238 @@ class _ArtistListState extends ConsumerState<_ArtistList> {
   }
 }
 
-class _TrackList extends ConsumerWidget {
+class _TrackList extends ConsumerStatefulWidget {
   const _TrackList({
     required this.tracks,
     required this.sortMode,
     required this.onSortChanged,
+    required this.filterController,
+    required this.filterQuery,
+    required this.onFilterChanged,
+    required this.onClearFilter,
+    required this.loadingInitial,
+    required this.hasMore,
+    required this.loadingMore,
+    this.loadMoreError,
+    required this.onLoadMore,
+    required this.onRetryInitial,
   });
 
   final List<Track> tracks;
   final TrackSortMode sortMode;
   final ValueChanged<TrackSortMode> onSortChanged;
+  final TextEditingController filterController;
+  final String filterQuery;
+  final ValueChanged<String> onFilterChanged;
+  final VoidCallback onClearFilter;
+  final bool loadingInitial;
+  final bool hasMore;
+  final bool loadingMore;
+  final String? loadMoreError;
+  final Future<void> Function() onLoadMore;
+  final Future<void> Function() onRetryInitial;
 
-  List<Track> _sorted() {
-    final copy = [...tracks];
+  @override
+  ConsumerState<_TrackList> createState() => _TrackListState();
+}
+
+class _TrackListState extends ConsumerState<_TrackList> {
+  List<Track>? _cachedSource;
+  TrackSortMode? _cachedSort;
+  String? _cachedQuery;
+  List<Track> _cachedResult = const [];
+
+  List<Track> _filteredAndSorted() {
+    if (identical(_cachedSource, widget.tracks) &&
+        _cachedSort == widget.sortMode &&
+        _cachedQuery == widget.filterQuery) {
+      return _cachedResult;
+    }
+    final q = widget.filterQuery.trim().toLowerCase();
+    final copy = q.isEmpty
+        ? [...widget.tracks]
+        : widget.tracks
+              .where(
+                (t) =>
+                    t.title.toLowerCase().contains(q) ||
+                    t.formattedArtist.toLowerCase().contains(q) ||
+                    t.album.toLowerCase().contains(q),
+              )
+              .toList();
     int cmpText(String a, String b) =>
         a.toLowerCase().compareTo(b.toLowerCase());
-    copy.sort((a, b) => switch (sortMode) {
-      TrackSortMode.titleAsc => cmpText(a.title, b.title),
-      TrackSortMode.titleDesc => cmpText(b.title, a.title),
-      TrackSortMode.artistAsc =>
-        cmpText(a.formattedArtist, b.formattedArtist) != 0
-            ? cmpText(a.formattedArtist, b.formattedArtist)
-            : cmpText(a.title, b.title),
-      TrackSortMode.albumAsc =>
-        cmpText(a.album, b.album) != 0
-            ? cmpText(a.album, b.album)
-            : cmpText(a.title, b.title),
+    copy.sort((a, b) {
+      switch (widget.sortMode) {
+        case TrackSortMode.titleAsc:
+          return cmpText(a.title, b.title);
+        case TrackSortMode.titleDesc:
+          return cmpText(b.title, a.title);
+        case TrackSortMode.artistAsc:
+          final artistCmp = cmpText(a.formattedArtist, b.formattedArtist);
+          return artistCmp != 0 ? artistCmp : cmpText(a.title, b.title);
+        case TrackSortMode.albumAsc:
+          final albumCmp = cmpText(a.album, b.album);
+          return albumCmp != 0 ? albumCmp : cmpText(a.title, b.title);
+      }
     });
+    _cachedSource = widget.tracks;
+    _cachedSort = widget.sortMode;
+    _cachedQuery = widget.filterQuery;
+    _cachedResult = copy;
     return copy;
   }
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  Widget build(BuildContext context) {
     final c = context.colors;
-    if (tracks.isEmpty) {
+    if (widget.loadingInitial && widget.tracks.isEmpty) {
+      return const SkeletonTrackList();
+    }
+    if (widget.tracks.isEmpty && widget.loadMoreError != null) {
+      return Center(
+        child: Padding(
+          padding: const EdgeInsets.all(AppTokens.spaceXl),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text(
+                'Could not load library tracks',
+                style: Theme.of(context).textTheme.titleSmall,
+              ),
+              const SizedBox(height: 6),
+              Text(
+                widget.loadMoreError!,
+                style: TextStyle(color: c.dim, fontSize: 12.5),
+                textAlign: TextAlign.center,
+              ),
+              const SizedBox(height: AppTokens.spaceMd),
+              FilledButton.icon(
+                onPressed: () => unawaited(widget.onRetryInitial()),
+                icon: const Icon(LucideIcons.refreshCw, size: 15),
+                label: const Text('Retry'),
+              ),
+            ],
+          ),
+        ),
+      );
+    }
+    if (widget.tracks.isEmpty) {
       return Center(
         child: Text(
-          'Star tracks or browse albums to play.',
+          'No tracks found in your library.',
           style: TextStyle(color: c.dim),
         ),
       );
     }
-    final sorted = _sorted();
+    final sorted = _filteredAndSorted();
+    final isFiltering = widget.filterQuery.trim().isNotEmpty;
+    final showFooter =
+        widget.hasMore || widget.loadingMore || widget.loadMoreError != null;
     return Column(
       children: [
         _LibraryToolbar<TrackSortMode>(
-          countLabel: '${sorted.length} tracks',
-          sortMode: sortMode,
+          countLabel: isFiltering
+              ? '${sorted.length} of ${widget.tracks.length}${widget.hasMore ? '+' : ''} tracks'
+              : '${sorted.length}${widget.hasMore ? '+' : ''} tracks',
+          sortMode: widget.sortMode,
           sortOptions: TrackSortMode.values,
           labelOf: (m) => m.label,
-          onSortChanged: onSortChanged,
+          onSortChanged: widget.onSortChanged,
+          filterController: widget.filterController,
+          filterHint: 'Filter tracks…',
+          onFilterChanged: widget.onFilterChanged,
+          onClearFilter: widget.onClearFilter,
         ),
         Expanded(
-          child: ListView.builder(
-            padding: const EdgeInsets.fromLTRB(
-              AppTokens.spaceLg,
-              4,
-              AppTokens.spaceLg,
-              AppTokens.spaceLg,
-            ),
-            itemCount: sorted.length,
-            itemBuilder: (context, idx) => buildPlayableTrackRow(
-              context: context,
-              ref: ref,
-              track: sorted[idx],
-              trackList: sorted,
-              listIndex: idx,
-              showCover: true,
-              includeAlbumAction: true,
-            ),
-          ),
+          child: sorted.isEmpty
+              ? Center(
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Text(
+                        'No loaded tracks match "${widget.filterQuery}"',
+                        style: TextStyle(color: c.dim),
+                      ),
+                      if (widget.hasMore) ...[
+                        const SizedBox(height: AppTokens.spaceMd),
+                        OutlinedButton.icon(
+                          onPressed: widget.loadingMore
+                              ? null
+                              : () => unawaited(widget.onLoadMore()),
+                          icon: const Icon(LucideIcons.chevronDown, size: 15),
+                          label: const Text('Load more tracks'),
+                        ),
+                      ],
+                    ],
+                  ),
+                )
+              : NotificationListener<ScrollNotification>(
+                  onNotification: (n) {
+                    if (widget.hasMore &&
+                        !widget.loadingMore &&
+                        widget.loadMoreError == null &&
+                        n.metrics.extentAfter < 360) {
+                      unawaited(widget.onLoadMore());
+                    }
+                    return false;
+                  },
+                  child: ListView.builder(
+                    padding: const EdgeInsets.fromLTRB(
+                      AppTokens.spaceLg,
+                      4,
+                      AppTokens.spaceLg,
+                      AppTokens.spaceLg,
+                    ),
+                    itemCount: sorted.length + (showFooter ? 1 : 0),
+                    itemBuilder: (context, idx) {
+                      if (idx >= sorted.length) {
+                        return Padding(
+                          padding: const EdgeInsets.symmetric(
+                            vertical: AppTokens.spaceLg,
+                          ),
+                          child: Center(
+                            child: widget.loadingMore
+                                ? const SizedBox(
+                                    width: 24,
+                                    height: 24,
+                                    child: CircularProgressIndicator(
+                                      strokeWidth: 2.2,
+                                    ),
+                                  )
+                                : widget.loadMoreError != null
+                                ? OutlinedButton.icon(
+                                    onPressed: () =>
+                                        unawaited(widget.onLoadMore()),
+                                    icon: const Icon(
+                                      LucideIcons.refreshCw,
+                                      size: 15,
+                                    ),
+                                    label: const Text('Retry loading tracks'),
+                                  )
+                                : OutlinedButton.icon(
+                                    onPressed: () =>
+                                        unawaited(widget.onLoadMore()),
+                                    icon: const Icon(
+                                      LucideIcons.chevronDown,
+                                      size: 15,
+                                    ),
+                                    label: const Text('Load more tracks'),
+                                  ),
+                          ),
+                        );
+                      }
+                      return buildPlayableTrackRow(
+                        context: context,
+                        ref: ref,
+                        track: sorted[idx],
+                        trackList: sorted,
+                        listIndex: idx,
+                        showCover: true,
+                        includeAlbumAction: true,
+                      );
+                    },
+                  ),
+                ),
         ),
       ],
     );
@@ -856,9 +1718,19 @@ class _TrackList extends ConsumerWidget {
 }
 
 class _FavoritesView extends ConsumerWidget {
-  const _FavoritesView({required this.starred});
+  const _FavoritesView({
+    required this.starred,
+    required this.filterController,
+    required this.filterQuery,
+    required this.onFilterChanged,
+    required this.onClearFilter,
+  });
 
   final SearchResult starred;
+  final TextEditingController filterController;
+  final String filterQuery;
+  final ValueChanged<String> onFilterChanged;
+  final VoidCallback onClearFilter;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -868,65 +1740,166 @@ class _FavoritesView extends ConsumerWidget {
         child: Text('No favorites yet', style: TextStyle(color: c.dim)),
       );
     }
-    return ListView(
-      padding: const EdgeInsets.all(AppTokens.spaceLg),
+    final q = filterQuery.trim().toLowerCase();
+    final albums = q.isEmpty
+        ? starred.albums
+        : starred.albums
+              .where(
+                (a) =>
+                    a.name.toLowerCase().contains(q) ||
+                    a.formattedArtist.toLowerCase().contains(q),
+              )
+              .toList();
+    final songs = q.isEmpty
+        ? starred.songs
+        : starred.songs
+              .where(
+                (t) =>
+                    t.title.toLowerCase().contains(q) ||
+                    t.formattedArtist.toLowerCase().contains(q) ||
+                    t.album.toLowerCase().contains(q),
+              )
+              .toList();
+    return Column(
       children: [
-        if (starred.albums.isNotEmpty) ...[
-          const SectionHeader(title: 'Starred albums'),
-          SizedBox(
-            height: CoverSizes.homeCard + 54,
-            child: ListView.separated(
-              scrollDirection: Axis.horizontal,
-              itemCount: starred.albums.length,
-              separatorBuilder: (_, _) =>
-                  const SizedBox(width: AppTokens.spaceMd),
-              itemBuilder: (context, idx) {
-                final al = starred.albums[idx];
-                return AlbumCard(
-                  album: al,
-                  onTap: () => context.push('/album/${al.id}'),
-                  onContextMenu: (pos) =>
-                      showAlbumContextMenu(context, ref, al, pos),
-                );
-              },
-            ),
+        Padding(
+          padding: const EdgeInsets.fromLTRB(
+            AppTokens.spaceLg,
+            4,
+            AppTokens.spaceLg,
+            8,
           ),
-          const SizedBox(height: AppTokens.spaceLg),
-        ],
-        if (starred.songs.isNotEmpty) ...[
-          const SectionHeader(title: 'Starred songs'),
-          for (var i = 0; i < starred.songs.length; i++)
-            buildPlayableTrackRow(
-              context: context,
-              ref: ref,
-              track: starred.songs[i],
-              trackList: starred.songs,
-              listIndex: i,
-              showCover: true,
-              includeAlbumAction: true,
-            ),
-        ],
+          child: _InlineFilterField(
+            controller: filterController,
+            hintText: 'Filter favorites…',
+            onChanged: onFilterChanged,
+            onClear: onClearFilter,
+          ),
+        ),
+        Expanded(
+          child: albums.isEmpty && songs.isEmpty
+              ? Center(
+                  child: Text(
+                    'No favorites match "$filterQuery"',
+                    style: TextStyle(color: c.dim),
+                  ),
+                )
+              : ListView(
+                  padding: const EdgeInsets.fromLTRB(
+                    AppTokens.spaceLg,
+                    4,
+                    AppTokens.spaceLg,
+                    AppTokens.spaceLg,
+                  ),
+                  children: [
+                    if (albums.isNotEmpty) ...[
+                      const SectionHeader(title: 'Starred albums'),
+                      SizedBox(
+                        height:
+                            CoverSizes.homeCard +
+                            MediaQuery.textScalerOf(context).scale(46) +
+                            10,
+                        child: ListView.separated(
+                          scrollDirection: Axis.horizontal,
+                          itemCount: albums.length,
+                          separatorBuilder: (_, _) =>
+                              const SizedBox(width: AppTokens.spaceMd),
+                          itemBuilder: (context, idx) {
+                            final al = albums[idx];
+                            return AlbumCard(
+                              album: al,
+                              onTap: () => context.push('/album/${al.id}'),
+                              onPlay: () => unawaited(
+                                playAlbumById(
+                                  context,
+                                  ref,
+                                  al.id,
+                                  albumName: al.name,
+                                  prefetchedTracks: al.songs,
+                                ),
+                              ),
+                              onContextMenu: (pos) =>
+                                  showAlbumContextMenu(context, ref, al, pos),
+                            );
+                          },
+                        ),
+                      ),
+                      const SizedBox(height: AppTokens.spaceLg),
+                    ],
+                    if (songs.isNotEmpty) ...[
+                      const SectionHeader(title: 'Starred songs'),
+                      for (var i = 0; i < songs.length; i++)
+                        buildPlayableTrackRow(
+                          context: context,
+                          ref: ref,
+                          track: songs[i],
+                          trackList: songs,
+                          listIndex: i,
+                          showCover: true,
+                          includeAlbumAction: true,
+                        ),
+                    ],
+                  ],
+                ),
+        ),
       ],
     );
   }
 }
 
-class _PlaylistsView extends ConsumerWidget {
+class _PlaylistsView extends ConsumerStatefulWidget {
   const _PlaylistsView({
     required this.playlists,
     required this.sortMode,
     required this.onSortChanged,
+    required this.filterController,
+    required this.filterQuery,
+    required this.onFilterChanged,
+    required this.onClearFilter,
+    required this.isTableView,
+    required this.onToggleViewMode,
   });
 
   final List<Playlist> playlists;
   final PlaylistSortMode sortMode;
   final ValueChanged<PlaylistSortMode> onSortChanged;
+  final TextEditingController filterController;
+  final String filterQuery;
+  final ValueChanged<String> onFilterChanged;
+  final VoidCallback onClearFilter;
+  final bool isTableView;
+  final VoidCallback onToggleViewMode;
 
-  List<Playlist> _sorted() {
-    final copy = [...playlists];
+  @override
+  ConsumerState<_PlaylistsView> createState() => _PlaylistsViewState();
+}
+
+class _PlaylistsViewState extends ConsumerState<_PlaylistsView> {
+  List<Playlist>? _cachedSource;
+  PlaylistSortMode? _cachedSort;
+  String? _cachedQuery;
+  List<Playlist> _cachedResult = const [];
+
+  List<Playlist> _filteredAndSorted() {
+    if (identical(_cachedSource, widget.playlists) &&
+        _cachedSort == widget.sortMode &&
+        _cachedQuery == widget.filterQuery) {
+      return _cachedResult;
+    }
+    final q = widget.filterQuery.trim().toLowerCase();
+    final copy = q.isEmpty
+        ? [...widget.playlists]
+        : widget.playlists
+              .where(
+                (pl) =>
+                    pl.name.toLowerCase().contains(q) ||
+                    pl.comment.toLowerCase().contains(q) ||
+                    pl.owner.toLowerCase().contains(q),
+              )
+              .toList();
     int cmpText(String a, String b) =>
         a.toLowerCase().compareTo(b.toLowerCase());
-    copy.sort((a, b) => switch (sortMode) {
+    copy.sort((a, b) => switch (widget.sortMode) {
       PlaylistSortMode.nameAsc => cmpText(a.name, b.name),
       PlaylistSortMode.nameDesc => cmpText(b.name, a.name),
       PlaylistSortMode.tracksDesc =>
@@ -934,45 +1907,80 @@ class _PlaylistsView extends ConsumerWidget {
             ? b.songCount.compareTo(a.songCount)
             : cmpText(a.name, b.name),
     });
+    _cachedSource = widget.playlists;
+    _cachedSort = widget.sortMode;
+    _cachedQuery = widget.filterQuery;
+    _cachedResult = copy;
     return copy;
   }
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  Widget build(BuildContext context) {
     final c = context.colors;
-    final sorted = _sorted();
+    final sorted = _filteredAndSorted();
+    final isFiltering = widget.filterQuery.trim().isNotEmpty;
     return Column(
       children: [
         _LibraryToolbar<PlaylistSortMode>(
-          countLabel: '${sorted.length} playlists',
-          sortMode: sortMode,
+          countLabel: isFiltering
+              ? '${sorted.length} of ${widget.playlists.length} playlists'
+              : '${sorted.length} playlists',
+          sortMode: widget.sortMode,
           sortOptions: PlaylistSortMode.values,
           labelOf: (m) => m.label,
-          onSortChanged: onSortChanged,
+          onSortChanged: widget.onSortChanged,
+          filterController: widget.filterController,
+          filterHint: 'Filter playlists…',
+          onFilterChanged: widget.onFilterChanged,
+          onClearFilter: widget.onClearFilter,
+          isTableView: widget.isTableView,
+          onToggleViewMode: widget.onToggleViewMode,
           trailing: FilledButton.tonalIcon(
             onPressed: () => showCreatePlaylistDialog(context, ref),
             icon: const Icon(LucideIcons.plus, size: 15),
             label: const Text('New playlist'),
           ),
+          compactTrailing: IconButton.filledTonal(
+            tooltip: 'New playlist',
+            visualDensity: VisualDensity.compact,
+            style: IconButton.styleFrom(
+              minimumSize: const Size(34, 34),
+              padding: EdgeInsets.zero,
+            ),
+            onPressed: () => showCreatePlaylistDialog(context, ref),
+            icon: const Icon(LucideIcons.plus, size: 16),
+          ),
         ),
         Expanded(
           child: sorted.isEmpty
               ? Center(
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Text(
-                        'No playlists yet',
-                        style: TextStyle(color: c.dim),
-                      ),
-                      const SizedBox(height: AppTokens.spaceMd),
-                      FilledButton.icon(
-                        onPressed: () => showCreatePlaylistDialog(context, ref),
-                        icon: const Icon(LucideIcons.plus, size: 16),
-                        label: const Text('Create playlist'),
-                      ),
-                    ],
-                  ),
+                  child: isFiltering
+                      ? Text(
+                          'No playlists match "${widget.filterQuery}"',
+                          style: TextStyle(color: c.dim),
+                        )
+                      : Column(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Text(
+                              'No playlists yet',
+                              style: TextStyle(color: c.dim),
+                            ),
+                            const SizedBox(height: AppTokens.spaceMd),
+                            FilledButton.icon(
+                              onPressed: () =>
+                                  showCreatePlaylistDialog(context, ref),
+                              icon: const Icon(LucideIcons.plus, size: 16),
+                              label: const Text('Create playlist'),
+                            ),
+                          ],
+                        ),
+                )
+              : widget.isTableView
+              ? _PlaylistTableView(
+                  playlists: sorted,
+                  sortMode: widget.sortMode,
+                  onSortChanged: widget.onSortChanged,
                 )
               : ListView.separated(
                   padding: const EdgeInsets.fromLTRB(
@@ -997,10 +2005,10 @@ class _PlaylistsView extends ConsumerWidget {
                             AppTokens.radiusMd,
                           ),
                         ),
-                        leading: CoverArtView(
-                          coverIdOrUrl: pl.displayCoverArt,
+                        leading: PlaylistCoverArt(
+                          playlist: pl,
                           size: CoverSizes.list,
-                          fallbackIcon: LucideIcons.listMusic,
+                          borderRadius: AppTokens.radiusMd,
                         ),
                         title: Text(
                           pl.name,
@@ -1038,6 +2046,718 @@ class _PlaylistsView extends ConsumerWidget {
                 ),
         ),
       ],
+    );
+  }
+}
+
+class _TableHeaderCell extends StatelessWidget {
+  const _TableHeaderCell({
+    required this.label,
+    this.active = false,
+    this.ascending = true,
+    this.alignRight = false,
+    this.onTap,
+  });
+
+  final String label;
+  final bool active;
+  final bool ascending;
+  final bool alignRight;
+  final VoidCallback? onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.colors;
+    final content = Row(
+      mainAxisSize: MainAxisSize.min,
+      mainAxisAlignment:
+          alignRight ? MainAxisAlignment.end : MainAxisAlignment.start,
+      children: [
+        Flexible(
+          child: Text(
+            label,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: TextStyle(
+              fontSize: 11,
+              fontWeight: FontWeight.w700,
+              letterSpacing: 0.6,
+              color: active ? c.accent : c.dim,
+            ),
+          ),
+        ),
+        if (active) ...[
+          const SizedBox(width: 3),
+          Icon(
+            ascending ? LucideIcons.chevronUp : LucideIcons.chevronDown,
+            size: 12,
+            color: c.accent,
+          ),
+        ],
+      ],
+    );
+    if (onTap == null) return content;
+    return InkWell(
+      borderRadius: BorderRadius.circular(4),
+      onTap: onTap,
+      child: Padding(
+        padding: const EdgeInsets.symmetric(vertical: 4, horizontal: 2),
+        child: content,
+      ),
+    );
+  }
+}
+
+class _AlbumTableView extends ConsumerWidget {
+  const _AlbumTableView({
+    required this.albums,
+    required this.sortMode,
+    required this.onSortChanged,
+    required this.hasMore,
+    required this.loadingMore,
+    this.loadMoreError,
+    required this.onLoadMore,
+  });
+
+  final List<Album> albums;
+  final AlbumSortMode sortMode;
+  final ValueChanged<AlbumSortMode> onSortChanged;
+  final bool hasMore;
+  final bool loadingMore;
+  final String? loadMoreError;
+  final Future<void> Function() onLoadMore;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final c = context.colors;
+    final showFooter = hasMore || loadingMore || loadMoreError != null;
+
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final showYear = constraints.maxWidth >= 580;
+        final showTime = constraints.maxWidth >= 420;
+
+        return Column(
+          children: [
+            Container(
+              margin: const EdgeInsets.symmetric(horizontal: AppTokens.spaceLg),
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+              decoration: BoxDecoration(
+                border: Border(bottom: BorderSide(color: c.line)),
+              ),
+              child: Row(
+                children: [
+                  const SizedBox(width: 48),
+                  Expanded(
+                    flex: 3,
+                    child: _TableHeaderCell(
+                      label: 'TITLE',
+                      active:
+                          sortMode == AlbumSortMode.nameAsc ||
+                          sortMode == AlbumSortMode.nameDesc,
+                      ascending: sortMode == AlbumSortMode.nameAsc,
+                      onTap: () => onSortChanged(
+                        sortMode == AlbumSortMode.nameAsc
+                            ? AlbumSortMode.nameDesc
+                            : AlbumSortMode.nameAsc,
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    flex: 2,
+                    child: _TableHeaderCell(
+                      label: 'ARTIST',
+                      active: sortMode == AlbumSortMode.artistAsc,
+                      ascending: true,
+                      onTap: () => onSortChanged(AlbumSortMode.artistAsc),
+                    ),
+                  ),
+                  if (showYear) ...[
+                    const SizedBox(width: 10),
+                    SizedBox(
+                      width: 64,
+                      child: Align(
+                        alignment: Alignment.centerRight,
+                        child: _TableHeaderCell(
+                          label: 'YEAR',
+                          active:
+                              sortMode == AlbumSortMode.yearDesc ||
+                              sortMode == AlbumSortMode.yearAsc,
+                          ascending: sortMode == AlbumSortMode.yearAsc,
+                          alignRight: true,
+                          onTap: () => onSortChanged(
+                            sortMode == AlbumSortMode.yearDesc
+                                ? AlbumSortMode.yearAsc
+                                : AlbumSortMode.yearDesc,
+                          ),
+                        ),
+                      ),
+                    ),
+                  ],
+                  if (showTime) ...[
+                    const SizedBox(width: 10),
+                    const SizedBox(
+                      width: 66,
+                      child: Align(
+                        alignment: Alignment.centerRight,
+                        child: _TableHeaderCell(
+                          label: 'TIME',
+                          alignRight: true,
+                        ),
+                      ),
+                    ),
+                  ],
+                  const SizedBox(width: 36),
+                ],
+              ),
+            ),
+            Expanded(
+              child: NotificationListener<ScrollNotification>(
+                onNotification: (n) {
+                  if (hasMore &&
+                      !loadingMore &&
+                      loadMoreError == null &&
+                      n.metrics.extentAfter < 320) {
+                    unawaited(onLoadMore());
+                  }
+                  return false;
+                },
+                child: ListView.builder(
+                  padding: const EdgeInsets.fromLTRB(
+                    AppTokens.spaceLg,
+                    2,
+                    AppTokens.spaceLg,
+                    AppTokens.spaceLg,
+                  ),
+                  itemCount: albums.length + (showFooter ? 1 : 0),
+                  itemBuilder: (context, idx) {
+                    if (idx >= albums.length) {
+                      return Padding(
+                        padding: const EdgeInsets.symmetric(
+                          vertical: AppTokens.spaceLg,
+                        ),
+                        child: Center(
+                          child: loadingMore
+                              ? const SizedBox(
+                                  width: 24,
+                                  height: 24,
+                                  child: CircularProgressIndicator(
+                                    strokeWidth: 2.2,
+                                  ),
+                                )
+                              : loadMoreError != null
+                              ? OutlinedButton.icon(
+                                  onPressed: () => unawaited(onLoadMore()),
+                                  icon: const Icon(
+                                    LucideIcons.refreshCw,
+                                    size: 15,
+                                  ),
+                                  label: const Text('Retry loading albums'),
+                                )
+                              : OutlinedButton.icon(
+                                  onPressed: () => unawaited(onLoadMore()),
+                                  icon: const Icon(
+                                    LucideIcons.chevronDown,
+                                    size: 15,
+                                  ),
+                                  label: const Text('Load more albums'),
+                                ),
+                        ),
+                      );
+                    }
+                    final al = albums[idx];
+                    return _AlbumTableRow(
+                      album: al,
+                      showYear: showYear,
+                      showTime: showTime,
+                      onTap: () => context.push('/album/${al.id}'),
+                      onPlay: () => unawaited(
+                        playAlbumById(
+                          context,
+                          ref,
+                          al.id,
+                          albumName: al.name,
+                          prefetchedTracks: al.songs,
+                        ),
+                      ),
+                      onContextMenu: (pos) =>
+                          showAlbumContextMenu(context, ref, al, pos),
+                    );
+                  },
+                ),
+              ),
+            ),
+          ],
+        );
+      },
+    );
+  }
+}
+
+class _AlbumTableRow extends StatefulWidget {
+  const _AlbumTableRow({
+    required this.album,
+    required this.showYear,
+    required this.showTime,
+    required this.onTap,
+    required this.onPlay,
+    required this.onContextMenu,
+  });
+
+  final Album album;
+  final bool showYear;
+  final bool showTime;
+  final VoidCallback onTap;
+  final VoidCallback onPlay;
+  final ValueChanged<Offset> onContextMenu;
+
+  @override
+  State<_AlbumTableRow> createState() => _AlbumTableRowState();
+}
+
+class _AlbumTableRowState extends State<_AlbumTableRow> {
+  bool _hovered = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.colors;
+    final al = widget.album;
+    final coverId = al.coverArt.isNotEmpty ? al.coverArt : al.id;
+    final supportsHover = isDesktopOS || kIsWeb;
+    final showHoverPlay = supportsHover && _hovered;
+
+    final row = GestureDetector(
+      onSecondaryTapDown: (d) => widget.onContextMenu(d.globalPosition),
+      onLongPressStart: (d) {
+        AppHaptics.medium();
+        widget.onContextMenu(d.globalPosition);
+      },
+      child: InkWell(
+        borderRadius: BorderRadius.circular(AppTokens.radiusSm),
+        onTap: widget.onTap,
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
+          decoration: BoxDecoration(
+            color: _hovered ? c.elevated.withValues(alpha: 0.72) : null,
+            borderRadius: BorderRadius.circular(AppTokens.radiusSm),
+          ),
+          child: Row(
+            children: [
+              SizedBox(
+                width: 36,
+                height: 36,
+                child: Stack(
+                  fit: StackFit.expand,
+                  children: [
+                    CoverArtView(
+                      coverIdOrUrl: coverId,
+                      size: 36,
+                      radius: 6,
+                    ),
+                    if (showHoverPlay)
+                      Material(
+                        color: Colors.black.withValues(alpha: 0.54),
+                        borderRadius: BorderRadius.circular(6),
+                        child: InkWell(
+                          borderRadius: BorderRadius.circular(6),
+                          onTap: () {
+                            AppHaptics.light();
+                            widget.onPlay();
+                          },
+                          child: const Center(
+                            child: Icon(
+                              Icons.play_arrow_rounded,
+                              size: 20,
+                              color: Colors.white,
+                            ),
+                          ),
+                        ),
+                      ),
+                  ],
+                ),
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                flex: 3,
+                child: Text(
+                  al.name,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    color: _hovered ? c.accent : c.text,
+                    fontSize: 13.5,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                flex: 2,
+                child: Text(
+                  al.formattedArtist,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(color: c.dim, fontSize: 12.5),
+                ),
+              ),
+              if (widget.showYear) ...[
+                const SizedBox(width: 10),
+                SizedBox(
+                  width: 64,
+                  child: Text(
+                    al.year > 0 ? '${al.year}' : '—',
+                    textAlign: TextAlign.right,
+                    style: TextStyle(
+                      color: c.dim,
+                      fontSize: 12.5,
+                      fontFeatures: const [FontFeature.tabularFigures()],
+                    ),
+                  ),
+                ),
+              ],
+              if (widget.showTime) ...[
+                const SizedBox(width: 10),
+                SizedBox(
+                  width: 66,
+                  child: Text(
+                    _formatTotalDuration(al.duration),
+                    textAlign: TextAlign.right,
+                    style: TextStyle(
+                      color: c.dim,
+                      fontSize: 12.5,
+                      fontFeatures: const [FontFeature.tabularFigures()],
+                    ),
+                  ),
+                ),
+              ],
+              SizedBox(
+                width: 36,
+                child: Builder(
+                  builder: (btnCtx) => IconButton(
+                    tooltip: 'Album options',
+                    padding: EdgeInsets.zero,
+                    visualDensity: VisualDensity.compact,
+                    icon: Icon(
+                      LucideIcons.ellipsisVertical,
+                      size: 16,
+                      color: c.dim,
+                    ),
+                    onPressed: () {
+                      final box = btnCtx.findRenderObject() as RenderBox?;
+                      final pos = box != null
+                          ? box.localToGlobal(box.size.center(Offset.zero))
+                          : Offset.zero;
+                      widget.onContextMenu(pos);
+                    },
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+
+    if (!supportsHover) return row;
+    return MouseRegion(
+      onEnter: (_) => setState(() => _hovered = true),
+      onExit: (_) => setState(() => _hovered = false),
+      child: row,
+    );
+  }
+}
+
+class _PlaylistTableView extends ConsumerWidget {
+  const _PlaylistTableView({
+    required this.playlists,
+    required this.sortMode,
+    required this.onSortChanged,
+  });
+
+  final List<Playlist> playlists;
+  final PlaylistSortMode sortMode;
+  final ValueChanged<PlaylistSortMode> onSortChanged;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final c = context.colors;
+
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final showOwner = constraints.maxWidth >= 580;
+        final showTime = constraints.maxWidth >= 420;
+
+        return Column(
+          children: [
+            Container(
+              margin: const EdgeInsets.symmetric(horizontal: AppTokens.spaceLg),
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+              decoration: BoxDecoration(
+                border: Border(bottom: BorderSide(color: c.line)),
+              ),
+              child: Row(
+                children: [
+                  const SizedBox(width: 48),
+                  Expanded(
+                    flex: 3,
+                    child: _TableHeaderCell(
+                      label: 'TITLE',
+                      active:
+                          sortMode == PlaylistSortMode.nameAsc ||
+                          sortMode == PlaylistSortMode.nameDesc,
+                      ascending: sortMode == PlaylistSortMode.nameAsc,
+                      onTap: () => onSortChanged(
+                        sortMode == PlaylistSortMode.nameAsc
+                            ? PlaylistSortMode.nameDesc
+                            : PlaylistSortMode.nameAsc,
+                      ),
+                    ),
+                  ),
+                  if (showOwner) ...[
+                    const SizedBox(width: 10),
+                    const Expanded(
+                      flex: 2,
+                      child: _TableHeaderCell(label: 'OWNER'),
+                    ),
+                  ],
+                  const SizedBox(width: 10),
+                  SizedBox(
+                    width: 68,
+                    child: Align(
+                      alignment: Alignment.centerRight,
+                      child: _TableHeaderCell(
+                        label: 'TRACKS',
+                        active: sortMode == PlaylistSortMode.tracksDesc,
+                        ascending: false,
+                        alignRight: true,
+                        onTap: () => onSortChanged(PlaylistSortMode.tracksDesc),
+                      ),
+                    ),
+                  ),
+                  if (showTime) ...[
+                    const SizedBox(width: 10),
+                    const SizedBox(
+                      width: 66,
+                      child: Align(
+                        alignment: Alignment.centerRight,
+                        child: _TableHeaderCell(
+                          label: 'TIME',
+                          alignRight: true,
+                        ),
+                      ),
+                    ),
+                  ],
+                  const SizedBox(width: 36),
+                ],
+              ),
+            ),
+            Expanded(
+              child: ListView.builder(
+                padding: const EdgeInsets.fromLTRB(
+                  AppTokens.spaceLg,
+                  2,
+                  AppTokens.spaceLg,
+                  AppTokens.spaceLg,
+                ),
+                itemCount: playlists.length,
+                itemBuilder: (context, idx) {
+                  final pl = playlists[idx];
+                  return _PlaylistTableRow(
+                    playlist: pl,
+                    showOwner: showOwner,
+                    showTime: showTime,
+                    onTap: () => context.push('/playlist/${pl.id}'),
+                    onPlay: () => unawaited(
+                      playPlaylistById(
+                        context,
+                        ref,
+                        pl.id,
+                        playlistName: pl.name,
+                        prefetchedTracks: pl.entries,
+                      ),
+                    ),
+                    onContextMenu: (pos) =>
+                        showPlaylistContextMenu(context, ref, pl, pos),
+                  );
+                },
+              ),
+            ),
+          ],
+        );
+      },
+    );
+  }
+}
+
+class _PlaylistTableRow extends StatefulWidget {
+  const _PlaylistTableRow({
+    required this.playlist,
+    required this.showOwner,
+    required this.showTime,
+    required this.onTap,
+    required this.onPlay,
+    required this.onContextMenu,
+  });
+
+  final Playlist playlist;
+  final bool showOwner;
+  final bool showTime;
+  final VoidCallback onTap;
+  final VoidCallback onPlay;
+  final ValueChanged<Offset> onContextMenu;
+
+  @override
+  State<_PlaylistTableRow> createState() => _PlaylistTableRowState();
+}
+
+class _PlaylistTableRowState extends State<_PlaylistTableRow> {
+  bool _hovered = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.colors;
+    final pl = widget.playlist;
+    final supportsHover = isDesktopOS || kIsWeb;
+    final showHoverPlay = supportsHover && _hovered;
+
+    final row = GestureDetector(
+      onSecondaryTapDown: (d) => widget.onContextMenu(d.globalPosition),
+      onLongPressStart: (d) {
+        AppHaptics.medium();
+        widget.onContextMenu(d.globalPosition);
+      },
+      child: InkWell(
+        borderRadius: BorderRadius.circular(AppTokens.radiusSm),
+        onTap: widget.onTap,
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
+          decoration: BoxDecoration(
+            color: _hovered ? c.elevated.withValues(alpha: 0.72) : null,
+            borderRadius: BorderRadius.circular(AppTokens.radiusSm),
+          ),
+          child: Row(
+            children: [
+              SizedBox(
+                width: 36,
+                height: 36,
+                child: Stack(
+                  fit: StackFit.expand,
+                  children: [
+                    PlaylistCoverArt(
+                      playlist: pl,
+                      size: 36,
+                      borderRadius: 6,
+                    ),
+                    if (showHoverPlay)
+                      Material(
+                        color: Colors.black.withValues(alpha: 0.54),
+                        borderRadius: BorderRadius.circular(6),
+                        child: InkWell(
+                          borderRadius: BorderRadius.circular(6),
+                          onTap: () {
+                            AppHaptics.light();
+                            widget.onPlay();
+                          },
+                          child: const Center(
+                            child: Icon(
+                              Icons.play_arrow_rounded,
+                              size: 20,
+                              color: Colors.white,
+                            ),
+                          ),
+                        ),
+                      ),
+                  ],
+                ),
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                flex: 3,
+                child: Text(
+                  pl.name,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    color: _hovered ? c.accent : c.text,
+                    fontSize: 13.5,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+              ),
+              if (widget.showOwner) ...[
+                const SizedBox(width: 10),
+                Expanded(
+                  flex: 2,
+                  child: Text(
+                    pl.owner.isNotEmpty ? pl.owner : '—',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(color: c.dim, fontSize: 12.5),
+                  ),
+                ),
+              ],
+              const SizedBox(width: 10),
+              SizedBox(
+                width: 68,
+                child: Text(
+                  '${pl.songCount}',
+                  textAlign: TextAlign.right,
+                  style: TextStyle(
+                    color: c.dim,
+                    fontSize: 12.5,
+                    fontFeatures: const [FontFeature.tabularFigures()],
+                  ),
+                ),
+              ),
+              if (widget.showTime) ...[
+                const SizedBox(width: 10),
+                SizedBox(
+                  width: 66,
+                  child: Text(
+                    _formatTotalDuration(pl.duration),
+                    textAlign: TextAlign.right,
+                    style: TextStyle(
+                      color: c.dim,
+                      fontSize: 12.5,
+                      fontFeatures: const [FontFeature.tabularFigures()],
+                    ),
+                  ),
+                ),
+              ],
+              SizedBox(
+                width: 36,
+                child: Builder(
+                  builder: (btnCtx) => IconButton(
+                    tooltip: 'Playlist actions',
+                    padding: EdgeInsets.zero,
+                    visualDensity: VisualDensity.compact,
+                    icon: Icon(
+                      LucideIcons.ellipsisVertical,
+                      size: 16,
+                      color: c.dim,
+                    ),
+                    onPressed: () {
+                      final box = btnCtx.findRenderObject() as RenderBox?;
+                      final pos = box != null
+                          ? box.localToGlobal(box.size.center(Offset.zero))
+                          : Offset.zero;
+                      widget.onContextMenu(pos);
+                    },
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+
+    if (!supportsHover) return row;
+    return MouseRegion(
+      onEnter: (_) => setState(() => _hovered = true),
+      onExit: (_) => setState(() => _hovered = false),
+      child: row,
     );
   }
 }

@@ -5,6 +5,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
+import 'package:kikite/core/utils/formatters.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:material_ui/material_ui.dart' hide RepeatMode;
 
@@ -47,17 +48,7 @@ String trackCoverId(Track track) => track.coverArt.isNotEmpty
     : (track.albumId.isNotEmpty ? 'al-${track.albumId}' : '');
 
 /// Formats a [Duration] into `m:ss` (or `h:mm:ss` when >= 1 hour).
-String formatPlayerDuration(Duration d) {
-  if (d <= Duration.zero) return '0:00';
-  final totalSecs = d.inSeconds;
-  final hours = totalSecs ~/ 3600;
-  final mins = (totalSecs % 3600) ~/ 60;
-  final secs = (totalSecs % 60).toString().padLeft(2, '0');
-  if (hours > 0) {
-    return '$hours:${mins.toString().padLeft(2, '0')}:$secs';
-  }
-  return '$mins:$secs';
-}
+String formatPlayerDuration(Duration d) => formatDuration(d);
 
 class QualityChip extends ConsumerWidget {
   const QualityChip({super.key, this.dense = false, this.accentColor});
@@ -118,23 +109,34 @@ Future<void> showQualityPicker(BuildContext context, WidgetRef ref) async {
   if (width < AppLayoutClass.compactMax) {
     await showModalBottomSheet<void>(
       context: context,
+      isScrollControlled: true,
       backgroundColor: context.colors.elevated,
       shape: const RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(top: Radius.circular(18)),
       ),
-      builder: (_) => const SafeArea(child: _QualityPickerContent()),
+      builder: (sheetCtx) => SafeArea(
+        child: ConstrainedBox(
+          constraints: BoxConstraints(
+            maxHeight: MediaQuery.sizeOf(sheetCtx).height * 0.85,
+          ),
+          child: const SingleChildScrollView(child: _QualityPickerContent()),
+        ),
+      ),
     );
   } else {
     await showDialog<void>(
       context: context,
-      builder: (_) => Dialog(
-        backgroundColor: context.colors.elevated,
+      builder: (dlgCtx) => Dialog(
+        backgroundColor: dlgCtx.colors.elevated,
         shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(AppTokens.radiusXl),
         ),
         child: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 420),
-          child: const _QualityPickerContent(),
+          constraints: BoxConstraints(
+            maxWidth: 420,
+            maxHeight: MediaQuery.sizeOf(dlgCtx).height * 0.85,
+          ),
+          child: const SingleChildScrollView(child: _QualityPickerContent()),
         ),
       ),
     );
@@ -194,7 +196,17 @@ class _QualityPickerContent extends ConsumerWidget {
               ),
               const Spacer(),
               IconButton(
-                visualDensity: VisualDensity.compact,
+                tooltip: 'Close',
+                visualDensity:
+                    MediaQuery.sizeOf(context).width < AppLayoutClass.compactMax ||
+                        isMobilePlatform
+                    ? VisualDensity.standard
+                    : VisualDensity.compact,
+                constraints:
+                    MediaQuery.sizeOf(context).width < AppLayoutClass.compactMax ||
+                        isMobilePlatform
+                    ? const BoxConstraints(minWidth: 48, minHeight: 48)
+                    : null,
                 onPressed: () => Navigator.of(context).pop(),
                 icon: const Icon(LucideIcons.x, size: 18),
               ),
@@ -260,7 +272,11 @@ class _QualityPickerContent extends ConsumerWidget {
           const SizedBox(height: AppTokens.spaceSm),
           Divider(color: c.line, height: 1),
           const SizedBox(height: AppTokens.spaceSm),
-          Row(
+          Wrap(
+            alignment: WrapAlignment.spaceBetween,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            spacing: AppTokens.spaceSm,
+            runSpacing: AppTokens.spaceSm,
             children: [
               Text(
                 'ReplayGain',
@@ -270,7 +286,6 @@ class _QualityPickerContent extends ConsumerWidget {
                   color: c.text,
                 ),
               ),
-              const Spacer(),
               SegmentedButton<ReplayGainMode>(
                 showSelectedIcon: false,
                 style: SegmentedButton.styleFrom(
@@ -365,6 +380,15 @@ class MiniPlayerBar extends ConsumerWidget {
     final retryAttempt = ref.watch(
       playbackProvider.select((s) => s.retryAttempt),
     );
+    final rightPanelOpen = ref.watch(
+      settingsProvider.select((s) => s.rightPanelOpen),
+    );
+    final isWideDesktop = AppLayoutClass.fromWidth(
+      MediaQuery.sizeOf(context).width,
+    ).isDesktopShell;
+    final isTouchTarget =
+        MediaQuery.sizeOf(context).width < AppLayoutClass.mediumMax ||
+        isMobilePlatform;
     final ctrl = ref.read(playbackControllerProvider);
 
     return Column(
@@ -376,7 +400,9 @@ class MiniPlayerBar extends ConsumerWidget {
             onDismiss: ctrl.dismissError,
           ),
         Container(
-          height: AppTokens.miniBarHeight,
+          constraints: BoxConstraints(
+            minHeight: isTouchTarget ? 104 : AppTokens.miniBarHeight,
+          ),
           padding: const EdgeInsets.symmetric(horizontal: 16),
           decoration: BoxDecoration(
             color: c.shellSurface,
@@ -386,82 +412,129 @@ class MiniPlayerBar extends ConsumerWidget {
             children: [
               Expanded(
                 flex: 3,
-                child: InkWell(
-                  borderRadius: BorderRadius.circular(AppTokens.radiusMd),
-                  onTap: track != null
-                      ? () => ref
-                            .read(playerSurfaceProvider.notifier)
-                            .openExpanded()
-                      : null,
-                  child: Padding(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 4,
-                      vertical: 6,
-                    ),
-                    child: Row(
-                      children: [
-                        if (track != null)
-                          CoverArtView(
-                            coverIdOrUrl: trackCoverId(track),
-                            size: CoverSizes.miniPlayer,
-                            radius: AppTokens.radiusSm,
-                          )
-                        else
-                          Container(
-                            width: CoverSizes.miniPlayer,
-                            height: CoverSizes.miniPlayer,
-                            decoration: BoxDecoration(
-                              color: c.elevated,
-                              borderRadius: BorderRadius.circular(
-                                AppTokens.radiusSm,
-                              ),
-                            ),
-                            child: Icon(
-                              LucideIcons.disc3,
-                              size: 18,
-                              color: c.faint,
+                child: GestureDetector(
+                  behavior: HitTestBehavior.translucent,
+                  onSecondaryTapDown: track == null
+                      ? null
+                      : (d) => unawaited(
+                            showTrackContextMenuAt(
+                              context: context,
+                              ref: ref,
+                              track: track,
+                              globalPos: d.globalPosition,
+                              includePlay: false,
+                              includeAlbumAction: track.albumId.isNotEmpty,
                             ),
                           ),
-                        const SizedBox(width: 12),
-                        Expanded(
-                          child: Column(
-                            mainAxisAlignment: MainAxisAlignment.center,
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Row(
-                                children: [
-                                  Flexible(
-                                    child: MarqueeText(
-                                      track?.title ?? 'Ready to play',
-                                      style: TextStyle(
-                                        fontSize: 14,
-                                        fontWeight: FontWeight.w600,
-                                        color: c.text,
+                  child: InkWell(
+                    borderRadius: BorderRadius.circular(AppTokens.radiusMd),
+                    onTap: track != null
+                        ? () => ref
+                              .read(playerSurfaceProvider.notifier)
+                              .openExpanded()
+                        : null,
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 4,
+                        vertical: 6,
+                      ),
+                      child: Row(
+                        children: [
+                          if (track != null)
+                            CoverArtView(
+                              coverIdOrUrl: trackCoverId(track),
+                              size: CoverSizes.miniPlayer,
+                              radius: AppTokens.radiusSm,
+                            )
+                          else
+                            Container(
+                              width: CoverSizes.miniPlayer,
+                              height: CoverSizes.miniPlayer,
+                              decoration: BoxDecoration(
+                                color: c.elevated,
+                                borderRadius: BorderRadius.circular(
+                                  AppTokens.radiusSm,
+                                ),
+                              ),
+                              child: Icon(
+                                LucideIcons.disc3,
+                                size: 18,
+                                color: c.faint,
+                              ),
+                            ),
+                          const SizedBox(width: 12),
+                          Expanded(
+                            child: Column(
+                              mainAxisAlignment: MainAxisAlignment.center,
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Row(
+                                  children: [
+                                    Flexible(
+                                      child: MarqueeText(
+                                        track?.title ?? 'Ready to play',
+                                        style: TextStyle(
+                                          fontSize: 14,
+                                          fontWeight: FontWeight.w600,
+                                          color: c.text,
+                                        ),
                                       ),
                                     ),
-                                  ),
-                                  if (track != null) ...[
-                                    const SizedBox(width: 8),
-                                    const QualityChip(dense: true),
+                                    if (track != null) ...[
+                                      const SizedBox(width: 8),
+                                      const QualityChip(dense: true),
+                                    ],
                                   ],
-                                ],
-                              ),
-                              const SizedBox(height: 2),
-                              MarqueeText(
-                                retryAttempt > 0
-                                    ? 'Retrying stream ($retryAttempt/3)…'
+                                ),
+                                const SizedBox(height: 2),
+                                MarqueeText(
+                                  retryAttempt > 0
+                                      ? 'Retrying stream ($retryAttempt/3)…'
                                       : (track != null
                                             ? track.formattedArtist
                                             : 'Pick any album, artist, or song'),
-                                style: TextStyle(
-                                  fontSize: 12.5,
-                                  color: retryAttempt > 0 ? c.warn : c.dim,
+                                  style: TextStyle(
+                                    fontSize: 12.5,
+                                    color: retryAttempt > 0 ? c.warn : c.dim,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                          if (track != null)
+                            Builder(
+                              builder: (btnCtx) => IconButton(
+                                tooltip: 'Track options',
+                                visualDensity: VisualDensity.compact,
+                                onPressed: () {
+                                  final box =
+                                      btnCtx.findRenderObject() as RenderBox?;
+                                  final pos = box == null
+                                      ? Offset.zero
+                                      : box.localToGlobal(
+                                          box.size.center(Offset.zero),
+                                        );
+                                  unawaited(
+                                    showTrackContextMenuAt(
+                                      context: context,
+                                      ref: ref,
+                                      track: track,
+                                      globalPos: pos,
+                                      includePlay: false,
+                                      includeAlbumAction:
+                                          track.albumId.isNotEmpty,
+                                    ),
+                                  );
+                                },
+                                icon: Icon(
+                                  LucideIcons.ellipsisVertical,
+                                  size: 15,
+                                  color: c.dim,
                                 ),
                               ),
-                            ],
-                          ),
-                        ),
-                      ],
+                            ),
+                        ],
+                      ),
                     ),
                   ),
                 ),
@@ -557,6 +630,7 @@ class MiniPlayerBar extends ConsumerWidget {
                 child: Row(
                   mainAxisAlignment: MainAxisAlignment.end,
                   children: [
+                    _MiniBarStarButton(track: track),
                     IconButton(
                       tooltip: volume > 0 ? 'Mute' : 'Unmute',
                       visualDensity: VisualDensity.compact,
@@ -577,27 +651,54 @@ class MiniPlayerBar extends ConsumerWidget {
                         color: c.dim,
                       ),
                     ),
-                    SizedBox(
-                      width: 96,
-                      child: SliderTheme(
-                        data: _compactSliderTheme(context),
-                        child: Slider(
-                          value: volume,
-                          onChanged: ctrl.setVolume,
-                          onChangeEnd: (v) =>
-                              ref.read(settingsProvider.notifier).setVolume(v),
+                    Flexible(
+                      child: ConstrainedBox(
+                        constraints: const BoxConstraints(maxWidth: 96),
+                        child: SliderTheme(
+                          data: _compactSliderTheme(
+                            context,
+                            touchFriendly: !isWideDesktop || isMobilePlatform,
+                          ),
+                          child: Semantics(
+                            label: 'Volume',
+                            child: Slider(
+                              value: volume,
+                              semanticFormatterCallback: (v) =>
+                                  '${(v * 100).round()}%',
+                              onChanged: ctrl.setVolume,
+                              onChangeEnd: (v) => ref
+                                  .read(settingsProvider.notifier)
+                                  .setVolume(v),
+                            ),
+                          ),
                         ),
                       ),
                     ),
                     const SizedBox(width: 4),
                     IconButton(
-                      tooltip: 'Play queue',
+                      tooltip: isWideDesktop
+                          ? (rightPanelOpen
+                                ? 'Hide queue panel (Q)'
+                                : 'Show queue panel (Q)')
+                          : 'Play queue (Q)',
                       visualDensity: VisualDensity.compact,
-                      onPressed: () => _showDesktopQueuePopover(context),
+                      onPressed: () {
+                        if (isWideDesktop) {
+                          unawaited(
+                            ref
+                                .read(settingsProvider.notifier)
+                                .setRightPanelOpen(!rightPanelOpen),
+                          );
+                        } else {
+                          unawaited(showDesktopQueuePopover(context));
+                        }
+                      },
                       icon: Icon(
                         LucideIcons.listMusic,
                         size: 16,
-                        color: track != null ? c.dim : c.faint,
+                        color: isWideDesktop && rightPanelOpen
+                            ? c.accent
+                            : (track != null ? c.dim : c.faint),
                       ),
                     ),
                     IconButton(
@@ -623,56 +724,152 @@ class MiniPlayerBar extends ConsumerWidget {
       ],
     );
   }
+}
 
-  Future<void> _showDesktopQueuePopover(BuildContext context) async {
-    await showGeneralDialog<void>(
-      context: context,
-      barrierDismissible: true,
-      barrierLabel: 'Close queue',
-      barrierColor: Colors.black26,
-      transitionDuration: AppTokens.uiMotion,
-      pageBuilder: (dialogCtx, _, _) {
-        final c = dialogCtx.colors;
-        final size = MediaQuery.sizeOf(dialogCtx);
-        final panelWidth = (size.width * 0.36).clamp(360.0, 480.0);
-        final panelHeight = (size.height * 0.64).clamp(340.0, 560.0);
-        return Align(
-          alignment: Alignment.bottomRight,
-          child: Padding(
-            padding: const EdgeInsets.fromLTRB(
-              16,
-              16,
-              16,
-              AppTokens.miniBarHeight + 12,
+VoidCallback? _closeDesktopQueuePopover;
+
+/// Opens or toggles the floating desktop play queue popover above the mini player bar.
+Future<void> showDesktopQueuePopover(BuildContext context) async {
+  if (_closeDesktopQueuePopover != null) {
+    _closeDesktopQueuePopover!();
+    return;
+  }
+  await showGeneralDialog<void>(
+    context: context,
+    barrierDismissible: true,
+    barrierLabel: 'Close queue',
+    barrierColor: Colors.black26,
+    transitionDuration: AppTokens.uiMotion,
+    pageBuilder: (dialogCtx, _, _) {
+      _closeDesktopQueuePopover = () {
+        if (dialogCtx.mounted) {
+          Navigator.of(dialogCtx).pop();
+        }
+      };
+      final c = dialogCtx.colors;
+      final size = MediaQuery.sizeOf(dialogCtx);
+      final panelWidth = (size.width * 0.36).clamp(360.0, 480.0);
+      final panelHeight = (size.height * 0.64).clamp(340.0, 560.0);
+      return Align(
+        alignment: Alignment.bottomRight,
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(
+            16,
+            16,
+            16,
+            AppTokens.miniBarHeight + 12,
+          ),
+          child: Material(
+            color: c.elevated,
+            elevation: 18,
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(AppTokens.radiusXl),
+              side: BorderSide(color: c.line),
             ),
-            child: Material(
-              color: c.elevated,
-              elevation: 18,
-              shape: RoundedRectangleBorder(
-                borderRadius: BorderRadius.circular(AppTokens.radiusXl),
-                side: BorderSide(color: c.line),
-              ),
-              clipBehavior: Clip.antiAlias,
-              child: SizedBox(
-                width: panelWidth,
-                height: panelHeight,
-                child: QueuePanel(
-                  onClose: () => Navigator.of(dialogCtx).pop(),
-                ),
+            clipBehavior: Clip.antiAlias,
+            child: SizedBox(
+              width: panelWidth,
+              height: panelHeight,
+              child: QueuePanel(
+                onClose: () => Navigator.of(dialogCtx).pop(),
               ),
             ),
           ),
-        );
-      },
-      transitionBuilder: (_, anim, _, child) => FadeTransition(
-        opacity: anim,
-        child: SlideTransition(
-          position: Tween<Offset>(
-            begin: const Offset(0, 0.04),
-            end: Offset.zero,
-          ).animate(CurvedAnimation(parent: anim, curve: Curves.easeOutCubic)),
-          child: child,
         ),
+      );
+    },
+    transitionBuilder: (_, anim, _, child) => FadeTransition(
+      opacity: anim,
+      child: SlideTransition(
+        position: Tween<Offset>(
+          begin: const Offset(0, 0.04),
+          end: Offset.zero,
+        ).animate(CurvedAnimation(parent: anim, curve: Curves.easeOutCubic)),
+        child: child,
+      ),
+    ),
+  ).whenComplete(() {
+    _closeDesktopQueuePopover = null;
+  });
+}
+
+class _MiniBarStarButton extends ConsumerStatefulWidget {
+  const _MiniBarStarButton({required this.track});
+
+  final Track? track;
+
+  @override
+  ConsumerState<_MiniBarStarButton> createState() => _MiniBarStarButtonState();
+}
+
+class _MiniBarStarButtonState extends ConsumerState<_MiniBarStarButton> {
+  bool? _starredOverride;
+  bool _pending = false;
+
+  @override
+  void didUpdateWidget(covariant _MiniBarStarButton oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.track?.id != widget.track?.id ||
+        oldWidget.track?.starred != widget.track?.starred) {
+      _starredOverride = null;
+    }
+  }
+
+  Future<void> _toggle() async {
+    final track = widget.track;
+    if (track == null || _pending) return;
+    final client = ref.read(subsonicClientProvider);
+    if (client == null) return;
+    AppHaptics.medium();
+    final current = _starredOverride ?? track.starred.isNotEmpty;
+    final next = !current;
+    setState(() {
+      _starredOverride = next;
+      _pending = true;
+    });
+    try {
+      if (next) {
+        await client.star(id: track.id);
+      } else {
+        await client.unstar(id: track.id);
+      }
+      if (!mounted) return;
+      final srv = ref.read(activeServerProvider);
+      if (srv != null) {
+        ref.read(serverCacheProvider).invalidate(srv.id, 'libraryOverview');
+        ref.invalidate(libraryOverviewProvider);
+      }
+    } catch (e) {
+      if (!mounted) return;
+      if (widget.track?.id == track.id) {
+        setState(() => _starredOverride = current);
+      }
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Could not update favorite: $e')),
+      );
+    } finally {
+      if (mounted) {
+        setState(() => _pending = false);
+      }
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.colors;
+    final track = widget.track;
+    final hasClient = ref.watch(subsonicClientProvider) != null;
+    final enabled = track != null && hasClient;
+    final isStarred =
+        track != null && (_starredOverride ?? track.starred.isNotEmpty);
+    return IconButton(
+      tooltip: isStarred ? 'Remove favorite' : 'Favorite track',
+      visualDensity: VisualDensity.compact,
+      onPressed: enabled ? _toggle : null,
+      icon: Icon(
+        LucideIcons.heart,
+        size: 16,
+        color: !enabled ? c.faint : (isStarred ? c.accent : c.dim),
       ),
     );
   }
@@ -708,8 +905,12 @@ class _MiniBarSeekRowState extends ConsumerState<_MiniBarSeekRow> {
     );
     final bufSecs = (buffer.inMilliseconds / 1000.0).clamp(0.0, maxSecs);
 
+    final isTouchTarget =
+        MediaQuery.sizeOf(context).width < AppLayoutClass.mediumMax ||
+        isMobilePlatform;
+
     return SizedBox(
-      height: 20,
+      height: isTouchTarget ? 48 : 24,
       child: Row(
         children: [
           SizedBox(
@@ -724,23 +925,29 @@ class _MiniBarSeekRowState extends ConsumerState<_MiniBarSeekRow> {
           ),
           Expanded(
             child: SliderTheme(
-              data: _compactSliderTheme(context),
-              child: Slider(
-                value: durSecs > 0 ? posSecs : 0,
-                secondaryTrackValue:
-                    durSecs > 0 && bufSecs > posSecs ? bufSecs : null,
-                max: maxSecs,
-                onChanged: widget.track != null && durSecs > 0
-                    ? (v) => setState(() => _dragSeconds = v)
-                    : null,
-                onChangeEnd: widget.track != null && durSecs > 0
-                    ? (v) async {
-                        setState(() => _dragSeconds = null);
-                        await ctrl.seek(
-                          Duration(milliseconds: (v * 1000).round()),
-                        );
-                      }
-                    : null,
+              data: _compactSliderTheme(context, touchFriendly: isTouchTarget),
+              child: Semantics(
+                label: 'Playback position',
+                child: Slider(
+                  value: durSecs > 0 ? posSecs : 0,
+                  secondaryTrackValue:
+                      durSecs > 0 && bufSecs > posSecs ? bufSecs : null,
+                  max: maxSecs,
+                  semanticFormatterCallback: (v) => formatDuration(
+                    Duration(milliseconds: (v * 1000).round()),
+                  ),
+                  onChanged: widget.track != null && durSecs > 0
+                      ? (v) => setState(() => _dragSeconds = v)
+                      : null,
+                  onChangeEnd: widget.track != null && durSecs > 0
+                      ? (v) async {
+                          setState(() => _dragSeconds = null);
+                          await ctrl.seek(
+                            Duration(milliseconds: (v * 1000).round()),
+                          );
+                        }
+                      : null,
+                ),
               ),
             ),
           ),
@@ -790,11 +997,6 @@ class _QueueTrackPagerState extends ConsumerState<QueueTrackPager> {
     super.dispose();
   }
 
-  void _disposeController() {
-    _controller?.dispose();
-    _controller = null;
-  }
-
   PageController _ensureController(int initialPage) {
     final existing = _controller;
     if (existing != null) return existing;
@@ -816,7 +1018,6 @@ class _QueueTrackPagerState extends ConsumerState<QueueTrackPager> {
         _syncedCount = 0;
         _syncedPage = 0;
         _hasActiveUserDrag = false;
-        _disposeController();
         return;
       }
       final target = next.currentIndex.clamp(0, next.items.length - 1);
@@ -866,19 +1067,22 @@ class _QueueTrackPagerState extends ConsumerState<QueueTrackPager> {
     });
 
     if (queue.items.isEmpty) {
+      _syncedCount = 0;
+      _syncedPage = 0;
       _hasActiveUserDrag = false;
-      _disposeController();
       _wasTickerEnabled = tickerEnabled;
       return widget.emptyBuilder?.call(context) ?? const SizedBox.shrink();
     }
 
     final safeIndex = queue.currentIndex.clamp(0, queue.items.length - 1);
+    final needsInitialSnap = _syncedCount == 0 || _syncedPage != safeIndex;
     _syncedCount = queue.items.length;
     final controller = _ensureController(safeIndex);
 
     // When a background MiniPlayerCard wakes back up (TickerMode false -> true),
-    // snap straight to the authoritative queue index with no catch-up animation.
-    if (tickerEnabled && !_wasTickerEnabled) {
+    // or when the pager remounts after an empty queue, snap straight to the
+    // authoritative queue index with no catch-up animation.
+    if ((tickerEnabled && !_wasTickerEnabled) || needsInitialSnap) {
       _hasActiveUserDrag = false;
       _syncedPage = safeIndex;
       WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -1046,6 +1250,10 @@ class MiniPlayerCard extends ConsumerWidget {
                         ),
                         IconButton(
                           tooltip: playing ? 'Pause' : 'Play',
+                          constraints: const BoxConstraints(
+                            minWidth: 48,
+                            minHeight: 48,
+                          ),
                           onPressed: track != null
                               ? () {
                                   AppHaptics.light();
@@ -1145,7 +1353,17 @@ class _PlayerErrorBanner extends StatelessWidget {
               ),
             ),
             IconButton(
-              visualDensity: VisualDensity.compact,
+              tooltip: 'Dismiss',
+              visualDensity:
+                  MediaQuery.sizeOf(context).width < AppLayoutClass.compactMax ||
+                      isMobilePlatform
+                  ? VisualDensity.standard
+                  : VisualDensity.compact,
+              constraints:
+                  MediaQuery.sizeOf(context).width < AppLayoutClass.compactMax ||
+                      isMobilePlatform
+                  ? const BoxConstraints(minWidth: 48, minHeight: 48)
+                  : null,
               onPressed: onDismiss,
               icon: Icon(LucideIcons.x, size: 14, color: c.dim),
             ),
@@ -1156,12 +1374,19 @@ class _PlayerErrorBanner extends StatelessWidget {
   }
 }
 
-SliderThemeData _compactSliderTheme(BuildContext context) {
+SliderThemeData _compactSliderTheme(
+  BuildContext context, {
+  bool touchFriendly = false,
+}) {
   final c = context.colors;
   return SliderThemeData(
-    trackHeight: 3,
-    thumbShape: const RoundSliderThumbShape(enabledThumbRadius: 5),
-    overlayShape: const RoundSliderOverlayShape(overlayRadius: 11),
+    trackHeight: touchFriendly ? 4 : 3,
+    thumbShape: RoundSliderThumbShape(
+      enabledThumbRadius: touchFriendly ? 7 : 5,
+    ),
+    overlayShape: RoundSliderOverlayShape(
+      overlayRadius: touchFriendly ? 24 : 11,
+    ),
     activeTrackColor: c.accent,
     secondaryActiveTrackColor: c.accent.withValues(alpha: 0.42),
     inactiveTrackColor: c.line,
@@ -1300,7 +1525,11 @@ Future<String?> _showAdaptiveActionMenu({
                       ),
                     ),
                     IconButton(
-                      visualDensity: VisualDensity.compact,
+                      tooltip: 'Close',
+                      constraints: const BoxConstraints(
+                        minWidth: 48,
+                        minHeight: 48,
+                      ),
                       onPressed: () => Navigator.of(sheetCtx).pop(),
                       icon: const Icon(LucideIcons.x, size: 18),
                     ),
@@ -1472,6 +1701,75 @@ Future<void> showTrackContextMenuAt({
   }
 }
 
+class PlayableTrackRow extends ConsumerWidget {
+  const PlayableTrackRow({
+    super.key,
+    required this.track,
+    required this.trackList,
+    required this.listIndex,
+    this.displayIndex,
+    this.showCover = false,
+    this.includeAlbumAction = false,
+  });
+
+  final Track track;
+  final List<Track> trackList;
+  final int listIndex;
+  final int? displayIndex;
+  final bool showCover;
+  final bool includeAlbumAction;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final isActive = ref.watch(
+      playbackProvider.select((s) => s.currentTrack?.id == track.id),
+    );
+    final isPlaying = ref.watch(
+      playbackProvider.select(
+        (s) => s.currentTrack?.id == track.id && s.playing,
+      ),
+    );
+    final activeSrv = ref.watch(activeServerProvider);
+    final publicShare = ref.watch(publicShareSessionProvider);
+    final hasAccount =
+        activeSrv != null &&
+        !usesPublicShareFor(activeSrv, publicShare, track.id);
+    final ctrl = ref.read(playbackControllerProvider);
+
+    Future<void> showMenuAt(Offset globalPos) => showTrackContextMenuAt(
+      context: context,
+      ref: ref,
+      track: track,
+      globalPos: globalPos,
+      trackList: trackList,
+      listIndex: listIndex,
+      includeAlbumAction: includeAlbumAction,
+    );
+
+    return GestureDetector(
+      onSecondaryTapDown: (d) => showMenuAt(d.globalPosition),
+      onLongPressStart: (d) => showMenuAt(d.globalPosition),
+      child: TrackRowTile(
+        track: track,
+        index: displayIndex,
+        showCover: showCover,
+        isActive: isActive,
+        isPlaying: isPlaying,
+        onTap: isActive
+            ? ctrl.togglePlayPause
+            : () => ctrl.playTracks(trackList, startIndex: listIndex),
+        onPlayNext: () => ctrl.playNext([track]),
+        onAddToQueue: () => ctrl.addToQueue([track]),
+        onOpenAlbum:
+            hasAccount && includeAlbumAction && track.albumId.isNotEmpty
+            ? () => context.push('/album/${track.albumId}')
+            : null,
+        onMenuPressed: showMenuAt,
+      ),
+    );
+  }
+}
+
 Widget buildPlayableTrackRow({
   required BuildContext context,
   required WidgetRef ref,
@@ -1481,47 +1779,14 @@ Widget buildPlayableTrackRow({
   int? displayIndex,
   bool showCover = false,
   bool includeAlbumAction = false,
-}) {
-  final isActive = ref.watch(
-    playbackProvider.select((s) => s.currentTrack?.id == track.id),
-  );
-  final activeSrv = ref.watch(activeServerProvider);
-  final publicShare = ref.watch(publicShareSessionProvider);
-  final hasAccount =
-      activeSrv != null && !usesPublicShareFor(activeSrv, publicShare, track.id);
-  final isPlaying = isActive &&
-      ref.watch(playbackProvider.select((s) => s.playing));
-  final ctrl = ref.read(playbackControllerProvider);
-
-  Future<void> showMenuAt(Offset globalPos) => showTrackContextMenuAt(
-        context: context,
-        ref: ref,
-        track: track,
-        globalPos: globalPos,
-        trackList: trackList,
-        listIndex: listIndex,
-        includeAlbumAction: includeAlbumAction,
-      );
-
-  return GestureDetector(
-    onSecondaryTapDown: (d) => showMenuAt(d.globalPosition),
-    onLongPressStart: (d) => showMenuAt(d.globalPosition),
-    child: TrackRowTile(
-      track: track,
-      index: displayIndex,
-      showCover: showCover,
-      isActive: isActive,
-      isPlaying: isPlaying,
-      onTap: () => ctrl.playTracks(trackList, startIndex: listIndex),
-      onPlayNext: () => ctrl.playNext([track]),
-      onAddToQueue: () => ctrl.addToQueue([track]),
-      onOpenAlbum: hasAccount && includeAlbumAction && track.albumId.isNotEmpty
-          ? () => context.push('/album/${track.albumId}')
-          : null,
-      onMenuPressed: showMenuAt,
-    ),
-  );
-}
+}) => PlayableTrackRow(
+  track: track,
+  trackList: trackList,
+  listIndex: listIndex,
+  displayIndex: displayIndex,
+  showCover: showCover,
+  includeAlbumAction: includeAlbumAction,
+);
 
 /// Adaptive QAM for Albums across Home, Search, Library, and Artist detail.
 Future<void> showAlbumContextMenu(

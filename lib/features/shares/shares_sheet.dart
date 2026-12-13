@@ -86,6 +86,8 @@ Future<void> showSaveAsPlaylistDialog(
                             name: name,
                             songIds: [for (final t in tracks) t.id],
                           );
+                          if (ctx.mounted) Navigator.of(ctx).pop();
+                          if (!context.mounted) return;
                           ref
                               .read(serverCacheProvider)
                               .invalidate(srv.id, 'homeFeed');
@@ -94,7 +96,6 @@ Future<void> showSaveAsPlaylistDialog(
                               .invalidate(srv.id, 'libraryOverview');
                           ref.invalidate(homeFeedProvider);
                           ref.invalidate(libraryOverviewProvider);
-                          if (ctx.mounted) Navigator.of(ctx).pop();
                           messenger.showSnackBar(
                             SnackBar(content: Text('Saved playlist "$name"')),
                           );
@@ -180,6 +181,7 @@ Future<void> showCreateShareDialog(
     text: itemLabel.isNotEmpty ? itemLabel : '',
   );
   int? expiresDays = 7;
+  var saving = false;
 
   await showDialog<void>(
     context: context,
@@ -197,6 +199,7 @@ Future<void> showCreateShareDialog(
               children: [
                 TextField(
                   controller: descCtrl,
+                  enabled: !saving,
                   decoration: const InputDecoration(
                     labelText: 'Description (optional)',
                     hintText: 'Album / track note',
@@ -212,55 +215,72 @@ Future<void> showCreateShareDialog(
                     DropdownMenuItem(value: 7, child: Text('In 7 days')),
                     DropdownMenuItem(value: 30, child: Text('In 30 days')),
                   ],
-                  onChanged: (v) => setState(() => expiresDays = v),
+                  onChanged: saving
+                      ? null
+                      : (v) => setState(() => expiresDays = v),
                 ),
               ],
             ),
           ),
           actions: [
             TextButton(
-              onPressed: () => Navigator.of(dialogCtx).pop(),
+              onPressed: saving ? null : () => Navigator.of(dialogCtx).pop(),
               child: const Text('Cancel'),
             ),
             FilledButton.icon(
               icon: const Icon(LucideIcons.share2, size: 16),
-              label: const Text('Share & Copy'),
-              onPressed: () async {
-                final client = ref.read(subsonicClientProvider);
-                if (client == null) return;
-                final expiresMs = expiresDays == null
-                    ? null
-                    : DateTime.now()
-                          .add(Duration(days: expiresDays!))
-                          .millisecondsSinceEpoch;
-                try {
-                  final sh = await client.createShare(
-                    ids: itemIds,
-                    description: descCtrl.text,
-                    expiresMs: expiresMs,
-                  );
-                  final shareUrl = resolvePublicShareUrl(
-                    sh.url,
-                    ref.read(activeServerProvider),
-                    kind: kind,
-                    shareId: sh.id,
-                  );
-                  await Clipboard.setData(ClipboardData(text: shareUrl));
-                  ref.invalidate(sharesProvider);
-                  if (dialogCtx.mounted) Navigator.of(dialogCtx).pop();
-                  if (context.mounted) {
-                    ScaffoldMessenger.of(context).showSnackBar(
-                      SnackBar(content: Text('Copied share URL: $shareUrl')),
-                    );
-                  }
-                } on SubsonicException catch (e) {
-                  if (context.mounted) {
-                    ScaffoldMessenger.of(context).showSnackBar(
-                      SnackBar(content: Text('Share failed: ${e.message}')),
-                    );
-                  }
-                }
-              },
+              label: Text(saving ? 'Sharing…' : 'Share & Copy'),
+              onPressed: saving
+                  ? null
+                  : () async {
+                      final client = ref.read(subsonicClientProvider);
+                      if (client == null) return;
+                      final expiresMs = expiresDays == null
+                          ? null
+                          : DateTime.now()
+                                .add(Duration(days: expiresDays!))
+                                .millisecondsSinceEpoch;
+                      setState(() => saving = true);
+                      try {
+                        final sh = await client.createShare(
+                          ids: itemIds,
+                          description: descCtrl.text,
+                          expiresMs: expiresMs,
+                        );
+                        if (!context.mounted) return;
+                        final shareUrl = resolvePublicShareUrl(
+                          sh.url,
+                          ref.read(activeServerProvider),
+                          kind: kind,
+                          shareId: sh.id,
+                        );
+                        await Clipboard.setData(ClipboardData(text: shareUrl));
+                        if (dialogCtx.mounted) Navigator.of(dialogCtx).pop();
+                        if (!context.mounted) return;
+                        ref.invalidate(sharesProvider);
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          SnackBar(
+                            content: Text('Copied share URL: $shareUrl'),
+                          ),
+                        );
+                      } on SubsonicException catch (e) {
+                        if (dialogCtx.mounted) setState(() => saving = false);
+                        if (context.mounted) {
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            SnackBar(
+                              content: Text('Share failed: ${e.message}'),
+                            ),
+                          );
+                        }
+                      } catch (e) {
+                        if (dialogCtx.mounted) setState(() => saving = false);
+                        if (context.mounted) {
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            SnackBar(content: Text('Share failed: $e')),
+                          );
+                        }
+                      }
+                    },
             ),
           ],
         );
@@ -312,6 +332,7 @@ class _SharesManagerDialog extends ConsumerWidget {
                     icon: const Icon(LucideIcons.refreshCw, size: 16),
                   ),
                   IconButton(
+                    tooltip: 'Close',
                     onPressed: () => Navigator.of(context).pop(),
                     icon: const Icon(LucideIcons.x, size: 18),
                   ),
@@ -356,6 +377,16 @@ class _SharesManagerDialog extends ConsumerWidget {
                             mainAxisSize: MainAxisSize.min,
                             children: [
                               IconButton(
+                                tooltip: 'Edit share',
+                                onPressed: () => unawaited(
+                                  _showEditShareDialog(context, ref, sh),
+                                ),
+                                icon: const Icon(
+                                  Icons.edit_outlined,
+                                  size: 15,
+                                ),
+                              ),
+                              IconButton(
                                 tooltip: 'Copy URL',
                                 onPressed: () {
                                   final copyUrl = resolvePublicShareUrl(
@@ -380,12 +411,56 @@ class _SharesManagerDialog extends ConsumerWidget {
                               IconButton(
                                 tooltip: 'Delete share',
                                 onPressed: () async {
+                                  final label = sh.description.isNotEmpty
+                                      ? sh.description
+                                      : sh.id;
+                                  final confirmed = await showDialog<bool>(
+                                    context: context,
+                                    builder: (dialogCtx) => AlertDialog(
+                                      backgroundColor: c.elevated,
+                                      title: const Text('Delete share?'),
+                                      content: Text(
+                                        'Revoke the share link "$label"? Anyone with the link will no longer be able to access it.',
+                                      ),
+                                      actions: [
+                                        TextButton(
+                                          onPressed: () =>
+                                              Navigator.of(dialogCtx).pop(false),
+                                          child: const Text('Cancel'),
+                                        ),
+                                        FilledButton(
+                                          style: FilledButton.styleFrom(
+                                            backgroundColor: c.err,
+                                            foregroundColor: Colors.white,
+                                          ),
+                                          onPressed: () =>
+                                              Navigator.of(dialogCtx).pop(true),
+                                          child: const Text('Delete'),
+                                        ),
+                                      ],
+                                    ),
+                                  );
+                                  if (confirmed != true || !context.mounted) {
+                                    return;
+                                  }
                                   final client = ref.read(
                                     subsonicClientProvider,
                                   );
                                   if (client == null) return;
-                                  await client.deleteShare(sh.id);
-                                  ref.invalidate(sharesProvider);
+                                  try {
+                                    await client.deleteShare(sh.id);
+                                    if (!context.mounted) return;
+                                    ref.invalidate(sharesProvider);
+                                  } catch (e) {
+                                    if (!context.mounted) return;
+                                    ScaffoldMessenger.of(context).showSnackBar(
+                                      SnackBar(
+                                        content: Text(
+                                          'Failed to delete share: $e',
+                                        ),
+                                      ),
+                                    );
+                                  }
                                 },
                                 icon: Icon(
                                   LucideIcons.trash2,
@@ -407,6 +482,142 @@ class _SharesManagerDialog extends ConsumerWidget {
       ),
     );
   }
+}
+
+/// Opens a dialog to edit a share's description and expiry.
+Future<void> _showEditShareDialog(
+  BuildContext context,
+  WidgetRef ref,
+  ShareInfo share,
+) async {
+  final descCtrl = TextEditingController(text: share.description);
+  final messenger = ScaffoldMessenger.of(context);
+  var expiryChoice = 'keep';
+  var saving = false;
+
+  await showDialog<void>(
+    context: context,
+    builder: (dialogCtx) => StatefulBuilder(
+      builder: (ctx, setState) {
+        final c = ctx.colors;
+        final currentExpiryLabel = share.expires.isNotEmpty
+            ? 'Keep current (${share.expires.split('T').first})'
+            : 'Keep current (Never)';
+        return AlertDialog(
+          backgroundColor: c.elevated,
+          title: const Text('Edit Share'),
+          content: SizedBox(
+            width: 380,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                TextField(
+                  controller: descCtrl,
+                  enabled: !saving,
+                  autofocus: true,
+                  decoration: const InputDecoration(
+                    labelText: 'Description',
+                    hintText: 'Album / track note',
+                  ),
+                ),
+                const SizedBox(height: AppTokens.spaceMd),
+                DropdownButtonFormField<String>(
+                  initialValue: expiryChoice,
+                  decoration: const InputDecoration(labelText: 'Expires'),
+                  items: [
+                    DropdownMenuItem(
+                      value: 'keep',
+                      child: Text(currentExpiryLabel),
+                    ),
+                    const DropdownMenuItem(
+                      value: '1d',
+                      child: Text('In 24 hours'),
+                    ),
+                    const DropdownMenuItem(
+                      value: '7d',
+                      child: Text('In 7 days'),
+                    ),
+                    const DropdownMenuItem(
+                      value: '30d',
+                      child: Text('In 30 days'),
+                    ),
+                    const DropdownMenuItem(
+                      value: 'never',
+                      child: Text('Never'),
+                    ),
+                  ],
+                  onChanged: saving
+                      ? null
+                      : (v) {
+                          if (v != null) setState(() => expiryChoice = v);
+                        },
+                ),
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: saving ? null : () => Navigator.of(dialogCtx).pop(),
+              child: const Text('Cancel'),
+            ),
+            FilledButton(
+              onPressed: saving
+                  ? null
+                  : () async {
+                      final client = ref.read(subsonicClientProvider);
+                      if (client == null) return;
+                      final int? expires = switch (expiryChoice) {
+                        'keep' => null,
+                        '1d' => DateTime.now()
+                            .add(const Duration(days: 1))
+                            .millisecondsSinceEpoch,
+                        '7d' => DateTime.now()
+                            .add(const Duration(days: 7))
+                            .millisecondsSinceEpoch,
+                        '30d' => DateTime.now()
+                            .add(const Duration(days: 30))
+                            .millisecondsSinceEpoch,
+                        'never' => 0,
+                        _ => null,
+                      };
+                      setState(() => saving = true);
+                      try {
+                        await client.updateShare(
+                          id: share.id,
+                          description: descCtrl.text,
+                          expires: expires,
+                        );
+                        if (dialogCtx.mounted) Navigator.of(dialogCtx).pop();
+                        if (!context.mounted) return;
+                        ref.invalidate(sharesProvider);
+                        messenger.showSnackBar(
+                          const SnackBar(content: Text('Share updated')),
+                        );
+                      } on SubsonicException catch (e) {
+                        if (dialogCtx.mounted) setState(() => saving = false);
+                        messenger.showSnackBar(
+                          SnackBar(
+                            content: Text('Failed to update share: ${e.message}'),
+                          ),
+                        );
+                      } catch (e) {
+                        if (dialogCtx.mounted) setState(() => saving = false);
+                        messenger.showSnackBar(
+                          SnackBar(
+                            content: Text('Failed to update share: $e'),
+                          ),
+                        );
+                      }
+                    },
+              child: Text(saving ? 'Saving…' : 'Save'),
+            ),
+          ],
+        );
+      },
+    ),
+  );
+  descCtrl.dispose();
 }
 
 /// Opens the Sleep Timer selector.

@@ -46,19 +46,37 @@ final appDatabaseProvider = Provider<AppDatabase>(
 
 final serverCacheProvider = Provider<ServerCache>((ref) => ServerCache());
 
-final ambienceExtractorProvider = Provider<AmbienceExtractor>(
-  (ref) => AmbienceExtractor(),
-);
+final ambienceExtractorProvider = Provider<AmbienceExtractor>((ref) {
+  final extractor = AmbienceExtractor();
+  ref.onDispose(extractor.dispose);
+  return extractor;
+});
 
 class AppLogsNotifier extends Notifier<List<AppLog>> {
   @override
   List<AppLog> build() {
+    final logger = ref.watch(appLoggerProvider);
+    void onEntries(List<AppLog> entries) {
+      if (!ref.mounted) return;
+      Future.microtask(() {
+        if (!ref.mounted) return;
+        state = entries;
+      });
+    }
+
+    logger.addListener(onEntries);
+    ref.onDispose(() => logger.removeListener(onEntries));
     unawaited(refresh());
     return const [];
   }
 
   Future<void> refresh() async {
     final rows = await ref.read(appDatabaseProvider).loadAppLogs();
+    if (!ref.mounted) return;
+    state = rows;
+  }
+
+  void setLogs(List<AppLog> rows) {
     if (!ref.mounted) return;
     state = rows;
   }
@@ -76,13 +94,7 @@ final appLogsProvider = NotifierProvider<AppLogsNotifier, List<AppLog>>(
 
 final appLoggerProvider = Provider<AppLogger>((ref) {
   final db = ref.watch(appDatabaseProvider);
-  return AppLogger(
-    db,
-    (_) async {
-      if (!ref.mounted) return;
-      await ref.read(appLogsProvider.notifier).refresh();
-    },
-  );
+  return AppLogger(db);
 });
 
 @immutable
@@ -116,6 +128,16 @@ class SettingsState {
     this.extIndexBasedQueue = true,
     this.extPlaybackReport = true,
     this.extTranscodeOffset = true,
+    this.showDesktopTopSearchBar = true,
+    this.libraryTableView = false,
+    this.rightPanelOpen = false,
+    this.rightPanelWidth = 340.0,
+    this.expandedPlayerLayout = 'immersive',
+    this.expandedShowAudioSpecs = true,
+    this.expandedShowBottomBar = false,
+    this.expandedShowSidePanel = true,
+    this.expandedDefaultPanelTab = 'lyrics',
+    this.expandedShowVisualizer = false,
     this.loaded = false,
   });
 
@@ -147,6 +169,16 @@ class SettingsState {
   final bool extIndexBasedQueue;
   final bool extPlaybackReport;
   final bool extTranscodeOffset;
+  final bool showDesktopTopSearchBar;
+  final bool libraryTableView;
+  final bool rightPanelOpen;
+  final double rightPanelWidth;
+  final String expandedPlayerLayout;
+  final bool expandedShowAudioSpecs;
+  final bool expandedShowBottomBar;
+  final bool expandedShowSidePanel;
+  final String expandedDefaultPanelTab;
+  final bool expandedShowVisualizer;
   final bool loaded;
 
   DiscordRpcConfig get discordRpcConfig => DiscordRpcConfig(
@@ -188,6 +220,16 @@ class SettingsState {
     bool? extIndexBasedQueue,
     bool? extPlaybackReport,
     bool? extTranscodeOffset,
+    bool? showDesktopTopSearchBar,
+    bool? libraryTableView,
+    bool? rightPanelOpen,
+    double? rightPanelWidth,
+    String? expandedPlayerLayout,
+    bool? expandedShowAudioSpecs,
+    bool? expandedShowBottomBar,
+    bool? expandedShowSidePanel,
+    String? expandedDefaultPanelTab,
+    bool? expandedShowVisualizer,
     bool? loaded,
   }) => SettingsState(
     themeMode: themeMode ?? this.themeMode,
@@ -218,6 +260,20 @@ class SettingsState {
     extIndexBasedQueue: extIndexBasedQueue ?? this.extIndexBasedQueue,
     extPlaybackReport: extPlaybackReport ?? this.extPlaybackReport,
     extTranscodeOffset: extTranscodeOffset ?? this.extTranscodeOffset,
+    showDesktopTopSearchBar:
+        showDesktopTopSearchBar ?? this.showDesktopTopSearchBar,
+    libraryTableView: libraryTableView ?? this.libraryTableView,
+    rightPanelOpen: rightPanelOpen ?? this.rightPanelOpen,
+    rightPanelWidth: rightPanelWidth ?? this.rightPanelWidth,
+    expandedPlayerLayout: expandedPlayerLayout ?? this.expandedPlayerLayout,
+    expandedShowAudioSpecs:
+        expandedShowAudioSpecs ?? this.expandedShowAudioSpecs,
+    expandedShowBottomBar: expandedShowBottomBar ?? this.expandedShowBottomBar,
+    expandedShowSidePanel: expandedShowSidePanel ?? this.expandedShowSidePanel,
+    expandedDefaultPanelTab:
+        expandedDefaultPanelTab ?? this.expandedDefaultPanelTab,
+    expandedShowVisualizer:
+        expandedShowVisualizer ?? this.expandedShowVisualizer,
     loaded: loaded ?? this.loaded,
   );
 }
@@ -251,8 +307,19 @@ class SettingsNotifier extends Notifier<SettingsState> {
   static const _kExtIndexBasedQueue = 'ext.indexBasedQueue';
   static const _kExtPlaybackReport = 'ext.playbackReport';
   static const _kExtTranscodeOffset = 'ext.transcodeOffset';
+  static const _kShowDesktopTopSearchBar = 'ui.showDesktopTopSearchBar';
+  static const _kLibraryTableView = 'ui.libraryTableView';
+  static const _kRightPanelOpen = 'ui.rightPanelOpen';
+  static const _kRightPanelWidth = 'ui.rightPanelWidth';
+  static const _kExpandedPlayerLayout = 'player.expandedLayout';
+  static const _kExpandedShowAudioSpecs = 'player.expandedShowAudioSpecs';
+  static const _kExpandedShowBottomBar = 'player.expandedShowBottomBar';
+  static const _kExpandedShowSidePanel = 'player.expandedShowSidePanel';
+  static const _kExpandedDefaultPanelTab = 'player.expandedDefaultPanelTab';
+  static const _kExpandedShowVisualizer = 'player.expandedShowVisualizer';
 
   bool _hasLiveNetworkCondition = false;
+  bool _hasUserVolume = false;
 
   @override
   SettingsState build() {
@@ -271,6 +338,9 @@ class SettingsNotifier extends Notifier<SettingsState> {
     final rawClientId = (map[_kDiscordClientId] ?? '').trim();
     final accent = AppAccent.fromId(map[_kAccent]);
     final dynamicAppIcon = map[_kDynamicAppIcon] == 'true';
+    final panelWidthRaw = double.tryParse(map[_kRightPanelWidth] ?? '') ?? 340.0;
+    final rawExpandedLayout = (map[_kExpandedPlayerLayout] ?? '').trim();
+    final rawExpandedTab = (map[_kExpandedDefaultPanelTab] ?? '').trim();
     state = SettingsState(
       themeMode: AppThemeMode.fromId(map[_kTheme]),
       accent: accent,
@@ -287,7 +357,7 @@ class SettingsNotifier extends Notifier<SettingsState> {
           ? state.networkCondition
           : NetworkCondition.fromId(map[_kNetworkCondition]),
       autoExtendEnabled: map[_kAutoExtend] == 'true',
-      volume: volRaw.clamp(0.0, 1.0),
+      volume: _hasUserVolume ? state.volume : volRaw.clamp(0.0, 1.0),
       downloadCapMb: capMbRaw < 0 ? 0 : capMbRaw,
       wakeLockEnabled: map[_kWakeLock] == 'true',
       discordRpcEnabled: map[_kDiscordRpc] == 'true',
@@ -308,6 +378,21 @@ class SettingsNotifier extends Notifier<SettingsState> {
       extIndexBasedQueue: map[_kExtIndexBasedQueue] != 'false',
       extPlaybackReport: map[_kExtPlaybackReport] != 'false',
       extTranscodeOffset: map[_kExtTranscodeOffset] != 'false',
+      showDesktopTopSearchBar: map[_kShowDesktopTopSearchBar] != 'false',
+      libraryTableView: map[_kLibraryTableView] == 'true',
+      rightPanelOpen: map[_kRightPanelOpen] == 'true',
+      rightPanelWidth: panelWidthRaw.isFinite
+          ? panelWidthRaw.clamp(200.0, 800.0).toDouble()
+          : 340.0,
+      expandedPlayerLayout: rawExpandedLayout == 'docked_specs'
+          ? 'docked_specs'
+          : 'immersive',
+      expandedShowAudioSpecs: map[_kExpandedShowAudioSpecs] != 'false',
+      expandedShowBottomBar: map[_kExpandedShowBottomBar] == 'true',
+      expandedShowSidePanel: map[_kExpandedShowSidePanel] != 'false',
+      expandedDefaultPanelTab:
+          rawExpandedTab == 'queue' ? 'queue' : 'lyrics',
+      expandedShowVisualizer: map[_kExpandedShowVisualizer] == 'true',
       loaded: true,
     );
     unawaited(
@@ -316,6 +401,7 @@ class SettingsNotifier extends Notifier<SettingsState> {
         accent: accent,
       ),
     );
+    unawaited(ref.read(playbackControllerProvider).setVolume(state.volume));
   }
 
   Future<void> setTheme(AppThemeMode mode) async {
@@ -326,6 +412,7 @@ class SettingsNotifier extends Notifier<SettingsState> {
   Future<void> setAccent(AppAccent accent) async {
     state = state.copyWith(accent: accent);
     await ref.read(appDatabaseProvider).setSetting(_kAccent, accent.id);
+    if (!ref.mounted) return;
     if (state.dynamicAppIcon) {
       await AppIconService.syncLauncherIcon(enabled: true, accent: accent);
     }
@@ -336,6 +423,7 @@ class SettingsNotifier extends Notifier<SettingsState> {
     await ref
         .read(appDatabaseProvider)
         .setSetting(_kDynamicAppIcon, enabled ? 'true' : 'false');
+    if (!ref.mounted) return;
     await AppIconService.syncLauncherIcon(
       enabled: enabled,
       accent: state.accent,
@@ -350,6 +438,7 @@ class SettingsNotifier extends Notifier<SettingsState> {
   Future<void> setAudioQuality(AudioQualityPreset preset) async {
     state = state.copyWith(audioQuality: preset);
     await ref.read(appDatabaseProvider).setSetting(_kQuality, preset.id);
+    if (!ref.mounted) return;
     await ref
         .read(playbackControllerProvider)
         .applyPlaybackPreferences(qualityChanged: true);
@@ -358,6 +447,7 @@ class SettingsNotifier extends Notifier<SettingsState> {
   Future<void> setMobileAudioQuality(AudioQualityPreset preset) async {
     state = state.copyWith(mobileAudioQuality: preset);
     await ref.read(appDatabaseProvider).setSetting(_kMobileQuality, preset.id);
+    if (!ref.mounted) return;
     await ref
         .read(playbackControllerProvider)
         .applyPlaybackPreferences(qualityChanged: true);
@@ -366,6 +456,7 @@ class SettingsNotifier extends Notifier<SettingsState> {
   Future<void> setReplayGainMode(ReplayGainMode mode) async {
     state = state.copyWith(replayGainMode: mode);
     await ref.read(appDatabaseProvider).setSetting(_kReplayGain, mode.id);
+    if (!ref.mounted) return;
     await ref.read(playbackControllerProvider).applyPlaybackPreferences();
   }
 
@@ -374,6 +465,7 @@ class SettingsNotifier extends Notifier<SettingsState> {
     await ref
         .read(appDatabaseProvider)
         .setSetting(_kGapless, enabled ? 'true' : 'false');
+    if (!ref.mounted) return;
     await ref.read(playbackControllerProvider).applyPlaybackPreferences();
   }
 
@@ -382,6 +474,7 @@ class SettingsNotifier extends Notifier<SettingsState> {
     await ref
         .read(appDatabaseProvider)
         .setSetting(_kAdaptiveQuality, enabled ? 'true' : 'false');
+    if (!ref.mounted) return;
     await ref
         .read(playbackControllerProvider)
         .applyPlaybackPreferences(qualityChanged: true);
@@ -393,6 +486,7 @@ class SettingsNotifier extends Notifier<SettingsState> {
     await ref
         .read(appDatabaseProvider)
         .setSetting(_kNetworkCondition, condition.id);
+    if (!ref.mounted) return;
     await ref
         .read(playbackControllerProvider)
         .applyPlaybackPreferences(qualityChanged: true);
@@ -406,6 +500,7 @@ class SettingsNotifier extends Notifier<SettingsState> {
   }
 
   Future<void> setVolume(double volume01) async {
+    _hasUserVolume = true;
     final clamped = volume01.clamp(0.0, 1.0);
     state = state.copyWith(volume: clamped);
     await ref
@@ -419,6 +514,7 @@ class SettingsNotifier extends Notifier<SettingsState> {
     await ref
         .read(appDatabaseProvider)
         .setSetting(_kDownloadCapMb, '$normalized');
+    if (!ref.mounted) return;
     if (normalized > 0) {
       await ref.read(downloadManagerProvider).enforceStorageCap();
     }
@@ -479,6 +575,7 @@ class SettingsNotifier extends Notifier<SettingsState> {
   Future<void> setExtSongLyrics(bool enabled) async {
     state = state.copyWith(extSongLyrics: enabled);
     await _persistSetting(_kExtSongLyrics, enabled ? 'true' : 'false');
+    if (!ref.mounted) return;
     final srv = ref.read(activeServerProvider);
     if (srv != null) {
       ref.read(serverCacheProvider).invalidatePrefix(srv.id, 'lyrics::');
@@ -489,6 +586,7 @@ class SettingsNotifier extends Notifier<SettingsState> {
   Future<void> setExtSongLyricsV2(bool enabled) async {
     state = state.copyWith(extSongLyricsV2: enabled);
     await _persistSetting(_kExtSongLyricsV2, enabled ? 'true' : 'false');
+    if (!ref.mounted) return;
     final srv = ref.read(activeServerProvider);
     if (srv != null) {
       ref.read(serverCacheProvider).invalidatePrefix(srv.id, 'lyrics::');
@@ -514,9 +612,63 @@ class SettingsNotifier extends Notifier<SettingsState> {
   Future<void> setExtTranscodeOffset(bool enabled) async {
     state = state.copyWith(extTranscodeOffset: enabled);
     await _persistSetting(_kExtTranscodeOffset, enabled ? 'true' : 'false');
+    if (!ref.mounted) return;
     await ref
         .read(playbackControllerProvider)
         .applyPlaybackPreferences(qualityChanged: true);
+  }
+
+  Future<void> setShowDesktopTopSearchBar(bool v) async {
+    state = state.copyWith(showDesktopTopSearchBar: v);
+    await _persistSetting(_kShowDesktopTopSearchBar, v ? 'true' : 'false');
+  }
+
+  Future<void> setLibraryTableView(bool v) async {
+    state = state.copyWith(libraryTableView: v);
+    await _persistSetting(_kLibraryTableView, v ? 'true' : 'false');
+  }
+
+  Future<void> setRightPanelOpen(bool v) async {
+    state = state.copyWith(rightPanelOpen: v);
+    await _persistSetting(_kRightPanelOpen, v ? 'true' : 'false');
+  }
+
+  Future<void> setRightPanelWidth(double v) async {
+    final clamped = v.isFinite ? v.clamp(200.0, 800.0).toDouble() : 340.0;
+    state = state.copyWith(rightPanelWidth: clamped);
+    await _persistSetting(_kRightPanelWidth, clamped.toStringAsFixed(1));
+  }
+
+  Future<void> setExpandedPlayerLayout(String v) async {
+    final normalized = v == 'docked_specs' ? 'docked_specs' : 'immersive';
+    state = state.copyWith(expandedPlayerLayout: normalized);
+    await _persistSetting(_kExpandedPlayerLayout, normalized);
+  }
+
+  Future<void> setExpandedShowAudioSpecs(bool v) async {
+    state = state.copyWith(expandedShowAudioSpecs: v);
+    await _persistSetting(_kExpandedShowAudioSpecs, v ? 'true' : 'false');
+  }
+
+  Future<void> setExpandedShowBottomBar(bool v) async {
+    state = state.copyWith(expandedShowBottomBar: v);
+    await _persistSetting(_kExpandedShowBottomBar, v ? 'true' : 'false');
+  }
+
+  Future<void> setExpandedShowSidePanel(bool v) async {
+    state = state.copyWith(expandedShowSidePanel: v);
+    await _persistSetting(_kExpandedShowSidePanel, v ? 'true' : 'false');
+  }
+
+  Future<void> setExpandedDefaultPanelTab(String v) async {
+    final normalized = v == 'queue' ? 'queue' : 'lyrics';
+    state = state.copyWith(expandedDefaultPanelTab: normalized);
+    await _persistSetting(_kExpandedDefaultPanelTab, normalized);
+  }
+
+  Future<void> setExpandedShowVisualizer(bool v) async {
+    state = state.copyWith(expandedShowVisualizer: v);
+    await _persistSetting(_kExpandedShowVisualizer, v ? 'true' : 'false');
   }
 }
 
@@ -561,6 +713,7 @@ class ServersNotifier extends Notifier<ServersState> {
   Timer? _pingTimer;
   String? _lastActiveServerId;
   Future<void>? _pendingLoad;
+  Future<void>? _pendingRefresh;
   bool _reloadRequested = false;
 
   @override
@@ -593,6 +746,7 @@ class ServersNotifier extends Notifier<ServersState> {
   Future<void> _doLoad() async {
     final db = ref.read(appDatabaseProvider);
     var list = await db.loadServers();
+    if (!ref.mounted) return;
     final webCfg = ref.read(webSettingsProvider);
     if (list.isEmpty && webCfg.hasAutoLogin) {
       final useApiKey = webCfg.apiKey.trim().isNotEmpty;
@@ -606,12 +760,14 @@ class ServersNotifier extends Notifier<ServersState> {
         isActive: true,
       );
       try {
-        await saveAndConnect(draft);
-        return;
+        await saveAndConnect(draft, reload: false);
+        if (!ref.mounted) return;
       } catch (e) {
+        if (!ref.mounted) return;
         ref.read(appLoggerProvider).warn('Web auto-login failed: $e');
-        list = await db.loadServers();
       }
+      list = await db.loadServers();
+      if (!ref.mounted) return;
     }
     ServerConfig? active;
     for (final s in list) {
@@ -633,6 +789,7 @@ class ServersNotifier extends Notifier<ServersState> {
     _startReachabilityMonitor();
     if (switched) {
       await ref.read(playbackControllerProvider).onServerSwitched();
+      if (!ref.mounted) return;
     }
     if (active != null) {
       unawaited(refreshActiveStatus());
@@ -685,18 +842,38 @@ class ServersNotifier extends Notifier<ServersState> {
       a.onzokuVersion != b.onzokuVersion ||
       !extensionListsEqual(a.extensions, b.extensions);
 
-  Future<void> refreshActiveStatus() async {
+  Future<void> refreshActiveStatus() {
+    final inflight = _pendingRefresh;
+    if (inflight != null) return inflight;
+    final next = _doRefreshActiveStatus().whenComplete(() {
+      _pendingRefresh = null;
+    });
+    _pendingRefresh = next;
+    return next;
+  }
+
+  Future<void> _doRefreshActiveStatus() async {
     final srv = state.activeServer;
     if (srv == null) return;
-    final client = SubsonicClient(srv);
+    final wasReachable = state.reachable;
+    final extFormPost = ref.read(settingsProvider).extFormPost;
+    final logger = ref.read(appLoggerProvider);
+    final client = SubsonicClient(
+      srv,
+      preferFormPost: extFormPost && srv.supportsExtension('formPost'),
+      logger: logger,
+    );
     try {
       final probe = await client.probeServer();
-      final updated = await _applyProbeToServer(srv, probe);
-      final metaChanged = _serverMetadataChanged(srv, updated);
+      if (!ref.mounted || state.activeServer?.id != srv.id) return;
+      final latestSrv = state.activeServer!;
+      final updated = await _applyProbeToServer(latestSrv, probe);
+      if (!ref.mounted || state.activeServer?.id != srv.id) return;
+      final metaChanged = _serverMetadataChanged(latestSrv, updated);
       if (metaChanged) {
         final db = ref.read(appDatabaseProvider);
         await db.upsertServer(updated);
-        if (!ref.mounted) return;
+        if (!ref.mounted || state.activeServer?.id != srv.id) return;
         ref.read(serverCacheProvider).invalidatePrefix(updated.id, 'lyrics::');
         ref.read(serverCacheProvider).invalidate(updated.id, 'supportsUpload');
         final updatedList = [
@@ -711,6 +888,7 @@ class ServersNotifier extends Notifier<ServersState> {
         );
       }
 
+      if (state.activeServer?.id != srv.id) return;
       ScanStatus? scan;
       try {
         scan = await client.getScanStatus();
@@ -718,24 +896,47 @@ class ServersNotifier extends Notifier<ServersState> {
         // Scan status requires admin privileges on some servers.
       }
       if (!ref.mounted) return;
+      if (state.activeServer?.id != srv.id) return;
       state = state.copyWith(reachable: true, scanStatus: scan);
+      if (!wasReachable) {
+        logger.info('[servers] Server "${srv.name}" is reachable again');
+      }
     } on SubsonicException catch (e) {
       if (e.isNetworkError && ref.mounted) {
+        if (state.activeServer?.id != srv.id) return;
         state = state.copyWith(reachable: false);
-        ref.read(appLoggerProvider).warn('Server unreachable: ${e.message}');
+        if (wasReachable) {
+          logger.warn(
+            '[servers] Server "${srv.name}" became unreachable: ${e.message}',
+          );
+        }
       }
+    } finally {
+      client.close();
     }
   }
 
   /// Tests credentials via `probeServer`, persists the server profile, activates it, and refreshes server capabilities.
-  Future<ServerConfig> saveAndConnect(ServerConfig draft) async {
+  Future<ServerConfig> saveAndConnect(
+    ServerConfig draft, {
+    bool reload = true,
+  }) async {
     final prevId = state.activeServer?.id;
     final prevBaseUrl = state.activeServer?.baseUrl;
     final normalized = draft.copyWith(
       baseUrl: normalizeServerUrl(draft.baseUrl),
     );
-    final client = SubsonicClient(normalized);
-    final probe = await client.probeServer();
+    final logger = ref.read(appLoggerProvider);
+    final client = SubsonicClient(normalized, logger: logger);
+    final ServerProbeResult probe;
+    try {
+      probe = await client.probeServer();
+    } catch (e) {
+      logger.error('[servers] Connect failed for "${draft.name}": $e');
+      rethrow;
+    } finally {
+      client.close();
+    }
     final verified = normalized.copyWith(
       username: probe.resolvedUsername.isNotEmpty
           ? probe.resolvedUsername
@@ -747,21 +948,25 @@ class ServersNotifier extends Notifier<ServersState> {
       onzokuVersion: probe.onzokuVersion,
       extensions: probe.extensions,
     );
+    if (!ref.mounted) return verified;
     final db = ref.read(appDatabaseProvider);
     await db.upsertServer(verified);
     await db.setActiveServer(verified.id);
+    if (!ref.mounted) return verified;
     if (prevId != null && prevId != verified.id) {
       ref.read(serverCacheProvider).invalidateServer(prevId);
     }
+    clearSessionTokenCache(verified.id);
     ref.read(serverCacheProvider).invalidateServer(verified.id);
     ref.read(lyricsSelectionProvider.notifier).clear();
     ref.read(lyricsTimingOffsetProvider.notifier).reset();
-    ref
-        .read(appLoggerProvider)
-        .info(
-          'Connected to ${verified.name} (${verified.serverType} ${verified.serverVersion})',
-        );
-    await load(force: true);
+    logger.info(
+      '[servers] Connected to "${verified.name}" (${verified.serverType} ${verified.serverVersion})',
+    );
+    if (reload) {
+      await load(force: true);
+      if (!ref.mounted) return verified;
+    }
     if (prevId == verified.id && prevBaseUrl != verified.baseUrl) {
       await ref
           .read(playbackControllerProvider)
@@ -772,8 +977,10 @@ class ServersNotifier extends Notifier<ServersState> {
 
   Future<void> switchServer(String serverId) async {
     final prevId = state.activeServer?.id;
+    final logger = ref.read(appLoggerProvider);
     final db = ref.read(appDatabaseProvider);
     final servers = await db.loadServers();
+    if (!ref.mounted) return;
     ServerConfig? target;
     for (final s in servers) {
       if (s.id == serverId) {
@@ -781,18 +988,26 @@ class ServersNotifier extends Notifier<ServersState> {
         break;
       }
     }
+    final targetName = target?.name ?? serverId;
+    logger.info('[servers] Switching active server to "$targetName" ($serverId)');
     await db.setActiveServer(serverId);
+    if (!ref.mounted) return;
     if (target != null) {
+      final probeClient = SubsonicClient(target, logger: logger);
       try {
-        final probe = await SubsonicClient(target)
+        final probe = await probeClient
             .probeServer()
             .timeout(const Duration(seconds: 4));
         final updated = await _applyProbeToServer(target, probe);
         if (_serverMetadataChanged(target, updated)) {
           await db.upsertServer(updated.copyWith(isActive: true));
         }
-      } catch (_) {
-        // Offline or unreachable switch falls back to stored server capabilities cleanly.
+      } catch (e) {
+        logger.warn(
+          '[servers] Probe failed during switch to "$targetName": $e',
+        );
+      } finally {
+        probeClient.close();
       }
     }
     if (!ref.mounted) return;
@@ -806,10 +1021,14 @@ class ServersNotifier extends Notifier<ServersState> {
   }
 
   Future<void> removeServer(String serverId) async {
+    final existing = state.servers.where((s) => s.id == serverId).firstOrNull;
+    final label = existing != null ? '"${existing.name}" ($serverId)' : serverId;
     final db = ref.read(appDatabaseProvider);
     await db.deleteServer(serverId);
+    clearSessionTokenCache(serverId);
+    if (!ref.mounted) return;
     ref.read(serverCacheProvider).invalidateServer(serverId);
-    ref.read(appLoggerProvider).info('Removed server $serverId');
+    ref.read(appLoggerProvider).info('[servers] Removed server $label');
     await load(force: true);
   }
 }
@@ -819,17 +1038,20 @@ final serversProvider = NotifierProvider<ServersNotifier, ServersState>(
 );
 
 final activeServerProvider = Provider<ServerConfig?>(
-  (ref) => ref.watch(serversProvider).activeServer,
+  (ref) => ref.watch(serversProvider.select((s) => s.activeServer)),
 );
 
 final subsonicClientProvider = Provider<SubsonicClient?>((ref) {
   final srv = ref.watch(activeServerProvider);
   if (srv == null) return null;
   final extFormPost = ref.watch(settingsProvider.select((s) => s.extFormPost));
-  return SubsonicClient(
+  final client = SubsonicClient(
     srv,
     preferFormPost: extFormPost && srv.supportsExtension('formPost'),
+    logger: ref.read(appLoggerProvider),
   );
+  ref.onDispose(client.close);
+  return client;
 });
 
 /// Current surface ambience palette controller.
@@ -890,12 +1112,12 @@ Future<T> _withRetries<T>(
 
 final homeFeedProvider = FutureProvider<HomeFeedData>((ref) async {
   final srv = ref.watch(activeServerProvider);
-  if (srv == null) return const HomeFeedData();
+  final client = ref.watch(subsonicClientProvider);
+  if (srv == null || client == null) return const HomeFeedData();
   final cache = ref.read(serverCacheProvider);
   final cached = cache.get<HomeFeedData>(srv.id, 'homeFeed');
   if (cached != null) return cached;
 
-  final client = SubsonicClient(srv);
   try {
     final results = await _withRetries(() async {
       final fHero = client
@@ -948,23 +1170,25 @@ class LibraryOverviewData {
 
 final libraryOverviewProvider = FutureProvider<LibraryOverviewData>((ref) async {
   final srv = ref.watch(activeServerProvider);
-  if (srv == null) return const LibraryOverviewData();
+  final client = ref.watch(subsonicClientProvider);
+  if (srv == null || client == null) return const LibraryOverviewData();
   final cache = ref.read(serverCacheProvider);
   final cached = cache.get<LibraryOverviewData>(srv.id, 'libraryOverview');
   if (cached != null) return cached;
 
-  final client = SubsonicClient(srv);
   try {
     final data = await _withRetries(() async {
-      final fAlb = client.getAlbumList2(type: 'alphabeticalByName', size: 80);
-      final fArt = client.getArtists();
-      final fPl = client.getPlaylists();
-      final fStar = client.getStarred2();
+      final (albums, artists, playlists, starred) = await (
+        client.getAlbumList2(type: 'alphabeticalByName', size: 80),
+        client.getArtists(),
+        client.getPlaylists(),
+        client.getStarred2(),
+      ).wait;
       return LibraryOverviewData(
-        albums: await fAlb,
-        artists: await fArt,
-        playlists: await fPl,
-        starred: await fStar,
+        albums: albums,
+        artists: artists,
+        playlists: playlists,
+        starred: starred,
       );
     });
     cache.set(srv.id, 'libraryOverview', data);
@@ -985,7 +1209,8 @@ class AlbumDetailBundle {
 final albumDetailProvider = FutureProvider.family<AlbumDetailBundle, String>(
   (ref, albumId) async {
     final srv = ref.watch(activeServerProvider);
-    if (srv == null) {
+    final client = ref.watch(subsonicClientProvider);
+    if (srv == null || client == null) {
       throw const SubsonicException(code: 0, message: 'No active server');
     }
     final cache = ref.read(serverCacheProvider);
@@ -993,7 +1218,6 @@ final albumDetailProvider = FutureProvider.family<AlbumDetailBundle, String>(
     final cached = cache.get<AlbumDetailBundle>(srv.id, key);
     if (cached != null) return cached;
 
-    final client = SubsonicClient(srv);
     final album = await _withRetries(() => client.getAlbum(albumId));
     var info = const AlbumInfo();
     try {
@@ -1037,7 +1261,8 @@ class ArtistDetailBundle {
 final artistDetailProvider = FutureProvider.family<ArtistDetailBundle, String>(
   (ref, artistId) async {
     final srv = ref.watch(activeServerProvider);
-    if (srv == null) {
+    final client = ref.watch(subsonicClientProvider);
+    if (srv == null || client == null) {
       throw const SubsonicException(code: 0, message: 'No active server');
     }
     final cache = ref.read(serverCacheProvider);
@@ -1045,7 +1270,6 @@ final artistDetailProvider = FutureProvider.family<ArtistDetailBundle, String>(
     final cached = cache.get<ArtistDetailBundle>(srv.id, key);
     if (cached != null) return cached;
 
-    final client = SubsonicClient(srv);
     final artist = await _withRetries(() => client.getArtist(artistId));
     var info = const ArtistInfo();
     try {
@@ -1068,7 +1292,8 @@ final artistDetailProvider = FutureProvider.family<ArtistDetailBundle, String>(
 final playlistDetailProvider = FutureProvider.family<Playlist, String>(
   (ref, playlistId) async {
     final srv = ref.watch(activeServerProvider);
-    if (srv == null) {
+    final client = ref.watch(subsonicClientProvider);
+    if (srv == null || client == null) {
       throw const SubsonicException(code: 0, message: 'No active server');
     }
     final cache = ref.read(serverCacheProvider);
@@ -1076,7 +1301,6 @@ final playlistDetailProvider = FutureProvider.family<Playlist, String>(
     final cached = cache.get<Playlist>(srv.id, key);
     if (cached != null) return cached;
 
-    final client = SubsonicClient(srv);
     final pl = await _withRetries(() => client.getPlaylist(playlistId));
     cache.set(srv.id, key, pl);
     return pl;
@@ -1096,9 +1320,9 @@ class SearchQueryNotifier extends Notifier<String> {
 
 final searchResultsProvider = FutureProvider<SearchResult>((ref) async {
   final srv = ref.watch(activeServerProvider);
+  final client = ref.watch(subsonicClientProvider);
   final query = ref.watch(searchQueryProvider).trim();
-  if (srv == null || query.isEmpty) return const SearchResult();
-  final client = SubsonicClient(srv);
+  if (srv == null || client == null || query.isEmpty) return const SearchResult();
   return _withRetries(() => client.search3(query));
 });
 
@@ -1135,6 +1359,7 @@ final networkMonitorProvider = Provider<void>((ref) {
   final connectivity = Connectivity();
 
   void apply(List<ConnectivityResult> results) {
+    if (!ref.mounted) return;
     final next = classifyConnectivityResults(results);
     if (ref.read(settingsProvider).networkCondition != next) {
       unawaited(ref.read(settingsProvider.notifier).setNetworkCondition(next));
@@ -1280,6 +1505,12 @@ class PublicShareSessionNotifier extends Notifier<PublicShareSession?> {
   void setSession(PublicShareSession? session) {
     state = session;
   }
+
+  void clearSessionIfMatches(String shareId) {
+    if (state?.shareId == shareId) {
+      state = null;
+    }
+  }
 }
 
 /// Returns true when [trackId] belongs to [share] and should stream/resolve via
@@ -1344,6 +1575,10 @@ final playbackControllerProvider = Provider<PlaybackController>((ref) {
     castController: cast,
     logger: ref.read(appLoggerProvider),
   );
+  final initialSettings = ref.read(settingsProvider);
+  if (initialSettings.loaded) {
+    unawaited(ctrl.setVolume(initialSettings.volume));
+  }
   ref.onDispose(() {
     unawaited(ctrl.dispose());
   });
@@ -1376,6 +1611,7 @@ final trackLyricsProvider =
       ? (offlineEntry?.decodeLyrics() ?? const [])
       : const <StructuredLyrics>[];
 
+  final logger = ref.read(appLoggerProvider);
   if (usesPublicShareFor(srv, share, trackId)) {
     final shareScope = 'share::${share!.shareId}';
     final cache = ref.read(serverCacheProvider);
@@ -1391,10 +1627,23 @@ final trackLyricsProvider =
         enhanced: true,
       );
       cache.set(shareScope, key, res);
+      if (res.isNotEmpty) {
+        final sources = res
+            .map((l) => l.source.isNotEmpty ? l.source : 'share')
+            .toSet()
+            .join(',');
+        logger.info(
+          '[lyrics] Hit (public share) track=$trackId count=${res.length} provider=$sources',
+        );
+      } else {
+        logger.info('[lyrics] Miss (public share) track=$trackId');
+      }
       return res;
-    } on SubsonicException {
+    } on SubsonicException catch (e) {
+      logger.warn('[lyrics] Error (public share) track=$trackId: $e');
       return const [];
-    } catch (_) {
+    } catch (e) {
+      logger.warn('[lyrics] Error (public share) track=$trackId: $e');
       return const [];
     }
   }
@@ -1424,8 +1673,8 @@ final trackLyricsProvider =
     return offlineLyrics;
   }
 
-  final client =
-      ref.watch(subsonicClientProvider) ?? SubsonicClient(srv);
+  final client = ref.watch(subsonicClientProvider);
+  if (client == null) return offlineLyrics;
   try {
     var res = const <StructuredLyrics>[];
     if (useStructured) {
@@ -1436,6 +1685,7 @@ final trackLyricsProvider =
         );
       } on SubsonicException catch (e) {
         if (e.isNetworkError) rethrow;
+        logger.warn('[lyrics] Structured fetch error track=$trackId: $e');
       }
     }
     if (res.isEmpty) {
@@ -1455,8 +1705,26 @@ final trackLyricsProvider =
           );
         } on SubsonicException catch (e) {
           if (e.isNetworkError) rethrow;
+          logger.warn('[lyrics] Legacy fetch error track=$trackId: $e');
         }
       }
+    }
+    if (res.isNotEmpty) {
+      final sources = res
+          .map(
+            (l) => l.source.isNotEmpty
+                ? l.source
+                : (l.hasCues
+                      ? 'word-sync'
+                      : (l.synced ? 'synced' : 'plain')),
+          )
+          .toSet()
+          .join(',');
+      logger.info(
+        '[lyrics] Hit track=$trackId count=${res.length} provider=$sources enhanced=$useEnhanced',
+      );
+    } else {
+      logger.info('[lyrics] Miss track=$trackId enhanced=$useEnhanced');
     }
     final storedOnlyFallback = useEnhanced &&
         res.isNotEmpty &&
@@ -1479,9 +1747,11 @@ final trackLyricsProvider =
       );
     }
     return res.isNotEmpty ? res : offlineLyrics;
-  } on SubsonicException {
+  } on SubsonicException catch (e) {
+    logger.warn('[lyrics] Fetch failed track=$trackId: $e');
     return offlineLyrics;
-  } catch (_) {
+  } catch (e) {
+    logger.error('[lyrics] Unexpected fetch error track=$trackId: $e');
     final row = await ref
         .read(appDatabaseProvider)
         .getDownloadedTrack(srv.id, trackId);
@@ -1530,6 +1800,9 @@ final lyricsPreloaderProvider = Provider<void>((ref) {
       }
     } finally {
       draining = false;
+      if (pendingQueue.isNotEmpty && ref.mounted) {
+        unawaited(drain());
+      }
     }
   }
 
@@ -1563,17 +1836,23 @@ final lyricsPreloaderProvider = Provider<void>((ref) {
     final s = ref.read(settingsProvider);
     for (final trackId in targets) {
       if (trackId.isEmpty) continue;
-      final trackScope = usesPublicShareFor(srv, share, trackId)
+      final isPublicShare = usesPublicShareFor(srv, share, trackId);
+      final trackScope = isPublicShare
           ? 'share::${share!.shareId}'
           : scopeId;
-      final useStructured =
-          s.extSongLyrics &&
-          (srv?.extensionEnabledFor('songLyrics', fallbackWhenEmpty: true) ??
-              true);
-      final useEnhanced =
-          useStructured &&
-          s.extSongLyricsV2 &&
-          (srv?.supportsExtension('songLyrics', minVersion: 2) ?? false);
+      final useStructured = isPublicShare
+          ? true
+          : (s.extSongLyrics &&
+                (srv?.extensionEnabledFor(
+                      'songLyrics',
+                      fallbackWhenEmpty: true,
+                    ) ??
+                    true));
+      final useEnhanced = isPublicShare
+          ? true
+          : (useStructured &&
+                s.extSongLyricsV2 &&
+                (srv?.supportsExtension('songLyrics', minVersion: 2) ?? false));
       final key = lyricsCacheKey(
         trackId,
         structured: useStructured,
@@ -1661,22 +1940,48 @@ final lyricsSelectionProvider =
       ({String? lang, String? kind, String? source})
     >(LyricsSelectionNotifier.new);
 
-/// Daily deterministic Quick Picks row built from Home albums + a random track sample from the active server.
+/// Daily deterministic Quick Picks row: tries Onzoku's server-side `getQuickPicks`
+/// first when connected to Onzoku, falling back cleanly to local generation.
 final quickPicksProvider = FutureProvider<List<QuickPick>>((ref) async {
   final srv = ref.watch(activeServerProvider);
-  if (srv == null) return const [];
+  final client = ref.watch(subsonicClientProvider);
+  if (srv == null || client == null) return const [];
   final cache = ref.read(serverCacheProvider);
   final cached = cache.get<List<QuickPick>>(srv.id, 'quickPicks');
   if (cached != null) return cached;
 
-  final home = await ref.watch(homeFeedProvider.future);
-  final client = SubsonicClient(srv);
+  final logger = ref.read(appLoggerProvider);
+  if (srv.isOnzoku) {
+    try {
+      final serverPicks = await client.getOnzokuQuickPicks();
+      if (!ref.mounted) return const [];
+      if (serverPicks.isNotEmpty) {
+        cache.set(srv.id, 'quickPicks', serverPicks);
+        return serverPicks;
+      }
+    } on SubsonicException catch (e) {
+      logger.info(
+        '[quickPicks] Server endpoint unavailable (${e.message}); falling back to local generation',
+      );
+    } catch (e) {
+      logger.info(
+        '[quickPicks] Server endpoint failed ($e); falling back to local generation',
+      );
+    }
+  }
+
+  if (!ref.mounted) return const [];
+  final home = await ref.read(homeFeedProvider.future);
+  if (!ref.mounted) return const [];
   var pool = <Track>[];
   try {
     pool = await client.getRandomSongs(size: 60);
   } on SubsonicException {
     // Offline/empty fallback handled below.
+  } catch (_) {
+    // Offline/empty fallback handled below.
   }
+  if (!ref.mounted) return const [];
   final picks = buildQuickPicks(
     recent: home.recent,
     frequent: home.frequent,
@@ -1695,8 +2000,8 @@ final quickPicksProvider = FutureProvider<List<QuickPick>>((ref) async {
 /// Existing shares for the active user.
 final sharesProvider = FutureProvider<List<ShareInfo>>((ref) async {
   final srv = ref.watch(activeServerProvider);
-  if (srv == null) return const [];
-  final client = SubsonicClient(srv);
+  final client = ref.watch(subsonicClientProvider);
+  if (srv == null || client == null) return const [];
   try {
     return await client.getShares();
   } on SubsonicException {
@@ -1707,8 +2012,8 @@ final sharesProvider = FutureProvider<List<ShareInfo>>((ref) async {
 /// Music folders for target upload selection.
 final musicFoldersProvider = FutureProvider<List<MusicFolder>>((ref) async {
   final srv = ref.watch(activeServerProvider);
-  if (srv == null) return const [];
-  final client = SubsonicClient(srv);
+  final client = ref.watch(subsonicClientProvider);
+  if (srv == null || client == null) return const [];
   try {
     return await client.getMusicFolders();
   } on SubsonicException {
@@ -1719,12 +2024,13 @@ final musicFoldersProvider = FutureProvider<List<MusicFolder>>((ref) async {
 /// Cached per-server capability check for `upload.view`.
 final uploadSupportedProvider = FutureProvider<bool>((ref) async {
   final srv = ref.watch(activeServerProvider);
-  if (srv == null) return false;
+  final client = ref.watch(subsonicClientProvider);
+  if (srv == null || client == null) return false;
   final cache = ref.read(serverCacheProvider);
   final cached = cache.get<bool>(srv.id, 'supportsUpload');
   if (cached != null) return cached;
   try {
-    final supported = await SubsonicClient(srv).supportsUpload();
+    final supported = await client.supportsUpload();
     cache.set(srv.id, 'supportsUpload', supported);
     return supported;
   } on SubsonicException catch (e) {
@@ -1742,9 +2048,10 @@ final onzokuUploadLibraryProvider = FutureProvider<OnzokuUploadLibrary?>((
   ref,
 ) async {
   final srv = ref.watch(activeServerProvider);
-  if (srv == null || !srv.isOnzoku) return null;
+  final client = ref.watch(subsonicClientProvider);
+  if (srv == null || client == null || !srv.isOnzoku) return null;
   try {
-    return await SubsonicClient(srv).getOnzokuUploadLibrary();
+    return await client.getOnzokuUploadLibrary();
   } on SubsonicException {
     return null;
   }
@@ -1755,9 +2062,12 @@ final onzokuAdminLibrariesProvider = FutureProvider<List<OnzokuLibraryItem>>((
   ref,
 ) async {
   final srv = ref.watch(activeServerProvider);
-  if (srv == null || !srv.isOnzoku || !srv.isAdmin) return const [];
+  final client = ref.watch(subsonicClientProvider);
+  if (srv == null || client == null || !srv.isOnzoku || !srv.isAdmin) {
+    return const [];
+  }
   try {
-    final all = await SubsonicClient(srv).getOnzokuLibraries();
+    final all = await client.getOnzokuLibraries();
     return all.where((l) => l.isUserOwned).toList(growable: false);
   } on SubsonicException {
     return const [];
@@ -1790,12 +2100,25 @@ final playerAmbiencePaletteProvider = FutureProvider<AmbiencePalette?>((
   ref,
 ) async {
   final track = ref.watch(playbackProvider.select((s) => s.currentTrack));
+  if (track == null) return null;
   final srv = ref.watch(activeServerProvider);
-  if (track == null || srv == null) return null;
   final coverId = track.coverArt.isNotEmpty
       ? track.coverArt
       : (track.albumId.isNotEmpty ? 'al-${track.albumId}' : '');
+  final localLookupKey = coverId.isNotEmpty ? coverId : track.id;
+  final localPath = ref.watch(
+    downloadsProvider.select((d) => d.localCoverPathFor(localLookupKey)),
+  );
+  if (!kIsWeb && localPath != null && localPath.isNotEmpty) {
+    final localKey = 'file::$localPath';
+    return ref
+        .read(ambienceExtractorProvider)
+        .extract(localKey, FileImage(File(localPath)), imageUrl: localPath);
+  }
   if (coverId.isEmpty) return null;
+  final isAbsoluteUrl =
+      coverId.startsWith('http://') || coverId.startsWith('https://');
+  if (srv == null && !isAbsoluteUrl) return null;
   final uri = buildCoverArtUri(srv, coverId, size: 128);
   if (uri == null) return null;
   final url = uri.toString();
@@ -1899,6 +2222,7 @@ class DesktopUpdateNotifier extends Notifier<DesktopUpdateUiState> {
       clearDownloadError: true,
     );
     final res = await svc.checkForUpdates();
+    if (!ref.mounted) return;
     state = state.copyWith(checkResult: res);
   }
 
@@ -1923,14 +2247,19 @@ class DesktopUpdateNotifier extends Notifier<DesktopUpdateUiState> {
       final svc = ref.read(desktopUpdateServiceProvider);
       final file = await svc.downloadAsset(
         asset,
-        onProgress: (p) => state = state.copyWith(downloadProgress: p),
+        onProgress: (p) {
+          if (!ref.mounted) return;
+          state = state.copyWith(downloadProgress: p);
+        },
       );
+      if (!ref.mounted) return;
       state = state.copyWith(
         downloading: false,
         downloadProgress: 1.0,
         downloadedFilePath: file.path,
       );
     } catch (e) {
+      if (!ref.mounted) return;
       state = state.copyWith(
         downloading: false,
         downloadError: e.toString(),

@@ -29,6 +29,8 @@ class _AdminLogsTabState extends State<AdminLogsTab> {
   String _level = '';
   bool _autoRefresh = true;
   bool _loading = true;
+  bool _inFlight = false;
+  int _reqSeq = 0;
   String? _err;
   int _nextSeq = 0;
   int _capacity = 5000;
@@ -60,6 +62,9 @@ class _AdminLogsTabState extends State<AdminLogsTab> {
   }
 
   Future<void> _load({required bool reset}) async {
+    if (!reset && _inFlight) return;
+    final seq = ++_reqSeq;
+    _inFlight = true;
     if (reset && mounted) {
       setState(() {
         _loading = true;
@@ -73,7 +78,7 @@ class _AdminLogsTabState extends State<AdminLogsTab> {
         after: reset ? null : _nextSeq,
         limit: 250,
       );
-      if (!mounted) return;
+      if (!mounted || seq != _reqSeq) return;
       setState(() {
         _loading = false;
         _err = null;
@@ -90,17 +95,21 @@ class _AdminLogsTabState extends State<AdminLogsTab> {
       });
       if (_entries.isNotEmpty) {
         WidgetsBinding.instance.addPostFrameCallback((_) {
-          if (_scrollCtrl.hasClients) {
+          if (mounted && _scrollCtrl.hasClients) {
             _scrollCtrl.jumpTo(_scrollCtrl.position.maxScrollExtent);
           }
         });
       }
     } catch (e) {
-      if (mounted) {
+      if (mounted && seq == _reqSeq) {
         setState(() {
           _loading = false;
           _err = '$e';
         });
+      }
+    } finally {
+      if (seq == _reqSeq) {
+        _inFlight = false;
       }
     }
   }

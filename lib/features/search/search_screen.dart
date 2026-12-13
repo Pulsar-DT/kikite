@@ -6,6 +6,8 @@ import 'package:go_router/go_router.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../../app/providers.dart';
+import '../../core/api/subsonic_models.dart';
+import '../../core/desktop/desktop_shortcuts.dart';
 import '../../core/theme/tokens.dart';
 import '../../core/theme/widgets.dart';
 import '../player/player_widgets.dart';
@@ -41,6 +43,25 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
   }
 
   @override
+  void didUpdateWidget(covariant SearchScreen oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    final nextInitial = (widget.initialQuery ?? '').trim();
+    final prevInitial = (oldWidget.initialQuery ?? '').trim();
+    if (nextInitial != prevInitial && nextInitial.isNotEmpty) {
+      _debounce?.cancel();
+      _ctrl.value = TextEditingValue(
+        text: nextInitial,
+        selection: TextSelection.collapsed(offset: nextInitial.length),
+      );
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) {
+          ref.read(searchQueryProvider.notifier).setQuery(nextInitial);
+        }
+      });
+    }
+  }
+
+  @override
   void dispose() {
     _debounce?.cancel();
     _ctrl.dispose();
@@ -48,12 +69,39 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
   }
 
   void _onChanged(String val) {
+    setState(() {});
     _debounce?.cancel();
     _debounce = Timer(const Duration(milliseconds: 280), () {
       if (mounted) {
         ref.read(searchQueryProvider.notifier).setQuery(val);
       }
     });
+  }
+
+  Future<void> _playAlbum(Album album) async {
+    var tracks = album.songs;
+    if (tracks.isEmpty) {
+      final client = ref.read(subsonicClientProvider);
+      if (client == null) return;
+      try {
+        final full = await client.getAlbum(album.id);
+        if (!mounted) return;
+        tracks = full.songs;
+      } catch (e) {
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(content: Text('Failed to load album: $e')),
+          );
+        }
+        return;
+      }
+    }
+    if (!mounted) return;
+    if (tracks.isNotEmpty) {
+      await ref
+          .read(playbackControllerProvider)
+          .playTracks(tracks, startIndex: 0);
+    }
   }
 
   @override
@@ -73,14 +121,18 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
           ),
           child: TextField(
             controller: _ctrl,
+            autofocus: isDesktopOS,
             onChanged: _onChanged,
             decoration: InputDecoration(
               hintText: 'Search artists, albums, songs…',
               prefixIcon: Icon(LucideIcons.search, size: 18, color: c.dim),
               suffixIcon: _ctrl.text.isNotEmpty
                   ? IconButton(
+                      tooltip: 'Clear search',
                       onPressed: () {
+                        _debounce?.cancel();
                         _ctrl.clear();
+                        setState(() {});
                         ref.read(searchQueryProvider.notifier).setQuery('');
                       },
                       icon: Icon(LucideIcons.x, size: 16, color: c.dim),
@@ -105,8 +157,7 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
                   ),
                 )
               : resAsync.when(
-                  loading: () =>
-                      const Center(child: CircularProgressIndicator()),
+                  loading: () => const SkeletonTrackList(),
                   error: (e, _) => NetworkErrorView(
                     message: e.toString(),
                     onRetry: () => ref.invalidate(searchResultsProvider),
@@ -184,6 +235,7 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
                                 return AlbumCard(
                                   album: al,
                                   onTap: () => context.push('/album/${al.id}'),
+                                  onPlay: () => unawaited(_playAlbum(al)),
                                   onContextMenu: (pos) => showAlbumContextMenu(
                                     context,
                                     ref,

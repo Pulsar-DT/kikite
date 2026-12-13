@@ -1,12 +1,20 @@
 import 'dart:async';
 import 'dart:io';
 
+import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
+import 'package:kikite/core/logging/app_logger.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 
 import 'download_storage.dart';
+
+void _logDownloadStorageDebug(String message) {
+  if (kDebugMode) {
+    debugPrint(AppLogger.redactText('[download-storage] $message'));
+  }
+}
 
 bool get isSupported => true;
 
@@ -46,13 +54,17 @@ Future<void> deleteFileQuietly(String? path) async {
     if (await f.exists()) {
       await f.delete();
     }
-  } catch (_) {}
+  } catch (e) {
+    _logDownloadStorageDebug('Ignoring error deleting file $path: $e');
+  }
   try {
     final part = File('$path.part');
     if (await part.exists()) {
       await part.delete();
     }
-  } catch (_) {}
+  } catch (e) {
+    _logDownloadStorageDebug('Ignoring error deleting part file $path.part: $e');
+  }
 }
 
 Future<void> writeBytesAtomic(String path, List<int> bytes) async {
@@ -87,15 +99,27 @@ Future<DownloadFileResult> downloadToFile({
     existingBytes = await partFile.length();
   }
 
+  if (cancelToken.cancelled) {
+    throw const DownloadCancelledException();
+  }
+
   final req = http.Request('GET', uri);
   if (existingBytes > 0) {
     req.headers['Range'] = 'bytes=$existingBytes-';
   }
   final streamed = await client.send(req);
+  if (cancelToken.cancelled) {
+    unawaited(streamed.stream.listen((_) {}, onError: (Object _) {}).cancel());
+    throw const DownloadCancelledException();
+  }
 
   final resuming = streamed.statusCode == 206 && existingBytes > 0;
   if (!resuming && streamed.statusCode != 200) {
-    throw HttpException('HTTP ${streamed.statusCode} downloading $uri');
+    final safeUri =
+        (uri.scheme == 'http' || uri.scheme == 'https') && uri.host.isNotEmpty
+        ? '${uri.origin}${uri.path}'
+        : uri.path;
+    throw HttpException('HTTP ${streamed.statusCode} downloading $safeUri');
   }
   if (!resuming && existingBytes > 0) {
     // Server ignored Range header and sent full 200 stream; reset .part file.
@@ -110,7 +134,9 @@ Future<DownloadFileResult> downloadToFile({
     mode: resuming ? FileMode.append : FileMode.write,
   );
   final completer = Completer<DownloadFileResult>();
-  late final StreamSubscription<List<int>> sub;
+  // Cancelled in cancelToken.onCancel and onDone/onError.
+  // ignore: cancel_subscriptions
+  StreamSubscription<List<int>>? sub;
   var closed = false;
 
   Future<void> closeSink() async {
@@ -122,11 +148,27 @@ Future<DownloadFileResult> downloadToFile({
 
   cancelToken.onCancel(() {
     if (!completer.isCompleted) {
-      unawaited(sub.cancel());
-      unawaited(closeSink());
+      final activeSub = sub;
+      if (activeSub != null) {
+        unawaited(activeSub.cancel());
+      }
+      unawaited(() async {
+        try {
+          await closeSink();
+        } catch (e) {
+          _logDownloadStorageDebug(
+            'Ignoring error closing download sink after cancel: $e',
+          );
+        }
+      }());
       completer.completeError(const DownloadCancelledException());
     }
   });
+
+  if (cancelToken.cancelled) {
+    unawaited(streamed.stream.listen((_) {}, onError: (Object _) {}).cancel());
+    return completer.future;
+  }
 
   sub = streamed.stream.listen(
     (chunk) {
@@ -136,24 +178,35 @@ Future<DownloadFileResult> downloadToFile({
       onProgress?.call(received, totalBytes);
     },
     onError: (Object error, StackTrace stack) async {
-      await closeSink();
+      try {
+        await closeSink();
+      } catch (e) {
+        _logDownloadStorageDebug(
+          'Ignoring error closing download sink after stream error: $e',
+        );
+      }
       if (!completer.isCompleted) {
         completer.completeError(error, stack);
       }
     },
     onDone: () async {
-      await closeSink();
-      if (cancelToken.cancelled) return;
-      if (await target.exists()) {
-        await target.delete();
-      }
-      await partFile.rename(finalPath);
-      final finalSize = await target.length();
-      onProgress?.call(finalSize, finalSize);
-      if (!completer.isCompleted) {
-        completer.complete(
-          DownloadFileResult(finalPath: finalPath, bytes: finalSize),
-        );
+      try {
+        await closeSink();
+        if (cancelToken.cancelled) return;
+        if (await target.exists()) {
+          await target.delete();
+        }
+        await partFile.rename(finalPath);
+        final finalSize = await target.length();
+        if (!completer.isCompleted) {
+          completer.complete(
+            DownloadFileResult(finalPath: finalPath, bytes: finalSize),
+          );
+        }
+      } catch (e, st) {
+        if (!completer.isCompleted) {
+          completer.completeError(e, st);
+        }
       }
     },
     cancelOnError: true,

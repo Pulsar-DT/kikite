@@ -18,6 +18,11 @@ import 'package:material_ui/material_ui.dart' hide RepeatMode;
 
 import '../helpers/fake_player_service.dart';
 
+Future<void> _pumpFrames(WidgetTester tester) async {
+  await tester.pump();
+  await tester.pump(const Duration(milliseconds: 350));
+}
+
 Future<AppDatabase> _seedDb() async {
   final db = AppDatabase(NativeDatabase.memory());
   await db.upsertServer(
@@ -99,7 +104,7 @@ void main() {
       await tester.pumpAndSettle();
 
       await tester.tap(find.text('Static Bloom').first);
-      await tester.pumpAndSettle();
+      await _pumpFrames(tester);
 
       expect(fake.openPlaylistCount, 1);
       expect(fake.playing, isTrue);
@@ -109,10 +114,10 @@ void main() {
       expect(find.text('MAX'), findsOneWidget);
 
       await tester.tap(find.byType(QualityChip));
-      await tester.pumpAndSettle();
+      await _pumpFrames(tester);
       expect(find.text('Streaming quality'), findsOneWidget);
       await tester.tap(find.text('High · 320 MP3'));
-      await tester.pumpAndSettle();
+      await _pumpFrames(tester);
       expect(fake.openPlaylistCount, 1);
 
       final windowCalls = <MethodCall>[];
@@ -131,20 +136,20 @@ void main() {
       );
 
       await tester.sendKeyEvent(LogicalKeyboardKey.keyF);
-      await tester.pumpAndSettle();
+      await _pumpFrames(tester);
       expect(find.byType(ExpandedPlayerOverlay), findsOneWidget);
       expect(find.text('NOW PLAYING'), findsOneWidget);
       expect(find.text('Queue (2)'), findsOneWidget);
       expect(find.text('Lyrics'), findsOneWidget);
 
       await tester.sendKeyEvent(LogicalKeyboardKey.keyF);
-      await tester.pumpAndSettle();
+      await _pumpFrames(tester);
       expect(find.byIcon(LucideIcons.minimize2), findsOneWidget);
       expect(windowCalls.last.method, 'setFullscreen');
       expect(windowCalls.last.arguments, isTrue);
 
       await tester.sendKeyEvent(LogicalKeyboardKey.keyF);
-      await tester.pumpAndSettle();
+      await _pumpFrames(tester);
       expect(find.byType(ExpandedPlayerOverlay), findsNothing);
       expect(windowCalls.last.method, 'setFullscreen');
       expect(windowCalls.last.arguments, isFalse);
@@ -186,14 +191,14 @@ void main() {
       await tester.tap(find.text('Night Roads').first);
       await tester.pumpAndSettle();
       await tester.tap(find.text('Play').first);
-      await tester.pumpAndSettle();
+      await _pumpFrames(tester);
 
       expect(find.byType(MiniPlayerCard), findsOneWidget);
       expect(find.byType(QualityChip), findsOneWidget);
       expect(find.byIcon(Icons.pause_rounded), findsOneWidget);
 
       await tester.tap(find.byType(MiniPlayerCard));
-      await tester.pumpAndSettle();
+      await _pumpFrames(tester);
       expect(find.text('NOW PLAYING'), findsOneWidget);
       expect(find.byTooltip('Queue (2)'), findsOneWidget);
       expect(find.byTooltip('Lyrics'), findsOneWidget);
@@ -203,7 +208,7 @@ void main() {
       expect(find.byIcon(LucideIcons.minimize2), findsNothing);
 
       await tester.tap(find.byTooltip('Queue (2)'));
-      await tester.pumpAndSettle();
+      await _pumpFrames(tester);
       expect(find.byType(QueuePanel), findsOneWidget);
       expect(find.text('Play queue'), findsOneWidget);
       expect(find.text('Clear up next'), findsOneWidget);
@@ -358,6 +363,8 @@ void main() {
       await tester.pumpAndSettle();
 
       final cardFinder = find.byType(AlbumCard).first;
+      await tester.ensureVisible(cardFinder);
+      await tester.pumpAndSettle();
       final cardCenter = tester.getCenter(cardFinder);
       final gesture = await tester.createGesture(
         kind: PointerDeviceKind.mouse,
@@ -379,19 +386,22 @@ void main() {
           matching: find.text('Play'),
         ),
       );
-      await tester.pumpAndSettle();
+      await _pumpFrames(tester);
       await tester.tap(find.text('CENTERSTAGE'));
-      await tester.pumpAndSettle();
+      await _pumpFrames(tester);
       expect(find.byType(ExpandedPlayerOverlay), findsOneWidget);
 
       final chipFinder = find.byType(QualityChip).last;
       expect(chipFinder, findsOneWidget);
       await tester.tap(chipFinder);
-      await tester.pumpAndSettle();
+      await _pumpFrames(tester);
       expect(find.textContaining('Direct Stream · FLAC · 1024 kbps'), findsOneWidget);
 
       await tester.tap(find.byIcon(LucideIcons.x).last);
-      await tester.pumpAndSettle();
+      await _pumpFrames(tester);
+
+      await tester.tap(find.text('Queue (2)'));
+      await _pumpFrames(tester);
 
       final queueItemFinder = find.text('VOGUE').last;
       final queueCenter = tester.getCenter(queueItemFinder);
@@ -402,7 +412,7 @@ void main() {
       await qGesture.addPointer(location: queueCenter);
       await qGesture.down(queueCenter);
       await qGesture.up();
-      await tester.pumpAndSettle();
+      await _pumpFrames(tester);
       await qGesture.removePointer();
 
       expect(find.text('Play now'), findsOneWidget);

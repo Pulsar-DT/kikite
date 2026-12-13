@@ -7,6 +7,8 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../app/providers.dart';
+import '../../app/router.dart';
+import '../../app/shell.dart';
 import '../../features/player/player_widgets.dart';
 import '../theme/tokens.dart';
 
@@ -29,13 +31,81 @@ const List<DesktopShortcutDescriptor> desktopShortcutReference = [
   DesktopShortcutDescriptor('M', 'Mute / Unmute'),
   DesktopShortcutDescriptor('S', 'Toggle shuffle'),
   DesktopShortcutDescriptor('R', 'Cycle repeat mode'),
+  DesktopShortcutDescriptor('Q', 'Toggle queue panel'),
   DesktopShortcutDescriptor('F', 'Toggle expanded / fullscreen player'),
+  DesktopShortcutDescriptor('Ctrl/Cmd + K or /', 'Command Center / Search'),
+  DesktopShortcutDescriptor('Alt + Left / Right', 'Navigate back / forward'),
   DesktopShortcutDescriptor('Esc', 'Step back player view'),
 ];
 
 /// Returns `true` when running on a desktop operating system (`Linux`, `Windows`, `macOS`).
 bool get isDesktopOS =>
     !kIsWeb && (Platform.isLinux || Platform.isWindows || Platform.isMacOS);
+
+bool _isModalOverlayRoute(Route<dynamic>? route) =>
+    route is PopupRoute || (route is ModalRoute && route is! PageRoute);
+
+/// Returns `true` when a modal dialog, bottom sheet, or popup menu is currently open.
+bool _isModalRouteOpen(BuildContext? ctx) {
+  final focusCtx = FocusManager.instance.primaryFocus?.context;
+  if (focusCtx != null) {
+    final focusRoute = ModalRoute.of(focusCtx);
+    if (_isModalOverlayRoute(focusRoute)) {
+      return true;
+    }
+  }
+
+  final nav =
+      rootNavigatorKey.currentState ??
+      (ctx != null ? Navigator.maybeOf(ctx) : null);
+  if (nav != null && nav.canPop()) {
+    Route<dynamic>? topRoute;
+    nav.popUntil((route) {
+      topRoute = route;
+      return true;
+    });
+    if (_isModalOverlayRoute(topRoute)) {
+      return true;
+    }
+  }
+
+  return false;
+}
+
+bool _isInteractiveWidget(Widget widget) =>
+    widget is ButtonStyleButton ||
+    widget is IconButton ||
+    widget is InkWell ||
+    widget is Switch ||
+    widget is Checkbox ||
+    widget is Radio ||
+    widget is Slider ||
+    widget is DropdownButton ||
+    widget is PopupMenuButton ||
+    widget is MenuItemButton ||
+    widget is EditableText;
+
+/// Returns `true` when keyboard focus is inside an interactive control that
+/// consumes `Space` or arrow keys (buttons, sliders, switches, menus, inputs).
+bool _isInteractiveControlFocused() {
+  final ctx = FocusManager.instance.primaryFocus?.context;
+  if (ctx == null) return false;
+  if (_isInteractiveWidget(ctx.widget)) return true;
+
+  var found = false;
+  ctx.visitAncestorElements((element) {
+    final w = element.widget;
+    if (_isInteractiveWidget(w)) {
+      found = true;
+      return false;
+    }
+    if (w is Navigator || w is FocusScope) {
+      return false;
+    }
+    return true;
+  });
+  return found;
+}
 
 KeyEventResult handleDesktopKeyEvent({
   required KeyEvent event,
@@ -45,21 +115,78 @@ KeyEventResult handleDesktopKeyEvent({
   required bool Function() isTextInputFocused,
   required double Function() getPreMuteVolume,
   required void Function(double volume) setPreMuteVolume,
+  bool Function()? onNavigateBack,
+  bool Function()? onNavigateForward,
 }) {
   if (!isDesktopOS && !kIsWeb) return KeyEventResult.ignored;
   if (event is! KeyDownEvent && event is! KeyRepeatEvent) {
     return KeyEventResult.ignored;
   }
-  if (isTextInputFocused()) return KeyEventResult.ignored;
-
-  final hw = HardwareKeyboard.instance;
-  if (hw.isControlPressed || hw.isAltPressed || hw.isMetaPressed) {
+  if (_isModalRouteOpen(context)) {
     return KeyEventResult.ignored;
   }
 
+  final hw = HardwareKeyboard.instance;
   final isRepeat = event is KeyRepeatEvent;
   final key = event.logicalKey;
+  final ctrlOrMeta = hw.isControlPressed || hw.isMetaPressed;
+  final alt = hw.isAltPressed;
   final shift = hw.isShiftPressed;
+
+  if (!isRepeat &&
+      ctrlOrMeta &&
+      !alt &&
+      !shift &&
+      key == LogicalKeyboardKey.keyK) {
+    if (ref.read(playerSurfaceProvider) != PlayerSurfaceMode.mini) {
+      ref.read(playerSurfaceProvider.notifier).collapseToMini();
+    }
+    final width = MediaQuery.sizeOf(context).width;
+    final isDesktopShell = AppLayoutClass.fromWidth(width).isDesktopShell;
+    final showTopSearch = ref.read(settingsProvider).showDesktopTopSearchBar;
+    if (isDesktopShell && showTopSearch) {
+      final navCtx = rootNavigatorKey.currentContext;
+      if (navCtx != null && navCtx.mounted) {
+        unawaited(showCommandCenterDialog(navCtx, ref));
+        return KeyEventResult.handled;
+      }
+    }
+    ref.read(routerProvider).go('/search');
+    return KeyEventResult.handled;
+  }
+
+  if (!isRepeat &&
+      alt &&
+      !ctrlOrMeta &&
+      !shift &&
+      key == LogicalKeyboardKey.arrowLeft) {
+    final router = ref.read(routerProvider);
+    if (router.canPop()) {
+      router.pop();
+      return KeyEventResult.handled;
+    }
+    if (onNavigateBack != null && onNavigateBack()) {
+      return KeyEventResult.handled;
+    }
+    return KeyEventResult.ignored;
+  }
+
+  if (!isRepeat &&
+      alt &&
+      !ctrlOrMeta &&
+      !shift &&
+      key == LogicalKeyboardKey.arrowRight) {
+    if (onNavigateForward != null && onNavigateForward()) {
+      return KeyEventResult.handled;
+    }
+    return KeyEventResult.ignored;
+  }
+
+  if (isTextInputFocused()) return KeyEventResult.ignored;
+
+  if (ctrlOrMeta || alt) {
+    return KeyEventResult.ignored;
+  }
 
   void seekBy(Duration delta) {
     if (!hasTrack) return;
@@ -105,6 +232,15 @@ KeyEventResult handleDesktopKeyEvent({
   }
   if (shift) return KeyEventResult.ignored;
 
+  final isArrowKey =
+      key == LogicalKeyboardKey.arrowLeft ||
+      key == LogicalKeyboardKey.arrowRight ||
+      key == LogicalKeyboardKey.arrowUp ||
+      key == LogicalKeyboardKey.arrowDown;
+  if (isArrowKey && _isInteractiveControlFocused()) {
+    return KeyEventResult.ignored;
+  }
+
   if (key == LogicalKeyboardKey.arrowLeft) {
     seekBy(const Duration(seconds: -5));
     return KeyEventResult.handled;
@@ -132,7 +268,13 @@ KeyEventResult handleDesktopKeyEvent({
 
   if (isRepeat) return KeyEventResult.ignored;
 
-  if (key == LogicalKeyboardKey.space || key == LogicalKeyboardKey.keyK) {
+  if (key == LogicalKeyboardKey.space) {
+    if (_isInteractiveControlFocused()) return KeyEventResult.ignored;
+    if (!hasTrack) return KeyEventResult.ignored;
+    unawaited(ref.read(playbackControllerProvider).togglePlayPause());
+    return KeyEventResult.handled;
+  }
+  if (key == LogicalKeyboardKey.keyK) {
     if (!hasTrack) return KeyEventResult.ignored;
     unawaited(ref.read(playbackControllerProvider).togglePlayPause());
     return KeyEventResult.handled;
@@ -157,6 +299,33 @@ KeyEventResult handleDesktopKeyEvent({
   if (key == LogicalKeyboardKey.keyR) {
     if (!hasTrack) return KeyEventResult.ignored;
     unawaited(ref.read(playbackControllerProvider).cycleRepeatMode());
+    return KeyEventResult.handled;
+  }
+  if (key == LogicalKeyboardKey.keyQ) {
+    final width = MediaQuery.sizeOf(context).width;
+    if (width < AppLayoutClass.compactMax) return KeyEventResult.ignored;
+    final surface = ref.read(playerSurfaceProvider);
+    if (surface == PlayerSurfaceMode.mini) {
+      if (AppLayoutClass.fromWidth(width).isDesktopShell) {
+        final open = ref.read(settingsProvider).rightPanelOpen;
+        unawaited(
+          ref.read(settingsProvider.notifier).setRightPanelOpen(!open),
+        );
+        return KeyEventResult.handled;
+      }
+      final navCtx = rootNavigatorKey.currentContext;
+      if (navCtx != null && navCtx.mounted) {
+        unawaited(showDesktopQueuePopover(navCtx));
+        return KeyEventResult.handled;
+      }
+    }
+    return KeyEventResult.ignored;
+  }
+  if (key == LogicalKeyboardKey.slash) {
+    if (ref.read(playerSurfaceProvider) != PlayerSurfaceMode.mini) {
+      ref.read(playerSurfaceProvider.notifier).collapseToMini();
+    }
+    ref.read(routerProvider).go('/search');
     return KeyEventResult.handled;
   }
   if (key == LogicalKeyboardKey.escape) {

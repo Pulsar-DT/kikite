@@ -51,30 +51,33 @@ class AdminSectionCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final c = context.colors;
-    return Container(
-      padding: const EdgeInsets.all(AppTokens.spaceLg),
-      decoration: BoxDecoration(
-        color: c.elevated,
+    return Material(
+      color: c.elevated,
+      shape: RoundedRectangleBorder(
         borderRadius: BorderRadius.circular(AppTokens.radiusLg),
-        border: Border.all(color: c.line),
+        side: BorderSide(color: c.line),
       ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Row(
-            children: [
-              Expanded(
-                child: Text(
-                  title,
-                  style: Theme.of(context).textTheme.titleMedium,
+      clipBehavior: Clip.antiAlias,
+      child: Padding(
+        padding: const EdgeInsets.all(AppTokens.spaceLg),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    title,
+                    style: Theme.of(context).textTheme.titleMedium,
+                  ),
                 ),
-              ),
-              ?trailing,
-            ],
-          ),
-          const SizedBox(height: AppTokens.spaceMd),
-          child,
-        ],
+                ?trailing,
+              ],
+            ),
+            const SizedBox(height: AppTokens.spaceMd),
+            child,
+          ],
+        ),
       ),
     );
   }

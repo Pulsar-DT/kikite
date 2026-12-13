@@ -2,6 +2,13 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/foundation.dart';
+import 'package:kikite/core/logging/app_logger.dart';
+
+void _logWakeLockDebug(String message) {
+  if (kDebugMode) {
+    debugPrint(AppLogger.redactText('[wake-lock] $message'));
+  }
+}
 
 typedef WakeLockProcessStarter =
     Future<Process> Function(String executable, List<String> arguments);
@@ -88,8 +95,9 @@ class DesktopWakeLockService {
           }
         }),
       );
-    } catch (_) {
+    } catch (e) {
       // Host environment may lack systemd-inhibit/caffeinate (containers/CI).
+      _logWakeLockDebug('Failed to start wake-lock process ($executable): $e');
       _inhibitProcess = null;
     }
   }
@@ -100,7 +108,9 @@ class DesktopWakeLockService {
     if (proc == null) return;
     try {
       proc.kill(ProcessSignal.sigterm);
-    } catch (_) {}
+    } catch (e) {
+      _logWakeLockDebug('Ignoring error terminating wake-lock process: $e');
+    }
   }
 
   /// Releases any held sleep inhibitor process.

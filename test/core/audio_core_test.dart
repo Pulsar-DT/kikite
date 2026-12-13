@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:math';
 import 'dart:typed_data';
 
@@ -5,10 +6,13 @@ import 'package:flutter/painting.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:kikite/core/api/subsonic_auth.dart';
 import 'package:kikite/core/api/subsonic_models.dart';
+import 'package:kikite/core/audio/mobile_audio_player_service.dart';
 import 'package:kikite/core/audio/playback_controller.dart';
 import 'package:kikite/core/audio/playback_quality.dart';
 import 'package:kikite/core/audio/queue_engine.dart';
 import 'package:kikite/core/audio/scrobble_tracker.dart';
+import 'package:kikite/core/cast/cast_bridge.dart';
+import 'package:kikite/core/cast/cast_controller.dart';
 import 'package:kikite/core/theme/ambience.dart';
 
 import '../helpers/fake_player_service.dart';
@@ -36,6 +40,138 @@ const _testServer = ServerConfig(
   authMode: AuthMode.apiKey,
   credential: 'secret-key',
 );
+
+class _FakeCastBridge implements CastBridge {
+  final StreamController<List<CastDeviceInfo>> devicesCtrl =
+      StreamController<List<CastDeviceInfo>>.broadcast();
+  final StreamController<CastSessionSnapshot> sessionCtrl =
+      StreamController<CastSessionSnapshot>.broadcast();
+  final StreamController<CastMediaStatusSnapshot?> mediaCtrl =
+      StreamController<CastMediaStatusSnapshot?>.broadcast();
+  final StreamController<Duration> positionCtrl =
+      StreamController<Duration>.broadcast();
+
+  final List<String> ops = [];
+  int loadedStartIndex = 0;
+
+  @override
+  bool get isSupported => true;
+
+  @override
+  Stream<List<CastDeviceInfo>> get devicesStream => devicesCtrl.stream;
+
+  @override
+  Stream<CastSessionSnapshot> get sessionStream => sessionCtrl.stream;
+
+  @override
+  Stream<CastMediaStatusSnapshot?> get mediaStatusStream => mediaCtrl.stream;
+
+  @override
+  Stream<Duration> get positionStream => positionCtrl.stream;
+
+  @override
+  Future<void> initialize() async {}
+
+  @override
+  Future<void> startDiscovery({bool activeScan = false}) async {}
+
+  @override
+  Future<void> stopDiscovery() async {}
+
+  @override
+  Future<bool> connect(CastDeviceInfo device) async {
+    ops.add('connect:${device.id}');
+    sessionCtrl.add(
+      CastSessionSnapshot(
+        phase: CastConnectionPhase.connected,
+        device: device,
+      ),
+    );
+    return true;
+  }
+
+  @override
+  Future<void> disconnect({bool stopCasting = true}) async {
+    ops.add('disconnect:$stopCasting');
+    sessionCtrl.add(
+      const CastSessionSnapshot(phase: CastConnectionPhase.disconnected),
+    );
+  }
+
+  @override
+  Future<void> loadQueue(
+    List<CastQueueEntry> items, {
+    required int startIndex,
+    Duration startPosition = Duration.zero,
+    RepeatMode repeatMode = RepeatMode.off,
+  }) async {
+    loadedStartIndex = startIndex;
+    ops.add('loadQueue:${items.length}:$startIndex');
+    mediaCtrl.add(
+      CastMediaStatusSnapshot(
+        playerState: CastMediaPlayerPhase.playing,
+        activeTrackIndex: startIndex,
+      ),
+    );
+  }
+
+  @override
+  Future<void> play() async {
+    ops.add('play');
+    mediaCtrl.add(
+      CastMediaStatusSnapshot(
+        playerState: CastMediaPlayerPhase.playing,
+        activeTrackIndex: loadedStartIndex,
+      ),
+    );
+  }
+
+  @override
+  Future<void> pause() async {
+    ops.add('pause');
+    mediaCtrl.add(
+      CastMediaStatusSnapshot(
+        playerState: CastMediaPlayerPhase.paused,
+        activeTrackIndex: loadedStartIndex,
+      ),
+    );
+  }
+
+  @override
+  Future<void> seek(Duration position) async {
+    ops.add('seek:${position.inSeconds}');
+    positionCtrl.add(position);
+  }
+
+  @override
+  Future<void> next() async {
+    ops.add('next');
+  }
+
+  @override
+  Future<void> previous() async {
+    ops.add('previous');
+  }
+
+  @override
+  Future<void> jumpToItemAt(int index) async {
+    loadedStartIndex = index;
+    ops.add('jump:$index');
+  }
+
+  @override
+  Future<void> setVolume(double volume01) async {
+    ops.add('volume:$volume01');
+  }
+
+  @override
+  Future<void> dispose() async {
+    await devicesCtrl.close();
+    await sessionCtrl.close();
+    await mediaCtrl.close();
+    await positionCtrl.close();
+  }
+}
 
 void main() {
   group('QueueEngine', () {
@@ -483,6 +619,151 @@ void main() {
         AudioQualityPreset.fromId('aac_256'),
         AudioQualityPreset.mp3_320,
       );
+    });
+  });
+
+  group('computeReplayGainScale', () {
+    test('returns 1.0 when mode is off or metadata is missing', () {
+      const info = ReplayGainInfo(
+        trackGain: -6.0,
+        albumGain: -8.0,
+        trackPeak: 0.95,
+      );
+      expect(computeReplayGainScale(info, ReplayGainMode.off), 1.0);
+      expect(computeReplayGainScale(null, ReplayGainMode.auto), 1.0);
+      expect(
+        computeReplayGainScale(const ReplayGainInfo(), ReplayGainMode.auto),
+        1.0,
+      );
+    });
+
+    test('computes linear scale from trackGain and falls back to albumGain', () {
+      const trackInfo = ReplayGainInfo(trackGain: -6.0, albumGain: -12.0);
+      expect(
+        computeReplayGainScale(trackInfo, ReplayGainMode.auto),
+        closeTo(0.5012, 0.001),
+      );
+
+      const albumOnly = ReplayGainInfo(albumGain: -6.0);
+      expect(
+        computeReplayGainScale(albumOnly, ReplayGainMode.auto),
+        closeTo(0.5012, 0.001),
+      );
+    });
+
+    test('prefers albumGain when preferAlbum is true and falls back to trackGain', () {
+      const both = ReplayGainInfo(trackGain: -6.0, albumGain: -12.0);
+      expect(
+        computeReplayGainScale(both, ReplayGainMode.auto, preferAlbum: true),
+        closeTo(0.2512, 0.001),
+      );
+
+      const trackOnly = ReplayGainInfo(trackGain: -6.0);
+      expect(
+        computeReplayGainScale(
+          trackOnly,
+          ReplayGainMode.auto,
+          preferAlbum: true,
+        ),
+        closeTo(0.5012, 0.001),
+      );
+    });
+
+    test('clamps against peak to avoid clipping and bounds to [0.0, 1.0]', () {
+      const highPeak = ReplayGainInfo(trackGain: -1.0, trackPeak: 1.25);
+      // 10^(-1/20) ~= 0.8913, but 1.0 / 1.25 = 0.8 prevents clipping.
+      expect(
+        computeReplayGainScale(highPeak, ReplayGainMode.auto),
+        closeTo(0.8, 0.0001),
+      );
+
+      const positiveGain = ReplayGainInfo(trackGain: 6.0);
+      expect(computeReplayGainScale(positiveGain, ReplayGainMode.auto), 1.0);
+
+      const albumPeakClamp = ReplayGainInfo(albumGain: 0.0, albumPeak: 2.0);
+      expect(
+        computeReplayGainScale(
+          albumPeakClamp,
+          ReplayGainMode.auto,
+          preferAlbum: true,
+        ),
+        closeTo(0.5, 0.0001),
+      );
+    });
+  });
+
+  group('Sleep timer with Chromecast', () {
+    test('timed sleep timer pauses active Cast playback', () async {
+      final fakePlayer = FakePlayerService();
+      final bridge = _FakeCastBridge();
+      final cast = CastController(bridge: bridge);
+      final ctrl = PlaybackController(
+        player: fakePlayer,
+        castController: cast,
+        getServer: () => _testServer,
+        getClient: () => null,
+        getQualityPreset: () => AudioQualityPreset.max,
+        getReplayGainMode: () => ReplayGainMode.off,
+        getGaplessEnabled: () => true,
+      );
+
+      await ctrl.playTracks([_track('a'), _track('b')]);
+      final connected = await ctrl.connectCastDevice(
+        const CastDeviceInfo(id: 'cast-1', name: 'Living Room'),
+      );
+      expect(connected, isTrue);
+      expect(cast.state.isConnected, isTrue);
+      expect(ctrl.state.playing, isTrue);
+
+      ctrl.setSleepTimer(const Duration(seconds: 1));
+      await Future<void>.delayed(const Duration(milliseconds: 1200));
+
+      expect(bridge.ops, contains('pause'));
+      expect(ctrl.state.playing, isFalse);
+      expect(ctrl.state.sleepTimerMode, SleepTimerMode.off);
+      expect(ctrl.state.sleepRemaining, isNull);
+
+      await ctrl.dispose();
+      await cast.dispose();
+      await fakePlayer.dispose();
+    });
+
+    test('end-of-track sleep timer pauses active Cast playback on track switch', () async {
+      final fakePlayer = FakePlayerService();
+      final bridge = _FakeCastBridge();
+      final cast = CastController(bridge: bridge);
+      final ctrl = PlaybackController(
+        player: fakePlayer,
+        castController: cast,
+        getServer: () => _testServer,
+        getClient: () => null,
+        getQualityPreset: () => AudioQualityPreset.max,
+        getReplayGainMode: () => ReplayGainMode.off,
+        getGaplessEnabled: () => true,
+      );
+
+      await ctrl.playTracks([_track('a'), _track('b')]);
+      final connected = await ctrl.connectCastDevice(
+        const CastDeviceInfo(id: 'cast-1', name: 'Living Room'),
+      );
+      expect(connected, isTrue);
+
+      ctrl.setSleepEndOfTrack();
+      bridge.mediaCtrl.add(
+        const CastMediaStatusSnapshot(
+          playerState: CastMediaPlayerPhase.playing,
+          activeTrackIndex: 1,
+        ),
+      );
+      await Future<void>.delayed(const Duration(milliseconds: 30));
+
+      expect(bridge.ops, contains('pause'));
+      expect(ctrl.state.playing, isFalse);
+      expect(ctrl.state.sleepTimerMode, SleepTimerMode.off);
+
+      await ctrl.dispose();
+      await cast.dispose();
+      await fakePlayer.dispose();
     });
   });
 }

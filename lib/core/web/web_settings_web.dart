@@ -1,7 +1,14 @@
 import 'dart:js_interop';
 import 'dart:js_interop_unsafe';
 
+import 'package:flutter/foundation.dart';
+import 'package:kikite/core/logging/app_logger.dart';
+
 import 'web_settings.dart';
+
+void _logWebSettingsWarn(String message) {
+  debugPrint(AppLogger.redactText('[web-settings] WARN $message'));
+}
 
 WebRuntimeSettings loadWebRuntimeSettings() {
   try {
@@ -21,17 +28,34 @@ WebRuntimeSettings loadWebRuntimeSettings() {
       });
       return WebRuntimeSettings.fromMap(map);
     }
-  } catch (_) {
+  } catch (e) {
     // Ignore malformed JS config object and fall back to normal onboarding.
+    _logWebSettingsWarn('Ignoring malformed JS runtime settings object: $e');
   }
   return const WebRuntimeSettings();
 }
 
+const Set<String> _allowedExternalSchemes = {
+  'kikite',
+  'kikitedev',
+  'dino',
+  'dinodev',
+  'https',
+  'http',
+};
+
 void openExternalUrl(String url) {
   final trimmed = url.trim();
   if (trimmed.isEmpty) return;
+  final parsed = Uri.tryParse(trimmed);
+  if (parsed == null) return;
+  final scheme = parsed.scheme.toLowerCase();
+  if (!_allowedExternalSchemes.contains(scheme)) return;
+  if ((scheme == 'http' || scheme == 'https') && parsed.host.isEmpty) return;
   try {
     final loc = globalContext.getProperty('location'.toJS) as JSObject?;
-    loc?.setProperty('href'.toJS, trimmed.toJS);
-  } catch (_) {}
+    loc?.setProperty('href'.toJS, parsed.toString().toJS);
+  } catch (e) {
+    _logWebSettingsWarn('Failed to navigate to external URL: $e');
+  }
 }

@@ -27,8 +27,19 @@ Future<void> setWebFullscreen(bool fullscreen) async {
 }
 
 bool openWebUrl(String url) {
+  final parsed = Uri.tryParse(url.trim());
+  if (parsed == null) return false;
+  final scheme = parsed.scheme.toLowerCase();
+  if ((scheme != 'http' && scheme != 'https') || parsed.host.isEmpty) {
+    return false;
+  }
   try {
-    globalContext.callMethod<JSAny?>('open'.toJS, url.toJS, '_blank'.toJS);
+    globalContext.callMethod<JSAny?>(
+      'open'.toJS,
+      parsed.toString().toJS,
+      '_blank'.toJS,
+      'noopener,noreferrer'.toJS,
+    );
     return true;
   } catch (_) {
     return false;

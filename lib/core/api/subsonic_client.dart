@@ -4,6 +4,8 @@ import 'dart:io';
 
 import 'package:http/http.dart' as http;
 
+import '../logging/app_logger.dart';
+import '../mix/mix_engine.dart';
 import 'subsonic_auth.dart';
 import 'subsonic_models.dart';
 
@@ -33,12 +35,25 @@ class SubsonicClient {
     http.Client? httpClient,
     this.timeout = const Duration(seconds: 30),
     this.preferFormPost = false,
-  }) : _http = httpClient ?? http.Client();
+    this.logger,
+  }) : _http = httpClient ?? http.Client(),
+       _ownsHttpClient = httpClient == null;
 
   final ServerConfig server;
   final http.Client _http;
+  final bool _ownsHttpClient;
   final Duration timeout;
   final bool preferFormPost;
+  final AppLogger? logger;
+
+  static const int _slowRequestThresholdMs = 1500;
+
+  /// Closes the underlying HTTP client when owned by this [SubsonicClient].
+  void close() {
+    if (_ownsHttpClient) {
+      _http.close();
+    }
+  }
 
   Future<Map<String, dynamic>> call(
     String endpoint, {
@@ -67,7 +82,7 @@ class SubsonicClient {
     if (usePost) {
       final postUri = baseUri.replace(path: '${baseUri.path}/rest/$cleanEndpoint');
       final formBody = _encodeQuery(authParams, multiParams);
-      return _performPost(_http, postUri, formBody, timeout);
+      return _performPost(_http, postUri, formBody, timeout, logger: logger);
     }
 
     final uri = multiParams.isEmpty
@@ -80,7 +95,7 @@ class SubsonicClient {
             query: _encodeQuery(authParams, multiParams),
           );
 
-    return _performGet(_http, uri, timeout);
+    return _performGet(_http, uri, timeout, logger: logger);
   }
 
   /// Calls an unauthenticated public Subsonic/Onzoku endpoint (e.g. `getShare.view`).
@@ -204,15 +219,22 @@ class SubsonicClient {
   static Future<Map<String, dynamic>> _performGet(
     http.Client client,
     Uri uri,
-    Duration timeout,
-  ) => _sendRequest(() => client.get(uri).timeout(timeout));
+    Duration timeout, {
+    AppLogger? logger,
+  }) => _sendRequest(
+    () => client.get(uri).timeout(timeout),
+    uri: uri,
+    method: 'GET',
+    logger: logger,
+  );
 
   static Future<Map<String, dynamic>> _performPost(
     http.Client client,
     Uri uri,
     String formBody,
-    Duration timeout,
-  ) => _sendRequest(
+    Duration timeout, {
+    AppLogger? logger,
+  }) => _sendRequest(
     () => client
         .post(
           uri,
@@ -220,35 +242,64 @@ class SubsonicClient {
           body: formBody,
         )
         .timeout(timeout),
+    uri: uri,
+    method: 'POST',
+    logger: logger,
   );
 
   static Future<Map<String, dynamic>> _sendRequest(
-    Future<http.Response> Function() send,
-  ) async {
+    Future<http.Response> Function() send, {
+    required Uri uri,
+    required String method,
+    AppLogger? logger,
+  }) async {
+    final sw = Stopwatch()..start();
     http.Response resp;
     try {
       resp = await send();
     } on TimeoutException {
+      sw.stop();
+      logger?.warn(
+        '[api] $method ${AppLogger.redactUri(uri)} timed out after ${sw.elapsedMilliseconds}ms',
+      );
       throw const SubsonicException(
         code: 0,
         message: 'Request timed out after 30s',
         isNetworkError: true,
       );
     } on SocketException catch (e) {
+      sw.stop();
+      logger?.warn(
+        '[api] $method ${AppLogger.redactUri(uri)} network error (${sw.elapsedMilliseconds}ms): ${e.message}',
+      );
       throw SubsonicException(
         code: 0,
         message: 'Server unreachable: ${e.message}',
         isNetworkError: true,
       );
     } on http.ClientException catch (e) {
+      sw.stop();
+      logger?.warn(
+        '[api] $method ${AppLogger.redactUri(uri)} client error (${sw.elapsedMilliseconds}ms): ${e.message}',
+      );
       throw SubsonicException(
         code: 0,
         message: 'Network error: ${e.message}',
         isNetworkError: true,
       );
     }
+    sw.stop();
+    final elapsedMs = sw.elapsedMilliseconds;
+    if (elapsedMs > _slowRequestThresholdMs) {
+      logger?.warn(
+        '[api] Slow $method ${AppLogger.redactUri(uri)} (${elapsedMs}ms, HTTP ${resp.statusCode})',
+      );
+    }
 
     if (resp.statusCode >= 500) {
+      logger?.error(
+        '[api] $method ${AppLogger.redactUri(uri)} failed: HTTP ${resp.statusCode}',
+      );
       throw SubsonicException(
         code: 0,
         message: 'HTTP ${resp.statusCode} from server',
@@ -256,6 +307,9 @@ class SubsonicClient {
       );
     }
     if (resp.statusCode == 401 || resp.statusCode == 403) {
+      logger?.error(
+        '[api] Auth failure HTTP ${resp.statusCode} on $method ${AppLogger.redactUri(uri)}',
+      );
       throw SubsonicException(
         code: resp.statusCode == 401 ? 40 : 50,
         message: 'HTTP ${resp.statusCode} authentication failed',
@@ -270,6 +324,9 @@ class SubsonicClient {
       }
       decoded = body;
     } on FormatException catch (e) {
+      logger?.error(
+        '[api] Invalid JSON from $method ${AppLogger.redactUri(uri)} (HTTP ${resp.statusCode}): ${e.message}',
+      );
       throw SubsonicException(
         code: 0,
         message: 'Invalid server response: ${e.message}',
@@ -278,6 +335,9 @@ class SubsonicClient {
 
     final envelope = decoded['subsonic-response'];
     if (envelope is! Map<String, dynamic>) {
+      logger?.error(
+        '[api] Missing subsonic-response envelope from $method ${AppLogger.redactUri(uri)}',
+      );
       throw const SubsonicException(
         code: 0,
         message: 'Missing subsonic-response envelope',
@@ -288,7 +348,17 @@ class SubsonicClient {
       final code = (errObj?['code'] as num?)?.toInt() ?? 0;
       final msg =
           errObj?['message']?.toString() ?? 'Unknown OpenSubsonic error';
-      throw SubsonicException(code: code, message: msg);
+      final err = SubsonicException(code: code, message: msg);
+      if (err.isAuthError || err.isPermissionError) {
+        logger?.error(
+          '[api] Auth/permission error ($code) on $method ${AppLogger.redactUri(uri)}: $msg',
+        );
+      } else {
+        logger?.warn(
+          '[api] API error ($code) on $method ${AppLogger.redactUri(uri)}: $msg',
+        );
+      }
+      throw err;
     }
     return envelope;
   }
@@ -787,6 +857,21 @@ class SubsonicClient {
     throw const SubsonicException(code: 0, message: 'Share creation returned empty response');
   }
 
+  Future<void> updateShare({
+    required String id,
+    String? description,
+    int? expires,
+  }) async {
+    final params = <String, String>{'id': id};
+    if (description != null) {
+      params['description'] = description.trim();
+    }
+    if (expires != null) {
+      params['expires'] = expires.toString();
+    }
+    await call('updateShare', params: params);
+  }
+
   Future<void> deleteShare(String id) async {
     await call('deleteShare', params: {'id': id});
   }
@@ -847,45 +932,133 @@ class SubsonicClient {
       ..files.add(
         http.MultipartFile.fromBytes('file', bytes, filename: filename),
       );
-    http.StreamedResponse streamed;
+    http.Response resp;
     try {
-      streamed = await _http.send(req).timeout(const Duration(minutes: 5));
+      final streamed = await _http.send(req).timeout(const Duration(minutes: 5));
+      resp = await http.Response.fromStream(streamed).timeout(
+        const Duration(minutes: 1),
+      );
     } on TimeoutException {
+      logger?.error(
+        '[api] Upload timed out for "$filename" (${AppLogger.redactUri(uri)})',
+      );
       throw const SubsonicException(
         code: 0,
         message: 'Upload timed out',
         isNetworkError: true,
       );
     } on SocketException catch (e) {
+      logger?.error(
+        '[api] Upload network error for "$filename" (${AppLogger.redactUri(uri)}): ${e.message}',
+      );
       throw SubsonicException(
         code: 0,
         message: 'Upload network error: ${e.message}',
         isNetworkError: true,
       );
     } on http.ClientException catch (e) {
+      logger?.error(
+        '[api] Upload client error for "$filename" (${AppLogger.redactUri(uri)}): ${e.message}',
+      );
       throw SubsonicException(
         code: 0,
         message: 'Upload error: ${e.message}',
         isNetworkError: true,
       );
     }
-    final resp = await http.Response.fromStream(streamed);
     if (resp.statusCode == 404) {
+      logger?.warn(
+        '[api] Upload unsupported (HTTP 404) for "$filename" (${AppLogger.redactUri(uri)})',
+      );
       throw const SubsonicException(
         code: 0,
         message: 'Server does not support upload.view',
       );
     }
-    final decoded = jsonDecode(utf8.decode(resp.bodyBytes)) as Map<String, dynamic>;
-    final env = decoded['subsonic-response'] as Map<String, dynamic>? ?? const {};
-    if (env['status'] != 'ok') {
-      final errObj = env['error'] as Map<String, dynamic>?;
+    if (resp.statusCode == 401 || resp.statusCode == 403) {
+      logger?.error(
+        '[api] Upload auth failure (HTTP ${resp.statusCode}) for "$filename" (${AppLogger.redactUri(uri)})',
+      );
       throw SubsonicException(
-        code: (errObj?['code'] as num?)?.toInt() ?? 0,
-        message: errObj?['message']?.toString() ?? 'Upload failed',
+        code: resp.statusCode == 401 ? 40 : 50,
+        message: 'Upload authentication failed (HTTP ${resp.statusCode})',
       );
     }
-    final resBox = env['upload'] as Map<String, dynamic>? ?? env;
+    if (resp.statusCode == 413) {
+      logger?.warn(
+        '[api] Upload rejected (HTTP 413) for "$filename" (${AppLogger.redactUri(uri)})',
+      );
+      throw const SubsonicException(
+        code: 0,
+        message: 'Upload rejected: file too large (HTTP 413)',
+      );
+    }
+    if (resp.statusCode >= 500) {
+      logger?.error(
+        '[api] Upload failed (HTTP ${resp.statusCode}) for "$filename" (${AppLogger.redactUri(uri)})',
+      );
+      throw SubsonicException(
+        code: 0,
+        message: 'Upload failed: HTTP ${resp.statusCode} from server',
+        isNetworkError: true,
+      );
+    }
+
+    Map<String, dynamic> decoded;
+    try {
+      final body = jsonDecode(utf8.decode(resp.bodyBytes));
+      if (body is! Map<String, dynamic>) {
+        throw const FormatException('Root JSON is not an object');
+      }
+      decoded = body;
+    } on FormatException catch (e) {
+      logger?.error(
+        '[api] Upload invalid response (HTTP ${resp.statusCode}) for "$filename" (${AppLogger.redactUri(uri)}): ${e.message}',
+      );
+      if (resp.statusCode < 200 || resp.statusCode >= 300) {
+        throw SubsonicException(
+          code: 0,
+          message: 'Upload failed (HTTP ${resp.statusCode})',
+        );
+      }
+      throw SubsonicException(
+        code: 0,
+        message: 'Invalid upload response: ${e.message}',
+      );
+    }
+
+    final env = decoded['subsonic-response'];
+    if (env is! Map<String, dynamic>) {
+      logger?.error(
+        '[api] Upload missing envelope (HTTP ${resp.statusCode}) for "$filename" (${AppLogger.redactUri(uri)})',
+      );
+      throw SubsonicException(
+        code: 0,
+        message: resp.statusCode < 200 || resp.statusCode >= 300
+            ? 'Upload failed (HTTP ${resp.statusCode})'
+            : 'Missing subsonic-response envelope',
+      );
+    }
+    if (env['status'] != 'ok') {
+      final errObj = env['error'] as Map<String, dynamic>?;
+      final code = (errObj?['code'] as num?)?.toInt() ?? 0;
+      final msg = errObj?['message']?.toString() ?? 'Upload failed';
+      logger?.error(
+        '[api] Upload error ($code) for "$filename" (${AppLogger.redactUri(uri)}): $msg',
+      );
+      throw SubsonicException(code: code, message: msg);
+    }
+    if (resp.statusCode < 200 || resp.statusCode >= 300) {
+      logger?.error(
+        '[api] Upload failed (HTTP ${resp.statusCode}) for "$filename" (${AppLogger.redactUri(uri)})',
+      );
+      throw SubsonicException(
+        code: 0,
+        message: 'Upload failed (HTTP ${resp.statusCode})',
+      );
+    }
+    final rawUpload = env['upload'];
+    final resBox = rawUpload is Map<String, dynamic> ? rawUpload : env;
     return UploadResult.fromJson(resBox);
   }
 
@@ -1146,20 +1319,22 @@ class SubsonicClient {
     await call('onzoku/integrations/audiomuse/unlink');
   }
 
-  Future<List<OnzokuLyricProviderItem>> getLyricProviders() async {
+  Future<OnzokuLyricProviders> getLyricProvidersConfig() async {
     final env = await call('getLyricProviders');
     final box =
         env['onzokuLyricProviders'] as Map<String, dynamic>? ?? const {};
-    final raw = box['provider'] as List<dynamic>? ?? const [];
-    return raw
-        .whereType<Map<String, dynamic>>()
-        .map(OnzokuLyricProviderItem.fromJson)
-        .toList(growable: false);
+    return OnzokuLyricProviders.fromJson(box);
   }
 
-  Future<List<OnzokuLyricProviderItem>> setLyricProviders(
-    List<OnzokuLyricProviderItem> providers,
-  ) async {
+  Future<List<OnzokuLyricProviderItem>> getLyricProviders() async {
+    final cfg = await getLyricProvidersConfig();
+    return cfg.providers;
+  }
+
+  Future<OnzokuLyricProviders> setLyricProvidersConfig(
+    List<OnzokuLyricProviderItem> providers, {
+    bool? allowByModel,
+  }) async {
     final spec = providers
         .map((p) {
           final token =
@@ -1167,14 +1342,119 @@ class SubsonicClient {
           return p.enabled ? token : 'off:$token';
         })
         .join(',');
-    final env = await call('setLyricProviders', params: {'providers': spec});
+    final env = await call(
+      'setLyricProviders',
+      params: {
+        if (spec.isNotEmpty) 'providers': spec,
+        if (allowByModel != null) 'allowByModel': allowByModel.toString(),
+      },
+    );
     final box =
         env['onzokuLyricProviders'] as Map<String, dynamic>? ?? const {};
-    final raw = box['provider'] as List<dynamic>? ?? const [];
-    return raw
-        .whereType<Map<String, dynamic>>()
-        .map(OnzokuLyricProviderItem.fromJson)
-        .toList(growable: false);
+    return OnzokuLyricProviders.fromJson(box);
+  }
+
+  Future<List<OnzokuLyricProviderItem>> setLyricProviders(
+    List<OnzokuLyricProviderItem> providers, {
+    bool? allowByModel,
+  }) async {
+    final cfg = await setLyricProvidersConfig(
+      providers,
+      allowByModel: allowByModel,
+    );
+    return cfg.providers;
+  }
+
+  /// Fetches server-curated daily Quick Picks from Onzoku (`/rest/onzoku/getQuickPicks.view`).
+  Future<List<QuickPick>> getOnzokuQuickPicks({bool refresh = false}) async {
+    final env = await call(
+      'onzoku/getQuickPicks',
+      params: {if (refresh) 'refresh': 'true'},
+    );
+    final rawRoot = env['onzokuQuickPicks'] ?? env['quickPicks'];
+    final List<dynamic> rawList;
+    if (rawRoot is List) {
+      rawList = rawRoot;
+    } else if (rawRoot is Map<String, dynamic>) {
+      rawList =
+          (rawRoot['pick'] ??
+                  rawRoot['quickPick'] ??
+                  rawRoot['picks'] ??
+                  rawRoot['onzokuQuickPick'])
+              as List<dynamic>? ??
+          const [];
+    } else {
+      rawList = const [];
+    }
+
+    final out = <QuickPick>[];
+    for (final item in rawList) {
+      if (item is! Map<String, dynamic>) continue;
+      final rawSongs =
+          (item['song'] ??
+                  item['songs'] ??
+                  item['track'] ??
+                  item['tracks'] ??
+                  item['entry'])
+              as List<dynamic>? ??
+          const [];
+      final tracks = rawSongs
+          .whereType<Map<String, dynamic>>()
+          .map(Track.fromJson)
+          .toList(growable: false);
+      final rawSeed = item['seed'] ?? item['seedTrack'];
+      final Track seedTrack;
+      final List<Track> pool;
+      if (rawSeed is Map<String, dynamic>) {
+        final parsedSeed = Track.fromJson(rawSeed);
+        seedTrack = parsedSeed;
+        pool = tracks
+            .where((t) => t.id != parsedSeed.id)
+            .toList(growable: false);
+      } else if (tracks.isNotEmpty) {
+        seedTrack = tracks.first;
+        pool = tracks.skip(1).toList(growable: false);
+      } else {
+        continue;
+      }
+
+      final covers = <String>[];
+      final seenCovers = <String>{};
+      final rawCovers =
+          item['collageCoverIds'] ?? item['coverIds'] ?? item['coverArt'];
+      if (rawCovers is List) {
+        for (final c in rawCovers) {
+          final cid = c?.toString() ?? '';
+          if (cid.isNotEmpty && seenCovers.add(cid)) {
+            covers.add(cid);
+            if (covers.length == 4) break;
+          }
+        }
+      }
+      if (covers.length < 4) {
+        for (final t in [seedTrack, ...pool]) {
+          final cid = t.coverArt.isNotEmpty
+              ? t.coverArt
+              : (t.albumId.isNotEmpty ? 'al-${t.albumId}' : '');
+          if (cid.isNotEmpty && seenCovers.add(cid)) {
+            covers.add(cid);
+            if (covers.length == 4) break;
+          }
+        }
+      }
+
+      out.add(
+        QuickPick(
+          id: item['id']?.toString() ?? '',
+          title: item['title']?.toString() ?? '',
+          subtitle: item['subtitle']?.toString() ?? '',
+          seedTrack: seedTrack,
+          collageCoverIds: covers,
+          heuristicPool: pool,
+        ),
+      );
+    }
+    return out;
   }
 
   Future<OnzokuLyricsTrace> traceOnzokuLyrics({
@@ -1304,8 +1584,70 @@ class SubsonicClient {
       path: '${baseUri.path}/rest/onzoku/logs/download',
       queryParameters: buildAuthParams(server),
     );
-    final resp = await _http.get(uri).timeout(timeout);
+    final sw = Stopwatch()..start();
+    http.Response resp;
+    try {
+      resp = await _http.get(uri).timeout(timeout);
+    } on TimeoutException {
+      sw.stop();
+      logger?.error(
+        '[api] Log download timed out (${sw.elapsedMilliseconds}ms): ${AppLogger.redactUri(uri)}',
+      );
+      throw const SubsonicException(
+        code: 0,
+        message: 'Log download timed out',
+        isNetworkError: true,
+      );
+    } on SocketException catch (e) {
+      sw.stop();
+      logger?.error(
+        '[api] Log download network error (${AppLogger.redactUri(uri)}): ${e.message}',
+      );
+      throw SubsonicException(
+        code: 0,
+        message: 'Log download network error: ${e.message}',
+        isNetworkError: true,
+      );
+    } on http.ClientException catch (e) {
+      sw.stop();
+      logger?.error(
+        '[api] Log download client error (${AppLogger.redactUri(uri)}): ${e.message}',
+      );
+      throw SubsonicException(
+        code: 0,
+        message: 'Log download error: ${e.message}',
+        isNetworkError: true,
+      );
+    }
+    sw.stop();
+    if (sw.elapsedMilliseconds > _slowRequestThresholdMs) {
+      logger?.warn(
+        '[api] Slow GET ${AppLogger.redactUri(uri)} (${sw.elapsedMilliseconds}ms, HTTP ${resp.statusCode})',
+      );
+    }
+    if (resp.statusCode >= 500) {
+      logger?.error(
+        '[api] Log download failed (HTTP ${resp.statusCode}): ${AppLogger.redactUri(uri)}',
+      );
+      throw SubsonicException(
+        code: resp.statusCode,
+        message: 'Log download failed (HTTP ${resp.statusCode})',
+        isNetworkError: true,
+      );
+    }
+    if (resp.statusCode == 401 || resp.statusCode == 403) {
+      logger?.error(
+        '[api] Log download auth failure (HTTP ${resp.statusCode}): ${AppLogger.redactUri(uri)}',
+      );
+      throw SubsonicException(
+        code: resp.statusCode == 401 ? 40 : 50,
+        message: 'Log download authentication failed (HTTP ${resp.statusCode})',
+      );
+    }
     if (resp.statusCode >= 400) {
+      logger?.error(
+        '[api] Log download failed (HTTP ${resp.statusCode}): ${AppLogger.redactUri(uri)}',
+      );
       throw SubsonicException(
         code: resp.statusCode,
         message: 'Log download failed (HTTP ${resp.statusCode})',

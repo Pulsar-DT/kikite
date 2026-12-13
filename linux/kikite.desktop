@@ -6,4 +6,4 @@ Icon=kikite
 Type=Application
 Categories=AudioVideo;Audio;Player;
 StartupWMClass=com.kikite.kikite
-MimeType=x-scheme-handler/kikite;x-scheme-handler/kikitedev;
+MimeType=x-scheme-handler/kikite;x-scheme-handler/kikitedev;x-scheme-handler/dino;x-scheme-handler/dinodev;

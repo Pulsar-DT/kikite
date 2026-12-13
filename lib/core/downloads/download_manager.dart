@@ -230,6 +230,7 @@ class DownloadManager {
   final Map<String, DownloadTransferCancelToken> _activeTokens = {};
   final List<String> _pendingQueue = [];
   String? _boundServerId;
+  int _bindEpoch = 0;
   bool _disposed = false;
   bool _pumping = false;
 
@@ -247,6 +248,7 @@ class DownloadManager {
   Future<void> bindServer(ServerConfig? server) async {
     final nextId = server?.id ?? '';
     if (_boundServerId == nextId) return;
+    final epoch = ++_bindEpoch;
     _cancelAllActive();
     _pendingQueue.clear();
     _boundServerId = nextId;
@@ -257,7 +259,9 @@ class DownloadManager {
     }
 
     final trackRows = await _db.loadDownloadedTracks(nextId);
+    if (_disposed || _bindEpoch != epoch || _boundServerId != nextId) return;
     final containerRows = await _db.loadDownloadContainers(nextId);
+    if (_disposed || _bindEpoch != epoch || _boundServerId != nextId) return;
     _applyDbSnapshot(
       serverId: nextId,
       trackRows: trackRows,
@@ -267,6 +271,9 @@ class DownloadManager {
     if (DownloadStorage.isSupported) {
       // Resume interrupted queued/downloading entries on startup.
       for (final row in trackRows) {
+        if (_disposed || _bindEpoch != epoch || _boundServerId != nextId) {
+          return;
+        }
         if (row.status == 'queued' || row.status == 'downloading') {
           if (row.status == 'downloading') {
             await _db.updateDownloadProgress(
@@ -274,6 +281,9 @@ class DownloadManager {
               row.trackId,
               status: 'queued',
             );
+            if (_disposed || _bindEpoch != epoch || _boundServerId != nextId) {
+              return;
+            }
           }
           if (!_pendingQueue.contains(row.trackId)) {
             _pendingQueue.add(row.trackId);
@@ -380,10 +390,15 @@ class DownloadManager {
     final srv = _getServer();
     if (srv == null || tracks.isEmpty) return;
     if (!DownloadStorage.isSupported) return;
+    if (_boundServerId != null && _boundServerId != srv.id) return;
+    final epoch = _bindEpoch;
 
     final root = await _resolveRootDir();
+    if (_disposed || _bindEpoch != epoch) return;
     final preset = _getQualityPreset();
+    var enqueued = 0;
     for (final track in tracks) {
+      if (_disposed || _bindEpoch != epoch) return;
       if (track.id.isEmpty) continue;
       final existing = _state.tracks[track.id];
       if (existing != null &&
@@ -419,17 +434,28 @@ class DownloadManager {
           status: const Value('queued'),
         ),
       );
+      if (_disposed || _bindEpoch != epoch) return;
       if (!_pendingQueue.contains(track.id)) {
         _pendingQueue.add(track.id);
       }
+      enqueued++;
+    }
+    if (enqueued > 0) {
+      _logger?.info(
+        '[downloads] Enqueued $enqueued track(s) (preset=${preset.id})',
+      );
     }
     await _refreshFromDb(srv.id);
+    if (_disposed || _bindEpoch != epoch) return;
     _schedulePump();
   }
 
   Future<void> enqueueAlbum(Album album, List<Track> tracks) async {
     final srv = _getServer();
     if (srv == null || tracks.isEmpty || !DownloadStorage.isSupported) return;
+    _logger?.info(
+      '[downloads] Enqueued album "${album.name}" (${tracks.length} tracks)',
+    );
     await _db.upsertDownloadContainer(
       DownloadContainersCompanion.insert(
         serverId: srv.id,
@@ -447,6 +473,9 @@ class DownloadManager {
   Future<void> enqueuePlaylist(Playlist playlist, List<Track> tracks) async {
     final srv = _getServer();
     if (srv == null || tracks.isEmpty || !DownloadStorage.isSupported) return;
+    _logger?.info(
+      '[downloads] Enqueued playlist "${playlist.name}" (${tracks.length} tracks)',
+    );
     await _db.upsertDownloadContainer(
       DownloadContainersCompanion.insert(
         serverId: srv.id,
@@ -474,6 +503,9 @@ class DownloadManager {
     if (!_pendingQueue.contains(trackId)) {
       _pendingQueue.add(trackId);
     }
+    _logger?.info(
+      '[downloads] Re-queued failed download "${entry.track.title}" ($trackId)',
+    );
     await _refreshFromDb(srv.id);
     _schedulePump();
   }
@@ -481,9 +513,19 @@ class DownloadManager {
   Future<void> removeTrackDownload(String trackId) async {
     final srv = _getServer();
     if (srv == null) return;
-    _pendingQueue.remove(trackId);
-    _activeTokens.remove(trackId)?.cancel();
     final entry = _state.tracks[trackId];
+    final wasQueued = _pendingQueue.remove(trackId);
+    final activeToken = _activeTokens.remove(trackId);
+    if (activeToken != null) {
+      activeToken.cancel();
+      _logger?.info(
+        '[downloads] Cancelled active download "${entry?.track.title ?? trackId}" ($trackId)',
+      );
+    } else if (wasQueued) {
+      _logger?.info(
+        '[downloads] Cancelled queued download "${entry?.track.title ?? trackId}" ($trackId)',
+      );
+    }
     await _db.deleteDownloadedTrack(srv.id, trackId);
     if (entry != null) {
       await DownloadStorage.deleteFileQuietly(entry.localPath);
@@ -599,6 +641,7 @@ class DownloadManager {
     final oldest = await _db.loadCompletedDownloadsOldestFirst(srv.id);
     var used = oldest.fold<int>(0, (s, r) => s + r.fileBytes);
     var evicted = 0;
+    var evictedBytes = 0;
     for (final row in oldest) {
       if (used <= capBytes) break;
       if (protectTrackId != null && row.trackId == protectTrackId) continue;
@@ -606,9 +649,13 @@ class DownloadManager {
       await DownloadStorage.deleteFileQuietly(row.localPath);
       await _pruneOrphanedCover(srv.id, row.coverPath);
       used -= row.fileBytes;
+      evictedBytes += row.fileBytes;
       evicted++;
     }
     if (evicted > 0) {
+      _logger?.info(
+        '[downloads] LRU evicted $evicted track(s) ($evictedBytes bytes freed, cap=${capMb}MB)',
+      );
       await _refreshFromDb(srv.id);
     }
     return evicted;
@@ -634,7 +681,9 @@ class DownloadManager {
       _activeTokens[trackId] = token;
       unawaited(
         _runDownload(entry, token).whenComplete(() {
-          _activeTokens.remove(trackId);
+          if (identical(_activeTokens[trackId], token)) {
+            _activeTokens.remove(trackId);
+          }
           _schedulePump();
         }),
       );
@@ -649,8 +698,16 @@ class DownloadManager {
     final client = _getClient();
     if (srv == null || client == null) return;
     final serverId = srv.id;
+    final epoch = _bindEpoch;
+    bool isStale() =>
+        token.cancelled ||
+        _disposed ||
+        _bindEpoch != epoch ||
+        _boundServerId != serverId;
+
     final track = entry.track;
     final root = await _resolveRootDir();
+    if (isStale()) return;
     final preset = AudioQualityPreset.fromId(entry.qualityPreset);
     final quality = resolveEffectiveQuality(preset, track);
     final streamUri = buildStreamUri(
@@ -660,6 +717,9 @@ class DownloadManager {
       format: quality.requestFormat,
     );
     if (streamUri == null) {
+      _logger?.warn(
+        '[downloads] Failed "${track.title}" (${track.id}): Invalid stream URL',
+      );
       await _db.updateDownloadProgress(
         serverId,
         track.id,
@@ -686,10 +746,16 @@ class DownloadManager {
       localPath: localPath,
       errorMessage: null,
     );
+    if (isStale()) return;
+    _logger?.info(
+      '[downloads] Started "${track.title}" (${track.id}, format=${quality.effectiveFormat})',
+    );
     await _refreshFromDb(serverId);
+    if (isStale()) return;
 
     final httpClient = _createHttpClient();
     var lastProgressWrite = DateTime.fromMillisecondsSinceEpoch(0);
+    Future<void>? inFlightProgressWrite;
     try {
       final res = await DownloadStorage.downloadToFile(
         client: httpClient,
@@ -697,13 +763,22 @@ class DownloadManager {
         finalPath: localPath,
         cancelToken: token,
         onProgress: (received, total) {
+          if (isStale()) return;
+          if (total > 0 && received >= total) return;
           final now = DateTime.now();
-          if (now.difference(lastProgressWrite).inMilliseconds < 350 &&
-              (total <= 0 || received < total)) {
+          if (now.difference(lastProgressWrite).inMilliseconds < 350) {
             return;
           }
           lastProgressWrite = now;
-          unawaited(() async {
+          final prev = inFlightProgressWrite;
+          late final Future<void> writeFuture;
+          writeFuture = () async {
+            if (prev != null) {
+              try {
+                await prev;
+              } catch (_) {}
+            }
+            if (isStale()) return;
             await _db.updateDownloadProgress(
               serverId,
               track.id,
@@ -711,11 +786,14 @@ class DownloadManager {
               bytesReceived: received,
               totalBytes: total,
             );
+            if (isStale()) return;
             await _refreshFromDb(serverId);
-          }());
+          }();
+          inFlightProgressWrite = writeFuture;
+          unawaited(writeFuture);
         },
       );
-      if (token.cancelled || _disposed) return;
+      if (isStale()) return;
 
       // Best-effort offline cover art cache.
       String? coverPath = entry.coverPath;
@@ -734,6 +812,7 @@ class DownloadManager {
           if (coverUri != null) {
             try {
               final resp = await httpClient.get(coverUri);
+              if (isStale()) return;
               if (resp.statusCode == 200 && resp.bodyBytes.isNotEmpty) {
                 await DownloadStorage.writeBytesAtomic(
                   targetCover,
@@ -747,6 +826,7 @@ class DownloadManager {
           coverPath = targetCover;
         }
       }
+      if (isStale()) return;
 
       // Best-effort offline lyrics cache (reuse in-memory cache first, else fetch).
       String? lyricsJson = entry.lyricsJson;
@@ -772,6 +852,13 @@ class DownloadManager {
         }
       }
 
+      if (inFlightProgressWrite != null) {
+        try {
+          await inFlightProgressWrite;
+        } catch (_) {}
+      }
+      if (isStale()) return;
+
       await _db.markDownloadCompleted(
         serverId,
         track.id,
@@ -780,17 +867,28 @@ class DownloadManager {
         coverPath: coverPath,
         lyricsJson: lyricsJson,
       );
+      if (isStale()) return;
+      _logger?.info(
+        '[downloads] Completed "${track.title}" (${track.id}, ${res.bytes} bytes)',
+      );
       await _refreshFromDb(serverId);
+      if (isStale()) return;
       await enforceStorageCap(protectTrackId: track.id);
     } catch (e) {
-      if (token.cancelled) return;
-      _logger?.warn('[downloads] Failed "${track.title}": $e');
+      if (inFlightProgressWrite != null) {
+        try {
+          await inFlightProgressWrite;
+        } catch (_) {}
+      }
+      if (isStale()) return;
+      _logger?.warn('[downloads] Failed "${track.title}" (${track.id}): $e');
       await _db.updateDownloadProgress(
         serverId,
         track.id,
         status: 'failed',
         errorMessage: e.toString(),
       );
+      if (isStale()) return;
       await _refreshFromDb(serverId);
     } finally {
       httpClient.close();
@@ -807,6 +905,11 @@ class DownloadManager {
   }
 
   void _cancelAllActive() {
+    if (_activeTokens.isNotEmpty) {
+      _logger?.info(
+        '[downloads] Cancelled ${_activeTokens.length} active download(s)',
+      );
+    }
     for (final token in _activeTokens.values) {
       token.cancel();
     }

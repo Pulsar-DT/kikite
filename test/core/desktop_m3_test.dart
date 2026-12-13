@@ -9,6 +9,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:kikite/app/providers.dart';
+import 'package:kikite/app/router.dart';
 import 'package:kikite/core/api/subsonic_client.dart';
 import 'package:kikite/core/api/subsonic_models.dart';
 import 'package:kikite/core/audio/queue_engine.dart';
@@ -243,12 +244,12 @@ void main() {
               'assets': [
                 {
                   'name': 'Kikite-1.1.0-x86_64.AppImage',
-                  'browser_download_url': 'https://downloads.example/Kikite.AppImage',
+                  'browser_download_url': 'https://github.com/rapidfuge/kikite/releases/download/v1.1.0/Kikite.AppImage',
                   'size': 11,
                 },
                 {
                   'name': 'Kikite-1.1.0-setup.exe',
-                  'browser_download_url': 'https://downloads.example/Kikite.exe',
+                  'browser_download_url': 'https://github.com/rapidfuge/kikite/releases/download/v1.1.0/Kikite.exe',
                   'size': 11,
                 },
               ],
@@ -449,7 +450,7 @@ void main() {
       await tester.pump();
       expect(container.read(playbackProvider).playing, isFalse);
 
-      await tester.tap(find.text('Search').first);
+      container.read(routerProvider).go('/search');
       await tester.pumpAndSettle();
       final searchField = find.byType(TextField).first;
       await tester.tap(searchField);
@@ -470,7 +471,7 @@ void main() {
           return http.Response(
             jsonEncode({
               'release-groups': [
-                {'id': 'mbid-rg-1'},
+                {'id': '12345678-1234-4123-8123-123456789abc'},
               ],
             }),
             200,
@@ -525,12 +526,13 @@ void main() {
       );
       expect(lanResolved, 'https://caa.example/front-500.jpg');
 
-      final pubServerFirst = await resolver.resolveCoverUrl(
+      final pubServerNoClient = await resolver.resolveCoverUrl(
         track: track,
         priority: DiscordImagePriority.server,
         server: publicServer,
       );
-      expect(pubServerFirst, contains('https://music.example.org/rest/getCoverArt'));
+      expect(pubServerNoClient, 'https://caa.example/front-500.jpg');
+      expect(pubServerNoClient, isNot(contains('/rest/getCoverArt')));
 
       final pubMbzFirst = await resolver.resolveCoverUrl(
         track: track,
@@ -538,6 +540,94 @@ void main() {
         server: publicServer,
       );
       expect(pubMbzFirst, 'https://caa.example/front-500.jpg');
+
+      // Unauthenticated public server albumInfo URL is allowed when server priority is selected.
+      final publicAlbumInfoClient = SubsonicClient(
+        publicServer,
+        httpClient: MockClient((req) async {
+          if (req.url.path.endsWith('/rest/getAlbumInfo2.view')) {
+            return http.Response(
+              jsonEncode({
+                'subsonic-response': {
+                  'status': 'ok',
+                  'albumInfo': {
+                    'largeImageUrl':
+                        'https://cdn.example.org/covers/sticker-happy.jpg',
+                  },
+                },
+              }),
+              200,
+            );
+          }
+          return http.Response('{}', 404);
+        }),
+      );
+      addTearDown(publicAlbumInfoClient.close);
+
+      resolver.clearCache();
+      final pubServerWithPublicArt = await resolver.resolveCoverUrl(
+        track: track,
+        priority: DiscordImagePriority.server,
+        server: publicServer,
+        client: publicAlbumInfoClient,
+      );
+      expect(
+        pubServerWithPublicArt,
+        'https://cdn.example.org/covers/sticker-happy.jpg',
+      );
+
+      // Authenticated server URLs with credentials/tokens must NEVER be leaked to Discord RPC.
+      final authAlbumInfoClient = SubsonicClient(
+        publicServer,
+        httpClient: MockClient((req) async {
+          if (req.url.path.endsWith('/rest/getAlbumInfo2.view')) {
+            return http.Response(
+              jsonEncode({
+                'subsonic-response': {
+                  'status': 'ok',
+                  'albumInfo': {
+                    'largeImageUrl':
+                        'https://music.example.org/rest/getCoverArt?id=al-1&apiKey=secret',
+                  },
+                },
+              }),
+              200,
+            );
+          }
+          return http.Response('{}', 404);
+        }),
+      );
+      addTearDown(authAlbumInfoClient.close);
+
+      resolver.clearCache();
+      final pubServerAuthArt = await resolver.resolveCoverUrl(
+        track: track,
+        priority: DiscordImagePriority.server,
+        server: publicServer,
+        client: authAlbumInfoClient,
+      );
+      expect(pubServerAuthArt, 'https://caa.example/front-500.jpg');
+      expect(pubServerAuthArt, isNot(contains('apiKey')));
+      expect(pubServerAuthArt, isNot(contains('/rest/getCoverArt')));
+
+      expect(
+        DiscordCoverResolver.isPublicUrl(
+          'https://music.example.org/rest/getCoverArt?id=al-1&t=tok&s=salt',
+        ),
+        isFalse,
+      );
+      expect(
+        DiscordCoverResolver.isPublicUrl(
+          'https://user:pass@music.example.org/cover.jpg',
+        ),
+        isFalse,
+      );
+      expect(
+        DiscordCoverResolver.isPublicUrl(
+          'https://cdn.example.org/covers/sticker-happy.jpg',
+        ),
+        isTrue,
+      );
     });
   });
 }

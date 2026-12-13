@@ -39,9 +39,26 @@ class AmbienceExtractor {
   final int maxEntries;
   final LinkedHashMap<String, AmbiencePalette> _cache =
       LinkedHashMap<String, AmbiencePalette>();
+  final Map<String, Future<AmbiencePalette?>> _inFlight = {};
+  bool _disposed = false;
+
+  /// Releases all cached blurred backdrop textures and clears the cache.
+  void clear() {
+    _inFlight.clear();
+    for (final entry in _cache.values) {
+      entry.blurredImage?.dispose();
+    }
+    _cache.clear();
+  }
+
+  /// Disposes this extractor and releases all cached GPU image textures.
+  void dispose() {
+    _disposed = true;
+    clear();
+  }
 
   AmbiencePalette? cached(String? key) {
-    if (key == null || key.isEmpty) return null;
+    if (_disposed || key == null || key.isEmpty) return null;
     final hit = _cache.remove(key);
     if (hit != null) {
       _cache[key] = hit;
@@ -50,15 +67,11 @@ class AmbienceExtractor {
   }
 
   void _store(String key, AmbiencePalette palette) {
-    final prev = _cache.remove(key);
-    if (prev != null && prev.blurredImage != palette.blurredImage) {
-      prev.blurredImage?.dispose();
-    }
+    _cache.remove(key);
     _cache[key] = palette;
     while (_cache.length > maxEntries) {
       final oldestKey = _cache.keys.first;
-      final oldest = _cache.remove(oldestKey);
-      oldest?.blurredImage?.dispose();
+      _cache.remove(oldestKey);
     }
   }
 
@@ -66,9 +79,28 @@ class AmbienceExtractor {
     String key,
     ImageProvider provider, {
     String? imageUrl,
-  }) async {
+  }) {
+    if (_disposed) return Future<AmbiencePalette?>.value(null);
     final hit = cached(key);
-    if (hit != null) return hit;
+    if (hit != null) return Future<AmbiencePalette?>.value(hit);
+
+    final existing = _inFlight[key];
+    if (existing != null) return existing;
+
+    final future = _extractUncached(key, provider, imageUrl: imageUrl);
+    _inFlight[key] = future;
+    return future.whenComplete(() {
+      if (identical(_inFlight[key], future)) {
+        _inFlight.remove(key);
+      }
+    });
+  }
+
+  Future<AmbiencePalette?> _extractUncached(
+    String key,
+    ImageProvider provider, {
+    String? imageUrl,
+  }) async {
 
     const sampleSize = 32;
     final resized = ResizeImage(
@@ -78,16 +110,26 @@ class AmbienceExtractor {
     );
     final stream = resized.resolve(ImageConfiguration.empty);
     final completer = Completer<ui.Image>();
+    var listenerAttached = true;
     late final ImageStreamListener listener;
+    void detach() {
+      if (listenerAttached) {
+        listenerAttached = false;
+        stream.removeListener(listener);
+      }
+    }
+
     listener = ImageStreamListener(
       (info, _) {
-        stream.removeListener(listener);
+        detach();
         if (!completer.isCompleted) {
           completer.complete(info.image);
+        } else {
+          info.image.dispose();
         }
       },
       onError: (Object error, StackTrace? stack) {
-        stream.removeListener(listener);
+        detach();
         if (!completer.isCompleted) {
           completer.completeError(error, stack);
         }
@@ -99,16 +141,24 @@ class AmbienceExtractor {
       final image = await completer.future.timeout(const Duration(seconds: 5));
       final w = image.width;
       final h = image.height;
-      final byteData = await image.toByteData(
-        format: ui.ImageByteFormat.rawRgba,
-      );
-      image.dispose();
-      if (byteData == null) return null;
+      ByteData? byteData;
+      try {
+        byteData = await image.toByteData(
+          format: ui.ImageByteFormat.rawRgba,
+        );
+      } finally {
+        image.dispose();
+      }
+      if (byteData == null || _disposed) return null;
 
       final rgba = byteData.buffer.asUint8List();
       final base = extractPaletteFromRgba(rgba);
       final blurredBytes = buildBlurredBackdropBytes(rgba, w, h);
       final blurredImg = await _decodeRgbaImage(blurredBytes, w, h);
+      if (_disposed) {
+        blurredImg.dispose();
+        return null;
+      }
 
       final palette = AmbiencePalette(
         base.primary,
@@ -120,6 +170,8 @@ class AmbienceExtractor {
       return palette;
     } catch (_) {
       return null;
+    } finally {
+      detach();
     }
   }
 
@@ -494,6 +546,7 @@ class _SmoothCosineScrim extends StatefulWidget {
 
 class _SmoothCosineScrimState extends State<_SmoothCosineScrim> {
   static final Map<int, ui.Image> _texCache = {};
+  static final Map<int, Future<ui.Image>> _inFlight = {};
   ui.Image? _tex;
 
   int get _cacheKey => Object.hash(
@@ -528,6 +581,18 @@ class _SmoothCosineScrimState extends State<_SmoothCosineScrim> {
       return;
     }
 
+    final existing = _inFlight[key];
+    if (existing != null) {
+      unawaited(
+        existing.then((img) {
+          if (mounted && _cacheKey == key) {
+            setState(() => _tex = img);
+          }
+        }),
+      );
+      return;
+    }
+
     const h = 64;
     final bytes = Uint8List(h * 4);
     final minAlpha = widget.isLight
@@ -552,10 +617,22 @@ class _SmoothCosineScrimState extends State<_SmoothCosineScrim> {
       bytes[idx + 3] = (a * 255).round().clamp(0, 255);
     }
 
+    final completer = Completer<ui.Image>();
+    _inFlight[key] = completer.future;
     ui.decodeImageFromPixels(bytes, 1, h, ui.PixelFormat.rgba8888, (img) {
-      _texCache[key] = img;
+      final cached = _texCache[key];
+      final ui.Image result;
+      if (cached != null) {
+        img.dispose();
+        result = cached;
+      } else {
+        _texCache[key] = img;
+        result = img;
+      }
+      _inFlight.remove(key);
+      completer.complete(result);
       if (mounted && _cacheKey == key) {
-        setState(() => _tex = img);
+        setState(() => _tex = result);
       }
     });
   }

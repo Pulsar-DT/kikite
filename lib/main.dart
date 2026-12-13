@@ -5,10 +5,12 @@ import 'dart:ui' show AppExitResponse, PointerDeviceKind;
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'app/providers.dart';
 import 'app/router.dart';
+import 'app/shell.dart';
 import 'app/splash.dart';
 import 'core/audio/media_kit_player_service.dart';
 import 'core/audio/mobile_audio_player_service.dart';
@@ -67,6 +69,7 @@ class _KikiteAppState extends ConsumerState<KikiteApp> {
   Route<void>? _playerRoute;
   double _preMuteVolume = 1.0;
   late final AppLifecycleListener _lifecycle;
+  GoRouter? _observedRouter;
 
   @override
   void initState() {
@@ -164,8 +167,59 @@ class _KikiteAppState extends ConsumerState<KikiteApp> {
     unawaited(ref.read(playbackControllerProvider).syncQueueToServer());
   }
 
+  void _syncRouterHistoryObserver(GoRouter router) {
+    if (_observedRouter == router) return;
+    _observedRouter?.routerDelegate.removeListener(_onRouterLocationChanged);
+    _observedRouter = router;
+    router.routerDelegate.addListener(_onRouterLocationChanged);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted && _observedRouter == router) {
+        _recordCurrentLocation(router);
+      }
+    });
+  }
+
+  void _onRouterLocationChanged() {
+    final router = _observedRouter;
+    if (router == null) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted && _observedRouter == router) {
+        _recordCurrentLocation(router);
+      }
+    });
+  }
+
+  void _recordCurrentLocation(GoRouter router) {
+    final loc = router.routerDelegate.currentConfiguration.uri.toString();
+    if (loc.isEmpty) return;
+    ref.read(desktopNavHistoryProvider.notifier).recordLocation(loc);
+  }
+
+  bool _navigateHistoryBack() {
+    final router = _observedRouter;
+    if (router == null) return false;
+    final target = ref.read(desktopNavHistoryProvider.notifier).goBack();
+    if (target == null) return false;
+    router.go(target);
+    return true;
+  }
+
+  bool _navigateHistoryForward() {
+    final router = _observedRouter;
+    if (router == null) return false;
+    final target = ref.read(desktopNavHistoryProvider.notifier).goForward();
+    if (target == null) return false;
+    router.go(target);
+    return true;
+  }
+
   @override
   void dispose() {
+    _observedRouter?.routerDelegate.removeListener(_onRouterLocationChanged);
+    _observedRouter = null;
+    if (!kIsWeb) {
+      _deepLinkChannel.setMethodCallHandler(null);
+    }
     _lifecycle.dispose();
     super.dispose();
   }
@@ -232,6 +286,7 @@ class _KikiteAppState extends ConsumerState<KikiteApp> {
       settingsProvider.select((s) => (s.themeMode, s.accent)),
     );
     final router = ref.watch(routerProvider);
+    _syncRouterHistoryObserver(router);
     final hasTrack = ref.watch(playbackProvider.select((s) => s.hasTrack));
     ref.watch(desktopCoordinatorProvider);
     ref.watch(networkMonitorProvider);
@@ -279,7 +334,11 @@ class _KikiteAppState extends ConsumerState<KikiteApp> {
                 : 1.0;
         final scaledData = desktopScale == 1.0
             ? mq
-            : mq.copyWith(textScaler: TextScaler.linear(desktopScale));
+            : mq.copyWith(
+                textScaler: TextScaler.linear(
+                  mq.textScaler.scale(1.0) * desktopScale,
+                ),
+              );
 
         return MediaQuery(
           data: scaledData,
@@ -294,6 +353,8 @@ class _KikiteAppState extends ConsumerState<KikiteApp> {
               isTextInputFocused: isTextInputFocused,
               getPreMuteVolume: () => _preMuteVolume,
               setPreMuteVolume: (v) => _preMuteVolume = v,
+              onNavigateBack: _navigateHistoryBack,
+              onNavigateForward: _navigateHistoryForward,
             ),
             child: Stack(
               children: [

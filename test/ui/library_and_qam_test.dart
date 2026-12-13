@@ -193,7 +193,13 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.text('New playlist'));
     await tester.pumpAndSettle();
-    await tester.enterText(find.byType(TextField), 'Late Night');
+    await tester.enterText(
+      find.descendant(
+        of: find.byType(AlertDialog),
+        matching: find.byType(TextField),
+      ),
+      'Late Night',
+    );
     await tester.tap(find.text('Create'));
     await tester.pumpAndSettle();
 
@@ -797,6 +803,9 @@ void main() {
     expect(find.text('Sign out'), findsOneWidget);
 
     await tester.tap(find.text('Sign out'));
+    await tester.pumpAndSettle();
+    expect(find.text('Sign out?'), findsOneWidget);
+    await tester.tap(find.widgetWithText(FilledButton, 'Sign out'));
     await tester.pumpAndSettle();
     expect(await db.loadServers(), isEmpty);
   });

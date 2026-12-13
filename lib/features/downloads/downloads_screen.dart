@@ -11,20 +11,12 @@ import '../../core/downloads/download_storage.dart';
 import '../../core/theme/haptics.dart';
 import '../../core/theme/tokens.dart';
 import '../../core/theme/widgets.dart';
+import '../../core/utils/formatters.dart';
 import '../player/player_widgets.dart';
 
 const List<int> kDownloadCapPresetsMb = [512, 1024, 2048, 4096, 8192, 16384, 0];
 
-String formatDownloadBytes(int bytes) {
-  if (bytes <= 0) return '0 MB';
-  if (bytes < 1024 * 1024) {
-    return '${(bytes / 1024).toStringAsFixed(0)} KB';
-  }
-  if (bytes < 1024 * 1024 * 1024) {
-    return '${(bytes / (1024 * 1024)).toStringAsFixed(1)} MB';
-  }
-  return '${(bytes / (1024 * 1024 * 1024)).toStringAsFixed(2)} GB';
-}
+String formatDownloadBytes(int bytes) => formatBytes(bytes);
 
 String formatDownloadCapLabel(int capMb) {
   if (capMb <= 0) return 'Unlimited';
@@ -196,11 +188,8 @@ class _DownloadsScreenState extends ConsumerState<DownloadsScreen> {
                 onShuffle: (tracks) => ref
                     .read(playbackControllerProvider)
                     .playTracks(tracks, shuffle: true, pickRandomStart: true),
-                onDelete: (container) => unawaited(
-                  ref
-                      .read(downloadManagerProvider)
-                      .removeContainerDownload(container.type, container.id),
-                ),
+                onDelete: (container) =>
+                    unawaited(_confirmRemoveContainer(context, container)),
               ),
             _DownloadsTab.playlists => _ContainerList(
                 emptyLabel: 'No downloaded playlists yet.',
@@ -212,17 +201,51 @@ class _DownloadsScreenState extends ConsumerState<DownloadsScreen> {
                 onShuffle: (tracks) => ref
                     .read(playbackControllerProvider)
                     .playTracks(tracks, shuffle: true, pickRandomStart: true),
-                onDelete: (container) => unawaited(
-                  ref
-                      .read(downloadManagerProvider)
-                      .removeContainerDownload(container.type, container.id),
-                ),
+                onDelete: (container) =>
+                    unawaited(_confirmRemoveContainer(context, container)),
               ),
             _DownloadsTab.tracks => _OfflineTracksList(entries: dl.completedTracks),
           },
         ],
       ],
     );
+  }
+
+  Future<void> _confirmRemoveContainer(
+    BuildContext context,
+    OfflineContainerEntry container,
+  ) async {
+    final c = context.colors;
+    final kindLabel = container.type == 'playlist' ? 'playlist' : 'album';
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: c.elevated,
+        title: Text('Remove downloaded $kindLabel?'),
+        content: Text(
+          'Remove offline downloads for "${container.title}" from this device?',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            style: FilledButton.styleFrom(
+              backgroundColor: c.err,
+              foregroundColor: Colors.white,
+            ),
+            onPressed: () => Navigator.of(ctx).pop(true),
+            child: const Text('Remove'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed == true && mounted) {
+      await ref
+          .read(downloadManagerProvider)
+          .removeContainerDownload(container.type, container.id);
+    }
   }
 
   Future<void> _confirmClearAll(BuildContext context) async {
@@ -245,7 +268,7 @@ class _DownloadsScreenState extends ConsumerState<DownloadsScreen> {
         ],
       ),
     );
-    if (confirmed == true) {
+    if (confirmed == true && mounted) {
       await ref.read(downloadManagerProvider).clearAllDownloads();
     }
   }

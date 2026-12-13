@@ -14,6 +14,7 @@ import '../../core/audio/playback_controller.dart';
 import '../../core/audio/playback_quality.dart';
 import '../../core/desktop/desktop_shortcuts.dart';
 import '../../core/downloads/download_storage.dart';
+import '../../core/lyrics/lyrics_engine.dart';
 import '../../core/theme/tokens.dart';
 import '../../core/theme/widgets.dart';
 import '../downloads/downloads_screen.dart';
@@ -30,7 +31,204 @@ class SettingsScreen extends ConsumerStatefulWidget {
 }
 
 class _SettingsScreenState extends ConsumerState<SettingsScreen> {
+  final TextEditingController _searchCtrl = TextEditingController();
   String _filter = '';
+  bool _checkingLyricsConformance = false;
+  bool? _lyricsConformanceOk;
+  String? _lyricsConformanceSummary;
+
+  @override
+  void dispose() {
+    _searchCtrl.dispose();
+    super.dispose();
+  }
+
+  Future<void> _runLyricsConformanceCheck() async {
+    final track = ref.read(playbackProvider).currentTrack;
+    final messenger = ScaffoldMessenger.of(context);
+    if (track == null) {
+      setState(() {
+        _lyricsConformanceOk = null;
+        _lyricsConformanceSummary =
+            'No active track. Start playback to check lyrics conformance.';
+      });
+      messenger.showSnackBar(
+        const SnackBar(
+          content: Text('Start playing a track to check lyrics conformance.'),
+        ),
+      );
+      return;
+    }
+
+    setState(() {
+      _checkingLyricsConformance = true;
+    });
+
+    try {
+      final entries = await ref.read(trackLyricsProvider(track.id).future);
+      if (!mounted) return;
+      if (entries.isEmpty) {
+        setState(() {
+          _checkingLyricsConformance = false;
+          _lyricsConformanceOk = null;
+          _lyricsConformanceSummary =
+              'No structured lyrics found for "${track.title}".';
+        });
+        messenger.showSnackBar(
+          SnackBar(
+            content: Text('No structured lyrics found for "${track.title}".'),
+          ),
+        );
+        return;
+      }
+
+      final preferred = selectPreferredLyrics(entries);
+      final results =
+          <({StructuredLyrics entry, PreparedLyrics prep, LyricsConformanceReport report})>[
+            for (final entry in entries)
+              () {
+                final prep = prepareLyrics(entry);
+                final report = checkLyricsConformance(entry, prep);
+                return (entry: entry, prep: prep, report: report);
+              }(),
+          ];
+      final allOk = results.every((r) => r.report.ok);
+      final issueCount = results.where((r) => !r.report.ok).length;
+      final summary = allOk
+          ? 'PASS · "${track.title}" (${results.length} ${results.length == 1 ? 'entry' : 'entries'})'
+          : 'ISSUES ($issueCount/${results.length}) · "${track.title}"';
+
+      setState(() {
+        _checkingLyricsConformance = false;
+        _lyricsConformanceOk = allOk;
+        _lyricsConformanceSummary = summary;
+      });
+
+      await showDialog<void>(
+        context: context,
+        builder: (dialogCtx) {
+          final c = dialogCtx.colors;
+          return AlertDialog(
+            backgroundColor: c.elevated,
+            title: Row(
+              children: [
+                Icon(
+                  allOk ? LucideIcons.circleCheck : LucideIcons.circleAlert,
+                  size: 18,
+                  color: allOk ? c.ok : c.err,
+                ),
+                const SizedBox(width: 8),
+                const Expanded(child: Text('Lyrics Conformance')),
+              ],
+            ),
+            content: SizedBox(
+              width: 440,
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(maxHeight: 420),
+                child: SingleChildScrollView(
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      Text(
+                        '${track.title}${track.formattedArtist.isNotEmpty ? ' · ${track.formattedArtist}' : ''}',
+                        style: TextStyle(
+                          color: c.text,
+                          fontWeight: FontWeight.w600,
+                          fontSize: 13,
+                        ),
+                      ),
+                      const SizedBox(height: AppTokens.spaceSm),
+                      for (var i = 0; i < results.length; i++) ...[
+                        if (i > 0) Divider(height: 16, color: c.line),
+                        Builder(
+                          builder: (_) {
+                            final r = results[i];
+                            final isPreferred = identical(r.entry, preferred);
+                            final meta = <String>[
+                              r.entry.lang.isNotEmpty ? r.entry.lang : 'und',
+                              if (r.entry.kind.isNotEmpty) r.entry.kind,
+                              if (r.entry.source.isNotEmpty) r.entry.source,
+                              r.prep.mode.name,
+                              if (isPreferred) 'preferred',
+                            ].join(' · ');
+                            return Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Row(
+                                  children: [
+                                    Icon(
+                                      r.report.ok
+                                          ? LucideIcons.check
+                                          : LucideIcons.circleAlert,
+                                      size: 14,
+                                      color: r.report.ok ? c.ok : c.err,
+                                    ),
+                                    const SizedBox(width: 6),
+                                    Expanded(
+                                      child: Text(
+                                        '${r.report.ok ? 'PASS' : 'FAIL'} · $meta',
+                                        style: TextStyle(
+                                          color: r.report.ok ? c.ok : c.err,
+                                          fontWeight: FontWeight.w600,
+                                          fontSize: 12.5,
+                                        ),
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                                const SizedBox(height: 4),
+                                if (r.report.notes.isEmpty)
+                                  Text(
+                                    'No agent or word-cue checks applicable.',
+                                    style: TextStyle(color: c.dim, fontSize: 12),
+                                  )
+                                else
+                                  for (final note in r.report.notes)
+                                    Padding(
+                                      padding: const EdgeInsets.only(
+                                        left: 20,
+                                        top: 2,
+                                      ),
+                                      child: Text(
+                                        '• $note',
+                                        style: TextStyle(
+                                          color: c.dim,
+                                          fontSize: 12,
+                                        ),
+                                      ),
+                                    ),
+                              ],
+                            );
+                          },
+                        ),
+                      ],
+                    ],
+                  ),
+                ),
+              ),
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.of(dialogCtx).pop(),
+                child: const Text('Close'),
+              ),
+            ],
+          );
+        },
+      );
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _checkingLyricsConformance = false;
+        _lyricsConformanceOk = false;
+        _lyricsConformanceSummary = 'Check failed: $e';
+      });
+      messenger.showSnackBar(
+        SnackBar(content: Text('Lyrics conformance check failed: $e')),
+      );
+    }
+  }
 
   String _extensionSubtitle(
     ServerConfig? srv,
@@ -109,10 +307,21 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
             padding: const EdgeInsets.all(AppTokens.spaceLg),
             children: [
               TextField(
+                controller: _searchCtrl,
                 onChanged: (v) => setState(() => _filter = v),
                 decoration: InputDecoration(
                   hintText: 'Search settings…',
                   prefixIcon: Icon(LucideIcons.search, size: 18, color: c.dim),
+                  suffixIcon: _filter.isNotEmpty
+                      ? IconButton(
+                          tooltip: 'Clear search',
+                          onPressed: () {
+                            _searchCtrl.clear();
+                            setState(() => _filter = '');
+                          },
+                          icon: Icon(LucideIcons.x, size: 16, color: c.dim),
+                        )
+                      : null,
                 ),
               ),
               const SizedBox(height: AppTokens.spaceLg),
@@ -159,8 +368,12 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                                 onPressed: srvState.scanStatus?.scanning == true
                                     ? null
                                     : () async {
+                                        final client = ref.read(
+                                          subsonicClientProvider,
+                                        );
+                                        if (client == null) return;
                                         try {
-                                          await SubsonicClient(srv).startScan();
+                                          await client.startScan();
                                           await ref
                                               .read(serversProvider.notifier)
                                               .refreshActiveStatus();
@@ -242,6 +455,33 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                           style: TextStyle(color: c.dim, fontSize: 12),
                         ),
                         onTap: () async {
+                          final confirmed = await showDialog<bool>(
+                            context: context,
+                            builder: (dialogCtx) => AlertDialog(
+                              backgroundColor: c.elevated,
+                              title: const Text('Sign out?'),
+                              content: Text(
+                                'Remove ${srv.name} and clear the active session on this device?',
+                              ),
+                              actions: [
+                                TextButton(
+                                  onPressed: () =>
+                                      Navigator.of(dialogCtx).pop(false),
+                                  child: const Text('Cancel'),
+                                ),
+                                FilledButton(
+                                  style: FilledButton.styleFrom(
+                                    backgroundColor: c.err,
+                                    foregroundColor: Colors.white,
+                                  ),
+                                  onPressed: () =>
+                                      Navigator.of(dialogCtx).pop(true),
+                                  child: const Text('Sign out'),
+                                ),
+                              ],
+                            ),
+                          );
+                          if (confirmed != true || !context.mounted) return;
                           await ref
                               .read(playbackControllerProvider)
                               .onServerSwitched();
@@ -260,7 +500,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                 const SizedBox(height: AppTokens.spaceMd),
               ],
               if (_matches(
-                'appearance theme dark light amoled accent teal color background blur gradient solid dynamic app icon launcher',
+                'appearance theme dark light amoled accent teal color background blur gradient solid dynamic app icon launcher desktop top bar search command',
               )) ...[
                 _SettingsSection(
                   title: 'Appearance',
@@ -300,24 +540,45 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                             runSpacing: 10,
                             children: [
                               for (final acc in AppAccent.values)
-                                InkWell(
-                                  borderRadius: BorderRadius.circular(10),
-                                  onTap: () => ref
-                                      .read(settingsProvider.notifier)
-                                      .setAccent(acc),
-                                  child: AnimatedContainer(
-                                    duration: const Duration(milliseconds: 240),
-                                    curve: Curves.easeOutCubic,
-                                    width: 36,
-                                    height: 36,
-                                    decoration: BoxDecoration(
-                                      color: acc.color,
+                                Tooltip(
+                                  message: acc.label,
+                                  child: Semantics(
+                                    label: acc.label,
+                                    button: true,
+                                    selected: settings.accent == acc,
+                                    child: InkWell(
                                       borderRadius: BorderRadius.circular(10),
-                                      border: Border.all(
-                                        color: settings.accent == acc
-                                            ? Colors.white
-                                            : Colors.transparent,
-                                        width: 2.5,
+                                      onTap: () => ref
+                                          .read(settingsProvider.notifier)
+                                          .setAccent(acc),
+                                      child: AnimatedContainer(
+                                        duration: const Duration(
+                                          milliseconds: 240,
+                                        ),
+                                        curve: Curves.easeOutCubic,
+                                        width: 36,
+                                        height: 36,
+                                        decoration: BoxDecoration(
+                                          color: acc.color,
+                                          borderRadius: BorderRadius.circular(
+                                            10,
+                                          ),
+                                          border: Border.all(
+                                            color: settings.accent == acc
+                                                ? c.text
+                                                : Colors.transparent,
+                                            width: 2.5,
+                                          ),
+                                        ),
+                                        child: settings.accent == acc
+                                            ? Center(
+                                                child: Icon(
+                                                  LucideIcons.check,
+                                                  size: 16,
+                                                  color: acc.onAccent,
+                                                ),
+                                              )
+                                            : null,
                                       ),
                                     ),
                                   ),
@@ -344,6 +605,20 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                         ],
                       ),
                     ),
+                    SwitchListTile(
+                      secondary: const Icon(LucideIcons.search, size: 18),
+                      value: settings.showDesktopTopSearchBar,
+                      title: const Text('Desktop top bar search'),
+                      subtitle: Text(
+                        'Show the floating search bar at the top of the desktop shell',
+                        style: TextStyle(color: c.dim, fontSize: 12),
+                      ),
+                      onChanged: (v) => unawaited(
+                        ref
+                            .read(settingsProvider.notifier)
+                            .setShowDesktopTopSearchBar(v),
+                      ),
+                    ),
                     if (!kIsWeb &&
                         defaultTargetPlatform == TargetPlatform.android)
                       SwitchListTile(
@@ -357,6 +632,153 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                             .read(settingsProvider.notifier)
                             .setDynamicAppIcon(v),
                       ),
+                  ],
+                ),
+                const SizedBox(height: AppTokens.spaceMd),
+              ],
+              if (_matches(
+                'expanded player layout immersive docked specs audio quality bottom bar side panel queue lyrics default tab ambient visualizer',
+              )) ...[
+                _SettingsSection(
+                  title: 'Expanded Player Layout',
+                  children: [
+                    Padding(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: AppTokens.spaceMd,
+                        vertical: AppTokens.spaceSm,
+                      ),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            'Layout preset',
+                            style: Theme.of(context).textTheme.bodyMedium,
+                          ),
+                          const SizedBox(height: 8),
+                          SegmentedButton<String>(
+                            showSelectedIcon: false,
+                            segments: const [
+                              ButtonSegment(
+                                value: 'immersive',
+                                label: Text('Immersive'),
+                              ),
+                              ButtonSegment(
+                                value: 'docked_specs',
+                                label: Text('Docked + Specs'),
+                              ),
+                            ],
+                            selected: {
+                              settings.expandedPlayerLayout == 'docked_specs'
+                                  ? 'docked_specs'
+                                  : 'immersive',
+                            },
+                            onSelectionChanged: (sel) => unawaited(
+                              ref
+                                  .read(settingsProvider.notifier)
+                                  .setExpandedPlayerLayout(sel.first),
+                            ),
+                          ),
+                          const SizedBox(height: 6),
+                          Text(
+                            settings.expandedPlayerLayout == 'docked_specs'
+                                ? 'Compact artwork paired with inline audio specs and docked controls.'
+                                : 'Large centered artwork with spacious immersive playback controls.',
+                            style: TextStyle(color: c.dim, fontSize: 12),
+                          ),
+                          const SizedBox(height: AppTokens.spaceMd),
+                          Text(
+                            'Default side panel tab',
+                            style: Theme.of(context).textTheme.bodyMedium,
+                          ),
+                          const SizedBox(height: 8),
+                          SegmentedButton<String>(
+                            showSelectedIcon: false,
+                            segments: const [
+                              ButtonSegment(
+                                value: 'lyrics',
+                                label: Text('Lyrics'),
+                              ),
+                              ButtonSegment(
+                                value: 'queue',
+                                label: Text('Queue'),
+                              ),
+                            ],
+                            selected: {
+                              settings.expandedDefaultPanelTab == 'queue'
+                                  ? 'queue'
+                                  : 'lyrics',
+                            },
+                            onSelectionChanged: (sel) => unawaited(
+                              ref
+                                  .read(settingsProvider.notifier)
+                                  .setExpandedDefaultPanelTab(sel.first),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    SwitchListTile(
+                      secondary: const Icon(LucideIcons.audioLines, size: 18),
+                      value: settings.expandedShowAudioSpecs,
+                      title: const Text('Show inline audio specs'),
+                      subtitle: Text(
+                        'Display codec, sample rate, bit depth, and bitrate pills on the player',
+                        style: TextStyle(color: c.dim, fontSize: 12),
+                      ),
+                      onChanged: (v) => unawaited(
+                        ref
+                            .read(settingsProvider.notifier)
+                            .setExpandedShowAudioSpecs(v),
+                      ),
+                    ),
+                    SwitchListTile(
+                      secondary: const Icon(
+                        LucideIcons.slidersHorizontal,
+                        size: 18,
+                      ),
+                      value: settings.expandedShowBottomBar,
+                      title: const Text('Show persistent bottom bar'),
+                      subtitle: Text(
+                        'Keep the docked transport and scrubber bar visible at the bottom',
+                        style: TextStyle(color: c.dim, fontSize: 12),
+                      ),
+                      onChanged: (v) => unawaited(
+                        ref
+                            .read(settingsProvider.notifier)
+                            .setExpandedShowBottomBar(v),
+                      ),
+                    ),
+                    SwitchListTile(
+                      secondary: const Icon(
+                        LucideIcons.panelRightOpen,
+                        size: 18,
+                      ),
+                      value: settings.expandedShowSidePanel,
+                      title: const Text('Show side panel (Queue / Lyrics)'),
+                      subtitle: Text(
+                        'Open the side panel alongside artwork on wide screens',
+                        style: TextStyle(color: c.dim, fontSize: 12),
+                      ),
+                      onChanged: (v) => unawaited(
+                        ref
+                            .read(settingsProvider.notifier)
+                            .setExpandedShowSidePanel(v),
+                      ),
+                    ),
+                    SwitchListTile(
+                      secondary: const Icon(LucideIcons.sparkles, size: 18),
+                      value: settings.expandedShowVisualizer,
+                      title: const Text('Show ambient visualizer'),
+                      subtitle: Text(
+                        'Render subtle audio-reactive ambience behind the expanded player',
+                        style: TextStyle(color: c.dim, fontSize: 12),
+                      ),
+                      onChanged: (v) => unawaited(
+                        ref
+                            .read(settingsProvider.notifier)
+                            .setExpandedShowVisualizer(v),
+                      ),
+                    ),
                   ],
                 ),
                 const SizedBox(height: AppTokens.spaceMd),
@@ -732,7 +1154,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                 const DesktopSettingsSection(),
                 const SizedBox(height: AppTokens.spaceMd),
               ],
-              if (_matches('about version kikite milestone logs diagnostics export debug crash'))
+              if (_matches('about version kikite milestone logs diagnostics export debug crash lyrics conformance'))
                 _SettingsSection(
                   title: 'About',
                   children: [
@@ -753,6 +1175,38 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                       ),
                       trailing: const Icon(LucideIcons.chevronRight, size: 16),
                       onTap: () => context.push('/logs'),
+                    ),
+                    ListTile(
+                      leading: Icon(
+                        _lyricsConformanceOk == null
+                            ? LucideIcons.micVocal
+                            : (_lyricsConformanceOk!
+                                  ? LucideIcons.circleCheck
+                                  : LucideIcons.circleAlert),
+                        size: 18,
+                        color: _lyricsConformanceOk == null
+                            ? null
+                            : (_lyricsConformanceOk! ? c.ok : c.err),
+                      ),
+                      title: const Text('Check lyrics conformance'),
+                      subtitle: Text(
+                        _lyricsConformanceSummary ??
+                            'Validate current track structured lyrics & cue offsets',
+                        style: TextStyle(
+                          color: _lyricsConformanceOk == false ? c.err : c.dim,
+                          fontSize: 12,
+                        ),
+                      ),
+                      trailing: _checkingLyricsConformance
+                          ? const SizedBox(
+                              width: 16,
+                              height: 16,
+                              child: CircularProgressIndicator(strokeWidth: 2),
+                            )
+                          : const Icon(LucideIcons.chevronRight, size: 16),
+                      onTap: _checkingLyricsConformance
+                          ? null
+                          : () => unawaited(_runLyricsConformanceCheck()),
                     ),
                   ],
                 ),

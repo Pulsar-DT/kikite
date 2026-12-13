@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:io';
+import 'dart:math' as math;
 import 'dart:ui' show Color;
 
 import 'package:audio_service/audio_service.dart' as asvc;
@@ -9,9 +10,53 @@ import 'package:just_audio/just_audio.dart' as ja;
 
 import '../api/subsonic_auth.dart';
 import '../api/subsonic_models.dart';
+import '../logging/app_logger.dart';
 import 'playback_quality.dart';
 import 'player_service.dart';
 import 'queue_engine.dart';
+
+/// Computes a linear volume multiplier from ReplayGain metadata.
+///
+/// Returns `1.0` when [mode] is [ReplayGainMode.off] or when [info] has no
+/// usable gain value. When [preferAlbum] is true, prefers album gain/peak with
+/// fallback to track gain/peak; otherwise prefers track gain/peak with fallback
+/// to album gain/peak. Clamps against peak (`<= 1.0 / peak`) to prevent
+/// clipping and bounds the result to `[0.0, 1.0]` for `just_audio`.
+double computeReplayGainScale(
+  ReplayGainInfo? info,
+  ReplayGainMode mode, {
+  bool preferAlbum = false,
+}) {
+  if (mode == ReplayGainMode.off || info == null) return 1.0;
+
+  final double? gainDb;
+  final double? peak;
+  if (preferAlbum) {
+    gainDb = info.albumGain ?? info.trackGain;
+    peak = info.albumGain != null
+        ? (info.albumPeak ?? info.trackPeak)
+        : (info.trackPeak ?? info.albumPeak);
+  } else {
+    gainDb = info.trackGain ?? info.albumGain;
+    peak = info.trackGain != null
+        ? (info.trackPeak ?? info.albumPeak)
+        : (info.albumPeak ?? info.trackPeak);
+  }
+
+  if (gainDb == null || !gainDb.isFinite) return 1.0;
+
+  var scale = math.pow(10.0, gainDb / 20.0).toDouble();
+  if (!scale.isFinite || scale < 0.0) return 1.0;
+
+  if (peak != null && peak.isFinite && peak > 0.0) {
+    final maxNoClip = 1.0 / peak;
+    if (scale > maxNoClip) {
+      scale = maxNoClip;
+    }
+  }
+
+  return scale.clamp(0.0, 1.0);
+}
 
 /// Singleton background audio handler registered with Android `audio_service`.
 class KikiteMobileAudioHandler extends asvc.BaseAudioHandler
@@ -44,6 +89,34 @@ class KikiteMobileAudioHandler extends asvc.BaseAudioHandler
   Future<void> Function()? onNextRequested;
   Future<void> Function()? onPreviousRequested;
   Future<void> Function(Duration position)? onSeekBeforeOffset;
+  AppLogger? logger;
+
+  void _logInfo(String message) {
+    final l = logger;
+    if (l != null) {
+      l.info(message);
+    } else {
+      debugPrint(message);
+    }
+  }
+
+  void _logWarn(String message) {
+    final l = logger;
+    if (l != null) {
+      l.warn(message);
+    } else {
+      debugPrint(message);
+    }
+  }
+
+  void _logError(String message) {
+    final l = logger;
+    if (l != null) {
+      l.error(message);
+    } else {
+      debugPrint(message);
+    }
+  }
 
   ja.AudioPlayer get player => _player;
   Duration _activeStartOffset = Duration.zero;
@@ -149,6 +222,7 @@ class KikiteMobileAudioHandler extends asvc.BaseAudioHandler
           }
         },
         onError: (Object err, StackTrace _) {
+          _logError('[mobile-audio] Engine playback error: $err');
           if (!_errorController.isClosed) {
             _errorController.add(err.toString());
           }
@@ -171,6 +245,10 @@ class KikiteMobileAudioHandler extends asvc.BaseAudioHandler
             mediaItem.add(tag);
           }
         }
+        _logInfo(
+          '[mobile-audio] Engine index transition -> $idx/${seq.length}'
+          '${uid != null ? ' (uid=$uid)' : ''}',
+        );
         _indexController.add(EngineIndexEvent(index: idx, uid: uid));
       }),
     );
@@ -200,6 +278,9 @@ class KikiteMobileAudioHandler extends asvc.BaseAudioHandler
     _sessionSubs.add(
       session.becomingNoisyEventStream.listen((_) {
         if (_player.playing) {
+          _logInfo(
+            '[mobile-audio] Audio becoming noisy (output disconnected) -> pausing',
+          );
           _playInterrupted = false;
           unawaited(_player.pause());
         }
@@ -212,11 +293,20 @@ class KikiteMobileAudioHandler extends asvc.BaseAudioHandler
             case AudioInterruptionType.duck:
               if (_player.playing && _preDuckVolume == null) {
                 _preDuckVolume = _player.volume;
-                unawaited(_player.setVolume((_preDuckVolume! * 0.35).clamp(0.05, 1.0)));
+                final ducked = (_preDuckVolume! * 0.35).clamp(0.05, 1.0);
+                _logInfo(
+                  '[mobile-audio] Audio interruption begin (duck): '
+                  'volume ${_preDuckVolume!.toStringAsFixed(2)} -> '
+                  '${ducked.toStringAsFixed(2)}',
+                );
+                unawaited(_player.setVolume(ducked));
               }
             case AudioInterruptionType.pause:
             case AudioInterruptionType.unknown:
               if (_player.playing) {
+                _logInfo(
+                  '[mobile-audio] Audio interruption begin (${event.type.name}) -> pausing',
+                );
                 _playInterrupted = true;
                 unawaited(_player.pause());
               }
@@ -227,14 +317,24 @@ class KikiteMobileAudioHandler extends asvc.BaseAudioHandler
               final restore = _preDuckVolume;
               _preDuckVolume = null;
               if (restore != null) {
+                _logInfo(
+                  '[mobile-audio] Audio interruption end (duck): '
+                  'restoring volume ${restore.toStringAsFixed(2)}',
+                );
                 unawaited(_player.setVolume(restore));
               }
             case AudioInterruptionType.pause:
               if (_playInterrupted) {
+                _logInfo(
+                  '[mobile-audio] Audio interruption end (pause) -> resuming',
+                );
                 _playInterrupted = false;
                 unawaited(_player.play());
+              } else {
+                _logInfo('[mobile-audio] Audio interruption end (pause)');
               }
             case AudioInterruptionType.unknown:
+              _logInfo('[mobile-audio] Audio interruption end (unknown)');
               _playInterrupted = false;
           }
         }
@@ -307,8 +407,16 @@ class KikiteMobileAudioHandler extends asvc.BaseAudioHandler
     }
     try {
       await oldPlayer.pause();
-    } catch (_) {}
-    unawaited(oldPlayer.dispose().catchError((_) {}));
+    } catch (e) {
+      // Old player is being retired; log and proceed with disposal.
+      _logWarn('[mobile-audio] Pause during player swap failed: $e');
+    }
+    unawaited(
+      oldPlayer.dispose().catchError((Object e) {
+        // Ignore teardown error from retired player after logging.
+        _logWarn('[mobile-audio] Dispose during player swap failed: $e');
+      }),
+    );
   }
 
   asvc.MediaItem toMediaItem(PlaybackTrackSource src) {
@@ -441,9 +549,25 @@ class MobileAudioPlayerService implements PlayerService {
   MobileAudioPlayerService({
     required ServerConfig? Function() getActiveServer,
     KikiteMobileAudioHandler? handler,
+    AppLogger? logger,
   }) : _handler = handler ?? _sharedHandler ?? KikiteMobileAudioHandler() {
+    if (logger != null) {
+      _handler.logger = logger;
+    }
     _handler.getActiveServer = getActiveServer;
     _ownsHandler = _sharedHandler == null && handler == null;
+    _handler._logInfo(
+      '[mobile-audio] Player service bound (sharedHandler=${!_ownsHandler})',
+    );
+    _indexSub = _handler.indexStream.listen((event) {
+      unawaited(
+        _applyEffectiveVolume(index: event.index).catchError((Object e) {
+          _handler._logWarn(
+            '[mobile-audio] ReplayGain volume update failed: $e',
+          );
+        }),
+      );
+    });
   }
 
   static KikiteMobileAudioHandler? _sharedHandler;
@@ -472,8 +596,13 @@ class MobileAudioPlayerService implements PlayerService {
         ),
       );
       _sharedHandler?.bindAudioSession(session);
+      debugPrint('[mobile-audio] Initialized AudioSession + AudioService');
     } catch (e, st) {
       lastInitError = '$e\n$st';
+      debugPrint(
+        '[mobile-audio] AudioService initialization failed, '
+        'falling back to direct AudioPlayer: $e',
+      );
       // Fall back to direct in-process AudioPlayer if running headless/unhosted.
       _sharedHandler ??= KikiteMobileAudioHandler();
     }
@@ -482,8 +611,38 @@ class MobileAudioPlayerService implements PlayerService {
   final KikiteMobileAudioHandler _handler;
   late final bool _ownsHandler;
   final List<PlaybackTrackSource> _sources = [];
+  ReplayGainMode _replayGainMode = ReplayGainMode.auto;
+  double _userVolume = 1.0;
+  double? _lastLoggedRgScale;
+  int? _lastLoggedRgIndex;
+  StreamSubscription<EngineIndexEvent>? _indexSub;
 
   ja.AudioPlayer get _player => _handler.player;
+
+  double _currentReplayGainScale({int? index}) {
+    final idx = index ?? currentIndex;
+    final info = (idx >= 0 && idx < _sources.length)
+        ? _sources[idx].track.replayGain
+        : null;
+    return computeReplayGainScale(info, _replayGainMode);
+  }
+
+  Future<void> _applyEffectiveVolume({int? index}) {
+    final idx = index ?? currentIndex;
+    final rgScale = _currentReplayGainScale(index: idx);
+    final effective = (_userVolume * rgScale).clamp(0.0, 1.0);
+    if (rgScale != _lastLoggedRgScale || idx != _lastLoggedRgIndex) {
+      _lastLoggedRgScale = rgScale;
+      _lastLoggedRgIndex = idx;
+      _handler._logInfo(
+        '[mobile-audio] ReplayGain applied '
+        '(mode=${_replayGainMode.id}, index=$idx, '
+        'scale=${rgScale.toStringAsFixed(3)}, '
+        'effectiveVol=${effective.toStringAsFixed(3)})',
+      );
+    }
+    return _player.setVolume(effective);
+  }
 
   void _syncOffsets({int? activeIndex}) => _handler.syncSourceOffsets(
     [for (final s in _sources) s.startOffset],
@@ -541,7 +700,7 @@ class MobileAudioPlayerService implements PlayerService {
   int get currentIndex => _player.currentIndex ?? -1;
 
   @override
-  double get volume => _player.volume.clamp(0.0, 1.0);
+  double get volume => _userVolume;
 
   @override
   bool get isStreamSeekable =>
@@ -598,6 +757,7 @@ class MobileAudioPlayerService implements PlayerService {
         initialIndex: safeIdx,
         initialPosition: Duration.zero,
       );
+      await _applyEffectiveVolume(index: safeIdx);
       if (play) {
         unawaited(_handler.play());
       }
@@ -732,6 +892,10 @@ class MobileAudioPlayerService implements PlayerService {
   }) async {
     if (sources.isEmpty || isCancelled?.call() == true) return false;
     final safeIdx = initialIndex.clamp(0, sources.length - 1);
+    _handler._logInfo(
+      '[mobile-audio] Handoff started '
+      '(index=$safeIdx/${sources.length}, pos=${streamPosition.inSeconds}s)',
+    );
     final standby = ja.AudioPlayer(
       handleInterruptions: false,
       androidApplyAudioAttributes: false,
@@ -763,6 +927,9 @@ class MobileAudioPlayerService implements PlayerService {
       }
       if (isCancelled?.call() == true ||
           standby.processingState == ja.ProcessingState.idle) {
+        _handler._logWarn(
+          '[mobile-audio] Handoff cancelled/idle before swap (index=$safeIdx)',
+        );
         await standby.dispose();
         return false;
       }
@@ -789,6 +956,9 @@ class MobileAudioPlayerService implements PlayerService {
       }
 
       if (isCancelled?.call() == true) {
+        _handler._logWarn(
+          '[mobile-audio] Handoff cancelled after wait (index=$safeIdx)',
+        );
         await standby.dispose();
         return false;
       }
@@ -803,9 +973,22 @@ class MobileAudioPlayerService implements PlayerService {
         activeIndex: safeIdx,
         shouldPlay: activeStillPlaying,
       );
+      await _applyEffectiveVolume(index: safeIdx);
+      _handler._logInfo(
+        '[mobile-audio] Handoff completed -> swapped to standby player '
+        '(index=$safeIdx, play=$activeStillPlaying)',
+      );
       return true;
-    } catch (_) {
-      unawaited(standby.dispose().catchError((_) {}));
+    } catch (e) {
+      _handler._logWarn('[mobile-audio] Handoff failed: $e');
+      unawaited(
+        standby.dispose().catchError((Object disposeErr) {
+          // Ignore teardown error from aborted standby player.
+          _handler._logWarn(
+            '[mobile-audio] Standby dispose failed: $disposeErr',
+          );
+        }),
+      );
       return false;
     }
   }
@@ -813,6 +996,7 @@ class MobileAudioPlayerService implements PlayerService {
   @override
   Future<void> jumpToIndex(int index) async {
     if (index < 0 || index >= _player.audioSources.length) return;
+    await _applyEffectiveVolume(index: index);
     await _player.seek(Duration.zero, index: index);
     if (!_player.playing) {
       unawaited(_handler.play());
@@ -832,8 +1016,10 @@ class MobileAudioPlayerService implements PlayerService {
   Future<void> seek(Duration position) => _handler.seek(position);
 
   @override
-  Future<void> setVolume(double volume01) =>
-      _player.setVolume(volume01.clamp(0.0, 1.0));
+  Future<void> setVolume(double volume01) {
+    _userVolume = volume01.clamp(0.0, 1.0);
+    return _applyEffectiveVolume();
+  }
 
   @override
   Future<void> setRepeatMode(RepeatMode mode) => _player.setLoopMode(
@@ -845,13 +1031,19 @@ class MobileAudioPlayerService implements PlayerService {
   );
 
   @override
-  Future<void> setReplayGain(ReplayGainMode mode) async {}
+  Future<void> setReplayGain(ReplayGainMode mode) {
+    _replayGainMode = mode;
+    _handler._logInfo('[mobile-audio] ReplayGain mode -> ${mode.id}');
+    return _applyEffectiveVolume();
+  }
 
   @override
   Future<void> setGapless(bool enabled) async {}
 
   @override
   Future<void> dispose() async {
+    await _indexSub?.cancel();
+    _indexSub = null;
     _handler.onNextRequested = null;
     _handler.onPreviousRequested = null;
     _handler.onSeekBeforeOffset = null;

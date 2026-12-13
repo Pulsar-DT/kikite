@@ -109,6 +109,8 @@ void main() {
       );
       await tester.pumpAndSettle();
 
+      await tester.ensureVisible(find.text('For you'));
+      await tester.pumpAndSettle();
       expect(find.text('Quick picks'), findsOneWidget);
       expect(find.text('For you'), findsOneWidget);
 
@@ -118,11 +120,21 @@ void main() {
       expect(find.text('Echo'), findsOneWidget);
       expect(find.text('Save playlist'), findsOneWidget);
 
-      await tester.tap(find.text('Play').first);
-      await tester.pumpAndSettle();
+      Future<void> pumpFrames() async {
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 350));
+      }
 
-      await tester.tap(find.byIcon(LucideIcons.listMusic));
-      await tester.pumpAndSettle();
+      await tester.tap(find.text('Play').first);
+      await pumpFrames();
+
+      await tester.tap(
+        find.descendant(
+          of: find.byType(MiniPlayerBar),
+          matching: find.byIcon(LucideIcons.listMusic),
+        ),
+      );
+      await pumpFrames();
       expect(find.byType(QueuePanel), findsOneWidget);
       expect(
         find.descendant(
@@ -132,11 +144,18 @@ void main() {
         findsOneWidget,
       );
       await tester.tap(find.byIcon(LucideIcons.x).last);
-      await tester.pumpAndSettle();
+      await pumpFrames();
 
       await tester.tap(find.text('Pulse').last);
-      await tester.pumpAndSettle();
+      await pumpFrames();
       expect(find.byType(ExpandedPlayerOverlay), findsOneWidget);
+      await tester.tap(
+        find.descendant(
+          of: find.byType(ExpandedPlayerOverlay),
+          matching: find.textContaining('Queue'),
+        ),
+      );
+      await pumpFrames();
       expect(
         find.descendant(
           of: find.byType(QueuePanel),
@@ -147,7 +166,15 @@ void main() {
       expect(find.byIcon(LucideIcons.cloudUpload), findsOneWidget);
       expect(find.byIcon(LucideIcons.cloudDownload), findsOneWidget);
       expect(find.byIcon(LucideIcons.sparkles), findsOneWidget);
-      expect(find.byIcon(LucideIcons.panelRightClose), findsOneWidget);
+      final overlayPanelClose = find.descendant(
+        of: find.byType(ExpandedPlayerOverlay),
+        matching: find.byIcon(LucideIcons.panelRightClose),
+      );
+      final overlayPanelOpen = find.descendant(
+        of: find.byType(ExpandedPlayerOverlay),
+        matching: find.byIcon(LucideIcons.panelRightOpen),
+      );
+      expect(overlayPanelClose, findsOneWidget);
       expect(
         find.descendant(
           of: find.byType(ExpandedPlayerOverlay),
@@ -170,14 +197,19 @@ void main() {
         findsOneWidget,
       );
 
-      await tester.tap(find.byIcon(LucideIcons.panelRightClose));
-      await tester.pumpAndSettle();
-      expect(find.byIcon(LucideIcons.panelRightOpen), findsOneWidget);
+      await tester.tap(overlayPanelClose);
+      await pumpFrames();
+      expect(overlayPanelOpen, findsOneWidget);
       expect(find.byIcon(LucideIcons.cloudUpload), findsNothing);
-      await tester.tap(find.byIcon(LucideIcons.panelRightOpen));
-      await tester.pumpAndSettle();
+      await tester.tap(overlayPanelOpen);
+      await pumpFrames();
 
-      await tester.tap(find.text('Lyrics'));
+      await tester.tap(
+        find.descendant(
+          of: find.byType(ExpandedPlayerOverlay),
+          matching: find.text('Lyrics'),
+        ),
+      );
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 50));
 
@@ -231,7 +263,7 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      await tester.tap(find.text('Library'));
+      await tester.tap(find.text('Albums'));
       await tester.pumpAndSettle();
       expect(find.byIcon(LucideIcons.upload), findsNothing);
       expect(find.byIcon(LucideIcons.share2), findsOneWidget);

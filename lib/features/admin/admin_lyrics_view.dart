@@ -19,11 +19,13 @@ class AdminLyricsTab extends ConsumerStatefulWidget {
     super.key,
     required this.client,
     required this.lyricProviders,
+    this.allowByModel = false,
     required this.onRefresh,
   });
 
   final SubsonicClient client;
   final List<OnzokuLyricProviderItem> lyricProviders;
+  final bool allowByModel;
   final Future<void> Function() onRefresh;
 
   @override
@@ -36,6 +38,7 @@ class _AdminLyricsTabState extends ConsumerState<AdminLyricsTab> {
   Timer? _searchDebounce;
 
   late List<OnzokuLyricProviderItem> _providers;
+  late bool _allowByModel;
   List<Track> _hits = const [];
   OnzokuLyricsTrace? _trace;
   bool _enhanced = true;
@@ -43,6 +46,8 @@ class _AdminLyricsTabState extends ConsumerState<AdminLyricsTab> {
   bool _searching = false;
   bool _tracing = false;
   bool _savingProviders = false;
+  int _searchSeq = 0;
+  int _traceSeq = 0;
   String? _err;
   String? _infoMsg;
 
@@ -73,6 +78,7 @@ class _AdminLyricsTabState extends ConsumerState<AdminLyricsTab> {
   void initState() {
     super.initState();
     _providers = [...widget.lyricProviders];
+    _allowByModel = widget.allowByModel;
   }
 
   @override
@@ -80,6 +86,9 @@ class _AdminLyricsTabState extends ConsumerState<AdminLyricsTab> {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.lyricProviders != widget.lyricProviders) {
       _providers = [...widget.lyricProviders];
+    }
+    if (oldWidget.allowByModel != widget.allowByModel) {
+      _allowByModel = widget.allowByModel;
     }
   }
 
@@ -95,7 +104,11 @@ class _AdminLyricsTabState extends ConsumerState<AdminLyricsTab> {
     _searchDebounce?.cancel();
     final q = raw.trim();
     if (q.isEmpty) {
-      setState(() => _hits = const []);
+      ++_searchSeq;
+      setState(() {
+        _hits = const [];
+        _searching = false;
+      });
       return;
     }
     _searchDebounce = Timer(const Duration(milliseconds: 300), () {
@@ -104,25 +117,27 @@ class _AdminLyricsTabState extends ConsumerState<AdminLyricsTab> {
   }
 
   Future<void> _runSearch(String query) async {
-    if (query.trim().isEmpty) return;
+    final trimmed = query.trim();
+    if (trimmed.isEmpty) return;
+    final seq = ++_searchSeq;
     setState(() {
       _searching = true;
       _err = null;
     });
     try {
       final res = await widget.client.search3(
-        query.trim(),
+        trimmed,
         artistCount: 0,
         albumCount: 0,
         songCount: 12,
       );
-      if (!mounted) return;
+      if (!mounted || seq != _searchSeq) return;
       setState(() {
         _hits = res.songs;
         _searching = false;
       });
     } catch (e) {
-      if (mounted) {
+      if (mounted && seq == _searchSeq) {
         setState(() {
           _searching = false;
           _err = '$e';
@@ -132,11 +147,13 @@ class _AdminLyricsTabState extends ConsumerState<AdminLyricsTab> {
   }
 
   Future<void> _runTrace([String? explicitId]) async {
+    if (_tracing) return;
     final id = (explicitId ?? _trackIdCtrl.text).trim();
     if (id.isEmpty) {
       setState(() => _err = 'Enter a track ID or pick one from search.');
       return;
     }
+    final seq = ++_traceSeq;
     _trackIdCtrl.text = id;
     setState(() {
       _tracing = true;
@@ -149,13 +166,13 @@ class _AdminLyricsTabState extends ConsumerState<AdminLyricsTab> {
         enhanced: _enhanced,
         providerOnly: _providerOnly,
       );
-      if (!mounted) return;
+      if (!mounted || seq != _traceSeq) return;
       setState(() {
         _trace = res;
         _tracing = false;
       });
     } catch (e) {
-      if (mounted) {
+      if (mounted && seq == _traceSeq) {
         setState(() {
           _tracing = false;
           _err = '$e';
@@ -171,26 +188,36 @@ class _AdminLyricsTabState extends ConsumerState<AdminLyricsTab> {
     });
   }
 
-  Future<void> _saveProviders(List<OnzokuLyricProviderItem> next, String msg) async {
+  Future<bool> _saveProviders(
+    List<OnzokuLyricProviderItem> next,
+    String msg, {
+    bool? allowByModel,
+  }) async {
     setState(() {
       _savingProviders = true;
       _err = null;
       _infoMsg = null;
     });
     try {
-      final updated = await widget.client.setLyricProviders(next);
+      final updated = await widget.client.setLyricProvidersConfig(
+        next,
+        allowByModel: allowByModel ?? _allowByModel,
+      );
+      if (!mounted) return true;
       final srv = ref.read(activeServerProvider);
       if (srv != null) {
         ref.read(serverCacheProvider).invalidatePrefix(srv.id, 'lyrics::');
       }
       ref.invalidate(trackLyricsProvider);
       await widget.onRefresh();
-      if (!mounted) return;
+      if (!mounted) return true;
       setState(() {
-        _providers = [...updated];
+        _providers = [...updated.providers];
+        _allowByModel = updated.allowByModel;
         _savingProviders = false;
         _infoMsg = msg;
       });
+      return true;
     } catch (e) {
       if (mounted) {
         setState(() {
@@ -198,6 +225,22 @@ class _AdminLyricsTabState extends ConsumerState<AdminLyricsTab> {
           _err = '$e';
         });
       }
+      return false;
+    }
+  }
+
+  Future<void> _toggleAllowByModel(bool nextVal) async {
+    final prevVal = _allowByModel;
+    setState(() => _allowByModel = nextVal);
+    final ok = await _saveProviders(
+      _providers,
+      nextVal
+          ? 'Enabled lrc.red model-generated (byModel) lyrics.'
+          : 'Disabled lrc.red model-generated (byModel) lyrics.',
+      allowByModel: nextVal,
+    );
+    if (!ok && mounted) {
+      setState(() => _allowByModel = prevVal);
     }
   }
 
@@ -341,8 +384,13 @@ class _AdminLyricsTabState extends ConsumerState<AdminLyricsTab> {
                             ? IconButton(
                                 tooltip: 'Clear',
                                 onPressed: () {
+                                  _searchDebounce?.cancel();
+                                  ++_searchSeq;
                                   _searchCtrl.clear();
-                                  setState(() => _hits = const []);
+                                  setState(() {
+                                    _hits = const [];
+                                    _searching = false;
+                                  });
                                 },
                                 icon: const Icon(LucideIcons.x, size: 15),
                               )
@@ -399,6 +447,21 @@ class _AdminLyricsTabState extends ConsumerState<AdminLyricsTab> {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
+              SwitchListTile(
+                contentPadding: EdgeInsets.zero,
+                title: const Text(
+                  'Allow lrc.red model-generated (byModel) lyrics',
+                ),
+                subtitle: Text(
+                  'Permit AI/model-aligned fallback lyrics from lrc.red when community-synced lyrics are unavailable.',
+                  style: TextStyle(fontSize: 12, color: c.dim),
+                ),
+                value: _allowByModel,
+                onChanged: _savingProviders
+                    ? null
+                    : (v) => unawaited(_toggleAllowByModel(v)),
+              ),
+              const Divider(height: 16),
               Text(
                 'Walk order: drag rows to prioritize any provider and sync level (e.g. put LRCLib Line ahead of LRC.Red Word).',
                 style: TextStyle(fontSize: 12.5, color: c.dim),

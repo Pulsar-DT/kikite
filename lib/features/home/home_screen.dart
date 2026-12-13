@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
@@ -8,7 +9,9 @@ import 'package:lucide_icons_flutter/lucide_icons.dart';
 import '../../app/providers.dart';
 import '../../core/api/subsonic_auth.dart';
 import '../../core/api/subsonic_models.dart';
+import '../../core/audio/playback_helpers.dart';
 import '../../core/mix/mix_engine.dart';
+import '../../core/theme/haptics.dart';
 import '../../core/theme/tokens.dart';
 import '../../core/theme/widgets.dart';
 import '../player/player_widgets.dart';
@@ -68,6 +71,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
       onRefresh: () async {
         ref.read(serverCacheProvider).invalidate(srv.id, 'homeFeed');
         ref.invalidate(homeFeedProvider);
+        await ref.read(homeFeedProvider.future);
       },
       child: feedAsync.when(
         loading: () => ListView(
@@ -135,11 +139,18 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                 ),
                 const SizedBox(height: AppTokens.spaceXl),
               ],
+              _HomeMixesSection(
+                feed: feed,
+                quickPicks: quickPicks,
+              ),
               if (quickPicks.isNotEmpty) ...[
                 _QuickPicksSection(
                   picks: quickPicks,
                   cardSize: cardSize,
-                  onRefresh: () => ref.invalidate(quickPicksProvider),
+                  onRefresh: () {
+                    ref.read(serverCacheProvider).invalidate(srv.id, 'quickPicks');
+                    ref.invalidate(quickPicksProvider);
+                  },
                 ),
                 const SizedBox(height: AppTokens.spaceXl),
               ],
@@ -183,7 +194,8 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                 _HorizontalCarouselSection(
                   title: 'Playlists',
                   itemCount: feed.playlists.length,
-                  height: cardSize + 54,
+                  height:
+                      cardSize + MediaQuery.textScalerOf(context).scale(46) + 10,
                   onRefresh: refreshFeed,
                   itemBuilder: (context, idx) {
                     final pl = feed.playlists[idx];
@@ -209,10 +221,10 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                           child: Column(
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
-                              CoverArtView(
-                                coverIdOrUrl: pl.displayCoverArt,
+                              PlaylistCoverArt(
+                                playlist: pl,
                                 size: cardSize,
-                                fallbackIcon: LucideIcons.listMusic,
+                                borderRadius: AppTokens.radiusMd,
                               ),
                               const SizedBox(height: 8),
                               Text(
@@ -281,6 +293,7 @@ class _HeroBannerState extends ConsumerState<_HeroBanner> {
   Timer? _autoTimer;
   int _index = 0;
   bool _tickersEnabled = true;
+  bool _disableAnimations = false;
 
   int get _slideCount => widget.songs.isNotEmpty
       ? widget.songs.length
@@ -296,9 +309,11 @@ class _HeroBannerState extends ConsumerState<_HeroBanner> {
   void didChangeDependencies() {
     super.didChangeDependencies();
     final enabled = TickerMode.valuesOf(context).enabled;
-    if (enabled != _tickersEnabled) {
+    final disableAnim = MediaQuery.disableAnimationsOf(context);
+    if (enabled != _tickersEnabled || disableAnim != _disableAnimations) {
       _tickersEnabled = enabled;
-      if (enabled) {
+      _disableAnimations = disableAnim;
+      if (_tickersEnabled && !_disableAnimations) {
         _restartAutoScroll();
       } else {
         _autoTimer?.cancel();
@@ -322,7 +337,7 @@ class _HeroBannerState extends ConsumerState<_HeroBanner> {
 
   void _restartAutoScroll() {
     _autoTimer?.cancel();
-    if (_slideCount <= 1 || !_tickersEnabled) return;
+    if (_slideCount <= 1 || !_tickersEnabled || _disableAnimations) return;
     _autoTimer = Timer.periodic(const Duration(seconds: 5), (_) {
       if (!mounted || !_pageCtrl.hasClients || _slideCount <= 1) return;
       final next = (_index + 1) % _slideCount;
@@ -359,147 +374,156 @@ class _HeroBannerState extends ConsumerState<_HeroBanner> {
   @override
   Widget build(BuildContext context) {
     final c = context.colors;
-    final isWide = MediaQuery.sizeOf(context).width >= AppLayoutClass.compactMax;
     final count = _slideCount;
     if (count == 0) return const SizedBox.shrink();
-    final bannerHeight = isWide ? 228.0 : 194.0;
 
-    return Column(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        SizedBox(
-          height: bannerHeight,
-          child: ClipRRect(
-            borderRadius: BorderRadius.circular(AppTokens.radiusXl),
-            child: Stack(
-              fit: StackFit.expand,
-              children: [
-                PageView.builder(
-                  controller: _pageCtrl,
-                  itemCount: count,
-                  onPageChanged: (idx) {
-                    setState(() => _index = idx);
-                    _restartAutoScroll();
-                    if (widget.songs.isNotEmpty) {
-                      final t = widget.songs[idx];
-                      final cid = t.coverArt.isNotEmpty
-                          ? t.coverArt
-                          : (t.albumId.isNotEmpty ? 'al-${t.albumId}' : t.id);
-                      widget.onActiveCoverChanged?.call(cid);
-                    }
-                  },
-                  itemBuilder: (context, idx) {
-                    if (widget.songs.isNotEmpty) {
-                      return _HeroSongSlide(track: widget.songs[idx], isWide: isWide);
-                    }
-                    return _HeroAlbumSlide(
-                      album: widget.fallbackAlbum!,
-                      isWide: isWide,
-                    );
-                  },
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final isWide = constraints.maxWidth >= AppLayoutClass.compactMax;
+        final bannerHeight = isWide ? 228.0 : 194.0;
+
+        return Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            SizedBox(
+              height: bannerHeight,
+              child: ClipRRect(
+                borderRadius: BorderRadius.circular(AppTokens.radiusXl),
+                child: Stack(
+                  fit: StackFit.expand,
+                  children: [
+                    PageView.builder(
+                      controller: _pageCtrl,
+                      itemCount: count,
+                      onPageChanged: (idx) {
+                        setState(() => _index = idx);
+                        _restartAutoScroll();
+                        if (widget.songs.isNotEmpty) {
+                          final t = widget.songs[idx];
+                          final cid = t.coverArt.isNotEmpty
+                              ? t.coverArt
+                              : (t.albumId.isNotEmpty
+                                    ? 'al-${t.albumId}'
+                                    : t.id);
+                          widget.onActiveCoverChanged?.call(cid);
+                        }
+                      },
+                      itemBuilder: (context, idx) {
+                        if (widget.songs.isNotEmpty) {
+                          return _HeroSongSlide(track: widget.songs[idx]);
+                        }
+                        return _HeroAlbumSlide(album: widget.fallbackAlbum!);
+                      },
+                    ),
+                    if (widget.onRefresh != null)
+                      Positioned(
+                        top: 12,
+                        right: 12,
+                        child: Material(
+                          color: Colors.black.withValues(alpha: 0.42),
+                          shape: const CircleBorder(),
+                          child: IconButton(
+                            tooltip: 'Refresh featured picks',
+                            visualDensity: VisualDensity.compact,
+                            onPressed: widget.onRefresh,
+                            icon: const Icon(
+                              LucideIcons.refreshCw,
+                              size: 16,
+                              color: Colors.white,
+                            ),
+                          ),
+                        ),
+                      ),
+                    if (isWide && count > 1) ...[
+                      Positioned(
+                        left: 10,
+                        top: 0,
+                        bottom: 0,
+                        child: Center(
+                          child: Material(
+                            color: Colors.black.withValues(alpha: 0.42),
+                            shape: const CircleBorder(),
+                            child: IconButton(
+                              tooltip: 'Previous slide',
+                              visualDensity: VisualDensity.compact,
+                              onPressed: () => _goToPage(_index - 1),
+                              icon: const Icon(
+                                LucideIcons.chevronLeft,
+                                size: 18,
+                                color: Colors.white,
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                      Positioned(
+                        right: 10,
+                        top: 0,
+                        bottom: 0,
+                        child: Center(
+                          child: Material(
+                            color: Colors.black.withValues(alpha: 0.42),
+                            shape: const CircleBorder(),
+                            child: IconButton(
+                              tooltip: 'Next slide',
+                              visualDensity: VisualDensity.compact,
+                              onPressed: () => _goToPage(_index + 1),
+                              icon: const Icon(
+                                LucideIcons.chevronRight,
+                                size: 18,
+                                color: Colors.white,
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                    ],
+                  ],
                 ),
-                if (widget.onRefresh != null)
-                  Positioned(
-                    top: 12,
-                    right: 12,
-                    child: Material(
-                      color: Colors.black.withValues(alpha: 0.42),
-                      shape: const CircleBorder(),
-                      child: IconButton(
-                        tooltip: 'Refresh featured picks',
-                        visualDensity: VisualDensity.compact,
-                        onPressed: widget.onRefresh,
-                        icon: const Icon(
-                          LucideIcons.refreshCw,
-                          size: 16,
-                          color: Colors.white,
-                        ),
-                      ),
-                    ),
-                  ),
-                if (isWide && count > 1) ...[
-                  Positioned(
-                    left: 10,
-                    top: 0,
-                    bottom: 0,
-                    child: Center(
-                      child: Material(
-                        color: Colors.black.withValues(alpha: 0.42),
-                        shape: const CircleBorder(),
-                        child: IconButton(
-                          tooltip: 'Previous slide',
-                          visualDensity: VisualDensity.compact,
-                          onPressed: () => _goToPage(_index - 1),
-                          icon: const Icon(
-                            LucideIcons.chevronLeft,
-                            size: 18,
-                            color: Colors.white,
-                          ),
-                        ),
-                      ),
-                    ),
-                  ),
-                  Positioned(
-                    right: 10,
-                    top: 0,
-                    bottom: 0,
-                    child: Center(
-                      child: Material(
-                        color: Colors.black.withValues(alpha: 0.42),
-                        shape: const CircleBorder(),
-                        child: IconButton(
-                          tooltip: 'Next slide',
-                          visualDensity: VisualDensity.compact,
-                          onPressed: () => _goToPage(_index + 1),
-                          icon: const Icon(
-                            LucideIcons.chevronRight,
-                            size: 18,
-                            color: Colors.white,
-                          ),
-                        ),
-                      ),
-                    ),
-                  ),
-                ],
-              ],
+              ),
             ),
-          ),
-        ),
-        if (count > 1) ...[
-          const SizedBox(height: 10),
-          Row(
-            mainAxisAlignment: MainAxisAlignment.center,
-            children: [
-              for (var i = 0; i < count; i++)
-                GestureDetector(
-                  onTap: () => _goToPage(i),
-                  child: AnimatedContainer(
-                    duration: const Duration(milliseconds: 220),
-                    curve: Curves.easeOutCubic,
-                    margin: const EdgeInsets.symmetric(horizontal: 3),
-                    width: i == _index ? 20 : 6,
-                    height: 6,
-                    decoration: BoxDecoration(
-                      borderRadius: BorderRadius.circular(999),
-                      color: i == _index
-                          ? c.accent
-                          : c.dim.withValues(alpha: 0.35),
+            if (count > 1) ...[
+              SizedBox(height: isWide ? 10 : 2),
+              Wrap(
+                alignment: WrapAlignment.center,
+                children: [
+                  for (var i = 0; i < count; i++)
+                    GestureDetector(
+                      behavior: HitTestBehavior.opaque,
+                      onTap: () => _goToPage(i),
+                      child: SizedBox(
+                        width: isWide ? 26 : 48,
+                        height: isWide ? 24 : 48,
+                        child: Center(
+                          child: AnimatedContainer(
+                            duration: const Duration(milliseconds: 220),
+                            curve: Curves.easeOutCubic,
+                            width: i == _index ? 20 : 6,
+                            height: 6,
+                            decoration: BoxDecoration(
+                              borderRadius: BorderRadius.circular(999),
+                              color: i == _index
+                                  ? c.accent
+                                  : c.dim.withValues(alpha: 0.35),
+                            ),
+                          ),
+                        ),
+                      ),
                     ),
-                  ),
-                ),
+                ],
+              ),
             ],
-          ),
-        ],
-      ],
+          ],
+        );
+      },
     );
   }
 }
 
 class _HeroSongSlide extends ConsumerWidget {
-  const _HeroSongSlide({required this.track, required this.isWide});
+  const _HeroSongSlide({required this.track});
 
   final Track track;
-  final bool isWide;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -521,293 +545,307 @@ class _HeroSongSlide extends ConsumerWidget {
       await ref.read(playbackControllerProvider).playTracks([track, ...rest]);
     }
 
-    return GestureDetector(
-      onSecondaryTapDown: (d) => showTrackContextMenuAt(
-        context: context,
-        ref: ref,
-        track: track,
-        globalPos: d.globalPosition,
-        includePlay: false,
-        includeAlbumAction: track.albumId.isNotEmpty,
-      ),
-      child: InkWell(
-        onTap: track.albumId.isNotEmpty
-            ? () => context.push('/album/${track.albumId}')
-            : null,
-        child: DecoratedBox(
-          decoration: BoxDecoration(
-            border: Border.all(color: c.line),
-            borderRadius: BorderRadius.circular(AppTokens.radiusXl),
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final isWide = constraints.maxWidth >= AppLayoutClass.compactMax;
+        return GestureDetector(
+          onSecondaryTapDown: (d) => showTrackContextMenuAt(
+            context: context,
+            ref: ref,
+            track: track,
+            globalPos: d.globalPosition,
+            includePlay: false,
+            includeAlbumAction: track.albumId.isNotEmpty,
           ),
-          child: Stack(
-            fit: StackFit.expand,
-            children: [
-              LayoutBuilder(
-                builder: (context, box) => FittedBox(
-                  fit: BoxFit.cover,
-                  clipBehavior: Clip.hardEdge,
-                  child: CoverArtView(
-                    coverIdOrUrl: coverId,
-                    size: box.maxWidth,
-                    radius: 0,
-                  ),
-                ),
+          child: InkWell(
+            onTap: track.albumId.isNotEmpty
+                ? () => context.push('/album/${track.albumId}')
+                : null,
+            child: DecoratedBox(
+              decoration: BoxDecoration(
+                border: Border.all(color: c.line),
+                borderRadius: BorderRadius.circular(AppTokens.radiusXl),
               ),
-              DecoratedBox(
-                decoration: BoxDecoration(
-                  gradient: LinearGradient(
-                    begin: Alignment.topCenter,
-                    end: Alignment.bottomCenter,
-                    colors: [
-                      Colors.black.withValues(alpha: 0.25),
-                      Colors.black.withValues(alpha: 0.84),
-                    ],
+              child: Stack(
+                fit: StackFit.expand,
+                children: [
+                  FittedBox(
+                    fit: BoxFit.cover,
+                    clipBehavior: Clip.hardEdge,
+                    child: CoverArtView(
+                      coverIdOrUrl: coverId,
+                      size: constraints.maxWidth,
+                      radius: 0,
+                    ),
                   ),
-                ),
-              ),
-              Padding(
-                padding: EdgeInsets.fromLTRB(
-                  isWide ? 48 : AppTokens.spaceLg,
-                  AppTokens.spaceLg,
-                  isWide ? 48 : AppTokens.spaceLg,
-                  AppTokens.spaceLg,
-                ),
-                child: Row(
-                  crossAxisAlignment: CrossAxisAlignment.end,
-                  children: [
-                    if (isWide) ...[
-                      DecoratedBox(
-                        decoration: BoxDecoration(
-                          borderRadius:
-                              BorderRadius.circular(AppTokens.radiusMd),
-                          boxShadow: [
-                            BoxShadow(
-                              color: Colors.black.withValues(alpha: 0.45),
-                              blurRadius: 18,
-                              offset: const Offset(0, 6),
-                            ),
-                          ],
-                        ),
-                        child: CoverArtView(
-                          coverIdOrUrl: coverId,
-                          size: 132,
-                          radius: AppTokens.radiusMd,
-                        ),
-                      ),
-                      const SizedBox(width: AppTokens.spaceLg),
-                    ],
-                    Expanded(
-                      child: Column(
-                        mainAxisAlignment: MainAxisAlignment.end,
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Container(
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 8,
-                              vertical: 3,
-                            ),
-                            decoration: BoxDecoration(
-                              color: c.accent.withValues(alpha: 0.22),
-                              borderRadius: BorderRadius.circular(999),
-                              border: Border.all(
-                                color: c.accent.withValues(alpha: 0.55),
-                              ),
-                            ),
-                            child: Text(
-                              'FEATURED PICK',
-                              style: TextStyle(
-                                fontSize: 10,
-                                letterSpacing: 0.9,
-                                fontWeight: FontWeight.w700,
-                                color: c.accent,
-                              ),
-                            ),
-                          ),
-                          const SizedBox(height: 8),
-                          MarqueeText(
-                            track.title,
-                            style: (isWide
-                                    ? Theme.of(context).textTheme.headlineMedium
-                                    : Theme.of(context).textTheme.titleLarge)
-                                ?.copyWith(
-                              color: Colors.white,
-                              fontWeight: FontWeight.w800,
-                            ),
-                          ),
-                          const SizedBox(height: 3),
-                          Text(
-                            track.album.isNotEmpty
-                                ? '${track.formattedArtist} · ${track.album}'
-                                : track.formattedArtist,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: TextStyle(
-                              color: Colors.white.withValues(alpha: 0.80),
-                              fontSize: 13.5,
-                            ),
-                          ),
+                  DecoratedBox(
+                    decoration: BoxDecoration(
+                      gradient: LinearGradient(
+                        begin: Alignment.topCenter,
+                        end: Alignment.bottomCenter,
+                        colors: [
+                          Colors.black.withValues(alpha: 0.25),
+                          Colors.black.withValues(alpha: 0.84),
                         ],
                       ),
                     ),
-                    const SizedBox(width: AppTokens.spaceMd),
-                    IconButton(
-                      tooltip: 'Play instant mix',
-                      onPressed: () => unawaited(startMix(shuffle: false)),
-                      style: IconButton.styleFrom(
-                        backgroundColor: c.accent,
-                        foregroundColor: c.onAccent,
-                        minimumSize: const Size(48, 48),
-                      ),
-                      icon: const Icon(Icons.play_arrow_rounded, size: 28),
+                  ),
+                  Padding(
+                    padding: EdgeInsets.fromLTRB(
+                      isWide ? 48 : AppTokens.spaceLg,
+                      AppTokens.spaceLg,
+                      isWide ? 48 : AppTokens.spaceLg,
+                      AppTokens.spaceLg,
                     ),
-                    const SizedBox(width: 8),
-                    IconButton(
-                      tooltip: 'Shuffle instant mix',
-                      onPressed: () => unawaited(startMix(shuffle: true)),
-                      style: IconButton.styleFrom(
-                        backgroundColor: Colors.white.withValues(alpha: 0.16),
-                        foregroundColor: Colors.white,
-                        minimumSize: const Size(44, 44),
-                      ),
-                      icon: const Icon(LucideIcons.shuffle, size: 19),
+                    child: Row(
+                      crossAxisAlignment: CrossAxisAlignment.end,
+                      children: [
+                        if (isWide) ...[
+                          DecoratedBox(
+                            decoration: BoxDecoration(
+                              borderRadius:
+                                  BorderRadius.circular(AppTokens.radiusMd),
+                              boxShadow: [
+                                BoxShadow(
+                                  color: Colors.black.withValues(alpha: 0.45),
+                                  blurRadius: 18,
+                                  offset: const Offset(0, 6),
+                                ),
+                              ],
+                            ),
+                            child: CoverArtView(
+                              coverIdOrUrl: coverId,
+                              size: 132,
+                              radius: AppTokens.radiusMd,
+                            ),
+                          ),
+                          const SizedBox(width: AppTokens.spaceLg),
+                        ],
+                        Expanded(
+                          child: Column(
+                            mainAxisAlignment: MainAxisAlignment.end,
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Container(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 8,
+                                  vertical: 3,
+                                ),
+                                decoration: BoxDecoration(
+                                  color: Colors.white.withValues(alpha: 0.16),
+                                  borderRadius: BorderRadius.circular(999),
+                                  border: Border.all(
+                                    color: Colors.white.withValues(alpha: 0.45),
+                                  ),
+                                ),
+                                child: const Text(
+                                  'FEATURED PICK',
+                                  style: TextStyle(
+                                    fontSize: 10,
+                                    letterSpacing: 0.9,
+                                    fontWeight: FontWeight.w700,
+                                    color: Colors.white,
+                                  ),
+                                ),
+                              ),
+                              const SizedBox(height: 8),
+                              MarqueeText(
+                                track.title,
+                                style:
+                                    (isWide
+                                            ? Theme.of(
+                                                context,
+                                              ).textTheme.headlineMedium
+                                            : Theme.of(
+                                                context,
+                                              ).textTheme.titleLarge)
+                                        ?.copyWith(
+                                          color: Colors.white,
+                                          fontWeight: FontWeight.w800,
+                                        ),
+                              ),
+                              const SizedBox(height: 3),
+                              Text(
+                                track.album.isNotEmpty
+                                    ? '${track.formattedArtist} · ${track.album}'
+                                    : track.formattedArtist,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                  color: Colors.white.withValues(alpha: 0.80),
+                                  fontSize: 13.5,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                        const SizedBox(width: AppTokens.spaceMd),
+                        IconButton(
+                          tooltip: 'Play instant mix',
+                          onPressed: () => unawaited(startMix(shuffle: false)),
+                          style: IconButton.styleFrom(
+                            backgroundColor: c.accent,
+                            foregroundColor: c.onAccent,
+                            minimumSize: const Size(48, 48),
+                          ),
+                          icon: const Icon(Icons.play_arrow_rounded, size: 28),
+                        ),
+                        const SizedBox(width: 8),
+                        IconButton(
+                          tooltip: 'Shuffle instant mix',
+                          onPressed: () => unawaited(startMix(shuffle: true)),
+                          style: IconButton.styleFrom(
+                            backgroundColor:
+                                Colors.white.withValues(alpha: 0.16),
+                            foregroundColor: Colors.white,
+                            minimumSize: const Size(44, 44),
+                          ),
+                          icon: const Icon(LucideIcons.shuffle, size: 19),
+                        ),
+                      ],
                     ),
-                  ],
-                ),
+                  ),
+                ],
               ),
-            ],
+            ),
           ),
-        ),
-      ),
+        );
+      },
     );
   }
 }
 
 class _HeroAlbumSlide extends ConsumerWidget {
-  const _HeroAlbumSlide({required this.album, required this.isWide});
+  const _HeroAlbumSlide({required this.album});
 
   final Album album;
-  final bool isWide;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final c = context.colors;
-    final coverSize = isWide ? 124.0 : 88.0;
     final coverId = album.coverArt.isNotEmpty ? album.coverArt : album.id;
 
-    Future<void> playAlbum({required bool shuffle}) async {
-      final b = await ref.read(albumDetailProvider(album.id).future);
-      if (b.album.songs.isNotEmpty) {
-        await ref
-            .read(playbackControllerProvider)
-            .playTracks(b.album.songs, shuffle: shuffle);
-      }
-    }
+    Future<void> playAlbum({required bool shuffle}) => playAlbumById(
+      context,
+      ref,
+      album.id,
+      albumName: album.name,
+      prefetchedTracks: album.songs,
+      shuffle: shuffle,
+    );
 
-    return Material(
-      color: c.elevated.withValues(alpha: 0.72),
-      borderRadius: BorderRadius.circular(AppTokens.radiusXl),
-      child: GestureDetector(
-        onSecondaryTapDown: (d) =>
-            showAlbumContextMenu(context, ref, album, d.globalPosition),
-        onLongPressStart: (d) =>
-            showAlbumContextMenu(context, ref, album, d.globalPosition),
-        child: InkWell(
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final isWide = constraints.maxWidth >= AppLayoutClass.compactMax;
+        final coverSize = isWide ? 124.0 : 88.0;
+
+        return Material(
+          color: c.elevated.withValues(alpha: 0.72),
           borderRadius: BorderRadius.circular(AppTokens.radiusXl),
-          onTap: () => context.push('/album/${album.id}'),
-          child: Container(
-            padding: EdgeInsets.all(
-              isWide ? AppTokens.spaceLg : AppTokens.spaceMd,
-            ),
-            decoration: BoxDecoration(
+          child: GestureDetector(
+            onSecondaryTapDown: (d) =>
+                showAlbumContextMenu(context, ref, album, d.globalPosition),
+            onLongPressStart: (d) =>
+                showAlbumContextMenu(context, ref, album, d.globalPosition),
+            child: InkWell(
               borderRadius: BorderRadius.circular(AppTokens.radiusXl),
-              border: Border.all(color: c.line),
-            ),
-            child: Row(
-              children: [
-                CoverArtView(
-                  coverIdOrUrl: coverId,
-                  size: coverSize,
-                  radius: AppTokens.radiusMd,
+              onTap: () => context.push('/album/${album.id}'),
+              child: Container(
+                padding: EdgeInsets.all(
+                  isWide ? AppTokens.spaceLg : AppTokens.spaceMd,
                 ),
-                const SizedBox(width: AppTokens.spaceLg),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Text(
-                        'JUMP BACK IN',
-                        style: TextStyle(
-                          fontSize: 11,
-                          letterSpacing: 1.0,
-                          fontWeight: FontWeight.w700,
-                          color: c.accent,
+                decoration: BoxDecoration(
+                  borderRadius: BorderRadius.circular(AppTokens.radiusXl),
+                  border: Border.all(color: c.line),
+                ),
+                child: Row(
+                  children: [
+                    CoverArtView(
+                      coverIdOrUrl: coverId,
+                      size: coverSize,
+                      radius: AppTokens.radiusMd,
+                    ),
+                    const SizedBox(width: AppTokens.spaceLg),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Text(
+                            'JUMP BACK IN',
+                            style: TextStyle(
+                              fontSize: 11,
+                              letterSpacing: 1.0,
+                              fontWeight: FontWeight.w700,
+                              color: c.accent,
+                            ),
+                          ),
+                          const SizedBox(height: 4),
+                          Text(
+                            album.name,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: isWide
+                                ? Theme.of(context).textTheme.headlineMedium
+                                : Theme.of(context).textTheme.titleLarge,
+                          ),
+                          const SizedBox(height: 2),
+                          Text(
+                            album.formattedArtist,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: Theme.of(context).textTheme.bodySmall,
+                          ),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(width: AppTokens.spaceSm),
+                    if (isWide) ...[
+                      FilledButton.icon(
+                        onPressed: () => unawaited(playAlbum(shuffle: false)),
+                        icon: const Icon(Icons.play_arrow_rounded, size: 22),
+                        label: const Text('Play'),
+                        style: FilledButton.styleFrom(
+                          backgroundColor: c.accent,
+                          foregroundColor: c.onAccent,
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 18,
+                            vertical: 12,
+                          ),
                         ),
                       ),
-                      const SizedBox(height: 4),
-                      Text(
-                        album.name,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: isWide
-                            ? Theme.of(context).textTheme.headlineMedium
-                            : Theme.of(context).textTheme.titleLarge,
+                      const SizedBox(width: AppTokens.spaceSm),
+                      OutlinedButton.icon(
+                        onPressed: () => unawaited(playAlbum(shuffle: true)),
+                        icon: const Icon(LucideIcons.shuffle, size: 16),
+                        label: const Text('Shuffle'),
+                        style: OutlinedButton.styleFrom(
+                          foregroundColor: c.text,
+                          side: BorderSide(color: c.line),
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 16,
+                            vertical: 12,
+                          ),
+                        ),
                       ),
-                      const SizedBox(height: 2),
-                      Text(
-                        album.formattedArtist,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: Theme.of(context).textTheme.bodySmall,
+                    ] else
+                      IconButton(
+                        tooltip: 'Play album',
+                        onPressed: () => unawaited(playAlbum(shuffle: false)),
+                        style: IconButton.styleFrom(
+                          backgroundColor: c.accent,
+                          foregroundColor: c.onAccent,
+                          minimumSize: const Size(44, 44),
+                        ),
+                        icon: const Icon(Icons.play_arrow_rounded, size: 24),
                       ),
-                    ],
-                  ),
+                  ],
                 ),
-                const SizedBox(width: AppTokens.spaceSm),
-                if (isWide) ...[
-                  FilledButton.icon(
-                    onPressed: () => unawaited(playAlbum(shuffle: false)),
-                    icon: const Icon(Icons.play_arrow_rounded, size: 22),
-                    label: const Text('Play'),
-                    style: FilledButton.styleFrom(
-                      backgroundColor: c.accent,
-                      foregroundColor: c.onAccent,
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 18,
-                        vertical: 12,
-                      ),
-                    ),
-                  ),
-                  const SizedBox(width: AppTokens.spaceSm),
-                  OutlinedButton.icon(
-                    onPressed: () => unawaited(playAlbum(shuffle: true)),
-                    icon: const Icon(LucideIcons.shuffle, size: 16),
-                    label: const Text('Shuffle'),
-                    style: OutlinedButton.styleFrom(
-                      foregroundColor: c.text,
-                      side: BorderSide(color: c.line),
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 16,
-                        vertical: 12,
-                      ),
-                    ),
-                  ),
-                ] else
-                  IconButton(
-                    tooltip: 'Play album',
-                    onPressed: () => unawaited(playAlbum(shuffle: false)),
-                    style: IconButton.styleFrom(
-                      backgroundColor: c.accent,
-                      foregroundColor: c.onAccent,
-                      minimumSize: const Size(44, 44),
-                    ),
-                    icon: const Icon(Icons.play_arrow_rounded, size: 24),
-                  ),
-              ],
+              ),
             ),
           ),
-        ),
-      ),
+        );
+      },
     );
   }
 }
@@ -981,7 +1019,7 @@ class _AlbumRowSection extends ConsumerWidget {
     return _HorizontalCarouselSection(
       title: title,
       itemCount: albums.length,
-      height: cardSize + 54,
+      height: cardSize + MediaQuery.textScalerOf(context).scale(46) + 10,
       onRefresh: onRefresh,
       itemBuilder: (context, idx) {
         final alb = albums[idx];
@@ -989,6 +1027,15 @@ class _AlbumRowSection extends ConsumerWidget {
           album: alb,
           coverSize: cardSize,
           onTap: () => context.push('/album/${alb.id}'),
+          onPlay: () => unawaited(
+            playAlbumById(
+              context,
+              ref,
+              alb.id,
+              albumName: alb.name,
+              prefetchedTracks: alb.songs,
+            ),
+          ),
           onContextMenu: (pos) => showAlbumContextMenu(context, ref, alb, pos),
         );
       },
@@ -1013,7 +1060,7 @@ class _QuickPicksSection extends ConsumerWidget {
     return _HorizontalCarouselSection(
       title: 'Quick picks',
       itemCount: picks.length,
-      height: cardSize + 54,
+      height: cardSize + MediaQuery.textScalerOf(context).scale(46) + 10,
       onRefresh: onRefresh,
       itemBuilder: (context, idx) {
         final pick = picks[idx];
@@ -1077,6 +1124,8 @@ class _CollageCover extends StatelessWidget {
   Widget build(BuildContext context) {
     final c = context.colors;
     final half = size / 2;
+    final isCompact =
+        MediaQuery.sizeOf(context).width < AppLayoutClass.compactMax;
     String idAt(int i) =>
         coverIds.isEmpty ? '' : coverIds[i % coverIds.length];
 
@@ -1105,27 +1154,37 @@ class _CollageCover extends StatelessWidget {
               ],
             ),
             Positioned(
-              right: 8,
-              bottom: 8,
+              right: isCompact ? 0 : 8,
+              bottom: isCompact ? 0 : 8,
               child: GestureDetector(
                 behavior: HitTestBehavior.opaque,
                 onTap: onStartRadio,
                 child: Tooltip(
                   message: 'Start radio',
-                  child: Container(
-                    width: 34,
-                    height: 34,
-                    decoration: BoxDecoration(
-                      color: c.accent,
-                      shape: BoxShape.circle,
-                      boxShadow: [
-                        BoxShadow(
-                          color: Colors.black.withValues(alpha: 0.35),
-                          blurRadius: 8,
+                  child: SizedBox(
+                    width: isCompact ? 48 : 34,
+                    height: isCompact ? 48 : 34,
+                    child: Center(
+                      child: Container(
+                        width: 34,
+                        height: 34,
+                        decoration: BoxDecoration(
+                          color: c.accent,
+                          shape: BoxShape.circle,
+                          boxShadow: [
+                            BoxShadow(
+                              color: Colors.black.withValues(alpha: 0.35),
+                              blurRadius: 8,
+                            ),
+                          ],
                         ),
-                      ],
+                        child: Icon(
+                          LucideIcons.radio,
+                          size: 17,
+                          color: c.onAccent,
+                        ),
+                      ),
                     ),
-                    child: Icon(LucideIcons.radio, size: 17, color: c.onAccent),
                   ),
                 ),
               ),
@@ -1133,6 +1192,928 @@ class _CollageCover extends StatelessWidget {
           ],
         ),
       ),
+    );
+  }
+}
+
+class _HomeMixRecipe {
+  const _HomeMixRecipe({
+    required this.id,
+    required this.title,
+    required this.subtitle,
+    required this.coverId,
+    required this.icon,
+    required this.tint,
+    required this.loadTracks,
+  });
+
+  final String id;
+  final String title;
+  final String subtitle;
+  final String coverId;
+  final IconData icon;
+  final Color tint;
+  final Future<List<Track>> Function() loadTracks;
+}
+
+class _HomeMixesSection extends ConsumerStatefulWidget {
+  const _HomeMixesSection({
+    required this.feed,
+    required this.quickPicks,
+  });
+
+  final HomeFeedData feed;
+  final List<QuickPick> quickPicks;
+
+  @override
+  ConsumerState<_HomeMixesSection> createState() => _HomeMixesSectionState();
+}
+
+class _HomeMixesSectionState extends ConsumerState<_HomeMixesSection> {
+  String? _loadingMixId;
+
+  QuickPick? _findPick(String id) {
+    for (final p in widget.quickPicks) {
+      if (p.id == id) return p;
+    }
+    return null;
+  }
+
+  String _albumCover(List<Album> albums) {
+    for (final a in albums) {
+      if (a.coverArt.isNotEmpty) return a.coverArt;
+      if (a.id.isNotEmpty) return a.id;
+    }
+    return '';
+  }
+
+  String _trackCover(List<Track> tracks) {
+    for (final t in tracks) {
+      final cid = trackCoverId(t);
+      if (cid.isNotEmpty) return cid;
+    }
+    return '';
+  }
+
+  Future<List<Track>> _tracksFromAlbums(List<Album> albums, {int maxAlbums = 3}) async {
+    final client = ref.read(subsonicClientProvider);
+    if (client == null || albums.isEmpty) return const [];
+    final sample = albums.take(maxAlbums).toList();
+    final fetched = await Future.wait<List<Track>>([
+      for (final al in sample)
+        al.songs.isNotEmpty
+            ? Future.value(al.songs)
+            : client
+                  .getAlbum(al.id)
+                  .then((full) => full.songs)
+                  .catchError((_) => const <Track>[]),
+    ]);
+    return dedupeMixTracks([for (final list in fetched) ...list], limit: 40);
+  }
+
+  Future<void> _playMix(_HomeMixRecipe mix) async {
+    if (_loadingMixId != null) return;
+    AppHaptics.light();
+    setState(() => _loadingMixId = mix.id);
+    try {
+      final tracks = await mix.loadTracks();
+      if (!mounted) return;
+      if (tracks.isEmpty) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('No tracks available for ${mix.title}')),
+        );
+        return;
+      }
+      await ref
+          .read(playbackControllerProvider)
+          .playTracks(tracks, startIndex: 0);
+    } catch (_) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Could not start ${mix.title}')),
+        );
+      }
+    } finally {
+      if (mounted) {
+        setState(() => _loadingMixId = null);
+      }
+    }
+  }
+
+  List<_HomeMixRecipe> _buildRecipes(AppColors c, List<Track> starredSongs) {
+    final feed = widget.feed;
+    final rewindPick = _findPick('rewind');
+    final deepCutsPick = _findPick('deep_cuts');
+    final freshPick = _findPick('fresh');
+
+    final favCover = _trackCover(starredSongs).isNotEmpty
+        ? _trackCover(starredSongs)
+        : (_albumCover(feed.frequent).isNotEmpty
+              ? _albumCover(feed.frequent)
+              : _trackCover(feed.heroSongs));
+
+    final repeatCover =
+        (rewindPick != null && rewindPick.collageCoverIds.isNotEmpty)
+        ? rewindPick.collageCoverIds.first
+        : (_albumCover(feed.frequent).isNotEmpty
+              ? _albumCover(feed.frequent)
+              : _albumCover(feed.recent));
+
+    final forgottenCover =
+        (deepCutsPick != null && deepCutsPick.collageCoverIds.isNotEmpty)
+        ? deepCutsPick.collageCoverIds.first
+        : (_albumCover(feed.random).isNotEmpty
+              ? _albumCover(feed.random)
+              : _trackCover(feed.heroSongs));
+
+    final newCover = _albumCover(feed.newest).isNotEmpty
+        ? _albumCover(feed.newest)
+        : ((freshPick != null && freshPick.collageCoverIds.isNotEmpty)
+              ? freshPick.collageCoverIds.first
+              : _albumCover(feed.recent));
+
+    return [
+      _HomeMixRecipe(
+        id: 'favorites_mix',
+        title: 'Favorites Mix',
+        subtitle: starredSongs.isNotEmpty
+            ? '${starredSongs.length} starred tracks'
+            : 'Your loved tracks',
+        coverId: favCover,
+        icon: LucideIcons.heart,
+        tint: AppAccent.pink.color,
+        loadTracks: () async {
+          var pool = List<Track>.from(starredSongs);
+          final client = ref.read(subsonicClientProvider);
+          if (pool.isEmpty && client != null) {
+            try {
+              final starred = await client.getStarred2();
+              pool = List<Track>.from(starred.songs);
+            } catch (_) {}
+          }
+          if (pool.isEmpty && client != null) {
+            pool = await client.getRandomSongs(size: 30);
+          }
+          pool.shuffle();
+          return dedupeMixTracks(pool, limit: 35);
+        },
+      ),
+      _HomeMixRecipe(
+        id: 'on_repeat',
+        title: 'On Repeat',
+        subtitle: 'Most-played rotation',
+        coverId: repeatCover,
+        icon: LucideIcons.repeat,
+        tint: c.accent,
+        loadTracks: () async {
+          if (rewindPick != null) {
+            return dedupeMixTracks(
+              [rewindPick.seedTrack, ...rewindPick.heuristicPool],
+              limit: 35,
+            );
+          }
+          final albumTracks = await _tracksFromAlbums(
+            feed.frequent.isNotEmpty ? feed.frequent : feed.recent,
+          );
+          if (albumTracks.isNotEmpty) {
+            final copy = List<Track>.from(albumTracks)..shuffle();
+            return copy;
+          }
+          final client = ref.read(subsonicClientProvider);
+          if (client == null) return const [];
+          return client.getRandomSongs(size: 30);
+        },
+      ),
+      _HomeMixRecipe(
+        id: 'forgotten_favorites',
+        title: 'Forgotten Favorites',
+        subtitle: 'Less-played gems',
+        coverId: forgottenCover,
+        icon: LucideIcons.sparkles,
+        tint: AppAccent.purple.color,
+        loadTracks: () async {
+          if (deepCutsPick != null) {
+            return dedupeMixTracks(
+              [deepCutsPick.seedTrack, ...deepCutsPick.heuristicPool],
+              limit: 35,
+            );
+          }
+          final client = ref.read(subsonicClientProvider);
+          if (client == null) return const [];
+          final pool = await client.getRandomSongs(size: 40);
+          pool.sort((a, b) => a.playCount.compareTo(b.playCount));
+          return dedupeMixTracks(pool, limit: 30);
+        },
+      ),
+      _HomeMixRecipe(
+        id: 'new_unplayed',
+        title: 'New & Unplayed',
+        subtitle: 'Freshly added tracks',
+        coverId: newCover,
+        icon: LucideIcons.disc3,
+        tint: AppAccent.blue.color,
+        loadTracks: () async {
+          final albumTracks = await _tracksFromAlbums(feed.newest);
+          if (albumTracks.isNotEmpty) {
+            final sorted = List<Track>.from(albumTracks)
+              ..sort((a, b) => a.playCount.compareTo(b.playCount));
+            return sorted;
+          }
+          if (freshPick != null) {
+            return dedupeMixTracks(
+              [freshPick.seedTrack, ...freshPick.heuristicPool],
+              limit: 35,
+            );
+          }
+          final client = ref.read(subsonicClientProvider);
+          if (client == null) return const [];
+          return client.getRandomSongs(size: 30);
+        },
+      ),
+    ];
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final starredSongs = ref.watch(
+      libraryOverviewProvider.select(
+        (a) => a.asData?.value.starred.songs ?? const <Track>[],
+      ),
+    );
+    final feed = widget.feed;
+    final hasMixData =
+        feed.heroSongs.isNotEmpty ||
+        feed.recent.isNotEmpty ||
+        feed.frequent.isNotEmpty ||
+        feed.newest.isNotEmpty ||
+        feed.random.isNotEmpty ||
+        widget.quickPicks.isNotEmpty ||
+        starredSongs.isNotEmpty;
+    if (!hasMixData) return const SizedBox.shrink();
+
+    final c = context.colors;
+    final mixes = _buildRecipes(c, starredSongs);
+
+    return Padding(
+      padding: const EdgeInsets.only(bottom: AppTokens.spaceXl),
+      child: LayoutBuilder(
+        builder: (context, constraints) {
+          final isWide = constraints.maxWidth >= AppLayoutClass.compactMax;
+          final showPlayCircle = constraints.maxWidth >= 400;
+          final gap = isWide ? AppTokens.spaceMd : AppTokens.spaceSm;
+
+          return Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              SectionHeader(
+                title: 'Mixes',
+                trailing: FilledButton.tonalIcon(
+                  onPressed: () => _showQuickMixBuilder(context, ref),
+                  icon: const Icon(LucideIcons.slidersHorizontal, size: 15),
+                  label: const Text('Quick Mix'),
+                  style: FilledButton.styleFrom(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 12,
+                      vertical: 8,
+                    ),
+                    visualDensity: VisualDensity.compact,
+                  ),
+                ),
+              ),
+              Row(
+                children: [
+                  Expanded(
+                    child: _MixCompactTile(
+                      mix: mixes[0],
+                      showPlayCircle: showPlayCircle,
+                      loading: _loadingMixId == mixes[0].id,
+                      onPlay: () => unawaited(_playMix(mixes[0])),
+                    ),
+                  ),
+                  SizedBox(width: gap),
+                  Expanded(
+                    child: _MixCompactTile(
+                      mix: mixes[1],
+                      showPlayCircle: showPlayCircle,
+                      loading: _loadingMixId == mixes[1].id,
+                      onPlay: () => unawaited(_playMix(mixes[1])),
+                    ),
+                  ),
+                ],
+              ),
+              SizedBox(height: gap),
+              Row(
+                children: [
+                  Expanded(
+                    child: _MixCompactTile(
+                      mix: mixes[2],
+                      showPlayCircle: showPlayCircle,
+                      loading: _loadingMixId == mixes[2].id,
+                      onPlay: () => unawaited(_playMix(mixes[2])),
+                    ),
+                  ),
+                  SizedBox(width: gap),
+                  Expanded(
+                    child: _MixCompactTile(
+                      mix: mixes[3],
+                      showPlayCircle: showPlayCircle,
+                      loading: _loadingMixId == mixes[3].id,
+                      onPlay: () => unawaited(_playMix(mixes[3])),
+                    ),
+                  ),
+                ],
+              ),
+            ],
+          );
+        },
+      ),
+    );
+  }
+}
+
+class _MixCompactTile extends StatelessWidget {
+  const _MixCompactTile({
+    required this.mix,
+    required this.showPlayCircle,
+    required this.loading,
+    required this.onPlay,
+  });
+
+  final _HomeMixRecipe mix;
+  final bool showPlayCircle;
+  final bool loading;
+  final VoidCallback onPlay;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.colors;
+
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final isWide = constraints.maxWidth >= 280;
+        final artSize = isWide ? 52.0 : 42.0;
+        final playSize = isWide ? 36.0 : 30.0;
+
+        return Material(
+          color: Colors.transparent,
+          borderRadius: BorderRadius.circular(AppTokens.radiusMd),
+          child: InkWell(
+            borderRadius: BorderRadius.circular(AppTokens.radiusMd),
+            onTap: onPlay,
+            child: Ink(
+              decoration: BoxDecoration(
+                borderRadius: BorderRadius.circular(AppTokens.radiusMd),
+                border: Border.all(color: c.line),
+                gradient: LinearGradient(
+                  begin: Alignment.centerLeft,
+                  end: Alignment.centerRight,
+                  colors: [
+                    Color.alphaBlend(
+                      mix.tint.withValues(alpha: c.isLight ? 0.14 : 0.20),
+                      c.elevated,
+                    ),
+                    c.elevated,
+                  ],
+                ),
+              ),
+              child: Padding(
+                padding: EdgeInsets.all(isWide ? 10 : 8),
+                child: Row(
+                  children: [
+                    CoverArtView(
+                      coverIdOrUrl: mix.coverId,
+                      size: artSize,
+                      radius: AppTokens.radiusSm,
+                      fallbackIcon: mix.icon,
+                    ),
+                    SizedBox(width: isWide ? 12 : 8),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Text(
+                            mix.title,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              color: c.text,
+                              fontSize: isWide ? 14 : 12.5,
+                              fontWeight: FontWeight.w700,
+                            ),
+                          ),
+                          const SizedBox(height: 2),
+                          Text(
+                            mix.subtitle,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              color: c.dim,
+                              fontSize: isWide ? 12 : 11,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    if (showPlayCircle || loading) ...[
+                      const SizedBox(width: 6),
+                      Tooltip(
+                        message: 'Play ${mix.title}',
+                        child: Container(
+                          width: playSize,
+                          height: playSize,
+                          decoration: BoxDecoration(
+                            color: mix.tint.withValues(
+                              alpha: c.isLight ? 0.18 : 0.24,
+                            ),
+                            shape: BoxShape.circle,
+                            border: Border.all(
+                              color: mix.tint.withValues(alpha: 0.45),
+                            ),
+                          ),
+                          alignment: Alignment.center,
+                          child: loading
+                              ? SizedBox(
+                                  width: isWide ? 16 : 14,
+                                  height: isWide ? 16 : 14,
+                                  child: CircularProgressIndicator(
+                                    strokeWidth: 2,
+                                    color: mix.tint,
+                                  ),
+                                )
+                              : Icon(
+                                  Icons.play_arrow_rounded,
+                                  size: isWide ? 20 : 18,
+                                  color: c.text,
+                                ),
+                        ),
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+            ),
+          ),
+        );
+      },
+    );
+  }
+}
+
+Future<void> _showQuickMixBuilder(BuildContext context, WidgetRef ref) async {
+  final size = MediaQuery.sizeOf(context);
+  final isCompact = size.width < AppLayoutClass.compactMax;
+  if (isCompact) {
+    await showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      showDragHandle: true,
+      backgroundColor: context.colors.elevated,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(18)),
+      ),
+      builder: (sheetCtx) => Padding(
+        padding: EdgeInsets.only(
+          bottom: MediaQuery.viewInsetsOf(sheetCtx).bottom,
+        ),
+        child: SafeArea(
+          top: false,
+          child: ConstrainedBox(
+            constraints: BoxConstraints(maxHeight: size.height * 0.88),
+            child: const _QuickMixBuilderSheet(),
+          ),
+        ),
+      ),
+    );
+  } else {
+    await showDialog<void>(
+      context: context,
+      builder: (_) => Dialog(
+        backgroundColor: context.colors.elevated,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(AppTokens.radiusXl),
+        ),
+        child: ConstrainedBox(
+          constraints: BoxConstraints(
+            maxWidth: 460,
+            maxHeight: size.height * 0.88,
+          ),
+          child: const _QuickMixBuilderSheet(),
+        ),
+      ),
+    );
+  }
+}
+
+class _QuickMixBuilderSheet extends ConsumerStatefulWidget {
+  const _QuickMixBuilderSheet();
+
+  @override
+  ConsumerState<_QuickMixBuilderSheet> createState() =>
+      _QuickMixBuilderSheetState();
+}
+
+class _QuickMixBuilderSheetState extends ConsumerState<_QuickMixBuilderSheet> {
+  static const List<int> _trackCountOptions = [15, 25, 50, 100];
+
+  final TextEditingController _genreCtrl = TextEditingController();
+  final TextEditingController _fromYearCtrl = TextEditingController();
+  final TextEditingController _toYearCtrl = TextEditingController();
+
+  List<String> _serverGenres = const [];
+  bool _loadingGenres = true;
+  bool _favoritesOnly = false;
+  int _trackCount = 25;
+  bool _submitting = false;
+  String? _error;
+
+  @override
+  void initState() {
+    super.initState();
+    unawaited(_loadGenres());
+  }
+
+  @override
+  void dispose() {
+    _genreCtrl.dispose();
+    _fromYearCtrl.dispose();
+    _toYearCtrl.dispose();
+    super.dispose();
+  }
+
+  Future<void> _loadGenres() async {
+    final client = ref.read(subsonicClientProvider);
+    if (client == null) {
+      if (mounted) setState(() => _loadingGenres = false);
+      return;
+    }
+    try {
+      final env = await client.call('getGenres');
+      final box = env['genres'] as Map<String, dynamic>? ?? const {};
+      final raw = box['genre'] as List<dynamic>? ?? const [];
+      final entries = <(String name, int count)>[];
+      final seen = <String>{};
+      for (final item in raw) {
+        if (item is Map<String, dynamic>) {
+          final name = (item['value'] ?? item['name'] ?? '').toString().trim();
+          final count = (item['songCount'] as num?)?.toInt() ?? 0;
+          if (name.isNotEmpty && seen.add(name.toLowerCase())) {
+            entries.add((name, count));
+          }
+        }
+      }
+      entries.sort((a, b) => b.$2.compareTo(a.$2));
+      if (!mounted) return;
+      setState(() {
+        _serverGenres = [for (final e in entries.take(12)) e.$1];
+        _loadingGenres = false;
+      });
+    } catch (_) {
+      if (mounted) setState(() => _loadingGenres = false);
+    }
+  }
+
+  Future<void> _playQuickMix() async {
+    if (_submitting) return;
+    final client = ref.read(subsonicClientProvider);
+    if (client == null) {
+      setState(() => _error = 'No active server connected.');
+      return;
+    }
+    final genre = _genreCtrl.text.trim();
+    final fromYearText = _fromYearCtrl.text.trim();
+    final toYearText = _toYearCtrl.text.trim();
+    final fromYear = fromYearText.isEmpty ? null : int.tryParse(fromYearText);
+    final toYear = toYearText.isEmpty ? null : int.tryParse(toYearText);
+
+    if (fromYearText.isNotEmpty && fromYear == null) {
+      setState(() => _error = 'Enter a valid start year.');
+      return;
+    }
+    if (toYearText.isNotEmpty && toYear == null) {
+      setState(() => _error = 'Enter a valid end year.');
+      return;
+    }
+    if (fromYear != null && toYear != null && fromYear > toYear) {
+      setState(() => _error = 'Start year must be before end year.');
+      return;
+    }
+
+    setState(() {
+      _submitting = true;
+      _error = null;
+    });
+
+    try {
+      List<Track> tracks;
+      if (_favoritesOnly) {
+        final starred = await client.getStarred2();
+        final genreLower = genre.toLowerCase();
+        tracks = starred.songs.where((t) {
+          if (genreLower.isNotEmpty &&
+              !t.genre.toLowerCase().contains(genreLower)) {
+            return false;
+          }
+          if (fromYear != null && (t.year <= 0 || t.year < fromYear)) {
+            return false;
+          }
+          if (toYear != null && (t.year <= 0 || t.year > toYear)) {
+            return false;
+          }
+          return true;
+        }).toList();
+        tracks.shuffle();
+        if (tracks.length > _trackCount) {
+          tracks = tracks.sublist(0, _trackCount);
+        }
+      } else {
+        final env = await client.call(
+          'getRandomSongs',
+          params: {
+            'size': '$_trackCount',
+            if (genre.isNotEmpty) 'genre': genre,
+            if (fromYear != null) 'fromYear': '$fromYear',
+            if (toYear != null) 'toYear': '$toYear',
+          },
+        );
+        final box = env['randomSongs'] as Map<String, dynamic>? ?? const {};
+        final raw = box['song'] as List<dynamic>? ?? const [];
+        tracks = raw
+            .whereType<Map<String, dynamic>>()
+            .map(Track.fromJson)
+            .toList();
+      }
+
+      if (!mounted) return;
+      if (tracks.isEmpty) {
+        setState(() {
+          _submitting = false;
+          _error = 'No tracks matched those filters.';
+        });
+        return;
+      }
+
+      await ref
+          .read(playbackControllerProvider)
+          .playTracks(tracks, startIndex: 0);
+      if (mounted) {
+        Navigator.of(context).pop();
+      }
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _submitting = false;
+        _error = 'Failed to build mix: $e';
+      });
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.colors;
+    final selectedGenre = _genreCtrl.text.trim().toLowerCase();
+
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(
+            AppTokens.spaceLg,
+            AppTokens.spaceMd,
+            AppTokens.spaceLg,
+            AppTokens.spaceSm,
+          ),
+          child: Row(
+            children: [
+              Icon(LucideIcons.slidersHorizontal, size: 18, color: c.accent),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Text(
+                  'Quick Mix Builder',
+                  style: Theme.of(context).textTheme.titleMedium?.copyWith(
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+              ),
+              IconButton(
+                tooltip: 'Close',
+                visualDensity: VisualDensity.compact,
+                onPressed: () => Navigator.of(context).pop(),
+                icon: Icon(LucideIcons.x, size: 18, color: c.dim),
+              ),
+            ],
+          ),
+        ),
+        Flexible(
+          child: SingleChildScrollView(
+            padding: const EdgeInsets.fromLTRB(
+              AppTokens.spaceLg,
+              AppTokens.spaceSm,
+              AppTokens.spaceLg,
+              AppTokens.spaceMd,
+            ),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Text(
+                  'Genre (optional)',
+                  style: TextStyle(
+                    color: c.dim,
+                    fontSize: 12,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+                const SizedBox(height: 6),
+                TextField(
+                  controller: _genreCtrl,
+                  onChanged: (_) => setState(() {}),
+                  decoration: InputDecoration(
+                    isDense: true,
+                    hintText: 'Any genre (e.g. Rock, Jazz, Electronic)',
+                    filled: true,
+                    fillColor: c.card,
+                    suffixIcon: _genreCtrl.text.isNotEmpty
+                        ? IconButton(
+                            tooltip: 'Clear genre',
+                            onPressed: () {
+                              _genreCtrl.clear();
+                              setState(() {});
+                            },
+                            icon: Icon(LucideIcons.x, size: 15, color: c.dim),
+                          )
+                        : null,
+                    border: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(AppTokens.radiusSm),
+                      borderSide: BorderSide(color: c.line),
+                    ),
+                  ),
+                ),
+                if (!_loadingGenres && _serverGenres.isNotEmpty) ...[
+                  const SizedBox(height: 8),
+                  Wrap(
+                    spacing: 6,
+                    runSpacing: 6,
+                    children: [
+                      for (final g in _serverGenres)
+                        ChoiceChip(
+                          label: Text(g, style: const TextStyle(fontSize: 12)),
+                          visualDensity: VisualDensity.compact,
+                          selected: selectedGenre == g.toLowerCase(),
+                          onSelected: (sel) {
+                            setState(() {
+                              _genreCtrl.text = sel ? g : '';
+                            });
+                          },
+                        ),
+                    ],
+                  ),
+                ],
+                const SizedBox(height: AppTokens.spaceMd),
+                Text(
+                  'Year range (optional)',
+                  style: TextStyle(
+                    color: c.dim,
+                    fontSize: 12,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+                const SizedBox(height: 6),
+                Row(
+                  children: [
+                    Expanded(
+                      child: TextField(
+                        controller: _fromYearCtrl,
+                        keyboardType: TextInputType.number,
+                        maxLength: 4,
+                        inputFormatters: [
+                          FilteringTextInputFormatter.digitsOnly,
+                        ],
+                        decoration: InputDecoration(
+                          isDense: true,
+                          counterText: '',
+                          hintText: 'From year',
+                          filled: true,
+                          fillColor: c.card,
+                          border: OutlineInputBorder(
+                            borderRadius: BorderRadius.circular(
+                              AppTokens.radiusSm,
+                            ),
+                            borderSide: BorderSide(color: c.line),
+                          ),
+                        ),
+                      ),
+                    ),
+                    Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 8),
+                      child: Text('–', style: TextStyle(color: c.dim)),
+                    ),
+                    Expanded(
+                      child: TextField(
+                        controller: _toYearCtrl,
+                        keyboardType: TextInputType.number,
+                        maxLength: 4,
+                        inputFormatters: [
+                          FilteringTextInputFormatter.digitsOnly,
+                        ],
+                        decoration: InputDecoration(
+                          isDense: true,
+                          counterText: '',
+                          hintText: 'To year',
+                          filled: true,
+                          fillColor: c.card,
+                          border: OutlineInputBorder(
+                            borderRadius: BorderRadius.circular(
+                              AppTokens.radiusSm,
+                            ),
+                            borderSide: BorderSide(color: c.line),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: AppTokens.spaceSm),
+                SwitchListTile(
+                  dense: true,
+                  contentPadding: EdgeInsets.zero,
+                  title: const Text('Favorites only'),
+                  subtitle: Text(
+                    'Filter from your starred tracks',
+                    style: TextStyle(color: c.dim, fontSize: 12),
+                  ),
+                  value: _favoritesOnly,
+                  onChanged: (v) => setState(() => _favoritesOnly = v),
+                ),
+                const SizedBox(height: AppTokens.spaceSm),
+                Text(
+                  'Track count',
+                  style: TextStyle(
+                    color: c.dim,
+                    fontSize: 12,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+                const SizedBox(height: 6),
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
+                  children: [
+                    for (final count in _trackCountOptions)
+                      ChoiceChip(
+                        label: Text('$count tracks'),
+                        selected: _trackCount == count,
+                        onSelected: (_) => setState(() => _trackCount = count),
+                      ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+        ),
+        Divider(color: c.line, height: 1),
+        Padding(
+          padding: const EdgeInsets.fromLTRB(
+            AppTokens.spaceLg,
+            AppTokens.spaceMd,
+            AppTokens.spaceLg,
+            AppTokens.spaceLg,
+          ),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              if (_error != null) ...[
+                Text(
+                  _error!,
+                  style: TextStyle(color: c.err, fontSize: 12.5),
+                ),
+                const SizedBox(height: AppTokens.spaceSm),
+              ],
+              FilledButton.icon(
+                onPressed: _submitting ? null : () => unawaited(_playQuickMix()),
+                icon: _submitting
+                    ? SizedBox(
+                        width: 16,
+                        height: 16,
+                        child: CircularProgressIndicator(
+                          strokeWidth: 2,
+                          color: c.onAccent,
+                        ),
+                      )
+                    : const Icon(Icons.play_arrow_rounded, size: 20),
+                label: Text(_submitting ? 'Building mix…' : 'Play Mix'),
+                style: FilledButton.styleFrom(
+                  backgroundColor: c.accent,
+                  foregroundColor: c.onAccent,
+                  padding: const EdgeInsets.symmetric(vertical: 12),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ],
     );
   }
 }

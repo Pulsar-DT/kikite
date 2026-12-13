@@ -6,6 +6,7 @@ import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../app/providers.dart';
+import '../../app/shell.dart';
 import '../../core/api/subsonic_auth.dart';
 import '../../core/api/subsonic_models.dart';
 import '../../core/downloads/download_storage.dart';
@@ -13,24 +14,19 @@ import '../../core/mix/mix_engine.dart';
 import '../../core/theme/haptics.dart';
 import '../../core/theme/tokens.dart';
 import '../../core/theme/widgets.dart';
+import '../../core/utils/formatters.dart';
 import '../player/player_widgets.dart';
 import '../playlists/playlist_dialogs.dart';
 import '../shares/shares_sheet.dart';
 
-String formatTotalDuration(int seconds) {
-  if (seconds <= 0) return '';
-  final h = seconds ~/ 3600;
-  final m = (seconds % 3600) ~/ 60;
-  final s = (seconds % 60).toString().padLeft(2, '0');
-  if (h > 0) return '$h:${m.toString().padLeft(2, '0')}:$s';
-  return '$m:$s';
-}
+String formatTotalDuration(int seconds) =>
+    seconds <= 0 ? '' : formatDurationSeconds(seconds);
 
 void syncDetailAmbience(
   WidgetRef ref,
   ServerConfig? srv,
   String coverIdOrUrl,
-  bool mounted, {
+  bool Function() isMounted, {
   String? cacheScope,
 }) {
   if (coverIdOrUrl.isEmpty) return;
@@ -42,11 +38,44 @@ void syncDetailAmbience(
         .read(ambienceExtractorProvider)
         .extract(key, NetworkImage(uri.toString()), imageUrl: uri.toString())
         .then((palette) {
-          if (mounted && palette != null) {
+          if (isMounted() && palette != null) {
             ref.read(ambiencePaletteProvider.notifier).setPalette(palette);
           }
         }),
   );
+}
+
+Future<bool> _confirmRemoveContainerDownload(
+  BuildContext context, {
+  required String kindLabel,
+  required String title,
+}) async {
+  final c = context.colors;
+  final confirmed = await showDialog<bool>(
+    context: context,
+    builder: (ctx) => AlertDialog(
+      backgroundColor: c.elevated,
+      title: Text('Remove downloaded $kindLabel?'),
+      content: Text(
+        'Remove offline downloads for "$title" from this device?',
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.of(ctx).pop(false),
+          child: const Text('Cancel'),
+        ),
+        FilledButton(
+          style: FilledButton.styleFrom(
+            backgroundColor: c.err,
+            foregroundColor: AppAccent.onAccentFor(c.err),
+          ),
+          onPressed: () => Navigator.of(ctx).pop(true),
+          child: const Text('Remove'),
+        ),
+      ],
+    ),
+  );
+  return confirmed == true;
 }
 
 class _DesktopBackStrip extends StatelessWidget {
@@ -54,7 +83,9 @@ class _DesktopBackStrip extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    if (!GoRouter.of(context).canPop()) return const SizedBox.shrink();
+    if (DesktopTopBarScope.isActive(context) || !GoRouter.of(context).canPop()) {
+      return const SizedBox.shrink();
+    }
     final c = context.colors;
     return Padding(
       padding: const EdgeInsets.only(bottom: AppTokens.spaceMd),
@@ -133,6 +164,98 @@ class TrackTableHeader extends StatelessWidget {
   }
 }
 
+class _DetailTrackFilterBar extends StatelessWidget {
+  const _DetailTrackFilterBar({
+    required this.controller,
+    required this.hintText,
+    required this.onChanged,
+    required this.onClear,
+    required this.totalCount,
+    required this.filteredCount,
+  });
+
+  final TextEditingController controller;
+  final String hintText;
+  final ValueChanged<String> onChanged;
+  final VoidCallback onClear;
+  final int totalCount;
+  final int filteredCount;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.colors;
+    final isFiltering = controller.text.trim().isNotEmpty;
+    return Padding(
+      padding: const EdgeInsets.only(bottom: AppTokens.spaceSm),
+      child: Row(
+        children: [
+          Expanded(
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 320),
+              child: SizedBox(
+                height: 36,
+                child: TextField(
+                  controller: controller,
+                  onChanged: onChanged,
+                  style: TextStyle(fontSize: 12.5, color: c.text),
+                  decoration: InputDecoration(
+                    isDense: true,
+                    hintText: hintText,
+                    hintStyle: TextStyle(fontSize: 12.5, color: c.faint),
+                    contentPadding: const EdgeInsets.symmetric(
+                      horizontal: 10,
+                      vertical: 8,
+                    ),
+                    prefixIcon: Icon(LucideIcons.search, size: 14, color: c.dim),
+                    prefixIconConstraints: const BoxConstraints(
+                      minWidth: 32,
+                      minHeight: 32,
+                    ),
+                    suffixIcon: controller.text.isNotEmpty
+                        ? IconButton(
+                            tooltip: 'Clear filter',
+                            padding: EdgeInsets.zero,
+                            visualDensity: VisualDensity.compact,
+                            onPressed: onClear,
+                            icon: Icon(LucideIcons.x, size: 14, color: c.dim),
+                          )
+                        : null,
+                    suffixIconConstraints: const BoxConstraints(
+                      minWidth: 30,
+                      minHeight: 30,
+                    ),
+                    filled: true,
+                    fillColor: c.elevated.withValues(alpha: 0.72),
+                    border: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(AppTokens.radiusSm),
+                      borderSide: BorderSide(color: c.line),
+                    ),
+                    enabledBorder: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(AppTokens.radiusSm),
+                      borderSide: BorderSide(color: c.line),
+                    ),
+                    focusedBorder: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(AppTokens.radiusSm),
+                      borderSide: BorderSide(color: c.accentLine),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+          if (isFiltering) ...[
+            const SizedBox(width: 10),
+            Text(
+              '$filteredCount of $totalCount',
+              style: TextStyle(color: c.dim, fontSize: 12),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+}
+
 class ActionPills extends StatelessWidget {
   const ActionPills({
     super.key,
@@ -144,6 +267,7 @@ class ActionPills extends StatelessWidget {
     this.onRadio,
     this.onShare,
     this.onSavePlaylist,
+    this.onAddTracks,
     this.onEdit,
     this.onDelete,
   });
@@ -156,6 +280,7 @@ class ActionPills extends StatelessWidget {
   final VoidCallback? onRadio;
   final VoidCallback? onShare;
   final VoidCallback? onSavePlaylist;
+  final VoidCallback? onAddTracks;
   final VoidCallback? onEdit;
   final VoidCallback? onDelete;
 
@@ -212,10 +337,13 @@ class ActionPills extends StatelessWidget {
         SizedBox(
           width: 48,
           height: 42,
-          child: OutlinedButton(
-            onPressed: _haptic(onShuffle),
-            style: secondaryIconStyle,
-            child: const Icon(LucideIcons.shuffle, size: 17),
+          child: Tooltip(
+            message: 'Shuffle',
+            child: OutlinedButton(
+              onPressed: _haptic(onShuffle),
+              style: secondaryIconStyle,
+              child: const Icon(LucideIcons.shuffle, size: 17),
+            ),
           ),
         ),
         if (onDownload != null)
@@ -239,20 +367,26 @@ class ActionPills extends StatelessWidget {
           SizedBox(
             width: 48,
             height: 42,
-            child: OutlinedButton(
-              onPressed: _haptic(onRadio),
-              style: secondaryIconStyle,
-              child: const Icon(LucideIcons.radio, size: 17),
+            child: Tooltip(
+              message: 'Start radio',
+              child: OutlinedButton(
+                onPressed: _haptic(onRadio),
+                style: secondaryIconStyle,
+                child: const Icon(LucideIcons.radio, size: 17),
+              ),
             ),
           ),
         if (onShare != null)
           SizedBox(
             width: 48,
             height: 42,
-            child: OutlinedButton(
-              onPressed: _haptic(onShare),
-              style: secondaryIconStyle,
-              child: const Icon(LucideIcons.share2, size: 17),
+            child: Tooltip(
+              message: 'Share',
+              child: OutlinedButton(
+                onPressed: _haptic(onShare),
+                style: secondaryIconStyle,
+                child: const Icon(LucideIcons.share2, size: 17),
+              ),
             ),
           ),
         if (onSavePlaylist != null)
@@ -269,27 +403,47 @@ class ActionPills extends StatelessWidget {
               label: const Text('Save playlist'),
             ),
           ),
+        if (onAddTracks != null)
+          SizedBox(
+            height: 42,
+            child: OutlinedButton.icon(
+              onPressed: _haptic(onAddTracks),
+              style: _secondaryStyle(
+                context,
+                padding: const EdgeInsets.symmetric(horizontal: 14),
+                minimumSize: const Size(0, 42),
+              ),
+              icon: const Icon(LucideIcons.plus, size: 16),
+              label: const Text('Add tracks'),
+            ),
+          ),
         if (onEdit != null)
           SizedBox(
             width: 48,
             height: 42,
-            child: OutlinedButton(
-              onPressed: _haptic(onEdit),
-              style: secondaryIconStyle,
-              child: const Icon(LucideIcons.pencil, size: 17),
+            child: Tooltip(
+              message: 'Edit playlist',
+              child: OutlinedButton(
+                onPressed: _haptic(onEdit),
+                style: secondaryIconStyle,
+                child: const Icon(LucideIcons.pencil, size: 17),
+              ),
             ),
           ),
         if (onDelete != null)
           SizedBox(
             width: 48,
             height: 42,
-            child: OutlinedButton(
-              onPressed: _haptic(onDelete, medium: true),
-              style: secondaryIconStyle,
-              child: Icon(
-                LucideIcons.trash2,
-                size: 17,
-                color: context.colors.err,
+            child: Tooltip(
+              message: 'Delete playlist',
+              child: OutlinedButton(
+                onPressed: _haptic(onDelete, medium: true),
+                style: secondaryIconStyle,
+                child: Icon(
+                  LucideIcons.trash2,
+                  size: 17,
+                  color: context.colors.err,
+                ),
               ),
             ),
           ),
@@ -298,7 +452,136 @@ class ActionPills extends StatelessWidget {
   }
 }
 
-/// Album detail matching: Desktop/wide (>=600): two columns (120px cover + metadata + actions left; track table right).
+class _MetaPill extends StatelessWidget {
+  const _MetaPill({required this.label, this.icon});
+
+  final String label;
+  final IconData? icon;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.colors;
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3.5),
+      decoration: BoxDecoration(
+        color: c.bg.withValues(alpha: c.isLight ? 0.65 : 0.48),
+        borderRadius: BorderRadius.circular(999),
+        border: Border.all(color: c.line.withValues(alpha: 0.85)),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          if (icon != null) ...[
+            Icon(icon, size: 11.5, color: c.dim),
+            const SizedBox(width: 4),
+          ],
+          Flexible(
+            child: Text(
+              label,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                color: c.dim,
+                fontSize: 11.5,
+                fontWeight: FontWeight.w500,
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// Full-width dark-gradient hero banner used on narrow or portrait screens.
+class _DetailHeroBanner extends StatelessWidget {
+  const _DetailHeroBanner({
+    required this.artwork,
+    required this.title,
+    this.subtitle,
+    this.metaPills = const [],
+    this.footer,
+    required this.actions,
+  });
+
+  final Widget artwork;
+  final String title;
+  final Widget? subtitle;
+  final List<Widget> metaPills;
+  final Widget? footer;
+  final Widget actions;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.colors;
+    return Container(
+      padding: const EdgeInsets.all(AppTokens.spaceLg),
+      decoration: BoxDecoration(
+        borderRadius: BorderRadius.circular(AppTokens.radiusXl),
+        border: Border.all(color: c.line.withValues(alpha: 0.78)),
+        gradient: LinearGradient(
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+          colors: [
+            Color.alphaBlend(
+              c.accent.withValues(alpha: c.isLight ? 0.10 : 0.16),
+              c.elevated,
+            ),
+            c.card.withValues(alpha: 0.94),
+            c.bg.withValues(alpha: 0.88),
+          ],
+        ),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.center,
+            children: [
+              artwork,
+              const SizedBox(width: AppTokens.spaceMd),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      title,
+                      maxLines: 3,
+                      overflow: TextOverflow.ellipsis,
+                      style: Theme.of(context).textTheme.titleLarge?.copyWith(
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                    if (subtitle != null) ...[
+                      const SizedBox(height: 4),
+                      subtitle!,
+                    ],
+                    if (metaPills.isNotEmpty) ...[
+                      const SizedBox(height: 8),
+                      Wrap(
+                        spacing: 6,
+                        runSpacing: 6,
+                        children: metaPills,
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+            ],
+          ),
+          if (footer != null) ...[
+            const SizedBox(height: AppTokens.spaceMd),
+            footer!,
+          ],
+          const SizedBox(height: AppTokens.spaceMd),
+          actions,
+        ],
+      ),
+    );
+  }
+}
+
+/// Album detail: two-column split on wide landscape screens, full-width hero banner on narrow/portrait screens.
 class AlbumDetailScreen extends ConsumerStatefulWidget {
   const AlbumDetailScreen({super.key, required this.albumId});
 
@@ -310,18 +593,34 @@ class AlbumDetailScreen extends ConsumerStatefulWidget {
 
 class _AlbumDetailScreenState extends ConsumerState<AlbumDetailScreen> {
   String _lastCoverKey = '';
+  final TextEditingController _filterCtrl = TextEditingController();
+  String _filterQuery = '';
+
+  @override
+  void didUpdateWidget(covariant AlbumDetailScreen oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.albumId != widget.albumId) {
+      _filterCtrl.clear();
+      _filterQuery = '';
+    }
+  }
+
+  @override
+  void dispose() {
+    _filterCtrl.dispose();
+    super.dispose();
+  }
 
   @override
   Widget build(BuildContext context) {
     final c = context.colors;
     final srv = ref.watch(activeServerProvider);
     final bundleAsync = ref.watch(albumDetailProvider(widget.albumId));
-    final width = MediaQuery.sizeOf(context).width;
-    final layout = AppLayoutClass.fromWidth(width);
-    final isWide = width >= AppLayoutClass.compactMax;
+    final mediaSize = MediaQuery.sizeOf(context);
+    final layout = AppLayoutClass.fromWidth(mediaSize.width);
 
     return bundleAsync.when(
-      loading: () => const Center(child: CircularProgressIndicator()),
+      loading: () => const SkeletonTrackList(),
       error: (e, _) => NetworkErrorView(
         message: e.toString(),
         onRetry: () => ref.invalidate(albumDetailProvider(widget.albumId)),
@@ -332,7 +631,7 @@ class _AlbumDetailScreenState extends ConsumerState<AlbumDetailScreen> {
         final coverId = alb.coverArt.isNotEmpty ? alb.coverArt : alb.id;
         if (_lastCoverKey != coverId) {
           _lastCoverKey = coverId;
-          syncDetailAmbience(ref, srv, coverId, mounted);
+          syncDetailAmbience(ref, srv, coverId, () => mounted);
         }
 
         final count = alb.songs.isNotEmpty ? alb.songs.length : alb.songCount;
@@ -348,20 +647,54 @@ class _AlbumDetailScreenState extends ConsumerState<AlbumDetailScreen> {
           if (alb.version.isNotEmpty) alb.version,
         ];
 
+        final showFilter = alb.songs.length > 12;
+        final q = _filterQuery.trim().toLowerCase();
+        final visibleIndexes = <int>[
+          for (var i = 0; i < alb.songs.length; i++)
+            if (!showFilter ||
+                q.isEmpty ||
+                alb.songs[i].title.toLowerCase().contains(q) ||
+                alb.songs[i].formattedArtist.toLowerCase().contains(q))
+              i,
+        ];
+
         final tracksList = Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            const TrackTableHeader(),
-            for (var i = 0; i < alb.songs.length; i++)
-              buildPlayableTrackRow(
-                context: context,
-                ref: ref,
-                track: alb.songs[i],
-                trackList: alb.songs,
-                listIndex: i,
-                displayIndex:
-                    alb.songs[i].track > 0 ? alb.songs[i].track : i + 1,
+            if (showFilter)
+              _DetailTrackFilterBar(
+                controller: _filterCtrl,
+                hintText: 'Filter tracks…',
+                onChanged: (v) => setState(() => _filterQuery = v),
+                onClear: () {
+                  _filterCtrl.clear();
+                  setState(() => _filterQuery = '');
+                },
+                totalCount: alb.songs.length,
+                filteredCount: visibleIndexes.length,
               ),
+            const TrackTableHeader(),
+            if (visibleIndexes.isEmpty && q.isNotEmpty)
+              Padding(
+                padding: const EdgeInsets.symmetric(vertical: AppTokens.spaceXl),
+                child: Center(
+                  child: Text(
+                    'No tracks match "$_filterQuery"',
+                    style: TextStyle(color: c.dim),
+                  ),
+                ),
+              )
+            else
+              for (final i in visibleIndexes)
+                buildPlayableTrackRow(
+                  context: context,
+                  ref: ref,
+                  track: alb.songs[i],
+                  trackList: alb.songs,
+                  listIndex: i,
+                  displayIndex:
+                      alb.songs[i].track > 0 ? alb.songs[i].track : i + 1,
+                ),
           ],
         );
         final ctrl = ref.read(playbackControllerProvider);
@@ -381,12 +714,18 @@ class _AlbumDetailScreenState extends ConsumerState<AlbumDetailScreen> {
             (alb.songs.isNotEmpty &&
                 alb.songs.every((t) => dlState.isTrackDownloaded(t.id)));
         final onDownloadAlbum = (DownloadStorage.isSupported && alb.songs.isNotEmpty)
-            ? () {
+            ? () async {
                 final dm = ref.read(downloadManagerProvider);
                 if (isAlbumSaved) {
-                  unawaited(dm.removeContainerDownload('album', alb.id));
+                  final confirmed = await _confirmRemoveContainerDownload(
+                    context,
+                    kindLabel: 'album',
+                    title: alb.name,
+                  );
+                  if (!confirmed || !mounted) return;
+                  await dm.removeContainerDownload('album', alb.id);
                 } else {
-                  unawaited(dm.enqueueAlbum(alb, alb.songs));
+                  await dm.enqueueAlbum(alb, alb.songs);
                 }
               }
             : null;
@@ -403,189 +742,232 @@ class _AlbumDetailScreenState extends ConsumerState<AlbumDetailScreen> {
                 )
             : null;
 
-        if (isWide) {
-          return SingleChildScrollView(
-            padding: const EdgeInsets.all(AppTokens.spaceXl),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                if (layout.isDesktopShell) const _DesktopBackStrip(),
-                Row(
-                  crossAxisAlignment: CrossAxisAlignment.start,
+        return LayoutBuilder(
+          builder: (context, constraints) {
+            final width = constraints.maxWidth.isFinite
+                ? constraints.maxWidth
+                : mediaSize.width;
+            final height = constraints.maxHeight.isFinite
+                ? constraints.maxHeight
+                : mediaSize.height;
+            final isWide =
+                width >= AppLayoutClass.mediumMax && width >= height;
+
+            if (isWide) {
+              return SingleChildScrollView(
+                padding: const EdgeInsets.all(AppTokens.spaceXl),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
-                    SizedBox(
-                      width: (width * 0.23).clamp(236.0, 296.0),
-                      child: Column(
-                        children: [
-                          CoverArtView(
-                            coverIdOrUrl: coverId,
-                            size: (width * 0.16).clamp(172.0, 224.0),
-                            radius: AppTokens.radiusLg,
-                          ),
-                          const SizedBox(height: AppTokens.spaceMd),
-                          Text(
-                            alb.name,
-                            textAlign: TextAlign.center,
-                            style: Theme.of(context).textTheme.titleLarge,
-                          ),
-                          const SizedBox(height: 5),
-                          InkWell(
-                            onTap: alb.navigableArtists.any((a) => a.id.isNotEmpty)
-                                ? () => navigateToArtistOrPick(
-                                      context,
-                                      alb.navigableArtists,
-                                    )
-                                : null,
-                            child: Text(
-                              alb.formattedArtist,
-                              textAlign: TextAlign.center,
-                              style: TextStyle(
-                                color: c.accent,
-                                fontSize: 14.5,
-                                fontWeight: FontWeight.w600,
+                    if (layout.isDesktopShell) const _DesktopBackStrip(),
+                    Row(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        SizedBox(
+                          width: (width * 0.23).clamp(236.0, 296.0),
+                          child: Column(
+                            children: [
+                              CoverArtView(
+                                coverIdOrUrl: coverId,
+                                size: (width * 0.16).clamp(172.0, 224.0),
+                                radius: AppTokens.radiusLg,
                               ),
-                            ),
-                          ),
-                          if (metaParts.isNotEmpty) ...[
-                            const SizedBox(height: 6),
-                            Text(
-                              metaParts.join(' · '),
-                              textAlign: TextAlign.center,
-                              style: TextStyle(color: c.dim, fontSize: 12.5),
-                            ),
-                          ],
-                          if (alb.recordLabels.isNotEmpty) ...[
-                            const SizedBox(height: 4),
-                            Text(
-                              alb.recordLabels.join(', '),
-                              textAlign: TextAlign.center,
-                              style: TextStyle(color: c.faint, fontSize: 12),
-                            ),
-                          ],
-                          const SizedBox(height: AppTokens.spaceMd),
-                          ActionPills(
-                            centered: true,
-                            onPlay: onPlayAlbum,
-                            onShuffle: onShuffleAlbum,
-                            onDownload: onDownloadAlbum,
-                            isDownloaded: isAlbumSaved,
-                            onRadio: onRadioAlbum,
-                            onShare: onShareAlbum,
-                          ),
-                          if (alb.moods.isNotEmpty) ...[
-                            const SizedBox(height: AppTokens.spaceMd),
-                            Wrap(
-                              spacing: 6,
-                              runSpacing: 6,
-                              alignment: WrapAlignment.center,
-                              children: [
-                                for (final mood in alb.moods)
-                                  Chip(
-                                    label: Text(
-                                      mood,
-                                      style: const TextStyle(fontSize: 10.5),
-                                    ),
-                                    backgroundColor: c.elevated,
-                                    side: BorderSide(color: c.line),
-                                    visualDensity: VisualDensity.compact,
+                              const SizedBox(height: AppTokens.spaceMd),
+                              Text(
+                                alb.name,
+                                textAlign: TextAlign.center,
+                                style: Theme.of(context).textTheme.titleLarge,
+                              ),
+                              const SizedBox(height: 5),
+                              InkWell(
+                                onTap: alb.navigableArtists.any((a) => a.id.isNotEmpty)
+                                    ? () => navigateToArtistOrPick(
+                                          context,
+                                          alb.navigableArtists,
+                                        )
+                                    : null,
+                                child: Text(
+                                  alb.formattedArtist,
+                                  textAlign: TextAlign.center,
+                                  style: TextStyle(
+                                    color: c.accent,
+                                    fontSize: 14.5,
+                                    fontWeight: FontWeight.w600,
                                   ),
-                              ],
-                            ),
-                          ],
-                          if (bundle.info.notes.isNotEmpty) ...[
-                            const SizedBox(height: AppTokens.spaceMd),
-                            Text(
-                              bundle.info.notes,
-                              maxLines: 5,
-                              overflow: TextOverflow.ellipsis,
-                              textAlign: TextAlign.center,
-                              style: TextStyle(
-                                color: c.dim,
-                                fontSize: 11.5,
-                                height: 1.4,
+                                ),
                               ),
-                            ),
-                          ],
-                        ],
-                      ),
+                              if (metaParts.isNotEmpty) ...[
+                                const SizedBox(height: 6),
+                                Text(
+                                  metaParts.join(' · '),
+                                  textAlign: TextAlign.center,
+                                  style: TextStyle(color: c.dim, fontSize: 12.5),
+                                ),
+                              ],
+                              if (alb.recordLabels.isNotEmpty) ...[
+                                const SizedBox(height: 4),
+                                Text(
+                                  alb.recordLabels.join(', '),
+                                  textAlign: TextAlign.center,
+                                  style: TextStyle(color: c.faint, fontSize: 12),
+                                ),
+                              ],
+                              const SizedBox(height: AppTokens.spaceMd),
+                              ActionPills(
+                                centered: true,
+                                onPlay: onPlayAlbum,
+                                onShuffle: onShuffleAlbum,
+                                onDownload: onDownloadAlbum,
+                                isDownloaded: isAlbumSaved,
+                                onRadio: onRadioAlbum,
+                                onShare: onShareAlbum,
+                              ),
+                              if (alb.moods.isNotEmpty) ...[
+                                const SizedBox(height: AppTokens.spaceMd),
+                                Wrap(
+                                  spacing: 6,
+                                  runSpacing: 6,
+                                  alignment: WrapAlignment.center,
+                                  children: [
+                                    for (final mood in alb.moods)
+                                      Chip(
+                                        label: Text(
+                                          mood,
+                                          style: const TextStyle(fontSize: 10.5),
+                                        ),
+                                        backgroundColor: c.elevated,
+                                        side: BorderSide(color: c.line),
+                                        visualDensity: VisualDensity.compact,
+                                      ),
+                                  ],
+                                ),
+                              ],
+                              if (bundle.info.notes.isNotEmpty) ...[
+                                const SizedBox(height: AppTokens.spaceMd),
+                                Text(
+                                  bundle.info.notes,
+                                  maxLines: 5,
+                                  overflow: TextOverflow.ellipsis,
+                                  textAlign: TextAlign.center,
+                                  style: TextStyle(
+                                    color: c.dim,
+                                    fontSize: 11.5,
+                                    height: 1.4,
+                                  ),
+                                ),
+                              ],
+                            ],
+                          ),
+                        ),
+                        const SizedBox(width: AppTokens.spaceXl),
+                        Expanded(child: tracksList),
+                      ],
                     ),
-                    const SizedBox(width: AppTokens.spaceXl),
-                    Expanded(child: tracksList),
                   ],
                 ),
-              ],
-            ),
-          );
-        }
+              );
+            }
 
-        return ListView(
-          padding: const EdgeInsets.all(AppTokens.spaceLg),
-          children: [
-            Row(
-              crossAxisAlignment: CrossAxisAlignment.center,
-              children: [
-                CoverArtView(
-                  coverIdOrUrl: coverId,
-                  size: 116,
-                  radius: AppTokens.radiusLg,
+            final heroCoverSize = width >= 420 ? 116.0 : 96.0;
+            final heroMetaPills = <Widget>[
+              if (alb.displayReleaseDate.isNotEmpty)
+                _MetaPill(
+                  label: alb.displayReleaseDate,
+                  icon: LucideIcons.calendar,
                 ),
-                const SizedBox(width: AppTokens.spaceMd),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        alb.name,
-                        style: Theme.of(context).textTheme.titleLarge,
+              _MetaPill(
+                label: '$count ${count == 1 ? 'track' : 'tracks'}',
+                icon: LucideIcons.music,
+              ),
+              if (durLabel.isNotEmpty)
+                _MetaPill(label: durLabel, icon: LucideIcons.clock),
+              if (alb.genre.isNotEmpty) _MetaPill(label: alb.genre),
+              if (alb.version.isNotEmpty) _MetaPill(label: alb.version),
+            ];
+
+            return ListView(
+              padding: const EdgeInsets.all(AppTokens.spaceLg),
+              children: [
+                if (layout.isDesktopShell) const _DesktopBackStrip(),
+                _DetailHeroBanner(
+                  artwork: CoverArtView(
+                    coverIdOrUrl: coverId,
+                    size: heroCoverSize,
+                    radius: AppTokens.radiusLg,
+                  ),
+                  title: alb.name,
+                  subtitle: InkWell(
+                    onTap: alb.navigableArtists.any((a) => a.id.isNotEmpty)
+                        ? () => navigateToArtistOrPick(
+                              context,
+                              alb.navigableArtists,
+                            )
+                        : null,
+                    child: Text(
+                      alb.formattedArtist,
+                      style: TextStyle(
+                        color: c.accent,
+                        fontSize: 14,
+                        fontWeight: FontWeight.w600,
                       ),
-                      const SizedBox(height: 4),
-                      InkWell(
-                        onTap: alb.navigableArtists.any((a) => a.id.isNotEmpty)
-                            ? () => navigateToArtistOrPick(
-                                  context,
-                                  alb.navigableArtists,
-                                )
-                            : null,
-                        child: Text(
-                          alb.formattedArtist,
-                          style: TextStyle(
-                            color: c.accent,
-                            fontSize: 14,
-                            fontWeight: FontWeight.w600,
-                          ),
-                        ),
-                      ),
-                      if (metaParts.isNotEmpty) ...[
-                        const SizedBox(height: 4),
-                        Text(
-                          metaParts.join(' · '),
-                          style: TextStyle(color: c.dim, fontSize: 12.5),
-                        ),
-                      ],
-                      const SizedBox(height: 8),
-                      ActionPills(
-                        onPlay: onPlayAlbum,
-                        onShuffle: onShuffleAlbum,
-                        onDownload: onDownloadAlbum,
-                        isDownloaded: isAlbumSaved,
-                        onRadio: onRadioAlbum,
-                        onShare: onShareAlbum,
-                      ),
-                    ],
+                    ),
+                  ),
+                  metaPills: heroMetaPills,
+                  footer: (alb.recordLabels.isNotEmpty ||
+                          alb.moods.isNotEmpty ||
+                          bundle.info.notes.isNotEmpty)
+                      ? Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            if (alb.recordLabels.isNotEmpty)
+                              Text(
+                                alb.recordLabels.join(', '),
+                                style: TextStyle(color: c.faint, fontSize: 12),
+                              ),
+                            if (alb.moods.isNotEmpty) ...[
+                              if (alb.recordLabels.isNotEmpty)
+                                const SizedBox(height: 6),
+                              Wrap(
+                                spacing: 6,
+                                runSpacing: 6,
+                                children: [
+                                  for (final mood in alb.moods)
+                                    _MetaPill(label: mood),
+                                ],
+                              ),
+                            ],
+                            if (bundle.info.notes.isNotEmpty) ...[
+                              if (alb.recordLabels.isNotEmpty ||
+                                  alb.moods.isNotEmpty)
+                                const SizedBox(height: 8),
+                              Text(
+                                bundle.info.notes,
+                                maxLines: 4,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                  color: c.dim,
+                                  fontSize: 12,
+                                  height: 1.45,
+                                ),
+                              ),
+                            ],
+                          ],
+                        )
+                      : null,
+                  actions: ActionPills(
+                    onPlay: onPlayAlbum,
+                    onShuffle: onShuffleAlbum,
+                    onDownload: onDownloadAlbum,
+                    isDownloaded: isAlbumSaved,
+                    onRadio: onRadioAlbum,
+                    onShare: onShareAlbum,
                   ),
                 ),
+                const SizedBox(height: AppTokens.spaceLg),
+                tracksList,
               ],
-            ),
-            if (bundle.info.notes.isNotEmpty) ...[
-              const SizedBox(height: AppTokens.spaceMd),
-              Text(
-                bundle.info.notes,
-                style: TextStyle(color: c.dim, fontSize: 12, height: 1.45),
-              ),
-            ],
-            const SizedBox(height: AppTokens.spaceLg),
-            tracksList,
-          ],
+            );
+          },
         );
       },
     );
@@ -610,12 +992,11 @@ class _ArtistDetailScreenState extends ConsumerState<ArtistDetailScreen> {
     final c = context.colors;
     final srv = ref.watch(activeServerProvider);
     final bundleAsync = ref.watch(artistDetailProvider(widget.artistId));
-    final width = MediaQuery.sizeOf(context).width;
-    final layout = AppLayoutClass.fromWidth(width);
-    final isWide = width >= AppLayoutClass.compactMax;
+    final mediaWidth = MediaQuery.sizeOf(context).width;
+    final layout = AppLayoutClass.fromWidth(mediaWidth);
 
     return bundleAsync.when(
-      loading: () => const Center(child: CircularProgressIndicator()),
+      loading: () => const SkeletonTrackList(),
       error: (e, _) => NetworkErrorView(
         message: e.toString(),
         onRetry: () => ref.invalidate(artistDetailProvider(widget.artistId)),
@@ -630,198 +1011,247 @@ class _ArtistDetailScreenState extends ConsumerState<ArtistDetailScreen> {
             : art.preferredCoverId;
         if (_lastCoverKey != img) {
           _lastCoverKey = img;
-          syncDetailAmbience(ref, srv, img, mounted);
+          syncDetailAmbience(ref, srv, img, () => mounted);
         }
 
         final releaseCount = art.albums.isNotEmpty
             ? art.albums.length
             : art.albumCount;
+        final artistActions = ActionPills(
+          onPlay: bundle.topSongs.isNotEmpty
+              ? () => ref
+                  .read(playbackControllerProvider)
+                  .playTracks(bundle.topSongs, startIndex: 0)
+              : (art.albums.isNotEmpty
+                  ? () async {
+                      final b = await ref.read(
+                        albumDetailProvider(
+                          art.albums.first.id,
+                        ).future,
+                      );
+                      if (!mounted) return;
+                      if (b.album.songs.isNotEmpty) {
+                        await ref
+                            .read(playbackControllerProvider)
+                            .playTracks(b.album.songs);
+                      }
+                    }
+                  : null),
+          onShuffle: bundle.topSongs.isNotEmpty
+              ? () => ref
+                  .read(playbackControllerProvider)
+                  .playTracks(
+                    bundle.topSongs,
+                    shuffle: true,
+                    pickRandomStart: true,
+                  )
+              : null,
+          onRadio: bundle.topSongs.isNotEmpty
+              ? () => ref
+                  .read(playbackControllerProvider)
+                  .startRadio(
+                    bundle.topSongs.first,
+                    fallbackPool: bundle.topSongs,
+                  )
+              : null,
+        );
 
-        return ListView(
-          padding: EdgeInsets.all(
-            isWide ? AppTokens.spaceXl : AppTokens.spaceLg,
-          ),
-          children: [
-            if (layout.isDesktopShell) const _DesktopBackStrip(),
-            Row(
-              crossAxisAlignment: CrossAxisAlignment.center,
+        return LayoutBuilder(
+          builder: (context, constraints) {
+            final width = constraints.maxWidth.isFinite
+                ? constraints.maxWidth
+                : mediaWidth;
+            final isWide = width >= AppLayoutClass.compactMax;
+            final heroCoverSize = width >= 420 ? 116.0 : 96.0;
+
+            return ListView(
+              padding: EdgeInsets.all(
+                isWide ? AppTokens.spaceXl : AppTokens.spaceLg,
+              ),
               children: [
-                CoverArtView(
-                  coverIdOrUrl: img,
-                  size: isWide ? 160 : 104,
-                  radius: AppTokens.radiusLg,
-                  fallbackIcon: LucideIcons.user,
-                ),
-                SizedBox(
-                  width: isWide ? AppTokens.spaceXl : AppTokens.spaceMd,
-                ),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
+                if (layout.isDesktopShell) const _DesktopBackStrip(),
+                if (isWide)
+                  Row(
+                    crossAxisAlignment: CrossAxisAlignment.center,
                     children: [
-                      Text(
-                        art.name,
-                        style: isWide
-                            ? Theme.of(context).textTheme.headlineMedium
-                            : Theme.of(context).textTheme.titleLarge,
+                      CoverArtView(
+                        coverIdOrUrl: img,
+                        size: 160,
+                        radius: AppTokens.radiusLg,
+                        fallbackIcon: LucideIcons.user,
                       ),
-                      const SizedBox(height: 4),
-                      Text(
-                        [
-                          '$releaseCount releases',
-                          if (art.disambiguation.isNotEmpty) art.disambiguation,
-                        ].join(' · '),
-                        style: TextStyle(color: c.dim, fontSize: 12),
+                      const SizedBox(width: AppTokens.spaceXl),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              art.name,
+                              style: Theme.of(context).textTheme.headlineMedium,
+                            ),
+                            const SizedBox(height: 4),
+                            Text(
+                              [
+                                '$releaseCount releases',
+                                if (art.disambiguation.isNotEmpty)
+                                  art.disambiguation,
+                              ].join(' · '),
+                              style: TextStyle(color: c.dim, fontSize: 12),
+                            ),
+                            if (bundle.info.biography.isNotEmpty) ...[
+                              const SizedBox(height: 8),
+                              ConstrainedBox(
+                                constraints: const BoxConstraints(
+                                  maxWidth: 520,
+                                ),
+                                child: Text(
+                                  bundle.info.biography,
+                                  maxLines: 3,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(
+                                    color: c.dim,
+                                    fontSize: 12,
+                                    height: 1.45,
+                                  ),
+                                ),
+                              ),
+                            ],
+                            const SizedBox(height: AppTokens.spaceMd),
+                            artistActions,
+                          ],
+                        ),
                       ),
-                      if (isWide && bundle.info.biography.isNotEmpty) ...[
-                        const SizedBox(height: 8),
-                        ConstrainedBox(
-                          constraints: const BoxConstraints(maxWidth: 520),
-                          child: Text(
+                    ],
+                  )
+                else
+                  _DetailHeroBanner(
+                    artwork: CoverArtView(
+                      coverIdOrUrl: img,
+                      size: heroCoverSize,
+                      radius: AppTokens.radiusLg,
+                      fallbackIcon: LucideIcons.user,
+                    ),
+                    title: art.name,
+                    subtitle: art.disambiguation.isNotEmpty
+                        ? Text(
+                            art.disambiguation,
+                            maxLines: 2,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(color: c.dim, fontSize: 13),
+                          )
+                        : null,
+                    metaPills: [
+                      _MetaPill(
+                        label:
+                            '$releaseCount ${releaseCount == 1 ? 'release' : 'releases'}',
+                        icon: LucideIcons.disc3,
+                      ),
+                      if (bundle.topSongs.isNotEmpty)
+                        _MetaPill(
+                          label:
+                              '${bundle.topSongs.length} top ${bundle.topSongs.length == 1 ? 'song' : 'songs'}',
+                          icon: LucideIcons.music,
+                        ),
+                    ],
+                    footer: bundle.info.biography.isNotEmpty
+                        ? Text(
                             bundle.info.biography,
-                            maxLines: 3,
+                            maxLines: 4,
                             overflow: TextOverflow.ellipsis,
                             style: TextStyle(
                               color: c.dim,
                               fontSize: 12,
                               height: 1.45,
                             ),
-                          ),
-                        ),
-                      ],
-                      const SizedBox(height: AppTokens.spaceMd),
-                      ActionPills(
-                        onPlay: bundle.topSongs.isNotEmpty
-                            ? () => ref
-                                .read(playbackControllerProvider)
-                                .playTracks(bundle.topSongs, startIndex: 0)
-                            : (art.albums.isNotEmpty
-                                ? () async {
-                                    final b = await ref.read(
-                                      albumDetailProvider(
-                                        art.albums.first.id,
-                                      ).future,
-                                    );
-                                    if (b.album.songs.isNotEmpty) {
-                                      await ref
-                                          .read(playbackControllerProvider)
-                                          .playTracks(b.album.songs);
-                                    }
-                                  }
-                                : null),
-                        onShuffle: bundle.topSongs.isNotEmpty
-                            ? () => ref
-                                .read(playbackControllerProvider)
-                                .playTracks(
-                                  bundle.topSongs,
-                                  shuffle: true,
-                                  pickRandomStart: true,
-                                )
-                            : null,
-                        onRadio: bundle.topSongs.isNotEmpty
-                            ? () => ref
-                                .read(playbackControllerProvider)
-                                .startRadio(
-                                  bundle.topSongs.first,
-                                  fallbackPool: bundle.topSongs,
-                                )
-                            : null,
-                      ),
-                    ],
+                          )
+                        : null,
+                    actions: artistActions,
                   ),
-                ),
+                if (bundle.topSongs.isNotEmpty) ...[
+                  const SizedBox(height: AppTokens.spaceXl),
+                  const SectionHeader(title: 'Top songs'),
+                  for (var i = 0; i < bundle.topSongs.length; i++)
+                    buildPlayableTrackRow(
+                      context: context,
+                      ref: ref,
+                      track: bundle.topSongs[i],
+                      trackList: bundle.topSongs,
+                      listIndex: i,
+                      displayIndex: i + 1,
+                      showCover: true,
+                      includeAlbumAction: true,
+                    ),
+                ],
+                if (albums.isNotEmpty) ...[
+                  const SizedBox(height: AppTokens.spaceXl),
+                  SectionHeader(
+                    title: 'Albums',
+                    trailing: Text(
+                      '${albums.length}',
+                      style: TextStyle(color: c.faint, fontSize: 12),
+                    ),
+                  ),
+                  _HorizontalAlbums(albums: albums),
+                ],
+                if (singles.isNotEmpty) ...[
+                  const SizedBox(height: AppTokens.spaceXl),
+                  SectionHeader(
+                    title: 'Singles & EPs',
+                    trailing: Text(
+                      '${singles.length}',
+                      style: TextStyle(color: c.faint, fontSize: 12),
+                    ),
+                  ),
+                  _HorizontalAlbums(albums: singles),
+                ],
+                if (bundle.info.similarArtists.isNotEmpty) ...[
+                  const SizedBox(height: AppTokens.spaceXl),
+                  const SectionHeader(title: 'Similar artists'),
+                  SizedBox(
+                    height: 104,
+                    child: ListView.separated(
+                      scrollDirection: Axis.horizontal,
+                      itemCount: bundle.info.similarArtists.length,
+                      separatorBuilder: (_, _) =>
+                          const SizedBox(width: AppTokens.spaceMd),
+                      itemBuilder: (context, idx) {
+                        final sim = bundle.info.similarArtists[idx];
+                        return SizedBox(
+                          width: 74,
+                          child: InkWell(
+                            borderRadius: BorderRadius.circular(
+                              AppTokens.radiusMd,
+                            ),
+                            onTap: sim.id.isNotEmpty
+                                ? () => context.push('/artist/${sim.id}')
+                                : null,
+                            child: Column(
+                              children: [
+                                CoverArtView(
+                                  coverIdOrUrl: sim.preferredCoverId,
+                                  size: 62,
+                                  isCircular: true,
+                                  fallbackIcon: LucideIcons.user,
+                                ),
+                                const SizedBox(height: 6),
+                                Text(
+                                  sim.name,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  textAlign: TextAlign.center,
+                                  style: const TextStyle(fontSize: 11),
+                                ),
+                              ],
+                            ),
+                          ),
+                        );
+                      },
+                    ),
+                  ),
+                ],
               ],
-            ),
-            if (!isWide && bundle.info.biography.isNotEmpty) ...[
-              const SizedBox(height: AppTokens.spaceMd),
-              Text(
-                bundle.info.biography,
-                maxLines: 3,
-                overflow: TextOverflow.ellipsis,
-                style: TextStyle(color: c.dim, fontSize: 12, height: 1.45),
-              ),
-            ],
-            if (bundle.topSongs.isNotEmpty) ...[
-              const SizedBox(height: AppTokens.spaceXl),
-              const SectionHeader(title: 'Top songs'),
-              for (var i = 0; i < bundle.topSongs.length; i++)
-                buildPlayableTrackRow(
-                  context: context,
-                  ref: ref,
-                  track: bundle.topSongs[i],
-                  trackList: bundle.topSongs,
-                  listIndex: i,
-                  displayIndex: i + 1,
-                  showCover: true,
-                  includeAlbumAction: true,
-                ),
-            ],
-            if (albums.isNotEmpty) ...[
-              const SizedBox(height: AppTokens.spaceXl),
-              SectionHeader(
-                title: 'Albums',
-                trailing: Text(
-                  '${albums.length}',
-                  style: TextStyle(color: c.faint, fontSize: 12),
-                ),
-              ),
-              _HorizontalAlbums(albums: albums),
-            ],
-            if (singles.isNotEmpty) ...[
-              const SizedBox(height: AppTokens.spaceXl),
-              SectionHeader(
-                title: 'Singles & EPs',
-                trailing: Text(
-                  '${singles.length}',
-                  style: TextStyle(color: c.faint, fontSize: 12),
-                ),
-              ),
-              _HorizontalAlbums(albums: singles),
-            ],
-            if (bundle.info.similarArtists.isNotEmpty) ...[
-              const SizedBox(height: AppTokens.spaceXl),
-              const SectionHeader(title: 'Similar artists'),
-              SizedBox(
-                height: 104,
-                child: ListView.separated(
-                  scrollDirection: Axis.horizontal,
-                  itemCount: bundle.info.similarArtists.length,
-                  separatorBuilder: (_, _) =>
-                      const SizedBox(width: AppTokens.spaceMd),
-                  itemBuilder: (context, idx) {
-                    final sim = bundle.info.similarArtists[idx];
-                    return SizedBox(
-                      width: 74,
-                      child: InkWell(
-                        borderRadius: BorderRadius.circular(AppTokens.radiusMd),
-                        onTap: sim.id.isNotEmpty
-                            ? () => context.push('/artist/${sim.id}')
-                            : null,
-                        child: Column(
-                          children: [
-                            CoverArtView(
-                              coverIdOrUrl: sim.preferredCoverId,
-                              size: 62,
-                              isCircular: true,
-                              fallbackIcon: LucideIcons.user,
-                            ),
-                            const SizedBox(height: 6),
-                            Text(
-                              sim.name,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              textAlign: TextAlign.center,
-                              style: const TextStyle(fontSize: 11),
-                            ),
-                          ],
-                        ),
-                      ),
-                    );
-                  },
-                ),
-              ),
-            ],
-          ],
+            );
+          },
         );
       },
     );
@@ -832,6 +1262,30 @@ class _HorizontalAlbums extends ConsumerWidget {
   const _HorizontalAlbums({required this.albums});
 
   final List<Album> albums;
+
+  Future<void> _playAlbum(
+    BuildContext context,
+    WidgetRef ref,
+    Album album,
+  ) async {
+    var tracks = album.songs;
+    if (tracks.isEmpty) {
+      final client = ref.read(subsonicClientProvider);
+      if (client == null) return;
+      try {
+        final full = await client.getAlbum(album.id);
+        tracks = full.songs;
+      } catch (_) {
+        return;
+      }
+      if (!context.mounted) return;
+    }
+    if (tracks.isNotEmpty) {
+      await ref
+          .read(playbackControllerProvider)
+          .playTracks(tracks, startIndex: 0);
+    }
+  }
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -844,6 +1298,7 @@ class _HorizontalAlbums extends ConsumerWidget {
         itemBuilder: (context, idx) => AlbumCard(
           album: albums[idx],
           onTap: () => context.push('/album/${albums[idx].id}'),
+          onPlay: () => unawaited(_playAlbum(context, ref, albums[idx])),
           onContextMenu: (pos) =>
               showAlbumContextMenu(context, ref, albums[idx], pos),
         ),
@@ -865,157 +1320,847 @@ class PlaylistDetailScreen extends ConsumerStatefulWidget {
 
 class _PlaylistDetailScreenState extends ConsumerState<PlaylistDetailScreen> {
   String _lastCoverKey = '';
+  final TextEditingController _filterCtrl = TextEditingController();
+  String _filterQuery = '';
+  List<Track>? _optimisticEntries;
+  bool _removing = false;
+  bool _reordering = false;
+
+  @override
+  void didUpdateWidget(covariant PlaylistDetailScreen oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.playlistId != widget.playlistId) {
+      _filterCtrl.clear();
+      _filterQuery = '';
+      _optimisticEntries = null;
+      _removing = false;
+      _reordering = false;
+    }
+  }
+
+  @override
+  void dispose() {
+    _filterCtrl.dispose();
+    super.dispose();
+  }
+
+  Future<void> _undoRemoveTrack(
+    Playlist pl,
+    List<Track> previous,
+    int currentLength,
+    Track removed,
+  ) async {
+    if (!mounted || _removing || _reordering) return;
+    final client = ref.read(subsonicClientProvider);
+    if (client == null) return;
+    setState(() {
+      _reordering = true;
+      _optimisticEntries = List<Track>.from(previous);
+    });
+    try {
+      await client.updatePlaylist(
+        playlistId: pl.id,
+        songIndexesToRemove: List<int>.generate(currentLength, (i) => i),
+        songIdsToAdd: [for (final t in previous) t.id],
+      );
+      if (!mounted) return;
+      invalidatePlaylistCaches(ref, playlistId: pl.id);
+      try {
+        await ref.read(playlistDetailProvider(pl.id).future);
+      } catch (_) {}
+      if (mounted && widget.playlistId == pl.id) {
+        setState(() {
+          _optimisticEntries = null;
+          _reordering = false;
+        });
+      }
+    } catch (e) {
+      if (!mounted || widget.playlistId != pl.id) return;
+      setState(() {
+        _optimisticEntries = null;
+        _reordering = false;
+      });
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('Failed to restore "${removed.title}": $e'),
+        ),
+      );
+    }
+  }
+
+  Future<void> _removeTrackAt(Playlist pl, int index) async {
+    if (_removing || _reordering) return;
+    final current = List<Track>.from(_optimisticEntries ?? pl.entries);
+    if (index < 0 || index >= current.length) return;
+    final removed = current[index];
+    final previous = List<Track>.from(current);
+    current.removeAt(index);
+    setState(() {
+      _removing = true;
+      _optimisticEntries = current;
+    });
+
+    final client = ref.read(subsonicClientProvider);
+    if (client == null) {
+      setState(() {
+        _removing = false;
+        _optimisticEntries = null;
+      });
+      return;
+    }
+
+    try {
+      await client.updatePlaylist(
+        playlistId: pl.id,
+        songIndexesToRemove: [index],
+      );
+      if (!mounted) return;
+      invalidatePlaylistCaches(ref, playlistId: pl.id);
+      try {
+        await ref.read(playlistDetailProvider(pl.id).future);
+      } catch (_) {}
+      if (mounted && widget.playlistId == pl.id) {
+        setState(() {
+          _optimisticEntries = null;
+          _removing = false;
+        });
+        final messenger = ScaffoldMessenger.of(context);
+        messenger.hideCurrentSnackBar();
+        messenger.showSnackBar(
+          SnackBar(
+            content: Text('Removed "${removed.title}" from playlist'),
+            action: SnackBarAction(
+              label: 'Undo',
+              onPressed: () => unawaited(
+                _undoRemoveTrack(pl, previous, current.length, removed),
+              ),
+            ),
+          ),
+        );
+      }
+    } catch (e) {
+      if (!mounted || widget.playlistId != pl.id) return;
+      setState(() {
+        _optimisticEntries = null;
+        _removing = false;
+      });
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('Failed to remove "${removed.title}": $e'),
+        ),
+      );
+    }
+  }
+
+  Future<void> _reorderTrack(Playlist pl, int oldIndex, int newIndex) async {
+    if (_removing || _reordering) return;
+    final current = List<Track>.from(_optimisticEntries ?? pl.entries);
+    if (oldIndex < 0 ||
+        oldIndex >= current.length ||
+        newIndex < 0 ||
+        newIndex >= current.length ||
+        oldIndex == newIndex) {
+      return;
+    }
+    final prevLen = current.length;
+    final moved = current.removeAt(oldIndex);
+    current.insert(newIndex, moved);
+    setState(() {
+      _reordering = true;
+      _optimisticEntries = current;
+    });
+
+    final client = ref.read(subsonicClientProvider);
+    if (client == null) {
+      setState(() {
+        _reordering = false;
+        _optimisticEntries = null;
+      });
+      return;
+    }
+
+    try {
+      await client.updatePlaylist(
+        playlistId: pl.id,
+        songIndexesToRemove: List<int>.generate(prevLen, (i) => i),
+        songIdsToAdd: [for (final t in current) t.id],
+      );
+      if (!mounted) return;
+      invalidatePlaylistCaches(ref, playlistId: pl.id);
+      try {
+        await ref.read(playlistDetailProvider(pl.id).future);
+      } catch (_) {}
+      if (mounted && widget.playlistId == pl.id) {
+        setState(() {
+          _optimisticEntries = null;
+          _reordering = false;
+        });
+      }
+    } catch (e) {
+      if (!mounted || widget.playlistId != pl.id) return;
+      setState(() {
+        _optimisticEntries = null;
+        _reordering = false;
+      });
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('Failed to reorder playlist: $e'),
+        ),
+      );
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
     final c = context.colors;
     final srv = ref.watch(activeServerProvider);
     final plAsync = ref.watch(playlistDetailProvider(widget.playlistId));
-    final width = MediaQuery.sizeOf(context).width;
-    final layout = AppLayoutClass.fromWidth(width);
-    final isWide = width >= AppLayoutClass.compactMax;
+    final mediaSize = MediaQuery.sizeOf(context);
+    final layout = AppLayoutClass.fromWidth(mediaSize.width);
 
     return plAsync.when(
-      loading: () => const Center(child: CircularProgressIndicator()),
+      loading: () => const SkeletonTrackList(),
       error: (e, _) => NetworkErrorView(
         message: e.toString(),
         onRetry: () => ref.invalidate(playlistDetailProvider(widget.playlistId)),
         onBrowseDownloads: () => context.go('/downloads'),
       ),
       data: (pl) {
+        final entries = _optimisticEntries ?? pl.entries;
         final coverId = pl.displayCoverArt;
         if (_lastCoverKey != coverId) {
           _lastCoverKey = coverId;
-          syncDetailAmbience(ref, srv, coverId, mounted);
+          syncDetailAmbience(ref, srv, coverId, () => mounted);
         }
-        final count = pl.entries.isNotEmpty ? pl.entries.length : pl.songCount;
-        final totalSecs = pl.duration > 0
-            ? pl.duration
-            : pl.entries.fold<int>(0, (acc, t) => acc + t.duration);
+        final fallbackCoverIds = <String>[];
+        final seenCovers = <String>{};
+        for (final t in entries) {
+          final id = trackCoverId(t);
+          if (id.isNotEmpty && seenCovers.add(id)) {
+            fallbackCoverIds.add(id);
+            if (fallbackCoverIds.length >= 4) break;
+          }
+        }
+        final count = _optimisticEntries != null
+            ? entries.length
+            : (entries.isNotEmpty ? entries.length : pl.songCount);
+        final totalSecs = _optimisticEntries != null || pl.duration <= 0
+            ? entries.fold<int>(0, (acc, t) => acc + t.duration)
+            : pl.duration;
         final durLabel = formatTotalDuration(totalSecs);
 
         final dlState = ref.watch(downloadsProvider);
         final isPlaylistSaved =
             dlState.playlists.any((p) => p.id == pl.id) ||
-            (pl.entries.isNotEmpty &&
-                pl.entries.every((t) => dlState.isTrackDownloaded(t.id)));
+            (entries.isNotEmpty &&
+                entries.every((t) => dlState.isTrackDownloaded(t.id)));
         final onDownloadPlaylist =
-            (DownloadStorage.isSupported && pl.entries.isNotEmpty)
-            ? () {
+            (DownloadStorage.isSupported && entries.isNotEmpty)
+            ? () async {
                 final dm = ref.read(downloadManagerProvider);
                 if (isPlaylistSaved) {
-                  unawaited(dm.removeContainerDownload('playlist', pl.id));
+                  final confirmed = await _confirmRemoveContainerDownload(
+                    context,
+                    kindLabel: 'playlist',
+                    title: pl.name,
+                  );
+                  if (!confirmed || !mounted) return;
+                  await dm.removeContainerDownload('playlist', pl.id);
                 } else {
-                  unawaited(dm.enqueuePlaylist(pl, pl.entries));
+                  await dm.enqueuePlaylist(pl, entries);
                 }
               }
             : null;
 
-        return ListView(
-          padding: EdgeInsets.all(
-            isWide ? AppTokens.spaceXl : AppTokens.spaceLg,
-          ),
-          children: [
-            if (layout.isDesktopShell) const _DesktopBackStrip(),
-            Row(
-              crossAxisAlignment: CrossAxisAlignment.center,
-              children: [
-                CoverArtView(
-                  coverIdOrUrl: coverId,
-                  size: isWide ? 160 : 104,
-                  radius: AppTokens.radiusLg,
-                  fallbackIcon: LucideIcons.listMusic,
-                ),
-                SizedBox(
-                  width: isWide ? AppTokens.spaceXl : AppTokens.spaceMd,
-                ),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        pl.name,
-                        style: isWide
-                            ? Theme.of(context).textTheme.headlineMedium
-                            : Theme.of(context).textTheme.titleLarge,
+        final q = _filterQuery.trim().toLowerCase();
+        final visibleIndexes = <int>[
+          for (var i = 0; i < entries.length; i++)
+            if (q.isEmpty ||
+                entries[i].title.toLowerCase().contains(q) ||
+                entries[i].formattedArtist.toLowerCase().contains(q) ||
+                entries[i].album.toLowerCase().contains(q))
+              i,
+        ];
+        final canReorder = _filterQuery.trim().isEmpty && entries.length >= 2;
+        final busy = _removing || _reordering;
+        final isTouchLayout = !layout.isDesktopShell;
+
+        Widget buildActionPills({bool centered = false}) => ActionPills(
+          centered: centered,
+          onPlay: entries.isNotEmpty
+              ? () => ref
+                  .read(playbackControllerProvider)
+                  .playTracks(entries, startIndex: 0)
+              : null,
+          onShuffle: entries.isNotEmpty
+              ? () => ref
+                  .read(playbackControllerProvider)
+                  .playTracks(
+                    entries,
+                    shuffle: true,
+                    pickRandomStart: true,
+                  )
+              : null,
+          onDownload: onDownloadPlaylist,
+          isDownloaded: isPlaylistSaved,
+          onRadio: entries.isNotEmpty
+              ? () => unawaited(
+                  ref
+                      .read(playbackControllerProvider)
+                      .startRadio(
+                        entries.first,
+                        fallbackPool: entries,
                       ),
-                      if (pl.comment.isNotEmpty) ...[
-                        const SizedBox(height: 4),
+                )
+              : null,
+          onShare: entries.isNotEmpty
+              ? () => showCreateShareDialog(
+                    context,
+                    ref,
+                    itemIds: [for (final t in entries) t.id],
+                    itemLabel: pl.name,
+                    kind: ShareKind.playlist,
+                  )
+              : null,
+          onAddTracks: () => unawaited(
+            showAddTracksToPlaylistDialog(context, ref, pl),
+          ),
+          onEdit: () => showEditPlaylistDialog(context, ref, pl),
+          onDelete: () async {
+            final deleted = await confirmDeletePlaylist(
+              context,
+              ref,
+              pl,
+            );
+            if (deleted && context.mounted) {
+              context.pop();
+            }
+          },
+        );
+
+        Widget buildTracksSection(double availableWidth) {
+          final showDurationOnCompact = availableWidth >= 380;
+          return Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              if (entries.isNotEmpty)
+                _DetailTrackFilterBar(
+                  controller: _filterCtrl,
+                  hintText: 'Filter playlist…',
+                  onChanged: (v) => setState(() => _filterQuery = v),
+                  onClear: () {
+                    _filterCtrl.clear();
+                    setState(() => _filterQuery = '');
+                  },
+                  totalCount: entries.length,
+                  filteredCount: visibleIndexes.length,
+                ),
+              if (!isTouchLayout) const TrackTableHeader(),
+              if (entries.isEmpty)
+                Padding(
+                  padding: const EdgeInsets.symmetric(
+                    vertical: AppTokens.spaceXl,
+                  ),
+                  child: Center(
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
                         Text(
+                          'This playlist has no tracks yet.',
+                          style: TextStyle(color: c.dim),
+                        ),
+                        const SizedBox(height: AppTokens.spaceMd),
+                        FilledButton.icon(
+                          onPressed: () => unawaited(
+                            showAddTracksToPlaylistDialog(context, ref, pl),
+                          ),
+                          icon: const Icon(LucideIcons.plus, size: 16),
+                          label: const Text('Add tracks'),
+                        ),
+                      ],
+                    ),
+                  ),
+                )
+              else if (visibleIndexes.isEmpty && q.isNotEmpty)
+                Padding(
+                  padding: const EdgeInsets.symmetric(
+                    vertical: AppTokens.spaceXl,
+                  ),
+                  child: Center(
+                    child: Text(
+                      'No tracks match "$_filterQuery"',
+                      style: TextStyle(color: c.dim),
+                    ),
+                  ),
+                )
+              else if (canReorder)
+                ReorderableListView.builder(
+                  shrinkWrap: true,
+                  physics: const NeverScrollableScrollPhysics(),
+                  buildDefaultDragHandles: false,
+                  itemCount: entries.length,
+                  onReorderStart: (_) => AppHaptics.medium(),
+                  onReorderEnd: (_) => AppHaptics.light(),
+                  onReorderItem: (oldIndex, newIndex) =>
+                      unawaited(_reorderTrack(pl, oldIndex, newIndex)),
+                  itemBuilder: (context, i) {
+                    final track = entries[i];
+                    var occurrence = 0;
+                    for (var j = 0; j < i; j++) {
+                      if (entries[j].id == track.id) occurrence++;
+                    }
+                    final rowKey = ValueKey('${track.id}#$occurrence');
+                    if (isTouchLayout) {
+                      return _CompactPlaylistTrackRow(
+                        key: rowKey,
+                        track: track,
+                        trackList: entries,
+                        listIndex: i,
+                        busy: busy,
+                        showDuration: showDurationOnCompact,
+                        dragHandle: ReorderableDragStartListener(
+                          index: i,
+                          enabled: !busy,
+                          child: SizedBox(
+                            width: 36,
+                            height: 48,
+                            child: ColoredBox(
+                              color: Colors.transparent,
+                              child: Center(
+                                child: Icon(
+                                  LucideIcons.gripVertical,
+                                  size: 18,
+                                  color: busy
+                                      ? c.faint.withValues(alpha: 0.4)
+                                      : c.faint,
+                                ),
+                              ),
+                            ),
+                          ),
+                        ),
+                        onRemove: () => unawaited(_removeTrackAt(pl, i)),
+                      );
+                    }
+                    return Row(
+                      key: rowKey,
+                      children: [
+                        ReorderableDragStartListener(
+                          index: i,
+                          enabled: !busy,
+                          child: Padding(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 4,
+                              vertical: 8,
+                            ),
+                            child: Icon(
+                              LucideIcons.gripVertical,
+                              size: 15,
+                              color: busy
+                                  ? c.faint.withValues(alpha: 0.4)
+                                  : c.faint,
+                            ),
+                          ),
+                        ),
+                        Expanded(
+                          child: buildPlayableTrackRow(
+                            context: context,
+                            ref: ref,
+                            track: track,
+                            trackList: entries,
+                            listIndex: i,
+                            displayIndex: i + 1,
+                            showCover: true,
+                            includeAlbumAction: true,
+                          ),
+                        ),
+                        IconButton(
+                          tooltip: 'Remove from playlist',
+                          visualDensity: VisualDensity.compact,
+                          constraints: const BoxConstraints(
+                            minWidth: 32,
+                            minHeight: 32,
+                          ),
+                          onPressed: busy
+                              ? null
+                              : () => unawaited(_removeTrackAt(pl, i)),
+                          icon: Icon(
+                            LucideIcons.x,
+                            size: 15,
+                            color: c.faint,
+                          ),
+                        ),
+                      ],
+                    );
+                  },
+                )
+              else
+                for (final i in visibleIndexes)
+                  if (isTouchLayout)
+                    _CompactPlaylistTrackRow(
+                      track: entries[i],
+                      trackList: entries,
+                      listIndex: i,
+                      busy: busy,
+                      showDuration: showDurationOnCompact,
+                      onRemove: () => unawaited(_removeTrackAt(pl, i)),
+                    )
+                  else
+                    Row(
+                      children: [
+                        Expanded(
+                          child: buildPlayableTrackRow(
+                            context: context,
+                            ref: ref,
+                            track: entries[i],
+                            trackList: entries,
+                            listIndex: i,
+                            displayIndex: i + 1,
+                            showCover: true,
+                            includeAlbumAction: true,
+                          ),
+                        ),
+                        IconButton(
+                          tooltip: 'Remove from playlist',
+                          visualDensity: VisualDensity.compact,
+                          constraints: const BoxConstraints(
+                            minWidth: 32,
+                            minHeight: 32,
+                          ),
+                          onPressed: busy
+                              ? null
+                              : () => unawaited(_removeTrackAt(pl, i)),
+                          icon: Icon(
+                            LucideIcons.x,
+                            size: 15,
+                            color: c.faint,
+                          ),
+                        ),
+                      ],
+                    ),
+            ],
+          );
+        }
+
+        return LayoutBuilder(
+          builder: (context, constraints) {
+            final width = constraints.maxWidth.isFinite
+                ? constraints.maxWidth
+                : mediaSize.width;
+            final height = constraints.maxHeight.isFinite
+                ? constraints.maxHeight
+                : mediaSize.height;
+            final isWide =
+                width >= AppLayoutClass.mediumMax && width >= height;
+
+            if (isWide) {
+              return SingleChildScrollView(
+                padding: const EdgeInsets.all(AppTokens.spaceXl),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    if (layout.isDesktopShell) const _DesktopBackStrip(),
+                    Row(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        SizedBox(
+                          width: (width * 0.23).clamp(236.0, 296.0),
+                          child: Column(
+                            children: [
+                              PlaylistCoverArt(
+                                playlist: pl,
+                                size: (width * 0.16).clamp(172.0, 224.0),
+                                borderRadius: AppTokens.radiusLg,
+                                fallbackCoverIds: fallbackCoverIds,
+                              ),
+                              const SizedBox(height: AppTokens.spaceMd),
+                              Text(
+                                pl.name,
+                                textAlign: TextAlign.center,
+                                style: Theme.of(context).textTheme.titleLarge,
+                              ),
+                              if (pl.comment.isNotEmpty) ...[
+                                const SizedBox(height: 5),
+                                Text(
+                                  pl.comment,
+                                  maxLines: 3,
+                                  overflow: TextOverflow.ellipsis,
+                                  textAlign: TextAlign.center,
+                                  style: TextStyle(color: c.dim, fontSize: 12.5),
+                                ),
+                              ],
+                              const SizedBox(height: 6),
+                              Text(
+                                [
+                                  '$count ${count == 1 ? 'track' : 'tracks'}',
+                                  if (durLabel.isNotEmpty) durLabel,
+                                ].join(' · '),
+                                textAlign: TextAlign.center,
+                                style: TextStyle(color: c.faint, fontSize: 12),
+                              ),
+                              const SizedBox(height: AppTokens.spaceMd),
+                              buildActionPills(centered: true),
+                            ],
+                          ),
+                        ),
+                        const SizedBox(width: AppTokens.spaceXl),
+                        Expanded(child: buildTracksSection(width)),
+                      ],
+                    ),
+                  ],
+                ),
+              );
+            }
+
+            final heroCoverSize = width >= 420 ? 116.0 : 96.0;
+            final heroMetaPills = <Widget>[
+              _MetaPill(
+                label: '$count ${count == 1 ? 'track' : 'tracks'}',
+                icon: LucideIcons.music,
+              ),
+              if (durLabel.isNotEmpty)
+                _MetaPill(label: durLabel, icon: LucideIcons.clock),
+            ];
+
+            return ListView(
+              padding: EdgeInsets.all(
+                width < 380 ? AppTokens.spaceMd : AppTokens.spaceLg,
+              ),
+              children: [
+                if (layout.isDesktopShell) const _DesktopBackStrip(),
+                _DetailHeroBanner(
+                  artwork: PlaylistCoverArt(
+                    playlist: pl,
+                    size: heroCoverSize,
+                    borderRadius: AppTokens.radiusLg,
+                    fallbackCoverIds: fallbackCoverIds,
+                  ),
+                  title: pl.name,
+                  subtitle: pl.comment.isNotEmpty
+                      ? Text(
                           pl.comment,
                           maxLines: 2,
                           overflow: TextOverflow.ellipsis,
-                          style: TextStyle(color: c.dim, fontSize: 12),
+                          style: TextStyle(color: c.dim, fontSize: 12.5),
+                        )
+                      : null,
+                  metaPills: heroMetaPills,
+                  actions: buildActionPills(),
+                ),
+                const SizedBox(height: AppTokens.spaceLg),
+                buildTracksSection(width),
+              ],
+            );
+          },
+        );
+      },
+    );
+  }
+}
+
+/// Compact mobile playlist row that omits `displayIndex`, hides duration below
+/// 380px, and folds Remove into the overflow menu so titles keep >= 130px even
+/// on 320px viewports.
+class _CompactPlaylistTrackRow extends ConsumerWidget {
+  const _CompactPlaylistTrackRow({
+    super.key,
+    required this.track,
+    required this.trackList,
+    required this.listIndex,
+    required this.busy,
+    required this.showDuration,
+    required this.onRemove,
+    this.dragHandle,
+  });
+
+  final Track track;
+  final List<Track> trackList;
+  final int listIndex;
+  final bool busy;
+  final bool showDuration;
+  final VoidCallback onRemove;
+  final Widget? dragHandle;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final c = context.colors;
+    final isActive = ref.watch(
+      playbackProvider.select((s) => s.currentTrack?.id == track.id),
+    );
+    final isPlaying = ref.watch(
+      playbackProvider.select(
+        (s) => s.currentTrack?.id == track.id && s.playing,
+      ),
+    );
+    final ctrl = ref.read(playbackControllerProvider);
+    final coverId = trackCoverId(track);
+    final subtitle = track.album.isNotEmpty
+        ? '${track.formattedArtist} · ${track.album}'
+        : (track.formattedArtist.isNotEmpty ? track.formattedArtist : track.album);
+
+    Future<void> openTrackMenu(Offset globalPos) => showTrackContextMenuAt(
+      context: context,
+      ref: ref,
+      track: track,
+      globalPos: globalPos,
+      trackList: trackList,
+      listIndex: listIndex,
+      includeAlbumAction: true,
+    );
+
+    return GestureDetector(
+      onSecondaryTapDown: (d) => openTrackMenu(d.globalPosition),
+      onLongPressStart: (d) => openTrackMenu(d.globalPosition),
+      child: InkWell(
+        borderRadius: BorderRadius.circular(AppTokens.radiusMd),
+        onTap: () {
+          AppHaptics.light();
+          if (isActive) {
+            unawaited(ctrl.togglePlayPause());
+          } else {
+            unawaited(ctrl.playTracks(trackList, startIndex: listIndex));
+          }
+        },
+        child: Container(
+          decoration: isActive
+              ? BoxDecoration(
+                  color: Color.alphaBlend(
+                    c.accent.withValues(alpha: 0.14),
+                    c.elevated.withValues(alpha: 0.80),
+                  ),
+                  border: Border.all(color: c.accent.withValues(alpha: 0.35)),
+                  borderRadius: BorderRadius.circular(AppTokens.radiusMd),
+                )
+              : null,
+          padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 6),
+          child: Row(
+            children: [
+              ?dragHandle,
+              SizedBox(
+                width: 44,
+                height: 44,
+                child: Stack(
+                  fit: StackFit.expand,
+                  children: [
+                    CoverArtView(
+                      coverIdOrUrl: coverId,
+                      size: 44,
+                      radius: 7,
+                    ),
+                    if (isActive)
+                      DecoratedBox(
+                        decoration: BoxDecoration(
+                          color: Colors.black.withValues(alpha: 0.42),
+                          borderRadius: BorderRadius.circular(7),
                         ),
-                      ],
-                      const SizedBox(height: 4),
-                      Text(
-                        [
-                          '$count tracks',
-                          if (durLabel.isNotEmpty) durLabel,
-                        ].join(' · '),
-                        style: TextStyle(color: c.faint, fontSize: 11.5),
+                        child: Center(
+                          child: PlayingIndicator(
+                            isPlaying: isPlaying,
+                            color: c.accent,
+                            size: 14,
+                          ),
+                        ),
                       ),
-                      const SizedBox(height: AppTokens.spaceMd),
-                      ActionPills(
-                        onPlay: pl.entries.isNotEmpty
-                            ? () => ref
-                                .read(playbackControllerProvider)
-                                .playTracks(pl.entries, startIndex: 0)
-                            : null,
-                        onShuffle: pl.entries.isNotEmpty
-                            ? () => ref
-                                .read(playbackControllerProvider)
-                                .playTracks(
-                                  pl.entries,
-                                  shuffle: true,
-                                  pickRandomStart: true,
-                                )
-                            : null,
-                        onDownload: onDownloadPlaylist,
-                        isDownloaded: isPlaylistSaved,
-                        onShare: pl.entries.isNotEmpty
-                            ? () => showCreateShareDialog(
-                                  context,
-                                  ref,
-                                  itemIds: [for (final t in pl.entries) t.id],
-                                  itemLabel: pl.name,
-                                  kind: ShareKind.playlist,
-                                )
-                            : null,
-                        onEdit: () => showEditPlaylistDialog(context, ref, pl),
-                        onDelete: () async {
-                          final deleted = await confirmDeletePlaylist(
-                            context,
-                            ref,
-                            pl,
-                          );
-                          if (deleted && context.mounted) {
-                            context.pop();
-                          }
-                        },
+                  ],
+                ),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text(
+                      track.title,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        color: isActive ? c.accent : c.text,
+                        fontSize: 14,
+                        fontWeight: isActive ? FontWeight.w600 : FontWeight.w500,
+                      ),
+                    ),
+                    const SizedBox(height: 2),
+                    Text(
+                      subtitle,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        color: c.text.withValues(alpha: isActive ? 0.78 : 0.68),
+                        fontSize: 12,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              if (showDuration) ...[
+                const SizedBox(width: 6),
+                Text(
+                  track.formattedDuration,
+                  style: TextStyle(
+                    color: c.text.withValues(alpha: isActive ? 0.84 : 0.68),
+                    fontSize: 12,
+                    fontFeatures: const [FontFeature.tabularFigures()],
+                  ),
+                ),
+              ],
+              Builder(
+                builder: (btnCtx) => SizedBox(
+                  width: 44,
+                  height: 48,
+                  child: PopupMenuButton<String>(
+                    tooltip: 'Track options',
+                    padding: EdgeInsets.zero,
+                    color: c.elevated,
+                    icon: Icon(
+                      LucideIcons.ellipsisVertical,
+                      size: 17,
+                      color: c.text.withValues(alpha: isActive ? 0.84 : 0.72),
+                    ),
+                    onSelected: (value) {
+                      switch (value) {
+                        case 'next':
+                          unawaited(ctrl.playNext([track]));
+                        case 'queue':
+                          unawaited(ctrl.addToQueue([track]));
+                        case 'more':
+                          final box = btnCtx.findRenderObject() as RenderBox?;
+                          final pos = box != null
+                              ? box.localToGlobal(box.size.center(Offset.zero))
+                              : Offset.zero;
+                          unawaited(openTrackMenu(pos));
+                        case 'remove':
+                          if (!busy) onRemove();
+                      }
+                    },
+                    itemBuilder: (_) => [
+                      const PopupMenuItem(
+                        value: 'next',
+                        child: Text('Play next'),
+                      ),
+                      const PopupMenuItem(
+                        value: 'queue',
+                        child: Text('Add to queue'),
+                      ),
+                      const PopupMenuItem(
+                        value: 'more',
+                        child: Text('More options…'),
+                      ),
+                      PopupMenuItem(
+                        value: 'remove',
+                        enabled: !busy,
+                        child: Text(
+                          'Remove from playlist',
+                          style: TextStyle(color: c.err),
+                        ),
                       ),
                     ],
                   ),
                 ),
-              ],
-            ),
-            const SizedBox(height: AppTokens.spaceXl),
-            const TrackTableHeader(),
-            for (var i = 0; i < pl.entries.length; i++)
-              buildPlayableTrackRow(
-                context: context,
-                ref: ref,
-                track: pl.entries[i],
-                trackList: pl.entries,
-                listIndex: i,
-                displayIndex: i + 1,
-                showCover: true,
-                includeAlbumAction: true,
               ),
-          ],
-        );
-      },
+            ],
+          ),
+        ),
+      ),
     );
   }
 }
@@ -1044,9 +2189,8 @@ class _QuickPickDetailScreenState extends ConsumerState<QuickPickDetailScreen> {
     final c = context.colors;
     final srv = ref.watch(activeServerProvider);
     final picksAsync = ref.watch(quickPicksProvider);
-    final width = MediaQuery.sizeOf(context).width;
-    final layout = AppLayoutClass.fromWidth(width);
-    final isWide = width >= AppLayoutClass.compactMax;
+    final mediaWidth = MediaQuery.sizeOf(context).width;
+    final layout = AppLayoutClass.fromWidth(mediaWidth);
 
     QuickPick? resolved = widget.initialPick;
     final list = picksAsync.asData?.value;
@@ -1061,7 +2205,7 @@ class _QuickPickDetailScreenState extends ConsumerState<QuickPickDetailScreen> {
 
     if (resolved == null) {
       if (picksAsync.isLoading) {
-        return const Center(child: CircularProgressIndicator());
+        return const SkeletonTrackList();
       }
       return NetworkErrorView(
         message: 'Quick pick "${widget.pickId}" is not available.',
@@ -1084,111 +2228,160 @@ class _QuickPickDetailScreenState extends ConsumerState<QuickPickDetailScreen> {
         : trackCoverId(pick.seedTrack);
     if (_lastCoverKey != heroCover) {
       _lastCoverKey = heroCover;
-      syncDetailAmbience(ref, srv, heroCover, mounted);
+      syncDetailAmbience(ref, srv, heroCover, () => mounted);
     }
     final totalSecs = tracks.fold<int>(0, (acc, t) => acc + t.duration);
     final durLabel = formatTotalDuration(totalSecs);
-
-    return ListView(
-      padding: EdgeInsets.all(
-        isWide ? AppTokens.spaceXl : AppTokens.spaceLg,
+    final pickActions = ActionPills(
+      onPlay: () => ref
+          .read(playbackControllerProvider)
+          .playTracks(tracks, startIndex: 0),
+      onShuffle: () => ref
+          .read(playbackControllerProvider)
+          .playTracks(
+            tracks,
+            shuffle: true,
+            pickRandomStart: true,
+          ),
+      onRadio: () => unawaited(
+        ref.read(playbackControllerProvider).startRadio(
+              pick.seedTrack,
+              fallbackPool: pick.heuristicPool,
+            ),
       ),
-      children: [
-        if (layout.isDesktopShell) const _DesktopBackStrip(),
-        Row(
-          crossAxisAlignment: CrossAxisAlignment.center,
+      onShare: () => showCreateShareDialog(
+        context,
+        ref,
+        itemIds: [for (final t in tracks) t.id],
+        itemLabel: pick.title,
+        kind: ShareKind.playlist,
+      ),
+      onSavePlaylist: () => showSaveAsPlaylistDialog(
+        context,
+        ref,
+        defaultName: pick.title,
+        tracks: tracks,
+      ),
+    );
+
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final width = constraints.maxWidth.isFinite
+            ? constraints.maxWidth
+            : mediaWidth;
+        final isWide = width >= AppLayoutClass.compactMax;
+        final heroCoverSize = width >= 420 ? 116.0 : 96.0;
+
+        return ListView(
+          padding: EdgeInsets.all(
+            isWide ? AppTokens.spaceXl : AppTokens.spaceLg,
+          ),
           children: [
-            _QuickPickDetailCollage(
-              coverIds: pick.collageCoverIds,
-              size: isWide ? 160 : 104,
-            ),
-            SizedBox(
-              width: isWide ? AppTokens.spaceXl : AppTokens.spaceMd,
-            ),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
+            if (layout.isDesktopShell) const _DesktopBackStrip(),
+            if (isWide)
+              Row(
+                crossAxisAlignment: CrossAxisAlignment.center,
                 children: [
-                  Text(
-                    'QUICK PICK · INSTANT MIX',
-                    style: TextStyle(
-                      fontSize: 11,
-                      fontWeight: FontWeight.w700,
-                      letterSpacing: 1.0,
-                      color: c.accent,
-                    ),
+                  _QuickPickDetailCollage(
+                    coverIds: pick.collageCoverIds,
+                    size: 160,
                   ),
-                  const SizedBox(height: 4),
-                  Text(
-                    pick.title,
-                    style: isWide
-                        ? Theme.of(context).textTheme.headlineMedium
-                        : Theme.of(context).textTheme.titleLarge,
-                  ),
-                  const SizedBox(height: 4),
-                  Text(
-                    pick.subtitle,
-                    style: TextStyle(color: c.dim, fontSize: 13),
-                  ),
-                  const SizedBox(height: 4),
-                  Text(
-                    [
-                      '${tracks.length} tracks',
-                      if (durLabel.isNotEmpty) durLabel,
-                    ].join(' · '),
-                    style: TextStyle(color: c.faint, fontSize: 11.5),
-                  ),
-                  const SizedBox(height: AppTokens.spaceMd),
-                  ActionPills(
-                    onPlay: () => ref
-                        .read(playbackControllerProvider)
-                        .playTracks(tracks, startIndex: 0),
-                    onShuffle: () => ref
-                        .read(playbackControllerProvider)
-                        .playTracks(
-                          tracks,
-                          shuffle: true,
-                          pickRandomStart: true,
-                        ),
-                    onRadio: () => unawaited(
-                      ref.read(playbackControllerProvider).startRadio(
-                            pick.seedTrack,
-                            fallbackPool: pick.heuristicPool,
+                  const SizedBox(width: AppTokens.spaceXl),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          'QUICK PICK · INSTANT MIX',
+                          style: TextStyle(
+                            fontSize: 11,
+                            fontWeight: FontWeight.w700,
+                            letterSpacing: 1.0,
+                            color: c.accent,
                           ),
-                    ),
-                    onShare: () => showCreateShareDialog(
-                      context,
-                      ref,
-                      itemIds: [for (final t in tracks) t.id],
-                      itemLabel: pick.title,
-                      kind: ShareKind.playlist,
-                    ),
-                    onSavePlaylist: () => showSaveAsPlaylistDialog(
-                      context,
-                      ref,
-                      defaultName: pick.title,
-                      tracks: tracks,
+                        ),
+                        const SizedBox(height: 4),
+                        Text(
+                          pick.title,
+                          style: Theme.of(context).textTheme.headlineMedium,
+                        ),
+                        const SizedBox(height: 4),
+                        Text(
+                          pick.subtitle,
+                          style: TextStyle(color: c.dim, fontSize: 13),
+                        ),
+                        const SizedBox(height: 4),
+                        Text(
+                          [
+                            '${tracks.length} tracks',
+                            if (durLabel.isNotEmpty) durLabel,
+                          ].join(' · '),
+                          style: TextStyle(color: c.faint, fontSize: 11.5),
+                        ),
+                        const SizedBox(height: AppTokens.spaceMd),
+                        pickActions,
+                      ],
                     ),
                   ),
                 ],
+              )
+            else
+              _DetailHeroBanner(
+                artwork: _QuickPickDetailCollage(
+                  coverIds: pick.collageCoverIds,
+                  size: heroCoverSize,
+                ),
+                title: pick.title,
+                subtitle: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      'QUICK PICK · INSTANT MIX',
+                      style: TextStyle(
+                        fontSize: 10.5,
+                        fontWeight: FontWeight.w700,
+                        letterSpacing: 0.9,
+                        color: c.accent,
+                      ),
+                    ),
+                    if (pick.subtitle.isNotEmpty) ...[
+                      const SizedBox(height: 2),
+                      Text(
+                        pick.subtitle,
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(color: c.dim, fontSize: 12.5),
+                      ),
+                    ],
+                  ],
+                ),
+                metaPills: [
+                  _MetaPill(
+                    label:
+                        '${tracks.length} ${tracks.length == 1 ? 'track' : 'tracks'}',
+                    icon: LucideIcons.music,
+                  ),
+                  if (durLabel.isNotEmpty)
+                    _MetaPill(label: durLabel, icon: LucideIcons.clock),
+                ],
+                actions: pickActions,
               ),
-            ),
+            SizedBox(height: isWide ? AppTokens.spaceXl : AppTokens.spaceLg),
+            const TrackTableHeader(),
+            for (var i = 0; i < tracks.length; i++)
+              buildPlayableTrackRow(
+                context: context,
+                ref: ref,
+                track: tracks[i],
+                trackList: tracks,
+                listIndex: i,
+                displayIndex: i + 1,
+                showCover: true,
+                includeAlbumAction: true,
+              ),
           ],
-        ),
-        const SizedBox(height: AppTokens.spaceXl),
-        const TrackTableHeader(),
-        for (var i = 0; i < tracks.length; i++)
-          buildPlayableTrackRow(
-            context: context,
-            ref: ref,
-            track: tracks[i],
-            trackList: tracks,
-            listIndex: i,
-            displayIndex: i + 1,
-            showCover: true,
-            includeAlbumAction: true,
-          ),
-      ],
+        );
+      },
     );
   }
 }

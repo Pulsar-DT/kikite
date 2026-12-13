@@ -194,7 +194,7 @@ class PlaybackController {
   final Map<String, ResolvedQuality> _resolvedQualityByUid = {};
   final Set<String> _preResolvedNextUids = {};
 
-  bool _suppressNextIndexSync = false;
+  int _suppressIndexSyncDepth = 0;
   bool _recoveringError = false;
   bool _wasCastConnected = false;
   Duration _lastCastPosition = Duration.zero;
@@ -204,6 +204,8 @@ class PlaybackController {
   String? _retryTrackUid;
   bool _disposed = false;
   int _mixRequestId = 0;
+  int _serverEpoch = 0;
+  int _queueMutationSeq = 0;
   int _qualityHandoffGen = 0;
   Duration _activeStartOffset = Duration.zero;
   Duration _lastObservedPosition = Duration.zero;
@@ -233,8 +235,22 @@ class PlaybackController {
     _subs.add(
       _player.playingStream.listen((playing) {
         if (_isCasting) return;
+        final wasPlaying = _state.playing;
+        final recoveredRetries = playing ? _retryCount : 0;
         _emit(_state.copyWith(playing: playing));
+        if (playing != wasPlaying) {
+          _logger?.info(
+            '[player] State -> ${playing ? 'playing' : 'paused'} '
+            '(track=${_state.currentTrack?.id ?? 'none'}, '
+            'pos=${_formatDuration(_state.position)})',
+          );
+        }
         if (playing) {
+          if (recoveredRetries > 0) {
+            _logger?.info(
+              '[player] Playback recovered after $recoveredRetries retry attempt(s)',
+            );
+          }
           _retryCount = 0;
           _retryTrackUid = null;
           if (_state.retryAttempt != 0) {
@@ -293,7 +309,9 @@ class PlaybackController {
               unawaited(() async {
                 try {
                   await _player.seek(clamped);
-                } catch (_) {}
+                } catch (e) {
+                  _logger?.warn('[player] Pending resume seek failed: $e');
+                }
               }());
               return;
             }
@@ -349,7 +367,7 @@ class PlaybackController {
 
     _subs.add(
       _player.indexStream.listen((event) {
-        if (_suppressNextIndexSync) return;
+        if (_suppressIndexSyncDepth > 0) return;
         _onEngineIndexChanged(event);
       }),
     );
@@ -398,12 +416,11 @@ class PlaybackController {
     if (cast == null || !cast.state.isSupported) return false;
     ++_qualityHandoffGen;
     final resumePos = _state.position;
-    final startIdx = _state.queue.currentIndex;
     final wasPlaying = _state.playing;
     await _player.pause();
-    final sources = [
-      for (final item in _state.queue.items) _buildSource(item),
-    ].whereType<PlaybackTrackSource>().toList(growable: false);
+    final built = _buildSourcesForQueue(_state.queue);
+    final sources = built.sources;
+    final startIdx = built.queue.currentIndex;
     final entries = await cast.buildQueueEntries(
       sources: sources,
       server: _getServer(),
@@ -412,19 +429,26 @@ class PlaybackController {
     _lastCastPosition = resumePos;
     _lastCastTrackIndex = startIdx >= 0 ? startIdx : 0;
     _lastCastWasPlaying = wasPlaying;
+    _logger?.info(
+      '[cast] Handoff Local -> Cast "${device.name}" '
+      '(tracks=${entries.length}, index=${startIdx >= 0 ? startIdx : 0}, '
+      'pos=${_formatDuration(resumePos)})',
+    );
     final ok = await cast.connectAndLoad(
       device,
       entries: entries,
       startIndex: startIdx >= 0 ? startIdx : 0,
       startPosition: resumePos,
-      repeatMode: _state.queue.repeatMode,
+      repeatMode: built.queue.repeatMode,
     );
     if (!ok) {
+      _logger?.warn('[cast] Handoff Local -> Cast "${device.name}" failed');
       return false;
     }
     _wasCastConnected = true;
     _emit(
       _state.copyWith(
+        queue: !identical(built.queue, _state.queue) ? built.queue : null,
         playing: true,
         buffering: false,
         position: resumePos,
@@ -432,6 +456,26 @@ class PlaybackController {
       ),
     );
     return true;
+  }
+
+  Future<void> _syncQueueToCast(QueueState queue) async {
+    final cast = _cast;
+    if (cast == null || !cast.state.isConnected || queue.items.isEmpty) return;
+    final built = _buildSourcesForQueue(queue);
+    if (built.sources.isEmpty) return;
+    if (!identical(built.queue, _state.queue)) {
+      _emit(_state.copyWith(queue: built.queue));
+    }
+    final entries = await cast.buildQueueEntries(
+      sources: built.sources,
+      server: _getServer(),
+    );
+    await cast.loadQueue(
+      entries,
+      startIndex: built.queue.currentIndex >= 0 ? built.queue.currentIndex : 0,
+      startPosition: _state.position,
+      repeatMode: built.queue.repeatMode,
+    );
   }
 
   /// Disconnects the Cast session and resumes local playback at the remote
@@ -491,6 +535,10 @@ class PlaybackController {
     final clampedIdx = trackIndex.clamp(0, _state.queue.items.length - 1);
     final nextQueue = _state.queue.copyWith(currentIndex: clampedIdx);
     final item = nextQueue.currentItem;
+    _logger?.info(
+      '[cast] Handoff Cast -> Local '
+      '(index=$clampedIdx, pos=${_formatDuration(position)}, resumePlay=$resumePlay)',
+    );
     _pendingResumePos = position > Duration.zero ? position : null;
     _emit(
       _state.copyWith(
@@ -505,7 +553,9 @@ class PlaybackController {
       if (position > Duration.zero) {
         try {
           await _player.seek(position);
-        } catch (_) {}
+        } catch (e) {
+          _logger?.warn('[cast] Local resume seek failed: $e');
+        }
       }
       if (resumePlay) {
         await _player.play();
@@ -519,9 +569,26 @@ class PlaybackController {
     int startIndex = 0,
     bool shuffle = false,
     bool pickRandomStart = false,
+  }) => _playTracksInternal(
+    tracks,
+    startIndex: startIndex,
+    shuffle: shuffle,
+    pickRandomStart: pickRandomStart,
+    cancelActiveMix: true,
+  );
+
+  Future<void> _playTracksInternal(
+    List<Track> tracks, {
+    int startIndex = 0,
+    bool shuffle = false,
+    bool pickRandomStart = false,
+    required bool cancelActiveMix,
   }) async {
     if (tracks.isEmpty) return;
-    final nextQueue = _queueEngine.replaceQueue(
+    if (cancelActiveMix) {
+      ++_mixRequestId;
+    }
+    final rawQueue = _queueEngine.replaceQueue(
       tracks,
       startIndex: startIndex,
       shuffle: shuffle,
@@ -537,13 +604,18 @@ class PlaybackController {
     _retryTrackUid = null;
     _pendingResumePos = null;
 
-    final sources = [
-      for (final item in nextQueue.items) _buildSource(item),
-    ].whereType<PlaybackTrackSource>().toList(growable: false);
+    final built = _buildSourcesForQueue(rawQueue);
+    final nextQueue = built.queue;
+    final sources = built.sources;
 
     if (sources.isEmpty) {
+      _logger?.error(
+        '[player] Failed to load "${tracks.first.title}" (id=${tracks.first.id}): '
+        'no active server available',
+      );
       _emit(
         _state.copyWith(
+          buildingMix: cancelActiveMix ? false : _state.buildingMix,
           lastError: 'No active server available to stream "${tracks.first.title}".',
         ),
       );
@@ -564,7 +636,15 @@ class PlaybackController {
 
     final currentQuality =
         currentItem == null ? null : _resolvedQualityByUid[currentItem.uid];
+    if (currentItem != null) {
+      _logger?.info(
+        '[player] Load track (${_formatTrackMeta(currentItem.track, quality: currentQuality, isCast: _isCasting)}, '
+        'queue=${nextQueue.items.length}, index=${nextQueue.currentIndex}, '
+        'shuffle=${nextQueue.shuffled})',
+      );
+    }
 
+    ++_queueMutationSeq;
     _emit(
       _state.copyWith(
         queue: nextQueue,
@@ -576,6 +656,7 @@ class PlaybackController {
         effectiveQuality: currentQuality,
         clearError: true,
         retryAttempt: 0,
+        buildingMix: cancelActiveMix ? false : _state.buildingMix,
       ),
     );
 
@@ -611,6 +692,10 @@ class PlaybackController {
   Future<void> togglePlayPause() async {
     if (!_state.hasTrack) return;
     if (_isCasting) {
+      _logger?.info(
+        '[player] Cast ${_state.playing ? 'pause' : 'play'} requested '
+        '(track=${_state.currentTrack?.id ?? 'none'})',
+      );
       if (_state.playing) {
         await _cast!.pause();
       } else {
@@ -623,6 +708,18 @@ class PlaybackController {
     } else {
       await _player.play();
     }
+  }
+
+  /// Pauses active playback on either the Cast receiver or the local player.
+  Future<void> pause() async {
+    if (_isCasting) {
+      _logger?.info(
+        '[player] Cast pause requested (track=${_state.currentTrack?.id ?? 'none'})',
+      );
+      await _cast!.pause();
+      return;
+    }
+    await _player.pause();
   }
 
   Future<void> seek(Duration position) async {
@@ -647,6 +744,11 @@ class PlaybackController {
             (_canUseTranscodeOffset() &&
                 isTranscodedStream &&
                 !_player.isStreamSeekable));
+    _logger?.info(
+      '[player] Seek ${_formatDuration(_state.position)} -> ${_formatDuration(clamped)} '
+      '(track=${_state.currentTrack?.id ?? 'none'}, '
+      'mode=${_isCasting ? 'cast' : (needsReanchor ? 'transcode-reanchor' : 'direct')})',
+    );
     if (_isCasting) {
       _emit(_state.copyWith(position: clamped));
       await _cast!.seek(clamped);
@@ -662,6 +764,9 @@ class PlaybackController {
   Future<void> next({bool autoAdvance = false, bool clearError = true}) async {
     final res = _queueEngine.next(_state.queue, autoAdvance: autoAdvance);
     if (res.ended) {
+      _logger?.info(
+        '[player] Queue ended -> paused (track=${_state.currentTrack?.id ?? 'none'})',
+      );
       if (_isCasting) {
         await _cast!.pause();
       } else {
@@ -679,10 +784,14 @@ class PlaybackController {
       return;
     }
     if (res.trackChanged) {
+      await _jumpQueueState(
+        res.state,
+        clearError: clearError,
+        sendCastJump: false,
+      );
       if (_isCasting) {
         await _cast!.next();
       }
-      await _jumpQueueState(res.state, clearError: clearError);
     }
   }
 
@@ -693,10 +802,10 @@ class PlaybackController {
       return;
     }
     if (res.trackChanged) {
+      await _jumpQueueState(res.state, sendCastJump: false);
       if (_isCasting) {
         await _cast!.previous();
       }
-      await _jumpQueueState(res.state);
     }
   }
 
@@ -704,7 +813,11 @@ class PlaybackController {
     final res = _queueEngine.jumpTo(_state.queue, index);
     if (res.shouldSeekZero) {
       await seek(Duration.zero);
-      await _player.play();
+      if (_isCasting) {
+        await _cast!.play();
+      } else {
+        await _player.play();
+      }
       return;
     }
     if (res.trackChanged) {
@@ -720,13 +833,50 @@ class PlaybackController {
       return;
     }
     final oldLen = _state.queue.items.length;
-    _emit(_state.copyWith(queue: res.state));
-    _markQueueDirtyAndScheduleSync();
+    final appendedItems = <QueueItem>[];
+    final appendedSources = <PlaybackTrackSource>[];
     for (var i = oldLen; i < res.state.items.length; i++) {
-      final src = _buildSource(res.state.items[i]);
+      final item = res.state.items[i];
+      final src = _buildSource(item);
       if (src != null) {
-        await _player.appendSource(src);
+        appendedItems.add(item);
+        appendedSources.add(src);
       }
+    }
+    if (appendedItems.isEmpty) return;
+
+    final QueueState nextQueue;
+    if (appendedItems.length == res.state.items.length - oldLen) {
+      nextQueue = res.state;
+    } else {
+      final keptUids = {
+        for (final item in _state.queue.items) item.uid,
+        for (final item in appendedItems) item.uid,
+      };
+      nextQueue = res.state.copyWith(
+        items: List<QueueItem>.unmodifiable([
+          ..._state.queue.items,
+          ...appendedItems,
+        ]),
+        originalItems: List<QueueItem>.unmodifiable([
+          for (final item in res.state.originalItems)
+            if (keptUids.contains(item.uid)) item,
+        ]),
+      );
+    }
+
+    ++_queueMutationSeq;
+    _emit(_state.copyWith(queue: nextQueue));
+    _markQueueDirtyAndScheduleSync();
+    _logger?.info(
+      '[queue] Enqueued ${appendedItems.length} track(s) at end (total=${nextQueue.items.length})',
+    );
+    if (_isCasting) {
+      await _syncQueueToCast(nextQueue);
+      return;
+    }
+    for (final src in appendedSources) {
+      await _player.appendSource(src);
     }
   }
 
@@ -742,14 +892,52 @@ class PlaybackController {
       res.state.items.length,
     );
     final addedCount = res.state.items.length - _state.queue.items.length;
-    _emit(_state.copyWith(queue: res.state));
-    _markQueueDirtyAndScheduleSync();
+    final insertedItems = <QueueItem>[];
+    final insertedSources = <PlaybackTrackSource>[];
     for (var offset = 0; offset < addedCount; offset++) {
-      final idx = insertStart + offset;
-      final src = _buildSource(res.state.items[idx]);
+      final item = res.state.items[insertStart + offset];
+      final src = _buildSource(item);
       if (src != null) {
-        await _player.insertSource(idx, src);
+        insertedItems.add(item);
+        insertedSources.add(src);
       }
+    }
+    if (insertedItems.isEmpty) return;
+
+    final QueueState nextQueue;
+    if (insertedItems.length == addedCount) {
+      nextQueue = res.state;
+    } else {
+      final keptUids = {
+        for (final item in _state.queue.items) item.uid,
+        for (final item in insertedItems) item.uid,
+      };
+      nextQueue = res.state.copyWith(
+        items: List<QueueItem>.unmodifiable([
+          ..._state.queue.items.sublist(0, insertStart),
+          ...insertedItems,
+          ..._state.queue.items.sublist(insertStart),
+        ]),
+        originalItems: List<QueueItem>.unmodifiable([
+          for (final item in res.state.originalItems)
+            if (keptUids.contains(item.uid)) item,
+        ]),
+      );
+    }
+
+    ++_queueMutationSeq;
+    _emit(_state.copyWith(queue: nextQueue));
+    _markQueueDirtyAndScheduleSync();
+    _logger?.info(
+      '[queue] Inserted ${insertedItems.length} track(s) as play-next at index=$insertStart '
+      '(total=${nextQueue.items.length})',
+    );
+    if (_isCasting) {
+      await _syncQueueToCast(nextQueue);
+      return;
+    }
+    for (var offset = 0; offset < insertedSources.length; offset++) {
+      await _player.insertSource(insertStart + offset, insertedSources[offset]);
     }
   }
 
@@ -757,12 +945,18 @@ class PlaybackController {
   Future<void> removeQueueItem(int index) async {
     final res = _queueEngine.removeAt(_state.queue, index);
     if (res.state == _state.queue) return;
+    ++_queueMutationSeq;
     _emit(_state.copyWith(queue: res.state));
     _markQueueDirtyAndScheduleSync();
+    _logger?.info(
+      '[queue] Removed item at index=$index '
+      '(remaining=${res.state.items.length}, trackChanged=${res.trackChanged})',
+    );
 
     if (res.state.isEmpty) {
       _resolvedQualityByUid.clear();
       _preResolvedNextUids.clear();
+      _logger?.info('[player] State -> stopped (queue emptied)');
       _emit(
         _state.copyWith(
           playing: false,
@@ -801,8 +995,10 @@ class PlaybackController {
   Future<void> reorderQueue(int oldIndex, int newIndex) async {
     final res = _queueEngine.reorder(_state.queue, oldIndex, newIndex);
     if (res.state == _state.queue) return;
+    ++_queueMutationSeq;
     _emit(_state.copyWith(queue: res.state));
     _markQueueDirtyAndScheduleSync();
+    _logger?.info('[queue] Reordered item $oldIndex -> $newIndex');
     await _runSuppressedIndexSync(
       () => _player.moveSource(oldIndex, newIndex),
     );
@@ -813,27 +1009,58 @@ class PlaybackController {
     final curIdx = _state.queue.currentIndex;
     final res = _queueEngine.clearUpNext(_state.queue);
     if (res.state == _state.queue) return;
+    ++_queueMutationSeq;
     _emit(_state.copyWith(queue: res.state));
     _markQueueDirtyAndScheduleSync();
+    _logger?.info(
+      '[queue] Cleared up-next after index=$curIdx (remaining=${res.state.items.length})',
+    );
     await _runSuppressedIndexSync(() => _player.clearAfter(curIdx));
   }
 
   /// Toggles shuffle while keeping the currently playing track uninterrupted.
   Future<void> toggleShuffle() async {
     final res = _queueEngine.toggleShuffle(_state.queue);
-    _emit(_state.copyWith(queue: res.state));
-    if (res.state.items.isEmpty) return;
+    if (res.state.items.isEmpty) {
+      ++_queueMutationSeq;
+      _emit(_state.copyWith(queue: res.state));
+      _logger?.info(
+        '[queue] Shuffle -> ${res.state.shuffled ? 'on' : 'off'} '
+        '(items=0)',
+      );
+      return;
+    }
+
+    final built = _buildSourcesForQueue(res.state);
+    if (built.sources.isEmpty) return;
+
+    ++_queueMutationSeq;
+    _emit(_state.copyWith(queue: built.queue));
+    _logger?.info(
+      '[queue] Shuffle -> ${built.queue.shuffled ? 'on' : 'off'} '
+      '(items=${built.queue.items.length})',
+    );
     _markQueueDirtyAndScheduleSync();
 
-    final nextSources = [
-      for (final item in res.state.items) _buildSource(item),
-    ].whereType<PlaybackTrackSource>().toList(growable: false);
-    if (nextSources.length != res.state.items.length) return;
+    if (_isCasting) {
+      final cast = _cast!;
+      final entries = await cast.buildQueueEntries(
+        sources: built.sources,
+        server: _getServer(),
+      );
+      await cast.loadQueue(
+        entries,
+        startIndex: built.queue.currentIndex >= 0 ? built.queue.currentIndex : 0,
+        startPosition: _state.position,
+        repeatMode: built.queue.repeatMode,
+      );
+      return;
+    }
 
     await _runSuppressedIndexSync(
       () => _player.reconcileQueueKeepingCurrent(
-        nextSources,
-        res.state.currentIndex,
+        built.sources,
+        built.queue.currentIndex,
       ),
     );
   }
@@ -841,6 +1068,7 @@ class PlaybackController {
   Future<void> cycleRepeatMode() async {
     final nextMode = _state.queue.repeatMode.next;
     _emit(_state.copyWith(queue: _state.queue.copyWith(repeatMode: nextMode)));
+    _logger?.info('[queue] Repeat mode -> ${nextMode.name}');
     await _player.setRepeatMode(nextMode);
   }
 
@@ -856,6 +1084,11 @@ class PlaybackController {
 
   Future<void> applyPlaybackPreferences({bool qualityChanged = false}) async {
     await _applyEngineSettings();
+    _logger?.info(
+      '[player] Applied preferences '
+      '(replayGain=${_getReplayGainMode().id}, gapless=${_getGaplessEnabled()}, '
+      'qualityChanged=$qualityChanged)',
+    );
     if (qualityChanged && _state.queue.items.isNotEmpty) {
       _preResolvedNextUids.clear();
       await _refreshInactiveQueueSources();
@@ -963,6 +1196,11 @@ class PlaybackController {
     }
 
     var ok = false;
+    _logger?.info(
+      '[player] Quality handoff started for id=${activeItem.track.id}: '
+      '${prevQuality?.chipLabel ?? 'none'} -> ${targetQuality.chipLabel} '
+      '(offsetSec=${offsetSec ?? 0})',
+    );
     await _runSuppressedIndexSync(() async {
       ok = await _player.handoffActivePlaylist(
         rebuilt,
@@ -982,6 +1220,12 @@ class PlaybackController {
         _isCasting ||
         gen != _qualityHandoffGen ||
         _state.queue.currentItem?.uid != activeItem.uid) {
+      if (!ok) {
+        _logger?.warn(
+          '[player] Quality handoff aborted/failed for id=${activeItem.track.id} '
+          '(target=${targetQuality.chipLabel})',
+        );
+      }
       return;
     }
     _resolvedQualityByUid[activeItem.uid] = targetQuality;
@@ -989,6 +1233,10 @@ class PlaybackController {
     if (handoffAt != null) {
       _lastObservedPosition = handoffAt;
     }
+    _logger?.info(
+      '[player] Quality handoff completed for id=${activeItem.track.id} -> '
+      '${targetQuality.chipLabel}',
+    );
     _emit(_state.copyWith(effectiveQuality: targetQuality));
   }
 
@@ -1092,6 +1340,10 @@ class PlaybackController {
             : clampedTarget;
         _activeStartOffset = activeSource.startOffset;
         _lastObservedPosition = emitPos;
+        _logger?.info(
+          '[player] Transcode seek reanchor to ${_formatDuration(emitPos)} '
+          '(offsetSec=${offsetSec ?? 0}, track=${activeItem.track.id})',
+        );
         _emit(
           _state.copyWith(
             position: emitPos,
@@ -1131,6 +1383,7 @@ class PlaybackController {
   Future<void> _jumpQueueState(
     QueueState nextQueue, {
     bool clearError = true,
+    bool sendCastJump = true,
   }) async {
     ++_qualityHandoffGen;
     _queuedReanchorTarget = null;
@@ -1140,14 +1393,16 @@ class PlaybackController {
     _pendingResumePos = null;
     final item = nextQueue.currentItem;
     if (item != null) {
-      final expectedQuality = _expectedQualityFor(item.track);
-      if (expectedQuality != null &&
-          _resolvedQualityByUid[item.uid] != expectedQuality) {
-        final refreshed = _buildSource(item);
-        if (refreshed != null) {
-          await _runSuppressedIndexSync(
-            () => _player.replaceSourceAt(nextQueue.currentIndex, refreshed),
-          );
+      if (!_isCasting) {
+        final expectedQuality = _expectedQualityFor(item.track);
+        if (expectedQuality != null &&
+            _resolvedQualityByUid[item.uid] != expectedQuality) {
+          final refreshed = _buildSource(item);
+          if (refreshed != null) {
+            await _runSuppressedIndexSync(
+              () => _player.replaceSourceAt(nextQueue.currentIndex, refreshed),
+            );
+          }
         }
       }
       _scrobbleTracker.startTrack(item.track.id, _trackDuration(item.track));
@@ -1156,6 +1411,10 @@ class PlaybackController {
       }
       _retryCount = 0;
       _retryTrackUid = null;
+      _logger?.info(
+        '[player] Track switch (${_formatTrackMeta(item.track, quality: _resolvedQualityByUid[item.uid], isCast: _isCasting)}, '
+        'index=${nextQueue.currentIndex}/${nextQueue.items.length})',
+      );
       _emit(
         _state.copyWith(
           queue: nextQueue,
@@ -1170,7 +1429,9 @@ class PlaybackController {
       _markQueueDirtyAndScheduleSync();
     }
     if (_isCasting) {
-      await _cast!.jumpToItemAt(nextQueue.currentIndex);
+      if (sendCastJump) {
+        await _cast!.jumpToItemAt(nextQueue.currentIndex);
+      }
       return;
     }
     await _runSuppressedIndexSync(
@@ -1213,6 +1474,10 @@ class PlaybackController {
       if (_resolvedQualityByUid[item.uid]?.source == PlaybackSource.download) {
         _onLocalTrackPlayed?.call(item.track.id);
       }
+      _logger?.info(
+        '[player] Auto-advance track (${_formatTrackMeta(item.track, quality: _resolvedQualityByUid[item.uid], isCast: _isCasting)}, '
+        'index=$nextIndex/${nextQueue.items.length})',
+      );
     }
     _retryCount = 0;
     _retryTrackUid = null;
@@ -1336,6 +1601,7 @@ class PlaybackController {
       return;
     }
     if (isAutoplayBlockedError(rawMessage)) {
+      _logger?.warn('[player] Autoplay blocked by browser: $rawMessage');
       _retryCount = 0;
       _retryTrackUid = null;
       await _player.pause();
@@ -1351,6 +1617,7 @@ class PlaybackController {
     final activeItem =
         _state.currentTrack == null ? null : _state.queue.currentItem;
     if (activeItem == null) {
+      _logger?.error('[player] Playback error (no active track): $rawMessage');
       _emit(_state.copyWith(lastError: rawMessage));
       return;
     }
@@ -1388,15 +1655,18 @@ class PlaybackController {
           _pendingResumePos = resumePos;
         }
         await _runSuppressedIndexSync(() async {
-          final sources = [
-            for (var i = 0; i < _state.queue.items.length; i++)
-              i == _state.queue.currentIndex
-                  ? refreshed
-                  : _buildSource(_state.queue.items[i]),
-          ].whereType<PlaybackTrackSource>().toList(growable: false);
+          final built = _buildSourcesForQueue(
+            _state.queue,
+            overrideIndex: _state.queue.currentIndex,
+            overrideSource: refreshed,
+          );
+          if (built.sources.isEmpty) return;
+          if (!identical(built.queue, _state.queue)) {
+            _emit(_state.copyWith(queue: built.queue));
+          }
           await _player.openPlaylist(
-            sources,
-            initialIndex: _state.queue.currentIndex,
+            built.sources,
+            initialIndex: built.queue.currentIndex,
             play: true,
           );
         });
@@ -1447,7 +1717,8 @@ class PlaybackController {
         submission: submission,
         timeMs: DateTime.now().millisecondsSinceEpoch,
       );
-      if (_canUsePlaybackReport()) {
+      final usedReport = _canUsePlaybackReport();
+      if (usedReport) {
         await client.reportPlayback(
           mediaId: trackId,
           state: submission ? 'stopped' : 'playing',
@@ -1455,6 +1726,10 @@ class PlaybackController {
           ignoreScrobble: true,
         );
       }
+      _logger?.info(
+        '[scrobble] Sent ${submission ? 'submission' : 'nowPlaying'} '
+        'for track=$trackId${usedReport ? ' (+playbackReport)' : ''}',
+      );
     } catch (e) {
       _logger?.warn(
         '[scrobble] Scrobble (${submission ? 'submit' : 'nowPlaying'}) failed for $trackId: $e',
@@ -1491,6 +1766,59 @@ class PlaybackController {
       mobilePreset: _getMobileQualityPreset(),
       adaptiveQuality: _getAdaptiveQuality(),
       network: _getNetworkCondition(),
+    );
+  }
+
+  ({QueueState queue, List<PlaybackTrackSource> sources}) _buildSourcesForQueue(
+    QueueState queue, {
+    int? overrideIndex,
+    PlaybackTrackSource? overrideSource,
+  }) {
+    final filteredItems = <QueueItem>[];
+    final sources = <PlaybackTrackSource>[];
+    var remappedIndex = -1;
+    for (var i = 0; i < queue.items.length; i++) {
+      final item = queue.items[i];
+      final src = (overrideIndex != null && i == overrideIndex)
+          ? overrideSource
+          : _buildSource(item);
+      if (src == null) continue;
+      if (remappedIndex < 0 && i >= queue.currentIndex) {
+        remappedIndex = filteredItems.length;
+      }
+      filteredItems.add(item);
+      sources.add(src);
+    }
+    if (filteredItems.length == queue.items.length) {
+      return (
+        queue: queue,
+        sources: List<PlaybackTrackSource>.unmodifiable(sources),
+      );
+    }
+    if (filteredItems.isEmpty) {
+      return (
+        queue: queue.copyWith(
+          items: const [],
+          originalItems: const [],
+          currentIndex: -1,
+        ),
+        sources: const <PlaybackTrackSource>[],
+      );
+    }
+    final filteredUids = {for (final item in filteredItems) item.uid};
+    final filteredOriginal = [
+      for (final item in queue.originalItems)
+        if (filteredUids.contains(item.uid)) item,
+    ];
+    final nextIndex =
+        remappedIndex >= 0 ? remappedIndex : filteredItems.length - 1;
+    return (
+      queue: queue.copyWith(
+        items: List<QueueItem>.unmodifiable(filteredItems),
+        originalItems: List<QueueItem>.unmodifiable(filteredOriginal),
+        currentIndex: nextIndex,
+      ),
+      sources: List<PlaybackTrackSource>.unmodifiable(sources),
     );
   }
 
@@ -1573,8 +1901,11 @@ class PlaybackController {
     List<Track> fallbackPool = const [],
   }) async {
     final mixId = ++_mixRequestId;
+    _logger?.info(
+      '[mix] Radio started from seed id=${seed.id} title="${seed.title}"',
+    );
     _emit(_state.copyWith(buildingMix: true, autoExtendAdded: false));
-    await playTracks([seed]);
+    await _playTracksInternal([seed], cancelActiveMix: false);
 
     List<Track> similar = const [];
     final client = _getClient();
@@ -1594,6 +1925,10 @@ class PlaybackController {
     }
 
     if (resolved.isNotEmpty && mixId == _mixRequestId && !_disposed) {
+      _logger?.info(
+        '[mix] Radio populated ${resolved.length} track(s) '
+        '(source=${similar.isNotEmpty ? 'server' : 'local-heuristic'})',
+      );
       await addToQueue(resolved);
     }
     if (mixId == _mixRequestId && !_disposed) {
@@ -1610,11 +1945,15 @@ class PlaybackController {
       try {
         final sonic = await client.getSonicSimilarTracks(seedId, count: count);
         if (sonic.isNotEmpty) return sonic;
-      } catch (_) {}
+      } catch (e) {
+        // Fall back to standard Subsonic similar songs when sonic similarity fails.
+        _logger?.info('[mix] Sonic similar tracks unavailable, falling back: $e');
+      }
     }
     try {
       return await client.getSimilarSongs2(seedId, count: count);
-    } catch (_) {
+    } catch (e) {
+      _logger?.warn('[mix] Similar tracks lookup failed: $e');
       return const [];
     }
   }
@@ -1629,20 +1968,32 @@ class PlaybackController {
     final remaining = _state.queue.items.length - 1 - _state.queue.currentIndex;
     if (remaining >= 2) return;
     final seed = _state.queue.items.last.track;
+    final currentTrack = _state.currentTrack;
+    if ((_getPublicStreamUrl?.call(seed) ?? '').isNotEmpty ||
+        (currentTrack != null &&
+            (_getPublicStreamUrl?.call(currentTrack) ?? '').isNotEmpty)) {
+      return;
+    }
     final client = _getClient();
     if (client == null) return;
 
+    final epoch = _serverEpoch;
     _extendingQueue = true;
     unawaited(() async {
       try {
         var cands = await _fetchSimilarTracks(client, seed.id, count: 20)
             .timeout(mixTimeout, onTimeout: () => const <Track>[]);
+        if (_disposed || _serverEpoch != epoch) return;
         if (cands.isEmpty) {
+          _logger?.warn(
+            '[queue] Auto-extend similar tracks empty for seed=${seed.id}, '
+            'falling back to random songs',
+          );
           cands = await client
               .getRandomSongs(size: 15)
               .timeout(mixTimeout, onTimeout: () => const <Track>[]);
         }
-        if (_disposed) return;
+        if (_disposed || _serverEpoch != epoch) return;
         final existingIds = {for (final i in _state.queue.items) i.track.id};
         final filtered = dedupeMixTracks(
           cands,
@@ -1650,13 +2001,20 @@ class PlaybackController {
           limit: 15,
         );
         if (filtered.isNotEmpty) {
+          _logger?.info(
+            '[queue] Auto-extended queue with ${filtered.length} similar track(s) '
+            '(seed=${seed.id})',
+          );
           await addToQueue(filtered);
+          if (_disposed || _serverEpoch != epoch) return;
           _emit(_state.copyWith(autoExtendAdded: true));
         }
       } catch (e) {
         _logger?.warn('[queue] Auto-extend failed: $e');
       } finally {
-        _extendingQueue = false;
+        if (_serverEpoch == epoch) {
+          _extendingQueue = false;
+        }
       }
     }());
   }
@@ -1668,16 +2026,31 @@ class PlaybackController {
     _queueDirtyForServerSync = false;
     _resolvedQualityByUid.clear();
     _preResolvedNextUids.clear();
+    ++_mixRequestId;
+    ++_serverEpoch;
+    ++_queueMutationSeq;
     ++_qualityHandoffGen;
+    _extendingQueue = false;
     _activeStartOffset = Duration.zero;
     _lastObservedPosition = Duration.zero;
     _retryCount = 0;
     _retryTrackUid = null;
     _pendingResumePos = null;
-    try {
-      await _runSuppressedIndexSync(() => _player.pause());
-    } catch (_) {
+    if (_isCasting) {
+      _wasCastConnected = false;
+      try {
+        await _cast!.disconnect(stopCasting: true);
+      } catch (e) {
+        _logger?.warn('[cast] Disconnect on server switch failed: $e');
+      }
     }
+    try {
+      await _runSuppressedIndexSync(() => _player.stop());
+    } catch (e) {
+      // Best-effort stop during server switch teardown.
+      _logger?.warn('[player] Stop on server switch failed: $e');
+    }
+    _logger?.info('[player] Server switched -> cleared playback queue');
     _emit(
       PlaybackState(
         volume: _state.volume,
@@ -1695,15 +2068,30 @@ class PlaybackController {
     if (!force && !_state.queue.isEmpty) return false;
     final client = _getClient();
     if (client == null) return false;
+    final epoch = _serverEpoch;
+    final mutationSeq = _queueMutationSeq;
     try {
       ServerPlayQueue? byIndexQueue;
       final useByIndex = _canUseIndexBasedQueue();
       if (useByIndex) {
         try {
           byIndexQueue = await client.getPlayQueueByIndex();
-        } catch (_) {}
+        } catch (e) {
+          // Fall back to legacy getPlayQueue when index-based queue fails.
+          _logger?.info('[queue] getPlayQueueByIndex failed, falling back: $e');
+        }
+        if (_disposed ||
+            _serverEpoch != epoch ||
+            _queueMutationSeq != mutationSeq) {
+          return false;
+        }
       }
       final pq = byIndexQueue ?? await client.getPlayQueue();
+      if (_disposed ||
+          _serverEpoch != epoch ||
+          _queueMutationSeq != mutationSeq) {
+        return false;
+      }
       if (pq == null || pq.entries.isEmpty) return false;
       if (!force && !_state.queue.isEmpty) return false;
       var idx = 0;
@@ -1720,13 +2108,13 @@ class PlaybackController {
       ++_qualityHandoffGen;
       _activeStartOffset = Duration.zero;
       _lastObservedPosition = Duration.zero;
-      final restored = _queueEngine.replaceQueue(
+      final rawRestored = _queueEngine.replaceQueue(
         pq.entries,
         startIndex: idx,
       );
-      final sources = [
-        for (final item in restored.items) _buildSource(item),
-      ].whereType<PlaybackTrackSource>().toList(growable: false);
+      final built = _buildSourcesForQueue(rawRestored);
+      final restored = built.queue;
+      final sources = built.sources;
       if (sources.isEmpty) return false;
 
       final resumePos = pq.positionMs > 0
@@ -1742,6 +2130,7 @@ class PlaybackController {
           _scrobbleTracker.onSeek(resumePos);
         }
       }
+      ++_queueMutationSeq;
       _emit(
         _state.copyWith(
           queue: restored,
@@ -1757,16 +2146,30 @@ class PlaybackController {
       );
       _pendingResumePos = resumePos > Duration.zero ? resumePos : null;
       await _runSuppressedIndexSync(() async {
-        await _player.openPlaylist(sources, initialIndex: idx, play: false);
+        await _player.openPlaylist(
+          sources,
+          initialIndex: restored.currentIndex,
+          play: false,
+        );
+        if (_disposed || _serverEpoch != epoch) return;
         if (resumePos > Duration.zero && _player.isStreamSeekable) {
           _pendingResumePos = null;
           try {
             await _player.seek(resumePos);
-          } catch (_) {}
+          } catch (e) {
+            _logger?.warn('[queue] Initial playQueue resume seek failed: $e');
+          }
         }
       });
+      if (_disposed || _serverEpoch != epoch) return false;
+      _logger?.info(
+        '[queue] Loaded server playQueue (${pq.entries.length} track(s), '
+        'index=$idx, pos=${_formatDuration(resumePos)}, '
+        'mode=${byIndexQueue != null ? 'byIndex' : 'legacy'})',
+      );
       return true;
     } catch (e) {
+      if (_disposed || _serverEpoch != epoch) return false;
       _logger?.warn('[queue] Load server playQueue skipped: $e');
       if (force) rethrow;
       return false;
@@ -1780,12 +2183,21 @@ class PlaybackController {
   }) async {
     final client = _getClient();
     if (client == null) return false;
+    final getPublicStreamUrl = _getPublicStreamUrl;
+    if (getPublicStreamUrl != null &&
+        _state.queue.items.any(
+          (item) => (getPublicStreamUrl(item.track) ?? '').isNotEmpty,
+        )) {
+      return false;
+    }
     if (!force && _state.queue.isEmpty && !_queueDirtyForServerSync) {
       return false;
     }
     try {
+      final wasDirty = _queueDirtyForServerSync;
       final ids = [for (final item in _state.queue.items) item.track.id];
-      if (_canUseIndexBasedQueue()) {
+      final byIndex = _canUseIndexBasedQueue();
+      if (byIndex) {
         await client.savePlayQueueByIndex(
           trackIds: ids,
           currentIndex: _state.queue.currentIndex,
@@ -1799,6 +2211,14 @@ class PlaybackController {
         );
       }
       _queueDirtyForServerSync = false;
+      if (force || wasDirty) {
+        _logger?.info(
+          '[queue] Synced playQueue to server (${ids.length} track(s), '
+          'index=${_state.queue.currentIndex}, '
+          'pos=${_formatDuration(_state.position)}, '
+          'mode=${byIndex ? 'byIndex' : 'legacy'})',
+        );
+      }
       return true;
     } catch (e) {
       _logger?.warn('[queue] Save playQueue failed: $e');
@@ -1830,6 +2250,7 @@ class PlaybackController {
       cancelSleepTimer();
       return;
     }
+    _logger?.info('[sleep] Timer set for ${_formatDuration(duration)}');
     _emit(
       _state.copyWith(
         sleepTimerMode: SleepTimerMode.timed,
@@ -1842,13 +2263,14 @@ class PlaybackController {
           const Duration(seconds: 1);
       if (rem <= Duration.zero) {
         _sleepTimer?.cancel();
+        _logger?.info('[sleep] Timer triggered -> pausing playback');
         _emit(
           _state.copyWith(
             sleepTimerMode: SleepTimerMode.off,
             clearSleepRemaining: true,
           ),
         );
-        unawaited(_player.pause());
+        unawaited(pause());
       } else {
         _emit(_state.copyWith(sleepRemaining: rem));
       }
@@ -1857,6 +2279,7 @@ class PlaybackController {
 
   void setSleepEndOfTrack() {
     _sleepTimer?.cancel();
+    _logger?.info('[sleep] Timer set to end of current track');
     _emit(
       _state.copyWith(
         sleepTimerMode: SleepTimerMode.endOfTrack,
@@ -1867,6 +2290,9 @@ class PlaybackController {
 
   void cancelSleepTimer() {
     _sleepTimer?.cancel();
+    if (_state.sleepTimerMode != SleepTimerMode.off) {
+      _logger?.info('[sleep] Timer cancelled');
+    }
     _emit(
       _state.copyWith(
         sleepTimerMode: SleepTimerMode.off,
@@ -1877,24 +2303,49 @@ class PlaybackController {
 
   Future<void> _triggerEndOfTrackSleep() async {
     _sleepTimer?.cancel();
+    _logger?.info('[sleep] End-of-track sleep triggered -> pausing playback');
     _emit(
       _state.copyWith(
         sleepTimerMode: SleepTimerMode.off,
         clearSleepRemaining: true,
       ),
     );
-    await _player.pause();
+    await pause();
+  }
+
+  String _formatTrackMeta(
+    Track track, {
+    ResolvedQuality? quality,
+    bool isCast = false,
+  }) {
+    final source = isCast
+        ? 'cast'
+        : (quality?.source == PlaybackSource.download ? 'local' : 'stream');
+    final qualityLabel = quality == null
+        ? 'unknown'
+        : (quality.effectiveBitrate > 0
+              ? '${quality.chipLabel}/${quality.effectiveBitrate}kbps'
+              : quality.chipLabel);
+    return 'id=${track.id} title="${track.title}" artist="${track.formattedArtist}" '
+        'source=$source quality=$qualityLabel';
+  }
+
+  String _formatDuration(Duration d) {
+    final totalSecs = d.isNegative ? 0 : d.inSeconds;
+    final mins = totalSecs ~/ 60;
+    final secs = (totalSecs % 60).toString().padLeft(2, '0');
+    return '$mins:$secs';
   }
 
   Duration _trackDuration(Track track) =>
       track.duration > 0 ? Duration(seconds: track.duration) : Duration.zero;
 
   Future<void> _runSuppressedIndexSync(Future<void> Function() action) async {
-    _suppressNextIndexSync = true;
+    _suppressIndexSyncDepth++;
     try {
       await action();
     } finally {
-      _suppressNextIndexSync = false;
+      _suppressIndexSyncDepth--;
     }
   }
 

@@ -110,12 +110,22 @@ class CastController {
   void _bindStreams() {
     _subs.add(
       _bridge.devicesStream.listen((devices) {
+        if (devices.length != _state.devices.length) {
+          _logger?.info('[cast] Discovered ${devices.length} Cast device(s)');
+        }
         _emit(_state.copyWith(devices: devices));
       }),
     );
     _subs.add(
       _bridge.sessionStream.listen((snap) {
         final disconnected = snap.phase == CastConnectionPhase.disconnected;
+        if (snap.phase != _state.connectionPhase) {
+          _logger?.info(
+            '[cast] Session phase ${_state.connectionPhase.name} -> '
+            '${snap.phase.name}'
+            '${snap.device != null ? ' ("${snap.device!.name}")' : ''}',
+          );
+        }
         if (disconnected) {
           _relayServer.clearRegistry();
           unawaited(_relayServer.stop());
@@ -163,6 +173,7 @@ class CastController {
     try {
       await _bridge.initialize();
       await _bridge.startDiscovery(activeScan: activeScan);
+      _logger?.info('[cast] Discovery started (activeScan=$activeScan)');
       _emit(_state.copyWith(discovering: true, clearError: true));
     } catch (e) {
       _logger?.warn('[cast] Discovery start failed: $e');
@@ -174,7 +185,10 @@ class CastController {
     if (!_bridge.isSupported) return;
     try {
       await _bridge.stopDiscovery();
-    } catch (_) {}
+      _logger?.info('[cast] Discovery stopped');
+    } catch (e) {
+      _logger?.warn('[cast] Discovery stop failed: $e');
+    }
     _emit(_state.copyWith(discovering: false));
   }
 
@@ -185,13 +199,24 @@ class CastController {
     required ServerConfig? server,
     String? localRelayBindHost,
   }) async {
+    _relayServer.clearRegistry();
     final needsRelay = sources.any(
       (s) => s.localPath != null || s.localCoverPath != null,
     );
     Uri? relayBase;
     if (needsRelay && _relayServer.isSupported) {
       relayBase = await _relayServer.start(bindHost: localRelayBindHost);
+      if (relayBase != null) {
+        _logger?.info(
+          '[cast] Local HTTP relay started for ${sources.length} track(s)',
+        );
+      }
       _emit(_state.copyWith(relayUri: relayBase));
+    } else if (!needsRelay) {
+      await _relayServer.stop();
+      if (_state.relayUri != null) {
+        _emit(_state.copyWith(clearRelayUri: true));
+      }
     }
 
     final entries = <CastQueueEntry>[];
@@ -268,6 +293,11 @@ class CastController {
     RepeatMode repeatMode = RepeatMode.off,
   }) async {
     if (!_bridge.isSupported) return false;
+    _logger?.info(
+      '[cast] Connecting to "${device.name}" '
+      '(id=${device.id}, entries=${entries.length}, '
+      'startIndex=$startIndex, pos=${startPosition.inSeconds}s)',
+    );
     _emit(
       _state.copyWith(
         connectionPhase: CastConnectionPhase.connecting,
@@ -275,18 +305,24 @@ class CastController {
         clearError: true,
       ),
     );
+    var connected = false;
     try {
       final ok = await _bridge.connect(device);
       if (!ok) {
+        _logger?.warn('[cast] Connection rejected/failed for "${device.name}"');
+        _relayServer.clearRegistry();
+        await _relayServer.stop();
         _emit(
           _state.copyWith(
             connectionPhase: CastConnectionPhase.disconnected,
             clearConnectedDevice: true,
+            clearRelayUri: true,
             lastError: 'Could not connect to ${device.name}.',
           ),
         );
         return false;
       }
+      connected = true;
       _emit(
         _state.copyWith(
           connectionPhase: CastConnectionPhase.connected,
@@ -303,13 +339,25 @@ class CastController {
           repeatMode: repeatMode,
         );
       }
+      _logger?.info(
+        '[cast] Connected to "${device.name}"'
+        '${entries.isNotEmpty ? ' (loaded ${entries.length} track(s))' : ''}',
+      );
       return true;
     } catch (e) {
-      _logger?.warn('[cast] Connect failed: $e');
+      _logger?.error('[cast] Connect to "${device.name}" failed: $e');
+      if (connected) {
+        try {
+          await _bridge.disconnect(stopCasting: true);
+        } catch (_) {}
+      }
+      _relayServer.clearRegistry();
+      await _relayServer.stop();
       _emit(
         _state.copyWith(
           connectionPhase: CastConnectionPhase.disconnected,
           clearConnectedDevice: true,
+          clearRelayUri: true,
           lastError: e.toString(),
         ),
       );
@@ -324,36 +372,65 @@ class CastController {
     RepeatMode repeatMode = RepeatMode.off,
   }) async {
     if (!_state.isConnected || entries.isEmpty) return;
-    await _bridge.loadQueue(
-      entries,
-      startIndex: startIndex,
-      startPosition: startPosition,
-      repeatMode: repeatMode,
-    );
+    await _runRemote('loadQueue', () async {
+      await _bridge.loadQueue(
+        entries,
+        startIndex: startIndex,
+        startPosition: startPosition,
+        repeatMode: repeatMode,
+      );
+      _logger?.info(
+        '[cast] Loaded remote queue (${entries.length} track(s), startIndex=$startIndex)',
+      );
+    });
   }
 
   Future<void> disconnect({bool stopCasting = true}) async {
-    await _bridge.disconnect(stopCasting: stopCasting);
-    _relayServer.clearRegistry();
-    await _relayServer.stop();
-    _emit(
-      _state.copyWith(
-        connectionPhase: CastConnectionPhase.disconnected,
-        clearConnectedDevice: true,
-        remotePlaying: false,
-        remoteBuffering: false,
-        clearRelayUri: true,
-      ),
+    final deviceName = _state.connectedDevice?.name ?? 'device';
+    _logger?.info(
+      '[cast] Disconnecting from "$deviceName" (stopCasting=$stopCasting)',
     );
+    try {
+      await _bridge.disconnect(stopCasting: stopCasting);
+    } catch (e) {
+      _logger?.error('[cast] Disconnect from "$deviceName" failed: $e');
+      rethrow;
+    } finally {
+      _relayServer.clearRegistry();
+      await _relayServer.stop();
+      _emit(
+        _state.copyWith(
+          connectionPhase: CastConnectionPhase.disconnected,
+          clearConnectedDevice: true,
+          remotePlaying: false,
+          remoteBuffering: false,
+          clearRelayUri: true,
+        ),
+      );
+    }
   }
 
-  Future<void> play() => _bridge.play();
-  Future<void> pause() => _bridge.pause();
-  Future<void> seek(Duration position) => _bridge.seek(position);
-  Future<void> next() => _bridge.next();
-  Future<void> previous() => _bridge.previous();
-  Future<void> jumpToItemAt(int index) => _bridge.jumpToItemAt(index);
-  Future<void> setVolume(double volume01) => _bridge.setVolume(volume01);
+  Future<void> _runRemote(String op, Future<void> Function() action) async {
+    try {
+      await action();
+    } catch (e) {
+      _logger?.error('[cast] Remote $op failed: $e');
+      rethrow;
+    }
+  }
+
+  Future<void> play() => _runRemote('play', _bridge.play);
+  Future<void> pause() => _runRemote('pause', _bridge.pause);
+  Future<void> seek(Duration position) =>
+      _runRemote('seek(${position.inSeconds}s)', () => _bridge.seek(position));
+  Future<void> next() => _runRemote('next', _bridge.next);
+  Future<void> previous() => _runRemote('previous', _bridge.previous);
+  Future<void> jumpToItemAt(int index) =>
+      _runRemote('jumpToItemAt($index)', () => _bridge.jumpToItemAt(index));
+  Future<void> setVolume(double volume01) => _runRemote(
+    'setVolume(${volume01.toStringAsFixed(2)})',
+    () => _bridge.setVolume(volume01),
+  );
 
   void dismissError() => _emit(_state.copyWith(clearError: true));
 

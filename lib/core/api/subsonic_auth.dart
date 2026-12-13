@@ -54,9 +54,14 @@ Map<String, String> buildAuthParams(
     case AuthMode.apiKey:
       params['apiKey'] = server.credential;
     case AuthMode.token:
-      final salt = saltOverride ?? _stableSessionSalt(server.id);
-      final tokenDigest =
-          md5.convert(utf8.encode('${server.credential}$salt')).toString();
+      final (String salt, String tokenDigest) = saltOverride != null
+          ? (
+              saltOverride,
+              md5
+                  .convert(utf8.encode('${server.credential}$saltOverride'))
+                  .toString(),
+            )
+          : _stableSessionToken(server.id, server.credential);
       params['u'] = server.username;
       params['s'] = salt;
       params['t'] = tokenDigest;
@@ -67,7 +72,8 @@ Map<String, String> buildAuthParams(
   return params;
 }
 
-/// Builds an authenticated `/rest/getCoverArt` URI, or returns an absolute URL unchanged.
+/// Builds an authenticated `/rest/getCoverArt` URI, or returns an absolute URL unchanged
+/// (appending `size=` only for URLs targeting the configured server or Subsonic cover endpoints).
 Uri? buildCoverArtUri(
   ServerConfig? server,
   String coverIdOrUrl, {
@@ -78,7 +84,10 @@ Uri? buildCoverArtUri(
   if (coverIdOrUrl.startsWith('http://') || coverIdOrUrl.startsWith('https://')) {
     final parsed = Uri.tryParse(coverIdOrUrl);
     if (parsed == null) return null;
-    if (size != null && size > 0 && !parsed.queryParameters.containsKey('size')) {
+    if (size != null &&
+        size > 0 &&
+        !parsed.queryParameters.containsKey('size') &&
+        _canAppendCoverSize(server, parsed)) {
       return parsed.replace(
         queryParameters: {
           ...parsed.queryParameters,
@@ -198,12 +207,49 @@ Uri? buildPublicShareStreamUri(
   );
 }
 
+bool _canAppendCoverSize(ServerConfig? server, Uri parsed) {
+  if (server != null) {
+    final base = normalizeServerUrl(server.baseUrl);
+    if (base.isNotEmpty) {
+      final serverUri = Uri.tryParse(base);
+      if (serverUri != null &&
+          serverUri.host.isNotEmpty &&
+          parsed.host.toLowerCase() == serverUri.host.toLowerCase()) {
+        return true;
+      }
+    }
+  }
+  final path = parsed.path;
+  return path.endsWith('/rest/publicCover.view') ||
+      path.endsWith('/rest/getCoverArt.view');
+}
+
 final Map<String, String> _sessionSalts = {};
+final Map<(String, String), (String, String)> _sessionTokenCache = {};
+
+/// Clears cached Subsonic session salts and MD5 auth tokens for [serverId],
+/// or for all servers when [serverId] is null.
+void clearSessionTokenCache([String? serverId]) {
+  if (serverId == null) {
+    _sessionSalts.clear();
+    _sessionTokenCache.clear();
+    return;
+  }
+  _sessionSalts.remove(serverId);
+  _sessionTokenCache.removeWhere((key, _) => key.$1 == serverId);
+}
 
 String _stableSessionSalt(String serverId) => _sessionSalts.putIfAbsent(
   serverId,
   _randomSalt,
 );
+
+(String, String) _stableSessionToken(String serverId, String credential) =>
+    _sessionTokenCache.putIfAbsent((serverId, credential), () {
+      final salt = _stableSessionSalt(serverId);
+      final digest = md5.convert(utf8.encode('$credential$salt')).toString();
+      return (salt, digest);
+    });
 
 String _randomSalt() {
   final rng = Random.secure();

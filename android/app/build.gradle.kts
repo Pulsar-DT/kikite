@@ -1,8 +1,36 @@
+import java.io.FileInputStream
+import java.util.Properties
+import org.gradle.api.GradleException
+
 plugins {
     id("com.android.application")
     // The Flutter Gradle Plugin must be applied after the Android and Kotlin Gradle plugins.
     id("dev.flutter.flutter-gradle-plugin")
 }
+
+val keystoreProperties = Properties()
+val keystorePropertiesFile = rootProject.file("key.properties")
+if (keystorePropertiesFile.exists()) {
+    FileInputStream(keystorePropertiesFile).use { keystoreProperties.load(it) }
+}
+
+val releaseStoreFilePath = keystoreProperties.getProperty("storeFile")
+    ?: System.getenv("KIKITE_KEYSTORE_PATH")
+val releaseStorePassword = keystoreProperties.getProperty("storePassword")
+    ?: System.getenv("KIKITE_KEYSTORE_PASSWORD")
+val releaseKeyAlias = keystoreProperties.getProperty("keyAlias")
+    ?: System.getenv("KIKITE_KEY_ALIAS")
+val releaseKeyPassword = keystoreProperties.getProperty("keyPassword")
+    ?: System.getenv("KIKITE_KEY_PASSWORD")
+
+val hasReleaseSigning = !releaseStoreFilePath.isNullOrBlank() &&
+    !releaseStorePassword.isNullOrBlank() &&
+    !releaseKeyAlias.isNullOrBlank() &&
+    !releaseKeyPassword.isNullOrBlank()
+
+val allowDebugReleaseSigning =
+    (project.findProperty("kikiteAllowDebugReleaseSigning") as? String)
+        ?.equals("true", ignoreCase = true) == true
 
 android {
     namespace = "com.kikite.kikite"
@@ -29,6 +57,22 @@ android {
         versionName = flutter.versionName
     }
 
+    signingConfigs {
+        if (hasReleaseSigning) {
+            create("release") {
+                val candidate = file(releaseStoreFilePath!!)
+                storeFile = if (candidate.exists()) {
+                    candidate
+                } else {
+                    rootProject.file(releaseStoreFilePath)
+                }
+                storePassword = releaseStorePassword
+                keyAlias = releaseKeyAlias
+                keyPassword = releaseKeyPassword
+            }
+        }
+    }
+
     buildTypes {
         debug {
             applicationIdSuffix = ".dev"
@@ -36,10 +80,34 @@ android {
         }
         release {
             manifestPlaceholders["deepLinkScheme"] = "kikite"
-            // TODO: Add your own signing config for the release build.
-            // Signing with the debug keys for now, so `flutter run --release` works.
-            signingConfig = signingConfigs.getByName("debug")
+            if (hasReleaseSigning) {
+                signingConfig = signingConfigs.getByName("release")
+            } else if (allowDebugReleaseSigning) {
+                logger.warn(
+                    "WARNING: Release signing credentials not found in android/key.properties " +
+                        "or KIKITE_KEYSTORE_* environment variables. Falling back to debug signing " +
+                        "because -PkikiteAllowDebugReleaseSigning=true was explicitly passed."
+                )
+                signingConfig = signingConfigs.getByName("debug")
+            }
         }
+    }
+}
+
+gradle.taskGraph.whenReady {
+    val isReleaseBuild = allTasks.any { task ->
+        task.name.contains("Release", ignoreCase = false) &&
+            (task.name.startsWith("assemble") ||
+                task.name.startsWith("bundle") ||
+                task.name.startsWith("package") ||
+                task.name.startsWith("sign"))
+    }
+    if (isReleaseBuild && !hasReleaseSigning && !allowDebugReleaseSigning) {
+        throw GradleException(
+            "Release signing credentials are required for release builds. " +
+                "Configure android/key.properties or KIKITE_KEYSTORE_* environment variables, " +
+                "or pass -PkikiteAllowDebugReleaseSigning=true for local unsigned testing."
+        )
     }
 }
 

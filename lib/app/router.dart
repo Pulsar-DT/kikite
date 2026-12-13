@@ -6,6 +6,7 @@ import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../core/api/subsonic_models.dart';
+import '../core/logging/app_logger.dart';
 import '../core/mix/mix_engine.dart';
 import '../core/routing/deep_link.dart';
 import '../features/admin/admin_screen.dart';
@@ -26,10 +27,18 @@ String initialLocationForUri(Uri base, {required bool isWeb}) {
   if (!isWeb) return '/';
   final segs = base.pathSegments.where((s) => s.isNotEmpty).toList();
   if (segs.length >= 2 && segs.first == 'share') {
-    return Uri(
-      path: '/share/${segs[1]}',
+    final shareId = segs[1];
+    if (shareId == '.' ||
+        shareId == '..' ||
+        shareId.contains('/') ||
+        shareId.contains(r'\')) {
+      return '/';
+    }
+    final loc = Uri(
+      pathSegments: ['share', shareId],
       queryParameters: base.queryParameters.isEmpty ? null : base.queryParameters,
     ).toString();
+    return loc.startsWith('/') ? loc : '/$loc';
   }
   return '/';
 }
@@ -42,8 +51,21 @@ final routerProvider = Provider<GoRouter>((ref) {
   ref.onDispose(refreshNotifier.dispose);
   ref.listen<ServersState>(serversProvider, (_, _) => refreshNotifier.value++);
   String? pendingAuthRoute;
+  String? lastLoggedLocation;
 
-  return GoRouter(
+  String redactRoute(String route) {
+    final parsed = Uri.tryParse(route);
+    return parsed == null
+        ? AppLogger.redactText(route)
+        : AppLogger.redactUri(parsed);
+  }
+
+  void logNav(String message, {Uri? uri}) {
+    final suffix = uri == null ? '' : ' ${AppLogger.redactUri(uri)}';
+    ref.read(appLoggerProvider).info('[nav] $message$suffix');
+  }
+
+  final router = GoRouter(
     navigatorKey: rootNavigatorKey,
     initialLocation: initialLocationForUri(Uri.base, isWeb: kIsWeb),
     refreshListenable: refreshNotifier,
@@ -51,13 +73,18 @@ final routerProvider = Provider<GoRouter>((ref) {
       if (state.uri.hasScheme) {
         final action = parseDeepLinkUri(state.uri);
         if (action is NavigateRouteDeepLink) {
+          logNav('Deep link -> ${redactRoute(action.route)}');
           return action.route;
         }
       }
-      final srvState = ref.read(serversProvider);
-      if (!srvState.loaded) return null;
       final loc = state.uri.path;
       final fullUri = state.uri.toString();
+      if (loc == '/home') {
+        logNav('Redirect /home -> /');
+        return '/';
+      }
+      final srvState = ref.read(serversProvider);
+      if (!srvState.loaded) return null;
       final isShareRoute = loc.startsWith('/share/');
       final isAuthRoute =
           loc == '/onboarding' ||
@@ -69,11 +96,15 @@ final routerProvider = Provider<GoRouter>((ref) {
         if (loc != '/') {
           pendingAuthRoute = fullUri;
         }
+        logNav('Redirect -> /onboarding (no server configured)');
         return '/onboarding';
       }
       if (srvState.servers.isNotEmpty && loc == '/onboarding') {
         final target = pendingAuthRoute;
         pendingAuthRoute = null;
+        logNav(
+          'Redirect -> ${target == null ? '/' : redactRoute(target)} (authenticated)',
+        );
         return target ?? '/';
       }
       if (srvState.servers.isNotEmpty &&
@@ -81,7 +112,12 @@ final routerProvider = Provider<GoRouter>((ref) {
           loc == '/') {
         final target = pendingAuthRoute;
         pendingAuthRoute = null;
+        logNav('Redirect -> ${redactRoute(target!)} (pending route)');
         return target;
+      }
+      if (fullUri != lastLoggedLocation) {
+        lastLoggedLocation = fullUri;
+        logNav('Route ->', uri: state.uri);
       }
       return null;
     },
@@ -89,11 +125,13 @@ final routerProvider = Provider<GoRouter>((ref) {
       final action = parseDeepLinkUri(state.uri);
       switch (action) {
         case NavigateRouteDeepLink(:final route):
+          logNav('Deep link fallback -> ${redactRoute(route)}');
           router.go(route);
           return;
         case AddServerDeepLink():
           final locked = ref.read(webSettingsProvider).serverLock;
           if (!locked) {
+            logNav('Deep link add-server -> /auth/add');
             unawaited(
               router.push('/auth/add', extra: serverPrefillFromDeepLink(action)),
             );
@@ -102,13 +140,14 @@ final routerProvider = Provider<GoRouter>((ref) {
         case null:
           break;
       }
+      logNav('Unmatched route ${AppLogger.redactUri(state.uri)} -> /');
       router.go('/');
     },
     routes: [
       ShellRoute(
         navigatorKey: _shellNavKey,
         builder: (context, state, child) =>
-            AppShell(location: state.uri.path, child: child),
+            AppShell(location: state.uri.toString(), child: child),
         routes: [
           StatefulShellRoute(
             builder: (context, state, navigationShell) => navigationShell,
@@ -145,9 +184,7 @@ final routerProvider = Provider<GoRouter>((ref) {
                     path: '/library',
                     pageBuilder: (_, state) => NoTransitionPage(
                       child: LibraryScreen(
-                        initialTab: LibraryTab.fromId(
-                          state.uri.queryParameters['tab'],
-                        ),
+                        initialTab: state.uri.queryParameters['tab'],
                       ),
                     ),
                   ),
@@ -234,6 +271,8 @@ final routerProvider = Provider<GoRouter>((ref) {
       ),
     ],
   );
+  ref.onDispose(router.dispose);
+  return router;
 });
 
 class _AnimatedBranchContainer extends StatelessWidget {

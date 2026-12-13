@@ -3,8 +3,13 @@ import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
+import 'package:kikite/core/logging/app_logger.dart';
 
 import '../web/web_platform.dart';
+
+void _logUpdateWarn(String message) {
+  debugPrint(AppLogger.redactText('[update-service] WARN $message'));
+}
 
 /// Single downloadable artifact attached to a GitHub release.
 @immutable
@@ -206,25 +211,79 @@ class DesktopUpdateService {
     }
   }
 
+  static final RegExp _controlCharsPattern = RegExp(r'[\x00-\x1F\x7F]');
+
+  static const Set<String> _allowedGitHubHosts = {
+    'github.com',
+    'objects.githubusercontent.com',
+    'release-assets.githubusercontent.com',
+    'codeload.github.com',
+  };
+
+  static bool _hasControlChars(String value) =>
+      _controlCharsPattern.hasMatch(value);
+
+  static bool _isAllowedGitHubUri(Uri? uri) {
+    if (uri == null || uri.scheme != 'https' || uri.host.isEmpty) {
+      return false;
+    }
+    if (uri.userInfo.isNotEmpty) return false;
+    return _allowedGitHubHosts.contains(uri.host.toLowerCase());
+  }
+
   Future<File> downloadAsset(
     DesktopReleaseAsset asset, {
     required void Function(double progress) onProgress,
     Directory? destinationDir,
   }) async {
-    final targetDir = destinationDir ?? Directory.systemTemp;
-    if (!targetDir.existsSync()) {
-      targetDir.createSync(recursive: true);
+    final rawUrl = asset.downloadUrl.trim();
+    final downloadUri = Uri.tryParse(rawUrl);
+    if (downloadUri == null ||
+        !_isAllowedGitHubUri(downloadUri) ||
+        _hasControlChars(rawUrl)) {
+      throw ArgumentError.value(
+        asset.downloadUrl,
+        'asset.downloadUrl',
+        'Release asset download URL must be a valid https:// GitHub URL',
+      );
     }
-    final sanitizedName = asset.name.replaceAll(RegExp(r'[^A-Za-z0-9._-]'), '_');
+
+    final Directory targetDir;
+    if (destinationDir != null) {
+      targetDir = destinationDir;
+      if (!targetDir.existsSync()) {
+        targetDir.createSync(recursive: true);
+      }
+    } else {
+      targetDir = await Directory.systemTemp.createTemp('kikite_update_');
+      if (!kIsWeb && !Platform.isWindows) {
+        try {
+          final chmod = await Process.run('chmod', ['0700', targetDir.path]);
+          if (chmod.exitCode != 0) {
+            _logUpdateWarn(
+              'chmod 0700 on ${targetDir.path} exited with code '
+              '${chmod.exitCode}: ${chmod.stderr}',
+            );
+          }
+        } catch (e) {
+          _logUpdateWarn('Failed to chmod 0700 on ${targetDir.path}: $e');
+        }
+      }
+    }
+    final rawSanitized = asset.name.replaceAll(RegExp(r'[^A-Za-z0-9._-]'), '_');
+    final sanitizedName =
+        (rawSanitized.isEmpty || rawSanitized == '.' || rawSanitized == '..')
+        ? 'release_asset'
+        : rawSanitized;
     final file = File('${targetDir.path}/$sanitizedName');
 
-    final req = http.Request('GET', Uri.parse(asset.downloadUrl))
+    final req = http.Request('GET', downloadUri)
       ..headers['User-Agent'] = 'Kikite-Updater/$defaultAppVersion';
     final streamed = await _client.send(req);
     if (streamed.statusCode < 200 || streamed.statusCode >= 300) {
       throw HttpException(
         'Release download failed with HTTP ${streamed.statusCode}',
-        uri: Uri.parse(asset.downloadUrl),
+        uri: downloadUri,
       );
     }
 
@@ -249,8 +308,12 @@ class DesktopUpdateService {
 
   /// Opens a verified HTTPS GitHub release URL in the desktop system browser.
   static Future<bool> openReleasePage(String rawUrl) {
-    final uri = Uri.tryParse(rawUrl.trim());
-    if (uri == null || uri.scheme != 'https' || uri.host.isEmpty) {
+    final trimmed = rawUrl.trim();
+    if (trimmed.isEmpty || _hasControlChars(trimmed)) {
+      return Future<bool>.value(false);
+    }
+    final uri = Uri.tryParse(trimmed);
+    if (uri == null || !_isAllowedGitHubUri(uri)) {
       return Future<bool>.value(false);
     }
     return openExternalUrl(uri.toString());
@@ -258,29 +321,42 @@ class DesktopUpdateService {
 
   /// Opens an `http` or `https` URL in the active browser or OS default browser.
   static Future<bool> openExternalUrl(String rawUrl) async {
-    final uri = Uri.tryParse(rawUrl.trim());
+    final trimmed = rawUrl.trim();
+    if (trimmed.isEmpty || _hasControlChars(trimmed)) {
+      return false;
+    }
+    final uri = Uri.tryParse(trimmed);
     if (uri == null ||
         (uri.scheme != 'https' && uri.scheme != 'http') ||
         uri.host.isEmpty) {
       return false;
     }
+    final safeUrl = uri.toString();
+    if (_hasControlChars(safeUrl)) {
+      return false;
+    }
     if (kIsWeb) {
-      return openWebUrl(uri.toString());
+      return openWebUrl(safeUrl);
     }
     try {
       if (Platform.isLinux) {
-        await Process.start('xdg-open', [uri.toString()]);
+        await Process.start('xdg-open', [safeUrl]);
         return true;
       }
       if (Platform.isMacOS) {
-        await Process.start('open', [uri.toString()]);
+        await Process.start('open', [safeUrl]);
         return true;
       }
       if (Platform.isWindows) {
-        await Process.start('cmd', ['/c', 'start', '', uri.toString()]);
+        await Process.start('rundll32.exe', [
+          'url.dll,FileProtocolHandler',
+          safeUrl,
+        ]);
         return true;
       }
-    } catch (_) {}
+    } catch (e) {
+      _logUpdateWarn('Failed to launch external URL $safeUrl: $e');
+    }
     return false;
   }
 

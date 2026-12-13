@@ -1,4 +1,6 @@
+import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
@@ -77,6 +79,35 @@ void main() {
       expect(signed.queryParameters['id'], 'al-1');
       expect(signed.queryParameters['apiKey'], 'k1');
       expect(signed.queryParameters['size'], '220');
+    });
+
+    test('buildCoverArtUri preserves external URLs without mutating query params', () {
+      const srv = ServerConfig(
+        id: '1',
+        name: 'Onzoku',
+        baseUrl: 'http://127.0.0.1:4500',
+        authMode: AuthMode.apiKey,
+        credential: 'k1',
+      );
+      const externalSigned =
+          'https://lastfm.freetls.fastly.net/i/u/300x300/abc.png?sig=deadbeef';
+      expect(
+        buildCoverArtUri(srv, externalSigned, size: 256).toString(),
+        externalSigned,
+      );
+
+      const externalCdn = 'https://coverartarchive.org/release/123/front.jpg';
+      expect(
+        buildCoverArtUri(null, externalCdn, size: 128).toString(),
+        externalCdn,
+      );
+
+      const guestPublicCover =
+          'https://music.example.com/rest/publicCover.view?share=s1&id=al-9';
+      expect(
+        buildCoverArtUri(null, guestPublicCover, size: 128).toString(),
+        'https://music.example.com/rest/publicCover.view?share=s1&id=al-9&size=128',
+      );
     });
   });
 
@@ -344,5 +375,223 @@ void main() {
       expect(bodies[2], contains('currentIndex=1'));
       expect(bodies[3], contains('mediaId=t2'));
     });
+
+    test('close() only closes internally owned http.Client instances', () {
+      const srv = ServerConfig(
+        id: 'close-test',
+        name: 'Onzoku',
+        baseUrl: 'http://localhost:4500',
+        authMode: AuthMode.apiKey,
+        credential: 'k',
+      );
+      final injected = _TrackingHttpClient(
+        (_) async => http.StreamedResponse(const Stream.empty(), 200),
+      );
+      final borrowed = SubsonicClient(srv, httpClient: injected);
+      borrowed.close();
+      expect(injected.closed, isFalse);
+      injected.close();
+      expect(injected.closed, isTrue);
+
+      final owned = SubsonicClient(srv);
+      expect(() {
+        owned.close();
+        owned.close();
+      }, returnsNormally);
+    });
+
+    test('uploadFile surfaces non-JSON reverse-proxy errors and HTTP status codes cleanly', () async {
+      const srv = ServerConfig(
+        id: 'upload-test',
+        name: 'Onzoku',
+        baseUrl: 'http://localhost:4500',
+        authMode: AuthMode.apiKey,
+        credential: 'k',
+      );
+
+      SubsonicClient clientFor(int statusCode, String body) => SubsonicClient(
+        srv,
+        httpClient: _TrackingHttpClient(
+          (_) async => http.StreamedResponse(
+            Stream<List<int>>.value(utf8.encode(body)),
+            statusCode,
+          ),
+        ),
+      );
+
+      await expectLater(
+        clientFor(502, '<html><body>502 Bad Gateway</body></html>').uploadFile(
+          filename: 'track.flac',
+          bytes: const [1, 2, 3],
+        ),
+        throwsA(
+          isA<SubsonicException>()
+              .having((e) => e.isNetworkError, 'isNetworkError', true)
+              .having((e) => e.message, 'message', contains('502')),
+        ),
+      );
+
+      await expectLater(
+        clientFor(413, '<html>413 Request Entity Too Large</html>').uploadFile(
+          filename: 'track.flac',
+          bytes: const [1, 2, 3],
+        ),
+        throwsA(
+          isA<SubsonicException>().having(
+            (e) => e.message,
+            'message',
+            contains('413'),
+          ),
+        ),
+      );
+
+      await expectLater(
+        clientFor(401, 'Unauthorized').uploadFile(
+          filename: 'track.flac',
+          bytes: const [1, 2, 3],
+        ),
+        throwsA(
+          isA<SubsonicException>()
+              .having((e) => e.code, 'code', 40)
+              .having((e) => e.isAuthError, 'isAuthError', true),
+        ),
+      );
+
+      await expectLater(
+        clientFor(403, 'Forbidden').uploadFile(
+          filename: 'track.flac',
+          bytes: const [1, 2, 3],
+        ),
+        throwsA(
+          isA<SubsonicException>()
+              .having((e) => e.code, 'code', 50)
+              .having((e) => e.isPermissionError, 'isPermissionError', true),
+        ),
+      );
+
+      await expectLater(
+        clientFor(200, '<html>Unexpected proxy page</html>').uploadFile(
+          filename: 'track.flac',
+          bytes: const [1, 2, 3],
+        ),
+        throwsA(
+          isA<SubsonicException>().having(
+            (e) => e.message,
+            'message',
+            contains('Invalid upload response'),
+          ),
+        ),
+      );
+
+      final ok = await clientFor(
+        200,
+        jsonEncode({
+          'subsonic-response': {
+            'status': 'ok',
+            'upload': [
+              {'id': 't-99', 'title': 'Uploaded', 'suffix': 'flac'},
+            ],
+          },
+        }),
+      ).uploadFile(filename: 'track.flac', bytes: const [1, 2, 3]);
+      expect(ok.uploads.length, 1);
+      expect(ok.uploads.first.id, 't-99');
+    });
+
+    test('downloadOnzokuLogsText wraps network errors and HTTP failures in SubsonicException', () async {
+      const srv = ServerConfig(
+        id: 'logs-test',
+        name: 'Onzoku',
+        baseUrl: 'http://localhost:4500',
+        authMode: AuthMode.apiKey,
+        credential: 'k',
+      );
+
+      final timeoutClient = SubsonicClient(
+        srv,
+        httpClient: _TrackingHttpClient(
+          (_) async => throw TimeoutException('timed out'),
+        ),
+      );
+      await expectLater(
+        timeoutClient.downloadOnzokuLogsText(),
+        throwsA(
+          isA<SubsonicException>()
+              .having((e) => e.isNetworkError, 'isNetworkError', true)
+              .having((e) => e.message, 'message', contains('timed out')),
+        ),
+      );
+
+      final socketClient = SubsonicClient(
+        srv,
+        httpClient: _TrackingHttpClient(
+          (_) async => throw const SocketException('Connection refused'),
+        ),
+      );
+      await expectLater(
+        socketClient.downloadOnzokuLogsText(),
+        throwsA(
+          isA<SubsonicException>()
+              .having((e) => e.isNetworkError, 'isNetworkError', true)
+              .having((e) => e.message, 'message', contains('Connection refused')),
+        ),
+      );
+
+      final clientErrClient = SubsonicClient(
+        srv,
+        httpClient: _TrackingHttpClient(
+          (_) async => throw http.ClientException('TLS handshake failed'),
+        ),
+      );
+      await expectLater(
+        clientErrClient.downloadOnzokuLogsText(),
+        throwsA(
+          isA<SubsonicException>()
+              .having((e) => e.isNetworkError, 'isNetworkError', true)
+              .having(
+                (e) => e.message,
+                'message',
+                contains('TLS handshake failed'),
+              ),
+        ),
+      );
+
+      final forbiddenClient = SubsonicClient(
+        srv,
+        httpClient: MockClient((_) async => http.Response('Forbidden', 403)),
+      );
+      await expectLater(
+        forbiddenClient.downloadOnzokuLogsText(),
+        throwsA(
+          isA<SubsonicException>()
+              .having((e) => e.code, 'code', 50)
+              .having((e) => e.isPermissionError, 'isPermissionError', true),
+        ),
+      );
+
+      final okClient = SubsonicClient(
+        srv,
+        httpClient: MockClient((_) async => http.Response('line1\nline2', 200)),
+      );
+      expect(await okClient.downloadOnzokuLogsText(), 'line1\nline2');
+    });
   });
+}
+
+class _TrackingHttpClient extends http.BaseClient {
+  _TrackingHttpClient(this._handler);
+
+  final Future<http.StreamedResponse> Function(http.BaseRequest request)
+  _handler;
+  bool closed = false;
+
+  @override
+  Future<http.StreamedResponse> send(http.BaseRequest request) =>
+      _handler(request);
+
+  @override
+  void close() {
+    closed = true;
+    super.close();
+  }
 }

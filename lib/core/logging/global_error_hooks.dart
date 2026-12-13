@@ -17,7 +17,7 @@ VoidCallback installGlobalErrorHooks({
     if (recording) return;
     recording = true;
     try {
-      final result = recordError(message);
+      final result = recordError(AppLogger.redactText(message));
       if (result is Future<void>) {
         unawaited(result.catchError((Object _) {}));
       }

@@ -54,6 +54,7 @@ class DesktopIntegrationCoordinator {
   String? _lastTrackId;
   bool _lastPlaying = false;
   bool _disposed = false;
+  int _discordSyncSeq = 0;
   DateTime _lastDiscordTick = DateTime.fromMillisecondsSinceEpoch(0);
 
   static bool get _isDesktopPlatform {
@@ -65,6 +66,7 @@ class DesktopIntegrationCoordinator {
   Future<void> start() async {
     if (!_enabled || _disposed || _playbackSub != null) return;
     await _mpris.start();
+    if (_disposed || _playbackSub != null) return;
     _playbackSub = controller.stream.listen(_onPlaybackState);
     _onPlaybackState(controller.state, forceDiscord: true);
   }
@@ -187,6 +189,7 @@ class DesktopIntegrationCoordinator {
     String? artUrl,
   }) async {
     if (!force && !_discordConfig.enabled) return;
+    final seq = ++_discordSyncSeq;
     _lastDiscordTick = DateTime.now();
     final track = state.currentTrack;
     String? resolvedArt;
@@ -197,8 +200,10 @@ class DesktopIntegrationCoordinator {
         server: getActiveServer(),
         client: getSubsonicClient?.call(),
       );
-      if (_disposed) return;
+      if (_disposed || seq != _discordSyncSeq) return;
+      if (controller.state.currentTrack?.id != track.id) return;
     }
+    if (_disposed || seq != _discordSyncSeq) return;
     final current = controller.state;
     await _discordRpc.update(
       config: _discordConfig,
@@ -214,7 +219,7 @@ class DesktopIntegrationCoordinator {
     if (track == null || track.coverArt.isEmpty) return null;
     final srv = getActiveServer();
     if (srv == null) return null;
-    return buildCoverArtUri(srv, track.coverArt, size: 512).toString();
+    return buildCoverArtUri(srv, track.coverArt, size: 512)?.toString();
   }
 
   /// Shuts down all desktop integrations cleanly.

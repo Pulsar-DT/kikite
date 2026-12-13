@@ -9,6 +9,50 @@ const Set<String> kSupportedDeepLinkSchemes = {
   'dinodev',
 };
 
+const Set<String> _allowedExactOpenPaths = {
+  '/',
+  '/home',
+  '/search',
+  '/library',
+  '/downloads',
+  '/settings',
+};
+
+const Set<String> _allowedOpenResourceTypes = {
+  'album',
+  'artist',
+  'playlist',
+  'quick-pick',
+};
+
+bool _isAllowedOpenRoute(String route) {
+  if (!route.startsWith('/') || route.startsWith('//')) return false;
+  final parsed = Uri.tryParse(route);
+  if (parsed == null || parsed.hasScheme || parsed.hasAuthority) return false;
+  final path = parsed.path;
+  if (path.contains('..')) return false;
+  final segments = parsed.pathSegments;
+  for (final seg in segments) {
+    if (seg.isEmpty ||
+        seg == '.' ||
+        seg == '..' ||
+        seg.contains('/') ||
+        seg.contains(r'\')) {
+      return false;
+    }
+  }
+  if (segments.isEmpty) {
+    return path == '/';
+  }
+  if (segments.length == 1) {
+    return _allowedExactOpenPaths.contains('/${segments.first}');
+  }
+  if (segments.length == 2) {
+    return _allowedOpenResourceTypes.contains(segments[0]);
+  }
+  return false;
+}
+
 /// Parsed action from a `kikite://`, `kikitedev://`, or Web `?deeplink=` URI.
 sealed class DeepLinkAction {
   const DeepLinkAction();
@@ -28,13 +72,14 @@ class AddServerDeepLink extends DeepLinkAction {
 /// Parses incoming `kikite://` / `kikitedev://` (and legacy `dino://` /
 /// `dinodev://`) URIs, as well as Web `https://host/?deeplink=...` wrappers,
 /// into in-app navigation targets.
-DeepLinkAction? parseDeepLinkUri(Uri uri) {
+DeepLinkAction? parseDeepLinkUri(Uri uri, {int depth = 0}) {
   final embedded = uri.queryParameters['deeplink']?.trim();
   if (embedded != null && embedded.isNotEmpty) {
+    if (depth >= 1) return null;
     final inner = Uri.tryParse(embedded);
     if (inner != null &&
         kSupportedDeepLinkSchemes.contains(inner.scheme.toLowerCase())) {
-      return parseDeepLinkUri(inner);
+      return parseDeepLinkUri(inner, depth: depth + 1);
     }
   }
 
@@ -47,12 +92,24 @@ DeepLinkAction? parseDeepLinkUri(Uri uri) {
   if (scheme == 'http' || scheme == 'https') {
     if (segments.length >= 2 &&
         segments.first == 'share' &&
-        uri.authority.isNotEmpty) {
-      final shareId = Uri.encodeComponent(segments[1]);
+        uri.host.isNotEmpty &&
+        uri.userInfo.isEmpty) {
+      final rawShareId = segments[1];
+      if (rawShareId == '.' ||
+          rawShareId == '..' ||
+          rawShareId.contains('/') ||
+          rawShareId.contains(r'\')) {
+        return null;
+      }
+      final serverOrigin = Uri(
+        scheme: scheme,
+        host: uri.host,
+        port: uri.hasPort ? uri.port : null,
+      ).toString();
+      final shareId = Uri.encodeComponent(rawShareId);
       final qp = <String, String>{
         ...uri.queryParameters,
-        if (!uri.queryParameters.containsKey('server'))
-          'server': '$scheme://${uri.authority}',
+        if (!uri.queryParameters.containsKey('server')) 'server': serverOrigin,
       };
       return NavigateRouteDeepLink(
         Uri(
@@ -113,18 +170,26 @@ DeepLinkAction? parseDeepLinkUri(Uri uri) {
       return const NavigateRouteDeepLink('/settings');
     case 'open':
       final rawRoute = (uri.queryParameters['route'] ?? '').trim();
-      if (rawRoute.startsWith('/')) {
-        return NavigateRouteDeepLink(rawRoute);
+      if (rawRoute.isNotEmpty) {
+        return _isAllowedOpenRoute(rawRoute)
+            ? NavigateRouteDeepLink(rawRoute)
+            : null;
       }
       if (segments.isNotEmpty) {
-        return NavigateRouteDeepLink('/${segments.join('/')}');
+        final candidate = '/${segments.join('/')}';
+        return _isAllowedOpenRoute(candidate)
+            ? NavigateRouteDeepLink(candidate)
+            : null;
       }
       return const NavigateRouteDeepLink('/');
     case 'add-server':
       final rawUrl = (uri.queryParameters['url'] ?? '').trim();
       if (rawUrl.isEmpty) return null;
       final parsed = Uri.tryParse(rawUrl);
-      if (parsed == null || (parsed.scheme != 'http' && parsed.scheme != 'https')) {
+      if (parsed == null ||
+          (parsed.scheme != 'http' && parsed.scheme != 'https') ||
+          parsed.host.isEmpty ||
+          parsed.userInfo.isNotEmpty) {
         return null;
       }
       final name = uri.queryParameters['name']?.trim();

@@ -18,23 +18,31 @@ enum AppThemeMode {
 
 /// Fixed accent palette.
 enum AppAccent {
-  teal('teal', 'Teal', Color(0xFF2DD4BF)),
-  green('green', 'Green', Color(0xFF3DDC84)),
-  blue('blue', 'Blue', Color(0xFF60A5FA)),
-  purple('purple', 'Purple', Color(0xFFA78BFA)),
-  orange('orange', 'Orange', Color(0xFFFB923C)),
-  pink('pink', 'Pink', Color(0xFFF472B6));
+  teal('teal', 'Teal', Color(0xFF2DD4BF), Color(0xFF0F766E)),
+  green('green', 'Green', Color(0xFF3DDC84), Color(0xFF166534)),
+  blue('blue', 'Blue', Color(0xFF60A5FA), Color(0xFF1D4ED8)),
+  purple('purple', 'Purple', Color(0xFFA78BFA), Color(0xFF7C3AED)),
+  orange('orange', 'Orange', Color(0xFFFB923C), Color(0xFF9A3412)),
+  pink('pink', 'Pink', Color(0xFFF472B6), Color(0xFFBE185D));
 
-  const AppAccent(this.id, this.label, this.color);
+  const AppAccent(this.id, this.label, this.color, this.lightColor);
   final String id;
   final String label;
   final Color color;
+  final Color lightColor;
+
+  Color colorFor(AppThemeMode mode) =>
+      mode == AppThemeMode.light ? lightColor : color;
 
   Color get dim => color.withValues(alpha: 0.15);
   Color get line => color.withValues(alpha: 0.40);
 
-  Color get onAccent =>
-      color.computeLuminance() > 0.45 ? const Color(0xFF04211D) : Colors.white;
+  Color get onAccent => onAccentFor(color);
+
+  static Color onAccentFor(Color accentColor) =>
+      accentColor.computeLuminance() > 0.28
+      ? const Color(0xFF0B0B0E)
+      : Colors.white;
 
   static AppAccent fromId(String? id) => values.firstWhere(
     (e) => e.id == id,
@@ -153,7 +161,16 @@ class AppColors extends ThemeExtension<AppColors> {
   static const Color semanticWarn = Color(0xFFFBBF24);
   static const Color semanticErr = Color(0xFFF87171);
 
+  static const Color semanticOkLight = Color(0xFF047857);
+  static const Color semanticWarnLight = Color(0xFF92400E);
+  static const Color semanticErrLight = Color(0xFFB91C1C);
+
   factory AppColors.from(AppThemeMode mode, AppAccent accent) {
+    final accentColor = accent.colorFor(mode);
+    final accentDim = accentColor.withValues(alpha: 0.15);
+    final accentLine = accentColor.withValues(alpha: 0.40);
+    final onAccent = AppAccent.onAccentFor(accentColor);
+
     switch (mode) {
       case AppThemeMode.light:
         return AppColors(
@@ -163,14 +180,14 @@ class AppColors extends ThemeExtension<AppColors> {
           line: const Color(0xFFD2D2DC),
           text: const Color(0xFF17171C),
           dim: const Color(0xFF54545F),
-          faint: const Color(0xFF8E8E9A),
-          accent: accent.color,
-          accentDim: accent.dim,
-          accentLine: accent.line,
-          onAccent: accent.onAccent,
-          ok: semanticOk,
-          warn: semanticWarn,
-          err: semanticErr,
+          faint: const Color(0xFF5C5C69),
+          accent: accentColor,
+          accentDim: accentDim,
+          accentLine: accentLine,
+          onAccent: onAccent,
+          ok: semanticOkLight,
+          warn: semanticWarnLight,
+          err: semanticErrLight,
           shellSurface: const Color(0xFFF0F0F5),
           isLight: true,
         );
@@ -182,11 +199,11 @@ class AppColors extends ThemeExtension<AppColors> {
           line: const Color(0xFF23232E),
           text: const Color(0xFFF2F2F5),
           dim: const Color(0xFF9A9AA3),
-          faint: const Color(0xFF5F5F6A),
-          accent: accent.color,
-          accentDim: accent.dim,
-          accentLine: accent.line,
-          onAccent: accent.onAccent,
+          faint: const Color(0xFF848490),
+          accent: accentColor,
+          accentDim: accentDim,
+          accentLine: accentLine,
+          onAccent: onAccent,
           ok: semanticOk,
           warn: semanticWarn,
           err: semanticErr,
@@ -201,11 +218,11 @@ class AppColors extends ThemeExtension<AppColors> {
           line: const Color(0xFF2B2B33),
           text: const Color(0xFFF4F4F6),
           dim: const Color(0xFF9A9AA3),
-          faint: const Color(0xFF62626B),
-          accent: accent.color,
-          accentDim: accent.dim,
-          accentLine: accent.line,
-          onAccent: accent.onAccent,
+          faint: const Color(0xFF8A8A96),
+          accent: accentColor,
+          accentDim: accentDim,
+          accentLine: accentLine,
+          onAccent: onAccent,
           ok: semanticOk,
           warn: semanticWarn,
           err: semanticErr,

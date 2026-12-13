@@ -16,7 +16,7 @@ import '../theme/tokens.dart';
 import '../../app/providers.dart';
 
 int quantizeCoverBucketPx(int rawPx) =>
-    rawPx <= 280 ? 256 : (rawPx <= 520 ? 384 : 640);
+    rawPx <= 128 ? 128 : (rawPx <= 280 ? 256 : (rawPx <= 520 ? 384 : 640));
 
 /// Cover image widget using CoverSizes tokens with graceful fallback & rounded corners.
 class CoverArtView extends ConsumerWidget {
@@ -53,7 +53,7 @@ class CoverArtView extends ConsumerWidget {
         color: c.card,
         shape: isCircular ? BoxShape.circle : BoxShape.rectangle,
         borderRadius: isCircular ? null : BorderRadius.circular(radius),
-        border: Border.all(color: c.line),
+        border: (!isCircular && radius <= 0) ? null : Border.all(color: c.line),
       ),
       alignment: Alignment.center,
       child: Icon(
@@ -104,8 +104,264 @@ class CoverArtView extends ConsumerWidget {
   }
 }
 
+/// Playlist artwork: renders explicit playlist `coverArt` (e.g. Onzoku `pl-<id>`)
+/// when present, otherwise a crisp 2×2 collage from [fallbackCoverIds] or
+/// [playlist.entries], or a single cover / music icon placeholder.
+class PlaylistCoverArt extends StatelessWidget {
+  const PlaylistCoverArt({
+    super.key,
+    required this.playlist,
+    this.size = 40,
+    this.borderRadius = 6,
+    this.fallbackCoverIds = const [],
+  });
+
+  final Playlist playlist;
+  final double size;
+  final double borderRadius;
+  final List<String> fallbackCoverIds;
+
+  List<String> _resolveFallbackCovers() {
+    final seen = <String>{};
+    final out = <String>[];
+    void addId(String raw) {
+      final id = raw.trim();
+      if (id.isNotEmpty && seen.add(id)) {
+        out.add(id);
+      }
+    }
+
+    for (final id in fallbackCoverIds) {
+      addId(id);
+      if (out.length >= 4) return out;
+    }
+    for (final t in playlist.entries) {
+      final id = t.coverArt.isNotEmpty
+          ? t.coverArt
+          : (t.albumId.isNotEmpty ? 'al-${t.albumId}' : '');
+      addId(id);
+      if (out.length >= 4) return out;
+    }
+    return out;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (playlist.coverArt.isNotEmpty) {
+      return CoverArtView(
+        coverIdOrUrl: playlist.coverArt,
+        size: size,
+        radius: borderRadius,
+        fallbackIcon: LucideIcons.listMusic,
+      );
+    }
+
+    final covers = _resolveFallbackCovers();
+    if (covers.length >= 2) {
+      final half = size / 2;
+      final slots = covers.length == 2
+          ? [covers[0], covers[1], covers[1], covers[0]]
+          : [
+              covers[0],
+              covers[1],
+              covers[2 % covers.length],
+              covers[3 % covers.length],
+            ];
+      final collage = SizedBox(
+        width: size,
+        height: size,
+        child: Column(
+          children: [
+            Row(
+              children: [
+                CoverArtView(
+                  coverIdOrUrl: slots[0],
+                  size: half,
+                  radius: 0,
+                  fallbackIcon: LucideIcons.listMusic,
+                ),
+                CoverArtView(
+                  coverIdOrUrl: slots[1],
+                  size: half,
+                  radius: 0,
+                  fallbackIcon: LucideIcons.listMusic,
+                ),
+              ],
+            ),
+            Row(
+              children: [
+                CoverArtView(
+                  coverIdOrUrl: slots[2],
+                  size: half,
+                  radius: 0,
+                  fallbackIcon: LucideIcons.listMusic,
+                ),
+                CoverArtView(
+                  coverIdOrUrl: slots[3],
+                  size: half,
+                  radius: 0,
+                  fallbackIcon: LucideIcons.listMusic,
+                ),
+              ],
+            ),
+          ],
+        ),
+      );
+      if (borderRadius <= 0) return collage;
+      return ClipRRect(
+        borderRadius: BorderRadius.circular(borderRadius),
+        child: collage,
+      );
+    }
+
+    return CoverArtView(
+      coverIdOrUrl: covers.isNotEmpty ? covers.first : '',
+      size: size,
+      radius: borderRadius,
+      fallbackIcon: LucideIcons.listMusic,
+    );
+  }
+}
+
+/// Lightweight 3-bar animated playing indicator respecting reduced-motion settings.
+class PlayingIndicator extends StatefulWidget {
+  const PlayingIndicator({
+    super.key,
+    this.isPlaying = true,
+    this.color,
+    this.size = 14,
+  });
+
+  final bool isPlaying;
+  final Color? color;
+  final double size;
+
+  @override
+  State<PlayingIndicator> createState() => _PlayingIndicatorState();
+}
+
+class _PlayingIndicatorState extends State<PlayingIndicator>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _ctrl;
+  bool _reduceMotion = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _ctrl = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 900),
+    );
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _reduceMotion = MediaQuery.disableAnimationsOf(context);
+    _syncAnimation();
+  }
+
+  @override
+  void didUpdateWidget(covariant PlayingIndicator oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.isPlaying != widget.isPlaying) {
+      _syncAnimation();
+    }
+  }
+
+  void _syncAnimation() {
+    if (widget.isPlaying && !_reduceMotion) {
+      if (!_ctrl.isAnimating) {
+        unawaited(_ctrl.repeat());
+      }
+    } else {
+      _ctrl.stop();
+    }
+  }
+
+  @override
+  void dispose() {
+    _ctrl.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final barColor = widget.color ?? context.colors.accent;
+    return SizedBox(
+      width: widget.size,
+      height: widget.size,
+      child: AnimatedBuilder(
+        animation: _ctrl,
+        builder: (context, _) => CustomPaint(
+          painter: _PlayingBarsPainter(
+            progress: _ctrl.value,
+            color: barColor,
+            animated: widget.isPlaying && !_reduceMotion,
+            isPlaying: widget.isPlaying,
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _PlayingBarsPainter extends CustomPainter {
+  const _PlayingBarsPainter({
+    required this.progress,
+    required this.color,
+    required this.animated,
+    required this.isPlaying,
+  });
+
+  final double progress;
+  final Color color;
+  final bool animated;
+  final bool isPlaying;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final paint = Paint()
+      ..color = color
+      ..style = PaintingStyle.fill
+      ..isAntiAlias = true;
+
+    final barWidth = size.width * 0.22;
+    final gap = (size.width - barWidth * 3) / 2;
+    final radius = Radius.circular(barWidth * 0.5);
+
+    final List<double> heights;
+    if (animated) {
+      final phase = progress * 2 * math.pi;
+      heights = [
+        0.26 + 0.74 * (0.5 + 0.5 * math.sin(phase)),
+        0.26 + 0.74 * (0.5 + 0.5 * math.sin(phase + 2.1)),
+        0.26 + 0.74 * (0.5 + 0.5 * math.sin(phase + 4.2)),
+      ];
+    } else if (isPlaying) {
+      heights = const [0.48, 0.88, 0.62];
+    } else {
+      heights = const [0.30, 0.50, 0.36];
+    }
+
+    for (var i = 0; i < 3; i++) {
+      final x = i * (barWidth + gap);
+      final h = (size.height * heights[i]).clamp(barWidth, size.height);
+      final rect = Rect.fromLTWH(x, size.height - h, barWidth, h);
+      canvas.drawRRect(RRect.fromRectAndRadius(rect, radius), paint);
+    }
+  }
+
+  @override
+  bool shouldRepaint(covariant _PlayingBarsPainter old) =>
+      old.progress != progress ||
+      old.color != color ||
+      old.animated != animated ||
+      old.isPlaying != isPlaying;
+}
+
 /// Track row supporting optional cover thumbnails.
-class TrackRowTile extends StatelessWidget {
+class TrackRowTile extends StatefulWidget {
   const TrackRowTile({
     super.key,
     required this.track,
@@ -132,23 +388,117 @@ class TrackRowTile extends StatelessWidget {
   final void Function(Offset globalPos)? onMenuPressed;
 
   @override
+  State<TrackRowTile> createState() => _TrackRowTileState();
+}
+
+class _TrackRowTileState extends State<TrackRowTile> {
+  bool _hovered = false;
+
+  @override
   Widget build(BuildContext context) {
     final c = context.colors;
+    final track = widget.track;
+    final isActive = widget.isActive;
+    final isPlaying = widget.isPlaying;
+    final supportsHover = isDesktopOS || kIsWeb;
+    final showHoverAffordance =
+        supportsHover && _hovered && widget.onTap != null;
     final coverId = track.coverArt.isNotEmpty
         ? track.coverArt
         : (track.albumId.isNotEmpty ? 'al-${track.albumId}' : '');
     final hasMenu =
-        onMenuPressed != null ||
-        onPlayNext != null ||
-        onAddToQueue != null ||
-        onOpenAlbum != null;
-    return InkWell(
+        widget.onMenuPressed != null ||
+        widget.onPlayNext != null ||
+        widget.onAddToQueue != null ||
+        widget.onOpenAlbum != null;
+
+    Widget leadingIndex() {
+      if (showHoverAffordance) {
+        return Icon(
+          isActive && isPlaying
+              ? Icons.pause_rounded
+              : Icons.play_arrow_rounded,
+          size: 17,
+          color: isActive ? c.accent : c.text,
+        );
+      }
+      if (isActive) {
+        return isPlaying
+            ? Center(
+                child: PlayingIndicator(
+                  isPlaying: true,
+                  color: c.accent,
+                  size: 14,
+                ),
+              )
+            : Icon(
+                Icons.play_arrow_rounded,
+                size: 16,
+                color: c.accent,
+              );
+      }
+      return Text(
+        widget.index.toString(),
+        textAlign: TextAlign.center,
+        style: TextStyle(
+          color: c.text.withValues(alpha: 0.65),
+          fontSize: 13,
+          fontFeatures: const [FontFeature.tabularFigures()],
+        ),
+      );
+    }
+
+    Widget coverWidget() {
+      final art = CoverArtView(
+        coverIdOrUrl: coverId,
+        size: CoverSizes.row,
+        radius: 7,
+      );
+      if (widget.index != null || (!showHoverAffordance && !isActive)) {
+        return art;
+      }
+      return SizedBox(
+        width: CoverSizes.row,
+        height: CoverSizes.row,
+        child: Stack(
+          fit: StackFit.expand,
+          children: [
+            art,
+            DecoratedBox(
+              decoration: BoxDecoration(
+                color: Colors.black.withValues(
+                  alpha: showHoverAffordance ? 0.52 : 0.40,
+                ),
+                borderRadius: BorderRadius.circular(7),
+              ),
+              child: Center(
+                child: showHoverAffordance
+                    ? Icon(
+                        isActive && isPlaying
+                            ? Icons.pause_rounded
+                            : Icons.play_arrow_rounded,
+                        size: 20,
+                        color: Colors.white,
+                      )
+                    : PlayingIndicator(
+                        isPlaying: isPlaying,
+                        color: c.accent,
+                        size: 14,
+                      ),
+              ),
+            ),
+          ],
+        ),
+      );
+    }
+
+    final tile = InkWell(
       borderRadius: BorderRadius.circular(AppTokens.radiusMd),
-      onTap: onTap == null
+      onTap: widget.onTap == null
           ? null
           : () {
               AppHaptics.light();
-              onTap!();
+              widget.onTap!();
             },
       child: Container(
         decoration: isActive
@@ -167,33 +517,13 @@ class TrackRowTile extends StatelessWidget {
         ),
         child: Row(
           children: [
-            if (index != null)
+            if (widget.index != null)
               SizedBox(
                 width: 32,
-                child: isActive
-                    ? Icon(
-                        isPlaying
-                            ? LucideIcons.volume2
-                            : Icons.play_arrow_rounded,
-                        size: 16,
-                        color: c.accent,
-                      )
-                    : Text(
-                        index.toString(),
-                        textAlign: TextAlign.center,
-                        style: TextStyle(
-                          color: c.text.withValues(alpha: 0.65),
-                          fontSize: 13,
-                          fontFeatures: const [FontFeature.tabularFigures()],
-                        ),
-                      ),
+                child: leadingIndex(),
               ),
-            if (showCover) ...[
-              CoverArtView(
-                coverIdOrUrl: coverId,
-                size: CoverSizes.row,
-                radius: 7,
-              ),
+            if (widget.showCover) ...[
+              coverWidget(),
               const SizedBox(width: AppTokens.spaceMd),
             ],
             Expanded(
@@ -213,7 +543,7 @@ class TrackRowTile extends StatelessWidget {
                   ),
                   const SizedBox(height: 2),
                   Text(
-                    showCover && track.album.isNotEmpty
+                    widget.showCover && track.album.isNotEmpty
                         ? '${track.formattedArtist} · ${track.album}'
                         : (track.formattedArtist.isNotEmpty
                             ? track.formattedArtist
@@ -237,7 +567,7 @@ class TrackRowTile extends StatelessWidget {
                 fontFeatures: const [FontFeature.tabularFigures()],
               ),
             ),
-            if (hasMenu && onMenuPressed != null)
+            if (hasMenu && widget.onMenuPressed != null)
               Builder(
                 builder: (btnCtx) => IconButton(
                   tooltip: 'Track options',
@@ -252,7 +582,7 @@ class TrackRowTile extends StatelessWidget {
                     final pos = box != null
                         ? box.localToGlobal(box.size.center(Offset.zero))
                         : Offset.zero;
-                    onMenuPressed!(pos);
+                    widget.onMenuPressed!(pos);
                   },
                 ),
               )
@@ -268,28 +598,28 @@ class TrackRowTile extends StatelessWidget {
                 onSelected: (value) {
                   switch (value) {
                     case 'play':
-                      onTap?.call();
+                      widget.onTap?.call();
                     case 'next':
-                      onPlayNext?.call();
+                      widget.onPlayNext?.call();
                     case 'queue':
-                      onAddToQueue?.call();
+                      widget.onAddToQueue?.call();
                     case 'album':
-                      onOpenAlbum?.call();
+                      widget.onOpenAlbum?.call();
                   }
                 },
                 itemBuilder: (_) => [
                   const PopupMenuItem(value: 'play', child: Text('Play')),
-                  if (onPlayNext != null)
+                  if (widget.onPlayNext != null)
                     const PopupMenuItem(
                       value: 'next',
                       child: Text('Play next'),
                     ),
-                  if (onAddToQueue != null)
+                  if (widget.onAddToQueue != null)
                     const PopupMenuItem(
                       value: 'queue',
                       child: Text('Add to queue'),
                     ),
-                  if (onOpenAlbum != null)
+                  if (widget.onOpenAlbum != null)
                     const PopupMenuItem(
                       value: 'album',
                       child: Text('Go to album'),
@@ -299,6 +629,13 @@ class TrackRowTile extends StatelessWidget {
           ],
         ),
       ),
+    );
+
+    if (!supportsHover) return tile;
+    return MouseRegion(
+      onEnter: (_) => setState(() => _hovered = true),
+      onExit: (_) => setState(() => _hovered = false),
+      child: tile,
     );
   }
 }
@@ -317,12 +654,16 @@ class AlbumCard extends StatefulWidget {
     super.key,
     required this.album,
     required this.onTap,
+    this.onPlay,
+    this.onPlayNext,
     this.onContextMenu,
     this.coverSize = CoverSizes.homeCard,
   });
 
   final Album album;
   final VoidCallback onTap;
+  final VoidCallback? onPlay;
+  final VoidCallback? onPlayNext;
   final ValueChanged<Offset>? onContextMenu;
   final double coverSize;
 
@@ -336,6 +677,7 @@ class _AlbumCardState extends State<AlbumCard> {
   @override
   Widget build(BuildContext context) {
     final c = context.colors;
+    final supportsHover = isDesktopOS || kIsWeb;
     final cover = CoverArtView(
       coverIdOrUrl: widget.album.coverArt.isNotEmpty
           ? widget.album.coverArt
@@ -343,7 +685,78 @@ class _AlbumCardState extends State<AlbumCard> {
       size: widget.coverSize,
       radius: AppTokens.radiusMd,
     );
-    final coverWithHover = isDesktopOS
+    final coverContent = (supportsHover && widget.onPlay != null)
+        ? SizedBox(
+            width: widget.coverSize,
+            height: widget.coverSize,
+            child: Stack(
+              fit: StackFit.expand,
+              children: [
+                cover,
+                IgnorePointer(
+                  child: AnimatedOpacity(
+                    opacity: _hovered ? 1.0 : 0.0,
+                    duration: AppTokens.uiMotion,
+                    child: DecoratedBox(
+                      decoration: BoxDecoration(
+                        borderRadius: BorderRadius.circular(AppTokens.radiusMd),
+                        gradient: LinearGradient(
+                          begin: Alignment.topCenter,
+                          end: Alignment.bottomCenter,
+                          colors: [
+                            Colors.transparent,
+                            Colors.black.withValues(alpha: 0.45),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+                Positioned(
+                  right: 8,
+                  bottom: 8,
+                  child: IgnorePointer(
+                    ignoring: !_hovered,
+                    child: AnimatedOpacity(
+                      opacity: _hovered ? 1.0 : 0.0,
+                      duration: AppTokens.uiMotion,
+                      child: AnimatedScale(
+                        scale: _hovered ? 1.0 : 0.88,
+                        duration: AppTokens.uiMotion,
+                        curve: Curves.easeOutCubic,
+                        child: Tooltip(
+                          message: 'Play',
+                          child: Material(
+                            color: c.accent,
+                            shape: const CircleBorder(),
+                            elevation: 4,
+                            child: InkWell(
+                              customBorder: const CircleBorder(),
+                              onTap: () {
+                                AppHaptics.light();
+                                widget.onPlay!();
+                              },
+                              child: SizedBox(
+                                width: 38,
+                                height: 38,
+                                child: Icon(
+                                  Icons.play_arrow_rounded,
+                                  size: 22,
+                                  color: c.onAccent,
+                                ),
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          )
+        : cover;
+    final coverWithHover = supportsHover
         ? DecoratedBox(
             position: DecorationPosition.foreground,
             decoration: BoxDecoration(
@@ -364,9 +777,9 @@ class _AlbumCardState extends State<AlbumCard> {
                     ]
                   : null,
             ),
-            child: cover,
+            child: coverContent,
           )
-        : cover;
+        : coverContent;
 
     final interactive = GestureDetector(
       onSecondaryTapDown: widget.onContextMenu == null
@@ -394,7 +807,7 @@ class _AlbumCardState extends State<AlbumCard> {
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
               style: TextStyle(
-                color: (isDesktopOS && _hovered) ? c.accent : c.text,
+                color: (supportsHover && _hovered) ? c.accent : c.text,
                 fontSize: 13.5,
                 fontWeight: FontWeight.w600,
               ),
@@ -413,7 +826,7 @@ class _AlbumCardState extends State<AlbumCard> {
 
     return SizedBox(
       width: widget.coverSize,
-      child: isDesktopOS
+      child: supportsHover
           ? MouseRegion(
               onEnter: (_) => setState(() => _hovered = true),
               onExit: (_) => setState(() => _hovered = false),
@@ -555,6 +968,144 @@ class SkeletonCardRow extends StatelessWidget {
   }
 }
 
+class SkeletonAlbumGrid extends StatelessWidget {
+  const SkeletonAlbumGrid({super.key, this.itemCount = 12});
+  final int itemCount;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.colors;
+    return GridView.builder(
+      shrinkWrap: true,
+      physics: const NeverScrollableScrollPhysics(),
+      padding: const EdgeInsets.all(AppTokens.spaceLg),
+      gridDelegate: const SliverGridDelegateWithMaxCrossAxisExtent(
+        maxCrossAxisExtent: 205,
+        mainAxisSpacing: AppTokens.spaceLg,
+        crossAxisSpacing: AppTokens.spaceLg,
+        childAspectRatio: 0.74,
+      ),
+      itemCount: itemCount,
+      itemBuilder: (_, _) => Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          AspectRatio(
+            aspectRatio: 1,
+            child: Container(
+              decoration: BoxDecoration(
+                color: c.elevated,
+                borderRadius: BorderRadius.circular(AppTokens.radiusMd),
+              ),
+            ),
+          ),
+          const SizedBox(height: 8),
+          FractionallySizedBox(
+            widthFactor: 0.78,
+            child: Container(
+              height: 12,
+              decoration: BoxDecoration(
+                color: c.elevated,
+                borderRadius: BorderRadius.circular(4),
+              ),
+            ),
+          ),
+          const SizedBox(height: 6),
+          FractionallySizedBox(
+            widthFactor: 0.52,
+            child: Container(
+              height: 10,
+              decoration: BoxDecoration(
+                color: c.elevated.withValues(alpha: 0.65),
+                borderRadius: BorderRadius.circular(4),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class SkeletonTrackList extends StatelessWidget {
+  const SkeletonTrackList({super.key, this.itemCount = 10});
+  final int itemCount;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.colors;
+    return ListView.separated(
+      shrinkWrap: true,
+      physics: const NeverScrollableScrollPhysics(),
+      padding: const EdgeInsets.symmetric(
+        horizontal: AppTokens.spaceLg,
+        vertical: AppTokens.spaceSm,
+      ),
+      itemCount: itemCount,
+      separatorBuilder: (_, _) => const SizedBox(height: 6),
+      itemBuilder: (_, idx) {
+        final titleFactor = idx.isEven ? 0.62 : 0.48;
+        final subFactor = idx.isEven ? 0.36 : 0.44;
+        return Padding(
+          padding: const EdgeInsets.symmetric(
+            horizontal: AppTokens.spaceMd,
+            vertical: 9,
+          ),
+          child: Row(
+            children: [
+              Container(
+                width: CoverSizes.row,
+                height: CoverSizes.row,
+                decoration: BoxDecoration(
+                  color: c.elevated,
+                  borderRadius: BorderRadius.circular(7),
+                ),
+              ),
+              const SizedBox(width: AppTokens.spaceMd),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    FractionallySizedBox(
+                      widthFactor: titleFactor,
+                      child: Container(
+                        height: 13,
+                        decoration: BoxDecoration(
+                          color: c.elevated,
+                          borderRadius: BorderRadius.circular(4),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(height: 6),
+                    FractionallySizedBox(
+                      widthFactor: subFactor,
+                      child: Container(
+                        height: 10,
+                        decoration: BoxDecoration(
+                          color: c.elevated.withValues(alpha: 0.65),
+                          borderRadius: BorderRadius.circular(4),
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(width: AppTokens.spaceSm),
+              Container(
+                width: 34,
+                height: 11,
+                decoration: BoxDecoration(
+                  color: c.elevated.withValues(alpha: 0.65),
+                  borderRadius: BorderRadius.circular(4),
+                ),
+              ),
+            ],
+          ),
+        );
+      },
+    );
+  }
+}
+
 class MarqueeSegment {
   const MarqueeSegment({
     required this.text,
@@ -617,6 +1168,7 @@ class _InteractiveMarqueeState extends State<InteractiveMarquee>
   late final AnimationController _ctrl;
   Timer? _pauseTimer;
   double _scrollDistance = 0;
+  bool _metricsSyncScheduled = false;
 
   @override
   void initState() {
@@ -644,16 +1196,21 @@ class _InteractiveMarqueeState extends State<InteractiveMarquee>
     if ((needed - _scrollDistance).abs() < 0.5) return;
     _scrollDistance = needed;
     _pauseTimer?.cancel();
-    _ctrl.stop();
-    _ctrl.value = 0;
-    if (needed > 0) {
-      final ms = ((needed / widget.pixelsPerSecond) * 1000).round().clamp(
-        1200,
-        60000,
-      );
-      _ctrl.duration = Duration(milliseconds: ms);
-      _scheduleStart();
-    }
+    if (_metricsSyncScheduled) return;
+    _metricsSyncScheduled = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _metricsSyncScheduled = false;
+      if (!mounted) return;
+      _ctrl.stop();
+      _ctrl.value = 0;
+      if (_scrollDistance > 0) {
+        final ms = ((_scrollDistance / widget.pixelsPerSecond) * 1000)
+            .round()
+            .clamp(1200, 60000);
+        _ctrl.duration = Duration(milliseconds: ms);
+        _scheduleStart();
+      }
+    });
   }
 
   String get _signature =>
@@ -702,7 +1259,7 @@ class _InteractiveMarqueeState extends State<InteractiveMarquee>
                 child: label,
               ),
             );
-      if (allowEllipsis && widget.segments.length == 1) {
+      if (allowEllipsis) {
         item = Flexible(child: item);
       }
       children.add(item);
@@ -714,6 +1271,7 @@ class _InteractiveMarqueeState extends State<InteractiveMarquee>
   Widget build(BuildContext context) {
     final baseStyle = DefaultTextStyle.of(context).style;
     final dir = Directionality.of(context);
+    final reduceMotion = MediaQuery.disableAnimationsOf(context);
     final painter = TextPainter(
       text: TextSpan(
         children: [
@@ -729,9 +1287,9 @@ class _InteractiveMarqueeState extends State<InteractiveMarquee>
     return LayoutBuilder(
       builder: (context, constraints) {
         final maxW = constraints.maxWidth;
-        if (!maxW.isFinite || painter.width <= maxW + 1) {
+        if (reduceMotion || !maxW.isFinite || painter.width <= maxW + 1) {
           _syncMetrics(painter.width, double.infinity);
-          return _buildRow(baseStyle, allowEllipsis: true);
+          return _buildRow(baseStyle, allowEllipsis: maxW.isFinite);
         }
 
         _syncMetrics(painter.width, maxW);
@@ -743,10 +1301,25 @@ class _InteractiveMarqueeState extends State<InteractiveMarquee>
               child: AnimatedBuilder(
                 animation: _ctrl,
                 builder: (context, child) {
+                  final scrolling = _ctrl.value > 0.001 && _ctrl.value < 0.999;
                   final dx = -_ctrl.value * _scrollDistance;
-                  return Transform.translate(
-                    offset: Offset(dx, 0),
-                    child: child,
+                  return ShaderMask(
+                    blendMode: BlendMode.dstIn,
+                    shaderCallback: (bounds) => LinearGradient(
+                      begin: Alignment.centerLeft,
+                      end: Alignment.centerRight,
+                      colors: [
+                        scrolling ? Colors.transparent : Colors.white,
+                        Colors.white,
+                        Colors.white,
+                        Colors.transparent,
+                      ],
+                      stops: const [0.0, 0.05, 0.92, 1.0],
+                    ).createShader(bounds),
+                    child: Transform.translate(
+                      offset: Offset(dx, 0),
+                      child: child,
+                    ),
                   );
                 },
                 child: OverflowBox(
@@ -758,7 +1331,7 @@ class _InteractiveMarqueeState extends State<InteractiveMarquee>
                     children: [
                       _buildRow(baseStyle),
                       SizedBox(width: widget.gap),
-                      _buildRow(baseStyle),
+                      ExcludeSemantics(child: _buildRow(baseStyle)),
                     ],
                   ),
                 ),

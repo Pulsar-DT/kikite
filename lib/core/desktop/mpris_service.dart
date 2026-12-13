@@ -1,11 +1,58 @@
 import 'dart:async';
+import 'dart:collection';
+import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
 
+import 'package:crypto/crypto.dart';
 import 'package:dbus/dbus.dart';
 import 'package:flutter/foundation.dart';
+import 'package:http/http.dart' as http;
+import 'package:kikite/core/logging/app_logger.dart';
+import 'package:path/path.dart' as p;
 
 import '../api/subsonic_models.dart';
 import '../audio/queue_engine.dart';
+
+const Set<String> _sensitiveArtQueryKeys = {
+  'p',
+  't',
+  's',
+  'apikey',
+  'password',
+  'pass',
+  'token',
+  'auth',
+  'secret',
+  'key',
+  'session',
+  'jwt',
+};
+
+void _logMprisDebug(String message) {
+  if (kDebugMode) {
+    debugPrint(AppLogger.redactText('[mpris] $message'));
+  }
+}
+
+/// Returns true when [artUrl] is an HTTP(S) URL that may carry credentials
+/// (such as a Subsonic `/rest/getCoverArt` endpoint or sensitive query params)
+/// and therefore must not be broadcast verbatim over D-Bus.
+bool isAuthenticatedMprisArtUrl(String? artUrl) {
+  if (artUrl == null || artUrl.isEmpty) return false;
+  final uri = Uri.tryParse(artUrl);
+  if (uri == null) return false;
+  final scheme = uri.scheme.toLowerCase();
+  if (scheme != 'http' && scheme != 'https') return false;
+  if (uri.userInfo.isNotEmpty) return true;
+  if (uri.path.toLowerCase().contains('/rest/getcoverart')) return true;
+  for (final key in uri.queryParametersAll.keys) {
+    if (_sensitiveArtQueryKeys.contains(key.toLowerCase())) {
+      return true;
+    }
+  }
+  return false;
+}
 
 /// Snapshot of player state exported over MPRIS D-Bus.
 @immutable
@@ -86,7 +133,14 @@ DBusObjectPath mprisTrackObjectPath(String? trackId) {
 }
 
 /// Builds the MPRIS `Metadata` `a{sv}` dictionary for [snapshot].
-Map<String, DBusValue> buildMprisMetadata(MprisPlayerSnapshot snapshot) {
+///
+/// When [resolvedArtUrl] is provided (for example, a locally cached `file://`
+/// URI), it takes precedence over [MprisPlayerSnapshot.artUrl]. Authenticated
+/// HTTP(S) URLs are never emitted directly over D-Bus.
+Map<String, DBusValue> buildMprisMetadata(
+  MprisPlayerSnapshot snapshot, {
+  String? resolvedArtUrl,
+}) {
   final track = snapshot.track;
   if (track == null) {
     return {'mpris:trackid': mprisTrackObjectPath(null)};
@@ -100,6 +154,14 @@ Map<String, DBusValue> buildMprisMetadata(MprisPlayerSnapshot snapshot) {
       ? snapshot.duration.inMicroseconds
       : (track.duration * 1000000);
 
+  final candidateArt = resolvedArtUrl ?? snapshot.artUrl;
+  final safeArtUrl =
+      (candidateArt != null &&
+          candidateArt.isNotEmpty &&
+          !isAuthenticatedMprisArtUrl(candidateArt))
+      ? candidateArt
+      : null;
+
   final map = <String, DBusValue>{
     'mpris:trackid': mprisTrackObjectPath(track.id),
     'mpris:length': DBusInt64(durationUs),
@@ -108,25 +170,42 @@ Map<String, DBusValue> buildMprisMetadata(MprisPlayerSnapshot snapshot) {
     if (track.album.isNotEmpty) 'xesam:album': DBusString(track.album),
     if (track.track > 0) 'xesam:trackNumber': DBusInt32(track.track),
     if (track.discNumber > 0) 'xesam:discNumber': DBusInt32(track.discNumber),
-    if (snapshot.artUrl != null && snapshot.artUrl!.isNotEmpty)
-      'mpris:artUrl': DBusString(snapshot.artUrl!),
+    if (safeArtUrl != null) 'mpris:artUrl': DBusString(safeArtUrl),
   };
   return map;
 }
 
 /// Exports `org.mpris.MediaPlayer2.kikite` on the Linux session D-Bus.
 class LinuxMprisService {
-  LinuxMprisService({required this.handlers});
+  LinuxMprisService({
+    required this.handlers,
+    http.Client? httpClient,
+    Directory? artCacheDir,
+  }) : _httpClient = httpClient ?? http.Client(),
+       _ownsHttpClient = httpClient == null,
+       _customArtCacheDir = artCacheDir;
 
   static const String busName = 'org.mpris.MediaPlayer2.kikite';
   static const String objectPath = '/org/mpris/MediaPlayer2';
   static const String rootInterface = 'org.mpris.MediaPlayer2';
   static const String playerInterface = 'org.mpris.MediaPlayer2.Player';
+  static const int _maxCachedArtFiles = 20;
+  static const int _maxArtBytes = 10 * 1024 * 1024;
 
   final MprisCommandHandlers handlers;
+  final http.Client _httpClient;
+  final bool _ownsHttpClient;
+  final Directory? _customArtCacheDir;
+  Directory? _resolvedArtCacheDir;
+  Future<Directory?>? _artCacheDirFuture;
+  final LinkedHashMap<String, String> _artUrlCache =
+      LinkedHashMap<String, String>();
+  final Map<String, Future<String?>> _inFlightArtFetches = {};
+
   DBusClient? _client;
   _MprisDBusObject? _object;
   MprisPlayerSnapshot _snapshot = const MprisPlayerSnapshot();
+  String? _effectiveArtUrl;
   DateTime _positionAnchorTime = DateTime.now();
   bool _started = false;
   bool _disposed = false;
@@ -147,8 +226,9 @@ class LinuxMprisService {
       _client = client;
       _object = obj;
       _started = true;
-    } catch (_) {
+    } catch (e) {
       // Session D-Bus may be unavailable inside headless containers or tests.
+      _logMprisDebug('Session D-Bus unavailable; MPRIS disabled: $e');
       await _cleanupClient();
     }
   }
@@ -159,7 +239,10 @@ class LinuxMprisService {
     bool seeked = false,
   }) async {
     final prev = _snapshot;
+    final prevArtUrl = _effectiveArtUrl;
+    final nextArtUrl = _resolveArtUrlForEmit(next.artUrl);
     _snapshot = next;
+    _effectiveArtUrl = nextArtUrl;
     _positionAnchorTime = DateTime.now();
 
     final obj = _object;
@@ -184,9 +267,11 @@ class LinuxMprisService {
       changed['Volume'] = DBusDouble(next.volume.clamp(0.0, 1.0));
     }
     if (prev.track?.id != next.track?.id ||
-        prev.artUrl != next.artUrl ||
+        prevArtUrl != nextArtUrl ||
         prev.duration != next.duration) {
-      changed['Metadata'] = DBusDict.stringVariant(buildMprisMetadata(next));
+      changed['Metadata'] = DBusDict.stringVariant(
+        buildMprisMetadata(next, resolvedArtUrl: nextArtUrl),
+      );
       changed['CanSeek'] = DBusBoolean(
         next.track != null && next.duration > Duration.zero,
       );
@@ -200,14 +285,238 @@ class LinuxMprisService {
           playerInterface,
           changedProperties: changed,
         );
-      } catch (_) {}
+      } catch (e) {
+        _logMprisDebug('Failed to emit MPRIS PropertiesChanged: $e');
+      }
     }
     if (seeked) {
       try {
         await obj.emitSignal(playerInterface, 'Seeked', [
           DBusInt64(_effectivePositionUs()),
         ]);
-      } catch (_) {}
+      } catch (e) {
+        _logMprisDebug('Failed to emit MPRIS Seeked signal: $e');
+      }
+    }
+  }
+
+  String? _resolveArtUrlForEmit(String? rawArtUrl) {
+    if (rawArtUrl == null || rawArtUrl.isEmpty) return null;
+    if (!isAuthenticatedMprisArtUrl(rawArtUrl)) return rawArtUrl;
+
+    final cached = _artUrlCache[rawArtUrl];
+    if (cached != null) {
+      var exists = false;
+      try {
+        exists = File.fromUri(Uri.parse(cached)).existsSync();
+      } catch (e) {
+        _logMprisDebug('Failed to stat cached MPRIS art file: $e');
+      }
+      if (exists) {
+        _artUrlCache.remove(rawArtUrl);
+        _artUrlCache[rawArtUrl] = cached;
+        return cached;
+      }
+      _artUrlCache.remove(rawArtUrl);
+    }
+
+    if (!_disposed && !kIsWeb && !_inFlightArtFetches.containsKey(rawArtUrl)) {
+      unawaited(_cacheArtAndNotify(rawArtUrl));
+    }
+    return null;
+  }
+
+  Future<String?> _cacheArtAndNotify(String rawArtUrl) {
+    final existing = _inFlightArtFetches[rawArtUrl];
+    if (existing != null) return existing;
+
+    final future = _downloadAndCacheArt(rawArtUrl);
+    _inFlightArtFetches[rawArtUrl] = future;
+    return future.whenComplete(() {
+      if (identical(_inFlightArtFetches[rawArtUrl], future)) {
+        _inFlightArtFetches.remove(rawArtUrl);
+      }
+    });
+  }
+
+  Future<String?> _downloadAndCacheArt(String rawArtUrl) async {
+    try {
+      final uri = Uri.tryParse(rawArtUrl);
+      if (uri == null || _disposed) return null;
+
+      final streamed = await _httpClient
+          .send(http.Request('GET', uri))
+          .timeout(const Duration(seconds: 10));
+      if (_disposed) {
+        await streamed.stream.listen((_) {}, onError: (_) {}).cancel();
+        return null;
+      }
+      final contentLength = streamed.contentLength;
+      if (streamed.statusCode != 200 ||
+          (contentLength != null && contentLength > _maxArtBytes)) {
+        await streamed.stream.listen((_) {}, onError: (_) {}).cancel();
+        _logMprisDebug(
+          'Skipping MPRIS art cache for $rawArtUrl '
+          '(status=${streamed.statusCode}, contentLength=$contentLength)',
+        );
+        return null;
+      }
+
+      final builder = BytesBuilder(copy: false);
+      var totalBytes = 0;
+      var exceededLimit = false;
+      await for (final chunk in streamed.stream.timeout(
+        const Duration(seconds: 10),
+      )) {
+        if (_disposed) return null;
+        totalBytes += chunk.length;
+        if (totalBytes > _maxArtBytes) {
+          exceededLimit = true;
+          break;
+        }
+        builder.add(chunk);
+      }
+      if (_disposed || exceededLimit || totalBytes == 0) {
+        _logMprisDebug(
+          'Skipping MPRIS art cache for $rawArtUrl '
+          '(status=${streamed.statusCode}, bytes=$totalBytes, '
+          'exceeded=$exceededLimit)',
+        );
+        return null;
+      }
+      final bytes = builder.takeBytes();
+
+      final cacheDir = await _ensureArtCacheDir();
+      if (_disposed || cacheDir == null) return null;
+
+      final hash = sha256.convert(utf8.encode(rawArtUrl)).toString();
+      final ext = _artExtensionFromContentType(
+        streamed.headers['content-type'],
+      );
+      final finalPath = p.join(cacheDir.path, '$hash$ext');
+      final tmpFile = File('$finalPath.tmp');
+      await tmpFile.writeAsBytes(bytes, flush: true);
+      await _chmodPosix(tmpFile.path, '0600');
+      final finalFile = await tmpFile.rename(finalPath);
+      final fileUri = Uri.file(finalFile.path).toString();
+
+      _artUrlCache.remove(rawArtUrl);
+      _artUrlCache[rawArtUrl] = fileUri;
+      await _evictOverflowArtCache();
+
+      if (!_disposed &&
+          _started &&
+          _snapshot.artUrl == rawArtUrl &&
+          _effectiveArtUrl != fileUri) {
+        _effectiveArtUrl = fileUri;
+        final obj = _object;
+        if (obj != null) {
+          try {
+            await obj.emitPropertiesChanged(
+              playerInterface,
+              changedProperties: {
+                'Metadata': DBusDict.stringVariant(
+                  buildMprisMetadata(_snapshot, resolvedArtUrl: fileUri),
+                ),
+              },
+            );
+          } catch (e) {
+            _logMprisDebug('Failed to emit updated MPRIS art Metadata: $e');
+          }
+        }
+      }
+      return fileUri;
+    } catch (e) {
+      _logMprisDebug('Failed to cache MPRIS cover art for $rawArtUrl: $e');
+      return null;
+    }
+  }
+
+  Future<Directory?> _ensureArtCacheDir() {
+    final existing = _resolvedArtCacheDir;
+    if (existing != null && existing.existsSync()) {
+      return Future<Directory?>.value(existing);
+    }
+    final pending = _artCacheDirFuture;
+    if (pending != null) return pending;
+    final future = _createArtCacheDir();
+    _artCacheDirFuture = future;
+    return future.whenComplete(() {
+      if (identical(_artCacheDirFuture, future)) {
+        _artCacheDirFuture = null;
+      }
+    });
+  }
+
+  Future<Directory?> _createArtCacheDir() async {
+    if (_disposed) return null;
+    try {
+      final Directory dir;
+      if (_customArtCacheDir != null) {
+        dir = _customArtCacheDir;
+        if (!await dir.exists()) {
+          await dir.create(recursive: true);
+        }
+      } else {
+        dir = await Directory.systemTemp.createTemp('kikite_mpris_art_');
+      }
+      await _chmodPosix(dir.path, '0700');
+      if (_disposed) {
+        if (_customArtCacheDir == null) {
+          try {
+            await dir.delete(recursive: true);
+          } catch (e) {
+            _logMprisDebug(
+              'Ignoring error deleting MPRIS art cache dir after dispose: $e',
+            );
+          }
+        }
+        return null;
+      }
+      _resolvedArtCacheDir = dir;
+      return dir;
+    } catch (e) {
+      _logMprisDebug('Failed to prepare MPRIS art cache directory: $e');
+      return null;
+    }
+  }
+
+  Future<void> _evictOverflowArtCache() async {
+    while (_artUrlCache.length > _maxCachedArtFiles) {
+      final oldestKey = _artUrlCache.keys.first;
+      final oldestUri = _artUrlCache.remove(oldestKey);
+      if (oldestUri == null) continue;
+      try {
+        final file = File.fromUri(Uri.parse(oldestUri));
+        if (await file.exists()) {
+          await file.delete();
+        }
+      } catch (e) {
+        _logMprisDebug('Ignoring error evicting cached MPRIS art file: $e');
+      }
+    }
+  }
+
+  static String _artExtensionFromContentType(String? contentType) {
+    final lower = (contentType ?? '').toLowerCase();
+    if (lower.contains('image/png')) return '.png';
+    if (lower.contains('image/webp')) return '.webp';
+    if (lower.contains('image/gif')) return '.gif';
+    return '.jpg';
+  }
+
+  static Future<void> _chmodPosix(String path, String mode) async {
+    if (kIsWeb || Platform.isWindows) return;
+    try {
+      final result = await Process.run('chmod', [mode, path]);
+      if (result.exitCode != 0) {
+        _logMprisDebug(
+          'chmod $mode on $path exited with code ${result.exitCode}: '
+          '${result.stderr}',
+        );
+      }
+    } catch (e) {
+      _logMprisDebug('Ignoring chmod $mode error on $path: $e');
     }
   }
 
@@ -230,22 +539,46 @@ class LinuxMprisService {
     if (client != null && obj != null) {
       try {
         await client.unregisterObject(obj);
-      } catch (_) {}
+      } catch (e) {
+        _logMprisDebug('Ignoring error unregistering MPRIS object: $e');
+      }
     }
     if (client != null) {
       try {
         await client.releaseName(busName);
-      } catch (_) {}
+      } catch (e) {
+        _logMprisDebug('Ignoring error releasing MPRIS bus name: $e');
+      }
       try {
         await client.close();
-      } catch (_) {}
+      } catch (e) {
+        _logMprisDebug('Ignoring error closing MPRIS D-Bus client: $e');
+      }
     }
   }
 
-  /// Releases the D-Bus name and closes the session bus connection.
+  /// Releases the D-Bus name, closes the session bus connection, and removes
+  /// any private temporary cover-art cache created by this service.
   Future<void> dispose() async {
     _disposed = true;
+    _artUrlCache.clear();
+    _inFlightArtFetches.clear();
     await _cleanupClient();
+    if (_ownsHttpClient) {
+      _httpClient.close();
+    }
+    final dir = _resolvedArtCacheDir;
+    _resolvedArtCacheDir = null;
+    _artCacheDirFuture = null;
+    if (_customArtCacheDir == null && dir != null) {
+      try {
+        if (await dir.exists()) {
+          await dir.delete(recursive: true);
+        }
+      } catch (e) {
+        _logMprisDebug('Ignoring error removing MPRIS art cache dir: $e');
+      }
+    }
   }
 }
 
@@ -351,7 +684,9 @@ class _MprisDBusObject extends DBusObject {
       'LoopStatus': DBusString(s.loopStatus),
       'Rate': const DBusDouble(1.0),
       'Shuffle': DBusBoolean(s.shuffled),
-      'Metadata': DBusDict.stringVariant(buildMprisMetadata(s)),
+      'Metadata': DBusDict.stringVariant(
+        buildMprisMetadata(s, resolvedArtUrl: _service._effectiveArtUrl),
+      ),
       'Volume': DBusDouble(s.volume.clamp(0.0, 1.0)),
       'Position': DBusInt64(_service._effectivePositionUs()),
       'MinimumRate': const DBusDouble(1.0),

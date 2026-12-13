@@ -3,8 +3,19 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/foundation.dart';
+import 'package:kikite/core/logging/app_logger.dart';
 
 import '../api/subsonic_models.dart';
+
+void _logDiscordDebug(String message) {
+  if (kDebugMode) {
+    debugPrint(AppLogger.redactText('[discord-rpc] $message'));
+  }
+}
+
+void _logDiscordWarn(String message) {
+  debugPrint(AppLogger.redactText('[discord-rpc] WARN $message'));
+}
 
 /// Preferred cover art source priority for Discord Rich Presence.
 enum DiscordImagePriority {
@@ -112,7 +123,9 @@ Uint8List encodeDiscordIpcPacket(int op, Map<String, dynamic> payload) {
       if (decoded is Map<String, dynamic>) {
         packets.add(DiscordIpcPacket(op: op, payload: decoded));
       }
-    } catch (_) {}
+    } catch (e) {
+      _logDiscordWarn('Failed to decode Discord IPC packet (op=$op): $e');
+    }
     offset += 8 + len;
   }
   return (
@@ -313,7 +326,8 @@ class DiscordRpcService {
               FileSystemEntityType.unixDomainSock) {
             continue;
           }
-        } catch (_) {
+        } catch (e) {
+          _logDiscordDebug('Skipping unreadable Discord socket $path: $e');
           continue;
         }
         try {
@@ -345,7 +359,8 @@ class DiscordRpcService {
             onTimeout: () {},
           );
           return _socket != null;
-        } catch (_) {
+        } catch (e) {
+          _logDiscordDebug('Discord IPC connection failed on $path: $e');
           await disconnect();
         }
       }
@@ -378,7 +393,8 @@ class DiscordRpcService {
     try {
       sock.add(encodeDiscordIpcPacket(_opFrame, payload));
       await sock.flush();
-    } catch (_) {
+    } catch (e) {
+      _logDiscordWarn('Failed to send Discord IPC frame: $e');
       await disconnect();
     }
   }
@@ -399,7 +415,9 @@ class DiscordRpcService {
     if (sock != null) {
       try {
         await sock.close();
-      } catch (_) {}
+      } catch (e) {
+        _logDiscordDebug('Ignoring error closing Discord IPC socket: $e');
+      }
     }
   }
 

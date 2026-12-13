@@ -4,15 +4,17 @@ import 'dart:io';
 import 'package:flutter/foundation.dart';
 import 'package:media_kit/media_kit.dart';
 
+import '../logging/app_logger.dart';
 import 'playback_quality.dart';
 import 'player_service.dart';
 import 'queue_engine.dart';
 
 /// Desktop/Linux/Windows playback engine powered by `media_kit` (libmpv).
 class MediaKitPlayerService implements PlayerService {
-  MediaKitPlayerService({Player? player})
+  MediaKitPlayerService({Player? player, this._logger})
     : _injectedPlayer = player != null,
       _player = _initAndCreatePlayer(player) {
+    _logInfo('[media_kit] Player initialized (injected=$_injectedPlayer)');
     _bindPlayer(_player);
   }
 
@@ -33,12 +35,17 @@ class MediaKitPlayerService implements PlayerService {
         if (File(path).existsSync()) {
           try {
             MediaKit.ensureInitialized(libmpv: path);
+            debugPrint('[media_kit] Initialized libmpv from $path');
             return;
-          } catch (_) {}
+          } catch (e) {
+            // Candidate libmpv path failed to load; try the next candidate.
+            debugPrint('[media_kit] libmpv init failed for $path: $e');
+          }
         }
       }
     }
     MediaKit.ensureInitialized();
+    debugPrint('[media_kit] Initialized libmpv (default library path)');
   }
 
   static Player _initAndCreatePlayer(Player? injected) {
@@ -53,6 +60,7 @@ class MediaKitPlayerService implements PlayerService {
   }
 
   final bool _injectedPlayer;
+  final AppLogger? _logger;
   Player _player;
   final List<PlaybackTrackSource> _sources = [];
   Duration _activeStartOffset = Duration.zero;
@@ -60,7 +68,35 @@ class MediaKitPlayerService implements PlayerService {
   ReplayGainMode _replayGainMode = ReplayGainMode.auto;
   bool _gaplessEnabled = true;
   bool _suppressStreamEvents = false;
+  int? _lastLoggedPlaylistIndex;
   Future<void> Function(Duration position)? _onSeekBeforeOffset;
+
+  void _logInfo(String message) {
+    final l = _logger;
+    if (l != null) {
+      l.info(message);
+    } else {
+      debugPrint(message);
+    }
+  }
+
+  void _logWarn(String message) {
+    final l = _logger;
+    if (l != null) {
+      l.warn(message);
+    } else {
+      debugPrint(message);
+    }
+  }
+
+  void _logError(String message) {
+    final l = _logger;
+    if (l != null) {
+      l.error(message);
+    } else {
+      debugPrint(message);
+    }
+  }
 
   final List<StreamSubscription<Object?>> _subs = [];
   final StreamController<bool> _playingController =
@@ -98,11 +134,20 @@ class MediaKitPlayerService implements PlayerService {
     _subs.add(
       target.stream.playlist.listen((playlist) {
         _syncActiveOffset(index: playlist.index);
+        String? uid;
+        if (playlist.index >= 0 && playlist.index < playlist.medias.length) {
+          uid = playlist.medias[playlist.index].extras?['uid'] as String?;
+        }
+        if (playlist.index != _lastLoggedPlaylistIndex &&
+            playlist.medias.isNotEmpty) {
+          _lastLoggedPlaylistIndex = playlist.index;
+          _logInfo(
+            '[media_kit] Playlist index transition -> '
+            '${playlist.index}/${playlist.medias.length}'
+            '${uid != null ? ' (uid=$uid)' : ''}',
+          );
+        }
         if (!_indexController.isClosed) {
-          String? uid;
-          if (playlist.index >= 0 && playlist.index < playlist.medias.length) {
-            uid = playlist.medias[playlist.index].extras?['uid'] as String?;
-          }
           _indexController.add(EngineIndexEvent(index: playlist.index, uid: uid));
         }
       }),
@@ -147,6 +192,10 @@ class MediaKitPlayerService implements PlayerService {
     );
     _subs.add(
       target.stream.error.listen((err) {
+        final trimmed = err.trim();
+        if (trimmed.isNotEmpty) {
+          _logError('[media_kit] Engine error: $trimmed');
+        }
         if (!_errorController.isClosed) _errorController.add(err);
       }),
     );
@@ -380,6 +429,10 @@ class MediaKitPlayerService implements PlayerService {
       return false;
     }
     final safeIdx = initialIndex.clamp(0, sources.length - 1);
+    _logInfo(
+      '[media_kit] Handoff started '
+      '(index=$safeIdx/${sources.length}, pos=${streamPosition.inSeconds}s)',
+    );
     final standby = _initAndCreatePlayer(null);
     try {
       await standby.setVolume(0.0);
@@ -409,6 +462,7 @@ class MediaKitPlayerService implements PlayerService {
             .timeout(const Duration(seconds: 15), onTimeout: () => false);
       }
       if (isCancelled?.call() == true) {
+        _logWarn('[media_kit] Handoff cancelled before swap (index=$safeIdx)');
         await standby.dispose();
         return false;
       }
@@ -435,6 +489,7 @@ class MediaKitPlayerService implements PlayerService {
       }
 
       if (isCancelled?.call() == true) {
+        _logWarn('[media_kit] Handoff cancelled after wait (index=$safeIdx)');
         await standby.dispose();
         return false;
       }
@@ -461,11 +516,29 @@ class MediaKitPlayerService implements PlayerService {
       if (!_bufferController.isClosed) {
         _bufferController.add(buffer);
       }
+      _logInfo(
+        '[media_kit] Handoff completed -> swapped to standby player '
+        '(index=$safeIdx, play=$activeStillPlaying)',
+      );
 
-      unawaited(oldPlayer.pause().then((_) => oldPlayer.dispose()).catchError((_) {}));
+      unawaited(
+        oldPlayer
+            .pause()
+            .then((_) => oldPlayer.dispose())
+            .catchError((Object e) {
+              // Retired player teardown error; active playback already moved to standby.
+              _logWarn('[media_kit] Old player teardown failed: $e');
+            }),
+      );
       return true;
-    } catch (_) {
-      unawaited(standby.dispose().catchError((_) {}));
+    } catch (e) {
+      _logWarn('[media_kit] Handoff failed: $e');
+      unawaited(
+        standby.dispose().catchError((Object disposeErr) {
+          // Ignore teardown error from aborted standby player.
+          _logWarn('[media_kit] Standby dispose failed: $disposeErr');
+        }),
+      );
       return false;
     }
   }
@@ -521,7 +594,7 @@ class MediaKitPlayerService implements PlayerService {
         // ignore: avoid_dynamic_calls
         await (platform as dynamic).setProperty(key, value);
       } catch (e) {
-        debugPrint('media_kit $key property failed: $e');
+        _logWarn('[media_kit] Property "$key"="$value" failed: $e');
       }
     }
   }
@@ -529,17 +602,17 @@ class MediaKitPlayerService implements PlayerService {
   @override
   Future<void> setReplayGain(ReplayGainMode mode) {
     _replayGainMode = mode;
-    return _setPlayerProperty(
-      _player,
-      'replaygain',
-      mode == ReplayGainMode.auto ? 'track' : 'no',
-    );
+    final val = mode == ReplayGainMode.auto ? 'track' : 'no';
+    _logInfo('[media_kit] ReplayGain property -> $val (mode=${mode.id})');
+    return _setPlayerProperty(_player, 'replaygain', val);
   }
 
   @override
   Future<void> setGapless(bool enabled) {
     _gaplessEnabled = enabled;
-    return _setPlayerProperty(_player, 'gapless-audio', enabled ? 'yes' : 'no');
+    final val = enabled ? 'yes' : 'no';
+    _logInfo('[media_kit] Gapless property -> $val');
+    return _setPlayerProperty(_player, 'gapless-audio', val);
   }
 
   @override
