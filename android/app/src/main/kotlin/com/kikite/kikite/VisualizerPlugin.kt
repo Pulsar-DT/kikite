@@ -1,0 +1,247 @@
+package com.kikite.kikite
+
+import android.media.audiofx.Visualizer
+import android.os.Handler
+import android.os.Looper
+import android.os.SystemClock
+import io.flutter.plugin.common.BinaryMessenger
+import io.flutter.plugin.common.EventChannel
+import io.flutter.plugin.common.MethodCall
+import io.flutter.plugin.common.MethodChannel
+import kotlin.math.exp
+import kotlin.math.hypot
+import kotlin.math.ln
+import kotlin.math.log10
+import kotlin.math.max
+import kotlin.math.min
+import kotlin.math.pow
+
+/**
+ * Native Android real-time FFT audio visualizer backed by [Visualizer].
+ *
+ * Exposes:
+ * - `MethodChannel("kikite/visualizer_ctrl")` with `start(sessionId)` / `stop()`
+ * - `EventChannel("kikite/visualizer")` streaming 24 log-spaced bands (`0.0..1.0`)
+ *
+ * All [Visualizer] operations are wrapped in `try/catch` so missing `RECORD_AUDIO`
+ * permission or OEM audio HAL rejections degrade silently without ever crashing
+ * or interrupting playback.
+ */
+class VisualizerPlugin(messenger: BinaryMessenger) :
+    MethodChannel.MethodCallHandler,
+    EventChannel.StreamHandler {
+
+    companion object {
+        private const val CTRL_CHANNEL = "kikite/visualizer_ctrl"
+        private const val EVENT_CHANNEL = "kikite/visualizer"
+        private const val BAND_COUNT = 24
+        private const val MIN_HZ = 40.0
+        private const val MAX_HZ = 16000.0
+        private const val MIN_EMIT_INTERVAL_MS = 24L
+    }
+
+    private val methodChannel = MethodChannel(messenger, CTRL_CHANNEL)
+    private val eventChannel = EventChannel(messenger, EVENT_CHANNEL)
+    private val mainHandler = Handler(Looper.getMainLooper())
+
+    @Volatile
+    private var eventSink: EventChannel.EventSink? = null
+    private var visualizer: Visualizer? = null
+    private var activeSessionId: Int = -1
+    private var lastEmitMs: Long = 0L
+
+    init {
+        methodChannel.setMethodCallHandler(this)
+        eventChannel.setStreamHandler(this)
+    }
+
+    override fun onMethodCall(call: MethodCall, result: MethodChannel.Result) {
+        when (call.method) {
+            "start" -> {
+                val sessionId = call.argument<Int>("sessionId") ?: 0
+                val ok = startVisualizer(sessionId)
+                result.success(ok)
+            }
+            "stop" -> {
+                stopVisualizer()
+                result.success(null)
+            }
+            else -> result.notImplemented()
+        }
+    }
+
+    override fun onListen(arguments: Any?, events: EventChannel.EventSink?) {
+        eventSink = events
+    }
+
+    override fun onCancel(arguments: Any?) {
+        eventSink = null
+    }
+
+    private fun startVisualizer(sessionId: Int): Boolean {
+        if (visualizer != null && activeSessionId == sessionId) {
+            return try {
+                if (visualizer?.enabled != true) {
+                    visualizer?.enabled = true
+                }
+                true
+            } catch (_: SecurityException) {
+                stopVisualizer()
+                false
+            } catch (_: RuntimeException) {
+                stopVisualizer()
+                false
+            }
+        }
+
+        stopVisualizer()
+
+        return try {
+            val v = Visualizer(sessionId)
+            v.enabled = false
+            val range = Visualizer.getCaptureSizeRange()
+            val maxSize = if (range.size >= 2) range[1] else 1024
+            val captureSize = maxSize.coerceAtMost(1024).coerceAtLeast(128)
+            v.captureSize = captureSize
+
+            val rate = Visualizer.getMaxCaptureRate()
+            v.setDataCaptureListener(
+                object : Visualizer.OnDataCaptureListener {
+                    override fun onWaveFormDataCapture(
+                        visualizer: Visualizer?,
+                        waveform: ByteArray?,
+                        samplingRate: Int,
+                    ) {
+                        // FFT-only capture.
+                    }
+
+                    override fun onFftDataCapture(
+                        visualizer: Visualizer?,
+                        fft: ByteArray?,
+                        samplingRate: Int,
+                    ) {
+                        if (fft == null || fft.size < 4) return
+                        val sink = eventSink ?: return
+                        val now = SystemClock.elapsedRealtime()
+                        if (now - lastEmitMs < MIN_EMIT_INTERVAL_MS) return
+                        lastEmitMs = now
+
+                        val bands = computeBandsFromAndroidFft(fft, samplingRate)
+                        mainHandler.post {
+                            eventSink?.let { currentSink ->
+                                if (currentSink === sink) {
+                                    currentSink.success(bands)
+                                }
+                            }
+                        }
+                    }
+                },
+                rate,
+                false,
+                true,
+            )
+            v.enabled = true
+            visualizer = v
+            activeSessionId = sessionId
+            true
+        } catch (_: SecurityException) {
+            stopVisualizer()
+            false
+        } catch (_: RuntimeException) {
+            stopVisualizer()
+            false
+        }
+    }
+
+    private fun stopVisualizer() {
+        val v = visualizer
+        visualizer = null
+        activeSessionId = -1
+        if (v != null) {
+            try {
+                v.enabled = false
+            } catch (_: RuntimeException) {
+                // Ignore teardown error from released AudioTrack/session.
+            }
+            try {
+                v.release()
+            } catch (_: RuntimeException) {
+                // Ignore teardown error.
+            }
+        }
+    }
+
+    /**
+     * Converts Android [Visualizer] FFT byte pairs into 24 logarithmically
+     * spaced frequency band levels in `0.0..1.0`.
+     *
+     * Note: [samplingRateMilliHz] is reported by Android in milliHertz
+     * (e.g. `44100000` for 44.1 kHz).
+     */
+    private fun computeBandsFromAndroidFft(
+        fft: ByteArray,
+        samplingRateMilliHz: Int,
+    ): List<Double> {
+        val sampleRateHz = if (samplingRateMilliHz > 100_000) {
+            samplingRateMilliHz / 1000.0
+        } else if (samplingRateMilliHz > 0) {
+            samplingRateMilliHz.toDouble()
+        } else {
+            44100.0
+        }
+        val nyquist = sampleRateHz * 0.5
+        val binCount = fft.size / 2
+        if (binCount <= 2) return List(BAND_COUNT) { 0.0 }
+
+        val magnitudes = DoubleArray(binCount)
+        magnitudes[0] = kotlin.math.abs(fft[0].toInt()).toDouble()
+        for (k in 1 until binCount) {
+            val re = fft[2 * k].toDouble()
+            val im = fft[2 * k + 1].toDouble()
+            magnitudes[k] = hypot(re, im)
+        }
+
+        val maxFreq = min(MAX_HZ, nyquist * 0.95)
+        val logRatio = ln(maxFreq / MIN_HZ)
+        val bands = ArrayList<Double>(BAND_COUNT)
+
+        for (b in 0 until BAND_COUNT) {
+            val f0 = MIN_HZ * exp(logRatio * (b.toDouble() / BAND_COUNT))
+            val f1 = MIN_HZ * exp(logRatio * ((b + 1).toDouble() / BAND_COUNT))
+            val lo = ((f0 / nyquist) * binCount).toInt().coerceIn(1, binCount - 1)
+            val hi = max(lo, ((f1 / nyquist) * binCount).toInt().coerceIn(lo, binCount - 1))
+
+            var peak = 0.0
+            var sum = 0.0
+            var count = 0
+            for (k in lo..hi) {
+                val m = magnitudes[k]
+                if (m > peak) peak = m
+                sum += m
+                count++
+            }
+            val avg = if (count > 0) sum / count else 0.0
+            val blended = peak * 0.65 + avg * 0.35
+
+            // Android FFT magnitudes are signed-byte scaled (~0..181).
+            // Convert to dB with subtle high-frequency tilt compensation.
+            val level = if (blended <= 0.35) {
+                0.0
+            } else {
+                val db = 20.0 * log10(blended / 128.0)
+                val tiltDb = (b.toDouble() / (BAND_COUNT - 1)) * 6.5
+                val norm = ((db + tiltDb + 42.0) / 38.0).coerceIn(0.0, 1.0)
+                norm.pow(1.25)
+            }
+            bands.add(level.coerceIn(0.0, 1.0))
+        }
+        return bands
+    }
+
+    fun dispose() {
+        stopVisualizer()
+        eventSink = null
+        methodChannel.setMethodCallHandler(null)
+        eventChannel.setStreamHandler(null)
+    }
+}

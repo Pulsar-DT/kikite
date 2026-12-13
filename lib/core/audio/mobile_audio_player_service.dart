@@ -1,10 +1,10 @@
 import 'dart:async';
 import 'dart:io';
-import 'dart:ui' show Color;
 
 import 'package:audio_service/audio_service.dart' as asvc;
 import 'package:audio_session/audio_session.dart';
 import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
 import 'package:just_audio/just_audio.dart' as ja;
 
 import '../api/subsonic_auth.dart';
@@ -744,6 +744,7 @@ class MobileAudioPlayerService implements PlayerService {
         }),
       );
     });
+    _playingSub = _handler.playingStream.listen(_onPlayingChangedForVisualizer);
   }
 
   static KikiteMobileAudioHandler? _sharedHandler;
@@ -798,9 +799,19 @@ class MobileAudioPlayerService implements PlayerService {
     }
   }
 
+  static const MethodChannel _visualizerCtrlChannel =
+      MethodChannel('kikite/visualizer_ctrl');
+  static const EventChannel _visualizerEventChannel =
+      EventChannel('kikite/visualizer');
+  static final List<double> _zeroVisualizerBands = List<double>.unmodifiable(
+    List<double>.filled(24, 0.0),
+  );
+
   final KikiteMobileAudioHandler _handler;
   late final bool _ownsHandler;
   final List<PlaybackTrackSource> _sources = [];
+  final StreamController<List<double>> _visualizerController =
+      StreamController<List<double>>.broadcast();
   ReplayGainMode _replayGainMode = ReplayGainMode.auto;
   double _replayGainPreAmpDb = 0.0;
   bool _preferAlbumReplayGain = false;
@@ -810,6 +821,12 @@ class MobileAudioPlayerService implements PlayerService {
   double? _lastLoggedRgScale;
   int? _lastLoggedRgIndex;
   StreamSubscription<EngineIndexEvent>? _indexSub;
+  StreamSubscription<bool>? _playingSub;
+  StreamSubscription<int?>? _androidSessionSub;
+  StreamSubscription<dynamic>? _nativeVisualizerSub;
+  bool _visualizerEnabled = false;
+  bool _visualizerUnavailable = false;
+  int? _activeVisualizerSessionId;
 
   ja.AudioPlayer get _player => _handler.player;
 
@@ -878,7 +895,8 @@ class MobileAudioPlayerService implements PlayerService {
   Stream<double?> get audioBitrateStream => _handler.bitrateStream;
 
   @override
-  Stream<List<double>> get visualizerBandsStream => const Stream.empty();
+  Stream<List<double>> get visualizerBandsStream =>
+      _visualizerController.stream;
 
   @override
   List<AudioOutputDevice> get audioDevices => const [];
@@ -891,7 +909,10 @@ class MobileAudioPlayerService implements PlayerService {
   String get selectedAudioDeviceId => AudioOutputDevice.auto.id;
 
   @override
-  bool get supportsRealVisualizer => false;
+  bool get supportsRealVisualizer =>
+      !kIsWeb &&
+      (Platform.isAndroid || Platform.isIOS) &&
+      !_visualizerUnavailable;
 
   @override
   bool get playing => _player.playing;
@@ -1279,6 +1300,9 @@ class MobileAudioPlayerService implements PlayerService {
         prebuiltItems: mediaItems,
       );
       await _applyEffectiveVolume(index: safeIdx);
+      if (_visualizerEnabled && !kIsWeb && Platform.isAndroid) {
+        _bindAndroidSessionForVisualizer();
+      }
       _handler._logInfo(
         '[mobile-audio] Handoff completed -> swapped to standby player '
         '(index=$safeIdx, play=$activeStillPlaying)',
@@ -1356,7 +1380,134 @@ class MobileAudioPlayerService implements PlayerService {
   Future<void> setGapless(bool enabled) async {}
 
   @override
-  Future<void> setVisualizerEnabled(bool enabled) async {}
+  Future<void> setVisualizerEnabled(bool enabled) async {
+    if (kIsWeb || (!Platform.isAndroid && !Platform.isIOS)) return;
+    if (_visualizerEnabled == enabled) return;
+    _visualizerEnabled = enabled;
+    if (enabled) {
+      if (_visualizerUnavailable) {
+        if (!_visualizerController.isClosed) {
+          _visualizerController.add(const <double>[]);
+        }
+        return;
+      }
+      _startNativeVisualizerEventStream();
+      if (Platform.isAndroid) {
+        _bindAndroidSessionForVisualizer();
+      } else if (Platform.isIOS) {
+        await _invokeStartNativeVisualizer();
+      }
+      if (!_player.playing && !_visualizerController.isClosed) {
+        _visualizerController.add(_zeroVisualizerBands);
+      }
+    } else {
+      await _stopNativeVisualizer();
+      if (!_visualizerController.isClosed) {
+        _visualizerController.add(_zeroVisualizerBands);
+      }
+    }
+  }
+
+  void _onPlayingChangedForVisualizer(bool playing) {
+    if (!_visualizerEnabled || _visualizerController.isClosed) return;
+    if (!playing) {
+      _visualizerController.add(_zeroVisualizerBands);
+    } else if (!kIsWeb && Platform.isAndroid && _activeVisualizerSessionId == null) {
+      final sid = _player.androidAudioSessionId;
+      if (sid != null && sid > 0) {
+        unawaited(_invokeStartNativeVisualizer(sessionId: sid));
+      }
+    }
+  }
+
+  void _bindAndroidSessionForVisualizer() {
+    unawaited(_androidSessionSub?.cancel());
+    _androidSessionSub = _player.androidAudioSessionIdStream.listen((sid) {
+      if (!_visualizerEnabled || _visualizerUnavailable) return;
+      if (sid != null && sid > 0 && sid != _activeVisualizerSessionId) {
+        unawaited(_invokeStartNativeVisualizer(sessionId: sid));
+      }
+    });
+    final currentSid = _player.androidAudioSessionId;
+    if (currentSid != null && currentSid > 0) {
+      unawaited(_invokeStartNativeVisualizer(sessionId: currentSid));
+    }
+  }
+
+  void _startNativeVisualizerEventStream() {
+    if (_nativeVisualizerSub != null) return;
+    try {
+      _nativeVisualizerSub = _visualizerEventChannel
+          .receiveBroadcastStream()
+          .listen(
+            (dynamic raw) {
+              if (!_visualizerEnabled ||
+                  _visualizerController.isClosed ||
+                  !_player.playing) {
+                return;
+              }
+              if (raw is List) {
+                final bands = List<double>.generate(
+                  raw.length,
+                  (i) {
+                    final v = raw[i];
+                    if (v is num && v.isFinite) {
+                      return v.toDouble().clamp(0.0, 1.0);
+                    }
+                    return 0.0;
+                  },
+                  growable: false,
+                );
+                _visualizerController.add(bands);
+              }
+            },
+            onError: (Object err) {
+              _handler._logWarn('[mobile-audio] Native visualizer stream error: $err');
+            },
+          );
+    } catch (e) {
+      _handler._logWarn('[mobile-audio] Native visualizer event channel failed: $e');
+    }
+  }
+
+  Future<void> _invokeStartNativeVisualizer({int? sessionId}) async {
+    if (_visualizerUnavailable || !_visualizerEnabled) return;
+    try {
+      final args = sessionId != null ? <String, Object>{'sessionId': sessionId} : null;
+      final started = await _visualizerCtrlChannel.invokeMethod<bool>('start', args);
+      if (started == false) {
+        _visualizerUnavailable = true;
+        await _stopNativeVisualizer();
+        if (!_visualizerController.isClosed) {
+          _visualizerController.add(const <double>[]);
+        }
+        return;
+      }
+      _activeVisualizerSessionId = sessionId;
+    } on MissingPluginException {
+      _visualizerUnavailable = true;
+      await _stopNativeVisualizer();
+    } on PlatformException catch (e) {
+      _handler._logWarn('[mobile-audio] Native visualizer start failed: $e');
+      _visualizerUnavailable = true;
+      await _stopNativeVisualizer();
+    } catch (e) {
+      _handler._logWarn('[mobile-audio] Native visualizer start error: $e');
+    }
+  }
+
+  Future<void> _stopNativeVisualizer() async {
+    _activeVisualizerSessionId = null;
+    await _androidSessionSub?.cancel();
+    _androidSessionSub = null;
+    await _nativeVisualizerSub?.cancel();
+    _nativeVisualizerSub = null;
+    try {
+      await _visualizerCtrlChannel.invokeMethod<void>('stop');
+    } catch (_) {
+      // Ignore teardown error if channel is unavailable or detached.
+    }
+  }
 
   @override
   Future<void> setAudioDevice(String deviceId) async {}
@@ -1388,6 +1539,11 @@ class MobileAudioPlayerService implements PlayerService {
   Future<void> dispose() async {
     await _indexSub?.cancel();
     _indexSub = null;
+    await _playingSub?.cancel();
+    _playingSub = null;
+    _visualizerEnabled = false;
+    await _stopNativeVisualizer();
+    await _visualizerController.close();
     _handler.onNextRequested = null;
     _handler.onPreviousRequested = null;
     _handler.onSeekBeforeOffset = null;

@@ -1142,6 +1142,85 @@ void main() {
       final leftAvg = loudLeft.sublist(0, 6).reduce((a, b) => a + b) / 6;
       final rightAvg = loudLeft.sublist(18, 24).reduce((a, b) => a + b) / 6;
       expect(leftAvg, greaterThan(rightAvg));
+
+      // Fallback shaping is deterministic with no synthetic sine-wave drift.
+      final tick0 = MediaKitPlayerService.computeVisualizerBandsFromAstats({
+        'lavfi.astats.Overall.RMS_level': '-14.0',
+        'lavfi.astats.Overall.Peak_level': '-8.0',
+        'lavfi.aspectralstats.1.centroid': '1200.0',
+        'lavfi.aspectralstats.1.spread': '1000.0',
+        'lavfi.aspectralstats.1.rolloff': '6000.0',
+      }, tick: 0);
+      final tick5 = MediaKitPlayerService.computeVisualizerBandsFromAstats({
+        'lavfi.astats.Overall.RMS_level': '-14.0',
+        'lavfi.astats.Overall.Peak_level': '-8.0',
+        'lavfi.aspectralstats.1.centroid': '1200.0',
+        'lavfi.aspectralstats.1.spread': '1000.0',
+        'lavfi.aspectralstats.1.rolloff': '6000.0',
+      }, tick: 5);
+      expect(tick0, equals(tick5));
+    });
+
+    test('computeVisualizerBandsFromAstats isolates real 8-band lavfi channels', () {
+      // Bass-heavy signal: channels 3 & 4 (60Hz / 140Hz) hot, highs silent.
+      final bassMeta = <String, dynamic>{
+        'lavfi.astats.Overall.RMS_level': '-18.0',
+        'lavfi.astats.Overall.Peak_level': '-12.0',
+        'lavfi.astats.1.RMS_level': '-18.0',
+        'lavfi.astats.2.RMS_level': '-18.0',
+        'lavfi.astats.3.RMS_level': '-14.0',
+        'lavfi.astats.3.Peak_level': '-9.0',
+        'lavfi.astats.4.RMS_level': '-12.0',
+        'lavfi.astats.4.Peak_level': '-7.0',
+        'lavfi.astats.5.RMS_level': '-38.0',
+        'lavfi.astats.6.RMS_level': '-48.0',
+        'lavfi.astats.7.RMS_level': '-56.0',
+        'lavfi.astats.8.RMS_level': '-62.0',
+        'lavfi.astats.9.RMS_level': '-inf',
+        'lavfi.astats.10.RMS_level': '-inf',
+      };
+      final bassBands = MediaKitPlayerService.computeVisualizerBandsFromAstats(
+        bassMeta,
+      );
+      expect(bassBands.length, 24);
+      expect(bassBands.every((v) => v >= 0.0 && v <= 1.0), isTrue);
+      final lowAvg = bassBands.sublist(0, 6).reduce((a, b) => a + b) / 6;
+      final highAvg = bassBands.sublist(18, 24).reduce((a, b) => a + b) / 6;
+      expect(lowAvg, greaterThan(0.5));
+      expect(lowAvg, greaterThan(highAvg * 4.0));
+
+      // Treble-heavy signal: channels 8..10 (3.2kHz..12kHz) hot, bass silent.
+      final trebleMeta = <String, dynamic>{
+        'lavfi.astats.Overall.RMS_level': '-18.0',
+        'lavfi.astats.Overall.Peak_level': '-12.0',
+        'lavfi.astats.1.RMS_level': '-18.0',
+        'lavfi.astats.2.RMS_level': '-18.0',
+        'lavfi.astats.3.RMS_level': '-inf',
+        'lavfi.astats.4.RMS_level': '-inf',
+        'lavfi.astats.5.RMS_level': '-62.0',
+        'lavfi.astats.6.RMS_level': '-52.0',
+        'lavfi.astats.7.RMS_level': '-36.0',
+        'lavfi.astats.8.RMS_level': '-16.0',
+        'lavfi.astats.8.Peak_level': '-10.0',
+        'lavfi.astats.9.RMS_level': '-14.0',
+        'lavfi.astats.9.Peak_level': '-8.0',
+        'lavfi.astats.10.RMS_level': '-16.0',
+        'lavfi.astats.10.Peak_level': '-10.0',
+      };
+      final trebleBands = MediaKitPlayerService.computeVisualizerBandsFromAstats(
+        trebleMeta,
+      );
+      final trebleLowAvg = trebleBands.sublist(0, 6).reduce((a, b) => a + b) / 6;
+      final trebleHighAvg =
+          trebleBands.sublist(18, 24).reduce((a, b) => a + b) / 6;
+      expect(trebleHighAvg, greaterThan(0.5));
+      expect(trebleHighAvg, greaterThan(trebleLowAvg * 4.0));
+
+      // All 8 bands silent returns all zeros.
+      final silentMulti = MediaKitPlayerService.computeVisualizerBandsFromAstats({
+        for (var ch = 3; ch <= 10; ch++) 'lavfi.astats.$ch.RMS_level': '-inf',
+      });
+      expect(silentMulti.every((v) => v == 0.0), isTrue);
     });
 
     test('PlaybackController exposes real visualizer capability and stream', () async {

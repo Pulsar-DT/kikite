@@ -20,6 +20,7 @@ class MainActivity : AudioServiceActivity() {
     private val reqNearbyWifiDevices = 4102
     private var methodChannel: MethodChannel? = null
     private var storageFolderPlugin: StorageFolderPlugin? = null
+    private var visualizerPlugin: VisualizerPlugin? = null
     private var initialLink: String? = null
     private var pendingNearbyWifiResult: MethodChannel.Result? = null
 
@@ -91,9 +92,13 @@ class MainActivity : AudioServiceActivity() {
         }
         storageFolderPlugin?.dispose()
         storageFolderPlugin = StorageFolderPlugin(this, flutterEngine.dartExecutor.binaryMessenger)
+        visualizerPlugin?.dispose()
+        visualizerPlugin = VisualizerPlugin(flutterEngine.dartExecutor.binaryMessenger)
     }
 
     override fun onDestroy() {
+        visualizerPlugin?.dispose()
+        visualizerPlugin = null
         storageFolderPlugin?.dispose()
         storageFolderPlugin = null
         super.onDestroy()

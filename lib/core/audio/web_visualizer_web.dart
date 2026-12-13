@@ -1,0 +1,309 @@
+import 'dart:async';
+import 'dart:js_interop';
+import 'dart:js_interop_unsafe';
+import 'dart:math' as math;
+
+/// Real Web Audio API (`AudioContext` + `AnalyserNode`) frequency visualizer
+/// for Flutter Web playback.
+///
+/// Only attaches to the playing `<audio>`/`<video>` element when the media
+/// source is same-origin or when the active server is CORS-safe (e.g. Onzoku)
+/// so playback on non-CORS third-party Subsonic servers is never muted or
+/// broken by browser media tainting rules.
+class WebAudioVisualizer {
+  WebAudioVisualizer({
+    required void Function(List<double> bands) onBands,
+    required bool Function() isServerCorsSafe,
+    void Function(String message)? logWarn,
+  }) : this._(onBands, isServerCorsSafe, logWarn);
+
+  WebAudioVisualizer._(
+    this._onBands,
+    this._isServerCorsSafe,
+    this._logWarn,
+  );
+
+  static const int _bandCount = 24;
+  static const int _fftSize = 512;
+  static const double _smoothingTimeConstant = 0.35;
+  static const Duration _pollInterval = Duration(milliseconds: 25);
+
+  static final List<double> _zeroBands = List<double>.unmodifiable(
+    List<double>.filled(_bandCount, 0.0),
+  );
+
+  final void Function(List<double> bands) _onBands;
+  final bool Function() _isServerCorsSafe;
+  final void Function(String message)? _logWarn;
+
+  JSObject? _audioCtx;
+  JSObject? _analyser;
+  JSObject? _attachedElement;
+  JSUint8Array? _freqBuffer;
+  Timer? _timer;
+  bool _enabled = false;
+  bool _playing = false;
+  bool _attachFailed = false;
+  bool _disposed = false;
+
+  bool get isAttached => _attachedElement != null && _analyser != null;
+
+  bool get isAvailable =>
+      !_disposed && !_attachFailed && (isAttached || canAttachForCurrentOrigin());
+
+  bool canAttachForCurrentOrigin() {
+    if (_disposed || _attachFailed) return false;
+    if (_isServerCorsSafe()) return true;
+    final el = _findActiveMediaElement();
+    if (el != null) {
+      return _isElementCorsSafe(el);
+    }
+    return false;
+  }
+
+  void setEnabled(bool enabled, {required bool playing}) {
+    if (_disposed) return;
+    _enabled = enabled;
+    _playing = playing;
+    if (!enabled) {
+      _stopTimer();
+      _onBands(_zeroBands);
+      return;
+    }
+    if (playing) {
+      _ensureAttachedAndStart();
+    } else {
+      _stopTimer();
+      _onBands(_zeroBands);
+    }
+  }
+
+  void setPlaying(bool playing) {
+    if (_disposed) return;
+    _playing = playing;
+    if (!_enabled) return;
+    if (playing) {
+      _ensureAttachedAndStart();
+    } else {
+      _stopTimer();
+      _onBands(_zeroBands);
+    }
+  }
+
+  void _ensureAttachedAndStart() {
+    if (_disposed || !_enabled || !_playing) return;
+    if (!isAttached) {
+      _tryAttach();
+    } else {
+      _resumeContextIfNeeded();
+    }
+    _timer ??= Timer.periodic(_pollInterval, (_) => _poll());
+  }
+
+  void _stopTimer() {
+    _timer?.cancel();
+    _timer = null;
+  }
+
+  JSObject? _findActiveMediaElement() {
+    final doc = globalContext['document'] as JSObject?;
+    if (doc == null) return null;
+    final nodeList =
+        doc.callMethod<JSObject?>('querySelectorAll'.toJS, 'video, audio'.toJS);
+    if (nodeList == null) return null;
+    final length = (nodeList['length'] as JSNumber?)?.toDartInt ?? 0;
+    JSObject? fallback;
+    for (var i = 0; i < length; i++) {
+      final el = nodeList[i.toString()] as JSObject?;
+      if (el == null) continue;
+      // Skip our hidden muted preloader element.
+      final muted = (el['muted'] as JSBoolean?)?.toDart ?? false;
+      if (muted) continue;
+      final currentSrc = (el['currentSrc'] as JSString?)?.toDart ?? '';
+      final src = (el['src'] as JSString?)?.toDart ?? '';
+      final hasSrc = currentSrc.trim().isNotEmpty || src.trim().isNotEmpty;
+      final paused = (el['paused'] as JSBoolean?)?.toDart ?? true;
+      if (hasSrc && !paused) return el;
+      if (hasSrc && fallback == null) fallback = el;
+    }
+    return fallback;
+  }
+
+  bool _isElementCorsSafe(JSObject el) {
+    final currentSrc = (el['currentSrc'] as JSString?)?.toDart ?? '';
+    final src = (el['src'] as JSString?)?.toDart ?? '';
+    final effective = currentSrc.trim().isNotEmpty ? currentSrc.trim() : src.trim();
+    if (effective.isEmpty) return _isServerCorsSafe();
+    if (effective.startsWith('blob:') ||
+        effective.startsWith('data:') ||
+        effective.startsWith('/')) {
+      return true;
+    }
+    final loc = globalContext['location'] as JSObject?;
+    final origin = (loc?['origin'] as JSString?)?.toDart ?? '';
+    if (origin.isNotEmpty) {
+      final mediaUri = Uri.tryParse(effective);
+      final pageUri = Uri.tryParse(origin);
+      if (mediaUri != null &&
+          pageUri != null &&
+          mediaUri.scheme == pageUri.scheme &&
+          mediaUri.host == pageUri.host &&
+          mediaUri.port == pageUri.port) {
+        return true;
+      }
+    }
+    return _isServerCorsSafe();
+  }
+
+  void _tryAttach() {
+    if (_disposed || _attachFailed) return;
+    final el = _findActiveMediaElement();
+    if (el == null) return;
+    if (!_isElementCorsSafe(el)) {
+      return;
+    }
+    try {
+      // Reuse existing graph if this media element was already connected.
+      final existingCtx = el['__kikiteAudioCtx'] as JSObject?;
+      final existingAnalyser = el['__kikiteAnalyser'] as JSObject?;
+      if (existingCtx != null && existingAnalyser != null) {
+        _audioCtx = existingCtx;
+        _analyser = existingAnalyser;
+        _attachedElement = el;
+        _initFreqBuffer(existingAnalyser);
+        _resumeContextIfNeeded();
+        return;
+      }
+
+      // Ensure crossOrigin is set for CORS-safe remote servers.
+      final existingCors = (el['crossOrigin'] as JSString?)?.toDart ?? '';
+      if (existingCors.isEmpty) {
+        el['crossOrigin'] = 'anonymous'.toJS;
+      }
+
+      final ctxCtor = (globalContext['AudioContext'] ??
+          globalContext['webkitAudioContext']) as JSFunction?;
+      if (ctxCtor == null) {
+        _attachFailed = true;
+        return;
+      }
+      final ctx = ctxCtor.callAsConstructor<JSObject>();
+      final analyser = ctx.callMethod<JSObject?>('createAnalyser'.toJS);
+      final source = ctx.callMethod<JSObject?>(
+        'createMediaElementSource'.toJS,
+        el,
+      );
+      final destination = ctx['destination'] as JSObject?;
+      if (analyser == null || source == null || destination == null) {
+        _attachFailed = true;
+        return;
+      }
+
+      analyser['fftSize'] = _fftSize.toJS;
+      analyser['smoothingTimeConstant'] = _smoothingTimeConstant.toJS;
+      analyser['minDecibels'] = (-85).toJS;
+      analyser['maxDecibels'] = (-10).toJS;
+
+      source.callMethod<JSAny?>('connect'.toJS, analyser);
+      analyser.callMethod<JSAny?>('connect'.toJS, destination);
+
+      el['__kikiteAudioCtx'] = ctx;
+      el['__kikiteAnalyser'] = analyser;
+
+      _audioCtx = ctx;
+      _analyser = analyser;
+      _attachedElement = el;
+      _initFreqBuffer(analyser);
+      _resumeContextIfNeeded();
+    } catch (e) {
+      _attachFailed = true;
+      _logWarn?.call('[web-visualizer] Attach failed (falling back): $e');
+    }
+  }
+
+  void _initFreqBuffer(JSObject analyser) {
+    final binCount =
+        (analyser['frequencyBinCount'] as JSNumber?)?.toDartInt ?? (_fftSize ~/ 2);
+    final uint8Ctor = globalContext['Uint8Array'] as JSFunction?;
+    if (uint8Ctor == null) return;
+    _freqBuffer = uint8Ctor.callAsConstructor<JSUint8Array>(binCount.toJS);
+  }
+
+  void _resumeContextIfNeeded() {
+    final ctx = _audioCtx;
+    if (ctx == null) return;
+    final state = (ctx['state'] as JSString?)?.toDart ?? '';
+    if (state == 'suspended') {
+      try {
+        ctx.callMethod<JSAny?>('resume'.toJS);
+      } catch (_) {
+        // Autoplay gesture policy may defer resume until user interaction.
+      }
+    }
+  }
+
+  void _poll() {
+    if (_disposed || !_enabled || !_playing) {
+      _stopTimer();
+      return;
+    }
+    if (!isAttached) {
+      _tryAttach();
+      if (!isAttached) return;
+    }
+    final analyser = _analyser;
+    final buffer = _freqBuffer;
+    final ctx = _audioCtx;
+    if (analyser == null || buffer == null || ctx == null) return;
+
+    try {
+      analyser.callMethod<JSAny?>('getByteFrequencyData'.toJS, buffer);
+      final bytes = buffer.toDart;
+      if (bytes.isEmpty) return;
+
+      final sampleRate =
+          (ctx['sampleRate'] as JSNumber?)?.toDartDouble ?? 44100.0;
+      final nyquist = sampleRate * 0.5;
+      final binCount = bytes.length;
+      const minHz = 40.0;
+      final maxHz = math.min(16000.0, nyquist * 0.95);
+      final logRatio = math.log(maxHz / minHz);
+
+      final bands = List<double>.filled(_bandCount, 0.0);
+      for (var b = 0; b < _bandCount; b++) {
+        final f0 = minHz * math.exp(logRatio * (b / _bandCount));
+        final f1 = minHz * math.exp(logRatio * ((b + 1) / _bandCount));
+        final lo = ((f0 / nyquist) * binCount).floor().clamp(1, binCount - 1);
+        final hi = math.max(
+          lo,
+          ((f1 / nyquist) * binCount).ceil().clamp(lo, binCount - 1),
+        );
+        var peak = 0;
+        var sum = 0;
+        var count = 0;
+        for (var k = lo; k <= hi; k++) {
+          final v = bytes[k];
+          if (v > peak) peak = v;
+          sum += v;
+          count++;
+        }
+        final avg = count > 0 ? (sum / count) : 0.0;
+        final blended = (peak * 0.6 + avg * 0.4) / 255.0;
+        // Slight crisp perceptual curve.
+        bands[b] = math.pow(blended.clamp(0.0, 1.0), 1.15).toDouble();
+      }
+      _onBands(bands);
+    } catch (_) {
+      // Ignore transient Web Audio read errors.
+    }
+  }
+
+  void dispose() {
+    _disposed = true;
+    _stopTimer();
+    _audioCtx = null;
+    _analyser = null;
+    _attachedElement = null;
+    _freqBuffer = null;
+  }
+}
