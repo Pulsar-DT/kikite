@@ -11,6 +11,7 @@ import '../api/subsonic_auth.dart';
 import '../api/subsonic_models.dart';
 import '../logging/app_logger.dart';
 import '../mobile/android_auto_service.dart';
+import 'equalizer.dart';
 import 'playback_quality.dart';
 import 'player_service.dart';
 import 'queue_engine.dart';
@@ -727,6 +728,7 @@ class MobileAudioPlayerService implements PlayerService {
   double _replayGainPreAmpDb = 0.0;
   bool _preferAlbumReplayGain = false;
   double _userVolume = 1.0;
+  double _crossfadeMultiplier = 1.0;
   double? _lastLoggedRgScale;
   int? _lastLoggedRgIndex;
   StreamSubscription<EngineIndexEvent>? _indexSub;
@@ -750,7 +752,8 @@ class MobileAudioPlayerService implements PlayerService {
   Future<void> _applyEffectiveVolume({int? index}) {
     final idx = index ?? currentIndex;
     final rgScale = _currentReplayGainScale(index: idx);
-    final effective = (_userVolume * rgScale).clamp(0.0, 1.0);
+    final effective =
+        (_userVolume * rgScale * _crossfadeMultiplier).clamp(0.0, 1.0);
     if (rgScale != _lastLoggedRgScale || idx != _lastLoggedRgIndex) {
       _lastLoggedRgScale = rgScale;
       _lastLoggedRgIndex = idx;
@@ -798,6 +801,16 @@ class MobileAudioPlayerService implements PlayerService {
 
   @override
   Stream<List<double>> get visualizerBandsStream => const Stream.empty();
+
+  @override
+  List<AudioOutputDevice> get audioDevices => const [];
+
+  @override
+  Stream<List<AudioOutputDevice>> get audioDevicesStream =>
+      const Stream.empty();
+
+  @override
+  String get selectedAudioDeviceId => AudioOutputDevice.auto.id;
 
   @override
   bool get supportsRealVisualizer => false;
@@ -1209,6 +1222,22 @@ class MobileAudioPlayerService implements PlayerService {
 
   @override
   Future<void> setVisualizerEnabled(bool enabled) async {}
+
+  @override
+  Future<void> setAudioDevice(String deviceId) async {}
+
+  @override
+  Future<void> setEqualizer(EqualizerConfig config) async {}
+
+  @override
+  Future<void> setCrossfadeMultiplier(double multiplier) {
+    final next = multiplier.isFinite ? multiplier.clamp(0.0, 1.0) : 1.0;
+    if ((next - _crossfadeMultiplier).abs() < 0.001) {
+      return Future.value();
+    }
+    _crossfadeMultiplier = next;
+    return _applyEffectiveVolume();
+  }
 
   @override
   Future<void> dispose() async {

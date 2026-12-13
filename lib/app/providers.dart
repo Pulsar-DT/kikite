@@ -10,6 +10,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../core/api/subsonic_auth.dart';
 import '../core/api/subsonic_client.dart';
 import '../core/api/subsonic_models.dart';
+import '../core/audio/equalizer.dart';
 import '../core/audio/media_kit_player_service.dart';
 import '../core/audio/mobile_audio_player_service.dart';
 import '../core/audio/playback_controller.dart';
@@ -32,6 +33,7 @@ import '../core/persistence/app_database.dart';
 import '../core/platform/app_icon_service.dart';
 import '../core/theme/ambience.dart';
 import '../core/theme/tokens.dart';
+import '../core/updates/update_checker.dart' hide compareSemver;
 import '../core/web/web_settings.dart';
 
 /// Core singletons initialized before runApp or overridden in widget tests.
@@ -112,11 +114,20 @@ class SettingsState {
     this.replayGainMode = ReplayGainMode.auto,
     this.replayGainPreAmpDb = 0.0,
     this.gaplessEnabled = true,
+    this.audioDeviceId = 'auto',
+    this.equalizerConfig = const EqualizerConfig.flat(),
+    this.crossfadeSeconds = 0,
     this.adaptiveQuality = false,
     this.networkCondition = NetworkCondition.wifi,
     this.autoExtendEnabled = false,
     this.volume = 1.0,
     this.downloadCapMb = 4096,
+    this.offlineMaxStorageBytes = 0,
+    this.wifiOnlyDownloads = false,
+    this.autoDownloadStarred = false,
+    this.checkUpdatesEnabled = true,
+    this.dismissedUpdateVersion,
+    this.lastUpdateCheckMs,
     this.wakeLockEnabled = false,
     this.desktopCustomTitleBar = false,
     this.discordRpcEnabled = false,
@@ -155,11 +166,20 @@ class SettingsState {
   final ReplayGainMode replayGainMode;
   final double replayGainPreAmpDb;
   final bool gaplessEnabled;
+  final String audioDeviceId;
+  final EqualizerConfig equalizerConfig;
+  final int crossfadeSeconds;
   final bool adaptiveQuality;
   final NetworkCondition networkCondition;
   final bool autoExtendEnabled;
   final double volume;
   final int downloadCapMb;
+  final int offlineMaxStorageBytes;
+  final bool wifiOnlyDownloads;
+  final bool autoDownloadStarred;
+  final bool checkUpdatesEnabled;
+  final String? dismissedUpdateVersion;
+  final int? lastUpdateCheckMs;
   final bool wakeLockEnabled;
   final bool desktopCustomTitleBar;
   final bool discordRpcEnabled;
@@ -208,11 +228,22 @@ class SettingsState {
     ReplayGainMode? replayGainMode,
     double? replayGainPreAmpDb,
     bool? gaplessEnabled,
+    String? audioDeviceId,
+    EqualizerConfig? equalizerConfig,
+    int? crossfadeSeconds,
     bool? adaptiveQuality,
     NetworkCondition? networkCondition,
     bool? autoExtendEnabled,
     double? volume,
     int? downloadCapMb,
+    int? offlineMaxStorageBytes,
+    bool? wifiOnlyDownloads,
+    bool? autoDownloadStarred,
+    bool? checkUpdatesEnabled,
+    String? dismissedUpdateVersion,
+    bool clearDismissedUpdateVersion = false,
+    int? lastUpdateCheckMs,
+    bool clearLastUpdateCheckMs = false,
     bool? wakeLockEnabled,
     bool? desktopCustomTitleBar,
     bool? discordRpcEnabled,
@@ -250,11 +281,25 @@ class SettingsState {
     replayGainMode: replayGainMode ?? this.replayGainMode,
     replayGainPreAmpDb: replayGainPreAmpDb ?? this.replayGainPreAmpDb,
     gaplessEnabled: gaplessEnabled ?? this.gaplessEnabled,
+    audioDeviceId: audioDeviceId ?? this.audioDeviceId,
+    equalizerConfig: equalizerConfig ?? this.equalizerConfig,
+    crossfadeSeconds: crossfadeSeconds ?? this.crossfadeSeconds,
     adaptiveQuality: adaptiveQuality ?? this.adaptiveQuality,
     networkCondition: networkCondition ?? this.networkCondition,
     autoExtendEnabled: autoExtendEnabled ?? this.autoExtendEnabled,
     volume: volume ?? this.volume,
     downloadCapMb: downloadCapMb ?? this.downloadCapMb,
+    offlineMaxStorageBytes:
+        offlineMaxStorageBytes ?? this.offlineMaxStorageBytes,
+    wifiOnlyDownloads: wifiOnlyDownloads ?? this.wifiOnlyDownloads,
+    autoDownloadStarred: autoDownloadStarred ?? this.autoDownloadStarred,
+    checkUpdatesEnabled: checkUpdatesEnabled ?? this.checkUpdatesEnabled,
+    dismissedUpdateVersion: clearDismissedUpdateVersion
+        ? null
+        : (dismissedUpdateVersion ?? this.dismissedUpdateVersion),
+    lastUpdateCheckMs: clearLastUpdateCheckMs
+        ? null
+        : (lastUpdateCheckMs ?? this.lastUpdateCheckMs),
     wakeLockEnabled: wakeLockEnabled ?? this.wakeLockEnabled,
     desktopCustomTitleBar: desktopCustomTitleBar ?? this.desktopCustomTitleBar,
     discordRpcEnabled: discordRpcEnabled ?? this.discordRpcEnabled,
@@ -299,11 +344,20 @@ class SettingsNotifier extends Notifier<SettingsState> {
   static const _kReplayGain = 'playback.replayGain';
   static const _kReplayGainPreAmp = 'playback.replayGainPreAmpDb';
   static const _kGapless = 'playback.gapless';
+  static const _kAudioDeviceId = 'playback.audioDeviceId';
+  static const _kEqualizerConfig = 'playback.equalizerConfig';
+  static const _kCrossfadeSeconds = 'playback.crossfadeSeconds';
   static const _kAdaptiveQuality = 'playback.adaptiveQuality';
   static const _kNetworkCondition = 'playback.networkCondition';
   static const _kAutoExtend = 'playback.autoExtend';
   static const _kVolume = 'playback.volume';
   static const _kDownloadCapMb = 'downloads.capMb';
+  static const _kOfflineMaxStorageBytes = 'downloads.offlineMaxStorageBytes';
+  static const _kWifiOnlyDownloads = 'downloads.wifiOnly';
+  static const _kAutoDownloadStarred = 'downloads.autoDownloadStarred';
+  static const _kCheckUpdatesEnabled = 'updates.checkEnabled';
+  static const _kDismissedUpdateVersion = 'updates.dismissedVersion';
+  static const _kLastUpdateCheckMs = 'updates.lastCheckMs';
   static const _kWakeLock = 'desktop.wakeLock';
   static const _kDesktopCustomTitleBar = 'desktop_custom_title_bar';
   static const _kDiscordRpc = 'desktop.discordRpc';
@@ -334,9 +388,19 @@ class SettingsNotifier extends Notifier<SettingsState> {
   bool _hasLiveNetworkCondition = false;
   bool _hasUserVolume = false;
   void Function(double)? _onVolumeLoaded;
+  void Function(SettingsState)? _onPlaybackSettingsLoaded;
+  void Function(SettingsState)? _onDownloadSettingsLoaded;
 
   void registerVolumeSync(void Function(double)? cb) {
     _onVolumeLoaded = cb;
+  }
+
+  void registerPlaybackSettingsSync(void Function(SettingsState)? cb) {
+    _onPlaybackSettingsLoaded = cb;
+  }
+
+  void registerDownloadSettingsSync(void Function(SettingsState)? cb) {
+    _onDownloadSettingsLoaded = cb;
   }
 
   @override
@@ -352,6 +416,23 @@ class SettingsNotifier extends Notifier<SettingsState> {
     final volRaw = double.tryParse(map[_kVolume] ?? '') ?? 1.0;
     final rgPreAmpRaw = double.tryParse(map[_kReplayGainPreAmp] ?? '') ?? 0.0;
     final capMbRaw = int.tryParse(map[_kDownloadCapMb] ?? '') ?? 4096;
+    final offlineMaxBytesRaw =
+        int.tryParse(map[_kOfflineMaxStorageBytes] ?? '') ?? 0;
+    final rawAudioDeviceId = (map[_kAudioDeviceId] ?? '').trim();
+    final crossfadeRaw =
+        (int.tryParse(map[_kCrossfadeSeconds] ?? '') ?? 0).clamp(0, 12);
+    EqualizerConfig parsedEq = const EqualizerConfig.flat();
+    final rawEq = map[_kEqualizerConfig];
+    if (rawEq != null && rawEq.trim().isNotEmpty) {
+      try {
+        final decoded = jsonDecode(rawEq);
+        if (decoded is Map<String, dynamic>) {
+          parsedEq = EqualizerConfig.fromJson(decoded);
+        }
+      } catch (_) {}
+    }
+    final rawDismissedUpdate = (map[_kDismissedUpdateVersion] ?? '').trim();
+    final lastUpdateCheckRaw = int.tryParse(map[_kLastUpdateCheckMs] ?? '');
     final displayRaw = int.tryParse(map[_kDiscordDisplay] ?? '') ?? 0;
     final activityRaw = int.tryParse(map[_kDiscordActivityType] ?? '') ?? 2;
     final rawClientId = (map[_kDiscordClientId] ?? '').trim();
@@ -374,6 +455,9 @@ class SettingsNotifier extends Notifier<SettingsState> {
           ? rgPreAmpRaw.clamp(-6.0, 6.0).toDouble()
           : 0.0,
       gaplessEnabled: map[_kGapless] != 'false',
+      audioDeviceId: rawAudioDeviceId.isEmpty ? 'auto' : rawAudioDeviceId,
+      equalizerConfig: parsedEq,
+      crossfadeSeconds: crossfadeRaw,
       adaptiveQuality: map[_kAdaptiveQuality] == 'true',
       networkCondition: _hasLiveNetworkCondition
           ? state.networkCondition
@@ -381,6 +465,13 @@ class SettingsNotifier extends Notifier<SettingsState> {
       autoExtendEnabled: map[_kAutoExtend] == 'true',
       volume: _hasUserVolume ? state.volume : volRaw.clamp(0.0, 1.0),
       downloadCapMb: capMbRaw < 0 ? 0 : capMbRaw,
+      offlineMaxStorageBytes: offlineMaxBytesRaw < 0 ? 0 : offlineMaxBytesRaw,
+      wifiOnlyDownloads: map[_kWifiOnlyDownloads] == 'true',
+      autoDownloadStarred: map[_kAutoDownloadStarred] == 'true',
+      checkUpdatesEnabled: map[_kCheckUpdatesEnabled] != 'false',
+      dismissedUpdateVersion:
+          rawDismissedUpdate.isEmpty ? null : rawDismissedUpdate,
+      lastUpdateCheckMs: lastUpdateCheckRaw,
       wakeLockEnabled: map[_kWakeLock] == 'true',
       desktopCustomTitleBar: map[_kDesktopCustomTitleBar] == 'true',
       discordRpcEnabled: map[_kDiscordRpc] == 'true',
@@ -425,6 +516,8 @@ class SettingsNotifier extends Notifier<SettingsState> {
       ),
     );
     _onVolumeLoaded?.call(state.volume);
+    _onPlaybackSettingsLoaded?.call(state);
+    _onDownloadSettingsLoaded?.call(state);
   }
 
   Future<void> setTheme(AppThemeMode mode) async {
@@ -502,6 +595,29 @@ class SettingsNotifier extends Notifier<SettingsState> {
     await ref.read(playbackControllerProvider).applyPlaybackPreferences();
   }
 
+  Future<void> setAudioDeviceId(String deviceId) async {
+    final normalized = deviceId.trim().isEmpty ? 'auto' : deviceId.trim();
+    state = state.copyWith(audioDeviceId: normalized);
+    await _persistSetting(_kAudioDeviceId, normalized);
+    if (!ref.mounted) return;
+    await ref.read(playbackControllerProvider).setAudioDevice(normalized);
+  }
+
+  Future<void> setEqualizerConfig(EqualizerConfig config) async {
+    state = state.copyWith(equalizerConfig: config);
+    await _persistSetting(_kEqualizerConfig, jsonEncode(config.toJson()));
+    if (!ref.mounted) return;
+    await ref.read(playbackControllerProvider).setEqualizer(config);
+  }
+
+  Future<void> setCrossfadeSeconds(int seconds) async {
+    final clamped = seconds.clamp(0, 12);
+    state = state.copyWith(crossfadeSeconds: clamped);
+    await _persistSetting(_kCrossfadeSeconds, '$clamped');
+    if (!ref.mounted) return;
+    await ref.read(playbackControllerProvider).setCrossfadeSeconds(clamped);
+  }
+
   Future<void> setAdaptiveQuality(bool enabled) async {
     state = state.copyWith(adaptiveQuality: enabled);
     await ref
@@ -543,14 +659,72 @@ class SettingsNotifier extends Notifier<SettingsState> {
 
   Future<void> setDownloadCapMb(int mb) async {
     final normalized = mb < 0 ? 0 : mb;
-    state = state.copyWith(downloadCapMb: normalized);
+    final bytes = normalized > 0 ? normalized * 1024 * 1024 : 0;
+    state = state.copyWith(
+      downloadCapMb: normalized,
+      offlineMaxStorageBytes: bytes,
+    );
     await ref
         .read(appDatabaseProvider)
         .setSetting(_kDownloadCapMb, '$normalized');
+    await _persistSetting(_kOfflineMaxStorageBytes, '$bytes');
     if (!ref.mounted) return;
     if (normalized > 0) {
       await ref.read(downloadManagerProvider).enforceStorageCap();
     }
+  }
+
+  Future<void> setOfflineMaxStorageBytes(int bytes) async {
+    final normalized = bytes < 0 ? 0 : bytes;
+    final capMb = normalized > 0 ? normalized ~/ (1024 * 1024) : 0;
+    state = state.copyWith(
+      offlineMaxStorageBytes: normalized,
+      downloadCapMb: capMb,
+    );
+    await _persistSetting(_kOfflineMaxStorageBytes, '$normalized');
+    await _persistSetting(_kDownloadCapMb, '$capMb');
+    if (!ref.mounted) return;
+    await ref
+        .read(downloadManagerProvider)
+        .updatePolicy(maxStorageBytes: normalized);
+  }
+
+  Future<void> setWifiOnlyDownloads(bool enabled) async {
+    state = state.copyWith(wifiOnlyDownloads: enabled);
+    await _persistSetting(_kWifiOnlyDownloads, enabled ? 'true' : 'false');
+    if (!ref.mounted) return;
+    await ref
+        .read(downloadManagerProvider)
+        .updatePolicy(wifiOnlyDownloads: enabled);
+  }
+
+  Future<void> setAutoDownloadStarred(bool enabled) async {
+    state = state.copyWith(autoDownloadStarred: enabled);
+    await _persistSetting(_kAutoDownloadStarred, enabled ? 'true' : 'false');
+    if (!ref.mounted) return;
+    await ref
+        .read(downloadManagerProvider)
+        .updatePolicy(autoDownloadStarred: enabled);
+  }
+
+  Future<void> setCheckUpdatesEnabled(bool enabled) async {
+    state = state.copyWith(checkUpdatesEnabled: enabled);
+    await _persistSetting(_kCheckUpdatesEnabled, enabled ? 'true' : 'false');
+  }
+
+  Future<void> setDismissedUpdateVersion(String? version) async {
+    final trimmed = version?.trim() ?? '';
+    state = trimmed.isEmpty
+        ? state.copyWith(clearDismissedUpdateVersion: true)
+        : state.copyWith(dismissedUpdateVersion: trimmed);
+    await _persistSetting(_kDismissedUpdateVersion, trimmed);
+  }
+
+  Future<void> setLastUpdateCheckMs(int? ms) async {
+    state = ms == null
+        ? state.copyWith(clearLastUpdateCheckMs: true)
+        : state.copyWith(lastUpdateCheckMs: ms);
+    await _persistSetting(_kLastUpdateCheckMs, ms?.toString() ?? '');
   }
 
   Future<void> _persistSetting(String key, String value) =>
@@ -1403,6 +1577,12 @@ final networkMonitorProvider = Provider<void>((ref) {
     if (ref.read(settingsProvider).networkCondition != next) {
       unawaited(ref.read(settingsProvider.notifier).setNetworkCondition(next));
     }
+    if (next == NetworkCondition.wifi) {
+      final dm = ref.read(downloadManagerProvider);
+      if (dm.state.waitingForWifi) {
+        unawaited(dm.resumeIfNetworkAllows());
+      }
+    }
   }
 
   unawaited(
@@ -1513,6 +1693,7 @@ final automotiveCoordinatorProvider = Provider<void>((ref) {
 
 final downloadManagerProvider = Provider<DownloadManager>((ref) {
   var disposed = false;
+  final initialSettings = ref.read(settingsProvider);
   final manager = DownloadManager(
     db: ref.read(appDatabaseProvider),
     getServer: () => ref.read(activeServerProvider),
@@ -1524,7 +1705,24 @@ final downloadManagerProvider = Provider<DownloadManager>((ref) {
       }
       return s.audioQuality;
     },
-    getCapMb: () => ref.read(settingsProvider).downloadCapMb,
+    getCapMb: () {
+      final s = ref.read(settingsProvider);
+      return s.offlineMaxStorageBytes > 0 ? 0 : s.downloadCapMb;
+    },
+    maxStorageBytes: initialSettings.offlineMaxStorageBytes,
+    wifiOnlyDownloads: initialSettings.wifiOnlyDownloads,
+    autoDownloadStarred: initialSettings.autoDownloadStarred,
+    isOnWifi: () async {
+      if (kIsWeb || Platform.environment.containsKey('FLUTTER_TEST')) {
+        return true;
+      }
+      try {
+        final results = await Connectivity().checkConnectivity();
+        return classifyConnectivityResults(results) == NetworkCondition.wifi;
+      } catch (_) {
+        return true;
+      }
+    },
     getCachedLyrics: (serverId, trackId) {
       final s = ref.read(settingsProvider);
       final srv = ref.read(activeServerProvider);
@@ -1550,6 +1748,21 @@ final downloadManagerProvider = Provider<DownloadManager>((ref) {
     getUseSongLyricsV2: () => ref.read(settingsProvider).extSongLyricsV2,
     logger: ref.read(appLoggerProvider),
   );
+  final settingsNotifier = ref.read(settingsProvider.notifier);
+  void syncDownloadPolicy(SettingsState s) {
+    if (disposed) return;
+    unawaited(
+      manager.updatePolicy(
+        maxStorageBytes: s.offlineMaxStorageBytes,
+        wifiOnlyDownloads: s.wifiOnlyDownloads,
+        autoDownloadStarred: s.autoDownloadStarred,
+      ),
+    );
+  }
+
+  if (!initialSettings.loaded) {
+    settingsNotifier.registerDownloadSettingsSync(syncDownloadPolicy);
+  }
   ref.listen<ServerConfig?>(
     activeServerProvider,
     (_, nextSrv) => unawaited(manager.bindServer(nextSrv)),
@@ -1561,6 +1774,7 @@ final downloadManagerProvider = Provider<DownloadManager>((ref) {
   });
   ref.onDispose(() {
     disposed = true;
+    settingsNotifier.registerDownloadSettingsSync(null);
     unawaited(manager.dispose());
   });
   return manager;
@@ -1711,13 +1925,22 @@ final playbackControllerProvider = Provider<PlaybackController>((ref) {
   final initialSettings = ref.read(settingsProvider);
   final settingsNotifier = ref.read(settingsProvider.notifier);
   void onVolumeLoaded(double vol) => unawaited(ctrl.setVolume(vol));
+  void onPlaybackSettingsLoaded(SettingsState s) {
+    unawaited(ctrl.setAudioDevice(s.audioDeviceId));
+    unawaited(ctrl.setEqualizer(s.equalizerConfig));
+    unawaited(ctrl.setCrossfadeSeconds(s.crossfadeSeconds));
+  }
+
   if (initialSettings.loaded) {
     unawaited(ctrl.setVolume(initialSettings.volume));
+    onPlaybackSettingsLoaded(initialSettings);
   } else {
     settingsNotifier.registerVolumeSync(onVolumeLoaded);
+    settingsNotifier.registerPlaybackSettingsSync(onPlaybackSettingsLoaded);
   }
   ref.onDispose(() {
     settingsNotifier.registerVolumeSync(null);
+    settingsNotifier.registerPlaybackSettingsSync(null);
     unawaited(ctrl.dispose());
   });
   return ctrl;
@@ -2409,4 +2632,124 @@ class DesktopUpdateNotifier extends Notifier<DesktopUpdateUiState> {
 final desktopUpdateProvider =
     NotifierProvider<DesktopUpdateNotifier, DesktopUpdateUiState>(
       DesktopUpdateNotifier.new,
+    );
+
+final updateCheckerProvider = Provider<UpdateChecker>(
+  (ref) => UpdateChecker(logger: ref.read(appLoggerProvider)),
+);
+
+@immutable
+class UpdateBannerState {
+  const UpdateBannerState({
+    this.checking = false,
+    this.result,
+    this.dismissed = false,
+  });
+
+  final bool checking;
+  final UpdateCheckResult? result;
+  final bool dismissed;
+
+  ReleaseInfo? get availableRelease =>
+      (result?.updateAvailable == true && !dismissed)
+          ? result?.latestRelease
+          : null;
+
+  bool get showBanner => availableRelease != null;
+
+  UpdateBannerState copyWith({
+    bool? checking,
+    UpdateCheckResult? result,
+    bool clearResult = false,
+    bool? dismissed,
+  }) => UpdateBannerState(
+    checking: checking ?? this.checking,
+    result: clearResult ? null : (result ?? this.result),
+    dismissed: dismissed ?? this.dismissed,
+  );
+}
+
+class UpdateBannerNotifier extends Notifier<UpdateBannerState> {
+  bool _startupCheckTriggered = false;
+
+  @override
+  UpdateBannerState build() {
+    if (!kIsWeb && !Platform.environment.containsKey('FLUTTER_TEST')) {
+      ref.listen<SettingsState>(settingsProvider, (prev, next) {
+        if (!_startupCheckTriggered &&
+            next.loaded &&
+            next.checkUpdatesEnabled) {
+          _startupCheckTriggered = true;
+          unawaited(_backgroundCheck());
+        }
+      });
+      final initial = ref.read(settingsProvider);
+      if (initial.loaded && initial.checkUpdatesEnabled) {
+        _startupCheckTriggered = true;
+        Future.microtask(() {
+          if (ref.mounted) {
+            unawaited(_backgroundCheck());
+          }
+        });
+      }
+    }
+    return const UpdateBannerState();
+  }
+
+  Future<void> _backgroundCheck() async {
+    try {
+      final settings = ref.read(settingsProvider);
+      if (!settings.checkUpdatesEnabled) return;
+      final checker = ref.read(updateCheckerProvider);
+      final lastCheckedAt = settings.lastUpdateCheckMs != null
+          ? DateTime.fromMillisecondsSinceEpoch(settings.lastUpdateCheckMs!)
+          : null;
+      final res = await checker.checkForUpdate(
+        force: false,
+        dismissedVersion: settings.dismissedUpdateVersion,
+        lastCheckedAt: lastCheckedAt,
+      );
+      if (!ref.mounted) return;
+      if (!res.skipped && res.error == null) {
+        unawaited(
+          ref
+              .read(settingsProvider.notifier)
+              .setLastUpdateCheckMs(DateTime.now().millisecondsSinceEpoch),
+        );
+      }
+      if (res.updateAvailable) {
+        state = state.copyWith(result: res, dismissed: false);
+      }
+    } catch (_) {
+      // Never propagate background update check errors.
+    }
+  }
+
+  Future<UpdateCheckResult> checkNow() async {
+    state = state.copyWith(checking: true);
+    final checker = ref.read(updateCheckerProvider);
+    final res = await checker.checkForUpdate(force: true);
+    if (!ref.mounted) return res;
+    if (res.error == null) {
+      unawaited(
+        ref
+            .read(settingsProvider.notifier)
+            .setLastUpdateCheckMs(DateTime.now().millisecondsSinceEpoch),
+      );
+    }
+    state = state.copyWith(checking: false, result: res, dismissed: false);
+    return res;
+  }
+
+  Future<void> dismiss(String version) async {
+    state = state.copyWith(dismissed: true);
+    await ref
+        .read(settingsProvider.notifier)
+        .setDismissedUpdateVersion(version);
+  }
+}
+
+final updateBannerProvider =
+    NotifierProvider<UpdateBannerNotifier, UpdateBannerState>(
+      UpdateBannerNotifier.new,
     );

@@ -11,6 +11,8 @@ import '../cast/cast_controller.dart';
 import '../logging/app_logger.dart';
 import '../mix/mix_engine.dart';
 import '../web/web_audio_preload.dart';
+import 'crossfade_engine.dart';
+import 'equalizer.dart';
 import 'playback_quality.dart';
 import 'player_service.dart';
 import 'queue_engine.dart';
@@ -203,6 +205,33 @@ class PlaybackController {
   bool get supportsRealVisualizer => _player.supportsRealVisualizer;
   Future<void> setVisualizerEnabled(bool enabled) =>
       _player.setVisualizerEnabled(enabled);
+
+  List<AudioOutputDevice> get audioDevices => _player.audioDevices;
+  Stream<List<AudioOutputDevice>> get audioDevicesStream =>
+      _player.audioDevicesStream;
+  String get selectedAudioDeviceId => _player.selectedAudioDeviceId;
+  Future<void> setAudioDevice(String deviceId) =>
+      _player.setAudioDevice(deviceId);
+
+  EqualizerConfig _equalizerConfig = const EqualizerConfig.flat();
+  EqualizerConfig get equalizerConfig => _equalizerConfig;
+  Future<void> setEqualizer(EqualizerConfig config) {
+    _equalizerConfig = config;
+    return _player.setEqualizer(config);
+  }
+
+  final CrossfadeEngine _crossfadeEngine = CrossfadeEngine();
+  double _lastAppliedCrossfadeMultiplier = 1.0;
+  int get crossfadeSeconds => _crossfadeEngine.crossfadeSeconds;
+  Future<void> setCrossfadeSeconds(int seconds) async {
+    final mult = _crossfadeEngine.setCrossfadeSeconds(seconds);
+    if (mult != _lastAppliedCrossfadeMultiplier) {
+      _lastAppliedCrossfadeMultiplier = mult;
+      if (!_disposed && !_isCasting) {
+        await _player.setCrossfadeMultiplier(mult);
+      }
+    }
+  }
 
   final List<StreamSubscription<Object?>> _subs = [];
   final Map<String, ResolvedQuality> _resolvedQualityByUid = {};
@@ -398,6 +427,7 @@ class PlaybackController {
           return;
         }
         _emit(_state.copyWith(position: pos));
+        _updateCrossfadeForPosition(pos);
         _handleProgressTick(playing: _state.playing, position: pos);
         if (kIsWeb &&
             _state.playing &&
@@ -432,6 +462,7 @@ class PlaybackController {
         if (completed &&
             _state.queue.repeatMode == RepeatMode.one &&
             _state.currentTrack != null) {
+          _applyCrossfadeMultiplier(_crossfadeEngine.onTrackAutoAdvanced());
           _scrobbleTracker.startTrack(
             _state.currentTrack!.id,
             _trackDuration(_state.currentTrack!),
@@ -651,6 +682,7 @@ class PlaybackController {
     ++_qualityHandoffGen;
     _activeStartOffset = Duration.zero;
     _lastObservedPosition = Duration.zero;
+    _resetCrossfade();
     _cancelStallWatchdog();
     _retryCount = 0;
     _retryTrackUid = null;
@@ -777,6 +809,7 @@ class PlaybackController {
   Future<void> seek(Duration position) async {
     if (!_state.hasTrack) return;
     _pendingResumePos = null;
+    _resetCrossfade();
     final clamped = position < Duration.zero
         ? Duration.zero
         : (_state.duration > Duration.zero && position > _state.duration
@@ -1001,6 +1034,7 @@ class PlaybackController {
     if (res.state.isEmpty) {
       _resolvedQualityByUid.clear();
       _preResolvedNextUids.clear();
+      _resetCrossfade();
       _logger?.info('[player] State -> stopped (queue emptied)');
       _emit(
         _state.copyWith(
@@ -1016,6 +1050,7 @@ class PlaybackController {
     }
 
     if (res.trackChanged) {
+      _resetCrossfade();
       final cur = res.state.currentItem!;
       _scrobbleTracker.startTrack(cur.track.id, _trackDuration(cur.track));
       _emit(
@@ -1458,6 +1493,7 @@ class PlaybackController {
     _activeStartOffset = Duration.zero;
     _lastObservedPosition = Duration.zero;
     _pendingResumePos = null;
+    _resetCrossfade();
     _cancelStallWatchdog();
     final item = nextQueue.currentItem;
     if (item != null) {
@@ -1533,6 +1569,7 @@ class PlaybackController {
     _queuedReanchorUid = null;
     _activeStartOffset = Duration.zero;
     _lastObservedPosition = Duration.zero;
+    _applyCrossfadeMultiplier(_crossfadeEngine.onTrackAutoAdvanced());
     _cancelStallWatchdog();
     if (_state.sleepTimerMode == SleepTimerMode.endOfTrack) {
       unawaited(_triggerEndOfTrackSleep());
@@ -2129,6 +2166,7 @@ class PlaybackController {
     _extendingQueue = false;
     _activeStartOffset = Duration.zero;
     _lastObservedPosition = Duration.zero;
+    _resetCrossfade();
     _retryCount = 0;
     _retryTrackUid = null;
     _pendingResumePos = null;
@@ -2449,6 +2487,44 @@ class PlaybackController {
     } finally {
       _suppressIndexSyncDepth--;
     }
+  }
+
+  bool _hasNextTrackForCrossfade() {
+    if (_state.queue.items.isEmpty) return false;
+    if (_state.sleepTimerMode == SleepTimerMode.endOfTrack) return false;
+    if (_state.queue.repeatMode == RepeatMode.all ||
+        _state.queue.repeatMode == RepeatMode.one) {
+      return true;
+    }
+    return _state.queue.currentIndex + 1 < _state.queue.items.length;
+  }
+
+  void _applyCrossfadeMultiplier(double multiplier) {
+    final clamped = multiplier.isFinite ? multiplier.clamp(0.0, 1.0) : 1.0;
+    if (clamped == _lastAppliedCrossfadeMultiplier) return;
+    if ((clamped - _lastAppliedCrossfadeMultiplier).abs() < 0.005 &&
+        clamped != 1.0 &&
+        clamped != 0.0) {
+      return;
+    }
+    _lastAppliedCrossfadeMultiplier = clamped;
+    if (!_disposed && !_isCasting) {
+      unawaited(_player.setCrossfadeMultiplier(clamped));
+    }
+  }
+
+  void _resetCrossfade() {
+    _applyCrossfadeMultiplier(_crossfadeEngine.reset());
+  }
+
+  void _updateCrossfadeForPosition(Duration pos) {
+    if (!_crossfadeEngine.isEnabled || !_state.playing || _isCasting) return;
+    final mult = _crossfadeEngine.computeMultiplier(
+      position: pos,
+      duration: _state.duration,
+      allowFadeOut: _hasNextTrackForCrossfade(),
+    );
+    _applyCrossfadeMultiplier(mult);
   }
 
   void _syncStallWatchdog() {

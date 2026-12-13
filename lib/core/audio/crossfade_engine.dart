@@ -1,0 +1,151 @@
+import 'dart:math' as math;
+
+const int kMinCrossfadeSeconds = 0;
+const int kMaxCrossfadeSeconds = 12;
+
+/// Pure equal-power/cosine crossfade volume envelope calculator.
+///
+/// Smoothly ramps volume down as playback approaches `duration - crossfadeDuration`
+/// and ramps volume back up across `[0, crossfadeDuration]` after an automatic
+/// crossfaded track transition.
+///
+/// When [crossfadeSeconds] is `0` (default), [computeMultiplier] always returns
+/// `1.0` with zero overhead.
+class CrossfadeEngine {
+  CrossfadeEngine({int crossfadeSeconds = 0})
+    : _crossfadeSeconds = clampCrossfadeSeconds(crossfadeSeconds);
+
+  static const int _minTrackDurationMs = 1000;
+
+  int _crossfadeSeconds;
+  bool _fadingOut = false;
+  bool _fadingIn = false;
+  double _currentMultiplier = 1.0;
+
+  int get crossfadeSeconds => _crossfadeSeconds;
+  bool get isEnabled => _crossfadeSeconds > 0;
+  bool get isFadingOut => _fadingOut;
+  bool get isFadingIn => _fadingIn;
+  double get currentMultiplier => _currentMultiplier;
+
+  static int clampCrossfadeSeconds(int seconds) =>
+      seconds.clamp(kMinCrossfadeSeconds, kMaxCrossfadeSeconds);
+
+  /// Equal-power cosine fade-out curve: `1.0` at `progress == 0.0`,
+  /// `~0.707` at `progress == 0.5`, `0.0` at `progress == 1.0`.
+  static double fadeOutCurve(double progress01) {
+    final t = progress01.clamp(0.0, 1.0);
+    return math.cos(t * math.pi * 0.5).clamp(0.0, 1.0);
+  }
+
+  /// Equal-power sine fade-in curve: `0.0` at `progress == 0.0`,
+  /// `~0.707` at `progress == 0.5`, `1.0` at `progress == 1.0`.
+  static double fadeInCurve(double progress01) {
+    final t = progress01.clamp(0.0, 1.0);
+    return math.sin(t * math.pi * 0.5).clamp(0.0, 1.0);
+  }
+
+  /// Updates the configured crossfade duration in seconds (`0..12`).
+  ///
+  /// Setting `0` immediately resets any active fade state and returns `1.0`.
+  double setCrossfadeSeconds(int seconds) {
+    _crossfadeSeconds = clampCrossfadeSeconds(seconds);
+    if (_crossfadeSeconds == 0) {
+      return reset();
+    }
+    return _currentMultiplier;
+  }
+
+  /// Computes the effective crossfade volume multiplier (`0.0..1.0`) for
+  /// [position] within a track of [duration].
+  ///
+  /// Set [allowFadeOut] to `false` when there is no next track to transition
+  /// into (e.g. final track with repeat off).
+  double computeMultiplier({
+    required Duration position,
+    required Duration duration,
+    bool allowFadeOut = true,
+  }) {
+    if (_crossfadeSeconds <= 0) {
+      _fadingOut = false;
+      _fadingIn = false;
+      _currentMultiplier = 1.0;
+      return 1.0;
+    }
+
+    final posMs = position.inMilliseconds < 0 ? 0 : position.inMilliseconds;
+    final durMs = duration.inMilliseconds;
+    final requestedFadeMs = _crossfadeSeconds * 1000;
+
+    // Effective fade window is capped to half of track duration so fade-in
+    // and fade-out windows never overlap on short tracks.
+    final int effectiveFadeMs;
+    if (durMs > 0) {
+      if (durMs < _minTrackDurationMs) {
+        _fadingOut = false;
+        _fadingIn = false;
+        _currentMultiplier = 1.0;
+        return 1.0;
+      }
+      effectiveFadeMs = math.min(requestedFadeMs, durMs ~/ 2);
+    } else {
+      effectiveFadeMs = requestedFadeMs;
+    }
+
+    if (effectiveFadeMs <= 0) {
+      _fadingOut = false;
+      _fadingIn = false;
+      _currentMultiplier = 1.0;
+      return 1.0;
+    }
+
+    // 1. Fade-in phase at the beginning of a track after a crossfaded transition.
+    if (_fadingIn) {
+      if (posMs >= effectiveFadeMs) {
+        _fadingIn = false;
+      } else {
+        final progress = posMs / effectiveFadeMs;
+        _fadingOut = false;
+        _currentMultiplier = fadeInCurve(progress);
+        return _currentMultiplier;
+      }
+    }
+
+    // 2. Fade-out phase near the end of the track.
+    if (allowFadeOut && durMs >= _minTrackDurationMs) {
+      final fadeOutStartMs = durMs - effectiveFadeMs;
+      if (posMs >= fadeOutStartMs) {
+        _fadingOut = true;
+        final progress = (posMs - fadeOutStartMs) / effectiveFadeMs;
+        _currentMultiplier = fadeOutCurve(progress);
+        return _currentMultiplier;
+      }
+    }
+
+    _fadingOut = false;
+    _currentMultiplier = 1.0;
+    return 1.0;
+  }
+
+  /// Called when playback automatically advances to the next track.
+  ///
+  /// Begins a fade-in ramp if crossfade is enabled and the previous track was
+  /// fading out; otherwise resets to `1.0`.
+  double onTrackAutoAdvanced() {
+    if (_crossfadeSeconds > 0 && _fadingOut) {
+      _fadingOut = false;
+      _fadingIn = true;
+      _currentMultiplier = 0.0;
+      return 0.0;
+    }
+    return reset();
+  }
+
+  /// Resets all fade state (used on manual seek, skip, stop, or disabling).
+  double reset() {
+    _fadingOut = false;
+    _fadingIn = false;
+    _currentMultiplier = 1.0;
+    return 1.0;
+  }
+}

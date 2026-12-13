@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/foundation.dart';
 
 import '../api/subsonic_models.dart';
+import 'equalizer.dart';
 import 'playback_quality.dart';
 import 'queue_engine.dart';
 
@@ -40,6 +41,43 @@ class EngineIndexEvent {
   final String? uid;
 }
 
+/// Platform-agnostic descriptor for an audio output device.
+@immutable
+class AudioOutputDevice {
+  const AudioOutputDevice({
+    required this.id,
+    required this.description,
+    this.isAuto = false,
+  });
+
+  static const AudioOutputDevice auto = AudioOutputDevice(
+    id: 'auto',
+    description: 'System Default',
+    isAuto: true,
+  );
+
+  final String id;
+  final String description;
+  final bool isAuto;
+
+  String get label => description.trim().isNotEmpty ? description : id;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is AudioOutputDevice &&
+          other.id == id &&
+          other.description == description &&
+          other.isAuto == isAuto;
+
+  @override
+  int get hashCode => Object.hash(id, description, isAuto);
+
+  @override
+  String toString() =>
+      'AudioOutputDevice(id: $id, description: $description, isAuto: $isAuto)';
+}
+
 /// Abstract playback engine boundary.
 abstract class PlayerService {
   Stream<bool> get playingStream;
@@ -52,6 +90,10 @@ abstract class PlayerService {
   Stream<String> get errorStream;
   Stream<double?> get audioBitrateStream;
   Stream<List<double>> get visualizerBandsStream => const Stream.empty();
+  List<AudioOutputDevice> get audioDevices => const [];
+  Stream<List<AudioOutputDevice>> get audioDevicesStream =>
+      const Stream.empty();
+  String get selectedAudioDeviceId => AudioOutputDevice.auto.id;
 
   bool get playing;
   Duration get position;
@@ -108,6 +150,9 @@ abstract class PlayerService {
   });
   Future<void> setGapless(bool enabled);
   Future<void> setVisualizerEnabled(bool enabled) async {}
+  Future<void> setAudioDevice(String deviceId) async {}
+  Future<void> setEqualizer(EqualizerConfig config) async {}
+  Future<void> setCrossfadeMultiplier(double multiplier) async {}
 
   /// Optional callback binding used by OS media notification and lock-screen engines.
   void bindMediaControls({

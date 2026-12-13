@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Kikite
+Comment=Unified OpenSubsonic music player
+Exec=kikite
+Icon=kikite
+Categories=AudioVideo;Audio;Player;
+Terminal=false
+StartupWMClass=com.kikite.kikite

@@ -111,12 +111,14 @@ class DownloadsState {
     this.tracks = const {},
     this.containers = const [],
     this.backfillingLyrics = false,
+    this.waitingForWifi = false,
   });
 
   final String serverId;
   final Map<String, OfflineTrackEntry> tracks;
   final List<OfflineContainerEntry> containers;
   final bool backfillingLyrics;
+  final bool waitingForWifi;
 
   List<OfflineTrackEntry> get allList {
     final list = tracks.values.toList()
@@ -148,6 +150,11 @@ class DownloadsState {
   ];
 
   int get totalBytes => tracks.values.fold<int>(
+    0,
+    (sum, e) => sum + (e.fileBytes > 0 ? e.fileBytes : 0),
+  );
+
+  int get totalCompletedBytes => completedTracks.fold<int>(
     0,
     (sum, e) => sum + (e.fileBytes > 0 ? e.fileBytes : 0),
   );
@@ -195,7 +202,11 @@ class DownloadManager {
     required this._getServer,
     required this._getClient,
     required this._getQualityPreset,
-    required this._getCapMb,
+    int Function()? getCapMb,
+    int maxStorageBytes = 0,
+    this._wifiOnlyDownloads = false,
+    this._autoDownloadStarred = false,
+    Future<bool> Function()? isOnWifi,
     Future<String> Function()? resolveRootDir,
     http.Client Function()? createHttpClient,
     this._getCachedLyrics,
@@ -203,7 +214,10 @@ class DownloadManager {
     this._logger,
     this.maxConcurrent = 2,
     this._onStateChanged,
-  }) : _resolveRootDir = resolveRootDir ?? DownloadStorage.resolveDownloadsRoot,
+  }) : _getCapMb = getCapMb ?? (() => 0),
+       _maxStorageBytes = maxStorageBytes < 0 ? 0 : maxStorageBytes,
+       _isOnWifi = isOnWifi ?? (() async => true),
+       _resolveRootDir = resolveRootDir ?? DownloadStorage.resolveDownloadsRoot,
        _createHttpClient = createHttpClient ?? http.Client.new;
 
   final AppDatabase _db;
@@ -211,6 +225,7 @@ class DownloadManager {
   final SubsonicClient? Function() _getClient;
   final AudioQualityPreset Function() _getQualityPreset;
   final int Function() _getCapMb;
+  final Future<bool> Function() _isOnWifi;
   final Future<String> Function() _resolveRootDir;
   final http.Client Function() _createHttpClient;
   final List<StructuredLyrics>? Function(String serverId, String trackId)?
@@ -219,6 +234,60 @@ class DownloadManager {
   final AppLogger? _logger;
   final int maxConcurrent;
   final void Function(DownloadsState state)? _onStateChanged;
+
+  int _maxStorageBytes;
+  bool _wifiOnlyDownloads;
+  bool _autoDownloadStarred;
+
+  /// Maximum offline storage cap in bytes (`0` means unlimited unless `getCapMb`
+  /// supplies a positive megabyte cap).
+  int get maxStorageBytes => _maxStorageBytes;
+
+  /// Whether downloads should be deferred when not connected to Wi-Fi.
+  bool get wifiOnlyDownloads => _wifiOnlyDownloads;
+
+  /// Whether starred tracks should be automatically enqueued for download.
+  bool get autoDownloadStarred => _autoDownloadStarred;
+
+  /// Total bytes currently occupied by completed offline tracks.
+  int get totalCompletedBytes => _state.totalCompletedBytes;
+
+  int get _effectiveCapBytes {
+    if (_maxStorageBytes > 0) return _maxStorageBytes;
+    final capMb = _getCapMb();
+    return capMb > 0 ? capMb * 1024 * 1024 : 0;
+  }
+
+  /// Updates offline download policy settings at runtime.
+  ///
+  /// Lowering [maxStorageBytes] immediately enforces the storage cap via LRU
+  /// eviction. Disabling [wifiOnlyDownloads] while transfers are deferred
+  /// resumes the download queue.
+  Future<void> updatePolicy({
+    int? maxStorageBytes,
+    bool? wifiOnlyDownloads,
+    bool? autoDownloadStarred,
+  }) async {
+    final prevCap = _effectiveCapBytes;
+    if (maxStorageBytes != null) {
+      _maxStorageBytes = maxStorageBytes < 0 ? 0 : maxStorageBytes;
+    }
+    if (wifiOnlyDownloads != null) {
+      _wifiOnlyDownloads = wifiOnlyDownloads;
+    }
+    if (autoDownloadStarred != null) {
+      _autoDownloadStarred = autoDownloadStarred;
+    }
+    final nextCap = _effectiveCapBytes;
+    if (maxStorageBytes != null &&
+        nextCap > 0 &&
+        (prevCap == 0 || nextCap < prevCap || totalCompletedBytes > nextCap)) {
+      await enforceStorageCap();
+    }
+    if (wifiOnlyDownloads == false && _state.waitingForWifi) {
+      await resumeIfNetworkAllows();
+    }
+  }
 
   DownloadsState _state = const DownloadsState();
   DownloadsState get state => _state;
@@ -233,6 +302,7 @@ class DownloadManager {
   int _bindEpoch = 0;
   bool _disposed = false;
   bool _pumping = false;
+  bool _checkingWifi = false;
 
   Future<void> _refreshFromDb(String serverId) async {
     if (_disposed || _boundServerId != serverId || serverId.isEmpty) return;
@@ -251,6 +321,7 @@ class DownloadManager {
     final epoch = ++_bindEpoch;
     _cancelAllActive();
     _pendingQueue.clear();
+    _setWaitingForWifi(false);
     _boundServerId = nextId;
 
     if (nextId.isEmpty) {
@@ -344,6 +415,7 @@ class DownloadManager {
             ? _decodeContainers(containerRows)
             : _state.containers,
         backfillingLyrics: _state.backfillingLyrics,
+        waitingForWifi: _state.waitingForWifi,
       ),
     );
     var addedQueued = false;
@@ -387,18 +459,43 @@ class DownloadManager {
   }
 
   Future<void> enqueueTracks(List<Track> tracks) async {
+    await _enqueueTracksInternal(tracks);
+  }
+
+  /// Enqueues any starred tracks not already completed, queued, or downloading
+  /// when [autoDownloadStarred] is enabled. Returns the count of newly enqueued tracks.
+  Future<int> syncStarredDownloads(List<Track> starredTracks) async {
+    if (!_autoDownloadStarred || starredTracks.isEmpty) return 0;
+    final seen = <String>{};
+    final missing = <Track>[];
+    for (final track in starredTracks) {
+      if (track.id.isEmpty || !seen.add(track.id)) continue;
+      final existing = _state.tracks[track.id];
+      if (existing != null &&
+          (existing.isCompleted ||
+              existing.status == DownloadTaskStatus.downloading ||
+              existing.status == DownloadTaskStatus.queued)) {
+        continue;
+      }
+      missing.add(track);
+    }
+    if (missing.isEmpty) return 0;
+    return _enqueueTracksInternal(missing);
+  }
+
+  Future<int> _enqueueTracksInternal(List<Track> tracks) async {
     final srv = _getServer();
-    if (srv == null || tracks.isEmpty) return;
-    if (!DownloadStorage.isSupported) return;
-    if (_boundServerId != null && _boundServerId != srv.id) return;
+    if (srv == null || tracks.isEmpty) return 0;
+    if (!DownloadStorage.isSupported) return 0;
+    if (_boundServerId != null && _boundServerId != srv.id) return 0;
     final epoch = _bindEpoch;
 
     final root = await _resolveRootDir();
-    if (_disposed || _bindEpoch != epoch) return;
+    if (_disposed || _bindEpoch != epoch) return 0;
     final preset = _getQualityPreset();
     var enqueued = 0;
     for (final track in tracks) {
-      if (_disposed || _bindEpoch != epoch) return;
+      if (_disposed || _bindEpoch != epoch) return enqueued;
       if (track.id.isEmpty) continue;
       final existing = _state.tracks[track.id];
       if (existing != null &&
@@ -434,7 +531,7 @@ class DownloadManager {
           status: const Value('queued'),
         ),
       );
-      if (_disposed || _bindEpoch != epoch) return;
+      if (_disposed || _bindEpoch != epoch) return enqueued;
       if (!_pendingQueue.contains(track.id)) {
         _pendingQueue.add(track.id);
       }
@@ -446,8 +543,9 @@ class DownloadManager {
       );
     }
     await _refreshFromDb(srv.id);
-    if (_disposed || _bindEpoch != epoch) return;
+    if (_disposed || _bindEpoch != epoch) return enqueued;
     _schedulePump();
+    return enqueued;
   }
 
   Future<void> enqueueAlbum(Album album, List<Track> tracks) async {
@@ -564,6 +662,7 @@ class DownloadManager {
     if (srv == null) return;
     _cancelAllActive();
     _pendingQueue.clear();
+    _setWaitingForWifi(false);
     final entries = List.of(_state.tracks.values);
     await _db.clearAllDownloadsForServer(srv.id);
     for (final e in entries) {
@@ -595,6 +694,7 @@ class DownloadManager {
         tracks: _state.tracks,
         containers: _state.containers,
         backfillingLyrics: true,
+        waitingForWifi: _state.waitingForWifi,
       ),
     );
     var filled = 0;
@@ -623,6 +723,7 @@ class DownloadManager {
             tracks: _state.tracks,
             containers: _state.containers,
             backfillingLyrics: false,
+            waitingForWifi: _state.waitingForWifi,
           ),
         );
         await _refreshFromDb(srv.id);
@@ -632,19 +733,25 @@ class DownloadManager {
   }
 
   /// Evicts least-recently-played completed downloads to honor the configured cap.
-  Future<int> enforceStorageCap({String? protectTrackId}) async {
+  Future<int> enforceStorageCap({
+    String? protectTrackId,
+    Set<String> protectedTrackIds = const {},
+  }) async {
     final srv = _getServer();
     if (srv == null) return 0;
-    final capMb = _getCapMb();
-    if (capMb <= 0) return 0;
-    final capBytes = capMb * 1024 * 1024;
+    final capBytes = _effectiveCapBytes;
+    if (capBytes <= 0) return 0;
+    final protected = <String>{
+      ...protectedTrackIds,
+      ?protectTrackId,
+    };
     final oldest = await _db.loadCompletedDownloadsOldestFirst(srv.id);
     var used = oldest.fold<int>(0, (s, r) => s + r.fileBytes);
     var evicted = 0;
     var evictedBytes = 0;
     for (final row in oldest) {
       if (used <= capBytes) break;
-      if (protectTrackId != null && row.trackId == protectTrackId) continue;
+      if (protected.contains(row.trackId)) continue;
       await _db.deleteDownloadedTrack(srv.id, row.trackId);
       await DownloadStorage.deleteFileQuietly(row.localPath);
       await _pruneOrphanedCover(srv.id, row.coverPath);
@@ -654,11 +761,59 @@ class DownloadManager {
     }
     if (evicted > 0) {
       _logger?.info(
-        '[downloads] LRU evicted $evicted track(s) ($evictedBytes bytes freed, cap=${capMb}MB)',
+        '[downloads] LRU evicted $evicted track(s) ($evictedBytes bytes freed, cap=$capBytes bytes)',
       );
       await _refreshFromDb(srv.id);
     }
     return evicted;
+  }
+
+  /// Re-evaluates network eligibility (e.g. when Wi-Fi reconnects) and resumes
+  /// any deferred downloads if allowed.
+  ///
+  /// Returns `true` if network conditions allow downloads to proceed.
+  Future<bool> resumeIfNetworkAllows() async {
+    if (_disposed || !DownloadStorage.isSupported) return false;
+    if (_wifiOnlyDownloads) {
+      var onWifi = false;
+      try {
+        onWifi = await _isOnWifi();
+      } catch (_) {
+        onWifi = false;
+      }
+      if (_disposed) return false;
+      if (!onWifi) {
+        if (_pendingQueue.isNotEmpty) {
+          _setWaitingForWifi(true);
+        }
+        return false;
+      }
+    }
+    _setWaitingForWifi(false);
+    for (final entry in _state.tracks.values) {
+      if (entry.status == DownloadTaskStatus.queued &&
+          !_activeTokens.containsKey(entry.track.id) &&
+          !_pendingQueue.contains(entry.track.id)) {
+        _pendingQueue.add(entry.track.id);
+      }
+    }
+    if (_pendingQueue.isNotEmpty) {
+      _startNextQueuedTransfers();
+    }
+    return true;
+  }
+
+  void _setWaitingForWifi(bool waiting) {
+    if (_disposed || _state.waitingForWifi == waiting) return;
+    _emit(
+      DownloadsState(
+        serverId: _state.serverId,
+        tracks: _state.tracks,
+        containers: _state.containers,
+        backfillingLyrics: _state.backfillingLyrics,
+        waitingForWifi: waiting,
+      ),
+    );
   }
 
   void _schedulePump() {
@@ -671,6 +826,49 @@ class DownloadManager {
   }
 
   void _pump() {
+    if (_disposed || !DownloadStorage.isSupported) return;
+    if (_pendingQueue.isEmpty) {
+      _setWaitingForWifi(false);
+      return;
+    }
+    if (_activeTokens.length >= maxConcurrent) return;
+    if (_wifiOnlyDownloads) {
+      if (!_checkingWifi) {
+        unawaited(_pumpWithWifiCheck());
+      }
+      return;
+    }
+    _setWaitingForWifi(false);
+    _startNextQueuedTransfers();
+  }
+
+  Future<void> _pumpWithWifiCheck() async {
+    _checkingWifi = true;
+    try {
+      var onWifi = false;
+      try {
+        onWifi = await _isOnWifi();
+      } catch (_) {
+        onWifi = false;
+      }
+      if (_disposed) return;
+      if (!onWifi) {
+        if (!_state.waitingForWifi) {
+          _logger?.info(
+            '[downloads] Deferred ${_pendingQueue.length} queued download(s): waiting for Wi-Fi',
+          );
+        }
+        _setWaitingForWifi(true);
+        return;
+      }
+      _setWaitingForWifi(false);
+      _startNextQueuedTransfers();
+    } finally {
+      _checkingWifi = false;
+    }
+  }
+
+  void _startNextQueuedTransfers() {
     if (_disposed || !DownloadStorage.isSupported) return;
     while (_activeTokens.length < maxConcurrent && _pendingQueue.isNotEmpty) {
       final trackId = _pendingQueue.removeAt(0);
@@ -942,6 +1140,7 @@ class DownloadManager {
     _disposed = true;
     _cancelAllActive();
     _pendingQueue.clear();
+    _setWaitingForWifi(false);
     await _stateCtrl.close();
   }
 }

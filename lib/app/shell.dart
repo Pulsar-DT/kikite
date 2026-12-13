@@ -9,6 +9,7 @@ import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../core/api/subsonic_models.dart';
+import '../core/desktop/update_service.dart';
 import '../core/desktop/window_controls.dart';
 import '../core/theme/ambience.dart';
 import '../core/theme/haptics.dart';
@@ -340,6 +341,9 @@ class _AppShellState extends ConsumerState<AppShell> {
     final castConnected = ref.watch(
       castProvider.select((s) => s.isConnected),
     );
+    final availableUpdate = kIsWeb
+        ? null
+        : ref.watch(updateBannerProvider.select((s) => s.availableRelease));
 
     final useAmbience = _path == '/' || _path == '/home' || _isDetailRoute;
     final mobileTopPad =
@@ -353,6 +357,25 @@ class _AppShellState extends ConsumerState<AppShell> {
           if (srvInfo.activeServer != null && !srvInfo.reachable)
             _OfflineBanner(
               onTapDownloads: () => _selectDest(NavDest.downloads.index),
+            ),
+          if (availableUpdate != null)
+            _UpdateBanner(
+              version: availableUpdate.version,
+              onDownload: () => unawaited(() async {
+                final opened = await DesktopUpdateService.openReleasePage(
+                  availableUpdate.htmlUrl,
+                );
+                if (!opened) {
+                  await DesktopUpdateService.openExternalUrl(
+                    availableUpdate.htmlUrl,
+                  );
+                }
+              }()),
+              onDismiss: () => unawaited(
+                ref
+                    .read(updateBannerProvider.notifier)
+                    .dismiss(availableUpdate.version),
+              ),
             ),
           Expanded(child: RepaintBoundary(child: widget.child)),
         ],
@@ -1958,6 +1981,68 @@ class _OfflineBanner extends StatelessWidget {
           TextButton(
             onPressed: onTapDownloads,
             child: const Text('Downloads'),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _UpdateBanner extends StatelessWidget {
+  const _UpdateBanner({
+    required this.version,
+    required this.onDownload,
+    required this.onDismiss,
+  });
+
+  final String version;
+  final VoidCallback onDownload;
+  final VoidCallback onDismiss;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.colors;
+    return Container(
+      margin: const EdgeInsets.fromLTRB(
+        AppTokens.spaceLg,
+        AppTokens.spaceSm,
+        AppTokens.spaceLg,
+        0,
+      ),
+      padding: const EdgeInsets.symmetric(
+        horizontal: AppTokens.spaceMd,
+        vertical: AppTokens.spaceXs,
+      ),
+      decoration: BoxDecoration(
+        color: c.accent.withValues(alpha: 0.10),
+        borderRadius: BorderRadius.circular(AppTokens.radiusMd),
+        border: Border.all(color: c.accent.withValues(alpha: 0.35)),
+      ),
+      child: Row(
+        children: [
+          Icon(LucideIcons.sparkles, size: 16, color: c.accent),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Text(
+              'Kikite v$version is available',
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                color: c.text,
+                fontSize: 12.5,
+                fontWeight: FontWeight.w500,
+              ),
+            ),
+          ),
+          TextButton(
+            onPressed: onDownload,
+            child: const Text('Download'),
+          ),
+          IconButton(
+            tooltip: 'Dismiss',
+            visualDensity: VisualDensity.compact,
+            onPressed: onDismiss,
+            icon: Icon(LucideIcons.x, size: 15, color: c.dim),
           ),
         ],
       ),

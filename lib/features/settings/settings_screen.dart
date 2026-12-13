@@ -10,13 +10,17 @@ import '../../app/providers.dart';
 import '../../core/api/subsonic_auth.dart';
 import '../../core/api/subsonic_client.dart';
 import '../../core/api/subsonic_models.dart';
+import '../../core/audio/equalizer.dart';
 import '../../core/audio/playback_controller.dart';
 import '../../core/audio/playback_quality.dart';
+import '../../core/audio/player_service.dart';
 import '../../core/desktop/desktop_shortcuts.dart';
+import '../../core/desktop/update_service.dart';
 import '../../core/downloads/download_storage.dart';
 import '../../core/lyrics/lyrics_engine.dart';
 import '../../core/theme/tokens.dart';
 import '../../core/theme/widgets.dart';
+import '../../core/updates/update_checker.dart' hide compareSemver;
 import '../downloads/downloads_screen.dart';
 import '../shares/shares_sheet.dart';
 import '../upload/upload_sheet.dart';
@@ -784,7 +788,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                 const SizedBox(height: AppTokens.spaceMd),
               ],
               if (_matches(
-                'playback audio quality max mp3 opus aac replaygain preamp pre-amp loudness gapless streaming bitrate',
+                'playback audio quality max mp3 opus aac replaygain preamp pre-amp loudness gapless streaming bitrate crossfade fade equalizer eq bands preset output device',
               )) ...[
                 _SettingsSection(
                   title: 'Playback',
@@ -923,6 +927,81 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                           .read(settingsProvider.notifier)
                           .setGaplessEnabled(v),
                     ),
+                    Padding(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: AppTokens.spaceMd,
+                        vertical: AppTokens.spaceXs,
+                      ),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Row(
+                            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                            children: [
+                              Text(
+                                'Crossfade',
+                                style: Theme.of(context).textTheme.bodyMedium,
+                              ),
+                              Text(
+                                settings.crossfadeSeconds == 0
+                                    ? 'Off'
+                                    : '${settings.crossfadeSeconds}s',
+                                style: TextStyle(
+                                  color: settings.crossfadeSeconds > 0
+                                      ? c.accent
+                                      : c.dim,
+                                  fontSize: 12.5,
+                                  fontWeight: FontWeight.w600,
+                                  fontFeatures: const [
+                                    FontFeature.tabularFigures(),
+                                  ],
+                                ),
+                              ),
+                            ],
+                          ),
+                          Slider(
+                            value: settings.crossfadeSeconds
+                                .clamp(0, 12)
+                                .toDouble(),
+                            min: 0,
+                            max: 12,
+                            divisions: 12,
+                            label: settings.crossfadeSeconds == 0
+                                ? 'Off'
+                                : '${settings.crossfadeSeconds}s',
+                            onChanged: (v) => unawaited(
+                              ref
+                                  .read(settingsProvider.notifier)
+                                  .setCrossfadeSeconds(v.round()),
+                            ),
+                          ),
+                          Text(
+                            'Smoothly fades between consecutive tracks when enabled.',
+                            style: TextStyle(color: c.dim, fontSize: 12),
+                          ),
+                        ],
+                      ),
+                    ),
+                    if (isDesktopOS) ...[
+                      Divider(height: 1, color: c.line),
+                      _AudioOutputDeviceTile(
+                        selectedDeviceId: settings.audioDeviceId,
+                        onSelected: (id) => unawaited(
+                          ref
+                              .read(settingsProvider.notifier)
+                              .setAudioDeviceId(id),
+                        ),
+                      ),
+                      Divider(height: 1, color: c.line),
+                      _DesktopEqualizerPanel(
+                        config: settings.equalizerConfig,
+                        onChanged: (cfg) => unawaited(
+                          ref
+                              .read(settingsProvider.notifier)
+                              .setEqualizerConfig(cfg),
+                        ),
+                      ),
+                    ],
                     SwitchListTile(
                       value: settings.autoExtendEnabled,
                       title: const Text('Auto-extend queue'),
@@ -1026,61 +1105,15 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                       trailing: const Icon(LucideIcons.chevronRight, size: 16),
                       onTap: () => showSleepTimerDialog(context, ref),
                     ),
-                    if (DownloadStorage.isSupported) ...[
-                      Padding(
-                        padding: const EdgeInsets.all(AppTokens.spaceMd),
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(
-                              'Offline download limit',
-                              style: Theme.of(context).textTheme.bodyMedium,
-                            ),
-                            const SizedBox(height: 8),
-                            DropdownButtonFormField<int>(
-                              initialValue: kDownloadCapPresetsMb
-                                      .contains(settings.downloadCapMb)
-                                  ? settings.downloadCapMb
-                                  : 4096,
-                              decoration: const InputDecoration(
-                                contentPadding: EdgeInsets.symmetric(
-                                  horizontal: 12,
-                                  vertical: 10,
-                                ),
-                              ),
-                              items: [
-                                for (final cap in kDownloadCapPresetsMb)
-                                  DropdownMenuItem(
-                                    value: cap,
-                                    child: Text(formatDownloadCapLabel(cap)),
-                                  ),
-                              ],
-                              onChanged: (cap) {
-                                if (cap != null) {
-                                  unawaited(
-                                    ref
-                                        .read(settingsProvider.notifier)
-                                        .setDownloadCapMb(cap),
-                                  );
-                                }
-                              },
-                            ),
-                          ],
-                        ),
-                      ),
-                      ListTile(
-                        leading: const Icon(LucideIcons.hardDriveDownload, size: 18),
-                        title: const Text('Offline storage & downloads'),
-                        subtitle: Text(
-                          '${formatDownloadBytes(ref.watch(downloadsProvider.select((d) => d.totalBytes)))} used · ${ref.watch(downloadsProvider.select((d) => d.completedTracks.length))} tracks',
-                          style: TextStyle(color: c.dim, fontSize: 12),
-                        ),
-                        trailing: const Icon(LucideIcons.chevronRight, size: 16),
-                        onTap: () => context.push('/downloads'),
-                      ),
-                    ],
                   ],
                 ),
+                const SizedBox(height: AppTokens.spaceMd),
+              ],
+              if (DownloadStorage.isSupported &&
+                  _matches(
+                    'offline downloads storage limit cap wifi wi-fi starred favorites auto download cache',
+                  )) ...[
+                _OfflineDownloadsSettingsSection(settings: settings),
                 const SizedBox(height: AppTokens.spaceMd),
               ],
               if (_matches(
@@ -1214,7 +1247,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                 const DesktopSettingsSection(),
                 const SizedBox(height: AppTokens.spaceMd),
               ],
-              if (_matches('about version kikite milestone logs diagnostics export debug crash lyrics conformance'))
+              if (_matches('about version kikite milestone logs diagnostics export debug crash lyrics conformance updates check release'))
                 _SettingsSection(
                   title: 'About',
                   children: [
@@ -1222,10 +1255,27 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                       leading: const Icon(LucideIcons.info, size: 18),
                       title: const Text('Kikite'),
                       subtitle: Text(
-                        'v1.0.0 · ${platformClientName()}',
+                        'v${UpdateChecker.defaultAppVersion} · ${platformClientName()}',
                         style: TextStyle(color: c.dim, fontSize: 12),
                       ),
                     ),
+                    if (!kIsWeb) ...[
+                      SwitchListTile(
+                        secondary: const Icon(LucideIcons.refreshCw, size: 18),
+                        value: settings.checkUpdatesEnabled,
+                        title: const Text('Check for updates automatically'),
+                        subtitle: Text(
+                          'Periodically check GitHub Releases in the background',
+                          style: TextStyle(color: c.dim, fontSize: 12),
+                        ),
+                        onChanged: (v) => unawaited(
+                          ref
+                              .read(settingsProvider.notifier)
+                              .setCheckUpdatesEnabled(v),
+                        ),
+                      ),
+                      const _AppUpdatesTile(),
+                    ],
                     ListTile(
                       leading: const Icon(LucideIcons.terminal, size: 18),
                       title: const Text('App logs'),
@@ -1310,6 +1360,503 @@ class _SettingsSection extends StatelessWidget {
             ),
           ),
           ...children,
+        ],
+      ),
+    );
+  }
+}
+
+const List<int> _kOfflineStorageLimitOptionsBytes = <int>[
+  0,
+  1 * 1024 * 1024 * 1024,
+  2 * 1024 * 1024 * 1024,
+  5 * 1024 * 1024 * 1024,
+  10 * 1024 * 1024 * 1024,
+  25 * 1024 * 1024 * 1024,
+];
+
+String _formatOfflineStorageLimit(int bytes) {
+  if (bytes <= 0) return 'Unlimited';
+  const gb = 1024 * 1024 * 1024;
+  if (bytes % gb == 0) return '${bytes ~/ gb} GB';
+  return formatDownloadBytes(bytes);
+}
+
+class _AudioOutputDeviceTile extends ConsumerWidget {
+  const _AudioOutputDeviceTile({
+    required this.selectedDeviceId,
+    required this.onSelected,
+  });
+
+  final String selectedDeviceId;
+  final ValueChanged<String> onSelected;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final c = context.colors;
+    final playback = ref.watch(playbackControllerProvider);
+
+    return StreamBuilder<List<AudioOutputDevice>>(
+      stream: playback.audioDevicesStream,
+      initialData: playback.audioDevices,
+      builder: (context, snapshot) {
+        final rawDevices = snapshot.data ?? playback.audioDevices;
+        final devices = <AudioOutputDevice>[];
+        final seenIds = <String>{};
+        void addUnique(AudioOutputDevice d) {
+          if (seenIds.add(d.id)) devices.add(d);
+        }
+
+        addUnique(AudioOutputDevice.auto);
+        for (final d in rawDevices) {
+          addUnique(d);
+        }
+        final effectiveSelected =
+            selectedDeviceId.trim().isEmpty ? AudioOutputDevice.auto.id : selectedDeviceId;
+        if (!seenIds.contains(effectiveSelected)) {
+          addUnique(
+            AudioOutputDevice(
+              id: effectiveSelected,
+              description: effectiveSelected,
+            ),
+          );
+        }
+
+        return Padding(
+          padding: const EdgeInsets.symmetric(
+            horizontal: AppTokens.spaceMd,
+            vertical: AppTokens.spaceSm,
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                'Audio output device',
+                style: Theme.of(context).textTheme.bodyMedium,
+              ),
+              const SizedBox(height: 8),
+              DropdownButtonFormField<String>(
+                key: ValueKey('audio-device-$effectiveSelected-${devices.length}'),
+                initialValue: effectiveSelected,
+                isExpanded: true,
+                decoration: const InputDecoration(
+                  contentPadding: EdgeInsets.symmetric(
+                    horizontal: 12,
+                    vertical: 10,
+                  ),
+                ),
+                items: [
+                  for (final d in devices)
+                    DropdownMenuItem<String>(
+                      value: d.id,
+                      child: Text(
+                        d.label,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ),
+                ],
+                onChanged: (value) {
+                  if (value != null) onSelected(value);
+                },
+              ),
+              const SizedBox(height: 6),
+              Text(
+                'Select which audio output device receives playback.',
+                style: TextStyle(color: c.dim, fontSize: 12),
+              ),
+            ],
+          ),
+        );
+      },
+    );
+  }
+}
+
+class _DesktopEqualizerPanel extends StatelessWidget {
+  const _DesktopEqualizerPanel({
+    required this.config,
+    required this.onChanged,
+  });
+
+  final EqualizerConfig config;
+  final ValueChanged<EqualizerConfig> onChanged;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.colors;
+    final presetOptions = <String>[
+      ...EqualizerPresets.names,
+      EqualizerPresets.custom,
+    ];
+    final currentPreset = presetOptions.contains(config.presetName)
+        ? config.presetName
+        : EqualizerPresets.custom;
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        SwitchListTile(
+          secondary: const Icon(LucideIcons.slidersVertical, size: 18),
+          value: config.enabled,
+          title: const Text('10-band equalizer'),
+          subtitle: Text(
+            config.enabled
+                ? 'Active · $currentPreset'
+                : 'Off · Adjust frequency bands for desktop playback',
+            style: TextStyle(color: c.dim, fontSize: 12),
+          ),
+          onChanged: (enabled) => onChanged(config.copyWith(enabled: enabled)),
+        ),
+        Padding(
+          padding: const EdgeInsets.fromLTRB(
+            AppTokens.spaceMd,
+            0,
+            AppTokens.spaceMd,
+            AppTokens.spaceMd,
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Row(
+                children: [
+                  Expanded(
+                    child: DropdownButtonFormField<String>(
+                      key: ValueKey('eq-preset-$currentPreset'),
+                      initialValue: currentPreset,
+                      decoration: const InputDecoration(
+                        labelText: 'Preset',
+                        isDense: true,
+                        contentPadding: EdgeInsets.symmetric(
+                          horizontal: 12,
+                          vertical: 10,
+                        ),
+                      ),
+                      items: [
+                        for (final name in presetOptions)
+                          DropdownMenuItem<String>(
+                            value: name,
+                            child: Text(name),
+                          ),
+                      ],
+                      onChanged: (preset) {
+                        if (preset == null) return;
+                        if (preset == EqualizerPresets.custom) {
+                          onChanged(
+                            config.copyWith(presetName: EqualizerPresets.custom),
+                          );
+                        } else {
+                          onChanged(
+                            EqualizerConfig.fromPreset(
+                              preset,
+                              enabled: config.enabled,
+                            ),
+                          );
+                        }
+                      },
+                    ),
+                  ),
+                  const SizedBox(width: AppTokens.spaceSm),
+                  OutlinedButton.icon(
+                    onPressed: () =>
+                        onChanged(EqualizerConfig.flat(enabled: config.enabled)),
+                    icon: const Icon(LucideIcons.rotateCcw, size: 14),
+                    label: const Text('Reset'),
+                  ),
+                ],
+              ),
+              const SizedBox(height: AppTokens.spaceMd),
+              Opacity(
+                opacity: config.enabled ? 1.0 : 0.45,
+                child: SizedBox(
+                  height: 152,
+                  child: Row(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      for (var i = 0; i < kEqualizerBandCount; i++)
+                        Expanded(
+                          child: Column(
+                            children: [
+                              Text(
+                                _formatGainDb(config.bandGainsDb[i]),
+                                style: TextStyle(
+                                  color: config.bandGainsDb[i].abs() >= 0.05
+                                      ? c.accent
+                                      : c.dim,
+                                  fontSize: 10,
+                                  fontWeight: FontWeight.w600,
+                                  fontFeatures: const [
+                                    FontFeature.tabularFigures(),
+                                  ],
+                                ),
+                              ),
+                              Expanded(
+                                child: RotatedBox(
+                                  quarterTurns: 3,
+                                  child: SliderTheme(
+                                    data: SliderTheme.of(context).copyWith(
+                                      trackHeight: 3,
+                                      thumbShape: const RoundSliderThumbShape(
+                                        enabledThumbRadius: 6,
+                                      ),
+                                      overlayShape:
+                                          const RoundSliderOverlayShape(
+                                        overlayRadius: 12,
+                                      ),
+                                    ),
+                                    child: Slider(
+                                      value: config.bandGainsDb[i].clamp(
+                                        kEqualizerMinGainDb,
+                                        kEqualizerMaxGainDb,
+                                      ),
+                                      min: kEqualizerMinGainDb,
+                                      max: kEqualizerMaxGainDb,
+                                      divisions: 48,
+                                      onChanged: config.enabled
+                                          ? (v) => onChanged(
+                                                config.withBandGain(i, v),
+                                              )
+                                          : null,
+                                    ),
+                                  ),
+                                ),
+                              ),
+                              Text(
+                                kEqualizerBandLabels[i],
+                                style: TextStyle(
+                                  color: c.dim,
+                                  fontSize: 10.5,
+                                  fontFeatures: const [
+                                    FontFeature.tabularFigures(),
+                                  ],
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                    ],
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+
+  static String _formatGainDb(double db) {
+    if (db.abs() < 0.05) return '0';
+    final rounded = (db * 2).round() / 2;
+    final text = rounded == rounded.roundToDouble()
+        ? rounded.round().toString()
+        : rounded.toStringAsFixed(1);
+    return rounded > 0 ? '+$text' : text;
+  }
+}
+
+class _OfflineDownloadsSettingsSection extends ConsumerWidget {
+  const _OfflineDownloadsSettingsSection({required this.settings});
+
+  final SettingsState settings;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final c = context.colors;
+    final dl = ref.watch(downloadsProvider);
+    final options = <int>[..._kOfflineStorageLimitOptionsBytes];
+    if (!options.contains(settings.offlineMaxStorageBytes)) {
+      options.add(settings.offlineMaxStorageBytes);
+      options.sort();
+    }
+
+    return _SettingsSection(
+      title: 'Offline & Downloads',
+      children: [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(
+            AppTokens.spaceMd,
+            AppTokens.spaceSm,
+            AppTokens.spaceMd,
+            AppTokens.spaceXs,
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  Text(
+                    'Offline storage limit',
+                    style: Theme.of(context).textTheme.bodyMedium,
+                  ),
+                  Text(
+                    '${formatDownloadBytes(dl.totalCompletedBytes)} used',
+                    style: TextStyle(
+                      color: c.dim,
+                      fontSize: 12,
+                      fontFeatures: const [FontFeature.tabularFigures()],
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 8),
+              DropdownButtonFormField<int>(
+                key: ValueKey('offline-limit-${settings.offlineMaxStorageBytes}'),
+                initialValue: settings.offlineMaxStorageBytes,
+                decoration: const InputDecoration(
+                  contentPadding: EdgeInsets.symmetric(
+                    horizontal: 12,
+                    vertical: 10,
+                  ),
+                ),
+                items: [
+                  for (final bytes in options)
+                    DropdownMenuItem<int>(
+                      value: bytes,
+                      child: Text(_formatOfflineStorageLimit(bytes)),
+                    ),
+                ],
+                onChanged: (bytes) {
+                  if (bytes != null) {
+                    unawaited(
+                      ref
+                          .read(settingsProvider.notifier)
+                          .setOfflineMaxStorageBytes(bytes),
+                    );
+                  }
+                },
+              ),
+              const SizedBox(height: 6),
+              Text(
+                'Least-recently-played offline tracks are evicted automatically when the cap is exceeded.',
+                style: TextStyle(color: c.dim, fontSize: 12),
+              ),
+            ],
+          ),
+        ),
+        SwitchListTile(
+          secondary: const Icon(LucideIcons.wifi, size: 18),
+          value: settings.wifiOnlyDownloads,
+          title: const Text('Wi-Fi only downloads'),
+          subtitle: Text(
+            dl.waitingForWifi
+                ? 'Waiting for Wi-Fi connection before resuming downloads'
+                : 'Defer offline downloads when on metered mobile data',
+            style: TextStyle(
+              color: dl.waitingForWifi ? c.warn : c.dim,
+              fontSize: 12,
+            ),
+          ),
+          onChanged: (v) => unawaited(
+            ref.read(settingsProvider.notifier).setWifiOnlyDownloads(v),
+          ),
+        ),
+        SwitchListTile(
+          secondary: const Icon(LucideIcons.heart, size: 18),
+          value: settings.autoDownloadStarred,
+          title: const Text('Auto-download starred tracks'),
+          subtitle: Text(
+            'Automatically save favorited tracks for offline playback',
+            style: TextStyle(color: c.dim, fontSize: 12),
+          ),
+          onChanged: (v) {
+            unawaited(
+              ref.read(settingsProvider.notifier).setAutoDownloadStarred(v),
+            );
+            if (v) {
+              final client = ref.read(subsonicClientProvider);
+              if (client != null) {
+                unawaited(() async {
+                  try {
+                    final starred = await client.getStarred2();
+                    if (starred.songs.isNotEmpty) {
+                      await ref
+                          .read(downloadManagerProvider)
+                          .syncStarredDownloads(starred.songs);
+                    }
+                  } catch (_) {}
+                }());
+              }
+            }
+          },
+        ),
+        ListTile(
+          leading: const Icon(LucideIcons.hardDriveDownload, size: 18),
+          title: const Text('Offline storage & downloads'),
+          subtitle: Text(
+            '${formatDownloadBytes(dl.totalCompletedBytes)} used · ${dl.completedTracks.length} tracks',
+            style: TextStyle(color: c.dim, fontSize: 12),
+          ),
+          trailing: const Icon(LucideIcons.chevronRight, size: 16),
+          onTap: () => context.push('/downloads'),
+        ),
+      ],
+    );
+  }
+}
+
+class _AppUpdatesTile extends ConsumerWidget {
+  const _AppUpdatesTile();
+
+  Future<void> _openUrl(String url) async {
+    final opened = await DesktopUpdateService.openReleasePage(url);
+    if (!opened) {
+      await DesktopUpdateService.openExternalUrl(url);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final c = context.colors;
+    final state = ref.watch(updateBannerProvider);
+    final res = state.result;
+    final release = res?.latestRelease;
+
+    final String statusText;
+    final Color statusColor;
+    if (state.checking) {
+      statusText = 'Checking for updates…';
+      statusColor = c.dim;
+    } else if (res == null) {
+      statusText = 'Current v${UpdateChecker.defaultAppVersion}';
+      statusColor = c.dim;
+    } else if (res.error != null) {
+      statusText = res.error!;
+      statusColor = c.err;
+    } else if (res.updateAvailable && release != null) {
+      statusText = 'Update available: v${release.version}';
+      statusColor = c.accent;
+    } else {
+      statusText = 'Up to date (v${res.currentVersion})';
+      statusColor = c.ok;
+    }
+
+    return ListTile(
+      leading: const Icon(LucideIcons.download, size: 18),
+      title: const Text('App updates'),
+      subtitle: Text(
+        statusText,
+        style: TextStyle(color: statusColor, fontSize: 12),
+      ),
+      trailing: Wrap(
+        spacing: 8,
+        children: [
+          if (res?.updateAvailable == true &&
+              release != null &&
+              release.htmlUrl.isNotEmpty)
+            FilledButton.tonal(
+              onPressed: () => unawaited(_openUrl(release.htmlUrl)),
+              child: const Text('Download'),
+            ),
+          OutlinedButton(
+            onPressed: state.checking
+                ? null
+                : () => unawaited(
+                      ref.read(updateBannerProvider.notifier).checkNow(),
+                    ),
+            child: const Text('Check for Updates'),
+          ),
         ],
       ),
     );

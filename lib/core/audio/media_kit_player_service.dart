@@ -7,6 +7,7 @@ import 'package:flutter/foundation.dart';
 import 'package:media_kit/media_kit.dart';
 
 import '../logging/app_logger.dart';
+import 'equalizer.dart';
 import 'playback_quality.dart';
 import 'player_service.dart';
 import 'queue_engine.dart';
@@ -73,6 +74,9 @@ class MediaKitPlayerService implements PlayerService {
   double _replayGainPreAmpDb = 0.0;
   bool _preferAlbumReplayGain = false;
   double _userVolume = 1.0;
+  double _crossfadeMultiplier = 1.0;
+  EqualizerConfig _equalizerConfig = const EqualizerConfig.flat();
+  String _selectedAudioDeviceId = AudioOutputDevice.auto.id;
   bool _gaplessEnabled = true;
   bool _suppressStreamEvents = false;
   bool _mutatingQueue = false;
@@ -143,6 +147,27 @@ class MediaKitPlayerService implements PlayerService {
       StreamController<double?>.broadcast();
   final StreamController<List<double>> _visualizerController =
       StreamController<List<double>>.broadcast();
+  final StreamController<List<AudioOutputDevice>> _audioDevicesController =
+      StreamController<List<AudioOutputDevice>>.broadcast();
+
+  static List<AudioOutputDevice> _mapAudioDevices(List<AudioDevice> raw) {
+    final mapped = <AudioOutputDevice>[AudioOutputDevice.auto];
+    final seen = <String>{AudioOutputDevice.auto.id};
+    for (final device in raw) {
+      final id = device.name.trim();
+      if (id.isEmpty || seen.contains(id)) continue;
+      seen.add(id);
+      final desc = device.description.trim();
+      mapped.add(
+        AudioOutputDevice(
+          id: id,
+          description: desc.isNotEmpty ? desc : id,
+          isAuto: false,
+        ),
+      );
+    }
+    return List<AudioOutputDevice>.unmodifiable(mapped);
+  }
 
   void _rebuildOffsetMap(List<PlaybackTrackSource> sources) {
     _offsetByUid
@@ -252,6 +277,21 @@ class MediaKitPlayerService implements PlayerService {
         if (!_bitrateController.isClosed) _bitrateController.add(kbps);
       }),
     );
+    _subs.add(
+      target.stream.audioDevices.listen((devices) {
+        if (!_audioDevicesController.isClosed) {
+          _audioDevicesController.add(_mapAudioDevices(devices));
+        }
+      }),
+    );
+    _subs.add(
+      target.stream.audioDevice.listen((device) {
+        final name = device.name.trim();
+        if (name.isNotEmpty) {
+          _selectedAudioDeviceId = name;
+        }
+      }),
+    );
   }
 
   Media _toMedia(PlaybackTrackSource src) => Media(
@@ -300,6 +340,17 @@ class MediaKitPlayerService implements PlayerService {
 
   @override
   Stream<List<double>> get visualizerBandsStream => _visualizerController.stream;
+
+  @override
+  List<AudioOutputDevice> get audioDevices =>
+      _mapAudioDevices(_player.state.audioDevices);
+
+  @override
+  Stream<List<AudioOutputDevice>> get audioDevicesStream =>
+      _audioDevicesController.stream;
+
+  @override
+  String get selectedAudioDeviceId => _selectedAudioDeviceId;
 
   @override
   bool get supportsRealVisualizer => !kIsWeb;
@@ -535,8 +586,12 @@ class MediaKitPlayerService implements PlayerService {
         'gapless-audio',
         _gaplessEnabled ? 'yes' : 'no',
       );
-      if (_visualizerEnabled) {
-        await _setPlayerProperty(standby, 'af', _activeVisualizerFilter);
+      if (_selectedAudioDeviceId != AudioOutputDevice.auto.id) {
+        final device = _findAudioDevice(_selectedAudioDeviceId, standby);
+        await standby.setAudioDevice(device);
+      }
+      if (_visualizerEnabled || _equalizerConfig.isActive) {
+        await _applyAudioFilters(standby);
       }
       final playlist = Playlist(
         sources.map(_toMedia).toList(growable: false),
@@ -729,6 +784,58 @@ class MediaKitPlayerService implements PlayerService {
     return '';
   }
 
+  AudioDevice _findAudioDevice(String deviceId, Player target) {
+    if (deviceId == AudioOutputDevice.auto.id) {
+      return AudioDevice.auto();
+    }
+    for (final d in target.state.audioDevices) {
+      if (d.name == deviceId) return d;
+    }
+    for (final d in _player.state.audioDevices) {
+      if (d.name == deviceId) return d;
+    }
+    return AudioDevice(deviceId, '');
+  }
+
+  Future<void> _applyAudioFilters(Player target) {
+    final chain = buildMpvAudioFilterChain(
+      equalizer: _equalizerConfig,
+      visualizerFilter: _visualizerEnabled ? _activeVisualizerFilter : null,
+    );
+    return _setPlayerProperty(target, 'af', chain);
+  }
+
+  @override
+  Future<void> setAudioDevice(String deviceId) async {
+    final normalized =
+        deviceId.trim().isEmpty ? AudioOutputDevice.auto.id : deviceId.trim();
+    _selectedAudioDeviceId = normalized;
+    final device = _findAudioDevice(normalized, _player);
+    _logInfo('[media_kit] Audio output device -> ${device.name}');
+    await _player.setAudioDevice(device);
+  }
+
+  @override
+  Future<void> setEqualizer(EqualizerConfig config) async {
+    _equalizerConfig = config;
+    if (kIsWeb) return;
+    _logInfo(
+      '[media_kit] Equalizer -> enabled=${config.enabled}, '
+      'preset=${config.presetName}',
+    );
+    await _applyAudioFilters(_player);
+  }
+
+  @override
+  Future<void> setCrossfadeMultiplier(double multiplier) {
+    final next = multiplier.isFinite ? multiplier.clamp(0.0, 1.0) : 1.0;
+    if ((next - _crossfadeMultiplier).abs() < 0.001) {
+      return Future.value();
+    }
+    _crossfadeMultiplier = next;
+    return _applyReplayGainAndVolume();
+  }
+
   @override
   Future<void> setVisualizerEnabled(bool enabled) async {
     if (kIsWeb) return;
@@ -738,12 +845,12 @@ class MediaKitPlayerService implements PlayerService {
       _activeVisualizerFilter = _spectralFilter;
       _emptyVisualizerPolls = 0;
       _visualizerEnvelope.reset();
-      await _setPlayerProperty(_player, 'af', _activeVisualizerFilter);
+      await _applyAudioFilters(_player);
       _startVisualizerTimer();
     } else {
       _stopVisualizerTimer();
       _visualizerEnvelope.reset();
-      await _setPlayerProperty(_player, 'af', '');
+      await _applyAudioFilters(_player);
       if (!_visualizerController.isClosed) {
         _visualizerController.add(_zeroVisualizerBands);
       }
@@ -786,7 +893,7 @@ class MediaKitPlayerService implements PlayerService {
             _emptyVisualizerPolls >= 8) {
           _activeVisualizerFilter = _astatsOnlyFilter;
           _emptyVisualizerPolls = 0;
-          await _setPlayerProperty(_player, 'af', _activeVisualizerFilter);
+          await _applyAudioFilters(_player);
         }
         _visualizerController.add(_zeroVisualizerBands);
         return;
@@ -1015,7 +1122,9 @@ class MediaKitPlayerService implements PlayerService {
 
     if (_replayGainMode == ReplayGainMode.off) {
       await _setPlayerProperty(player, 'replaygain', 'no');
-      await player.setVolume((_userVolume * 100.0).clamp(0.0, 100.0));
+      await player.setVolume(
+        (_userVolume * _crossfadeMultiplier * 100.0).clamp(0.0, 100.0),
+      );
       return;
     }
 
@@ -1028,7 +1137,9 @@ class MediaKitPlayerService implements PlayerService {
         maxScale: 2.0,
       );
       await _setPlayerProperty(player, 'replaygain', 'no');
-      final effectiveVol = (_userVolume * 100.0 * rgScale).clamp(0.0, 200.0);
+      final effectiveVol =
+          (_userVolume * _crossfadeMultiplier * 100.0 * rgScale)
+              .clamp(0.0, 200.0);
       await player.setVolume(effectiveVol);
       return;
     }
@@ -1039,7 +1150,9 @@ class MediaKitPlayerService implements PlayerService {
       'replaygain-preamp',
       _replayGainPreAmpDb.toStringAsFixed(1),
     );
-    await player.setVolume((_userVolume * 100.0).clamp(0.0, 100.0));
+    await player.setVolume(
+      (_userVolume * _crossfadeMultiplier * 100.0).clamp(0.0, 100.0),
+    );
   }
 
   @override
@@ -1079,8 +1192,9 @@ class MediaKitPlayerService implements PlayerService {
   @override
   Future<void> dispose() async {
     _stopVisualizerTimer();
-    if (_visualizerEnabled) {
+    if (_visualizerEnabled || _equalizerConfig.isActive) {
       _visualizerEnabled = false;
+      _equalizerConfig = const EqualizerConfig.flat();
       await _setPlayerProperty(_player, 'af', '');
     }
     for (final s in _subs) {
@@ -1097,6 +1211,7 @@ class MediaKitPlayerService implements PlayerService {
     await _errorController.close();
     await _bitrateController.close();
     await _visualizerController.close();
+    await _audioDevicesController.close();
     await _player.dispose();
   }
 }

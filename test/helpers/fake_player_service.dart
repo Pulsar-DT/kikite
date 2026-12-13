@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:kikite/core/audio/equalizer.dart';
 import 'package:kikite/core/audio/playback_quality.dart';
 import 'package:kikite/core/audio/player_service.dart';
 import 'package:kikite/core/audio/queue_engine.dart';
@@ -24,6 +25,8 @@ class FakePlayerService implements PlayerService {
       StreamController<double?>.broadcast();
   final StreamController<List<double>> _visualizerCtrl =
       StreamController<List<double>>.broadcast();
+  final StreamController<List<AudioOutputDevice>> _audioDevicesCtrl =
+      StreamController<List<AudioOutputDevice>>.broadcast();
 
   final List<PlaybackTrackSource> sources = [];
   final List<String> opsLog = [];
@@ -49,6 +52,11 @@ class FakePlayerService implements PlayerService {
   bool gaplessEnabled = true;
   bool supportsRealVisualizerValue = false;
   bool visualizerEnabled = false;
+  List<AudioOutputDevice> fakeAudioDevices = const [AudioOutputDevice.auto];
+  String selectedDeviceId = AudioOutputDevice.auto.id;
+  EqualizerConfig equalizerConfig = const EqualizerConfig.flat();
+  double crossfadeMultiplier = 1.0;
+  final List<double> crossfadeHistory = [];
 
   @override
   Stream<bool> get playingStream => _playingCtrl.stream;
@@ -70,6 +78,13 @@ class FakePlayerService implements PlayerService {
   Stream<double?> get audioBitrateStream => _bitrateCtrl.stream;
   @override
   Stream<List<double>> get visualizerBandsStream => _visualizerCtrl.stream;
+  @override
+  List<AudioOutputDevice> get audioDevices => fakeAudioDevices;
+  @override
+  Stream<List<AudioOutputDevice>> get audioDevicesStream =>
+      _audioDevicesCtrl.stream;
+  @override
+  String get selectedAudioDeviceId => selectedDeviceId;
   @override
   bool get supportsRealVisualizer => supportsRealVisualizerValue;
 
@@ -325,6 +340,39 @@ class FakePlayerService implements PlayerService {
     visualizerEnabled = enabled;
   }
 
+  @override
+  Future<void> setAudioDevice(String deviceId) async {
+    selectedDeviceId = deviceId;
+    opsLog.add('setAudioDevice($deviceId)');
+  }
+
+  @override
+  Future<void> setEqualizer(EqualizerConfig config) async {
+    equalizerConfig = config;
+    opsLog.add('setEqualizer(${config.enabled}:${config.presetName})');
+  }
+
+  @override
+  Future<void> setCrossfadeMultiplier(double multiplier) async {
+    crossfadeMultiplier = multiplier.clamp(0.0, 1.0);
+    crossfadeHistory.add(crossfadeMultiplier);
+  }
+
+  void simulateAudioDevices(List<AudioOutputDevice> devices) {
+    fakeAudioDevices = List<AudioOutputDevice>.unmodifiable(devices);
+    _audioDevicesCtrl.add(fakeAudioDevices);
+  }
+
+  void simulateAutoAdvance(int nextIndex) {
+    if (nextIndex < 0 || nextIndex >= sources.length) return;
+    _index = nextIndex;
+    _activeStartOffset = sources[nextIndex].startOffset;
+    _position = _activeStartOffset;
+    _duration = Duration(seconds: sources[nextIndex].track.duration);
+    _durationCtrl.add(_duration);
+    _indexCtrl.add(EngineIndexEvent(index: _index, uid: sources[nextIndex].uid));
+  }
+
   void simulateBuffering(bool buffering) {
     _buffering = buffering;
     _bufferingCtrl.add(buffering);
@@ -378,5 +426,6 @@ class FakePlayerService implements PlayerService {
     await _errorCtrl.close();
     await _bitrateCtrl.close();
     await _visualizerCtrl.close();
+    await _audioDevicesCtrl.close();
   }
 }

@@ -1,0 +1,483 @@
+import 'dart:math' as math;
+
+import 'package:flutter_test/flutter_test.dart';
+import 'package:kikite/core/api/subsonic_models.dart';
+import 'package:kikite/core/audio/crossfade_engine.dart';
+import 'package:kikite/core/audio/equalizer.dart';
+import 'package:kikite/core/audio/playback_controller.dart';
+import 'package:kikite/core/audio/playback_quality.dart';
+import 'package:kikite/core/audio/player_service.dart';
+
+import '../helpers/fake_player_service.dart';
+
+Track _track(String id, {int durationSec = 180}) => Track(
+  id: id,
+  title: 'Track $id',
+  artist: 'Artist',
+  album: 'Album',
+  duration: durationSec,
+);
+
+ServerConfig _server() => const ServerConfig(
+  id: 'srv-1',
+  name: 'Local',
+  baseUrl: 'http://localhost:4533',
+  username: 'alice',
+  credential: 'secret',
+  authMode: AuthMode.token,
+);
+
+PlaybackController _makeController(FakePlayerService fake) =>
+    PlaybackController(
+      player: fake,
+      getServer: _server,
+      getClient: () => null,
+      getQualityPreset: () => AudioQualityPreset.max,
+      getReplayGainMode: () => ReplayGainMode.off,
+      getGaplessEnabled: () => true,
+    );
+
+void main() {
+  group('EqualizerConfig & EqualizerPresets', () {
+    test('defines standard 10-band ISO frequencies', () {
+      expect(
+        kEqualizerBandFrequenciesHz,
+        const [32, 64, 125, 250, 500, 1000, 2000, 4000, 8000, 16000],
+      );
+      expect(kEqualizerBandFrequenciesHz.length, kEqualizerBandCount);
+      expect(kEqualizerBandLabels.length, kEqualizerBandCount);
+    });
+
+    test('built-in presets are all 10 bands within -12..12 dB', () {
+      expect(
+        EqualizerPresets.names,
+        containsAll(const [
+          'Flat',
+          'Bass Boost',
+          'Vocal',
+          'Electronic',
+          'Rock',
+          'Acoustic',
+          'Late Night',
+        ]),
+      );
+      for (final entry in EqualizerPresets.presets.entries) {
+        expect(
+          entry.value.length,
+          kEqualizerBandCount,
+          reason: 'Preset ${entry.key} must have 10 bands',
+        );
+        for (final g in entry.value) {
+          expect(g, inInclusiveRange(kEqualizerMinGainDb, kEqualizerMaxGainDb));
+        }
+      }
+    });
+
+    test('clamps out-of-range, non-finite, short, and long band lists', () {
+      final clamped = EqualizerConfig(
+        enabled: true,
+        presetName: EqualizerPresets.custom,
+        bandGainsDb: [
+          25.0,
+          -18.5,
+          double.nan,
+          double.infinity,
+          double.negativeInfinity,
+          3.5,
+        ],
+      );
+      expect(clamped.bandGainsDb, const [
+        12.0,
+        -12.0,
+        0.0,
+        0.0,
+        0.0,
+        3.5,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+      ]);
+
+      final truncated = EqualizerConfig(
+        enabled: true,
+        bandGainsDb: List<double>.generate(15, (i) => i.toDouble()),
+      );
+      expect(truncated.bandGainsDb.length, 10);
+      expect(truncated.bandGainsDb.last, 9.0);
+    });
+
+    test('withBandGain updates single band, clamps, and switches to Custom', () {
+      final base = EqualizerConfig.fromPreset(EqualizerPresets.rock);
+      final edited = base.withBandGain(0, 20.0).withBandGain(9, -15.0);
+
+      expect(edited.presetName, EqualizerPresets.custom);
+      expect(edited.bandGainsDb[0], 12.0);
+      expect(edited.bandGainsDb[9], -12.0);
+      expect(edited.bandGainsDb[1], base.bandGainsDb[1]);
+    });
+
+    test('JSON round-trip and equality/hashCode', () {
+      final original = EqualizerConfig.fromPreset(
+        EqualizerPresets.electronic,
+        enabled: true,
+      );
+      final encoded = original.toJson();
+      final decoded = EqualizerConfig.fromJson(encoded);
+
+      expect(decoded, original);
+      expect(decoded.hashCode, original.hashCode);
+      expect(decoded.copyWith(enabled: false), isNot(original));
+    });
+
+    test('fromJson handles malformed or missing fields gracefully', () {
+      final decoded = EqualizerConfig.fromJson(const <String, dynamic>{
+        'enabled': 'yes',
+        'presetName': '',
+        'bandGainsDb': ['4.5', -99, null],
+      });
+      expect(decoded.enabled, isFalse);
+      expect(decoded.presetName, EqualizerPresets.flat);
+      expect(decoded.bandGainsDb[0], 4.5);
+      expect(decoded.bandGainsDb[1], -12.0);
+      expect(decoded.bandGainsDb[2], 0.0);
+      expect(decoded.bandGainsDb.length, 10);
+    });
+
+    test('buildMpvEqualizerFilters returns empty when disabled or flat', () {
+      final disabledBass = EqualizerConfig.fromPreset(
+        EqualizerPresets.bassBoost,
+        enabled: false,
+      );
+      expect(buildMpvEqualizerFilters(disabledBass), isEmpty);
+
+      final flatEnabled = const EqualizerConfig.flat(enabled: true);
+      expect(buildMpvEqualizerFilters(flatEnabled), isEmpty);
+
+      final nearZero = EqualizerConfig(
+        enabled: true,
+        bandGainsDb: const [0.02, -0.04, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0],
+      );
+      expect(buildMpvEqualizerFilters(nearZero), isEmpty);
+    });
+
+    test('buildMpvEqualizerFilters skips 0 dB bands and formats lavfi entries', () {
+      final config = EqualizerConfig(
+        enabled: true,
+        presetName: EqualizerPresets.custom,
+        bandGainsDb: const [4.0, 0.0, -2.5, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, -6.0],
+      );
+      final filters = buildMpvEqualizerFilters(config);
+      expect(filters, const [
+        'lavfi=[equalizer=f=32:width_type=o:width=1:g=4.0]',
+        'lavfi=[equalizer=f=125:width_type=o:width=1:g=-2.5]',
+        'lavfi=[equalizer=f=1000:width_type=o:width=1:g=1.0]',
+        'lavfi=[equalizer=f=16000:width_type=o:width=1:g=-6.0]',
+      ]);
+    });
+
+    test('buildMpvAudioFilterChain preserves visualizer and EQ independently', () {
+      const viz = '@astats:lavfi=[astats=metadata=1:reset=1:length=0.04]';
+      final eqOn = EqualizerConfig(
+        enabled: true,
+        bandGainsDb: const [3.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0],
+      );
+      const eqOff = EqualizerConfig.flat(enabled: false);
+
+      expect(
+        buildMpvAudioFilterChain(equalizer: eqOn, visualizerFilter: viz),
+        'lavfi=[equalizer=f=32:width_type=o:width=1:g=3.0],$viz',
+      );
+      expect(
+        buildMpvAudioFilterChain(equalizer: eqOn, visualizerFilter: null),
+        'lavfi=[equalizer=f=32:width_type=o:width=1:g=3.0]',
+      );
+      expect(
+        buildMpvAudioFilterChain(equalizer: eqOff, visualizerFilter: viz),
+        viz,
+      );
+      expect(
+        buildMpvAudioFilterChain(equalizer: eqOff, visualizerFilter: null),
+        '',
+      );
+    });
+  });
+
+  group('CrossfadeEngine', () {
+    test('returns 1.0 with zero overhead when disabled (0s)', () {
+      final engine = CrossfadeEngine();
+      expect(engine.crossfadeSeconds, 0);
+      expect(engine.isEnabled, isFalse);
+
+      expect(
+        engine.computeMultiplier(
+          position: const Duration(seconds: 179),
+          duration: const Duration(seconds: 180),
+        ),
+        1.0,
+      );
+      expect(engine.onTrackAutoAdvanced(), 1.0);
+    });
+
+    test('clamps crossfadeSeconds to 0..12', () {
+      final engine = CrossfadeEngine(crossfadeSeconds: 99);
+      expect(engine.crossfadeSeconds, 12);
+
+      engine.setCrossfadeSeconds(-5);
+      expect(engine.crossfadeSeconds, 0);
+      expect(engine.isEnabled, isFalse);
+    });
+
+    test('computes smooth equal-power cosine fade-out near track end', () {
+      final engine = CrossfadeEngine(crossfadeSeconds: 6);
+      const dur = Duration(seconds: 120);
+
+      // Well before fade window
+      expect(
+        engine.computeMultiplier(
+          position: const Duration(seconds: 100),
+          duration: dur,
+        ),
+        1.0,
+      );
+      expect(engine.isFadingOut, isFalse);
+
+      // Start of fade window (114s)
+      expect(
+        engine.computeMultiplier(
+          position: const Duration(seconds: 114),
+          duration: dur,
+        ),
+        closeTo(1.0, 1e-6),
+      );
+      expect(engine.isFadingOut, isTrue);
+
+      // Midpoint of fade window (117s) -> cos(pi/4) = sqrt(2)/2
+      expect(
+        engine.computeMultiplier(
+          position: const Duration(seconds: 117),
+          duration: dur,
+        ),
+        closeTo(math.sqrt1_2, 1e-6),
+      );
+
+      // End of track (120s) -> 0.0
+      expect(
+        engine.computeMultiplier(
+          position: const Duration(seconds: 120),
+          duration: dur,
+        ),
+        closeTo(0.0, 1e-6),
+      );
+    });
+
+    test('transitions smoothly into sine fade-in on auto-advance', () {
+      final engine = CrossfadeEngine(crossfadeSeconds: 4);
+      const dur = Duration(seconds: 100);
+
+      // Enter fade-out near end of track 1
+      final tail = engine.computeMultiplier(
+        position: const Duration(seconds: 98),
+        duration: dur,
+      );
+      expect(tail, closeTo(math.sqrt1_2, 1e-6));
+      expect(engine.isFadingOut, isTrue);
+
+      // Auto-advance to track 2
+      expect(engine.onTrackAutoAdvanced(), 0.0);
+      expect(engine.isFadingIn, isTrue);
+      expect(engine.isFadingOut, isFalse);
+
+      // Position 0s -> 0.0
+      expect(
+        engine.computeMultiplier(position: Duration.zero, duration: dur),
+        closeTo(0.0, 1e-6),
+      );
+
+      // Midpoint 2s -> sin(pi/4) = sqrt(2)/2
+      expect(
+        engine.computeMultiplier(
+          position: const Duration(seconds: 2),
+          duration: dur,
+        ),
+        closeTo(math.sqrt1_2, 1e-6),
+      );
+
+      // Past fade-in window (4s) -> 1.0 and fade-in completes
+      expect(
+        engine.computeMultiplier(
+          position: const Duration(seconds: 4),
+          duration: dur,
+        ),
+        1.0,
+      );
+      expect(engine.isFadingIn, isFalse);
+    });
+
+    test('caps fade window to half duration on short tracks', () {
+      final engine = CrossfadeEngine(crossfadeSeconds: 10);
+      // 8s track -> effective fade is 4s (fade-out starts at 4s)
+      const shortDur = Duration(seconds: 8);
+
+      expect(
+        engine.computeMultiplier(
+          position: const Duration(seconds: 3),
+          duration: shortDur,
+        ),
+        1.0,
+      );
+      expect(
+        engine.computeMultiplier(
+          position: const Duration(seconds: 6),
+          duration: shortDur,
+        ),
+        closeTo(math.sqrt1_2, 1e-6),
+      );
+
+      // Ultra-short (< 1s) track skips crossfade completely
+      expect(
+        engine.computeMultiplier(
+          position: const Duration(milliseconds: 500),
+          duration: const Duration(milliseconds: 800),
+        ),
+        1.0,
+      );
+    });
+
+    test('respects allowFadeOut=false and resets cleanly', () {
+      final engine = CrossfadeEngine(crossfadeSeconds: 5);
+      const dur = Duration(seconds: 60);
+
+      expect(
+        engine.computeMultiplier(
+          position: const Duration(seconds: 58),
+          duration: dur,
+          allowFadeOut: false,
+        ),
+        1.0,
+      );
+      expect(engine.isFadingOut, isFalse);
+
+      // Trigger fade-out then manually reset
+      engine.computeMultiplier(
+        position: const Duration(seconds: 58),
+        duration: dur,
+        allowFadeOut: true,
+      );
+      expect(engine.isFadingOut, isTrue);
+      expect(engine.reset(), 1.0);
+      expect(engine.isFadingOut, isFalse);
+      expect(engine.isFadingIn, isFalse);
+      expect(engine.currentMultiplier, 1.0);
+    });
+  });
+
+  group('PlaybackController audio device, EQ, and crossfade wiring', () {
+    test('exposes audio devices, selection, and equalizer settings', () async {
+      final fake = FakePlayerService();
+      final ctrl = _makeController(fake);
+      addTearDown(() async {
+        await ctrl.dispose();
+        await fake.dispose();
+      });
+
+      final emitted = <List<AudioOutputDevice>>[];
+      final sub = ctrl.audioDevicesStream.listen(emitted.add);
+      addTearDown(sub.cancel);
+
+      const devices = [
+        AudioOutputDevice.auto,
+        AudioOutputDevice(id: 'alsa/usb-dac', description: 'USB DAC'),
+      ];
+      fake.simulateAudioDevices(devices);
+      await Future<void>.delayed(Duration.zero);
+
+      expect(ctrl.audioDevices, devices);
+      expect(emitted.last, devices);
+      expect(ctrl.selectedAudioDeviceId, 'auto');
+
+      await ctrl.setAudioDevice('alsa/usb-dac');
+      expect(ctrl.selectedAudioDeviceId, 'alsa/usb-dac');
+
+      final eq = EqualizerConfig.fromPreset(
+        EqualizerPresets.vocal,
+        enabled: true,
+      );
+      await ctrl.setEqualizer(eq);
+      expect(ctrl.equalizerConfig, eq);
+      expect(fake.equalizerConfig, eq);
+    });
+
+    test('ramps crossfade down on track end, fades in on auto-advance, and resets on manual seek/skip', () async {
+      final fake = FakePlayerService();
+      final ctrl = _makeController(fake);
+      addTearDown(() async {
+        await ctrl.dispose();
+        await fake.dispose();
+      });
+
+      await ctrl.setCrossfadeSeconds(6);
+      expect(ctrl.crossfadeSeconds, 6);
+
+      await ctrl.playTracks([
+        _track('t1', durationSec: 100),
+        _track('t2', durationSec: 100),
+      ]);
+      await Future<void>.delayed(Duration.zero);
+
+      // Mid-track: multiplier remains 1.0
+      fake.simulatePosition(const Duration(seconds: 50));
+      await Future<void>.delayed(Duration.zero);
+      expect(fake.crossfadeMultiplier, 1.0);
+
+      // Halfway through 6s fade-out (97s of 100s)
+      fake.simulatePosition(const Duration(seconds: 97));
+      await Future<void>.delayed(Duration.zero);
+      expect(fake.crossfadeMultiplier, closeTo(math.sqrt1_2, 0.01));
+
+      // Auto-advance to track 2 starts fade-in from 0.0
+      fake.simulateAutoAdvance(1);
+      await Future<void>.delayed(Duration.zero);
+      expect(fake.crossfadeMultiplier, closeTo(0.0, 0.01));
+
+      // Halfway through 6s fade-in (3s of 100s)
+      fake.simulatePosition(const Duration(seconds: 3));
+      await Future<void>.delayed(Duration.zero);
+      expect(fake.crossfadeMultiplier, closeTo(math.sqrt1_2, 0.01));
+
+      // Manual seek during fade-in resets multiplier to 1.0 immediately
+      await ctrl.seek(const Duration(seconds: 20));
+      await Future<void>.delayed(Duration.zero);
+      expect(fake.crossfadeMultiplier, 1.0);
+
+      // Last track with RepeatMode.off does not fade out at end
+      fake.simulatePosition(const Duration(seconds: 98));
+      await Future<void>.delayed(Duration.zero);
+      expect(fake.crossfadeMultiplier, 1.0);
+    });
+
+    test('disabling crossfade mid-ramp immediately restores multiplier to 1.0', () async {
+      final fake = FakePlayerService();
+      final ctrl = _makeController(fake);
+      addTearDown(() async {
+        await ctrl.dispose();
+        await fake.dispose();
+      });
+
+      await ctrl.setCrossfadeSeconds(8);
+      await ctrl.playTracks([
+        _track('t1', durationSec: 100),
+        _track('t2', durationSec: 100),
+      ]);
+      await Future<void>.delayed(Duration.zero);
+
+      fake.simulatePosition(const Duration(seconds: 96));
+      await Future<void>.delayed(Duration.zero);
+      expect(fake.crossfadeMultiplier, closeTo(math.sqrt1_2, 0.01));
+
+      await ctrl.setCrossfadeSeconds(0);
+      expect(ctrl.crossfadeSeconds, 0);
+      expect(fake.crossfadeMultiplier, 1.0);
+    });
+  });
+}
