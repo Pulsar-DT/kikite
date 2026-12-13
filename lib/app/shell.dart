@@ -392,6 +392,7 @@ class _AppShellState extends ConsumerState<AppShell> {
         ),
       ),
     );
+    final isDeviceOffline = ref.watch(isDeviceOfflineProvider);
     final availableUpdate = kIsWeb
         ? null
         : ref.watch(updateBannerProvider.select((s) => s.availableRelease));
@@ -408,8 +409,10 @@ class _AppShellState extends ConsumerState<AppShell> {
         removeTop: mobileTopPad > 0,
         child: Column(
         children: [
-          if (srvInfo.activeServer != null && !srvInfo.reachable)
+          if (isDeviceOffline ||
+              (srvInfo.activeServer != null && !srvInfo.reachable))
             _OfflineBanner(
+              isDeviceOffline: isDeviceOffline,
               onTapDownloads: () => _selectDest(NavDest.downloads.index),
             ),
           if (availableUpdate != null)
@@ -1341,8 +1344,12 @@ class _PanelSegmentButton extends StatelessWidget {
 }
 
 class _OfflineBanner extends StatelessWidget {
-  const _OfflineBanner({required this.onTapDownloads});
+  const _OfflineBanner({
+    required this.isDeviceOffline,
+    required this.onTapDownloads,
+  });
 
+  final bool isDeviceOffline;
   final VoidCallback onTapDownloads;
 
   @override
@@ -1370,7 +1377,9 @@ class _OfflineBanner extends StatelessWidget {
           const SizedBox(width: 8),
           Expanded(
             child: Text(
-              'Server unreachable — offline mode',
+              isDeviceOffline
+                  ? 'No internet connection — offline mode'
+                  : 'Server unreachable — offline mode',
               style: TextStyle(color: c.warn, fontSize: 12),
             ),
           ),

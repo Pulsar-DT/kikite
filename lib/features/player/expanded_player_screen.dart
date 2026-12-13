@@ -11,6 +11,7 @@ import '../../app/providers.dart';
 import '../../core/api/subsonic_models.dart';
 import '../../core/audio/playback_controller.dart';
 import '../../core/audio/queue_engine.dart';
+import '../../core/downloads/download_manager.dart';
 import '../../core/lyrics/lyrics_engine.dart';
 import '../../core/theme/ambience.dart';
 import '../../core/theme/display_topology.dart';
@@ -2267,6 +2268,7 @@ class _QueuePanelState extends ConsumerState<QueuePanel> {
   static const double _queueItemExtent = 64.0;
 
   bool _filterOpen = false;
+  bool _downloadedOnly = false;
   final TextEditingController _filterCtrl = TextEditingController();
   final FocusNode _filterFocus = FocusNode();
   Timer? _filterDebounce;
@@ -2274,6 +2276,8 @@ class _QueuePanelState extends ConsumerState<QueuePanel> {
 
   List<QueueItem>? _cachedFilterItems;
   String? _cachedFilterQuery;
+  bool _cachedFilterDownloadedOnly = false;
+  DownloadsState? _cachedDownloadsState;
   List<({int index, QueueItem item})> _cachedFilteredEntries = const [];
 
   @override
@@ -2296,22 +2300,36 @@ class _QueuePanelState extends ConsumerState<QueuePanel> {
 
   List<({int index, QueueItem item})> _getFilteredEntries(
     List<QueueItem> items,
+    DownloadsState? downloads,
   ) {
-    if (_query.isEmpty) return const [];
-    if (identical(_cachedFilterItems, items) && _cachedFilterQuery == _query) {
+    if (_query.isEmpty && !_downloadedOnly) return const [];
+    if (identical(_cachedFilterItems, items) &&
+        _cachedFilterQuery == _query &&
+        _cachedFilterDownloadedOnly == _downloadedOnly &&
+        (!_downloadedOnly || identical(_cachedDownloadsState, downloads))) {
       return _cachedFilteredEntries;
     }
     final result = <({int index, QueueItem item})>[
       for (var i = 0; i < items.length; i++)
-        if (items[i].track.title.toLowerCase().contains(_query) ||
-            items[i].track.formattedArtist.toLowerCase().contains(_query) ||
-            items[i].track.album.toLowerCase().contains(_query))
+        if ((!_downloadedOnly ||
+                (downloads?.isTrackDownloaded(items[i].track.id) ?? false)) &&
+            (_query.isEmpty ||
+                items[i].track.title.toLowerCase().contains(_query) ||
+                items[i].track.formattedArtist.toLowerCase().contains(_query) ||
+                items[i].track.album.toLowerCase().contains(_query)))
           (index: i, item: items[i]),
     ];
     _cachedFilterItems = items;
     _cachedFilterQuery = _query;
+    _cachedFilterDownloadedOnly = _downloadedOnly;
+    _cachedDownloadsState = _downloadedOnly ? downloads : null;
     _cachedFilteredEntries = result;
     return result;
+  }
+
+  void _toggleDownloadedOnly() {
+    AppHaptics.selection();
+    setState(() => _downloadedOnly = !_downloadedOnly);
   }
 
   void _toggleFilter() {
@@ -2502,7 +2520,9 @@ class _QueuePanelState extends ConsumerState<QueuePanel> {
     final hasUpNext =
         queue.currentIndex >= 0 && queue.currentIndex + 1 < items.length;
     final hasQuery = _query.isNotEmpty;
-    final filteredEntries = _getFilteredEntries(items);
+    final isFiltered = hasQuery || _downloadedOnly;
+    final downloads = _downloadedOnly ? ref.watch(downloadsProvider) : null;
+    final filteredEntries = _getFilteredEntries(items, downloads);
 
     Future<void> pushQueueToServer() async {
       final messenger = ScaffoldMessenger.of(context);
@@ -2681,6 +2701,20 @@ class _QueuePanelState extends ConsumerState<QueuePanel> {
                         color: (_filterOpen || hasQuery) ? c.accent : null,
                       ),
                     ),
+                    IconButton(
+                      visualDensity: VisualDensity.compact,
+                      tooltip: _downloadedOnly
+                          ? 'Show all queue tracks'
+                          : 'Downloaded only',
+                      onPressed: items.isEmpty && !_downloadedOnly
+                          ? null
+                          : _toggleDownloadedOnly,
+                      icon: Icon(
+                        LucideIcons.download,
+                        size: 16,
+                        color: _downloadedOnly ? c.accent : null,
+                      ),
+                    ),
                     const _AutoExtendToggleButton(),
                     if (compactHeader)
                       PopupMenuButton<String>(
@@ -2803,51 +2837,100 @@ class _QueuePanelState extends ConsumerState<QueuePanel> {
               AppTokens.spaceMd,
               AppTokens.spaceSm,
             ),
-            child: TextField(
-              controller: _filterCtrl,
-              focusNode: _filterFocus,
-              onChanged: _onFilterChanged,
-              style: TextStyle(fontSize: 13, color: c.text),
-              decoration: InputDecoration(
-                isDense: true,
-                hintText: 'Filter queue by title, artist, album…',
-                hintStyle: TextStyle(fontSize: 12.5, color: c.dim),
-                prefixIcon: Icon(LucideIcons.search, size: 15, color: c.dim),
-                prefixIconConstraints: const BoxConstraints(
-                  minWidth: 34,
-                  minHeight: 34,
-                ),
-                suffixIcon: hasQuery
-                    ? IconButton(
-                        visualDensity: VisualDensity.compact,
-                        tooltip: 'Clear filter',
-                        onPressed: () {
-                          _filterDebounce?.cancel();
-                          _filterCtrl.clear();
-                          setState(() => _query = '');
-                        },
-                        icon: Icon(LucideIcons.x, size: 14, color: c.dim),
-                      )
-                    : null,
-                contentPadding: const EdgeInsets.symmetric(
-                  horizontal: 10,
-                  vertical: 8,
-                ),
-                filled: true,
-                fillColor: c.card,
-                border: OutlineInputBorder(
-                  borderRadius: BorderRadius.circular(AppTokens.radiusMd),
-                  borderSide: BorderSide(color: c.line),
-                ),
-                enabledBorder: OutlineInputBorder(
-                  borderRadius: BorderRadius.circular(AppTokens.radiusMd),
-                  borderSide: BorderSide(color: c.line),
-                ),
-                focusedBorder: OutlineInputBorder(
-                  borderRadius: BorderRadius.circular(AppTokens.radiusMd),
-                  borderSide: BorderSide(color: c.accent),
-                ),
-              ),
+            child: Builder(
+              builder: (context) {
+                final searchField = TextField(
+                  controller: _filterCtrl,
+                  focusNode: _filterFocus,
+                  onChanged: _onFilterChanged,
+                  style: TextStyle(fontSize: 13, color: c.text),
+                  decoration: InputDecoration(
+                    isDense: true,
+                    hintText: 'Filter queue by title, artist, album…',
+                    hintStyle: TextStyle(fontSize: 12.5, color: c.dim),
+                    prefixIcon: Icon(
+                      LucideIcons.search,
+                      size: 15,
+                      color: c.dim,
+                    ),
+                    prefixIconConstraints: const BoxConstraints(
+                      minWidth: 34,
+                      minHeight: 34,
+                    ),
+                    suffixIcon: hasQuery
+                        ? IconButton(
+                            visualDensity: VisualDensity.compact,
+                            tooltip: 'Clear filter',
+                            onPressed: () {
+                              _filterDebounce?.cancel();
+                              _filterCtrl.clear();
+                              setState(() => _query = '');
+                            },
+                            icon: Icon(LucideIcons.x, size: 14, color: c.dim),
+                          )
+                        : null,
+                    contentPadding: const EdgeInsets.symmetric(
+                      horizontal: 10,
+                      vertical: 8,
+                    ),
+                    filled: true,
+                    fillColor: c.card,
+                    border: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(AppTokens.radiusMd),
+                      borderSide: BorderSide(color: c.line),
+                    ),
+                    enabledBorder: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(AppTokens.radiusMd),
+                      borderSide: BorderSide(color: c.line),
+                    ),
+                    focusedBorder: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(AppTokens.radiusMd),
+                      borderSide: BorderSide(color: c.accent),
+                    ),
+                  ),
+                );
+                final downloadedChip = FilterChip(
+                  selected: _downloadedOnly,
+                  onSelected: (_) => _toggleDownloadedOnly(),
+                  showCheckmark: false,
+                  visualDensity: VisualDensity.compact,
+                  materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                  avatar: Icon(
+                    LucideIcons.download,
+                    size: 14,
+                    color: _downloadedOnly ? c.accent : c.dim,
+                  ),
+                  label: Text(
+                    'Downloaded only',
+                    style: TextStyle(
+                      fontSize: 12,
+                      color: _downloadedOnly ? c.accent : c.text,
+                    ),
+                  ),
+                  selectedColor: c.accentDim,
+                  backgroundColor: c.card,
+                  side: BorderSide(
+                    color: _downloadedOnly ? c.accent : c.line,
+                  ),
+                );
+                if (panelBox.maxWidth >= 380) {
+                  return Row(
+                    children: [
+                      Expanded(child: searchField),
+                      const SizedBox(width: 8),
+                      downloadedChip,
+                    ],
+                  );
+                }
+                return Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    searchField,
+                    const SizedBox(height: 6),
+                    downloadedChip,
+                  ],
+                );
+              },
             ),
           ),
         Divider(color: c.line, height: 1),
@@ -2876,11 +2959,15 @@ class _QueuePanelState extends ConsumerState<QueuePanel> {
             ),
           ),
         Expanded(
-          child: hasQuery
+          child: isFiltered
               ? (filteredEntries.isEmpty
                     ? Center(
                         child: Text(
-                          'No matching tracks in queue',
+                          _downloadedOnly && !hasQuery
+                              ? 'No downloaded tracks in queue'
+                              : (_downloadedOnly
+                                    ? 'No matching downloaded tracks in queue'
+                                    : 'No matching tracks in queue'),
                           style: TextStyle(fontSize: 13, color: c.dim),
                         ),
                       )

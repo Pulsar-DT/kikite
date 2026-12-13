@@ -1305,12 +1305,18 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                               const SizedBox(height: AppTokens.spaceSm),
                               Text(
                                 settings.networkCondition ==
-                                        NetworkCondition.cellular
+                                        NetworkCondition.offline
+                                    ? 'Detected network: Offline (no internet connection)'
+                                    : settings.networkCondition ==
+                                          NetworkCondition.cellular
                                     ? 'Detected network: Mobile data (active override: ${settings.mobileServerTranscodeProfile?.label ?? settings.mobileAudioQuality.label})'
                                     : 'Detected network: Wi-Fi / Ethernet (using ${settings.serverTranscodeProfile?.label ?? settings.audioQuality.label})',
                                 style: TextStyle(
                                   color: settings.networkCondition ==
-                                          NetworkCondition.cellular
+                                          NetworkCondition.offline
+                                      ? c.warn
+                                      : settings.networkCondition ==
+                                            NetworkCondition.cellular
                                       ? c.accent
                                       : c.faint,
                                   fontSize: 12,
