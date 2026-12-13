@@ -13,6 +13,7 @@ import '../../core/audio/playback_controller.dart';
 import '../../core/audio/queue_engine.dart';
 import '../../core/lyrics/lyrics_engine.dart';
 import '../../core/theme/ambience.dart';
+import '../../core/theme/display_topology.dart';
 import '../../core/theme/haptics.dart';
 import '../../core/theme/tokens.dart';
 import '../../core/theme/widgets.dart';
@@ -139,17 +140,271 @@ class _ExpandedPlayerOverlayState extends ConsumerState<ExpandedPlayerOverlay> {
         paletteAsync.asData?.value ?? AmbiencePalette(c.accent, c.elevated);
     final dynamicAccent =
         paletteAsync.asData?.value?.controlsColor(c.isLight) ?? c.accent;
-    final width = MediaQuery.sizeOf(context).width;
+    final topology = DisplayTopology.of(context);
+    final width = topology.screenSize.width;
     final isWide = width >= 720;
     final chromeVisible = !fullscreen || _controlsVisible;
     final showLyricsOptions =
-        (isWide && _wideRightTab == 1 && showRightPanel) ||
-        (!isWide && isDockedSpecs && _wideRightTab == 1 && showRightPanel) ||
-        (!isWide && !isDockedSpecs && _compactSection == 1);
+        (topology.isBookMode && _wideRightTab == 1) ||
+        (topology.isTabletopMode && _compactSection == 1) ||
+        (!topology.isBookMode &&
+            !topology.isTabletopMode &&
+            ((isWide && _wideRightTab == 1 && showRightPanel) ||
+                (!isWide &&
+                    isDockedSpecs &&
+                    _wideRightTab == 1 &&
+                    showRightPanel) ||
+                (!isWide && !isDockedSpecs && _compactSection == 1)));
 
     if (track == null) {
       return const SizedBox.shrink();
     }
+
+    Widget buildHeader({required bool compactDragTarget}) => GestureDetector(
+      behavior: HitTestBehavior.translucent,
+      onVerticalDragUpdate: _handleVerticalDragUpdate,
+      onVerticalDragEnd: (d) =>
+          _handleVerticalDragEnd(d, isWide: !compactDragTarget),
+      onVerticalDragCancel: () => _dragOffsetY.value = 0,
+      child: AnimatedOpacity(
+        opacity: chromeVisible ? 1.0 : 0.0,
+        duration: const Duration(milliseconds: 420),
+        child: IgnorePointer(
+          ignoring: !chromeVisible,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              if (compactDragTarget)
+                Padding(
+                  padding: const EdgeInsets.only(top: 6),
+                  child: Container(
+                    width: 38,
+                    height: 4,
+                    decoration: BoxDecoration(
+                      color: c.text.withValues(alpha: 0.28),
+                      borderRadius: BorderRadius.circular(999),
+                    ),
+                  ),
+                ),
+              _PlayerHeader(
+                track: track,
+                fullscreen: fullscreen,
+                isWide: isWide && !topology.isTabletopMode,
+                compactSection: (isDockedSpecs || topology.isBookMode)
+                    ? null
+                    : _compactSection,
+                showRightPanel: showRightPanel,
+                showLyricsOptions: showLyricsOptions,
+                sleepTimerActive: sleepTimerActive,
+                playbackSpeed: playbackSpeed,
+                dynamicAccent: dynamicAccent,
+                onCollapse: () {
+                  if (!isDockedSpecs &&
+                      !topology.isBookMode &&
+                      _compactSection != null &&
+                      (!isWide || topology.isTabletopMode)) {
+                    setState(() => _compactSection = null);
+                    return;
+                  }
+                  ref.read(playerSurfaceProvider.notifier).collapseToMini();
+                },
+                onToggleRightPanel: () => unawaited(
+                  ref
+                      .read(settingsProvider.notifier)
+                      .setExpandedShowSidePanel(!showRightPanel),
+                ),
+                onToggleFullscreen: () => ref
+                    .read(playerSurfaceProvider.notifier)
+                    .toggleFullscreen(),
+                onOpenLyricsOptions: () =>
+                    showLyricsOptionsDialog(context, ref, trackId: track.id),
+                onOpenQuality: () => showQualityPicker(context, ref),
+                onOpenSleepTimer: () => showSleepAndSpeedSheet(context, ref),
+                onOpenLayoutCustomizer: () =>
+                    _showLayoutCustomizerSheet(context),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+
+    Widget buildErrorBanner() => Padding(
+      padding: const EdgeInsets.symmetric(
+        horizontal: AppTokens.spaceLg,
+        vertical: 4,
+      ),
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+        decoration: BoxDecoration(
+          color: c.err.withValues(alpha: 0.16),
+          borderRadius: BorderRadius.circular(AppTokens.radiusMd),
+          border: Border.all(color: c.err.withValues(alpha: 0.4)),
+        ),
+        child: Row(
+          children: [
+            Icon(LucideIcons.circleAlert, size: 16, color: c.err),
+            const SizedBox(width: 8),
+            Expanded(
+              child: Text(
+                lastError!,
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(fontSize: 12, color: c.text),
+              ),
+            ),
+            IconButton(
+              tooltip: 'Dismiss error',
+              visualDensity: VisualDensity.compact,
+              onPressed: () =>
+                  ref.read(playbackControllerProvider).dismissError(),
+              icon: Icon(LucideIcons.x, size: 15, color: c.dim),
+            ),
+          ],
+        ),
+      ),
+    );
+
+    final Widget overlayBody = topology.isTabletopMode
+        ? _TabletopSplitBody(
+            topology: topology,
+            header: buildHeader(compactDragTarget: true),
+            errorBanner: lastError != null ? buildErrorBanner() : null,
+            track: track,
+            compactSection: _compactSection,
+            dynamicAccent: dynamicAccent,
+            showAudioSpecs: layoutCfg.showAudioSpecs,
+            showVisualizer: layoutCfg.showVisualizer,
+            showBottomBar: showBottomBar,
+            controlsVisible: !fullscreen || chromeVisible,
+            onToggleQueue: () => setState(
+              () => _compactSection = _compactSection == 0 ? null : 0,
+            ),
+            onToggleLyrics: () => setState(
+              () => _compactSection = _compactSection == 1 ? null : 1,
+            ),
+          )
+        : SafeArea(
+            child: Column(
+              children: [
+                buildHeader(compactDragTarget: !isWide && !topology.isBookMode),
+                if (lastError != null) buildErrorBanner(),
+                Expanded(
+                  child: topology.isBookMode
+                      ? _BookModeBody(
+                          topology: topology,
+                          track: track,
+                          fullscreen: fullscreen,
+                          controlsVisible: chromeVisible,
+                          rightTab: _wideRightTab,
+                          dynamicAccent: dynamicAccent,
+                          showAudioSpecs: layoutCfg.showAudioSpecs,
+                          showVisualizer: layoutCfg.showVisualizer,
+                          showInlineControls: !showBottomBar,
+                          onSelectTab: (tab) =>
+                              setState(() => _wideRightTab = tab),
+                        )
+                      : isWide
+                      ? (isDockedSpecs
+                            ? _WideDockedSpecsBody(
+                                track: track,
+                                fullscreen: fullscreen,
+                                showRightPanel: showRightPanel,
+                                controlsVisible: chromeVisible,
+                                rightTab: _wideRightTab,
+                                dynamicAccent: dynamicAccent,
+                                showAudioSpecs: layoutCfg.showAudioSpecs,
+                                showVisualizer: layoutCfg.showVisualizer,
+                                showInlineControls: !showBottomBar,
+                                onSelectTab: (tab) =>
+                                    setState(() => _wideRightTab = tab),
+                              )
+                            : _WideSplitBody(
+                                track: track,
+                                fullscreen: fullscreen,
+                                showRightPanel: showRightPanel,
+                                controlsVisible: chromeVisible,
+                                rightTab: _wideRightTab,
+                                dynamicAccent: dynamicAccent,
+                                showAudioSpecs: layoutCfg.showAudioSpecs,
+                                showVisualizer: layoutCfg.showVisualizer,
+                                showInlineControls: !showBottomBar,
+                                onSelectTab: (tab) =>
+                                    setState(() => _wideRightTab = tab),
+                              ))
+                      : (isDockedSpecs
+                            ? _CompactDockedSpecsBody(
+                                track: track,
+                                showRightPanel: showRightPanel,
+                                rightTab: _wideRightTab,
+                                dynamicAccent: dynamicAccent,
+                                showAudioSpecs: layoutCfg.showAudioSpecs,
+                                showVisualizer: layoutCfg.showVisualizer,
+                                showInlineControls: !showBottomBar,
+                                onSelectTab: (tab) =>
+                                    setState(() => _wideRightTab = tab),
+                              )
+                            : AnimatedSwitcher(
+                                duration: const Duration(milliseconds: 280),
+                                switchInCurve: Curves.easeOutCubic,
+                                switchOutCurve: Curves.easeInCubic,
+                                transitionBuilder: (child, anim) =>
+                                    SlideTransition(
+                                      position: Tween<Offset>(
+                                        begin: const Offset(0, 0.14),
+                                        end: Offset.zero,
+                                      ).animate(anim),
+                                      child: FadeTransition(
+                                        opacity: anim,
+                                        child: child,
+                                      ),
+                                    ),
+                                child: switch (_compactSection) {
+                                  0 => const RepaintBoundary(
+                                    key: ValueKey('compact-queue'),
+                                    child: QueuePanel(),
+                                  ),
+                                  1 => const RepaintBoundary(
+                                    key: ValueKey('compact-lyrics'),
+                                    child: LyricsView(),
+                                  ),
+                                  _ => GestureDetector(
+                                    key: const ValueKey('compact-cover'),
+                                    behavior: HitTestBehavior.translucent,
+                                    onVerticalDragUpdate:
+                                        _handleVerticalDragUpdate,
+                                    onVerticalDragEnd: (d) =>
+                                        _handleVerticalDragEnd(
+                                          d,
+                                          isWide: false,
+                                        ),
+                                    onVerticalDragCancel: () =>
+                                        _dragOffsetY.value = 0,
+                                    child: _CompactCoverBody(
+                                      track: track,
+                                      dynamicAccent: dynamicAccent,
+                                      showAudioSpecs: layoutCfg.showAudioSpecs,
+                                      showVisualizer: layoutCfg.showVisualizer,
+                                      showInlineControls: !showBottomBar,
+                                      onOpenQueue: () =>
+                                          setState(() => _compactSection = 0),
+                                      onOpenLyrics: () =>
+                                          setState(() => _compactSection = 1),
+                                    ),
+                                  ),
+                                },
+                              )),
+                ),
+                if (showBottomBar)
+                  _DockedBottomTransportBar(
+                    track: track,
+                    isWide: isWide || topology.isBookMode,
+                    controlsVisible: !fullscreen || chromeVisible,
+                    dynamicAccent: dynamicAccent,
+                  ),
+              ],
+            ),
+          );
 
     return MouseRegion(
       cursor: (fullscreen && !chromeVisible)
@@ -173,243 +428,7 @@ class _ExpandedPlayerOverlayState extends ConsumerState<ExpandedPlayerOverlay> {
               palette: palette,
               isDesktop: width > AppLayoutClass.mediumMax,
               fullBleed: true,
-              child: SafeArea(
-                child: Column(
-                  children: [
-                    GestureDetector(
-                      behavior: HitTestBehavior.translucent,
-                      onVerticalDragUpdate: _handleVerticalDragUpdate,
-                      onVerticalDragEnd: (d) =>
-                          _handleVerticalDragEnd(d, isWide: isWide),
-                      onVerticalDragCancel: () => _dragOffsetY.value = 0,
-                      child: AnimatedOpacity(
-                        opacity: chromeVisible ? 1.0 : 0.0,
-                        duration: const Duration(milliseconds: 420),
-                        child: IgnorePointer(
-                          ignoring: !chromeVisible,
-                          child: Column(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              if (!isWide)
-                                Padding(
-                                  padding: const EdgeInsets.only(top: 6),
-                                  child: Container(
-                                    width: 38,
-                                    height: 4,
-                                    decoration: BoxDecoration(
-                                      color: c.text.withValues(alpha: 0.28),
-                                      borderRadius: BorderRadius.circular(999),
-                                    ),
-                                  ),
-                                ),
-                              _PlayerHeader(
-                                track: track,
-                                fullscreen: fullscreen,
-                                isWide: isWide,
-                                compactSection: isDockedSpecs
-                                    ? null
-                                    : _compactSection,
-                                showRightPanel: showRightPanel,
-                                showLyricsOptions: showLyricsOptions,
-                                sleepTimerActive: sleepTimerActive,
-                                playbackSpeed: playbackSpeed,
-                                dynamicAccent: dynamicAccent,
-                                onCollapse: () {
-                                  if (!isDockedSpecs &&
-                                      _compactSection != null &&
-                                      !isWide) {
-                                    setState(() => _compactSection = null);
-                                    return;
-                                  }
-                                  ref
-                                      .read(playerSurfaceProvider.notifier)
-                                      .collapseToMini();
-                                },
-                                onToggleRightPanel: () => unawaited(
-                                  ref
-                                      .read(settingsProvider.notifier)
-                                      .setExpandedShowSidePanel(
-                                        !showRightPanel,
-                                      ),
-                                ),
-                                onToggleFullscreen: () => ref
-                                    .read(playerSurfaceProvider.notifier)
-                                    .toggleFullscreen(),
-                                onOpenLyricsOptions: () =>
-                                    showLyricsOptionsDialog(
-                                      context,
-                                      ref,
-                                      trackId: track.id,
-                                    ),
-                                onOpenQuality: () =>
-                                    showQualityPicker(context, ref),
-                                onOpenSleepTimer: () =>
-                                    showSleepAndSpeedSheet(context, ref),
-                                onOpenLayoutCustomizer: () =>
-                                    _showLayoutCustomizerSheet(context),
-                              ),
-                            ],
-                          ),
-                        ),
-                      ),
-                    ),
-                    if (lastError != null)
-                      Padding(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: AppTokens.spaceLg,
-                          vertical: 4,
-                        ),
-                        child: Container(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 12,
-                            vertical: 8,
-                          ),
-                          decoration: BoxDecoration(
-                            color: c.err.withValues(alpha: 0.16),
-                            borderRadius:
-                                BorderRadius.circular(AppTokens.radiusMd),
-                            border: Border.all(
-                              color: c.err.withValues(alpha: 0.4),
-                            ),
-                          ),
-                          child: Row(
-                            children: [
-                              Icon(
-                                LucideIcons.circleAlert,
-                                size: 16,
-                                color: c.err,
-                              ),
-                              const SizedBox(width: 8),
-                              Expanded(
-                                child: Text(
-                                  lastError,
-                                  maxLines: 2,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: TextStyle(fontSize: 12, color: c.text),
-                                ),
-                              ),
-                              IconButton(
-                                tooltip: 'Dismiss error',
-                                visualDensity: VisualDensity.compact,
-                                onPressed: () => ref
-                                    .read(playbackControllerProvider)
-                                    .dismissError(),
-                                icon: Icon(
-                                  LucideIcons.x,
-                                  size: 15,
-                                  color: c.dim,
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
-                      ),
-                    Expanded(
-                      child: isWide
-                          ? (isDockedSpecs
-                                ? _WideDockedSpecsBody(
-                                    track: track,
-                                    fullscreen: fullscreen,
-                                    showRightPanel: showRightPanel,
-                                    controlsVisible: chromeVisible,
-                                    rightTab: _wideRightTab,
-                                    dynamicAccent: dynamicAccent,
-                                    showAudioSpecs: layoutCfg.showAudioSpecs,
-                                    showVisualizer: layoutCfg.showVisualizer,
-                                    showInlineControls: !showBottomBar,
-                                    onSelectTab: (tab) =>
-                                        setState(() => _wideRightTab = tab),
-                                  )
-                                : _WideSplitBody(
-                                    track: track,
-                                    fullscreen: fullscreen,
-                                    showRightPanel: showRightPanel,
-                                    controlsVisible: chromeVisible,
-                                    rightTab: _wideRightTab,
-                                    dynamicAccent: dynamicAccent,
-                                    showAudioSpecs: layoutCfg.showAudioSpecs,
-                                    showVisualizer: layoutCfg.showVisualizer,
-                                    showInlineControls: !showBottomBar,
-                                    onSelectTab: (tab) =>
-                                        setState(() => _wideRightTab = tab),
-                                  ))
-                          : (isDockedSpecs
-                                ? _CompactDockedSpecsBody(
-                                    track: track,
-                                    showRightPanel: showRightPanel,
-                                    rightTab: _wideRightTab,
-                                    dynamicAccent: dynamicAccent,
-                                    showAudioSpecs: layoutCfg.showAudioSpecs,
-                                    showVisualizer: layoutCfg.showVisualizer,
-                                    showInlineControls: !showBottomBar,
-                                    onSelectTab: (tab) =>
-                                        setState(() => _wideRightTab = tab),
-                                  )
-                                : AnimatedSwitcher(
-                                    duration: const Duration(milliseconds: 280),
-                                    switchInCurve: Curves.easeOutCubic,
-                                    switchOutCurve: Curves.easeInCubic,
-                                    transitionBuilder: (child, anim) =>
-                                        SlideTransition(
-                                          position: Tween<Offset>(
-                                            begin: const Offset(0, 0.14),
-                                            end: Offset.zero,
-                                          ).animate(anim),
-                                          child: FadeTransition(
-                                            opacity: anim,
-                                            child: child,
-                                          ),
-                                        ),
-                                    child: switch (_compactSection) {
-                                      0 => const RepaintBoundary(
-                                        key: ValueKey('compact-queue'),
-                                        child: QueuePanel(),
-                                      ),
-                                      1 => const RepaintBoundary(
-                                        key: ValueKey('compact-lyrics'),
-                                        child: LyricsView(),
-                                      ),
-                                      _ => GestureDetector(
-                                        key: const ValueKey('compact-cover'),
-                                        behavior: HitTestBehavior.translucent,
-                                        onVerticalDragUpdate:
-                                            _handleVerticalDragUpdate,
-                                        onVerticalDragEnd: (d) =>
-                                            _handleVerticalDragEnd(
-                                              d,
-                                              isWide: false,
-                                            ),
-                                        onVerticalDragCancel: () =>
-                                            _dragOffsetY.value = 0,
-                                        child: _CompactCoverBody(
-                                          track: track,
-                                          dynamicAccent: dynamicAccent,
-                                          showAudioSpecs:
-                                              layoutCfg.showAudioSpecs,
-                                          showVisualizer:
-                                              layoutCfg.showVisualizer,
-                                          showInlineControls: !showBottomBar,
-                                          onOpenQueue: () => setState(
-                                            () => _compactSection = 0,
-                                          ),
-                                          onOpenLyrics: () => setState(
-                                            () => _compactSection = 1,
-                                          ),
-                                        ),
-                                      ),
-                                    },
-                                  )),
-                    ),
-                    if (showBottomBar)
-                      _DockedBottomTransportBar(
-                        track: track,
-                        isWide: isWide,
-                        controlsVisible: !fullscreen || chromeVisible,
-                        dynamicAccent: dynamicAccent,
-                      ),
-                  ],
-                ),
-              ),
+              child: overlayBody,
             ),
           ),
         ),
@@ -1059,6 +1078,360 @@ class _SplitRightPanel extends StatelessWidget {
           ),
         ],
       ),
+    );
+  }
+}
+
+class _BookModeBody extends ConsumerWidget {
+  const _BookModeBody({
+    required this.topology,
+    required this.track,
+    required this.fullscreen,
+    required this.controlsVisible,
+    required this.rightTab,
+    required this.dynamicAccent,
+    required this.showAudioSpecs,
+    required this.showVisualizer,
+    required this.showInlineControls,
+    required this.onSelectTab,
+  });
+
+  final DisplayTopology topology;
+  final Track track;
+  final bool fullscreen;
+  final bool controlsVisible;
+  final int rightTab;
+  final Color dynamicAccent;
+  final bool showAudioSpecs;
+  final bool showVisualizer;
+  final bool showInlineControls;
+  final ValueChanged<int> onSelectTab;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final queueCount = ref.watch(
+      playbackProvider.select((s) => s.queue.items.length),
+    );
+    final leftInset = MediaQuery.paddingOf(context).left;
+    final leftPaneWidth = (topology.leftPaneWidth - leftInset).clamp(
+      0.0,
+      topology.screenSize.width,
+    );
+
+    final leftColumn = Padding(
+      padding: EdgeInsets.fromLTRB(
+        AppTokens.spaceLg,
+        AppTokens.spaceSm,
+        AppTokens.spaceMd,
+        showInlineControls ? AppTokens.spaceLg : AppTokens.spaceMd,
+      ),
+      child: LayoutBuilder(
+        builder: (context, box) {
+          final reservedHeight =
+              (showInlineControls ? 280.0 : 140.0) +
+              (showAudioSpecs ? 36.0 : 0.0) +
+              (showVisualizer ? 38.0 : 0.0);
+          final rawCover = math.min(
+            box.maxWidth * 0.88,
+            box.maxHeight - reservedHeight,
+          );
+          final isTight = rawCover < 120 || box.maxHeight < 420;
+          final coverDim = rawCover.clamp(96.0, 380.0);
+
+          final column = Column(
+            mainAxisSize: MainAxisSize.min,
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              RepaintBoundary(
+                child: DecoratedBox(
+                  decoration: BoxDecoration(
+                    borderRadius: BorderRadius.circular(AppTokens.radiusXl),
+                    boxShadow: [
+                      BoxShadow(
+                        color: Colors.black.withValues(alpha: 0.42),
+                        blurRadius: 32,
+                        offset: const Offset(0, 14),
+                      ),
+                    ],
+                  ),
+                  child: ClipRRect(
+                    borderRadius: BorderRadius.circular(AppTokens.radiusXl),
+                    child: SizedBox(
+                      width: coverDim,
+                      height: coverDim,
+                      child: QueueTrackPager(
+                        emptyBuilder: (_) => CoverArtView(
+                          coverIdOrUrl: trackCoverId(track),
+                          size: coverDim,
+                          radius: AppTokens.radiusXl,
+                        ),
+                        itemBuilder: (_, item) => CoverArtView(
+                          coverIdOrUrl: trackCoverId(item.track),
+                          size: coverDim,
+                          radius: AppTokens.radiusXl,
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+              const SizedBox(height: AppTokens.spaceMd),
+              _TrackMetaAndControls(
+                track: track,
+                showVolume: false,
+                isWide: false,
+                controlsVisible: controlsVisible,
+                dynamicAccent: dynamicAccent,
+                showAudioSpecs: showAudioSpecs,
+                showVisualizer: showVisualizer,
+                showControls: showInlineControls,
+              ),
+            ],
+          );
+
+          if (isTight) {
+            return SingleChildScrollView(child: column);
+          }
+          return Center(child: column);
+        },
+      ),
+    );
+
+    final rightPanel = Padding(
+      padding: EdgeInsets.fromLTRB(
+        AppTokens.spaceMd,
+        AppTokens.spaceSm,
+        AppTokens.spaceLg,
+        showInlineControls ? AppTokens.spaceLg : AppTokens.spaceMd,
+      ),
+      child: _SplitRightPanel(
+        queueCount: queueCount,
+        rightTab: rightTab,
+        isFullscreenLyrics: fullscreen && rightTab == 1,
+        fullscreen: fullscreen,
+        controlsVisible: controlsVisible,
+        dynamicAccent: dynamicAccent,
+        onSelectTab: onSelectTab,
+      ),
+    );
+
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        SizedBox(width: leftPaneWidth, child: leftColumn),
+        SizedBox(width: topology.verticalHingeWidth),
+        Expanded(child: rightPanel),
+      ],
+    );
+  }
+}
+
+class _TabletopSplitBody extends ConsumerWidget {
+  const _TabletopSplitBody({
+    required this.topology,
+    required this.header,
+    required this.errorBanner,
+    required this.track,
+    required this.compactSection,
+    required this.dynamicAccent,
+    required this.showAudioSpecs,
+    required this.showVisualizer,
+    required this.showBottomBar,
+    required this.controlsVisible,
+    required this.onToggleQueue,
+    required this.onToggleLyrics,
+  });
+
+  final DisplayTopology topology;
+  final Widget header;
+  final Widget? errorBanner;
+  final Track track;
+  final int? compactSection;
+  final Color dynamicAccent;
+  final bool showAudioSpecs;
+  final bool showVisualizer;
+  final bool showBottomBar;
+  final bool controlsVisible;
+  final VoidCallback onToggleQueue;
+  final VoidCallback onToggleLyrics;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final c = context.colors;
+    final queueCount = ref.watch(
+      playbackProvider.select((s) => s.queue.items.length),
+    );
+    final castSupported = ref.watch(castProvider.select((s) => s.isSupported));
+    final castActive = ref.watch(
+      castProvider.select((s) => s.isConnected || s.isConnecting),
+    );
+
+    final topVisual = switch (compactSection) {
+      0 => const RepaintBoundary(
+        key: ValueKey('tabletop-queue'),
+        child: QueuePanel(),
+      ),
+      1 => const RepaintBoundary(
+        key: ValueKey('tabletop-lyrics'),
+        child: LyricsView(),
+      ),
+      _ => LayoutBuilder(
+        builder: (context, box) {
+          final coverDim = math
+              .min(box.maxWidth - 48, box.maxHeight - 20)
+              .clamp(64.0, 320.0);
+          return Center(
+            child: RepaintBoundary(
+              child: DecoratedBox(
+                decoration: BoxDecoration(
+                  borderRadius: BorderRadius.circular(AppTokens.radiusXl),
+                  boxShadow: [
+                    BoxShadow(
+                      color: Colors.black.withValues(alpha: 0.38),
+                      blurRadius: 24,
+                      offset: const Offset(0, 10),
+                    ),
+                  ],
+                ),
+                child: ClipRRect(
+                  borderRadius: BorderRadius.circular(AppTokens.radiusXl),
+                  child: SizedBox(
+                    width: coverDim,
+                    height: coverDim,
+                    child: QueueTrackPager(
+                      emptyBuilder: (_) => CoverArtView(
+                        coverIdOrUrl: trackCoverId(track),
+                        size: coverDim,
+                        radius: AppTokens.radiusXl,
+                      ),
+                      itemBuilder: (_, item) => CoverArtView(
+                        coverIdOrUrl: trackCoverId(item.track),
+                        size: coverDim,
+                        radius: AppTokens.radiusXl,
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          );
+        },
+      ),
+    };
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        SizedBox(
+          height: topology.topPaneHeight,
+          child: SafeArea(
+            bottom: false,
+            child: Column(
+              children: [
+                header,
+                ?errorBanner,
+                Expanded(child: topVisual),
+              ],
+            ),
+          ),
+        ),
+        SizedBox(height: topology.horizontalHingeHeight),
+        Expanded(
+          child: SafeArea(
+            top: false,
+            child: LayoutBuilder(
+              builder: (context, box) {
+                final bottomBody = Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(
+                        AppTokens.spaceLg,
+                        AppTokens.spaceSm,
+                        AppTokens.spaceLg,
+                        AppTokens.spaceXs,
+                      ),
+                      child: _TrackMetaAndControls(
+                        track: track,
+                        showVolume: false,
+                        isWide: false,
+                        controlsVisible: controlsVisible,
+                        dynamicAccent: dynamicAccent,
+                        showAudioSpecs: showAudioSpecs,
+                        showVisualizer: showVisualizer,
+                        showControls: !showBottomBar,
+                      ),
+                    ),
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(32, 4, 32, 8),
+                      child: Row(
+                        mainAxisAlignment: MainAxisAlignment.spaceAround,
+                        children: [
+                          IconButton(
+                            tooltip: 'Queue ($queueCount)',
+                            onPressed: () {
+                              AppHaptics.light();
+                              onToggleQueue();
+                            },
+                            icon: Icon(
+                              LucideIcons.listMusic,
+                              size: 21,
+                              color: compactSection == 0
+                                  ? dynamicAccent
+                                  : c.text.withValues(alpha: 0.8),
+                            ),
+                          ),
+                          IconButton(
+                            tooltip: 'Lyrics',
+                            onPressed: () {
+                              AppHaptics.light();
+                              onToggleLyrics();
+                            },
+                            icon: Icon(
+                              LucideIcons.micVocal,
+                              size: 21,
+                              color: compactSection == 1
+                                  ? dynamicAccent
+                                  : c.text.withValues(alpha: 0.8),
+                            ),
+                          ),
+                          if (castSupported)
+                            IconButton(
+                              tooltip: 'Cast',
+                              onPressed: () {
+                                AppHaptics.light();
+                                unawaited(showCastSheet(context, ref));
+                              },
+                              icon: Icon(
+                                LucideIcons.cast,
+                                size: 21,
+                                color: castActive
+                                    ? dynamicAccent
+                                    : c.text.withValues(alpha: 0.8),
+                              ),
+                            ),
+                        ],
+                      ),
+                    ),
+                    if (showBottomBar)
+                      _DockedBottomTransportBar(
+                        track: track,
+                        isWide: false,
+                        controlsVisible: controlsVisible,
+                        dynamicAccent: dynamicAccent,
+                      ),
+                  ],
+                );
+
+                if (box.maxHeight < 340) {
+                  return SingleChildScrollView(child: bottomBody);
+                }
+                return Center(child: bottomBody);
+              },
+            ),
+          ),
+        ),
+      ],
     );
   }
 }

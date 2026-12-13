@@ -8,6 +8,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../app/providers.dart';
 import '../../core/api/subsonic_client.dart';
 import '../../core/api/subsonic_models.dart';
+import '../../core/theme/display_topology.dart';
 import '../../core/theme/tokens.dart';
 import 'admin_integrations_transcode_views.dart';
 import 'admin_logs_view.dart';
@@ -336,7 +337,8 @@ class _ServerAdminScreenState extends ConsumerState<ServerAdminScreen> {
     final c = context.colors;
     final srv = ref.watch(activeServerProvider);
     final client = ref.watch(subsonicClientProvider);
-    final wide = MediaQuery.sizeOf(context).width >= 720;
+    final topology = DisplayTopology.of(context);
+    final wide = topology.screenSize.width >= 720 || topology.isBookMode;
     final versionLabel = _serverInfo?.version.isNotEmpty == true
         ? _serverInfo!.version
         : (srv?.onzokuVersion.isNotEmpty == true
@@ -421,13 +423,31 @@ class _ServerAdminScreenState extends ConsumerState<ServerAdminScreen> {
       );
     }
 
+    final leftInset = MediaQuery.paddingOf(context).left;
+    final navWidth = topology.isBookMode
+        ? (topology.leftPaneWidth - leftInset).clamp(
+            200.0,
+            topology.screenSize.width,
+          )
+        : 224.0;
+    Widget detailContent = _buildActiveArea(client, srv);
+    if (topology.isUltraWide) {
+      detailContent = Align(
+        alignment: Alignment.topCenter,
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 1120),
+          child: detailContent,
+        ),
+      );
+    }
+
     return Scaffold(
       backgroundColor: c.bg,
       body: SafeArea(
         child: Row(
           children: [
             Container(
-              width: 224,
+              width: navWidth,
               decoration: BoxDecoration(
                 color: c.shellSurface,
                 border: Border(right: BorderSide(color: c.line)),
@@ -533,7 +553,9 @@ class _ServerAdminScreenState extends ConsumerState<ServerAdminScreen> {
                 ],
               ),
             ),
-            Expanded(child: _buildActiveArea(client, srv)),
+            if (topology.isBookMode && topology.verticalHingeWidth > 0)
+              SizedBox(width: topology.verticalHingeWidth),
+            Expanded(child: detailContent),
           ],
         ),
       ),

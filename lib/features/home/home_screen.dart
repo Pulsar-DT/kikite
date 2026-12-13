@@ -11,6 +11,7 @@ import '../../core/api/subsonic_auth.dart';
 import '../../core/api/subsonic_models.dart';
 import '../../core/audio/playback_helpers.dart';
 import '../../core/mix/mix_engine.dart';
+import '../../core/theme/display_topology.dart';
 import '../../core/theme/haptics.dart';
 import '../../core/theme/tokens.dart';
 import '../../core/theme/widgets.dart';
@@ -96,10 +97,13 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
           onBrowseDownloads: () => context.go('/downloads'),
         ),
         data: (feed) {
-          final width = MediaQuery.sizeOf(context).width;
+          final topology = DisplayTopology.of(context);
+          final width = topology.screenSize.width;
           final isWide = width >= AppLayoutClass.compactMax;
           final cardSize = responsiveCardSize(width);
-          final hPad = isWide ? AppTokens.spaceXl : AppTokens.spaceMd;
+          final hPad = topology.isUltraNarrow
+              ? 12.0
+              : (isWide ? AppTokens.spaceXl : AppTokens.spaceMd);
           final heroAlbum = feed.heroAlbum;
           if (feed.heroSongs.isNotEmpty) {
             final t = feed.heroSongs.first;
@@ -120,7 +124,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
             ref.invalidate(homeFeedProvider);
           }
 
-          return ListView(
+          final listView = ListView(
             scrollCacheExtent: const ScrollCacheExtent.pixels(640),
             padding: EdgeInsets.symmetric(
               horizontal: hPad,
@@ -283,6 +287,16 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                 ),
             ],
           );
+
+          if (topology.isUltraWide) {
+            return Center(
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 1520),
+                child: listView,
+              ),
+            );
+          }
+          return listView;
         },
       ),
     );
