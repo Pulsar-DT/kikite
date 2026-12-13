@@ -188,7 +188,12 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
                                 if (res.artists.isNotEmpty) ...[
                                   const SectionHeader(title: 'Artists'),
                                   SizedBox(
-                                    height: 120,
+                                    height:
+                                        72 +
+                                        6 +
+                                        MediaQuery.textScalerOf(context)
+                                            .scale(18) +
+                                        8,
                                     child: ListView.separated(
                                       scrollDirection: Axis.horizontal,
                                       itemCount: res.artists.length,
@@ -234,30 +239,46 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
                                 ],
                                 if (res.albums.isNotEmpty) ...[
                                   const SectionHeader(title: 'Albums'),
-                                  SizedBox(
-                                    height: CoverSizes.homeCard + 54,
-                                    child: ListView.separated(
-                                      scrollDirection: Axis.horizontal,
-                                      itemCount: res.albums.length,
-                                      separatorBuilder: (_, _) =>
-                                          const SizedBox(width: AppTokens.spaceMd),
-                                      itemBuilder: (context, idx) {
-                                        final al = res.albums[idx];
-                                        return AlbumCard(
-                                          album: al,
-                                          onTap: () =>
-                                              context.push('/album/${al.id}'),
-                                          onPlay: () => unawaited(_playAlbum(al)),
-                                          onContextMenu: (pos) =>
-                                              showAlbumContextMenu(
-                                                context,
-                                                ref,
-                                                al,
-                                                pos,
+                                  Builder(
+                                    builder: (context) {
+                                      final cardSize = responsiveCardSize(
+                                        MediaQuery.sizeOf(context).width,
+                                      );
+                                      return SizedBox(
+                                        height:
+                                            cardSize +
+                                            MediaQuery.textScalerOf(context)
+                                                .scale(46) +
+                                            10,
+                                        child: ListView.separated(
+                                          scrollDirection: Axis.horizontal,
+                                          itemCount: res.albums.length,
+                                          separatorBuilder: (_, _) =>
+                                              const SizedBox(
+                                                width: AppTokens.spaceMd,
                                               ),
-                                        );
-                                      },
-                                    ),
+                                          itemBuilder: (context, idx) {
+                                            final al = res.albums[idx];
+                                            return AlbumCard(
+                                              album: al,
+                                              coverSize: cardSize,
+                                              onTap: () => context.push(
+                                                '/album/${al.id}',
+                                              ),
+                                              onPlay: () =>
+                                                  unawaited(_playAlbum(al)),
+                                              onContextMenu: (pos) =>
+                                                  showAlbumContextMenu(
+                                                    context,
+                                                    ref,
+                                                    al,
+                                                    pos,
+                                                  ),
+                                            );
+                                          },
+                                        ),
+                                      );
+                                    },
                                   ),
                                   const SizedBox(height: AppTokens.spaceLg),
                                 ],

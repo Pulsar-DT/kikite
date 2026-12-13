@@ -1745,7 +1745,14 @@ class _PlaylistDetailScreenState extends ConsumerState<PlaylistDetailScreen> {
                 totalCount: entries.length,
                 filteredCount: visibleIndexes.length,
               ),
-            if (!isTouchLayout) const TrackTableHeader(),
+            if (!isTouchLayout)
+              Padding(
+                padding: EdgeInsets.only(
+                  left: canReorder ? 23 : 0,
+                  right: 32,
+                ),
+                child: const TrackTableHeader(),
+              ),
           ],
         );
 

@@ -17,6 +17,29 @@
 
   <title>Kikite</title>
   <link rel="manifest" href="manifest.json">
+  <style>
+    /* Keep Flutter Web's hidden DOM text-editing overlay completely transparent
+       so browser focus rings, extensions, and autofill never paint an opaque
+       box over canvas-rendered TextFields. */
+    .flt-text-editing,
+    .flt-text-editing:focus,
+    .flt-text-editing:hover,
+    input:-webkit-autofill,
+    input:-webkit-autofill:hover,
+    input:-webkit-autofill:focus,
+    input:-webkit-autofill:active,
+    input:autofill {
+      -webkit-box-shadow: 0 0 0 1000px transparent inset !important;
+      box-shadow: 0 0 0 1000px transparent inset !important;
+      -webkit-text-fill-color: transparent !important;
+      background: transparent !important;
+      background-color: transparent !important;
+      border: none !important;
+      outline: none !important;
+      color: transparent !important;
+      transition: background-color 99999s ease-in-out 0s, color 99999s ease-in-out 0s;
+    }
+  </style>
 </head>
 <body style="background-color:#0f0f11;margin:0;">
   <script>

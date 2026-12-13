@@ -136,13 +136,16 @@ void main() {
       );
       await pumpFrames();
       expect(find.byType(QueuePanel), findsOneWidget);
-      expect(
-        find.descendant(
-          of: find.byType(QueuePanel),
-          matching: find.byIcon(LucideIcons.listPlus),
-        ),
-        findsOneWidget,
+      final queueMenu = find.descendant(
+        of: find.byType(QueuePanel),
+        matching: find.byType(PopupMenuButton<String>),
       );
+      expect(queueMenu, findsOneWidget);
+      await tester.tap(queueMenu);
+      await pumpFrames();
+      expect(find.text('Save queue as playlist'), findsOneWidget);
+      await tester.tapAt(const Offset(10, 10));
+      await pumpFrames();
       await tester.tap(find.byIcon(LucideIcons.x).last);
       await pumpFrames();
 

@@ -156,18 +156,37 @@ class _DownloadsScreenState extends ConsumerState<DownloadsScreen> {
           ],
           const SizedBox(height: AppTokens.spaceLg),
           SegmentedButton<_DownloadsTab>(
+            showSelectedIcon: false,
+            style: const ButtonStyle(
+              visualDensity: VisualDensity.compact,
+              padding: WidgetStatePropertyAll(
+                EdgeInsets.symmetric(horizontal: 6),
+              ),
+            ),
             segments: [
               ButtonSegment(
                 value: _DownloadsTab.albums,
-                label: Text('Albums (${dl.albums.length})'),
+                label: FittedBox(
+                  fit: BoxFit.scaleDown,
+                  child: Text('Albums (${dl.albums.length})', maxLines: 1),
+                ),
               ),
               ButtonSegment(
                 value: _DownloadsTab.playlists,
-                label: Text('Playlists (${dl.playlists.length})'),
+                label: FittedBox(
+                  fit: BoxFit.scaleDown,
+                  child: Text('Playlists (${dl.playlists.length})', maxLines: 1),
+                ),
               ),
               ButtonSegment(
                 value: _DownloadsTab.tracks,
-                label: Text('Tracks (${dl.completedTracks.length})'),
+                label: FittedBox(
+                  fit: BoxFit.scaleDown,
+                  child: Text(
+                    'Tracks (${dl.completedTracks.length})',
+                    maxLines: 1,
+                  ),
+                ),
               ),
             ],
             selected: {_tab},
@@ -604,17 +623,26 @@ class _ContainerCard extends StatelessWidget {
           ),
           IconButton(
             tooltip: 'Play',
+            constraints: const BoxConstraints.tightFor(width: 34, height: 34),
+            padding: EdgeInsets.zero,
+            visualDensity: VisualDensity.compact,
             onPressed: resolvedTracks.isEmpty ? null : () => onPlay(resolvedTracks),
             icon: const Icon(Icons.play_arrow_rounded, size: 20),
           ),
           IconButton(
             tooltip: 'Shuffle',
+            constraints: const BoxConstraints.tightFor(width: 34, height: 34),
+            padding: EdgeInsets.zero,
+            visualDensity: VisualDensity.compact,
             onPressed:
                 resolvedTracks.isEmpty ? null : () => onShuffle(resolvedTracks),
             icon: const Icon(LucideIcons.shuffle, size: 17),
           ),
           IconButton(
             tooltip: 'Remove download',
+            constraints: const BoxConstraints.tightFor(width: 34, height: 34),
+            padding: EdgeInsets.zero,
+            visualDensity: VisualDensity.compact,
             onPressed: onDelete,
             icon: Icon(LucideIcons.trash2, size: 17, color: c.err),
           ),
@@ -644,39 +672,50 @@ class _OfflineTracksList extends ConsumerWidget {
       );
     }
     final tracks = [for (final e in entries) e.track];
-    return Column(
-      children: [
-        for (var i = 0; i < entries.length; i++)
-          Row(
-            children: [
-              Expanded(
-                child: buildPlayableTrackRow(
-                  context: context,
-                  ref: ref,
-                  track: entries[i].track,
-                  trackList: tracks,
-                  listIndex: i,
-                  displayIndex: i + 1,
-                  showCover: true,
-                  includeAlbumAction: true,
-                ),
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final compact = constraints.maxWidth < 420;
+        return Column(
+          children: [
+            for (var i = 0; i < entries.length; i++)
+              Row(
+                children: [
+                  Expanded(
+                    child: buildPlayableTrackRow(
+                      context: context,
+                      ref: ref,
+                      track: entries[i].track,
+                      trackList: tracks,
+                      listIndex: i,
+                      displayIndex: compact ? null : i + 1,
+                      showCover: true,
+                      includeAlbumAction: true,
+                    ),
+                  ),
+                  if (!compact)
+                    Text(
+                      formatDownloadBytes(entries[i].fileBytes),
+                      style: TextStyle(color: c.faint, fontSize: 11.5),
+                    ),
+                  IconButton(
+                    tooltip: 'Remove download',
+                    constraints: compact
+                        ? const BoxConstraints.tightFor(width: 34, height: 34)
+                        : null,
+                    padding: compact ? EdgeInsets.zero : null,
+                    visualDensity: compact ? VisualDensity.compact : null,
+                    onPressed: () => unawaited(
+                      ref
+                          .read(downloadManagerProvider)
+                          .removeTrackDownload(entries[i].track.id),
+                    ),
+                    icon: Icon(LucideIcons.trash2, size: 15, color: c.dim),
+                  ),
+                ],
               ),
-              Text(
-                formatDownloadBytes(entries[i].fileBytes),
-                style: TextStyle(color: c.faint, fontSize: 11.5),
-              ),
-              IconButton(
-                tooltip: 'Remove download',
-                onPressed: () => unawaited(
-                  ref
-                      .read(downloadManagerProvider)
-                      .removeTrackDownload(entries[i].track.id),
-                ),
-                icon: Icon(LucideIcons.trash2, size: 15, color: c.dim),
-              ),
-            ],
-          ),
-      ],
+          ],
+        );
+      },
     );
   }
 }

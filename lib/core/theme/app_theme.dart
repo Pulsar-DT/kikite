@@ -7,22 +7,36 @@ ThemeData buildAppTheme(AppThemeMode mode, AppAccent accent) {
   final c = AppColors.from(mode, accent);
   final brightness = c.isLight ? Brightness.light : Brightness.dark;
 
+  final seeded = ColorScheme.fromSeed(
+    seedColor: c.accent,
+    brightness: brightness,
+  );
+  final surfaceHighest =
+      Color.lerp(c.card, c.text, c.isLight ? 0.04 : 0.06) ?? c.card;
+
+  final colorScheme = seeded.copyWith(
+    primary: c.accent,
+    onPrimary: c.onAccent,
+    error: c.err,
+    onError: Colors.white,
+    surface: c.elevated,
+    onSurface: c.text,
+    onSurfaceVariant: c.dim,
+    outline: c.line,
+    outlineVariant: c.line.withValues(alpha: 0.65),
+    surfaceContainerLowest: c.bg,
+    surfaceContainerLow: c.shellSurface,
+    surfaceContainer: c.elevated,
+    surfaceContainerHigh: c.card,
+    surfaceContainerHighest: surfaceHighest,
+  );
+
   final base = ThemeData(
     useMaterial3: true,
     brightness: brightness,
     fontFamily: 'Inter',
     scaffoldBackgroundColor: c.bg,
-    colorScheme: ColorScheme(
-      brightness: brightness,
-      primary: c.accent,
-      onPrimary: c.onAccent,
-      secondary: c.accent,
-      onSecondary: c.onAccent,
-      error: c.err,
-      onError: Colors.white,
-      surface: c.elevated,
-      onSurface: c.text,
-    ),
+    colorScheme: colorScheme,
     extensions: [c],
   );
 
@@ -72,6 +86,8 @@ ThemeData buildAppTheme(AppThemeMode mode, AppAccent accent) {
     inputDecorationTheme: InputDecorationTheme(
       filled: true,
       fillColor: c.elevated,
+      hoverColor: Colors.transparent,
+      focusColor: Colors.transparent,
       contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 11),
       hintStyle: TextStyle(color: c.faint, fontSize: 13),
       border: OutlineInputBorder(
@@ -89,8 +105,6 @@ ThemeData buildAppTheme(AppThemeMode mode, AppAccent accent) {
     ),
     filledButtonTheme: FilledButtonThemeData(
       style: FilledButton.styleFrom(
-        backgroundColor: c.accent,
-        foregroundColor: c.onAccent,
         textStyle: const TextStyle(
           fontFamily: 'Inter',
           fontWeight: FontWeight.w700,
@@ -109,6 +123,64 @@ ThemeData buildAppTheme(AppThemeMode mode, AppAccent accent) {
         padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
         shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(AppTokens.radiusMd),
+        ),
+      ),
+    ),
+    segmentedButtonTheme: SegmentedButtonThemeData(
+      style: ButtonStyle(
+        backgroundColor: WidgetStateProperty.resolveWith((states) {
+          if (states.contains(WidgetState.selected)) {
+            return colorScheme.secondaryContainer;
+          }
+          return c.elevated;
+        }),
+        foregroundColor: WidgetStateProperty.resolveWith((states) {
+          if (states.contains(WidgetState.selected)) {
+            return colorScheme.onSecondaryContainer;
+          }
+          return c.dim;
+        }),
+        side: WidgetStatePropertyAll(BorderSide(color: c.line)),
+        shape: WidgetStatePropertyAll(
+          RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(AppTokens.radiusMd),
+          ),
+        ),
+      ),
+    ),
+    chipTheme: base.chipTheme.copyWith(
+      backgroundColor: c.elevated,
+      selectedColor: colorScheme.secondaryContainer,
+      side: BorderSide(color: c.line),
+      labelStyle: TextStyle(color: c.text, fontSize: 12.5),
+      secondaryLabelStyle: TextStyle(
+        color: colorScheme.onSecondaryContainer,
+        fontSize: 12.5,
+        fontWeight: FontWeight.w600,
+      ),
+    ),
+    dialogTheme: DialogThemeData(
+      backgroundColor: c.card,
+      surfaceTintColor: Colors.transparent,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(AppTokens.radiusLg),
+        side: BorderSide(color: c.line),
+      ),
+    ),
+    popupMenuTheme: PopupMenuThemeData(
+      color: c.card,
+      surfaceTintColor: Colors.transparent,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(AppTokens.radiusMd),
+        side: BorderSide(color: c.line),
+      ),
+    ),
+    bottomSheetTheme: BottomSheetThemeData(
+      backgroundColor: c.card,
+      surfaceTintColor: Colors.transparent,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(
+          top: Radius.circular(AppTokens.radiusXl),
         ),
       ),
     ),

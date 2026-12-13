@@ -141,6 +141,12 @@ class ServerListScreen extends ConsumerWidget {
                                 if (!serverLocked) ...[
                                   IconButton(
                                     tooltip: 'Edit server',
+                                    visualDensity: VisualDensity.compact,
+                                    padding: EdgeInsets.zero,
+                                    constraints: const BoxConstraints.tightFor(
+                                      width: 34,
+                                      height: 34,
+                                    ),
                                     onPressed: () =>
                                         context.push('/auth/add', extra: s),
                                     icon: Icon(
@@ -151,6 +157,12 @@ class ServerListScreen extends ConsumerWidget {
                                   ),
                                   IconButton(
                                     tooltip: 'Remove server',
+                                    visualDensity: VisualDensity.compact,
+                                    padding: EdgeInsets.zero,
+                                    constraints: const BoxConstraints.tightFor(
+                                      width: 34,
+                                      height: 34,
+                                    ),
                                     onPressed: () async {
                                       final confirmed = await showDialog<bool>(
                                         context: context,
@@ -552,6 +564,7 @@ class _ServerConnectFormState extends ConsumerState<_ServerConnectForm> {
           const SizedBox(height: 6),
           TextField(
             controller: _userCtrl,
+            autofillHints: const [AutofillHints.username],
             decoration: const InputDecoration(hintText: 'username'),
           ),
           const SizedBox(height: AppTokens.spaceMd),
@@ -564,6 +577,7 @@ class _ServerConnectFormState extends ConsumerState<_ServerConnectForm> {
         TextField(
           controller: _credCtrl,
           obscureText: true,
+          autofillHints: _useApiToken ? null : const [AutofillHints.password],
           decoration: InputDecoration(
             hintText: _useApiToken ? 'Paste API key' : '••••••••',
           ),

@@ -364,12 +364,23 @@ class _ServerAdminScreenState extends ConsumerState<ServerAdminScreen> {
                 filterQuality: FilterQuality.medium,
               ),
               const SizedBox(width: 8),
-              const Text('Onzoku Admin'),
+              const Flexible(
+                child: Text(
+                  'Onzoku Admin',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
+              ),
               if (versionLabel.isNotEmpty) ...[
                 const SizedBox(width: 8),
-                Text(
-                  versionLabel,
-                  style: TextStyle(fontSize: 12, color: c.dim),
+                Flexible(
+                  flex: 0,
+                  child: Text(
+                    versionLabel,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(fontSize: 12, color: c.dim),
+                  ),
                 ),
               ],
             ],
@@ -481,50 +492,38 @@ class _ServerAdminScreenState extends ConsumerState<ServerAdminScreen> {
                     ),
                   ),
                   Divider(color: c.line, height: 18),
-                  for (final area in AdminArea.values) ...[
-                    _AdminNavItem(
-                      area: area,
-                      selected: _area == area,
-                      onTap: () => _setArea(area),
+                  Expanded(
+                    child: ListView(
+                      padding: EdgeInsets.zero,
+                      children: [
+                        for (final area in AdminArea.values) ...[
+                          _AdminNavItem(
+                            area: area,
+                            selected: _area == area,
+                            onTap: () => _setArea(area),
+                          ),
+                          const SizedBox(height: 3),
+                        ],
+                      ],
                     ),
-                    const SizedBox(height: 3),
-                  ],
-                  const Spacer(),
-                  if (srv != null)
-                    Container(
+                  ),
+                  if (srv != null) ...[
+                    const SizedBox(height: 8),
+                    Padding(
                       padding: const EdgeInsets.symmetric(
                         horizontal: 10,
-                        vertical: 8,
+                        vertical: 4,
                       ),
-                      decoration: BoxDecoration(
-                        color: c.elevated,
-                        borderRadius: BorderRadius.circular(10),
-                        border: Border.all(color: c.line),
-                      ),
-                      child: Row(
-                        children: [
-                          Container(
-                            width: 7,
-                            height: 7,
-                            decoration: BoxDecoration(
-                              color: c.ok,
-                              shape: BoxShape.circle,
-                            ),
-                          ),
-                          const SizedBox(width: 8),
-                          Expanded(
-                            child: Text(
-                              versionLabel.isNotEmpty
-                                  ? '${srv.name} · $versionLabel'
-                                  : srv.name,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: TextStyle(fontSize: 12, color: c.text),
-                            ),
-                          ),
-                        ],
+                      child: Text(
+                        versionLabel.isNotEmpty
+                            ? '${srv.name} · $versionLabel'
+                            : srv.name,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(fontSize: 11.5, color: c.faint),
                       ),
                     ),
+                  ],
                 ],
               ),
             ),

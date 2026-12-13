@@ -308,11 +308,13 @@ class _AdminTaggerTabState extends State<AdminTaggerTab> {
                       child: CircularProgressIndicator(strokeWidth: 2),
                     ),
                     const SizedBox(width: 10),
-                    Text(
-                      status?.installing == true
-                          ? 'Installing Beets in server virtual environment…'
-                          : 'Working…',
-                      style: TextStyle(color: c.dim, fontSize: 13),
+                    Expanded(
+                      child: Text(
+                        status?.installing == true
+                            ? 'Installing Beets in server virtual environment…'
+                            : 'Working…',
+                        style: TextStyle(color: c.dim, fontSize: 13),
+                      ),
                     ),
                   ] else if (status?.installed == true) ...[
                     OutlinedButton.icon(
@@ -565,6 +567,7 @@ class _AdminTaggerTabState extends State<AdminTaggerTab> {
                   ],
                 ),
               ),
+              const SizedBox(width: 8),
               _StatusBadge(
                 label: item.status.replaceAll('_', ' ').toUpperCase(),
                 color: statusColor,

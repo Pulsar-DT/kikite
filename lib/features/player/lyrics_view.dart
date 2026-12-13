@@ -64,25 +64,39 @@ class _LyricsOptionsDialog extends ConsumerWidget {
               mainAxisAlignment: MainAxisAlignment.spaceBetween,
               children: [
                 OutlinedButton(
+                  style: OutlinedButton.styleFrom(
+                    padding: const EdgeInsets.symmetric(horizontal: 12),
+                  ),
                   onPressed: () =>
                       ref.read(lyricsTimingOffsetProvider.notifier).adjust(-50),
                   child: const Text('-50 ms'),
                 ),
-                TextButton(
-                  onPressed: offsetMs == 0
-                      ? null
-                      : () =>
-                            ref.read(lyricsTimingOffsetProvider.notifier).reset(),
-                  child: Text(
-                    '${offsetMs >= 0 ? '+' : ''}${offsetMs}ms',
-                    style: TextStyle(
-                      fontWeight: FontWeight.w700,
-                      color: offsetMs == 0 ? c.dim : c.accent,
-                      fontFeatures: const [FontFeature.tabularFigures()],
+                Flexible(
+                  child: TextButton(
+                    style: TextButton.styleFrom(
+                      padding: const EdgeInsets.symmetric(horizontal: 8),
+                    ),
+                    onPressed: offsetMs == 0
+                        ? null
+                        : () => ref
+                              .read(lyricsTimingOffsetProvider.notifier)
+                              .reset(),
+                    child: Text(
+                      '${offsetMs >= 0 ? '+' : ''}${offsetMs}ms',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontWeight: FontWeight.w700,
+                        color: offsetMs == 0 ? c.dim : c.accent,
+                        fontFeatures: const [FontFeature.tabularFigures()],
+                      ),
                     ),
                   ),
                 ),
                 OutlinedButton(
+                  style: OutlinedButton.styleFrom(
+                    padding: const EdgeInsets.symmetric(horizontal: 12),
+                  ),
                   onPressed: () =>
                       ref.read(lyricsTimingOffsetProvider.notifier).adjust(50),
                   child: const Text('+50 ms'),
@@ -543,58 +557,36 @@ class _LyricsViewState extends ConsumerState<LyricsView>
           ),
         );
 
-        final fadeBg = c.bg;
-
         return Stack(
           children: [
-            NotificationListener<UserScrollNotification>(
-              onNotification: (n) {
-                if (n.direction != ScrollDirection.idle &&
-                    prep.mode != LyricsMode.unsynced) {
-                  _pauseAutoScrollTemporarily();
-                }
-                return false;
+            ShaderMask(
+              blendMode: BlendMode.dstIn,
+              shaderCallback: (bounds) {
+                final h = bounds.height;
+                final topStop = h > 0 ? (40.0 / h).clamp(0.0, 0.25) : 0.08;
+                final bottomStop =
+                    h > 0 ? (1.0 - 72.0 / h).clamp(0.75, 1.0) : 0.85;
+                return LinearGradient(
+                  begin: Alignment.topCenter,
+                  end: Alignment.bottomCenter,
+                  colors: const [
+                    Colors.transparent,
+                    Colors.black,
+                    Colors.black,
+                    Colors.transparent,
+                  ],
+                  stops: [0.0, topStop, bottomStop, 1.0],
+                ).createShader(bounds);
               },
-              child: RepaintBoundary(child: scrollChild),
-            ),
-            Positioned(
-              top: 0,
-              left: 0,
-              right: 0,
-              height: 40,
-              child: IgnorePointer(
-                child: DecoratedBox(
-                  decoration: BoxDecoration(
-                    gradient: LinearGradient(
-                      begin: Alignment.topCenter,
-                      end: Alignment.bottomCenter,
-                      colors: [
-                        fadeBg.withValues(alpha: 0.92),
-                        fadeBg.withValues(alpha: 0.0),
-                      ],
-                    ),
-                  ),
-                ),
-              ),
-            ),
-            Positioned(
-              bottom: 0,
-              left: 0,
-              right: 0,
-              height: 72,
-              child: IgnorePointer(
-                child: DecoratedBox(
-                  decoration: BoxDecoration(
-                    gradient: LinearGradient(
-                      begin: Alignment.bottomCenter,
-                      end: Alignment.topCenter,
-                      colors: [
-                        fadeBg.withValues(alpha: 0.92),
-                        fadeBg.withValues(alpha: 0.0),
-                      ],
-                    ),
-                  ),
-                ),
+              child: NotificationListener<UserScrollNotification>(
+                onNotification: (n) {
+                  if (n.direction != ScrollDirection.idle &&
+                      prep.mode != LyricsMode.unsynced) {
+                    _pauseAutoScrollTemporarily();
+                  }
+                  return false;
+                },
+                child: RepaintBoundary(child: scrollChild),
               ),
             ),
             if (!_autoScroll && prep.mode != LyricsMode.unsynced && !widget.hideToolbar)

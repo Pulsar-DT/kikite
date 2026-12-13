@@ -211,7 +211,17 @@ void main() {
       await _pumpFrames(tester);
       expect(find.byType(QueuePanel), findsOneWidget);
       expect(find.text('Play queue'), findsOneWidget);
+      final queueMenu = find.descendant(
+        of: find.byType(QueuePanel),
+        matching: find.byType(PopupMenuButton<String>),
+      );
+      expect(queueMenu, findsOneWidget);
+      await tester.tap(queueMenu);
+      await _pumpFrames(tester);
       expect(find.text('Clear up next'), findsOneWidget);
+      // Dismiss popup menu
+      await tester.tapAt(const Offset(10, 10));
+      await _pumpFrames(tester);
       expect(
         find.descendant(
           of: find.byType(ExpandedPlayerOverlay),

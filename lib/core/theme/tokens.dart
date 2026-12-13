@@ -171,16 +171,22 @@ class AppColors extends ThemeExtension<AppColors> {
     final accentLine = accentColor.withValues(alpha: 0.40);
     final onAccent = AppAccent.onAccentFor(accentColor);
 
+    // Subtly harmonize neutral surfaces and borders with the active accent's
+    // hue so every theme/accent pair forms a cohesive tonal palette rather than
+    // flat grey + isolated accent.
+    Color tint(Color base, double amount) =>
+        Color.lerp(base, accentColor, amount) ?? base;
+
     switch (mode) {
       case AppThemeMode.light:
         return AppColors(
-          bg: const Color(0xFFE9E9EF),
-          elevated: const Color(0xFFF5F5F9),
-          card: const Color(0xFFFFFFFF),
-          line: const Color(0xFFD2D2DC),
-          text: const Color(0xFF17171C),
-          dim: const Color(0xFF54545F),
-          faint: const Color(0xFF5C5C69),
+          bg: tint(const Color(0xFFECECF2), 0.035),
+          elevated: tint(const Color(0xFFF6F6FA), 0.025),
+          card: tint(const Color(0xFFFFFFFF), 0.012),
+          line: tint(const Color(0xFFD2D2DC), 0.08),
+          text: tint(const Color(0xFF15161B), 0.04),
+          dim: tint(const Color(0xFF525460), 0.06),
+          faint: tint(const Color(0xFF646673), 0.05),
           accent: accentColor,
           accentDim: accentDim,
           accentLine: accentLine,
@@ -188,18 +194,18 @@ class AppColors extends ThemeExtension<AppColors> {
           ok: semanticOkLight,
           warn: semanticWarnLight,
           err: semanticErrLight,
-          shellSurface: const Color(0xFFF0F0F5),
+          shellSurface: tint(const Color(0xFFF1F1F7), 0.04),
           isLight: true,
         );
       case AppThemeMode.amoled:
         return AppColors(
           bg: const Color(0xFF000000),
-          elevated: const Color(0xFF0B0B0F),
-          card: const Color(0xFF111116),
-          line: const Color(0xFF23232E),
+          elevated: tint(const Color(0xFF0C0C10), 0.04),
+          card: tint(const Color(0xFF131319), 0.055),
+          line: tint(const Color(0xFF24242F), 0.09),
           text: const Color(0xFFF2F2F5),
-          dim: const Color(0xFF9A9AA3),
-          faint: const Color(0xFF848490),
+          dim: tint(const Color(0xFF9A9AA6), 0.06),
+          faint: tint(const Color(0xFF848492), 0.05),
           accent: accentColor,
           accentDim: accentDim,
           accentLine: accentLine,
@@ -207,18 +213,18 @@ class AppColors extends ThemeExtension<AppColors> {
           ok: semanticOk,
           warn: semanticWarn,
           err: semanticErr,
-          shellSurface: const Color(0xFF050507),
+          shellSurface: tint(const Color(0xFF060609), 0.03),
           isLight: false,
         );
       case AppThemeMode.dark:
         return AppColors(
-          bg: const Color(0xFF0F0F11),
-          elevated: const Color(0xFF191920),
-          card: const Color(0xFF232329),
-          line: const Color(0xFF2B2B33),
+          bg: tint(const Color(0xFF0E0F12), 0.025),
+          elevated: tint(const Color(0xFF17181E), 0.045),
+          card: tint(const Color(0xFF202129), 0.06),
+          line: tint(const Color(0xFF2C2D38), 0.10),
           text: const Color(0xFFF4F4F6),
-          dim: const Color(0xFF9A9AA3),
-          faint: const Color(0xFF8A8A96),
+          dim: tint(const Color(0xFF9B9CA8), 0.07),
+          faint: tint(const Color(0xFF838594), 0.06),
           accent: accentColor,
           accentDim: accentDim,
           accentLine: accentLine,
@@ -226,7 +232,7 @@ class AppColors extends ThemeExtension<AppColors> {
           ok: semanticOk,
           warn: semanticWarn,
           err: semanticErr,
-          shellSurface: const Color(0xFF121216),
+          shellSurface: tint(const Color(0xFF121318), 0.038),
           isLight: false,
         );
     }

@@ -360,13 +360,9 @@ class _ExpandedPlayerOverlayState extends ConsumerState<ExpandedPlayerOverlay> {
                                           ),
                                         ),
                                     child: switch (_compactSection) {
-                                      0 => RepaintBoundary(
-                                        key: const ValueKey('compact-queue'),
-                                        child: QueuePanel(
-                                          onClose: () => setState(
-                                            () => _compactSection = null,
-                                          ),
-                                        ),
+                                      0 => const RepaintBoundary(
+                                        key: ValueKey('compact-queue'),
+                                        child: QueuePanel(),
                                       ),
                                       1 => const RepaintBoundary(
                                         key: ValueKey('compact-lyrics'),
@@ -479,6 +475,18 @@ class _PlayerHeader extends ConsumerWidget {
       ),
     );
 
+    final compactIconConstraints = !isWide
+        ? const BoxConstraints(minWidth: 36, minHeight: 36)
+        : null;
+    final compactIconPadding = !isWide ? EdgeInsets.zero : null;
+    final compactIconStyle = !isWide
+        ? IconButton.styleFrom(
+            minimumSize: const Size(36, 36),
+            padding: EdgeInsets.zero,
+            tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+          )
+        : null;
+
     return SizedBox(
       height: 64,
       child: Padding(
@@ -488,6 +496,9 @@ class _PlayerHeader extends ConsumerWidget {
                 children: [
                   IconButton(
                     tooltip: 'Back to player',
+                    constraints: compactIconConstraints,
+                    padding: compactIconPadding,
+                    style: compactIconStyle,
                     onPressed: onCollapse,
                     icon: Icon(
                       LucideIcons.chevronLeft,
@@ -532,6 +543,9 @@ class _PlayerHeader extends ConsumerWidget {
                   IconButton(
                     tooltip: playing ? 'Pause' : 'Play',
                     visualDensity: VisualDensity.compact,
+                    constraints: compactIconConstraints,
+                    padding: compactIconPadding,
+                    style: compactIconStyle,
                     onPressed: () =>
                         ref.read(playbackControllerProvider).togglePlayPause(),
                     icon: Icon(
@@ -546,6 +560,9 @@ class _PlayerHeader extends ConsumerWidget {
                     IconButton(
                       tooltip: 'Lyrics timing & options',
                       visualDensity: VisualDensity.compact,
+                      constraints: compactIconConstraints,
+                      padding: compactIconPadding,
+                      style: compactIconStyle,
                       onPressed: onOpenLyricsOptions,
                       icon: Icon(
                         LucideIcons.clock,
@@ -558,6 +575,9 @@ class _PlayerHeader extends ConsumerWidget {
                   IconButton(
                     tooltip: 'Streaming quality',
                     visualDensity: VisualDensity.compact,
+                    constraints: compactIconConstraints,
+                    padding: compactIconPadding,
+                    style: compactIconStyle,
                     onPressed: onOpenQuality,
                     icon: Icon(
                       LucideIcons.audioLines,
@@ -569,6 +589,9 @@ class _PlayerHeader extends ConsumerWidget {
                     message: 'Customize layout',
                     child: IconButton(
                       visualDensity: VisualDensity.compact,
+                      constraints: compactIconConstraints,
+                      padding: compactIconPadding,
+                      style: compactIconStyle,
                       onPressed: onOpenLayoutCustomizer,
                       icon: Icon(
                         LucideIcons.slidersHorizontal,
@@ -583,6 +606,9 @@ class _PlayerHeader extends ConsumerWidget {
                 children: [
                   IconButton(
                     tooltip: 'Collapse player (Esc)',
+                    constraints: compactIconConstraints,
+                    padding: compactIconPadding,
+                    style: compactIconStyle,
                     onPressed: onCollapse,
                     icon: Icon(
                       LucideIcons.chevronDown,
@@ -628,6 +654,9 @@ class _PlayerHeader extends ConsumerWidget {
                       if (showLyricsOptions)
                         IconButton(
                           tooltip: 'Lyrics timing & options',
+                          constraints: compactIconConstraints,
+                          padding: compactIconPadding,
+                          style: compactIconStyle,
                           onPressed: onOpenLyricsOptions,
                           icon: Icon(
                             LucideIcons.clock,
@@ -646,10 +675,14 @@ class _PlayerHeader extends ConsumerWidget {
                       _SleepTimerButton(
                         isActive: sleepTimerActive,
                         accentColor: dynamicAccent,
+                        compact: !isWide,
                         onTap: onOpenSleepTimer,
                       ),
                       IconButton(
                         tooltip: 'Streaming quality',
+                        constraints: compactIconConstraints,
+                        padding: compactIconPadding,
+                        style: compactIconStyle,
                         onPressed: onOpenQuality,
                         icon: Icon(
                           LucideIcons.audioLines,
@@ -660,6 +693,9 @@ class _PlayerHeader extends ConsumerWidget {
                       Tooltip(
                         message: 'Customize layout',
                         child: IconButton(
+                          constraints: compactIconConstraints,
+                          padding: compactIconPadding,
+                          style: compactIconStyle,
                           onPressed: onOpenLayoutCustomizer,
                           icon: Icon(
                             LucideIcons.slidersHorizontal,
@@ -1053,12 +1089,15 @@ class _CompactCoverBody extends ConsumerWidget {
     );
     return LayoutBuilder(
       builder: (context, box) {
-        final isShortViewport = box.maxHeight < 520;
-        final reservedHeight = showInlineControls ? 296.0 : 190.0;
+        final reservedHeight =
+            (showInlineControls ? 344.0 : 220.0) +
+            (showAudioSpecs ? 36.0 : 0.0) +
+            (showVisualizer ? 38.0 : 0.0);
         final rawCover = math.min(
           box.maxWidth - 44,
           box.maxHeight - reservedHeight,
         );
+        final isShortViewport = box.maxHeight < 520 || rawCover < 140;
         final coverDim = rawCover.clamp(110.0, 420.0);
         Widget buildFramedCover(Track t) => Center(
           child: Padding(
@@ -2089,9 +2128,43 @@ class _QueuePanelState extends ConsumerState<QueuePanel> {
         isMobilePlatform ||
         MediaQuery.sizeOf(context).width < AppLayoutClass.mediumMax;
 
+    void saveQueueAsPlaylist() {
+      unawaited(
+        showSaveAsPlaylistDialog(
+          context,
+          ref,
+          defaultName:
+              'Queue · ${DateTime.now().toIso8601String().substring(0, 10)}',
+          tracks: [for (final item in items) item.track],
+        ),
+      );
+    }
+
+    void clearUpNextWithUndo() {
+      final removed = [for (final item in queue.upNext) item.track];
+      final messenger = ScaffoldMessenger.of(context);
+      unawaited(ctrl.clearUpNext());
+      messenger
+        ..hideCurrentSnackBar()
+        ..showSnackBar(
+          SnackBar(
+            content: Text(
+              'Cleared ${removed.length} ${removed.length == 1 ? 'track' : 'tracks'} from up next',
+            ),
+            action: SnackBarAction(
+              label: 'Undo',
+              onPressed: () {
+                unawaited(ctrl.addToQueue(removed));
+              },
+            ),
+          ),
+        );
+    }
+
     return LayoutBuilder(
       builder: (context, panelBox) {
         final showDuration = panelBox.maxWidth >= 320;
+        final compactHeader = panelBox.maxWidth < 420;
         return Column(
           children: [
         Padding(
@@ -2195,67 +2268,106 @@ class _QueuePanelState extends ConsumerState<QueuePanel> {
                       ),
                     ),
                     const _AutoExtendToggleButton(),
-                    IconButton(
-                      visualDensity: VisualDensity.compact,
-                      tooltip: 'Save queue as playlist',
-                      onPressed: items.isEmpty
-                          ? null
-                          : () => showSaveAsPlaylistDialog(
-                                context,
-                                ref,
-                                defaultName:
-                                    'Queue · ${DateTime.now().toIso8601String().substring(0, 10)}',
-                                tracks: [for (final item in items) item.track],
-                              ),
-                      icon: const Icon(LucideIcons.listPlus, size: 16),
-                    ),
-                    IconButton(
-                      visualDensity: VisualDensity.compact,
-                      tooltip: 'Save queue to server',
-                      onPressed: items.isEmpty ? null : pushQueueToServer,
-                      icon: const Icon(LucideIcons.cloudUpload, size: 16),
-                    ),
-                    IconButton(
-                      visualDensity: VisualDensity.compact,
-                      tooltip: 'Get queue from server',
-                      onPressed: pullQueueFromServer,
-                      icon: const Icon(LucideIcons.cloudDownload, size: 16),
-                    ),
-                    if (hasUpNext)
-                      TextButton(
-                        onPressed: () {
-                          final removed = [
-                            for (final item in queue.upNext) item.track,
-                          ];
-                          final messenger = ScaffoldMessenger.of(context);
-                          unawaited(ctrl.clearUpNext());
-                          messenger
-                            ..hideCurrentSnackBar()
-                            ..showSnackBar(
-                              SnackBar(
-                                content: Text(
-                                  'Cleared ${removed.length} ${removed.length == 1 ? 'track' : 'tracks'} from up next',
-                                ),
-                                action: SnackBarAction(
-                                  label: 'Undo',
-                                  onPressed: () {
-                                    unawaited(ctrl.addToQueue(removed));
-                                  },
-                                ),
-                              ),
-                            );
-                        },
-                        style: TextButton.styleFrom(
-                          padding: const EdgeInsets.symmetric(horizontal: 8),
-                          minimumSize: isTouchLayout
-                              ? const Size(48, 48)
-                              : Size.zero,
-                          tapTargetSize: isTouchLayout
-                              ? MaterialTapTargetSize.padded
-                              : MaterialTapTargetSize.shrinkWrap,
+                    if (compactHeader)
+                      PopupMenuButton<String>(
+                        tooltip: 'Queue actions',
+                        padding: EdgeInsets.zero,
+                        style: IconButton.styleFrom(
+                          visualDensity: VisualDensity.compact,
+                          tapTargetSize: MaterialTapTargetSize.shrinkWrap,
                         ),
-                        child: const Text('Clear up next'),
+                        icon: const Icon(LucideIcons.moreVertical, size: 17),
+                        onSelected: (value) {
+                          switch (value) {
+                            case 'save_playlist':
+                              saveQueueAsPlaylist();
+                            case 'push_server':
+                              unawaited(pushQueueToServer());
+                            case 'pull_server':
+                              unawaited(pullQueueFromServer());
+                            case 'clear_up_next':
+                              clearUpNextWithUndo();
+                          }
+                        },
+                        itemBuilder: (context) => [
+                          PopupMenuItem<String>(
+                            value: 'save_playlist',
+                            enabled: items.isNotEmpty,
+                            child: const ListTile(
+                              dense: true,
+                              contentPadding: EdgeInsets.zero,
+                              leading: Icon(LucideIcons.listPlus, size: 16),
+                              title: Text('Save queue as playlist'),
+                            ),
+                          ),
+                          PopupMenuItem<String>(
+                            value: 'push_server',
+                            enabled: items.isNotEmpty,
+                            child: const ListTile(
+                              dense: true,
+                              contentPadding: EdgeInsets.zero,
+                              leading: Icon(LucideIcons.cloudUpload, size: 16),
+                              title: Text('Save queue to server'),
+                            ),
+                          ),
+                          const PopupMenuItem<String>(
+                            value: 'pull_server',
+                            child: ListTile(
+                              dense: true,
+                              contentPadding: EdgeInsets.zero,
+                              leading: Icon(
+                                LucideIcons.cloudDownload,
+                                size: 16,
+                              ),
+                              title: Text('Get queue from server'),
+                            ),
+                          ),
+                          if (hasUpNext)
+                            const PopupMenuItem<String>(
+                              value: 'clear_up_next',
+                              child: ListTile(
+                                dense: true,
+                                contentPadding: EdgeInsets.zero,
+                                leading: Icon(LucideIcons.trash2, size: 16),
+                                title: Text('Clear up next'),
+                              ),
+                            ),
+                        ],
+                      )
+                    else ...[
+                      IconButton(
+                        visualDensity: VisualDensity.compact,
+                        tooltip: 'Save queue as playlist',
+                        onPressed: items.isEmpty ? null : saveQueueAsPlaylist,
+                        icon: const Icon(LucideIcons.listPlus, size: 16),
                       ),
+                      IconButton(
+                        visualDensity: VisualDensity.compact,
+                        tooltip: 'Save queue to server',
+                        onPressed: items.isEmpty ? null : pushQueueToServer,
+                        icon: const Icon(LucideIcons.cloudUpload, size: 16),
+                      ),
+                      IconButton(
+                        visualDensity: VisualDensity.compact,
+                        tooltip: 'Get queue from server',
+                        onPressed: pullQueueFromServer,
+                        icon: const Icon(LucideIcons.cloudDownload, size: 16),
+                      ),
+                      if (hasUpNext)
+                        TextButton(
+                          onPressed: clearUpNextWithUndo,
+                          style: TextButton.styleFrom(
+                            padding: const EdgeInsets.symmetric(horizontal: 8),
+                            minimumSize: isTouchLayout
+                                ? const Size(48, 48)
+                                : Size.zero,
+                            tapTargetSize: isTouchLayout
+                                ? MaterialTapTargetSize.padded
+                                : MaterialTapTargetSize.shrinkWrap,
+                          ),
+                          child: const Text('Clear up next'),
+                        ),
+                    ],
                     if (widget.onClose != null)
                       IconButton(
                         tooltip: 'Close queue',
@@ -4038,31 +4150,33 @@ class _DockedBottomTransportBar extends ConsumerWidget {
                   ],
                 )
               else
-                Row(
-                  mainAxisAlignment: castInfo.supported
-                      ? MainAxisAlignment.spaceBetween
-                      : MainAxisAlignment.center,
-                  children: [
-                    if (castInfo.supported && !tightCompact)
-                      const SizedBox(width: 36),
-                    transportButtons,
-                    if (castInfo.supported)
-                      IconButton(
-                        tooltip: 'Cast',
-                        visualDensity: VisualDensity.compact,
-                        onPressed: () {
-                          AppHaptics.light();
-                          unawaited(showCastSheet(context, ref));
-                        },
-                        icon: Icon(
-                          LucideIcons.cast,
-                          size: 19,
-                          color: castInfo.active
-                              ? dynamicAccent
-                              : c.text.withValues(alpha: 0.76),
+                SizedBox(
+                  width: double.infinity,
+                  child: Stack(
+                    alignment: Alignment.center,
+                    children: [
+                      transportButtons,
+                      if (castInfo.supported)
+                        Align(
+                          alignment: Alignment.centerRight,
+                          child: IconButton(
+                            tooltip: 'Cast',
+                            visualDensity: VisualDensity.compact,
+                            onPressed: () {
+                              AppHaptics.light();
+                              unawaited(showCastSheet(context, ref));
+                            },
+                            icon: Icon(
+                              LucideIcons.cast,
+                              size: 19,
+                              color: castInfo.active
+                                  ? dynamicAccent
+                                  : c.text.withValues(alpha: 0.76),
+                            ),
+                          ),
                         ),
-                      ),
-                  ],
+                    ],
+                  ),
                 ),
             ],
           ),
@@ -4152,11 +4266,13 @@ class _SleepTimerButton extends StatelessWidget {
     required this.isActive,
     required this.accentColor,
     required this.onTap,
+    this.compact = false,
   });
 
   final bool isActive;
   final Color accentColor;
   final VoidCallback onTap;
+  final bool compact;
 
   @override
   Widget build(BuildContext context) {
@@ -4164,6 +4280,17 @@ class _SleepTimerButton extends StatelessWidget {
     if (!isActive) {
       return IconButton(
         tooltip: 'Sleep timer & playback speed',
+        constraints: compact
+            ? const BoxConstraints(minWidth: 36, minHeight: 36)
+            : null,
+        padding: compact ? EdgeInsets.zero : null,
+        style: compact
+            ? IconButton.styleFrom(
+                minimumSize: const Size(36, 36),
+                padding: EdgeInsets.zero,
+                tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+              )
+            : null,
         onPressed: () {
           AppHaptics.selection();
           onTap();

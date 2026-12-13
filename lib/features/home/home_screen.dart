@@ -571,34 +571,45 @@ class _HeroBannerState extends ConsumerState<_HeroBanner> {
               ),
             ),
             if (count > 1) ...[
-              SizedBox(height: isWide ? 10 : 2),
-              Wrap(
-                alignment: WrapAlignment.center,
-                children: [
-                  for (var i = 0; i < count; i++)
-                    GestureDetector(
-                      behavior: HitTestBehavior.opaque,
-                      onTap: () => _goToPage(i),
-                      child: SizedBox(
-                        width: isWide ? 26 : 48,
-                        height: isWide ? 24 : 48,
-                        child: Center(
-                          child: AnimatedContainer(
-                            duration: const Duration(milliseconds: 220),
-                            curve: Curves.easeOutCubic,
-                            width: i == _index ? 20 : 6,
-                            height: 6,
-                            decoration: BoxDecoration(
-                              borderRadius: BorderRadius.circular(999),
-                              color: i == _index
-                                  ? c.accent
-                                  : c.dim.withValues(alpha: 0.35),
+              const SizedBox(height: 8),
+              Builder(
+                builder: (context) {
+                  // Size each dot slot from the actual available width so dots
+                  // always stay on a single centered row regardless of screen
+                  // width or slide count.
+                  final slotWidth =
+                      (constraints.maxWidth / count).clamp(14.0, 26.0);
+                  final activeWidth = (slotWidth - 4.0).clamp(10.0, 20.0);
+                  return Row(
+                    mainAxisSize: MainAxisSize.min,
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: [
+                      for (var i = 0; i < count; i++)
+                        GestureDetector(
+                          behavior: HitTestBehavior.opaque,
+                          onTap: () => _goToPage(i),
+                          child: SizedBox(
+                            width: slotWidth,
+                            height: 24,
+                            child: Center(
+                              child: AnimatedContainer(
+                                duration: const Duration(milliseconds: 220),
+                                curve: Curves.easeOutCubic,
+                                width: i == _index ? activeWidth : 6,
+                                height: 6,
+                                decoration: BoxDecoration(
+                                  borderRadius: BorderRadius.circular(999),
+                                  color: i == _index
+                                      ? c.accent
+                                      : c.dim.withValues(alpha: 0.35),
+                                ),
+                              ),
                             ),
                           ),
                         ),
-                      ),
-                    ),
-                ],
+                    ],
+                  );
+                },
               ),
             ],
           ],
@@ -1017,54 +1028,64 @@ class _HorizontalCarouselSectionState
   @override
   Widget build(BuildContext context) {
     final c = context.colors;
+    final showScrollArrows =
+        MediaQuery.sizeOf(context).width >= AppLayoutClass.compactMax;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         SectionHeader(
           title: widget.title,
-          trailing: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              if (widget.onRefresh != null)
-                IconButton(
-                  tooltip: 'Refresh ${widget.title}',
-                  visualDensity: VisualDensity.compact,
-                  onPressed: () {
-                    if (_scrollCtrl.hasClients && _scrollCtrl.offset > 0) {
-                      unawaited(
-                        _scrollCtrl.animateTo(
-                          0,
-                          duration: const Duration(milliseconds: 220),
-                          curve: Curves.easeOutCubic,
+          trailing: (widget.onRefresh == null && !showScrollArrows)
+              ? null
+              : Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    if (widget.onRefresh != null)
+                      IconButton(
+                        tooltip: 'Refresh ${widget.title}',
+                        visualDensity: VisualDensity.compact,
+                        onPressed: () {
+                          if (_scrollCtrl.hasClients && _scrollCtrl.offset > 0) {
+                            unawaited(
+                              _scrollCtrl.animateTo(
+                                0,
+                                duration: const Duration(milliseconds: 220),
+                                curve: Curves.easeOutCubic,
+                              ),
+                            );
+                          }
+                          widget.onRefresh?.call();
+                        },
+                        icon: Icon(LucideIcons.refreshCw, size: 15, color: c.dim),
+                      ),
+                    if (showScrollArrows) ...[
+                      IconButton(
+                        tooltip: 'Scroll left',
+                        visualDensity: VisualDensity.compact,
+                        onPressed: _canLeft ? () => _scrollBy(-1) : null,
+                        icon: Icon(
+                          LucideIcons.chevronLeft,
+                          size: 18,
+                          color: _canLeft
+                              ? c.text
+                              : c.faint.withValues(alpha: 0.45),
                         ),
-                      );
-                    }
-                    widget.onRefresh?.call();
-                  },
-                  icon: Icon(LucideIcons.refreshCw, size: 15, color: c.dim),
+                      ),
+                      IconButton(
+                        tooltip: 'Scroll right',
+                        visualDensity: VisualDensity.compact,
+                        onPressed: _canRight ? () => _scrollBy(1) : null,
+                        icon: Icon(
+                          LucideIcons.chevronRight,
+                          size: 18,
+                          color: _canRight
+                              ? c.text
+                              : c.faint.withValues(alpha: 0.45),
+                        ),
+                      ),
+                    ],
+                  ],
                 ),
-              IconButton(
-                tooltip: 'Scroll left',
-                visualDensity: VisualDensity.compact,
-                onPressed: _canLeft ? () => _scrollBy(-1) : null,
-                icon: Icon(
-                  LucideIcons.chevronLeft,
-                  size: 18,
-                  color: _canLeft ? c.text : c.faint.withValues(alpha: 0.45),
-                ),
-              ),
-              IconButton(
-                tooltip: 'Scroll right',
-                visualDensity: VisualDensity.compact,
-                onPressed: _canRight ? () => _scrollBy(1) : null,
-                icon: Icon(
-                  LucideIcons.chevronRight,
-                  size: 18,
-                  color: _canRight ? c.text : c.faint.withValues(alpha: 0.45),
-                ),
-              ),
-            ],
-          ),
         ),
         SizedBox(
           height: widget.height,
@@ -1639,8 +1660,17 @@ class _MixCompactTile extends StatelessWidget {
     return LayoutBuilder(
       builder: (context, constraints) {
         final isWide = constraints.maxWidth >= 280;
+        final pad = isWide ? 10.0 : 8.0;
         final artSize = isWide ? 52.0 : 42.0;
+        final gap = isWide ? 12.0 : 8.0;
         final playSize = isWide ? 36.0 : 30.0;
+        // Only show the trailing play circle when the tile's actual width
+        // leaves comfortable room (>= 148dp) for the title & subtitle.
+        const minTextWidth = 148.0;
+        final canFitPlayCircle =
+            showPlayCircle &&
+            constraints.maxWidth >=
+                (pad * 2 + artSize + gap + minTextWidth + 6 + playSize);
 
         return Material(
           color: Colors.transparent,
@@ -1665,7 +1695,7 @@ class _MixCompactTile extends StatelessWidget {
                 ),
               ),
               child: Padding(
-                padding: EdgeInsets.all(isWide ? 10 : 8),
+                padding: EdgeInsets.all(pad),
                 child: Row(
                   children: [
                     CoverArtView(
@@ -1674,7 +1704,7 @@ class _MixCompactTile extends StatelessWidget {
                       radius: AppTokens.radiusSm,
                       fallbackIcon: mix.icon,
                     ),
-                    SizedBox(width: isWide ? 12 : 8),
+                    SizedBox(width: gap),
                     Expanded(
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
@@ -1703,7 +1733,7 @@ class _MixCompactTile extends StatelessWidget {
                         ],
                       ),
                     ),
-                    if (showPlayCircle || loading) ...[
+                    if (canFitPlayCircle || loading) ...[
                       const SizedBox(width: 6),
                       Tooltip(
                         message: 'Play ${mix.title}',

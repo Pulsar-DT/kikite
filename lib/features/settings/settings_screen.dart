@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
@@ -597,9 +598,21 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                           const SizedBox(height: 8),
                           SegmentedButton<AmbienceStyle>(
                             showSelectedIcon: false,
+                            style: const ButtonStyle(
+                              visualDensity: VisualDensity.compact,
+                              padding: WidgetStatePropertyAll(
+                                EdgeInsets.symmetric(horizontal: 6),
+                              ),
+                            ),
                             segments: [
                               for (final b in AmbienceStyle.values)
-                                ButtonSegment(value: b, label: Text(b.label)),
+                                ButtonSegment(
+                                  value: b,
+                                  label: FittedBox(
+                                    fit: BoxFit.scaleDown,
+                                    child: Text(b.label, maxLines: 1),
+                                  ),
+                                ),
                             ],
                             selected: {settings.ambienceStyle},
                             onSelectionChanged: (sel) => ref
@@ -844,9 +857,21 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                           const SizedBox(height: 8),
                           SegmentedButton<ReplayGainMode>(
                             showSelectedIcon: false,
+                            style: const ButtonStyle(
+                              visualDensity: VisualDensity.compact,
+                              padding: WidgetStatePropertyAll(
+                                EdgeInsets.symmetric(horizontal: 6),
+                              ),
+                            ),
                             segments: [
                               for (final rg in ReplayGainMode.values)
-                                ButtonSegment(value: rg, label: Text(rg.label)),
+                                ButtonSegment(
+                                  value: rg,
+                                  label: FittedBox(
+                                    fit: BoxFit.scaleDown,
+                                    child: Text(rg.label, maxLines: 1),
+                                  ),
+                                ),
                             ],
                             selected: {settings.replayGainMode},
                             onSelectionChanged: (sel) => ref
@@ -1570,71 +1595,84 @@ class _DesktopEqualizerPanel extends StatelessWidget {
                 opacity: config.enabled ? 1.0 : 0.45,
                 child: SizedBox(
                   height: 152,
-                  child: Row(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      for (var i = 0; i < kEqualizerBandCount; i++)
-                        Expanded(
-                          child: Column(
-                            children: [
-                              Text(
-                                _formatGainDb(config.bandGainsDb[i]),
-                                style: TextStyle(
-                                  color: config.bandGainsDb[i].abs() >= 0.05
-                                      ? c.accent
-                                      : c.dim,
-                                  fontSize: 10,
-                                  fontWeight: FontWeight.w600,
-                                  fontFeatures: const [
-                                    FontFeature.tabularFigures(),
-                                  ],
-                                ),
-                              ),
+                  child: LayoutBuilder(
+                    builder: (context, constraints) => SingleChildScrollView(
+                      scrollDirection: Axis.horizontal,
+                      child: SizedBox(
+                        width: math.max(constraints.maxWidth, 440),
+                        height: 152,
+                        child: Row(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            for (var i = 0; i < kEqualizerBandCount; i++)
                               Expanded(
-                                child: RotatedBox(
-                                  quarterTurns: 3,
-                                  child: SliderTheme(
-                                    data: SliderTheme.of(context).copyWith(
-                                      trackHeight: 3,
-                                      thumbShape: const RoundSliderThumbShape(
-                                        enabledThumbRadius: 6,
-                                      ),
-                                      overlayShape:
-                                          const RoundSliderOverlayShape(
-                                        overlayRadius: 12,
+                                child: Column(
+                                  children: [
+                                    Text(
+                                      _formatGainDb(config.bandGainsDb[i]),
+                                      maxLines: 1,
+                                      softWrap: false,
+                                      style: TextStyle(
+                                        color: config.bandGainsDb[i].abs() >= 0.05
+                                            ? c.accent
+                                            : c.dim,
+                                        fontSize: 10,
+                                        fontWeight: FontWeight.w600,
+                                        fontFeatures: const [
+                                          FontFeature.tabularFigures(),
+                                        ],
                                       ),
                                     ),
-                                    child: Slider(
-                                      value: config.bandGainsDb[i].clamp(
-                                        kEqualizerMinGainDb,
-                                        kEqualizerMaxGainDb,
+                                    Expanded(
+                                      child: RotatedBox(
+                                        quarterTurns: 3,
+                                        child: SliderTheme(
+                                          data: SliderTheme.of(context).copyWith(
+                                            trackHeight: 3,
+                                            thumbShape: const RoundSliderThumbShape(
+                                              enabledThumbRadius: 6,
+                                            ),
+                                            overlayShape:
+                                                const RoundSliderOverlayShape(
+                                              overlayRadius: 12,
+                                            ),
+                                          ),
+                                          child: Slider(
+                                            value: config.bandGainsDb[i].clamp(
+                                              kEqualizerMinGainDb,
+                                              kEqualizerMaxGainDb,
+                                            ),
+                                            min: kEqualizerMinGainDb,
+                                            max: kEqualizerMaxGainDb,
+                                            divisions: 48,
+                                            onChanged: config.enabled
+                                                ? (v) => onChanged(
+                                                      config.withBandGain(i, v),
+                                                    )
+                                                : null,
+                                          ),
+                                        ),
                                       ),
-                                      min: kEqualizerMinGainDb,
-                                      max: kEqualizerMaxGainDb,
-                                      divisions: 48,
-                                      onChanged: config.enabled
-                                          ? (v) => onChanged(
-                                                config.withBandGain(i, v),
-                                              )
-                                          : null,
                                     ),
-                                  ),
-                                ),
-                              ),
-                              Text(
-                                kEqualizerBandLabels[i],
-                                style: TextStyle(
-                                  color: c.dim,
-                                  fontSize: 10.5,
-                                  fontFeatures: const [
-                                    FontFeature.tabularFigures(),
+                                    Text(
+                                      kEqualizerBandLabels[i],
+                                      maxLines: 1,
+                                      softWrap: false,
+                                      style: TextStyle(
+                                        color: c.dim,
+                                        fontSize: 10.5,
+                                        fontFeatures: const [
+                                          FontFeature.tabularFigures(),
+                                        ],
+                                      ),
+                                    ),
                                   ],
                                 ),
                               ),
-                            ],
-                          ),
+                          ],
                         ),
-                    ],
+                      ),
+                    ),
                   ),
                 ),
               ),
@@ -1832,33 +1870,61 @@ class _AppUpdatesTile extends ConsumerWidget {
       statusColor = c.ok;
     }
 
-    return ListTile(
-      leading: const Icon(LucideIcons.download, size: 18),
-      title: const Text('App updates'),
-      subtitle: Text(
-        statusText,
-        style: TextStyle(color: statusColor, fontSize: 12),
-      ),
-      trailing: Wrap(
-        spacing: 8,
-        children: [
-          if (res?.updateAvailable == true &&
-              release != null &&
-              release.htmlUrl.isNotEmpty)
-            FilledButton.tonal(
-              onPressed: () => unawaited(_openUrl(release.htmlUrl)),
-              child: const Text('Download'),
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final actions = Wrap(
+          spacing: 8,
+          runSpacing: 8,
+          children: [
+            if (res?.updateAvailable == true &&
+                release != null &&
+                release.htmlUrl.isNotEmpty)
+              FilledButton.tonal(
+                onPressed: () => unawaited(_openUrl(release.htmlUrl)),
+                child: const Text('Download'),
+              ),
+            OutlinedButton(
+              onPressed: state.checking
+                  ? null
+                  : () => unawaited(
+                        ref.read(updateBannerProvider.notifier).checkNow(),
+                      ),
+              child: const Text('Check for Updates'),
             ),
-          OutlinedButton(
-            onPressed: state.checking
-                ? null
-                : () => unawaited(
-                      ref.read(updateBannerProvider.notifier).checkNow(),
-                    ),
-            child: const Text('Check for Updates'),
-          ),
-        ],
-      ),
+          ],
+        );
+
+        final inlineActions = constraints.maxWidth >= 520;
+        if (inlineActions) {
+          return ListTile(
+            leading: const Icon(LucideIcons.download, size: 18),
+            title: const Text('App updates'),
+            subtitle: Text(
+              statusText,
+              style: TextStyle(color: statusColor, fontSize: 12),
+            ),
+            trailing: actions,
+          );
+        }
+
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            ListTile(
+              leading: const Icon(LucideIcons.download, size: 18),
+              title: const Text('App updates'),
+              subtitle: Text(
+                statusText,
+                style: TextStyle(color: statusColor, fontSize: 12),
+              ),
+            ),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
+              child: actions,
+            ),
+          ],
+        );
+      },
     );
   }
 }

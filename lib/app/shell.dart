@@ -403,7 +403,10 @@ class _AppShellState extends ConsumerState<AppShell> {
             : 0.0;
     final contentWithBanner = Padding(
       padding: EdgeInsets.only(top: mobileTopPad),
-      child: Column(
+      child: MediaQuery.removePadding(
+        context: context,
+        removeTop: mobileTopPad > 0,
+        child: Column(
         children: [
           if (srvInfo.activeServer != null && !srvInfo.reachable)
             _OfflineBanner(
@@ -430,6 +433,7 @@ class _AppShellState extends ConsumerState<AppShell> {
             ),
           Expanded(child: RepaintBoundary(child: widget.child)),
         ],
+      ),
       ),
     );
 
@@ -957,7 +961,6 @@ class _DesktopTopBarState extends State<_DesktopTopBar> {
                   color: widget.rightPanelOpen ? c.accent : c.dim,
                 ),
               ),
-              const SizedBox(width: 4),
               Consumer(
                 builder: (context, ref, _) {
                   final scanInfo = ref.watch(
@@ -968,59 +971,57 @@ class _DesktopTopBarState extends State<_DesktopTopBar> {
                       ),
                     ),
                   );
-                  final statusColor = srv == null
-                      ? c.faint
-                      : (!widget.reachable
-                            ? c.err
-                            : (scanInfo.scanning ? c.warn : c.ok));
-                  return Material(
-                    color: c.elevated,
-                    shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(999),
-                      side: BorderSide(color: c.line),
-                    ),
-                    clipBehavior: Clip.antiAlias,
-                    child: InkWell(
-                      onTap: srv == null
-                          ? () => context.go('/onboarding')
-                          : (widget.serverLocked
-                                ? null
-                                : () => context.push('/auth')),
-                      child: Padding(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 10,
-                          vertical: 5,
-                        ),
-                        child: Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            Container(
-                              width: 7,
-                              height: 7,
-                              decoration: BoxDecoration(
-                                color: statusColor,
-                                shape: BoxShape.circle,
-                              ),
-                            ),
-                            const SizedBox(width: 6),
-                            ConstrainedBox(
-                              constraints: const BoxConstraints(maxWidth: 130),
-                              child: Text(
-                                srv == null
-                                    ? 'Sign in'
-                                    : (scanInfo.scanning
-                                          ? 'Scanning (${scanInfo.scanCount})'
-                                          : srv.name),
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: TextStyle(
-                                  fontSize: 11.5,
-                                  fontWeight: FontWeight.w600,
-                                  color: c.text,
+                  if (srv != null && !scanInfo.scanning) {
+                    return const SizedBox.shrink();
+                  }
+                  final statusColor = srv == null ? c.faint : c.warn;
+                  return Padding(
+                    padding: const EdgeInsets.only(left: 4),
+                    child: Material(
+                      color: c.elevated,
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(999),
+                        side: BorderSide(color: c.line),
+                      ),
+                      clipBehavior: Clip.antiAlias,
+                      child: InkWell(
+                        onTap: srv == null
+                            ? () => context.go('/onboarding')
+                            : null,
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 10,
+                            vertical: 5,
+                          ),
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Container(
+                                width: 7,
+                                height: 7,
+                                decoration: BoxDecoration(
+                                  color: statusColor,
+                                  shape: BoxShape.circle,
                                 ),
                               ),
-                            ),
-                          ],
+                              const SizedBox(width: 6),
+                              ConstrainedBox(
+                                constraints: const BoxConstraints(maxWidth: 130),
+                                child: Text(
+                                  srv == null
+                                      ? 'Sign in'
+                                      : 'Scanning (${scanInfo.scanCount})',
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(
+                                    fontSize: 11.5,
+                                    fontWeight: FontWeight.w600,
+                                    color: c.text,
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
                         ),
                       ),
                     ),
@@ -1790,22 +1791,23 @@ class _DesktopSidebar extends ConsumerWidget {
                                     size: 16,
                                     color: c.dim,
                                   ),
-                                  Positioned(
-                                    right: -2,
-                                    bottom: -2,
-                                    child: Container(
-                                      width: 7,
-                                      height: 7,
-                                      decoration: BoxDecoration(
-                                        color: statusColor,
-                                        shape: BoxShape.circle,
-                                        border: Border.all(
-                                          color: c.elevated,
-                                          width: 1.2,
+                                  if (!reachable || scanInfo.scanning)
+                                    Positioned(
+                                      right: -2,
+                                      bottom: -2,
+                                      child: Container(
+                                        width: 7,
+                                        height: 7,
+                                        decoration: BoxDecoration(
+                                          color: statusColor,
+                                          shape: BoxShape.circle,
+                                          border: Border.all(
+                                            color: c.elevated,
+                                            width: 1.2,
+                                          ),
                                         ),
                                       ),
                                     ),
-                                  ),
                                 ],
                               ),
                               const SizedBox(width: 10),

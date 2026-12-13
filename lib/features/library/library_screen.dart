@@ -397,6 +397,12 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
     );
     final supportsUpload =
         ref.watch(uploadSupportedProvider).asData?.value ?? false;
+    final compactTopActions = MediaQuery.sizeOf(context).width < 600;
+    final topActionConstraints = compactTopActions
+        ? const BoxConstraints.tightFor(width: 34, height: 34)
+        : null;
+    final topActionPadding = compactTopActions ? EdgeInsets.zero : null;
+    final topActionDensity = compactTopActions ? VisualDensity.compact : null;
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -483,15 +489,21 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
                   ),
                 ),
               ),
-              const SizedBox(width: 8),
+              SizedBox(width: compactTopActions ? 4 : 8),
               if (supportsUpload)
                 IconButton(
                   tooltip: 'Upload music',
+                  constraints: topActionConstraints,
+                  padding: topActionPadding,
+                  visualDensity: topActionDensity,
                   onPressed: () => showUploadDialog(context, ref),
                   icon: Icon(LucideIcons.upload, size: 17, color: c.dim),
                 ),
               IconButton(
                 tooltip: 'Manage shares',
+                constraints: topActionConstraints,
+                padding: topActionPadding,
+                visualDensity: topActionDensity,
                 onPressed: () => showSharesManagerDialog(context, ref),
                 icon: Icon(LucideIcons.share2, size: 17, color: c.dim),
               ),
@@ -500,6 +512,9 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
                   tooltip: scanStatus?.scanning == true
                       ? 'Scanning (${scanStatus?.count ?? 0} tracks)…'
                       : 'Scan library',
+                  constraints: topActionConstraints,
+                  padding: topActionPadding,
+                  visualDensity: topActionDensity,
                   onPressed: scanStatus?.scanning == true
                       ? null
                       : () async {
@@ -811,10 +826,13 @@ class _LibraryToolbar<T> extends StatelessWidget {
       builder: (context, constraints) {
         final inlineBreakpoint = trailing != null ? 760.0 : 640.0;
         final isCompact = constraints.maxWidth < inlineBreakpoint;
-        final isVeryNarrow = constraints.maxWidth < 420;
+        final useCompactTrailing = constraints.maxWidth < 620;
+        final useWrapLayout = constraints.maxWidth < 520;
         final inlineFilter = !isCompact && filterField != null;
         final effectiveTrailing =
-            isVeryNarrow && compactTrailing != null ? compactTrailing : trailing;
+            useCompactTrailing && compactTrailing != null
+                ? compactTrailing
+                : trailing;
         final viewToggleButton =
             isTableView != null && onToggleViewMode != null
             ? IconButton(
@@ -852,7 +870,7 @@ class _LibraryToolbar<T> extends StatelessWidget {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              if (isVeryNarrow)
+              if (useWrapLayout)
                 Wrap(
                   spacing: 8,
                   runSpacing: 8,
@@ -2245,7 +2263,7 @@ class _AlbumTableView extends ConsumerWidget {
     return LayoutBuilder(
       builder: (context, constraints) {
         final showYear = constraints.maxWidth >= 580;
-        final showTime = constraints.maxWidth >= 420;
+        final showTime = constraints.maxWidth >= 500;
 
         return Column(
           children: [
@@ -2607,7 +2625,7 @@ class _PlaylistTableView extends ConsumerWidget {
     return LayoutBuilder(
       builder: (context, constraints) {
         final showOwner = constraints.maxWidth >= 580;
-        final showTime = constraints.maxWidth >= 420;
+        final showTime = constraints.maxWidth >= 500;
 
         return Column(
           children: [
