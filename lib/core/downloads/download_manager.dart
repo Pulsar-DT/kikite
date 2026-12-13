@@ -11,6 +11,7 @@ import '../api/subsonic_models.dart';
 import '../audio/playback_quality.dart';
 import '../logging/app_logger.dart';
 import '../persistence/app_database.dart';
+import 'download_folder_service.dart';
 import 'download_storage.dart';
 
 enum DownloadTaskStatus { queued, downloading, completed, failed }
@@ -388,6 +389,13 @@ class DownloadManager {
     this._autoDownloadStarred = false,
     Future<bool> Function()? isOnWifi,
     Future<String> Function()? resolveRootDir,
+    Future<String> Function()? resolveStagingRootDir,
+    Future<String> Function({
+      required String treeUri,
+      required String relativePath,
+      required String tempFilePath,
+    })?
+    writeSafFile,
     http.Client Function()? createHttpClient,
     this._getCachedLyrics,
     this.getUseSongLyricsV2,
@@ -398,6 +406,9 @@ class DownloadManager {
        _maxStorageBytes = maxStorageBytes < 0 ? 0 : maxStorageBytes,
        _isOnWifi = isOnWifi ?? (() async => true),
        _resolveRootDir = resolveRootDir ?? DownloadStorage.resolveDownloadsRoot,
+       _resolveStagingRootDir =
+           resolveStagingRootDir ?? DownloadStorage.resolveDownloadsRoot,
+       _writeSafFile = writeSafFile ?? DownloadFolderService.writeFileFromTemp,
        _createHttpClient = createHttpClient ?? http.Client.new;
 
   final AppDatabase _db;
@@ -409,6 +420,13 @@ class DownloadManager {
   final int Function() _getCapMb;
   final Future<bool> Function() _isOnWifi;
   final Future<String> Function() _resolveRootDir;
+  final Future<String> Function() _resolveStagingRootDir;
+  final Future<String> Function({
+    required String treeUri,
+    required String relativePath,
+    required String tempFilePath,
+  })
+  _writeSafFile;
   final http.Client Function() _createHttpClient;
   final List<StructuredLyrics>? Function(String serverId, String trackId)?
   _getCachedLyrics;
@@ -678,12 +696,14 @@ class DownloadManager {
         mobileServerProfile: mobileServerProfile,
       );
       final ext = _resolveExtension(track, quality);
-      final localPath = p.join(
-        root,
-        _sanitizeSegment(srv.id),
-        'tracks',
-        '${_sanitizeSegment(track.id)}.$ext',
-      );
+      final localPath = DownloadFolderService.isContentUri(root)
+          ? ''
+          : p.join(
+              root,
+              _sanitizeSegment(srv.id),
+              'tracks',
+              '${_sanitizeSegment(track.id)}.$ext',
+            );
       final coverId = track.coverArt.isNotEmpty
           ? track.coverArt
           : (track.albumId.isNotEmpty ? 'al-${track.albumId}' : '');
@@ -1161,20 +1181,37 @@ class DownloadManager {
     }
 
     final ext = _resolveExtension(track, quality);
-    final localPath = entry.localPath.isNotEmpty
-        ? entry.localPath
-        : p.join(
-            root,
-            _sanitizeSegment(serverId),
-            'tracks',
-            '${_sanitizeSegment(track.id)}.$ext',
-          );
+    final isSafRoot = DownloadFolderService.isContentUri(root);
+    final String? stagingRoot = isSafRoot
+        ? await _resolveStagingRootDir()
+        : null;
+    if (isStale()) return;
+
+    final String downloadTargetPath;
+    if (isSafRoot) {
+      downloadTargetPath = p.join(
+        stagingRoot!,
+        '_saf_staging',
+        '${_sanitizeSegment(serverId)}_${_sanitizeSegment(track.id)}.$ext',
+      );
+    } else {
+      downloadTargetPath =
+          entry.localPath.isNotEmpty &&
+              !DownloadFolderService.isContentUri(entry.localPath)
+          ? entry.localPath
+          : p.join(
+              root,
+              _sanitizeSegment(serverId),
+              'tracks',
+              '${_sanitizeSegment(track.id)}.$ext',
+            );
+    }
 
     await _db.updateDownloadProgress(
       serverId,
       track.id,
       status: 'downloading',
-      localPath: localPath,
+      localPath: isSafRoot ? '' : downloadTargetPath,
       errorMessage: null,
     );
     if (isStale()) return;
@@ -1192,7 +1229,7 @@ class DownloadManager {
       final res = await DownloadStorage.downloadToFile(
         client: httpClient,
         uri: streamUri,
-        finalPath: localPath,
+        finalPath: downloadTargetPath,
         cancelToken: token,
         onProgress: (received, total) {
           if (isStale()) return;
@@ -1234,14 +1271,31 @@ class DownloadManager {
       );
       if (isStale()) return;
 
-      // Best-effort offline cover art cache.
+      var resolvedFinalPath = res.finalPath;
+      if (isSafRoot) {
+        final relativePath =
+            '${_sanitizeSegment(serverId)}/tracks/${_sanitizeSegment(track.id)}.$ext';
+        try {
+          resolvedFinalPath = await _writeSafFile(
+            treeUri: root,
+            relativePath: relativePath,
+            tempFilePath: res.finalPath,
+          );
+        } finally {
+          await DownloadStorage.deleteFileQuietly(res.finalPath);
+        }
+        if (isStale()) return;
+      }
+
+      // Best-effort offline cover art cache (kept on filesystem so Image.file works).
       String? coverPath = entry.coverPath;
+      final coverRoot = isSafRoot ? stagingRoot! : root;
       final coverId = track.coverArt.isNotEmpty
           ? track.coverArt
           : (track.albumId.isNotEmpty ? 'al-${track.albumId}' : '');
       if (coverId.isNotEmpty) {
         final targetCover = p.join(
-          root,
+          coverRoot,
           _sanitizeSegment(serverId),
           'covers',
           '${_sanitizeSegment(coverId)}.img',
@@ -1301,7 +1355,7 @@ class DownloadManager {
       await _db.markDownloadCompleted(
         serverId,
         track.id,
-        localPath: res.finalPath,
+        localPath: resolvedFinalPath,
         fileBytes: res.bytes,
         coverPath: coverPath,
         lyricsJson: lyricsJson,

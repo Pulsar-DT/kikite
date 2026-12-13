@@ -25,11 +25,14 @@ import '../core/desktop/desktop_coordinator.dart';
 import '../core/desktop/discord_rpc_service.dart';
 import '../core/desktop/update_service.dart';
 import '../core/desktop/window_controls.dart';
+import '../core/downloads/download_folder_service.dart';
 import '../core/downloads/download_manager.dart';
+import '../core/downloads/download_storage.dart';
 import '../core/logging/app_logger.dart';
 import '../core/mix/mix_engine.dart';
 import '../core/mobile/android_auto_service.dart';
 import '../core/mobile/carplay_service.dart';
+import '../core/mobile/mobile_wake_lock_service.dart';
 import '../core/persistence/app_database.dart';
 import '../core/platform/app_icon_service.dart';
 import '../core/theme/ambience.dart';
@@ -144,6 +147,9 @@ class SettingsState {
     this.offlineMaxStorageBytes = 0,
     this.wifiOnlyDownloads = false,
     this.autoDownloadStarred = false,
+    this.downloadsCustomRootUri,
+    this.downloadsCustomRootLabel,
+    this.keepScreenOnWhilePlaying = false,
     this.checkUpdatesEnabled = true,
     this.dismissedUpdateVersion,
     this.lastUpdateCheckMs,
@@ -198,6 +204,9 @@ class SettingsState {
   final int offlineMaxStorageBytes;
   final bool wifiOnlyDownloads;
   final bool autoDownloadStarred;
+  final String? downloadsCustomRootUri;
+  final String? downloadsCustomRootLabel;
+  final bool keepScreenOnWhilePlaying;
   final bool checkUpdatesEnabled;
   final String? dismissedUpdateVersion;
   final int? lastUpdateCheckMs;
@@ -264,6 +273,10 @@ class SettingsState {
     int? offlineMaxStorageBytes,
     bool? wifiOnlyDownloads,
     bool? autoDownloadStarred,
+    String? downloadsCustomRootUri,
+    bool clearDownloadsCustomRoot = false,
+    String? downloadsCustomRootLabel,
+    bool? keepScreenOnWhilePlaying,
     bool? checkUpdatesEnabled,
     String? dismissedUpdateVersion,
     bool clearDismissedUpdateVersion = false,
@@ -324,6 +337,14 @@ class SettingsState {
         offlineMaxStorageBytes ?? this.offlineMaxStorageBytes,
     wifiOnlyDownloads: wifiOnlyDownloads ?? this.wifiOnlyDownloads,
     autoDownloadStarred: autoDownloadStarred ?? this.autoDownloadStarred,
+    downloadsCustomRootUri: clearDownloadsCustomRoot
+        ? null
+        : (downloadsCustomRootUri ?? this.downloadsCustomRootUri),
+    downloadsCustomRootLabel: clearDownloadsCustomRoot
+        ? null
+        : (downloadsCustomRootLabel ?? this.downloadsCustomRootLabel),
+    keepScreenOnWhilePlaying:
+        keepScreenOnWhilePlaying ?? this.keepScreenOnWhilePlaying,
     checkUpdatesEnabled: checkUpdatesEnabled ?? this.checkUpdatesEnabled,
     dismissedUpdateVersion: clearDismissedUpdateVersion
         ? null
@@ -389,6 +410,9 @@ class SettingsNotifier extends Notifier<SettingsState> {
   static const _kOfflineMaxStorageBytes = 'downloads.offlineMaxStorageBytes';
   static const _kWifiOnlyDownloads = 'downloads.wifiOnly';
   static const _kAutoDownloadStarred = 'downloads.autoDownloadStarred';
+  static const _kDownloadsCustomRootUri = 'downloads_custom_root_uri';
+  static const _kDownloadsCustomRootLabel = 'downloads_custom_root_label';
+  static const _kKeepScreenOnWhilePlaying = 'playback.keepScreenOnWhilePlaying';
   static const _kCheckUpdatesEnabled = 'updates.checkEnabled';
   static const _kDismissedUpdateVersion = 'updates.dismissedVersion';
   static const _kLastUpdateCheckMs = 'updates.lastCheckMs';
@@ -475,6 +499,8 @@ class SettingsNotifier extends Notifier<SettingsState> {
     final panelWidthRaw = double.tryParse(map[_kRightPanelWidth] ?? '') ?? 340.0;
     final rawExpandedLayout = (map[_kExpandedPlayerLayout] ?? '').trim();
     final rawExpandedTab = (map[_kExpandedDefaultPanelTab] ?? '').trim();
+    final rawCustomRootUri = (map[_kDownloadsCustomRootUri] ?? '').trim();
+    final rawCustomRootLabel = (map[_kDownloadsCustomRootLabel] ?? '').trim();
     state = SettingsState(
       themeMode: AppThemeMode.fromId(map[_kTheme]),
       accent: accent,
@@ -508,6 +534,12 @@ class SettingsNotifier extends Notifier<SettingsState> {
       offlineMaxStorageBytes: offlineMaxBytesRaw < 0 ? 0 : offlineMaxBytesRaw,
       wifiOnlyDownloads: map[_kWifiOnlyDownloads] == 'true',
       autoDownloadStarred: map[_kAutoDownloadStarred] == 'true',
+      downloadsCustomRootUri:
+          rawCustomRootUri.isEmpty ? null : rawCustomRootUri,
+      downloadsCustomRootLabel: rawCustomRootLabel.isEmpty
+          ? (rawCustomRootUri.isEmpty ? null : rawCustomRootUri)
+          : rawCustomRootLabel,
+      keepScreenOnWhilePlaying: map[_kKeepScreenOnWhilePlaying] == 'true',
       checkUpdatesEnabled: map[_kCheckUpdatesEnabled] != 'false',
       dismissedUpdateVersion:
           rawDismissedUpdate.isEmpty ? null : rawDismissedUpdate,
@@ -558,6 +590,25 @@ class SettingsNotifier extends Notifier<SettingsState> {
     _onVolumeLoaded?.call(state.volume);
     _onPlaybackSettingsLoaded?.call(state);
     _onDownloadSettingsLoaded?.call(state);
+    if (!kIsWeb &&
+        Platform.isIOS &&
+        !Platform.environment.containsKey('FLUTTER_TEST') &&
+        rawCustomRootUri.isNotEmpty) {
+      unawaited(() async {
+        final resolved = await DownloadFolderService.resolveSavedFolder(
+          rawCustomRootUri,
+        );
+        if (!ref.mounted || resolved == null) return;
+        if (resolved.uri != state.downloadsCustomRootUri) {
+          state = state.copyWith(
+            downloadsCustomRootUri: resolved.uri,
+            downloadsCustomRootLabel: resolved.label,
+          );
+          await _persistSetting(_kDownloadsCustomRootUri, resolved.uri);
+          await _persistSetting(_kDownloadsCustomRootLabel, resolved.label);
+        }
+      }());
+    }
   }
 
   Future<void> setTheme(AppThemeMode mode) async {
@@ -793,6 +844,40 @@ class SettingsNotifier extends Notifier<SettingsState> {
     await ref
         .read(downloadManagerProvider)
         .updatePolicy(autoDownloadStarred: enabled);
+  }
+
+  Future<void> setDownloadsCustomRoot({
+    required String uri,
+    required String label,
+  }) async {
+    final trimmedUri = uri.trim();
+    if (trimmedUri.isEmpty) {
+      await clearDownloadsCustomRoot();
+      return;
+    }
+    final trimmedLabel = label.trim().isEmpty ? trimmedUri : label.trim();
+    state = state.copyWith(
+      downloadsCustomRootUri: trimmedUri,
+      downloadsCustomRootLabel: trimmedLabel,
+    );
+    await _persistSetting(_kDownloadsCustomRootUri, trimmedUri);
+    await _persistSetting(_kDownloadsCustomRootLabel, trimmedLabel);
+  }
+
+  Future<void> clearDownloadsCustomRoot() async {
+    state = state.copyWith(clearDownloadsCustomRoot: true);
+    final db = ref.read(appDatabaseProvider);
+    await db.deleteSetting(_kDownloadsCustomRootUri);
+    await db.deleteSetting(_kDownloadsCustomRootLabel);
+    await DownloadFolderService.clearSavedFolder();
+  }
+
+  Future<void> setKeepScreenOnWhilePlaying(bool enabled) async {
+    state = state.copyWith(keepScreenOnWhilePlaying: enabled);
+    await _persistSetting(
+      _kKeepScreenOnWhilePlaying,
+      enabled ? 'true' : 'false',
+    );
   }
 
   Future<void> setCheckUpdatesEnabled(bool enabled) async {
@@ -1893,6 +1978,22 @@ final downloadManagerProvider = Provider<DownloadManager>((ref) {
     maxStorageBytes: initialSettings.offlineMaxStorageBytes,
     wifiOnlyDownloads: initialSettings.wifiOnlyDownloads,
     autoDownloadStarred: initialSettings.autoDownloadStarred,
+    resolveRootDir: () async {
+      final customUri =
+          ref.read(settingsProvider).downloadsCustomRootUri?.trim() ?? '';
+      if (customUri.isNotEmpty) {
+        if (!kIsWeb && Platform.isIOS) {
+          final resolved = await DownloadFolderService.resolveSavedFolder(
+            customUri,
+          );
+          if (resolved != null && resolved.uri.isNotEmpty) {
+            return resolved.uri;
+          }
+        }
+        return customUri;
+      }
+      return DownloadStorage.resolveDownloadsRoot();
+    },
     isOnWifi: () async {
       if (kIsWeb || Platform.environment.containsKey('FLUTTER_TEST')) {
         return true;
@@ -2734,6 +2835,31 @@ final desktopCoordinatorProvider = Provider<DesktopIntegrationCoordinator>((ref)
     unawaited(coordinator.dispose());
   });
   return coordinator;
+});
+
+final mobileWakeLockServiceProvider = Provider<MobileWakeLockService>((ref) {
+  final svc = MobileWakeLockService(logger: ref.read(appLoggerProvider));
+  ref.onDispose(() => unawaited(svc.dispose()));
+  return svc;
+});
+
+final mobileWakeLockProvider = Provider<void>((ref) {
+  final svc = ref.watch(mobileWakeLockServiceProvider);
+  void syncNow() {
+    final enabled = ref.read(settingsProvider).keepScreenOnWhilePlaying;
+    final playing = ref.read(playbackProvider).playing;
+    unawaited(svc.sync(settingEnabled: enabled, isPlaying: playing));
+  }
+
+  syncNow();
+  ref.listen<bool>(
+    settingsProvider.select((s) => s.keepScreenOnWhilePlaying),
+    (_, _) => syncNow(),
+  );
+  ref.listen<bool>(
+    playbackProvider.select((s) => s.playing),
+    (_, _) => syncNow(),
+  );
 });
 
 final desktopUpdateServiceProvider = Provider<DesktopUpdateService>((ref) {

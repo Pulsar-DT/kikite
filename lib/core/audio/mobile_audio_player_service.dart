@@ -18,6 +18,31 @@ import 'queue_engine.dart';
 
 export 'playback_quality.dart' show computeReplayGainScale;
 
+/// Builds a `just_audio` [ja.AudioSource] for a [PlaybackTrackSource],
+/// routing Android SAF `content://` URIs through `AudioSource.uri(Uri.parse(...))`
+/// while regular filesystem paths use `AudioSource.file(...)`.
+ja.AudioSource buildMobileAudioSource(
+  PlaybackTrackSource src, {
+  Object? tag,
+}) {
+  if (src.isLocalFile) {
+    final path = src.localPath!;
+    if (path.startsWith('content://')) {
+      return ja.AudioSource.uri(Uri.parse(path), tag: tag);
+    }
+    return ja.AudioSource.file(path, tag: tag);
+  }
+  final parsed = Uri.parse(src.uri);
+  if (parsed.scheme == 'file') {
+    return ja.AudioSource.file(parsed.toFilePath(), tag: tag);
+  }
+  return ja.AudioSource.uri(
+    parsed,
+    headers: src.headers.isEmpty ? null : src.headers,
+    tag: tag,
+  );
+}
+
 /// Singleton background audio handler registered with Android `audio_service`.
 class KikiteMobileAudioHandler extends asvc.BaseAudioHandler
     with asvc.QueueHandler, asvc.SeekHandler {
@@ -473,7 +498,9 @@ class KikiteMobileAudioHandler extends asvc.BaseAudioHandler
     final srv = getActiveServer?.call();
     Uri? artUri;
     if (src.localCoverPath != null && src.localCoverPath!.isNotEmpty) {
-      artUri = Uri.file(src.localCoverPath!);
+      artUri = src.localCoverPath!.startsWith('content://')
+          ? Uri.parse(src.localCoverPath!)
+          : Uri.file(src.localCoverPath!);
     } else {
       final coverId = track.coverArt.isNotEmpty
           ? track.coverArt
@@ -498,18 +525,7 @@ class KikiteMobileAudioHandler extends asvc.BaseAudioHandler
     asvc.MediaItem? item,
   }) {
     final tag = item ?? toMediaItem(src);
-    if (src.isLocalFile) {
-      return ja.AudioSource.file(src.localPath!, tag: tag);
-    }
-    final parsed = Uri.parse(src.uri);
-    if (parsed.scheme == 'file') {
-      return ja.AudioSource.file(parsed.toFilePath(), tag: tag);
-    }
-    return ja.AudioSource.uri(
-      parsed,
-      headers: src.headers.isEmpty ? null : src.headers,
-      tag: tag,
-    );
+    return buildMobileAudioSource(src, tag: tag);
   }
 
   void syncQueueMediaItems(

@@ -8,6 +8,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 
+import 'download_folder_service.dart';
 import 'download_storage.dart';
 
 void _logDownloadStorageDebug(String message) {
@@ -36,12 +37,14 @@ Future<void> ensureDirectory(String path) async {
 }
 
 bool fileExistsSync(String? path) {
-  if (path == null || path.isEmpty) return false;
+  if (path == null || path.isEmpty || path.startsWith('content://')) {
+    return false;
+  }
   return File(path).existsSync();
 }
 
 int fileSizeSync(String? path) {
-  if (path == null || path.isEmpty) return 0;
+  if (path == null || path.isEmpty || path.startsWith('content://')) return 0;
   final f = File(path);
   if (!f.existsSync()) return 0;
   return f.lengthSync();
@@ -49,6 +52,14 @@ int fileSizeSync(String? path) {
 
 Future<void> deleteFileQuietly(String? path) async {
   if (path == null || path.isEmpty) return;
+  if (path.startsWith('content://')) {
+    try {
+      await DownloadFolderService.deleteUri(path);
+    } catch (e) {
+      _logDownloadStorageDebug('Ignoring error deleting SAF uri $path: $e');
+    }
+    return;
+  }
   try {
     final f = File(path);
     if (await f.exists()) {
@@ -230,7 +241,7 @@ Widget? buildLocalImage({
   required FilterQuality filterQuality,
   required Widget fallback,
 }) {
-  if (path.isEmpty) return null;
+  if (path.isEmpty || path.startsWith('content://')) return null;
   return Image.file(
     File(path),
     width: width,

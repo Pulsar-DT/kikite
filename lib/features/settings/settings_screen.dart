@@ -17,6 +17,7 @@ import '../../core/audio/playback_quality.dart';
 import '../../core/audio/player_service.dart';
 import '../../core/desktop/desktop_shortcuts.dart';
 import '../../core/desktop/update_service.dart';
+import '../../core/downloads/download_folder_service.dart';
 import '../../core/downloads/download_storage.dart';
 import '../../core/lyrics/lyrics_engine.dart';
 import '../../core/theme/tokens.dart';
@@ -1015,7 +1016,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                 const SizedBox(height: AppTokens.spaceMd),
               ],
               if (_matches(
-                'playback audio quality max mp3 opus aac replaygain preamp pre-amp loudness gapless streaming bitrate crossfade fade equalizer eq bands preset output device',
+                'playback audio quality max mp3 opus aac replaygain preamp pre-amp loudness gapless streaming bitrate crossfade fade equalizer eq bands preset output device keep screen on wake lock wakelock sleep timer',
               )) ...[
                 _SettingsSection(
                   title: 'Playback',
@@ -1327,6 +1328,22 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                           ),
                         ),
                     ],
+                    if (isMobilePlatform)
+                      SwitchListTile(
+                        key: const Key('settings-keep-screen-on-switch'),
+                        secondary: const Icon(LucideIcons.sun, size: 18),
+                        value: settings.keepScreenOnWhilePlaying,
+                        title: const Text('Keep screen on while playing'),
+                        subtitle: Text(
+                          'Prevent the screen from sleeping during active audio playback',
+                          style: TextStyle(color: c.dim, fontSize: 12),
+                        ),
+                        onChanged: (v) => unawaited(
+                          ref
+                              .read(settingsProvider.notifier)
+                              .setKeepScreenOnWhilePlaying(v),
+                        ),
+                      ),
                     ListTile(
                       leading: const Icon(LucideIcons.timer, size: 18),
                       title: const Text('Sleep timer'),
@@ -1350,7 +1367,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
               ],
               if (DownloadStorage.isSupported &&
                   _matches(
-                    'offline downloads storage limit cap wifi wi-fi starred favorites auto download cache',
+                    'offline downloads storage limit cap wifi wi-fi starred favorites auto download cache folder directory location path custom',
                   )) ...[
                 _OfflineDownloadsSettingsSection(settings: settings),
                 const SizedBox(height: AppTokens.spaceMd),
@@ -2044,7 +2061,125 @@ class _OfflineDownloadsSettingsSection extends ConsumerWidget {
           trailing: const Icon(LucideIcons.chevronRight, size: 16),
           onTap: () => context.push('/downloads'),
         ),
+        if (DownloadFolderService.isSupported)
+          _DownloadsFolderTile(settings: settings),
       ],
+    );
+  }
+}
+
+class _DownloadsFolderTile extends ConsumerStatefulWidget {
+  const _DownloadsFolderTile({required this.settings});
+
+  final SettingsState settings;
+
+  @override
+  ConsumerState<_DownloadsFolderTile> createState() =>
+      _DownloadsFolderTileState();
+}
+
+class _DownloadsFolderTileState extends ConsumerState<_DownloadsFolderTile> {
+  bool _picking = false;
+
+  Future<void> _pickFolder() async {
+    if (_picking) return;
+    setState(() => _picking = true);
+    try {
+      final picked = await DownloadFolderService.pickFolder();
+      if (!mounted || picked == null) return;
+      await ref
+          .read(settingsProvider.notifier)
+          .setDownloadsCustomRoot(uri: picked.uri, label: picked.label);
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Could not choose folder: $e')),
+      );
+    } finally {
+      if (mounted) {
+        setState(() => _picking = false);
+      }
+    }
+  }
+
+  Future<void> _resetToDefault() async {
+    await ref.read(settingsProvider.notifier).clearDownloadsCustomRoot();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.colors;
+    final customUri = widget.settings.downloadsCustomRootUri;
+    final hasCustom = customUri != null && customUri.isNotEmpty;
+    final displayLabel = hasCustom
+        ? (widget.settings.downloadsCustomRootLabel?.isNotEmpty == true
+              ? widget.settings.downloadsCustomRootLabel!
+              : customUri)
+        : 'Default app folder';
+
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(
+        AppTokens.spaceMd,
+        AppTokens.spaceSm,
+        AppTokens.spaceMd,
+        AppTokens.spaceMd,
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Icon(LucideIcons.folder, size: 18, color: c.dim),
+              const SizedBox(width: AppTokens.spaceSm),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      'Downloads folder',
+                      style: Theme.of(context).textTheme.bodyMedium,
+                    ),
+                    const SizedBox(height: 2),
+                    Text(
+                      displayLabel,
+                      key: const Key('settings-downloads-folder-label'),
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(color: c.dim, fontSize: 12),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 8),
+          Wrap(
+            spacing: AppTokens.spaceSm,
+            runSpacing: AppTokens.spaceXs,
+            children: [
+              OutlinedButton.icon(
+                key: const Key('settings-choose-downloads-folder-btn'),
+                onPressed: _picking ? null : _pickFolder,
+                icon: const Icon(LucideIcons.folderOpen, size: 15),
+                label: Text(_picking ? 'Opening…' : 'Choose folder…'),
+              ),
+              if (hasCustom)
+                TextButton(
+                  key: const Key('settings-reset-downloads-folder-btn'),
+                  onPressed: _picking ? null : _resetToDefault,
+                  child: const Text('Reset to default'),
+                ),
+            ],
+          ),
+          const SizedBox(height: 4),
+          Text(
+            hasCustom
+                ? 'New downloads are saved here; existing downloads keep their current location.'
+                : 'Choose a custom folder to store newly downloaded offline tracks.',
+            style: TextStyle(color: c.faint, fontSize: 11.5),
+          ),
+        ],
+      ),
     );
   }
 }

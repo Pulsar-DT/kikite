@@ -37,6 +37,7 @@ dependencies:
   just_audio: ^0.10.6
   audio_service: ^0.18.19
   audio_session: ^0.2.4
+  wakelock_plus: ^1.2.10
   flutter_chrome_cast: ^2.0.0
   # Maintained Finamp fork of flutter_carplay (fixes URI decoding, SF Symbols,
   # custom Now Playing buttons, list item reuse, and trailing nav buttons).
