@@ -320,6 +320,11 @@ class SettingsNotifier extends Notifier<SettingsState> {
 
   bool _hasLiveNetworkCondition = false;
   bool _hasUserVolume = false;
+  void Function(double)? _onVolumeLoaded;
+
+  void registerVolumeSync(void Function(double)? cb) {
+    _onVolumeLoaded = cb;
+  }
 
   @override
   SettingsState build() {
@@ -401,7 +406,7 @@ class SettingsNotifier extends Notifier<SettingsState> {
         accent: accent,
       ),
     );
-    unawaited(ref.read(playbackControllerProvider).setVolume(state.volume));
+    _onVolumeLoaded?.call(state.volume);
   }
 
   Future<void> setTheme(AppThemeMode mode) async {
@@ -1576,10 +1581,15 @@ final playbackControllerProvider = Provider<PlaybackController>((ref) {
     logger: ref.read(appLoggerProvider),
   );
   final initialSettings = ref.read(settingsProvider);
+  final settingsNotifier = ref.read(settingsProvider.notifier);
+  void onVolumeLoaded(double vol) => unawaited(ctrl.setVolume(vol));
   if (initialSettings.loaded) {
     unawaited(ctrl.setVolume(initialSettings.volume));
+  } else {
+    settingsNotifier.registerVolumeSync(onVolumeLoaded);
   }
   ref.onDispose(() {
+    settingsNotifier.registerVolumeSync(null);
     unawaited(ctrl.dispose());
   });
   return ctrl;
