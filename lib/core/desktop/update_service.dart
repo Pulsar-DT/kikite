@@ -361,5 +361,63 @@ class DesktopUpdateService {
     return false;
   }
 
+  /// Opens a downloaded local file with the OS default handler on desktop.
+  static Future<bool> openDownloadedFile(String rawPath) async {
+    if (kIsWeb) return false;
+    final trimmed = rawPath.trim();
+    if (trimmed.isEmpty || _hasControlChars(trimmed)) {
+      return false;
+    }
+    final file = File(trimmed);
+    if (!await file.exists()) {
+      return false;
+    }
+    try {
+      if (Platform.isLinux) {
+        await Process.start('xdg-open', [file.path]);
+        return true;
+      }
+      if (Platform.isMacOS) {
+        await Process.start('open', [file.path]);
+        return true;
+      }
+      if (Platform.isWindows) {
+        await Process.start('explorer.exe', [file.path]);
+        return true;
+      }
+    } catch (e) {
+      _logUpdateWarn('Failed to open downloaded file $trimmed: $e');
+    }
+    return false;
+  }
+
+  /// Reveals a downloaded local file in the OS file manager on desktop.
+  static Future<bool> revealInFolder(String rawPath) async {
+    if (kIsWeb) return false;
+    final trimmed = rawPath.trim();
+    if (trimmed.isEmpty || _hasControlChars(trimmed)) {
+      return false;
+    }
+    final file = File(trimmed);
+    final dirPath = file.parent.path;
+    try {
+      if (Platform.isLinux) {
+        await Process.start('xdg-open', [dirPath]);
+        return true;
+      }
+      if (Platform.isMacOS) {
+        await Process.start('open', ['-R', file.path]);
+        return true;
+      }
+      if (Platform.isWindows) {
+        await Process.start('explorer.exe', ['/select,', file.path]);
+        return true;
+      }
+    } catch (e) {
+      _logUpdateWarn('Failed to reveal downloaded file $trimmed: $e');
+    }
+    return false;
+  }
+
   void dispose() => _client.close();
 }

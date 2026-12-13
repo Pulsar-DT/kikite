@@ -6,6 +6,8 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:path_provider/path_provider.dart';
+import 'package:share_plus/share_plus.dart' show ShareParams, SharePlus;
 
 import '../../app/providers.dart';
 import '../../core/logging/app_logger.dart';
@@ -26,6 +28,8 @@ class _AppLogsScreenState extends ConsumerState<AppLogsScreen> {
 
   bool get _isDesktop =>
       !kIsWeb && (Platform.isLinux || Platform.isWindows || Platform.isMacOS);
+
+  bool get _isMobile => !kIsWeb && (Platform.isAndroid || Platform.isIOS);
 
   @override
   void initState() {
@@ -64,6 +68,43 @@ class _AppLogsScreenState extends ConsumerState<AppLogsScreen> {
     }
   }
 
+  Future<void> _shareExport(
+    List<AppLog> allEntries, {
+    String? serverSummary,
+  }) async {
+    try {
+      final text = AppLogger.formatExport(
+        allEntries,
+        serverSummary: serverSummary,
+      );
+      final tempDir = await getTemporaryDirectory();
+      final file = File('${tempDir.path}/kikite-logs.txt');
+      await file.writeAsString(text);
+
+      Rect? shareOrigin;
+      if (mounted) {
+        final box = context.findRenderObject() as RenderBox?;
+        if (box != null && box.hasSize) {
+          shareOrigin = box.localToGlobal(Offset.zero) & box.size;
+        }
+      }
+
+      await SharePlus.instance.share(
+        ShareParams(
+          files: [XFile(file.path, mimeType: 'text/plain')],
+          subject: 'Kikite App Logs',
+          sharePositionOrigin: shareOrigin,
+        ),
+      );
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Failed to share logs: $e')),
+        );
+      }
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final c = context.colors;
@@ -91,6 +132,15 @@ class _AppLogsScreenState extends ConsumerState<AppLogsScreen> {
                 serverSummary: serverSummary,
               ),
               icon: const Icon(LucideIcons.download, size: 18),
+            ),
+          if (_isMobile)
+            IconButton(
+              tooltip: 'Share logs',
+              onPressed: () => _shareExport(
+                allEntries,
+                serverSummary: serverSummary,
+              ),
+              icon: const Icon(LucideIcons.share2, size: 18),
             ),
           IconButton(
             tooltip: 'Copy export',

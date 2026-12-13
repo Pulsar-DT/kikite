@@ -150,7 +150,21 @@ jobs:
 
   build_linux:
     needs: [meta]
-    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x64
+            runs_on: ubuntu-latest
+            bundle_arch: x64
+            appimage_arch: x86_64
+            appimagetool: appimagetool-x86_64.AppImage
+          - arch: arm64
+            runs_on: ubuntu-24.04-arm
+            bundle_arch: arm64
+            appimage_arch: aarch64
+            appimagetool: appimagetool-aarch64.AppImage
+    runs-on: ${{ matrix.runs_on }}
     steps:
       - uses: actions/checkout@v7
       - run: |
@@ -166,10 +180,10 @@ jobs:
           ver="${{ needs.meta.outputs.version }}"
           flutter build linux --release --build-name="$ver" --dart-define=KIKITE_VERSION="$ver"
           mkdir -p dist
-          tar -czf "dist/kikite-v${ver}-linux-x64.tar.gz" -C build/linux/x64/release/bundle .
+          tar -czf "dist/kikite-v${ver}-linux-${{ matrix.arch }}.tar.gz" -C "build/linux/${{ matrix.bundle_arch }}/release/bundle" .
           rm -rf Kikite.AppDir
           mkdir -p Kikite.AppDir/usr/bin
-          cp -r build/linux/x64/release/bundle/* Kikite.AppDir/usr/bin/
+          cp -r "build/linux/${{ matrix.bundle_arch }}/release/bundle/"* Kikite.AppDir/usr/bin/
           cat << 'EOF' > Kikite.AppDir/AppRun
           #!/bin/sh
           HERE="$(dirname "$(readlink -f "$0")")"
@@ -180,12 +194,12 @@ jobs:
           cp linux/packaging/kikite.desktop Kikite.AppDir/kikite.desktop
           cp assets/icons/kikite.png Kikite.AppDir/kikite.png
           cp assets/icons/kikite.png Kikite.AppDir/.DirIcon
-          curl -fSL -o appimagetool-x86_64.AppImage "https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-x86_64.AppImage"
-          chmod +x appimagetool-x86_64.AppImage
-          ARCH=x86_64 ./appimagetool-x86_64.AppImage --appimage-extract-and-run Kikite.AppDir "dist/kikite-v${ver}-linux-x64.AppImage"
+          curl -fSL -o "${{ matrix.appimagetool }}" "https://github.com/AppImage/appimagetool/releases/download/continuous/${{ matrix.appimagetool }}"
+          chmod +x "${{ matrix.appimagetool }}"
+          ARCH="${{ matrix.appimage_arch }}" "./${{ matrix.appimagetool }}" --appimage-extract-and-run Kikite.AppDir "dist/kikite-v${ver}-linux-${{ matrix.arch }}.AppImage"
       - uses: actions/upload-artifact@v7
         with:
-          name: dist-linux
+          name: dist-linux-${{ matrix.arch }}
           path: dist/*
 
   build_windows:

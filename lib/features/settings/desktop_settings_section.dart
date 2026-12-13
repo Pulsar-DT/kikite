@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:path/path.dart' as p;
 
 import '../../app/providers.dart';
 import '../../core/desktop/desktop_shortcuts.dart';
@@ -414,11 +415,56 @@ class _DesktopUpdaterTile extends ConsumerWidget {
                 AppTokens.spaceMd,
                 0,
                 AppTokens.spaceMd,
-                AppTokens.spaceXs,
+                AppTokens.spaceSm,
               ),
-              child: Text(
-                'Downloaded to ${updateState.downloadedFilePath}',
-                style: TextStyle(color: c.accent, fontSize: 12),
+              child: Builder(
+                builder: (context) {
+                  final path = updateState.downloadedFilePath!;
+                  final filename = p.basename(path);
+                  return Wrap(
+                    spacing: 8,
+                    runSpacing: 8,
+                    crossAxisAlignment: WrapCrossAlignment.center,
+                    children: [
+                      Tooltip(
+                        message: path,
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Icon(
+                              LucideIcons.circleCheck,
+                              size: 14,
+                              color: c.ok,
+                            ),
+                            const SizedBox(width: 6),
+                            Text(
+                              'Ready: $filename',
+                              style: TextStyle(
+                                color: c.text,
+                                fontSize: 12,
+                                fontWeight: FontWeight.w500,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                      FilledButton.tonalIcon(
+                        onPressed: () => unawaited(
+                          DesktopUpdateService.openDownloadedFile(path),
+                        ),
+                        icon: const Icon(LucideIcons.externalLink, size: 14),
+                        label: const Text('Open download'),
+                      ),
+                      OutlinedButton.icon(
+                        onPressed: () => unawaited(
+                          DesktopUpdateService.revealInFolder(path),
+                        ),
+                        icon: const Icon(LucideIcons.folderOpen, size: 14),
+                        label: const Text('Show in folder'),
+                      ),
+                    ],
+                  );
+                },
               ),
             ),
           if (updateState.downloadError != null)

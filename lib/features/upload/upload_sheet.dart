@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:io';
 import 'dart:math';
 
+import 'package:desktop_drop/desktop_drop.dart';
 import 'package:file_selector/file_selector.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -37,6 +38,15 @@ const Set<String> _kCompanionExts = {
   'jpeg',
   'png',
   'webp',
+};
+
+const Set<String> _kArchiveExts = {
+  'zip',
+  'tar',
+  'gz',
+  'tgz',
+  'bz2',
+  'tbz2',
 };
 
 const List<String> _kPickerExts = [
@@ -185,6 +195,64 @@ Future<List<UploadQueueItem>> collectUploadableFilesFromDirectory(
   return collected;
 }
 
+/// Collects uploadable audio, archive, cover art, and `.lrc` items from
+/// desktop-dropped [droppedFiles] (which may include both files and folders).
+Future<List<UploadQueueItem>> collectUploadableItemsFromDroppedFiles(
+  List<XFile> droppedFiles,
+) async {
+  final collected = <UploadQueueItem>[];
+  final seenIds = <String>{};
+
+  for (final dropped in droppedFiles) {
+    final rawPath = dropped.path;
+    if (rawPath.isEmpty) continue;
+
+    final entityType = await FileSystemEntity.type(rawPath, followLinks: false);
+    if (entityType == FileSystemEntityType.directory) {
+      final dirItems = await collectUploadableFilesFromDirectory(
+        Directory(rawPath),
+      );
+      for (final item in dirItems) {
+        if (seenIds.add(item.id)) {
+          collected.add(item);
+        }
+      }
+      continue;
+    }
+
+    if (entityType != FileSystemEntityType.file) continue;
+    final ext = p.extension(rawPath).replaceFirst('.', '').toLowerCase();
+    if (!_kAudioExts.contains(ext) &&
+        !_kCompanionExts.contains(ext) &&
+        !_kArchiveExts.contains(ext)) {
+      continue;
+    }
+
+    final file = File(rawPath);
+    final absPath = file.absolute.path;
+    if (!seenIds.add(absPath)) continue;
+
+    int? size;
+    try {
+      size = await file.length();
+    } catch (_) {
+      size = null;
+    }
+
+    collected.add(
+      UploadQueueItem(
+        id: absPath,
+        filename: p.basename(rawPath),
+        sizeBytes: size,
+        xFile: dropped,
+        filePath: absPath,
+      ),
+    );
+  }
+
+  return collected;
+}
+
 void _invalidateLibraryCaches(WidgetRef ref, String serverId) {
   ref.read(serverCacheProvider).invalidate(serverId, 'homeFeed');
   ref.read(serverCacheProvider).invalidate(serverId, 'libraryOverview');
@@ -260,7 +328,7 @@ Future<void> showUploadDialog(
   BuildContext context,
   WidgetRef ref, {
   String? initialFolderId,
-  @visibleForTesting List<UploadQueueItem>? initialItems,
+  List<UploadQueueItem>? initialItems,
 }) async {
   await showDialog<void>(
     context: context,
@@ -300,6 +368,7 @@ class _UploadDialogState extends ConsumerState<_UploadDialog> {
   List<Album> _browsedAlbums = const [];
   int _browseSeq = 0;
   int _itemSeq = 0;
+  bool _isDragging = false;
 
   @override
   void initState() {
@@ -370,6 +439,26 @@ class _UploadDialogState extends ConsumerState<_UploadDialog> {
         setState(() => _actionStatus = 'Error: $e');
       }
     }
+  }
+
+  Future<void> _handleDroppedFiles(List<XFile> files) async {
+    if (_uploading || !mounted || files.isEmpty) return;
+    final items = await collectUploadableItemsFromDroppedFiles(files);
+    if (!mounted) return;
+    if (items.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text(
+            'No supported audio files, archives, cover art, or .lrc files found.',
+          ),
+        ),
+      );
+      return;
+    }
+    if (_tab != 0) {
+      setState(() => _tab = 0);
+    }
+    _enqueueItems(items);
   }
 
   void _enqueueItems(List<UploadQueueItem> incoming) {
@@ -792,16 +881,13 @@ class _UploadDialogState extends ConsumerState<_UploadDialog> {
         )
         .length;
 
-    return Dialog(
-      backgroundColor: c.elevated,
-      shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(AppTokens.radiusXl),
-      ),
-      child: ConstrainedBox(
-        constraints: const BoxConstraints(maxWidth: 600, maxHeight: 680),
-        child: Padding(
-          padding: const EdgeInsets.all(AppTokens.spaceLg),
-          child: Column(
+    final dialogContent = ClipRRect(
+      borderRadius: BorderRadius.circular(AppTokens.radiusXl),
+      child: Stack(
+        children: [
+          Padding(
+            padding: const EdgeInsets.all(AppTokens.spaceLg),
+            child: Column(
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
@@ -1088,6 +1174,73 @@ class _UploadDialogState extends ConsumerState<_UploadDialog> {
             ],
           ),
         ),
+          if (_isDragging)
+            Positioned.fill(
+              child: IgnorePointer(
+                child: Container(
+                  decoration: BoxDecoration(
+                    color: c.elevated.withValues(alpha: 0.90),
+                    borderRadius: BorderRadius.circular(AppTokens.radiusXl),
+                    border: Border.all(color: c.accent, width: 1.5),
+                  ),
+                  child: Center(
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Icon(
+                          LucideIcons.uploadCloud,
+                          size: 32,
+                          color: c.accent,
+                        ),
+                        const SizedBox(height: 10),
+                        Text(
+                          'Drop audio files or folders to upload',
+                          style: TextStyle(
+                            color: c.text,
+                            fontSize: 14,
+                            fontWeight: FontWeight.w600,
+                            letterSpacing: -0.1,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            ),
+        ],
+      ),
+    );
+
+    return Dialog(
+      backgroundColor: c.elevated,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(AppTokens.radiusXl),
+      ),
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 600, maxHeight: 680),
+        child: _isDesktopPlatform()
+            ? DropTarget(
+                enable: !_uploading,
+                onDragEntered: (_) {
+                  if (mounted && !_isDragging) {
+                    setState(() => _isDragging = true);
+                  }
+                },
+                onDragExited: (_) {
+                  if (mounted && _isDragging) {
+                    setState(() => _isDragging = false);
+                  }
+                },
+                onDragDone: (details) {
+                  if (mounted && _isDragging) {
+                    setState(() => _isDragging = false);
+                  }
+                  unawaited(_handleDroppedFiles(details.files));
+                },
+                child: dialogContent,
+              )
+            : dialogContent,
       ),
     );
   }

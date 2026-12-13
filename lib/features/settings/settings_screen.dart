@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
@@ -408,6 +409,18 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
     final q = _filter.trim().toLowerCase();
     if (q.isEmpty) return true;
     return keywords.toLowerCase().contains(q);
+  }
+
+  Future<void> _openExternalLink(BuildContext context, String url) async {
+    final opened = await DesktopUpdateService.openExternalUrl(url);
+    if (!opened && context.mounted) {
+      await Clipboard.setData(ClipboardData(text: url));
+      if (context.mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Copied $url to clipboard')),
+        );
+      }
+    }
   }
 
   @override
@@ -1503,7 +1516,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                 const DesktopSettingsSection(),
                 const SizedBox(height: AppTokens.spaceMd),
               ],
-              if (_matches('about version kikite milestone logs diagnostics export debug crash lyrics conformance updates check release'))
+              if (_matches('about version kikite milestone logs diagnostics export debug crash lyrics conformance updates check release github repository source issues bug report links'))
                 _SettingsSection(
                   title: 'About',
                   children: [
@@ -1573,6 +1586,64 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                       onTap: _checkingLyricsConformance
                           ? null
                           : () => unawaited(_runLyricsConformanceCheck()),
+                    ),
+                    Divider(height: 1, color: c.line.withValues(alpha: 0.55)),
+                    ListTile(
+                      leading: Icon(LucideIcons.code, size: 18, color: c.dim),
+                      title: const Text('GitHub Repository'),
+                      subtitle: Text(
+                        'github.com/RapidFuge/kikite',
+                        style: TextStyle(color: c.dim, fontSize: 12),
+                      ),
+                      trailing: Icon(
+                        LucideIcons.externalLink,
+                        size: 15,
+                        color: c.dim,
+                      ),
+                      onTap: () => unawaited(
+                        _openExternalLink(
+                          context,
+                          'https://github.com/RapidFuge/kikite',
+                        ),
+                      ),
+                    ),
+                    ListTile(
+                      leading: Icon(LucideIcons.tag, size: 18, color: c.dim),
+                      title: const Text('Releases'),
+                      subtitle: Text(
+                        'Download builds & view release notes',
+                        style: TextStyle(color: c.dim, fontSize: 12),
+                      ),
+                      trailing: Icon(
+                        LucideIcons.externalLink,
+                        size: 15,
+                        color: c.dim,
+                      ),
+                      onTap: () => unawaited(
+                        _openExternalLink(
+                          context,
+                          'https://github.com/RapidFuge/kikite/releases',
+                        ),
+                      ),
+                    ),
+                    ListTile(
+                      leading: Icon(LucideIcons.bug, size: 18, color: c.dim),
+                      title: const Text('Report an Issue'),
+                      subtitle: Text(
+                        'Submit bug reports or feature requests on GitHub',
+                        style: TextStyle(color: c.dim, fontSize: 12),
+                      ),
+                      trailing: Icon(
+                        LucideIcons.externalLink,
+                        size: 15,
+                        color: c.dim,
+                      ),
+                      onTap: () => unawaited(
+                        _openExternalLink(
+                          context,
+                          'https://github.com/RapidFuge/kikite/issues',
+                        ),
+                      ),
                     ),
                   ],
                 ),
