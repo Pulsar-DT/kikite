@@ -187,14 +187,17 @@ double computeReplayGainScale(
 /// Audio source type used to compute the quality chip label.
 enum PlaybackSource { stream, download }
 
-/// Effective network condition driving adaptive quality rules.
+/// Effective network condition driving adaptive quality and offline rules.
 enum NetworkCondition {
   wifi('wifi', 'Wi-Fi / Ethernet'),
-  cellular('cellular', 'Mobile Data');
+  cellular('cellular', 'Mobile Data'),
+  offline('offline', 'Offline');
 
   const NetworkCondition(this.id, this.label);
   final String id;
   final String label;
+
+  bool get isOffline => this == NetworkCondition.offline;
 
   static NetworkCondition fromId(String? id) => values.firstWhere(
     (e) => e.id == id,

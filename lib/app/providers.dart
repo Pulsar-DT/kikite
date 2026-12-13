@@ -17,6 +17,7 @@ import '../core/audio/playback_controller.dart';
 import '../core/audio/playback_quality.dart';
 import '../core/audio/player_service.dart';
 import '../core/audio/queue_engine.dart';
+import '../core/cache/cover_disk_cache.dart';
 import '../core/cache/server_cache.dart';
 import '../core/cast/cast_bridge.dart';
 import '../core/cast/cast_controller.dart';
@@ -50,6 +51,16 @@ final appDatabaseProvider = Provider<AppDatabase>(
 );
 
 final serverCacheProvider = Provider<ServerCache>((ref) => ServerCache());
+
+final coverDiskCacheProvider = Provider<CoverDiskCache>((ref) {
+  final disabledInTest =
+      !kIsWeb && Platform.environment.containsKey('FLUTTER_TEST');
+  final cache = disabledInTest
+      ? CoverDiskCache.disabled()
+      : CoverDiskCache();
+  ref.onDispose(cache.dispose);
+  return cache;
+});
 
 final ambienceExtractorProvider = Provider<AmbienceExtractor>((ref) {
   final extractor = AmbienceExtractor();
@@ -707,9 +718,11 @@ class SettingsNotifier extends Notifier<SettingsState> {
   Future<void> setNetworkCondition(NetworkCondition condition) async {
     _hasLiveNetworkCondition = true;
     state = state.copyWith(networkCondition: condition);
-    await ref
-        .read(appDatabaseProvider)
-        .setSetting(_kNetworkCondition, condition.id);
+    if (condition != NetworkCondition.offline) {
+      await ref
+          .read(appDatabaseProvider)
+          .setSetting(_kNetworkCondition, condition.id);
+    }
     if (!ref.mounted) return;
     await ref
         .read(playbackControllerProvider)
@@ -1676,11 +1689,18 @@ final searchResultsProvider = FutureProvider<SearchResult>((ref) async {
   return _withRetries(() => client.search3(query));
 });
 
-/// Classifies OS connectivity interfaces into metered cellular vs unmetered Wi-Fi/Ethernet.
+/// Classifies OS connectivity interfaces into offline, metered cellular, or
+/// unmetered Wi-Fi/Ethernet.
 ///
-/// VPN interfaces often tunnel over mobile data (e.g. Tailscale/WireGuard on LTE/5G),
-/// so `vpn` alone does not count as unmetered when `wifi`/`ethernet` is absent.
+/// `ConnectivityResult.none` (or an empty result list) is tracked explicitly as
+/// [NetworkCondition.offline] rather than falling back to Wi-Fi.
+/// VPN interfaces often tunnel over mobile data (e.g. Tailscale/WireGuard on
+/// LTE/5G), so `vpn` alone does not count as unmetered when `wifi`/`ethernet`
+/// is absent.
 NetworkCondition classifyConnectivityResults(List<ConnectivityResult> results) {
+  if (results.isEmpty || results.every((r) => r == ConnectivityResult.none)) {
+    return NetworkCondition.offline;
+  }
   final hasUnmetered =
       results.contains(ConnectivityResult.wifi) ||
       results.contains(ConnectivityResult.ethernet);
@@ -1689,6 +1709,15 @@ NetworkCondition classifyConnectivityResults(List<ConnectivityResult> results) {
   }
   return NetworkCondition.wifi;
 }
+
+/// True when the OS reports no active network interface (`ConnectivityResult.none`).
+final isDeviceOfflineProvider = Provider<bool>(
+  (ref) => ref.watch(
+    settingsProvider.select(
+      (s) => s.networkCondition == NetworkCondition.offline,
+    ),
+  ),
+);
 
 /// Platform audio engine provider; overridden with `FakePlayerService` in tests.
 final playerServiceProvider = Provider<PlayerService>((ref) {
@@ -1717,6 +1746,12 @@ final networkMonitorProvider = Provider<void>((ref) {
     if (next == NetworkCondition.wifi) {
       final dm = ref.read(downloadManagerProvider);
       if (dm.state.waitingForWifi) {
+        unawaited(dm.resumeIfNetworkAllows());
+      }
+    } else if (next == NetworkCondition.cellular) {
+      final dm = ref.read(downloadManagerProvider);
+      if (!ref.read(settingsProvider).wifiOnlyDownloads &&
+          dm.state.waitingForWifi) {
         unawaited(dm.resumeIfNetworkAllows());
       }
     }
@@ -2064,6 +2099,8 @@ final playbackControllerProvider = Provider<PlaybackController>((ref) {
         ref.read(downloadManagerProvider).state.localCoverPathFor(
           track.coverArt.isNotEmpty ? track.coverArt : track.id,
         ),
+    prefetchCoverArt: (uri, sizeBucket) =>
+        ref.read(coverDiskCacheProvider).prefetch(uri, sizeBucket),
     onLocalTrackPlayed: (trackId) =>
         unawaited(ref.read(downloadManagerProvider).touchPlayed(trackId)),
     getPublicStreamUrl: (track) {

@@ -126,6 +126,7 @@ class PlaybackController {
     bool Function()? getTranscodeOffsetEnabled,
     this._getLocalAudioPath,
     this._getLocalCoverPath,
+    this._prefetchCoverArt,
     this._onLocalTrackPlayed,
     this._getPublicStreamUrl,
     CastController? castController,
@@ -187,6 +188,7 @@ class PlaybackController {
   final bool Function() _getTranscodeOffsetEnabled;
   final String? Function(String trackId)? _getLocalAudioPath;
   final String? Function(Track track)? _getLocalCoverPath;
+  final Future<void> Function(Uri uri, int sizeBucket)? _prefetchCoverArt;
   final void Function(String trackId)? _onLocalTrackPlayed;
   final String? Function(Track track)? _getPublicStreamUrl;
   final CastController? _cast;
@@ -806,6 +808,7 @@ class PlaybackController {
         startIndex: nextQueue.currentIndex,
         repeatMode: nextQueue.repeatMode,
       );
+      _prefetchUpcomingCovers(nextQueue);
       _maybeAutoExtend();
       return;
     }
@@ -821,6 +824,7 @@ class PlaybackController {
     );
     _localPlayerHasQueue = true;
     _castQueueDirtyForLocal = false;
+    _prefetchUpcomingCovers(nextQueue);
     _maybeAutoExtend();
   }
 
@@ -1614,6 +1618,7 @@ class PlaybackController {
         ),
       );
       _markQueueDirtyAndScheduleSync();
+      _prefetchUpcomingCovers(nextQueue);
     }
     if (_isCasting) {
       if (sendCastJump) {
@@ -1684,7 +1689,51 @@ class PlaybackController {
     );
     _markQueueDirtyAndScheduleSync();
     unawaited(_syncReplayGain(nextQueue));
+    _prefetchUpcomingCovers(nextQueue);
     _maybeAutoExtend();
+  }
+
+  static const int _coverPrefetchLookahead = 3;
+  static const int _coverPrefetchSizeBucket = 384;
+
+  void _prefetchUpcomingCovers(QueueState queue) {
+    final prefetch = _prefetchCoverArt;
+    if (prefetch == null || _disposed || queue.items.isEmpty) return;
+    if (_getNetworkCondition() == NetworkCondition.offline) return;
+    final server = _getServer();
+    if (server == null) return;
+
+    final start = queue.currentIndex;
+    if (start < 0 || start >= queue.items.length) return;
+
+    final items = queue.items;
+    final total = items.length;
+    final maxCount = min(1 + _coverPrefetchLookahead, total);
+    final seenCoverIds = <String>{};
+
+    for (var offset = 0; offset < maxCount; offset++) {
+      final int idx;
+      if (start + offset < total) {
+        idx = start + offset;
+      } else if (queue.repeatMode == RepeatMode.all) {
+        idx = (start + offset) % total;
+      } else {
+        break;
+      }
+      final track = items[idx].track;
+      if (_getLocalCoverPath?.call(track) != null) continue;
+      final coverId = track.coverArt.isNotEmpty
+          ? track.coverArt
+          : (track.albumId.isNotEmpty ? 'al-${track.albumId}' : track.id);
+      if (coverId.isEmpty || !seenCoverIds.add(coverId)) continue;
+      final uri = buildCoverArtUri(
+        server,
+        coverId,
+        size: _coverPrefetchSizeBucket,
+      );
+      if (uri == null) continue;
+      unawaited(prefetch(uri, _coverPrefetchSizeBucket).catchError((Object _) {}));
+    }
   }
 
   void _handleProgressTick({

@@ -9,6 +9,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../api/subsonic_auth.dart';
 import '../api/subsonic_models.dart';
+import '../cache/cover_disk_cache.dart';
 import '../desktop/desktop_shortcuts.dart';
 import '../downloads/download_storage.dart';
 import '../theme/haptics.dart';
@@ -77,19 +78,36 @@ class CoverArtView extends ConsumerWidget {
 
     if (localImg == null && uri == null) return placeholder;
 
-    final img =
-        localImg ??
-        Image.network(
-          uri.toString(),
-          width: size,
-          height: size,
-          cacheWidth: bucketPx,
-          cacheHeight: bucketPx,
-          gaplessPlayback: true,
-          filterQuality: size <= 96 ? FilterQuality.low : FilterQuality.medium,
-          fit: BoxFit.cover,
-          errorBuilder: (_, _, _) => placeholder,
-        );
+    final filterQuality = size <= 96 ? FilterQuality.low : FilterQuality.medium;
+    final diskCache = localImg == null
+        ? ref.watch(coverDiskCacheProvider)
+        : null;
+
+    final Widget img;
+    if (localImg != null) {
+      img = localImg;
+    } else if (diskCache != null && diskCache.isSupported) {
+      img = _DiskCachedCoverImage(
+        cache: diskCache,
+        uri: uri!,
+        size: size,
+        bucketPx: bucketPx,
+        filterQuality: filterQuality,
+        placeholder: placeholder,
+      );
+    } else {
+      img = Image.network(
+        uri.toString(),
+        width: size,
+        height: size,
+        cacheWidth: bucketPx,
+        cacheHeight: bucketPx,
+        gaplessPlayback: true,
+        filterQuality: filterQuality,
+        fit: BoxFit.cover,
+        errorBuilder: (_, _, _) => placeholder,
+      );
+    }
 
     if (isCircular) {
       return ClipOval(child: img);
@@ -101,6 +119,86 @@ class CoverArtView extends ConsumerWidget {
       borderRadius: BorderRadius.circular(radius),
       child: img,
     );
+  }
+}
+
+class _DiskCachedCoverImage extends StatefulWidget {
+  const _DiskCachedCoverImage({
+    required this.cache,
+    required this.uri,
+    required this.size,
+    required this.bucketPx,
+    required this.filterQuality,
+    required this.placeholder,
+  });
+
+  final CoverDiskCache cache;
+  final Uri uri;
+  final double size;
+  final int bucketPx;
+  final FilterQuality filterQuality;
+  final Widget placeholder;
+
+  @override
+  State<_DiskCachedCoverImage> createState() => _DiskCachedCoverImageState();
+}
+
+class _DiskCachedCoverImageState extends State<_DiskCachedCoverImage> {
+  String? _resolvedPath;
+  int _loadGen = 0;
+
+  @override
+  void initState() {
+    super.initState();
+    _syncOrLoad();
+  }
+
+  @override
+  void didUpdateWidget(covariant _DiskCachedCoverImage oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.cache != widget.cache ||
+        oldWidget.bucketPx != widget.bucketPx ||
+        oldWidget.uri.toString() != widget.uri.toString()) {
+      _syncOrLoad();
+    }
+  }
+
+  void _syncOrLoad() {
+    final url = widget.uri.toString();
+    final cachedPath = widget.cache.getCachedPathSync(url, widget.bucketPx);
+    if (cachedPath != null) {
+      ++_loadGen;
+      _resolvedPath = cachedPath;
+      unawaited(widget.cache.touch(url, widget.bucketPx));
+      return;
+    }
+    _resolvedPath = null;
+    final gen = ++_loadGen;
+    unawaited(_fetch(gen, widget.uri, widget.bucketPx));
+  }
+
+  Future<void> _fetch(int gen, Uri uri, int bucketPx) async {
+    final path = await widget.cache.getOrFetch(uri, bucketPx);
+    if (!mounted || gen != _loadGen) return;
+    if (path != null && path != _resolvedPath) {
+      setState(() => _resolvedPath = path);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final path = _resolvedPath;
+    if (path == null) return widget.placeholder;
+    return DownloadStorage.buildLocalImage(
+          path: path,
+          width: widget.size,
+          height: widget.size,
+          cacheWidth: widget.bucketPx,
+          cacheHeight: widget.bucketPx,
+          filterQuality: widget.filterQuality,
+          fallback: widget.placeholder,
+        ) ??
+        widget.placeholder;
   }
 }
 
