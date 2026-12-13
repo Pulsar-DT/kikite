@@ -45,6 +45,11 @@
 		<key>NSAllowsLocalNetworking</key>
 		<true/>
 	</dict>
+	<key>NSBonjourServices</key>
+	<array>
+		<string>_googlecast._tcp</string>
+		<string>_CC1AD845._googlecast._tcp</string>
+	</array>
 	<key>NSLocalNetworkUsageDescription</key>
 	<string>Kikite uses the local network to connect to local Subsonic/Onzoku servers and discover Cast/DLNA audio devices.</string>
 	<key>NSSiriUsageDescription</key>

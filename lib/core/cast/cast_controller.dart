@@ -86,6 +86,7 @@ class CastController {
     LocalCastServer? relayServer,
     this._logger,
     this.onStateChanged,
+    this.connectTimeout = const Duration(seconds: 15),
   }) : _bridge = bridge ?? createPlatformCastBridge(),
        _relayServer = relayServer ?? LocalCastServer() {
     _state = CastState(isSupported: _bridge.isSupported);
@@ -96,6 +97,62 @@ class CastController {
   final LocalCastServer _relayServer;
   final AppLogger? _logger;
   final void Function(CastState state)? onStateChanged;
+  final Duration connectTimeout;
+
+  static const Set<String> _unsupportedCastFormats = {
+    'alac',
+    'dsf',
+    'dff',
+    'wma',
+    'ape',
+    'wv',
+    'aiff',
+    'aif',
+  };
+
+  static String _normalizeFormat(String? formatOrPath) {
+    final norm = (formatOrPath ?? '').trim().toLowerCase();
+    if (norm.isEmpty) return '';
+    final dotIdx = norm.lastIndexOf('.');
+    if (dotIdx >= 0 && dotIdx < norm.length - 1) {
+      return norm.substring(dotIdx + 1);
+    }
+    return norm;
+  }
+
+  static String? _castSafeTranscodeFormat(String format) {
+    if (!_unsupportedCastFormats.contains(format)) return null;
+    if (format == 'wma') return 'mp3';
+    return 'flac';
+  }
+
+  static String? _applyCastSafeFormatToUrl(
+    String rawUrl, {
+    required String targetFormat,
+    required ServerConfig? server,
+    required String trackId,
+  }) {
+    final parsed = Uri.tryParse(rawUrl);
+    if (parsed != null && (parsed.scheme == 'http' || parsed.scheme == 'https')) {
+      final params = Map<String, String>.from(parsed.queryParameters);
+      params['format'] = targetFormat;
+      return parsed.replace(queryParameters: params).toString();
+    }
+    return buildStreamUri(server, trackId, format: targetFormat)?.toString();
+  }
+
+  static List<CastQueueEntry> _applyAutoPlay(
+    List<CastQueueEntry> entries, {
+    required int startIndex,
+    required bool autoPlay,
+  }) {
+    if (autoPlay || entries.isEmpty) return entries;
+    final clamped = startIndex.clamp(0, entries.length - 1);
+    return [
+      for (var i = 0; i < entries.length; i++)
+        i == clamped ? entries[i].copyWith(autoPlay: false) : entries[i],
+    ];
+  }
 
   late CastState _state;
   CastState get state => _state;
@@ -221,10 +278,44 @@ class CastController {
 
     final entries = <CastQueueEntry>[];
     for (final src in sources) {
+      final rawFormat = src.quality.effectiveFormat.isNotEmpty
+          ? src.quality.effectiveFormat
+          : (src.track.suffix.isNotEmpty ? src.track.suffix : src.localPath);
+      final normFormat = _normalizeFormat(rawFormat);
+      final transcodeFormat = _castSafeTranscodeFormat(normFormat);
+
       String streamUrl = src.uri;
-      if (src.localPath != null &&
-          src.localPath!.isNotEmpty &&
-          relayBase != null) {
+      String effectiveContentType = mimeTypeForAudioFormat(
+        src.quality.effectiveFormat.isNotEmpty
+            ? src.quality.effectiveFormat
+            : src.track.suffix,
+      );
+
+      final hasLocalFile = src.localPath != null && src.localPath!.isNotEmpty;
+      if (transcodeFormat != null) {
+        final transcodedUrl = _applyCastSafeFormatToUrl(
+          src.uri,
+          targetFormat: transcodeFormat,
+          server: server,
+          trackId: src.track.id,
+        );
+        if (transcodedUrl != null && transcodedUrl.isNotEmpty) {
+          streamUrl = transcodedUrl;
+          effectiveContentType = mimeTypeForAudioFormat(transcodeFormat);
+        } else if (hasLocalFile && relayBase != null) {
+          final relayed = _relayServer.registerFile(
+            src.localPath!,
+            contentType: mimeTypeForAudioFormat(
+              src.quality.effectiveFormat.isNotEmpty
+                  ? src.quality.effectiveFormat
+                  : src.localPath,
+            ),
+          );
+          if (relayed != null) {
+            streamUrl = relayed.toString();
+          }
+        }
+      } else if (hasLocalFile && relayBase != null) {
         final relayed = _relayServer.registerFile(
           src.localPath!,
           contentType: mimeTypeForAudioFormat(
@@ -268,11 +359,7 @@ class CastController {
           artist: src.track.formattedArtist,
           album: src.track.album,
           streamUrl: streamUrl,
-          contentType: mimeTypeForAudioFormat(
-            src.quality.effectiveFormat.isNotEmpty
-                ? src.quality.effectiveFormat
-                : src.track.suffix,
-          ),
+          contentType: effectiveContentType,
           artworkUrl: artworkUrl,
           duration: src.track.duration > 0
               ? Duration(seconds: src.track.duration)
@@ -291,12 +378,14 @@ class CastController {
     required int startIndex,
     Duration startPosition = Duration.zero,
     RepeatMode repeatMode = RepeatMode.off,
+    bool autoPlay = true,
   }) async {
     if (!_bridge.isSupported) return false;
     _logger?.info(
       '[cast] Connecting to "${device.name}" '
       '(id=${device.id}, entries=${entries.length}, '
-      'startIndex=$startIndex, pos=${startPosition.inSeconds}s)',
+      'startIndex=$startIndex, pos=${startPosition.inSeconds}s, '
+      'autoPlay=$autoPlay)',
     );
     _emit(
       _state.copyWith(
@@ -306,6 +395,26 @@ class CastController {
       ),
     );
     var connected = false;
+    final sessionReady = Completer<bool>();
+    var sawConnecting = false;
+    final waitSub = _bridge.sessionStream.listen(
+      (snap) {
+        if (sessionReady.isCompleted) return;
+        if (snap.phase == CastConnectionPhase.connected) {
+          sessionReady.complete(true);
+        } else if (snap.phase == CastConnectionPhase.connecting) {
+          sawConnecting = true;
+        } else if (snap.phase == CastConnectionPhase.disconnected &&
+            sawConnecting) {
+          sessionReady.complete(false);
+        }
+      },
+      onError: (_) {
+        if (!sessionReady.isCompleted) {
+          sessionReady.complete(false);
+        }
+      },
+    );
     try {
       final ok = await _bridge.connect(device);
       if (!ok) {
@@ -322,18 +431,46 @@ class CastController {
         );
         return false;
       }
+      final isActiveSession =
+          _state.isConnected ||
+          await sessionReady.future.timeout(
+            connectTimeout,
+            onTimeout: () => false,
+          );
+      if (!isActiveSession) {
+        _logger?.warn(
+          '[cast] Session did not reach connected state for "${device.name}"',
+        );
+        _relayServer.clearRegistry();
+        await _relayServer.stop();
+        _emit(
+          _state.copyWith(
+            connectionPhase: CastConnectionPhase.disconnected,
+            clearConnectedDevice: true,
+            clearRelayUri: true,
+            lastError: 'Timed out connecting to ${device.name}.',
+          ),
+        );
+        return false;
+      }
       connected = true;
       _emit(
         _state.copyWith(
           connectionPhase: CastConnectionPhase.connected,
           connectedDevice: device,
           remotePosition: startPosition,
-          remoteTrackIndex: startIndex,
+          remoteTrackIndex: entries.isNotEmpty ? startIndex : null,
+          clearRemoteTrackIndex: entries.isEmpty,
         ),
       );
       if (entries.isNotEmpty) {
-        await _bridge.loadQueue(
+        final prepared = _applyAutoPlay(
           entries,
+          startIndex: startIndex,
+          autoPlay: autoPlay,
+        );
+        await _bridge.loadQueue(
+          prepared,
           startIndex: startIndex,
           startPosition: startPosition,
           repeatMode: repeatMode,
@@ -362,6 +499,8 @@ class CastController {
         ),
       );
       return false;
+    } finally {
+      await waitSub.cancel();
     }
   }
 
@@ -370,17 +509,23 @@ class CastController {
     required int startIndex,
     Duration startPosition = Duration.zero,
     RepeatMode repeatMode = RepeatMode.off,
+    bool autoPlay = true,
   }) async {
     if (!_state.isConnected || entries.isEmpty) return;
+    final prepared = _applyAutoPlay(
+      entries,
+      startIndex: startIndex,
+      autoPlay: autoPlay,
+    );
     await _runRemote('loadQueue', () async {
       await _bridge.loadQueue(
-        entries,
+        prepared,
         startIndex: startIndex,
         startPosition: startPosition,
         repeatMode: repeatMode,
       );
       _logger?.info(
-        '[cast] Loaded remote queue (${entries.length} track(s), startIndex=$startIndex)',
+        '[cast] Loaded remote queue (${entries.length} track(s), startIndex=$startIndex, autoPlay=$autoPlay)',
       );
     });
   }
@@ -427,10 +572,14 @@ class CastController {
   Future<void> previous() => _runRemote('previous', _bridge.previous);
   Future<void> jumpToItemAt(int index) =>
       _runRemote('jumpToItemAt($index)', () => _bridge.jumpToItemAt(index));
-  Future<void> setVolume(double volume01) => _runRemote(
-    'setVolume(${volume01.toStringAsFixed(2)})',
-    () => _bridge.setVolume(volume01),
-  );
+  Future<void> setVolume(double volume01) {
+    final clamped = volume01.clamp(0.0, 1.0);
+    _emit(_state.copyWith(remoteVolume: clamped));
+    return _runRemote(
+      'setVolume(${clamped.toStringAsFixed(2)})',
+      () => _bridge.setVolume(clamped),
+    );
+  }
 
   void dismissError() => _emit(_state.copyWith(clearError: true));
 

@@ -907,11 +907,38 @@ class SubsonicClient {
   }
 
   /// Uploads a local audio file or archive via OpenSubsonic `upload.view`.
+  ///
+  /// Prefer passing [byteStream] + [length] so large FLAC albums and archives
+  /// stream directly from disk without buffering in RAM. [bytes] is retained
+  /// for backward compatibility with small in-memory uploads and tests.
   Future<UploadResult> uploadFile({
     required String filename,
-    required List<int> bytes,
+    Stream<List<int>>? byteStream,
+    int? length,
+    List<int>? bytes,
     String? folderId,
+    void Function(int sent, int total)? onProgress,
+    http.Client? cancelClient,
+    String? relativePath,
+    String? batchId,
+    bool? batchComplete,
+    Duration sendTimeout = const Duration(minutes: 30),
+    Duration responseTimeout = const Duration(minutes: 10),
   }) async {
+    final Stream<List<int>> sourceStream;
+    final int totalLength;
+    if (byteStream != null && length != null) {
+      sourceStream = byteStream;
+      totalLength = length;
+    } else if (bytes != null) {
+      sourceStream = Stream<List<int>>.value(bytes);
+      totalLength = bytes.length;
+    } else {
+      throw ArgumentError(
+        'Either bytes or both byteStream and length must be provided',
+      );
+    }
+
     final base = normalizeServerUrl(server.baseUrl);
     if (base.isEmpty) {
       throw const SubsonicException(
@@ -925,22 +952,49 @@ class SubsonicClient {
       server,
       extra: {
         if (folderId != null && folderId.isNotEmpty) 'sid': folderId,
+        if (relativePath != null && relativePath.isNotEmpty)
+          'relativePath': relativePath,
+        if (batchId != null && batchId.isNotEmpty) 'batchId': batchId,
+        if (batchComplete == true) 'batchComplete': 'true',
       },
     );
     final uri = baseUri.replace(
       path: '${baseUri.path}/rest/upload.view',
       queryParameters: params,
     );
+
+    var sentBytes = 0;
+    final trackedStream = onProgress == null
+        ? sourceStream
+        : sourceStream.transform(
+            StreamTransformer<List<int>, List<int>>.fromHandlers(
+              handleData: (chunk, sink) {
+                sentBytes += chunk.length;
+                onProgress(
+                  sentBytes > totalLength && totalLength > 0
+                      ? totalLength
+                      : sentBytes,
+                  totalLength,
+                );
+                sink.add(chunk);
+              },
+            ),
+          );
+
     final req = http.MultipartRequest('POST', uri)
       ..files.add(
-        http.MultipartFile.fromBytes('file', bytes, filename: filename),
+        http.MultipartFile(
+          'file',
+          http.ByteStream(trackedStream),
+          totalLength,
+          filename: filename,
+        ),
       );
+    final activeHttp = cancelClient ?? _http;
     http.Response resp;
     try {
-      final streamed = await _http.send(req).timeout(const Duration(minutes: 5));
-      resp = await http.Response.fromStream(streamed).timeout(
-        const Duration(minutes: 1),
-      );
+      final streamed = await activeHttp.send(req).timeout(sendTimeout);
+      resp = await http.Response.fromStream(streamed).timeout(responseTimeout);
     } on TimeoutException {
       logger?.error(
         '[api] Upload timed out for "$filename" (${AppLogger.redactUri(uri)})',

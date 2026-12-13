@@ -72,25 +72,16 @@ class IoLocalCastServer implements PlatformLocalCastServer {
     if (epoch != _startEpoch) return null;
 
     final bindAddress = InternetAddress.tryParse(resolvedHost);
-    HttpServer server;
-    var effectiveHost = resolvedHost;
-    if (bindAddress != null &&
-        bindAddress.type == InternetAddressType.IPv4 &&
-        bindAddress != InternetAddress.anyIPv4) {
-      try {
-        server = await HttpServer.bind(bindAddress, 0);
-      } catch (e) {
-        _logCastServerDebug(
-          'Failed to bind local cast server on $resolvedHost, '
-          'falling back to loopbackIPv4: $e',
-        );
-        server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
-        effectiveHost = InternetAddress.loopbackIPv4.address;
-      }
-    } else {
-      server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
-      effectiveHost = InternetAddress.loopbackIPv4.address;
+    if (bindAddress == null ||
+        bindAddress.type != InternetAddressType.IPv4 ||
+        bindAddress == InternetAddress.anyIPv4) {
+      throw StateError(
+        'Invalid LAN IPv4 address for local Cast relay server: $resolvedHost',
+      );
     }
+
+    final HttpServer server = await HttpServer.bind(bindAddress, 0);
+    final effectiveHost = resolvedHost;
 
     if (epoch != _startEpoch) {
       await server.close(force: true);
@@ -172,9 +163,26 @@ class IoLocalCastServer implements PlatformLocalCastServer {
     var headersSent = false;
     try {
       final method = request.method.toUpperCase();
+      if (method == 'OPTIONS') {
+        final res = request.response;
+        res.statusCode = HttpStatus.noContent;
+        res.headers
+          ..set('Access-Control-Allow-Origin', '*')
+          ..set('Access-Control-Allow-Methods', 'GET, HEAD, OPTIONS')
+          ..set('Access-Control-Allow-Headers', 'Range, Content-Type')
+          ..set(
+            'Access-Control-Expose-Headers',
+            'Accept-Ranges, Content-Range, Content-Length',
+          );
+        await res.close();
+        return;
+      }
       if (method != 'GET' && method != 'HEAD') {
         request.response.statusCode = HttpStatus.methodNotAllowed;
-        request.response.headers.set(HttpHeaders.allowHeader, 'GET, HEAD');
+        request.response.headers.set(
+          HttpHeaders.allowHeader,
+          'GET, HEAD, OPTIONS',
+        );
         await request.response.close();
         return;
       }
@@ -193,19 +201,23 @@ class IoLocalCastServer implements PlatformLocalCastServer {
       }
 
       final file = File(asset.path);
-      if (!file.existsSync()) {
+      if (!await file.exists()) {
         request.response.statusCode = HttpStatus.notFound;
         await request.response.close();
         return;
       }
 
-      final totalLength = file.lengthSync();
+      final totalLength = await file.length();
       final res = request.response;
       res.headers
         ..set(HttpHeaders.contentTypeHeader, asset.contentType)
         ..set(HttpHeaders.acceptRangesHeader, 'bytes')
         ..set(HttpHeaders.cacheControlHeader, 'no-store')
-        ..set('Access-Control-Allow-Origin', '*');
+        ..set('Access-Control-Allow-Origin', '*')
+        ..set(
+          'Access-Control-Expose-Headers',
+          'Accept-Ranges, Content-Range, Content-Length',
+        );
 
       if (method == 'HEAD') {
         res.statusCode = HttpStatus.ok;
@@ -307,26 +319,86 @@ class IoLocalCastServer implements PlatformLocalCastServer {
     return uri.toString();
   }
 
-  static Future<String> _resolveLanIpv4Host() async {
-    try {
-      final interfaces = await NetworkInterface.list(
-        type: InternetAddressType.IPv4,
-        includeLinkLocal: false,
-      );
-      for (final iface in interfaces) {
-        for (final addr in iface.addresses) {
-          if (addr.isLoopback) continue;
-          final ip = addr.address;
-          if (_isRfc1918Private(ip)) return ip;
-        }
+  static const List<String> _excludedInterfacePrefixes = [
+    'tun',
+    'utun',
+    'wg',
+    'tailscale',
+    'rmnet',
+    'pdp_ip',
+    'docker',
+    'br-',
+    'veth',
+    'lo',
+  ];
+
+  static const List<String> _preferredInterfacePrefixes = [
+    'wlan',
+    'en0',
+    'eth',
+    'enp',
+    'wlp',
+  ];
+
+  @visibleForTesting
+  static String? selectBestLanIpv4(
+    Iterable<({String name, List<String> ipv4s})> interfaces,
+  ) {
+    String? fallbackPrivate;
+    for (final iface in interfaces) {
+      final lower = iface.name.toLowerCase();
+      if (_isExcludedInterface(lower)) continue;
+      final preferred = _isPreferredInterface(lower);
+      for (final ip in iface.ipv4s) {
+        if (ip == '127.0.0.1' || !_isRfc1918Private(ip)) continue;
+        if (preferred) return ip;
+        fallbackPrivate ??= ip;
       }
-    } catch (e) {
-      _logCastServerDebug(
-        'Failed to enumerate network interfaces for local cast host, '
-        'falling back to loopback: $e',
+    }
+    return fallbackPrivate;
+  }
+
+  static bool _isExcludedInterface(String lowerName) {
+    for (final prefix in _excludedInterfacePrefixes) {
+      if (lowerName.startsWith(prefix)) return true;
+    }
+    return false;
+  }
+
+  static bool _isPreferredInterface(String lowerName) {
+    for (final prefix in _preferredInterfacePrefixes) {
+      if (prefix == 'en0') {
+        if (lowerName == 'en0') return true;
+      } else if (lowerName.startsWith(prefix)) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  static Future<String> _resolveLanIpv4Host() async {
+    final interfaces = await NetworkInterface.list(
+      type: InternetAddressType.IPv4,
+      includeLinkLocal: false,
+    );
+    final selected = selectBestLanIpv4(
+      interfaces.map(
+        (iface) => (
+          name: iface.name,
+          ipv4s: [
+            for (final addr in iface.addresses)
+              if (!addr.isLoopback) addr.address,
+          ],
+        ),
+      ),
+    );
+    if (selected == null) {
+      throw StateError(
+        'No reachable LAN IPv4 address found for local Cast relay server. '
+        'Connect to Wi-Fi or a local network.',
       );
     }
-    return InternetAddress.loopbackIPv4.address;
+    return selected;
   }
 
   static bool _isRfc1918Private(String ip) {

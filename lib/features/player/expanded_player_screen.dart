@@ -1144,25 +1144,26 @@ class _CompactCoverBody extends ConsumerWidget {
                       color: c.text.withValues(alpha: 0.8),
                     ),
                   ),
-                  IconButton(
-                    tooltip: 'Cast',
-                    onPressed: () {
-                      AppHaptics.light();
-                      unawaited(showCastSheet(context, ref));
-                    },
-                    icon: Icon(
-                      LucideIcons.cast,
-                      size: 21,
-                      color:
-                          ref.watch(
-                            castProvider.select(
-                              (s) => s.isConnected || s.isConnecting,
-                            ),
-                          )
-                          ? dynamicAccent
-                          : c.text.withValues(alpha: 0.8),
+                  if (ref.watch(castProvider.select((s) => s.isSupported)))
+                    IconButton(
+                      tooltip: 'Cast',
+                      onPressed: () {
+                        AppHaptics.light();
+                        unawaited(showCastSheet(context, ref));
+                      },
+                      icon: Icon(
+                        LucideIcons.cast,
+                        size: 21,
+                        color:
+                            ref.watch(
+                              castProvider.select(
+                                (s) => s.isConnected || s.isConnecting,
+                              ),
+                            )
+                            ? dynamicAccent
+                            : c.text.withValues(alpha: 0.8),
+                      ),
                     ),
-                  ),
                 ],
               ),
             ),
@@ -3728,8 +3729,13 @@ class _DockedBottomTransportBar extends ConsumerWidget {
     );
     final hasNext = ref.watch(playbackProvider.select((s) => s.queue.hasNext));
     final volume = ref.watch(playbackProvider.select((s) => s.volume));
-    final castActive = ref.watch(
-      castProvider.select((s) => s.isConnected || s.isConnecting),
+    final castInfo = ref.watch(
+      castProvider.select(
+        (s) => (
+          supported: s.isSupported,
+          active: s.isConnected || s.isConnecting,
+        ),
+      ),
     );
     final ctrl = ref.read(playbackControllerProvider);
     final tightCompact = !isWide && MediaQuery.sizeOf(context).width < 420;
@@ -3899,22 +3905,24 @@ class _DockedBottomTransportBar extends ConsumerWidget {
                       child: Row(
                         mainAxisAlignment: MainAxisAlignment.end,
                         children: [
-                          IconButton(
-                            tooltip: 'Cast',
-                            visualDensity: VisualDensity.compact,
-                            onPressed: () {
-                              AppHaptics.light();
-                              unawaited(showCastSheet(context, ref));
-                            },
-                            icon: Icon(
-                              LucideIcons.cast,
-                              size: 18,
-                              color: castActive
-                                  ? dynamicAccent
-                                  : c.text.withValues(alpha: 0.76),
+                          if (castInfo.supported) ...[
+                            IconButton(
+                              tooltip: 'Cast',
+                              visualDensity: VisualDensity.compact,
+                              onPressed: () {
+                                AppHaptics.light();
+                                unawaited(showCastSheet(context, ref));
+                              },
+                              icon: Icon(
+                                LucideIcons.cast,
+                                size: 18,
+                                color: castInfo.active
+                                    ? dynamicAccent
+                                    : c.text.withValues(alpha: 0.76),
+                              ),
                             ),
-                          ),
-                          const SizedBox(width: 6),
+                            const SizedBox(width: 6),
+                          ],
                           Icon(
                             volume == 0
                                 ? LucideIcons.volumeX
@@ -3954,25 +3962,29 @@ class _DockedBottomTransportBar extends ConsumerWidget {
                 )
               else
                 Row(
-                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  mainAxisAlignment: castInfo.supported
+                      ? MainAxisAlignment.spaceBetween
+                      : MainAxisAlignment.center,
                   children: [
-                    if (!tightCompact) const SizedBox(width: 36),
+                    if (castInfo.supported && !tightCompact)
+                      const SizedBox(width: 36),
                     transportButtons,
-                    IconButton(
-                      tooltip: 'Cast',
-                      visualDensity: VisualDensity.compact,
-                      onPressed: () {
-                        AppHaptics.light();
-                        unawaited(showCastSheet(context, ref));
-                      },
-                      icon: Icon(
-                        LucideIcons.cast,
-                        size: 19,
-                        color: castActive
-                            ? dynamicAccent
-                            : c.text.withValues(alpha: 0.76),
+                    if (castInfo.supported)
+                      IconButton(
+                        tooltip: 'Cast',
+                        visualDensity: VisualDensity.compact,
+                        onPressed: () {
+                          AppHaptics.light();
+                          unawaited(showCastSheet(context, ref));
+                        },
+                        icon: Icon(
+                          LucideIcons.cast,
+                          size: 19,
+                          color: castInfo.active
+                              ? dynamicAccent
+                              : c.text.withValues(alpha: 0.76),
+                        ),
                       ),
-                    ),
                   ],
                 ),
             ],

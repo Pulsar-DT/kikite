@@ -1222,14 +1222,23 @@ class UploadSkippedItem {
 
 @immutable
 class UploadResult {
-  const UploadResult({this.uploads = const [], this.skipped = const []});
+  const UploadResult({
+    this.uploads = const [],
+    this.skipped = const [],
+    this.taggerStatus,
+    this.taggerQueueId,
+  });
 
   final List<UploadItem> uploads;
   final List<UploadSkippedItem> skipped;
+  final String? taggerStatus;
+  final String? taggerQueueId;
 
   factory UploadResult.fromJson(Map<String, dynamic> json) {
     final up = json['upload'] as List<dynamic>? ?? const [];
     final sk = json['skipped'] as List<dynamic>? ?? const [];
+    final rawTaggerStatus = _asString(json['taggerStatus']);
+    final rawTaggerQueueId = _asString(json['taggerQueueId']);
     return UploadResult(
       uploads: up
           .whereType<Map<String, dynamic>>()
@@ -1239,6 +1248,8 @@ class UploadResult {
           .whereType<Map<String, dynamic>>()
           .map(UploadSkippedItem.fromJson)
           .toList(),
+      taggerStatus: rawTaggerStatus.isEmpty ? null : rawTaggerStatus,
+      taggerQueueId: rawTaggerQueueId.isEmpty ? null : rawTaggerQueueId,
     );
   }
 }

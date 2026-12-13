@@ -1,8 +1,12 @@
 package com.kikite.kikite
 
+import android.Manifest
 import android.content.ComponentName
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.os.Build
+import androidx.core.app.ActivityCompat
+import androidx.core.content.ContextCompat
 import com.ryanheise.audioservice.AudioServiceActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
@@ -10,8 +14,11 @@ import io.flutter.plugin.common.MethodChannel
 class MainActivity : AudioServiceActivity() {
     private val deepLinkChannel = "kikite/deeplink"
     private val appIconChannel = "kikite/app_icon"
+    private val castPermissionsChannel = "com.kikite.kikite/cast_permissions"
+    private val reqNearbyWifiDevices = 4102
     private var methodChannel: MethodChannel? = null
     private var initialLink: String? = null
+    private var pendingNearbyWifiResult: MethodChannel.Result? = null
 
     private val launcherAliases = mapOf(
         "teal" to "com.kikite.kikite.LauncherTeal",
@@ -43,6 +50,49 @@ class MainActivity : AudioServiceActivity() {
             } else {
                 result.notImplemented()
             }
+        }
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, castPermissionsChannel).setMethodCallHandler { call, result ->
+            if (call.method == "ensureNearbyWifiPermission") {
+                ensureNearbyWifiPermission(result)
+            } else {
+                result.notImplemented()
+            }
+        }
+    }
+
+    private fun ensureNearbyWifiPermission(result: MethodChannel.Result) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
+            result.success(true)
+            return
+        }
+        val granted = ContextCompat.checkSelfPermission(
+            this,
+            Manifest.permission.NEARBY_WIFI_DEVICES,
+        ) == PackageManager.PERMISSION_GRANTED
+        if (granted) {
+            result.success(true)
+            return
+        }
+        pendingNearbyWifiResult?.success(false)
+        pendingNearbyWifiResult = result
+        ActivityCompat.requestPermissions(
+            this,
+            arrayOf(Manifest.permission.NEARBY_WIFI_DEVICES),
+            reqNearbyWifiDevices,
+        )
+    }
+
+    override fun onRequestPermissionsResult(
+        requestCode: Int,
+        permissions: Array<out String>,
+        grantResults: IntArray,
+    ) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode == reqNearbyWifiDevices) {
+            val granted = grantResults.isNotEmpty() &&
+                grantResults[0] == PackageManager.PERMISSION_GRANTED
+            pendingNearbyWifiResult?.success(granted)
+            pendingNearbyWifiResult = null
         }
     }
 

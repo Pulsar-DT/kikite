@@ -265,6 +265,8 @@ class PlaybackController {
   int _suppressIndexSyncDepth = 0;
   bool _recoveringError = false;
   bool _wasCastConnected = false;
+  bool _localPlayerHasQueue = false;
+  bool _castQueueDirtyForLocal = false;
   Duration _lastCastPosition = Duration.zero;
   bool _lastCastWasPlaying = false;
   int? _lastCastTrackIndex;
@@ -545,16 +547,18 @@ class PlaybackController {
       startIndex: startIdx >= 0 ? startIdx : 0,
       startPosition: resumePos,
       repeatMode: built.queue.repeatMode,
+      autoPlay: wasPlaying,
     );
     if (!ok) {
       _logger?.warn('[cast] Handoff Local -> Cast "${device.name}" failed');
       return false;
     }
     _wasCastConnected = true;
+    _castQueueDirtyForLocal = false;
     _emit(
       _state.copyWith(
         queue: !identical(built.queue, _state.queue) ? built.queue : null,
-        playing: true,
+        playing: wasPlaying && entries.isNotEmpty,
         buffering: false,
         position: resumePos,
         volume: cast.state.remoteVolume,
@@ -580,6 +584,7 @@ class PlaybackController {
       startIndex: built.queue.currentIndex >= 0 ? built.queue.currentIndex : 0,
       startPosition: _state.position,
       repeatMode: built.queue.repeatMode,
+      autoPlay: _state.playing,
     );
   }
 
@@ -653,8 +658,24 @@ class PlaybackController {
         duration: item == null ? Duration.zero : _trackDuration(item.track),
       ),
     );
+    final needsReload = _castQueueDirtyForLocal || !_localPlayerHasQueue;
     await _runSuppressedIndexSync(() async {
-      await _player.jumpToIndex(clampedIdx);
+      if (needsReload) {
+        final built = _buildSourcesForQueue(nextQueue);
+        if (built.sources.isNotEmpty) {
+          await _applyEngineSettings();
+          await _player.openPlaylist(
+            built.sources,
+            initialIndex: clampedIdx,
+            play: false,
+          );
+          _localPlayerHasQueue = true;
+          _castQueueDirtyForLocal = false;
+        }
+      } else {
+        await _player.jumpToIndex(clampedIdx);
+      }
+      await _player.setRepeatMode(nextQueue.repeatMode);
       if (position > Duration.zero) {
         try {
           await _player.seek(position);
@@ -769,6 +790,7 @@ class PlaybackController {
     );
 
     if (_isCasting) {
+      _castQueueDirtyForLocal = true;
       final cast = _cast!;
       final entries = await cast.buildQueueEntries(
         sources: sources,
@@ -792,6 +814,8 @@ class PlaybackController {
         play: true,
       ),
     );
+    _localPlayerHasQueue = true;
+    _castQueueDirtyForLocal = false;
     _maybeAutoExtend();
   }
 
@@ -972,6 +996,7 @@ class PlaybackController {
       '[queue] Enqueued ${appendedItems.length} track(s) at end (total=${nextQueue.items.length})',
     );
     if (_isCasting) {
+      _castQueueDirtyForLocal = true;
       await _syncQueueToCast(nextQueue);
       return;
     }
@@ -1034,6 +1059,7 @@ class PlaybackController {
       '(total=${nextQueue.items.length})',
     );
     if (_isCasting) {
+      _castQueueDirtyForLocal = true;
       await _syncQueueToCast(nextQueue);
       return;
     }
@@ -1069,6 +1095,12 @@ class PlaybackController {
           clearEffectiveQuality: true,
         ),
       );
+      if (_isCasting) {
+        _castQueueDirtyForLocal = true;
+        await _cast!.pause();
+        return;
+      }
+      _localPlayerHasQueue = false;
       await _player.stop();
       return;
     }
@@ -1084,6 +1116,13 @@ class PlaybackController {
           effectiveQuality: _resolvedQualityByUid[cur.uid],
         ),
       );
+    }
+
+    if (_isCasting) {
+      _castQueueDirtyForLocal = true;
+      await _syncQueueToCast(res.state);
+      _maybeAutoExtend();
+      return;
     }
 
     await _runSuppressedIndexSync(() async {
@@ -1104,6 +1143,11 @@ class PlaybackController {
     _emit(_state.copyWith(queue: res.state));
     _markQueueDirtyAndScheduleSync();
     _logger?.info('[queue] Reordered item $oldIndex -> $newIndex');
+    if (_isCasting) {
+      _castQueueDirtyForLocal = true;
+      await _syncQueueToCast(res.state);
+      return;
+    }
     await _runSuppressedIndexSync(
       () => _player.moveSource(oldIndex, newIndex),
     );
@@ -1121,6 +1165,11 @@ class PlaybackController {
     _logger?.info(
       '[queue] Cleared up-next after index=$curIdx (remaining=${res.state.items.length})',
     );
+    if (_isCasting) {
+      _castQueueDirtyForLocal = true;
+      await _syncQueueToCast(res.state);
+      return;
+    }
     await _runSuppressedIndexSync(() => _player.clearAfter(curIdx));
     await _syncReplayGain();
   }
@@ -1166,6 +1215,7 @@ class PlaybackController {
     _markQueueDirtyAndScheduleSync();
 
     if (_isCasting) {
+      _castQueueDirtyForLocal = true;
       final cast = _cast!;
       final entries = await cast.buildQueueEntries(
         sources: built.sources,
@@ -1176,6 +1226,7 @@ class PlaybackController {
         startIndex: built.queue.currentIndex >= 0 ? built.queue.currentIndex : 0,
         startPosition: _state.position,
         repeatMode: built.queue.repeatMode,
+        autoPlay: _state.playing,
       );
       return;
     }
@@ -1191,8 +1242,13 @@ class PlaybackController {
 
   Future<void> cycleRepeatMode() async {
     final nextMode = _state.queue.repeatMode.next;
-    _emit(_state.copyWith(queue: _state.queue.copyWith(repeatMode: nextMode)));
+    final nextQueue = _state.queue.copyWith(repeatMode: nextMode);
+    _emit(_state.copyWith(queue: nextQueue));
     _logger?.info('[queue] Repeat mode -> ${nextMode.name}');
+    if (_isCasting) {
+      await _syncQueueToCast(nextQueue);
+      return;
+    }
     await _player.setRepeatMode(nextMode);
   }
 
@@ -1486,6 +1542,8 @@ class PlaybackController {
             initialIndex: curIdx,
             play: wasPlaying,
           );
+          _localPlayerHasQueue = true;
+          _castQueueDirtyForLocal = false;
           if (!isAlignedTranscode && emitPos > Duration.zero) {
             if (_player.isStreamSeekable) {
               await _player.seek(emitPos);
@@ -1801,6 +1859,8 @@ class PlaybackController {
             initialIndex: built.queue.currentIndex,
             play: true,
           );
+          _localPlayerHasQueue = true;
+          _castQueueDirtyForLocal = false;
         });
       }
       return;
@@ -2313,6 +2373,8 @@ class PlaybackController {
           initialIndex: restored.currentIndex,
           play: false,
         );
+        _localPlayerHasQueue = true;
+        _castQueueDirtyForLocal = false;
         if (_disposed || _serverEpoch != epoch) return;
         if (resumePos > Duration.zero) {
           if (_isCurrentTrackTranscoded() && _canUseTranscodeOffset()) {

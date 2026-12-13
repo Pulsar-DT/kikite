@@ -231,8 +231,12 @@ class _CastSheetBodyState extends ConsumerState<_CastSheetBody> {
                     device: device,
                     onTap: () async {
                       AppHaptics.medium();
-                      await playbackCtrl.connectCastDevice(device);
-                      if (context.mounted) Navigator.of(context).pop();
+                      final connected = await playbackCtrl.connectCastDevice(
+                        device,
+                      );
+                      if (connected && context.mounted) {
+                        Navigator.of(context).pop();
+                      }
                     },
                   );
                 },

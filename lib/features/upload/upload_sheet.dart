@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:io';
+import 'dart:math';
 
 import 'package:file_selector/file_selector.dart';
 import 'package:flutter/foundation.dart';
@@ -15,6 +16,174 @@ import '../../core/api/subsonic_auth.dart';
 import '../../core/api/subsonic_client.dart';
 import '../../core/api/subsonic_models.dart';
 import '../../core/theme/tokens.dart';
+
+const Set<String> _kAudioExts = {
+  'flac',
+  'mp3',
+  'ogg',
+  'opus',
+  'm4a',
+  'aac',
+  'wav',
+  'aiff',
+  'ape',
+  'wv',
+  'dsf',
+};
+
+const Set<String> _kCompanionExts = {
+  'lrc',
+  'jpg',
+  'jpeg',
+  'png',
+  'webp',
+};
+
+const List<String> _kPickerExts = [
+  'flac',
+  'mp3',
+  'ogg',
+  'opus',
+  'm4a',
+  'aac',
+  'wav',
+  'aiff',
+  'ape',
+  'wv',
+  'dsf',
+  'zip',
+  'tar',
+  'gz',
+  'tgz',
+  'bz2',
+  'tbz2',
+  'lrc',
+  'jpg',
+  'jpeg',
+  'png',
+];
+
+bool _isDesktopPlatform() =>
+    !kIsWeb && (Platform.isLinux || Platform.isMacOS || Platform.isWindows);
+
+/// Formats a byte count into a human-readable file size string.
+String formatUploadBytes(int? bytes) {
+  if (bytes == null || bytes < 0) return '';
+  if (bytes < 1024) return '$bytes B';
+  if (bytes < 1024 * 1024) {
+    return '${(bytes / 1024).toStringAsFixed(1)} KB';
+  }
+  if (bytes < 1024 * 1024 * 1024) {
+    return '${(bytes / (1024 * 1024)).toStringAsFixed(1)} MB';
+  }
+  return '${(bytes / (1024 * 1024 * 1024)).toStringAsFixed(2)} GB';
+}
+
+enum UploadQueueStatus {
+  pending,
+  uploading,
+  queuedForBeets,
+  done,
+  skipped,
+  error,
+  cancelled,
+}
+
+/// A single queued file in the Music Upload dialog.
+class UploadQueueItem {
+  UploadQueueItem({
+    required this.id,
+    required this.filename,
+    this.relativePath,
+    this.sizeBytes,
+    this.xFile,
+    this.filePath,
+    this.status = UploadQueueStatus.pending,
+    this.sentBytes = 0,
+    this.totalBytes = 0,
+    this.statusDetail,
+  });
+
+  final String id;
+  final String filename;
+  final String? relativePath;
+  final int? sizeBytes;
+  final XFile? xFile;
+  final String? filePath;
+  UploadQueueStatus status;
+  int sentBytes;
+  int totalBytes;
+  String? statusDetail;
+
+  bool get isIngesting =>
+      status == UploadQueueStatus.uploading &&
+      totalBytes > 0 &&
+      sentBytes >= totalBytes;
+
+  double? get progress {
+    if (totalBytes <= 0) return null;
+    return (sentBytes / totalBytes).clamp(0.0, 1.0);
+  }
+
+  /// Folder portion of [relativePath] (without the filename), if present.
+  String? get relativeFolder {
+    final rp = relativePath;
+    if (rp == null || rp.isEmpty) return null;
+    final dir = p.posix.dirname(rp);
+    return (dir.isEmpty || dir == '.') ? null : dir;
+  }
+}
+
+/// Recursively collects audio, cover art, and `.lrc` files from [rootDir],
+/// preserving POSIX-style [UploadQueueItem.relativePath] rooted at the
+/// selected directory's own name.
+Future<List<UploadQueueItem>> collectUploadableFilesFromDirectory(
+  Directory rootDir,
+) async {
+  final rootName = p.basename(rootDir.path);
+  final rootAbs = rootDir.absolute.path;
+  final collected = <UploadQueueItem>[];
+
+  await for (final entity in rootDir.list(recursive: true, followLinks: false)) {
+    if (entity is! File) continue;
+    final relNative = p.relative(entity.absolute.path, from: rootAbs);
+    final segments = p.split(relNative);
+    if (segments.any((seg) => seg.startsWith('.'))) continue;
+
+    final ext = p.extension(entity.path).replaceFirst('.', '').toLowerCase();
+    if (!_kAudioExts.contains(ext) && !_kCompanionExts.contains(ext)) {
+      continue;
+    }
+
+    int? size;
+    try {
+      size = await entity.length();
+    } catch (_) {
+      size = null;
+    }
+
+    final relPosix = rootName.isNotEmpty
+        ? p.posix.joinAll([rootName, ...segments])
+        : p.posix.joinAll(segments);
+
+    collected.add(
+      UploadQueueItem(
+        id: '${entity.absolute.path}::$relPosix',
+        filename: p.basename(entity.path),
+        relativePath: relPosix,
+        sizeBytes: size,
+        filePath: entity.absolute.path,
+      ),
+    );
+  }
+
+  collected.sort(
+    (a, b) => (a.relativePath ?? a.filename).toLowerCase().compareTo(
+      (b.relativePath ?? b.filename).toLowerCase(),
+    ),
+  );
+  return collected;
+}
 
 void _invalidateLibraryCaches(WidgetRef ref, String serverId) {
   ref.read(serverCacheProvider).invalidate(serverId, 'homeFeed');
@@ -91,30 +260,38 @@ Future<void> showUploadDialog(
   BuildContext context,
   WidgetRef ref, {
   String? initialFolderId,
+  @visibleForTesting List<UploadQueueItem>? initialItems,
 }) async {
   await showDialog<void>(
     context: context,
-    builder: (_) => _UploadDialog(initialFolderId: initialFolderId),
+    builder: (_) => _UploadDialog(
+      initialFolderId: initialFolderId,
+      initialItems: initialItems,
+    ),
   );
 }
 
 class _UploadDialog extends ConsumerStatefulWidget {
-  const _UploadDialog({this.initialFolderId});
+  const _UploadDialog({this.initialFolderId, this.initialItems});
 
   final String? initialFolderId;
+  final List<UploadQueueItem>? initialItems;
 
   @override
   ConsumerState<_UploadDialog> createState() => _UploadDialogState();
 }
 
 class _UploadDialogState extends ConsumerState<_UploadDialog> {
-  final TextEditingController _pathsCtrl = TextEditingController();
-  final Map<String, XFile> _pickedFiles = {};
-  String? _selectedFolderId;
+  final List<UploadQueueItem> _queue = [];
+  String _selectedFolderId = '';
   bool _uploading = false;
+  bool _cancelled = false;
+  http.Client? _activeCancelClient;
   int _doneCount = 0;
   int _totalCount = 0;
-  final List<String> _logLines = [];
+  String? _summaryMessage;
+  bool _summaryIsError = false;
+  bool _summaryIsBeets = false;
   int _tab = 0; // 0 = Upload, 1 = Manage
   String? _actionStatus;
   int? _browsingLibId;
@@ -122,16 +299,22 @@ class _UploadDialogState extends ConsumerState<_UploadDialog> {
   bool _loadingAlbums = false;
   List<Album> _browsedAlbums = const [];
   int _browseSeq = 0;
+  int _itemSeq = 0;
 
   @override
   void initState() {
     super.initState();
     _selectedFolderId = widget.initialFolderId ?? '';
+    if (widget.initialItems != null) {
+      _queue.addAll(widget.initialItems!);
+    }
   }
 
   @override
   void dispose() {
-    _pathsCtrl.dispose();
+    _cancelled = true;
+    _activeCancelClient?.close();
+    _activeCancelClient = null;
     super.dispose();
   }
 
@@ -176,13 +359,7 @@ class _UploadDialogState extends ConsumerState<_UploadDialog> {
     try {
       await op(client);
       if (!mounted) return;
-      ref.read(serverCacheProvider).invalidate(srv.id, 'homeFeed');
-      ref.read(serverCacheProvider).invalidate(srv.id, 'libraryOverview');
-      ref.invalidate(onzokuUploadLibraryProvider);
-      ref.invalidate(onzokuAdminLibrariesProvider);
-      ref.invalidate(musicFoldersProvider);
-      ref.invalidate(homeFeedProvider);
-      ref.invalidate(libraryOverviewProvider);
+      _invalidateLibraryCaches(ref, srv.id);
       setState(() => _actionStatus = message);
     } on SubsonicException catch (e) {
       if (mounted) {
@@ -195,44 +372,54 @@ class _UploadDialogState extends ConsumerState<_UploadDialog> {
     }
   }
 
-  Future<void> _pickNativeFiles() async {
+  void _enqueueItems(List<UploadQueueItem> incoming) {
+    if (incoming.isEmpty || !mounted) return;
+    final existingIds = {for (final item in _queue) item.id};
+    final toAdd = <UploadQueueItem>[];
+    for (final item in incoming) {
+      if (existingIds.add(item.id)) {
+        toAdd.add(item);
+      }
+    }
+    if (toAdd.isEmpty) return;
+    setState(() {
+      _queue.addAll(toAdd);
+      _summaryMessage = null;
+    });
+  }
+
+  Future<void> _pickFiles() async {
     const audioGroup = XTypeGroup(
-      label: 'Audio & Archives',
-      extensions: [
-        'flac',
-        'mp3',
-        'ogg',
-        'opus',
-        'm4a',
-        'aac',
-        'wav',
-        'aiff',
-        'ape',
-        'wv',
-        'dsf',
-        'zip',
-        'tar',
-        'tgz',
-        'tbz2',
-      ],
+      label: 'Audio, Archives & Companion Files',
+      extensions: _kPickerExts,
     );
     try {
       final files = await openFiles(acceptedTypeGroups: const [audioGroup]);
       if (files.isNotEmpty && mounted) {
-        final keys = <String>[];
+        final items = <UploadQueueItem>[];
         for (final f in files) {
-          final key = f.path.isNotEmpty ? f.path : f.name;
-          if (key.isEmpty) continue;
-          _pickedFiles[key] = f;
-          keys.add(key);
+          final name = f.name.isNotEmpty
+              ? p.basename(f.name)
+              : (f.path.isNotEmpty ? p.basename(f.path) : '');
+          if (name.isEmpty) continue;
+          int? size;
+          try {
+            size = await f.length();
+          } catch (_) {
+            size = null;
+          }
+          final key = f.path.isNotEmpty ? f.path : '${name}_${++_itemSeq}';
+          items.add(
+            UploadQueueItem(
+              id: key,
+              filename: name,
+              sizeBytes: size,
+              xFile: f,
+              filePath: f.path.isNotEmpty ? f.path : null,
+            ),
+          );
         }
-        if (keys.isNotEmpty) {
-          setState(() {
-            final existing = _pathsCtrl.text.trim();
-            final added = keys.join('\n');
-            _pathsCtrl.text = existing.isEmpty ? added : '$existing\n$added';
-          });
-        }
+        _enqueueItems(items);
       }
       return;
     } catch (_) {
@@ -251,105 +438,342 @@ class _UploadDialogState extends ConsumerState<_UploadDialog> {
           if (res.exitCode == 0) {
             final raw = res.stdout.toString().trim();
             if (raw.isNotEmpty && mounted) {
-              setState(() {
-                final existing = _pathsCtrl.text.trim();
-                _pathsCtrl.text = existing.isEmpty ? raw : '$existing\n$raw';
-              });
+              final paths = raw
+                  .split('\n')
+                  .map((s) => s.trim())
+                  .where((s) => s.isNotEmpty);
+              final items = <UploadQueueItem>[];
+              for (final filePath in paths) {
+                final file = File(filePath);
+                int? size;
+                try {
+                  if (await file.exists()) size = await file.length();
+                } catch (_) {
+                  size = null;
+                }
+                items.add(
+                  UploadQueueItem(
+                    id: filePath,
+                    filename: p.basename(filePath),
+                    sizeBytes: size,
+                    filePath: filePath,
+                  ),
+                );
+              }
+              _enqueueItems(items);
             }
           }
           return;
-        } catch (_) {
-        }
+        } catch (_) {}
       }
     }
 
     if (mounted) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
-          content: Text(
-            'Native file dialog unavailable here — paste file paths below (one per line).',
-          ),
+          content: Text('File picker is unavailable on this system.'),
         ),
       );
     }
   }
 
+  Future<void> _pickFolder() async {
+    if (!_isDesktopPlatform()) return;
+    String? dirPath;
+    try {
+      dirPath = await getDirectoryPath(confirmButtonText: 'Add Folder');
+    } catch (_) {
+      dirPath = null;
+    }
+
+    if (dirPath == null && Platform.isLinux) {
+      for (final cmd in const [
+        ('kdialog', ['--getexistingdirectory']),
+        ('zenity', ['--file-selection', '--directory']),
+      ]) {
+        try {
+          final which = await Process.run('which', [cmd.$1]);
+          if (which.exitCode != 0) continue;
+          final res = await Process.run(cmd.$1, cmd.$2);
+          if (res.exitCode == 0) {
+            final raw = res.stdout.toString().trim();
+            if (raw.isNotEmpty) dirPath = raw;
+          }
+          break;
+        } catch (_) {}
+      }
+    }
+
+    if (dirPath == null || dirPath.isEmpty || !mounted) return;
+    final dir = Directory(dirPath);
+    if (!await dir.exists()) return;
+
+    final collected = await collectUploadableFilesFromDirectory(dir);
+    if (!mounted) return;
+    if (collected.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            'No supported audio, cover art, or .lrc files found in "${p.basename(dirPath)}".',
+          ),
+        ),
+      );
+      return;
+    }
+    _enqueueItems(collected);
+  }
+
+  void _cancelUpload() {
+    if (!_uploading) return;
+    setState(() => _cancelled = true);
+    _activeCancelClient?.close();
+    _activeCancelClient = null;
+  }
+
+  String _generateBatchId() {
+    final ts = DateTime.now().microsecondsSinceEpoch.toRadixString(36);
+    final rand = Random().nextInt(0xFFFFFF).toRadixString(36);
+    return 'batch-$ts-$rand';
+  }
+
+  String _resolveDestinationLabel(List<MusicFolder> folders, bool isOnzoku) {
+    if (_selectedFolderId.isEmpty) {
+      return isOnzoku ? 'Uploads folder' : 'server library';
+    }
+    for (final f in folders) {
+      if (f.id == _selectedFolderId) return f.name;
+    }
+    return isOnzoku ? 'Uploads folder' : 'server library';
+  }
+
   Future<void> _startUpload() async {
-    final paths = _pathsCtrl.text
-        .split('\n')
-        .map((s) => s.trim())
-        .where((s) => s.isNotEmpty)
+    final targets = _queue
+        .where(
+          (item) =>
+              item.status == UploadQueueStatus.pending ||
+              item.status == UploadQueueStatus.error ||
+              item.status == UploadQueueStatus.cancelled,
+        )
         .toList();
-    if (paths.isEmpty) return;
+    if (targets.isEmpty) return;
 
     final client = ref.read(subsonicClientProvider);
     final srv = ref.read(activeServerProvider);
     if (client == null || srv == null) return;
 
+    final folders = ref.read(musicFoldersProvider).asData?.value ?? const [];
+    final validIds = <String>{'', for (final f in folders) f.id};
+    final effectiveFolderId = validIds.contains(_selectedFolderId)
+        ? _selectedFolderId
+        : '';
+
+    final useBatch =
+        targets.length > 1 || targets.any((i) => i.relativePath != null);
+    final batchId = useBatch ? _generateBatchId() : null;
+
     setState(() {
       _uploading = true;
+      _cancelled = false;
       _doneCount = 0;
-      _totalCount = paths.length;
-      _logLines.clear();
+      _totalCount = targets.length;
+      _summaryMessage = null;
+      _summaryIsError = false;
+      _summaryIsBeets = false;
+      for (final item in targets) {
+        item.status = UploadQueueStatus.pending;
+        item.sentBytes = 0;
+        item.totalBytes = item.sizeBytes ?? 0;
+        item.statusDetail = null;
+      }
     });
 
-    for (final filePath in paths) {
-      final picked = _pickedFiles[filePath];
-      final name = picked != null && picked.name.isNotEmpty
-          ? p.basename(picked.name)
-          : p.basename(filePath);
+    var succeededCount = 0;
+    var uploadedTrackCount = 0;
+    var skippedCount = 0;
+    var failedCount = 0;
+    var anyBeetsQueued = false;
+
+    for (var i = 0; i < targets.length; i++) {
+      if (_cancelled || !mounted) break;
+      final item = targets[i];
+      final isLast = i == targets.length - 1;
+
+      setState(() {
+        item.status = UploadQueueStatus.uploading;
+        item.sentBytes = 0;
+        item.statusDetail = null;
+      });
+
+      final cancelClient = http.Client();
+      _activeCancelClient = cancelClient;
+      var lastProgressTick = 0;
+
       try {
-        final Uint8List bytes;
-        if (picked != null) {
-          bytes = await picked.readAsBytes();
-        } else if (kIsWeb) {
-          _logLines.add('SKIP $name: pick the file using Browse on Web');
-          continue;
-        } else {
-          final file = File(filePath);
+        final Stream<List<int>> stream;
+        final int length;
+        if (item.xFile != null) {
+          length = await item.xFile!.length();
+          stream = item.xFile!.openRead();
+        } else if (!kIsWeb && item.filePath != null) {
+          final file = File(item.filePath!);
           if (!await file.exists()) {
-            _logLines.add('SKIP $name: file does not exist');
+            setState(() {
+              item.status = UploadQueueStatus.error;
+              item.statusDetail = 'File does not exist';
+            });
+            failedCount++;
             continue;
           }
-          bytes = await file.readAsBytes();
+          length = await file.length();
+          stream = file.openRead();
+        } else {
+          setState(() {
+            item.status = UploadQueueStatus.error;
+            item.statusDetail = 'Cannot read file stream';
+          });
+          failedCount++;
+          continue;
         }
+
+        if (mounted) {
+          setState(() => item.totalBytes = length);
+        }
+
         final res = await client.uploadFile(
-          filename: name,
-          bytes: bytes,
-          folderId: _selectedFolderId,
+          filename: item.filename,
+          byteStream: stream,
+          length: length,
+          folderId: effectiveFolderId.isEmpty ? null : effectiveFolderId,
+          cancelClient: cancelClient,
+          relativePath: item.relativePath,
+          batchId: batchId,
+          batchComplete: batchId != null && isLast,
+          onProgress: (sent, total) {
+            if (!mounted) return;
+            final now = DateTime.now().millisecondsSinceEpoch;
+            if (sent >= total || now - lastProgressTick >= 50) {
+              lastProgressTick = now;
+              setState(() {
+                item.sentBytes = sent;
+                item.totalBytes = total;
+              });
+            }
+          },
         );
-        for (final up in res.uploads) {
-          _logLines.add(
-            'OK ${up.title.isNotEmpty ? up.title : name} (${up.suffix.toUpperCase()})',
-          );
-        }
-        for (final sk in res.skipped) {
-          _logLines.add('SKIP ${sk.name}: ${sk.reason}');
-        }
-        if (res.uploads.isEmpty && res.skipped.isEmpty) {
-          _logLines.add('OK $name uploaded');
+
+        if (!mounted) break;
+        if (res.taggerStatus == 'queued') {
+          anyBeetsQueued = true;
+          succeededCount++;
+          uploadedTrackCount +=
+              res.uploads.isNotEmpty ? res.uploads.length : 1;
+          setState(() {
+            item.status = UploadQueueStatus.queuedForBeets;
+            item.sentBytes = item.totalBytes;
+          });
+        } else if (res.uploads.isEmpty && res.skipped.isNotEmpty) {
+          skippedCount++;
+          setState(() {
+            item.status = UploadQueueStatus.skipped;
+            item.statusDetail = res.skipped
+                .map((s) => s.reason)
+                .where((r) => r.isNotEmpty)
+                .join(', ');
+          });
+        } else {
+          succeededCount++;
+          uploadedTrackCount +=
+              res.uploads.isNotEmpty ? res.uploads.length : 1;
+          setState(() {
+            item.status = UploadQueueStatus.done;
+            item.sentBytes = item.totalBytes;
+          });
         }
       } on SubsonicException catch (e) {
-        _logLines.add('FAIL $name: ${e.message}');
-      } catch (e) {
-        _logLines.add('FAIL $name: $e');
-      } finally {
+        if (_cancelled) {
+          if (mounted) {
+            setState(() {
+              item.status = UploadQueueStatus.cancelled;
+              item.statusDetail = 'Cancelled';
+            });
+          }
+          break;
+        }
+        failedCount++;
         if (mounted) {
           setState(() {
-            _doneCount++;
+            item.status = UploadQueueStatus.error;
+            item.statusDetail = e.message;
           });
+        }
+      } catch (e) {
+        if (_cancelled) {
+          if (mounted) {
+            setState(() {
+              item.status = UploadQueueStatus.cancelled;
+              item.statusDetail = 'Cancelled';
+            });
+          }
+          break;
+        }
+        failedCount++;
+        if (mounted) {
+          setState(() {
+            item.status = UploadQueueStatus.error;
+            item.statusDetail = e.toString();
+          });
+        }
+      } finally {
+        cancelClient.close();
+        if (_activeCancelClient == cancelClient) {
+          _activeCancelClient = null;
+        }
+        if (mounted) {
+          setState(() => _doneCount++);
         }
       }
     }
 
     if (!mounted) return;
-    ref.read(serverCacheProvider).invalidate(srv.id, 'homeFeed');
-    ref.read(serverCacheProvider).invalidate(srv.id, 'libraryOverview');
-    ref.invalidate(homeFeedProvider);
-    ref.invalidate(libraryOverviewProvider);
-    ref.invalidate(onzokuUploadLibraryProvider);
-    ref.invalidate(onzokuAdminLibrariesProvider);
-    setState(() => _uploading = false);
+    if (succeededCount > 0) {
+      _invalidateLibraryCaches(ref, srv.id);
+    }
+
+    final destLabel = _resolveDestinationLabel(folders, srv.isOnzoku);
+    final trackWord = uploadedTrackCount == 1 ? 'track' : 'tracks';
+    String summary;
+    var isErr = false;
+    var isBeets = false;
+
+    if (_cancelled) {
+      summary = 'Upload cancelled ($succeededCount of ${targets.length} completed)';
+      isErr = succeededCount == 0;
+    } else if (failedCount > 0 && succeededCount == 0 && skippedCount == 0) {
+      summary =
+          'Upload failed ($failedCount ${failedCount == 1 ? 'file' : 'files'} failed)';
+      isErr = true;
+    } else if (anyBeetsQueued) {
+      isBeets = true;
+      summary =
+          'Uploaded $uploadedTrackCount $trackWord — queued for Beets auto-tagging'
+          '${failedCount > 0 ? ' ($failedCount failed)' : ''}';
+    } else if (succeededCount > 0) {
+      summary =
+          'Uploaded $uploadedTrackCount $trackWord to $destLabel — library updated'
+          '${failedCount > 0 ? ' ($failedCount failed)' : ''}';
+    } else if (skippedCount > 0) {
+      summary =
+          'Skipped $skippedCount ${skippedCount == 1 ? 'file' : 'files'}';
+    } else {
+      summary = 'Upload finished';
+    }
+
+    setState(() {
+      _uploading = false;
+      _summaryMessage = summary;
+      _summaryIsError = isErr;
+      _summaryIsBeets = isBeets;
+    });
   }
 
   @override
@@ -359,6 +783,14 @@ class _UploadDialogState extends ConsumerState<_UploadDialog> {
     final isOnzoku = srv?.isOnzoku == true;
     final isAdmin = srv?.isAdmin == true;
     final foldersAsync = ref.watch(musicFoldersProvider);
+    final pendingCount = _queue
+        .where(
+          (i) =>
+              i.status == UploadQueueStatus.pending ||
+              i.status == UploadQueueStatus.error ||
+              i.status == UploadQueueStatus.cancelled,
+        )
+        .length;
 
     return Dialog(
       backgroundColor: c.elevated,
@@ -366,7 +798,7 @@ class _UploadDialogState extends ConsumerState<_UploadDialog> {
         borderRadius: BorderRadius.circular(AppTokens.radiusXl),
       ),
       child: ConstrainedBox(
-        constraints: const BoxConstraints(maxWidth: 560, maxHeight: 640),
+        constraints: const BoxConstraints(maxWidth: 600, maxHeight: 680),
         child: Padding(
           padding: const EdgeInsets.all(AppTokens.spaceLg),
           child: Column(
@@ -377,12 +809,16 @@ class _UploadDialogState extends ConsumerState<_UploadDialog> {
                 children: [
                   Icon(LucideIcons.upload, size: 18, color: c.accent),
                   const SizedBox(width: 8),
-                  Text(
-                    isOnzoku ? 'Upload & manage music' : 'Upload music',
-                    style: Theme.of(context).textTheme.titleMedium,
+                  Expanded(
+                    child: Text(
+                      isOnzoku ? 'Upload & manage music' : 'Upload music',
+                      style: Theme.of(context).textTheme.titleMedium,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
                   ),
-                  const Spacer(),
                   IconButton(
+                    tooltip: 'Close',
                     onPressed:
                         _uploading ? null : () => Navigator.of(context).pop(),
                     icon: const Icon(LucideIcons.x, size: 18),
@@ -421,8 +857,18 @@ class _UploadDialogState extends ConsumerState<_UploadDialog> {
                     // '' sends no sid: the server picks its default (Onzoku:
                     // the caller's own upload library). Library ids below are
                     // resolved by Onzoku as that library's root.
+                    final validIds = <String>{
+                      '',
+                      for (final f in folders) f.id,
+                    };
+                    final effectiveValue = validIds.contains(_selectedFolderId)
+                        ? _selectedFolderId
+                        : '';
                     return DropdownButtonFormField<String>(
-                      initialValue: _selectedFolderId,
+                      key: ValueKey(
+                        'upload-folder-$effectiveValue-${folders.length}',
+                      ),
+                      initialValue: effectiveValue,
                       decoration: const InputDecoration(
                         labelText: 'Upload destination',
                       ),
@@ -440,31 +886,183 @@ class _UploadDialogState extends ConsumerState<_UploadDialog> {
                       ],
                       onChanged: _uploading
                           ? null
-                          : (v) => setState(() => _selectedFolderId = v),
+                          : (v) => setState(() => _selectedFolderId = v ?? ''),
                     );
                   },
                 ),
                 const SizedBox(height: AppTokens.spaceMd),
-                TextField(
-                  controller: _pathsCtrl,
-                  maxLines: 4,
-                  enabled: !_uploading,
-                  decoration: const InputDecoration(
-                    labelText: 'Audio file or archive paths (one per line)',
-                    hintText: '/path/to/track.flac\n/path/to/album.zip',
-                  ),
-                ),
-                const SizedBox(height: AppTokens.spaceSm),
-                Row(
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
+                  crossAxisAlignment: WrapCrossAlignment.center,
                   children: [
                     OutlinedButton.icon(
-                      onPressed: _uploading ? null : _pickNativeFiles,
-                      icon: const Icon(LucideIcons.folderOpen, size: 15),
-                      label: const Text('Browse…'),
+                      onPressed: _uploading ? null : _pickFiles,
+                      icon: const Icon(LucideIcons.filePlus, size: 15),
+                      label: const Text('Add Files'),
                     ),
+                    if (_isDesktopPlatform())
+                      OutlinedButton.icon(
+                        onPressed: _uploading ? null : _pickFolder,
+                        icon: const Icon(LucideIcons.folderPlus, size: 15),
+                        label: const Text('Add Folder'),
+                      ),
+                    if (_queue.isNotEmpty && !_uploading)
+                      TextButton(
+                        onPressed: () => setState(() {
+                          _queue.clear();
+                          _summaryMessage = null;
+                        }),
+                        child: Text(
+                          'Clear all',
+                          style: TextStyle(color: c.dim, fontSize: 12.5),
+                        ),
+                      ),
+                  ],
+                ),
+                const SizedBox(height: AppTokens.spaceSm),
+                Flexible(
+                  child: _queue.isEmpty
+                      ? Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: AppTokens.spaceLg,
+                            vertical: AppTokens.spaceXl,
+                          ),
+                          decoration: BoxDecoration(
+                            color: c.card,
+                            borderRadius: BorderRadius.circular(
+                              AppTokens.radiusMd,
+                            ),
+                            border: Border.all(color: c.line),
+                          ),
+                          child: Column(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Icon(
+                                LucideIcons.uploadCloud,
+                                size: 28,
+                                color: c.faint,
+                              ),
+                              const SizedBox(height: 8),
+                              Text(
+                                'No files queued yet',
+                                style: TextStyle(
+                                  fontWeight: FontWeight.w600,
+                                  fontSize: 13.5,
+                                  color: c.text,
+                                ),
+                              ),
+                              const SizedBox(height: 4),
+                              Text(
+                                'Add audio tracks, archives (.zip, .tar.gz, .tar.bz2), cover art, or .lrc lyrics.',
+                                textAlign: TextAlign.center,
+                                style: TextStyle(fontSize: 12, color: c.dim),
+                              ),
+                            ],
+                          ),
+                        )
+                      : Container(
+                          constraints: const BoxConstraints(maxHeight: 280),
+                          decoration: BoxDecoration(
+                            color: c.card,
+                            borderRadius: BorderRadius.circular(
+                              AppTokens.radiusMd,
+                            ),
+                            border: Border.all(color: c.line),
+                          ),
+                          child: ListView.separated(
+                            shrinkWrap: true,
+                            padding: const EdgeInsets.symmetric(vertical: 4),
+                            itemCount: _queue.length,
+                            separatorBuilder: (_, _) =>
+                                Divider(height: 1, color: c.line),
+                            itemBuilder: (context, idx) {
+                              final item = _queue[idx];
+                              return _UploadQueueTile(
+                                item: item,
+                                canRemove:
+                                    !_uploading &&
+                                    item.status != UploadQueueStatus.uploading,
+                                onRemove: () => setState(() {
+                                  _queue.removeAt(idx);
+                                }),
+                              );
+                            },
+                          ),
+                        ),
+                ),
+                if (_summaryMessage != null) ...[
+                  const SizedBox(height: AppTokens.spaceSm),
+                  Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 12,
+                      vertical: 8,
+                    ),
+                    decoration: BoxDecoration(
+                      color: _summaryIsError
+                          ? c.err.withValues(alpha: 0.14)
+                          : (_summaryIsBeets
+                                ? c.accent.withValues(alpha: 0.16)
+                                : c.ok.withValues(alpha: 0.14)),
+                      borderRadius: BorderRadius.circular(AppTokens.radiusMd),
+                      border: Border.all(
+                        color: _summaryIsError
+                            ? c.err.withValues(alpha: 0.35)
+                            : (_summaryIsBeets
+                                  ? c.accent.withValues(alpha: 0.4)
+                                  : c.ok.withValues(alpha: 0.35)),
+                      ),
+                    ),
+                    child: Row(
+                      children: [
+                        Icon(
+                          _summaryIsError
+                              ? LucideIcons.circleAlert
+                              : (_summaryIsBeets
+                                    ? LucideIcons.sparkles
+                                    : LucideIcons.circleCheck),
+                          size: 15,
+                          color: _summaryIsError
+                              ? c.err
+                              : (_summaryIsBeets ? c.accent : c.ok),
+                        ),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: Text(
+                            _summaryMessage!,
+                            style: TextStyle(
+                              fontSize: 12.5,
+                              fontWeight: FontWeight.w500,
+                              color: c.text,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+                const SizedBox(height: AppTokens.spaceMd),
+                Row(
+                  children: [
+                    if (_queue.isNotEmpty)
+                      Text(
+                        '${_queue.length} ${_queue.length == 1 ? 'file' : 'files'}',
+                        style: TextStyle(fontSize: 12, color: c.dim),
+                      ),
                     const Spacer(),
+                    if (_uploading) ...[
+                      OutlinedButton.icon(
+                        onPressed: _cancelled ? null : _cancelUpload,
+                        icon: const Icon(LucideIcons.x, size: 15),
+                        label: Text(_cancelled ? 'Cancelling…' : 'Cancel'),
+                      ),
+                      const SizedBox(width: 8),
+                    ],
                     FilledButton.icon(
-                      onPressed: _uploading ? null : _startUpload,
+                      onPressed:
+                          (_uploading || pendingCount == 0)
+                              ? null
+                              : _startUpload,
                       icon: const Icon(LucideIcons.uploadCloud, size: 16),
                       label: Text(
                         _uploading
@@ -474,14 +1072,6 @@ class _UploadDialogState extends ConsumerState<_UploadDialog> {
                     ),
                   ],
                 ),
-                if (_uploading && _totalCount > 0) ...[
-                  const SizedBox(height: AppTokens.spaceSm),
-                  LinearProgressIndicator(value: _doneCount / _totalCount),
-                ],
-                if (_logLines.isNotEmpty) ...[
-                  const SizedBox(height: AppTokens.spaceMd),
-                  _UploadLogView(lines: _logLines),
-                ],
               ] else
                 Flexible(
                   child: _ManageUploadsPane(
@@ -498,6 +1088,180 @@ class _UploadDialogState extends ConsumerState<_UploadDialog> {
             ],
           ),
         ),
+      ),
+    );
+  }
+}
+
+class _UploadQueueTile extends StatelessWidget {
+  const _UploadQueueTile({
+    required this.item,
+    required this.canRemove,
+    required this.onRemove,
+  });
+
+  final UploadQueueItem item;
+  final bool canRemove;
+  final VoidCallback onRemove;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.colors;
+    final folder = item.relativeFolder;
+    final sizeLabel = formatUploadBytes(
+      item.totalBytes > 0 ? item.totalBytes : item.sizeBytes,
+    );
+    final isUploading = item.status == UploadQueueStatus.uploading;
+    final progress = item.progress;
+    final pct = progress != null ? (progress * 100).round() : null;
+
+    final (pillLabel, pillBg, pillFg) = switch (item.status) {
+      UploadQueueStatus.pending => (
+        'Pending',
+        c.text.withValues(alpha: 0.08),
+        c.dim,
+      ),
+      UploadQueueStatus.uploading => (
+        item.isIngesting ? 'Ingesting…' : 'Uploading',
+        c.accentDim,
+        c.accent,
+      ),
+      UploadQueueStatus.queuedForBeets => (
+        'Queued for Beets',
+        c.accent.withValues(alpha: 0.16),
+        c.accent,
+      ),
+      UploadQueueStatus.done => (
+        'Done',
+        c.ok.withValues(alpha: 0.16),
+        c.ok,
+      ),
+      UploadQueueStatus.skipped => (
+        'Skipped',
+        c.warn.withValues(alpha: 0.16),
+        c.warn,
+      ),
+      UploadQueueStatus.error => (
+        'Error',
+        c.err.withValues(alpha: 0.16),
+        c.err,
+      ),
+      UploadQueueStatus.cancelled => (
+        'Cancelled',
+        c.warn.withValues(alpha: 0.16),
+        c.warn,
+      ),
+    };
+
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            children: [
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      item.filename,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: 13,
+                        fontWeight: FontWeight.w600,
+                        color: c.text,
+                      ),
+                    ),
+                    if (folder != null || sizeLabel.isNotEmpty)
+                      Text(
+                        [
+                          ?folder,
+                          if (sizeLabel.isNotEmpty) sizeLabel,
+                        ].join(' · '),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(fontSize: 11.5, color: c.dim),
+                      ),
+                  ],
+                ),
+              ),
+              const SizedBox(width: 8),
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                decoration: BoxDecoration(
+                  color: pillBg,
+                  borderRadius: BorderRadius.circular(999),
+                ),
+                child: Text(
+                  pillLabel,
+                  style: TextStyle(
+                    fontSize: 11,
+                    fontWeight: FontWeight.w600,
+                    color: pillFg,
+                  ),
+                ),
+              ),
+              if (canRemove) ...[
+                const SizedBox(width: 4),
+                IconButton(
+                  tooltip: 'Remove ${item.filename}',
+                  visualDensity: VisualDensity.compact,
+                  constraints: const BoxConstraints(
+                    minWidth: 28,
+                    minHeight: 28,
+                  ),
+                  padding: EdgeInsets.zero,
+                  onPressed: onRemove,
+                  icon: Icon(LucideIcons.x, size: 15, color: c.dim),
+                ),
+              ],
+            ],
+          ),
+          if (isUploading) ...[
+            const SizedBox(height: 6),
+            Row(
+              children: [
+                Expanded(
+                  child: ClipRRect(
+                    borderRadius: BorderRadius.circular(999),
+                    child: LinearProgressIndicator(
+                      minHeight: 5,
+                      value: item.isIngesting ? null : progress,
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Text(
+                  item.isIngesting
+                      ? 'Ingesting…'
+                      : (pct != null ? '$pct%' : '…'),
+                  style: TextStyle(
+                    fontSize: 11,
+                    fontWeight: FontWeight.w600,
+                    color: c.accent,
+                  ),
+                ),
+              ],
+            ),
+          ],
+          if (item.statusDetail != null &&
+              item.statusDetail!.isNotEmpty &&
+              (item.status == UploadQueueStatus.error ||
+                  item.status == UploadQueueStatus.skipped)) ...[
+            const SizedBox(height: 4),
+            Text(
+              item.statusDetail!,
+              maxLines: 2,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                fontSize: 11.5,
+                color: item.status == UploadQueueStatus.error ? c.err : c.warn,
+              ),
+            ),
+          ],
+        ],
       ),
     );
   }
@@ -901,6 +1665,18 @@ class _ShareUploadDialogState extends ConsumerState<_ShareUploadDialog> {
       _logLines.clear();
     });
 
+    final folders = ref.read(musicFoldersProvider).asData?.value ?? const [];
+    final showDefault = srv.isOnzoku;
+    final validIds = <String>{
+      if (showDefault) '',
+      for (final f in folders) f.id,
+    };
+    final effectiveFolderId = validIds.contains(_selectedFolderId)
+        ? _selectedFolderId
+        : (showDefault
+              ? ''
+              : (folders.isNotEmpty ? folders.first.id : ''));
+
     final ownedHttp = widget.httpClient == null;
     final downloader = widget.httpClient ?? http.Client();
     final uploadedIds = <String>[];
@@ -931,7 +1707,7 @@ class _ShareUploadDialogState extends ConsumerState<_ShareUploadDialog> {
           final res = await client.uploadFile(
             filename: filename,
             bytes: dlResp.bodyBytes,
-            folderId: _selectedFolderId.isEmpty ? null : _selectedFolderId,
+            folderId: effectiveFolderId.isEmpty ? null : effectiveFolderId,
           );
           for (final up in res.uploads) {
             if (up.id.isNotEmpty) uploadedIds.add(up.id);
@@ -1039,13 +1815,20 @@ class _ShareUploadDialogState extends ConsumerState<_ShareUploadDialog> {
                 data: (folders) {
                   if (folders.isEmpty) return const SizedBox.shrink();
                   final showDefault = srv?.isOnzoku == true;
-                  if (!showDefault && _selectedFolderId.isEmpty) {
-                    _selectedFolderId = folders.first.id;
-                  }
+                  final validIds = <String>{
+                    if (showDefault) '',
+                    for (final f in folders) f.id,
+                  };
+                  final effectiveValue = validIds.contains(_selectedFolderId)
+                      ? _selectedFolderId
+                      : (showDefault ? '' : folders.first.id);
                   return Padding(
                     padding: const EdgeInsets.only(bottom: AppTokens.spaceSm),
                     child: DropdownButtonFormField<String>(
-                      initialValue: _selectedFolderId,
+                      key: ValueKey(
+                        'share-folder-$effectiveValue-${folders.length}',
+                      ),
+                      initialValue: effectiveValue,
                       decoration: const InputDecoration(
                         labelText: 'Destination folder',
                       ),

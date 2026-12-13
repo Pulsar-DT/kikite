@@ -88,6 +88,7 @@ class CastQueueEntry {
     this.duration,
     this.trackNumber,
     this.discNumber,
+    this.autoPlay = true,
   });
 
   final String trackUid;
@@ -100,6 +101,21 @@ class CastQueueEntry {
   final Duration? duration;
   final int? trackNumber;
   final int? discNumber;
+  final bool autoPlay;
+
+  CastQueueEntry copyWith({bool? autoPlay}) => CastQueueEntry(
+    trackUid: trackUid,
+    title: title,
+    artist: artist,
+    album: album,
+    streamUrl: streamUrl,
+    contentType: contentType,
+    artworkUrl: artworkUrl,
+    duration: duration,
+    trackNumber: trackNumber,
+    discNumber: discNumber,
+    autoPlay: autoPlay ?? this.autoPlay,
+  );
 }
 
 abstract class CastBridge {

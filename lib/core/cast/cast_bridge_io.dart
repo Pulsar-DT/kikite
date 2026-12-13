@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:io';
 
+import 'package:flutter/services.dart';
 import 'package:flutter_chrome_cast/flutter_chrome_cast.dart';
 
 import '../audio/queue_engine.dart';
@@ -23,9 +24,16 @@ class MobileCastBridge implements CastBridge {
   final StreamController<CastMediaStatusSnapshot?> _mediaCtrl =
       StreamController<CastMediaStatusSnapshot?>.broadcast();
 
+  static const MethodChannel _permissionsChannel = MethodChannel(
+    'com.kikite.kikite/cast_permissions',
+  );
+  static const Duration _connectTimeout = Duration(seconds: 15);
+
   final List<StreamSubscription<Object?>> _subs = [];
   List<String> _loadedTrackUids = const [];
   List<GoogleCastQueueItem> _latestRemoteQueue = const [];
+  CastConnectionPhase _latestPhase = CastConnectionPhase.disconnected;
+  String? _latestDeviceId;
   bool _initialized = false;
 
   @override
@@ -98,10 +106,13 @@ class MobileCastBridge implements CastBridge {
                     : 'Cast device',
                 modelName: dev.modelName,
               );
+        final phase = _mapConnectionState(session?.connectionState);
+        _latestPhase = phase;
+        _latestDeviceId = mappedDevice?.id;
         if (!_sessionCtrl.isClosed) {
           _sessionCtrl.add(
             CastSessionSnapshot(
-              phase: _mapConnectionState(session?.connectionState),
+              phase: phase,
               device: mappedDevice,
               volume: (session?.currentDeviceVolume ?? 1.0).clamp(0.0, 1.0),
               muted: session?.currentDeviceMuted ?? false,
@@ -160,9 +171,31 @@ class MobileCastBridge implements CastBridge {
     return null;
   }
 
+  Future<bool> _ensureAndroidNearbyWifiPermission() async {
+    if (!Platform.isAndroid) return true;
+    try {
+      final granted = await _permissionsChannel.invokeMethod<bool>(
+        'ensureNearbyWifiPermission',
+      );
+      return granted ?? true;
+    } on MissingPluginException {
+      return true;
+    } on PlatformException {
+      return true;
+    }
+  }
+
   @override
   Future<void> startDiscovery({bool activeScan = false}) async {
     await initialize();
+    if (Platform.isAndroid) {
+      final granted = await _ensureAndroidNearbyWifiPermission();
+      if (!granted) {
+        throw StateError(
+          'Nearby Wi-Fi devices permission is required to discover Cast devices.',
+        );
+      }
+    }
     await GoogleCastDiscoveryManager.instance.startDiscovery(
       activeScan: activeScan,
     );
@@ -179,7 +212,47 @@ class MobileCastBridge implements CastBridge {
     await initialize();
     final raw = _devicesById[device.id];
     if (raw == null) return false;
-    return GoogleCastSessionManager.instance.startSessionWithDevice(raw);
+    if (_latestPhase == CastConnectionPhase.connected &&
+        _latestDeviceId == device.id) {
+      return true;
+    }
+
+    final completer = Completer<bool>();
+    var sawConnecting = false;
+    final sub = _sessionCtrl.stream.listen(
+      (snap) {
+        if (completer.isCompleted) return;
+        if (snap.phase == CastConnectionPhase.connected) {
+          completer.complete(true);
+        } else if (snap.phase == CastConnectionPhase.connecting) {
+          sawConnecting = true;
+        } else if (snap.phase == CastConnectionPhase.disconnected &&
+            sawConnecting) {
+          completer.complete(false);
+        }
+      },
+      onError: (_) {
+        if (!completer.isCompleted) {
+          completer.complete(false);
+        }
+      },
+    );
+
+    try {
+      final started =
+          await GoogleCastSessionManager.instance.startSessionWithDevice(raw);
+      if (!started) return false;
+      if (_latestPhase == CastConnectionPhase.connected &&
+          _latestDeviceId == device.id) {
+        return true;
+      }
+      return await completer.future.timeout(
+        _connectTimeout,
+        onTimeout: () => false,
+      );
+    } finally {
+      await sub.cancel();
+    }
   }
 
   @override
@@ -206,6 +279,7 @@ class MobileCastBridge implements CastBridge {
     final castItems = [
       for (final item in items)
         GoogleCastQueueItem(
+          autoPlay: item.autoPlay,
           mediaInformation: GoogleCastMediaInformation(
             contentId: item.trackUid,
             streamType: CastMediaStreamType.buffered,
@@ -227,14 +301,6 @@ class MobileCastBridge implements CastBridge {
           ),
         ),
     ];
-
-    if (castItems.length == 1) {
-      await GoogleCastRemoteMediaClient.instance.loadMedia(
-        castItems.first.mediaInformation,
-        playPosition: startPosition,
-      );
-      return;
-    }
 
     await GoogleCastRemoteMediaClient.instance.queueLoadItems(
       castItems,

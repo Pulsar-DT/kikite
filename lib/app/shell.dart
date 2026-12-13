@@ -382,8 +382,15 @@ class _AppShellState extends ConsumerState<AppShell> {
       ),
     );
     final palette = ref.watch(ambiencePaletteProvider);
-    final castConnected = ref.watch(
-      castProvider.select((s) => s.isConnected),
+    final castInfo = ref.watch(
+      castProvider.select(
+        (s) => (
+          supported: s.isSupported,
+          connected: s.isConnected,
+          connecting: s.isConnecting,
+          deviceName: s.connectedDevice?.name,
+        ),
+      ),
     );
     final availableUpdate = kIsWeb
         ? null
@@ -520,7 +527,8 @@ class _AppShellState extends ConsumerState<AppShell> {
                 canGoForward: navHistory.canGoForward,
                 showSearchBar: shellSettings.showDesktopTopSearchBar,
                 rightPanelOpen: showRightPanel,
-                castConnected: castConnected,
+                castSupported: castInfo.supported,
+                castConnected: castInfo.connected,
                 activeServer: srvInfo.activeServer,
                 reachable: srvInfo.reachable,
                 serverLocked: serverLocked,
@@ -641,6 +649,20 @@ class _AppShellState extends ConsumerState<AppShell> {
                   size: 19,
                 ),
               ),
+            if (castInfo.supported)
+              IconButton(
+                tooltip: castInfo.connected && castInfo.deviceName != null
+                    ? 'Casting to ${castInfo.deviceName}'
+                    : 'Cast to device',
+                onPressed: () => unawaited(showCastSheet(context, ref)),
+                icon: Icon(
+                  LucideIcons.cast,
+                  size: 20,
+                  color: (castInfo.connected || castInfo.connecting)
+                      ? c.accent
+                      : null,
+                ),
+              ),
             IconButton(
               tooltip: 'Settings',
               onPressed: () => context.push('/settings'),
@@ -651,6 +673,11 @@ class _AppShellState extends ConsumerState<AppShell> {
         body: Column(
           children: [
             Expanded(child: mobileBody),
+            if (castInfo.supported && castInfo.connected)
+              _CastingStatusStrip(
+                deviceName: castInfo.deviceName ?? 'Chromecast',
+                onTap: () => unawaited(showCastSheet(context, ref)),
+              ),
             const MiniPlayerCard(),
           ],
         ),
@@ -686,6 +713,7 @@ class _DesktopTopBar extends StatefulWidget {
     required this.canGoForward,
     required this.showSearchBar,
     required this.rightPanelOpen,
+    required this.castSupported,
     required this.castConnected,
     required this.activeServer,
     required this.reachable,
@@ -704,6 +732,7 @@ class _DesktopTopBar extends StatefulWidget {
   final bool canGoForward;
   final bool showSearchBar;
   final bool rightPanelOpen;
+  final bool castSupported;
   final bool castConnected;
   final ServerConfig? activeServer;
   final bool reachable;
@@ -901,18 +930,19 @@ class _DesktopTopBarState extends State<_DesktopTopBar> {
           Row(
             mainAxisSize: MainAxisSize.min,
             children: [
-              IconButton(
-                tooltip: widget.castConnected
-                    ? 'Casting active'
-                    : 'Cast to device',
-                visualDensity: VisualDensity.compact,
-                onPressed: widget.onOpenCast,
-                icon: Icon(
-                  LucideIcons.cast,
-                  size: 16,
-                  color: widget.castConnected ? c.accent : c.dim,
+              if (widget.castSupported)
+                IconButton(
+                  tooltip: widget.castConnected
+                      ? 'Casting active'
+                      : 'Cast to device',
+                  visualDensity: VisualDensity.compact,
+                  onPressed: widget.onOpenCast,
+                  icon: Icon(
+                    LucideIcons.cast,
+                    size: 16,
+                    color: widget.castConnected ? c.accent : c.dim,
+                  ),
                 ),
-              ),
               IconButton(
                 tooltip: widget.rightPanelOpen
                     ? 'Hide Queue & Lyrics panel (Q)'
@@ -2050,6 +2080,54 @@ class _SidebarNavItem extends StatelessWidget {
                   ],
                 ),
               ),
+      ),
+    );
+  }
+}
+
+class _CastingStatusStrip extends StatelessWidget {
+  const _CastingStatusStrip({
+    required this.deviceName,
+    required this.onTap,
+  });
+
+  final String deviceName;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.colors;
+    return Material(
+      color: c.accent.withValues(alpha: 0.14),
+      child: InkWell(
+        onTap: onTap,
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
+          decoration: BoxDecoration(
+            border: Border(
+              top: BorderSide(color: c.accent.withValues(alpha: 0.3)),
+            ),
+          ),
+          child: Row(
+            children: [
+              Icon(LucideIcons.cast, size: 14, color: c.accent),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  'Casting to $deviceName',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: 12,
+                    fontWeight: FontWeight.w600,
+                    color: c.accent,
+                  ),
+                ),
+              ),
+              Icon(LucideIcons.chevronRight, size: 14, color: c.accent),
+            ],
+          ),
+        ),
       ),
     );
   }

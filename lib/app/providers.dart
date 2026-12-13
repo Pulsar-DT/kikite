@@ -1802,10 +1802,18 @@ final castBridgeProvider = Provider<CastBridge>(
 
 final castControllerProvider = Provider<CastController>((ref) {
   final bridge = ref.watch(castBridgeProvider);
+  final logger = ref.read(appLoggerProvider);
   final ctrl = CastController(
     bridge: bridge,
-    logger: ref.read(appLoggerProvider),
+    logger: logger,
   );
+  if (bridge.isSupported) {
+    unawaited(
+      bridge.initialize().catchError((Object e) {
+        logger.warn('[cast] Eager initialization failed: $e');
+      }),
+    );
+  }
   ref.onDispose(() {
     unawaited(ctrl.dispose());
   });

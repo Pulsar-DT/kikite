@@ -202,7 +202,7 @@ void main() {
       expect(find.text('NOW PLAYING'), findsOneWidget);
       expect(find.byTooltip('Queue (2)'), findsOneWidget);
       expect(find.byTooltip('Lyrics'), findsOneWidget);
-      expect(find.byTooltip('Cast'), findsOneWidget);
+      expect(find.byTooltip('Cast'), findsNothing);
       expect(find.byIcon(LucideIcons.heart), findsOneWidget);
       expect(find.byIcon(LucideIcons.maximize2), findsNothing);
       expect(find.byIcon(LucideIcons.minimize2), findsNothing);
