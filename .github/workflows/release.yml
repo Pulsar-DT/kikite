@@ -94,6 +94,28 @@ jobs:
           name: dist-android
           path: dist/*
 
+  build_ios:
+    needs: [meta, analyze_and_test]
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          channel: stable
+      - run: flutter pub get
+      - run: |
+          ver="${{ needs.meta.outputs.version }}"
+          flutter build ios --release --no-codesign --build-name="$ver"
+          mkdir -p dist Payload
+          cp -R build/ios/iphoneos/Runner.app Payload/Runner.app
+          zip -qry "dist/kikite-v${ver}-ios-unsigned.ipa" Payload
+          rm -rf Payload
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dist-ios
+          path: dist/*
+
   build_linux:
     needs: [meta, analyze_and_test]
     runs-on: ubuntu-latest
@@ -201,7 +223,7 @@ jobs:
           labels: ${{ steps.meta.outputs.labels }}
 
   publish_release:
-    needs: [meta, build_android, build_linux, build_windows, build_web]
+    needs: [meta, build_android, build_ios, build_linux, build_windows, build_web]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
