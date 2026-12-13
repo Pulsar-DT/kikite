@@ -2066,7 +2066,9 @@ class PlaybackController {
       return PlaybackTrackSource(
         uid: item.uid,
         track: item.track,
-        uri: Uri.file(localPath).toString(),
+        uri: localPath.startsWith('content://')
+            ? localPath
+            : Uri.file(localPath).toString(),
         quality: quality,
         localPath: localPath,
         localCoverPath: _getLocalCoverPath?.call(item.track),

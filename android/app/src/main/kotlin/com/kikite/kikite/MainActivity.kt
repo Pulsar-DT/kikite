@@ -19,6 +19,7 @@ class MainActivity : AudioServiceActivity() {
     private val castPermissionsChannel = "com.kikite.kikite/cast_permissions"
     private val reqNearbyWifiDevices = 4102
     private var methodChannel: MethodChannel? = null
+    private var storageFolderPlugin: StorageFolderPlugin? = null
     private var initialLink: String? = null
     private var pendingNearbyWifiResult: MethodChannel.Result? = null
 
@@ -88,6 +89,22 @@ class MainActivity : AudioServiceActivity() {
                 result.notImplemented()
             }
         }
+        storageFolderPlugin?.dispose()
+        storageFolderPlugin = StorageFolderPlugin(this, flutterEngine.dartExecutor.binaryMessenger)
+    }
+
+    override fun onDestroy() {
+        storageFolderPlugin?.dispose()
+        storageFolderPlugin = null
+        super.onDestroy()
+    }
+
+    @Deprecated("Deprecated in Java")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        if (storageFolderPlugin?.onActivityResult(requestCode, resultCode, data) == true) {
+            return
+        }
+        super.onActivityResult(requestCode, resultCode, data)
     }
 
     private fun ensureNearbyWifiPermission(result: MethodChannel.Result) {

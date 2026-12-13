@@ -291,6 +291,7 @@ class _KikiteAppState extends ConsumerState<KikiteApp> {
     _syncRouterHistoryObserver(router);
     final hasTrack = ref.watch(playbackProvider.select((s) => s.hasTrack));
     ref.watch(desktopCoordinatorProvider);
+    ref.watch(mobileWakeLockProvider);
     ref.watch(networkMonitorProvider);
     ref.watch(automotiveCoordinatorProvider);
     ref.watch(lyricsPreloaderProvider);

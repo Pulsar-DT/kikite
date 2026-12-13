@@ -291,7 +291,9 @@ class CastController {
             : src.track.suffix,
       );
 
-      final hasLocalFile = src.localPath != null && src.localPath!.isNotEmpty;
+      final hasLocalFile = src.localPath != null &&
+          src.localPath!.isNotEmpty &&
+          !src.localPath!.startsWith('content://');
       if (transcodeFormat != null) {
         final transcodedUrl = _applyCastSafeFormatToUrl(
           src.uri,
