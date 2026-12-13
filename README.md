@@ -1,11 +1,12 @@
 <div align="center">
   <img src="assets/icons/kikite.png" alt="Kikite" width="84" height="84" />
   <h1>Kikite</h1>
-  <p><strong>A unified, cross-platform OpenSubsonic music player built with Flutter — designed for desktop, mobile, web, and the car.</strong></p>
+  <p><strong>A unified, cross-platform OpenSubsonic music player built with Flutter — designed for desktop, mobile, foldables, web, and the car.</strong></p>
 
   <p>
     <a href="https://github.com/RapidFuge/kikite/releases"><img src="https://img.shields.io/github/v/release/RapidFuge/kikite?include_prereleases&style=flat-square&color=2dd4bf" alt="Release" /></a>
-    <a href="https://github.com/RapidFuge/kikite/actions"><img src="https://img.shields.io/github/actions/workflow/status/RapidFuge/kikite/release.yml?style=flat-square&label=CI" alt="CI" /></a>
+    <a href="https://github.com/RapidFuge/kikite/actions/workflows/release.yml"><img src="https://img.shields.io/github/actions/workflow/status/RapidFuge/kikite/release.yml?style=flat-square&label=CI" alt="CI" /></a>
+    <img src="https://img.shields.io/badge/Flutter-3.41%2B-02569B?style=flat-square&logo=flutter&logoColor=white" alt="Flutter" />
     <img src="https://img.shields.io/badge/platforms-Android%20%7C%20iOS%20%7C%20macOS%20%7C%20Linux%20%7C%20Windows%20%7C%20Web-2dd4bf?style=flat-square" alt="Platforms" />
     <img src="https://img.shields.io/badge/OpenSubsonic-1.16.1-2dd4bf?style=flat-square" alt="OpenSubsonic" />
     <a href="LICENSE"><img src="https://img.shields.io/github/license/RapidFuge/kikite?style=flat-square" alt="License" /></a>
@@ -16,6 +17,7 @@
     <a href="#features">Features</a> •
     <a href="#downloads">Downloads</a> •
     <a href="#building-from-source">Build</a> •
+    <a href="PRIVACY.md">Privacy</a> •
     <a href="https://github.com/RapidFuge/onzoku">Onzoku Server</a>
   </p>
 </div>
@@ -40,9 +42,13 @@
     </td>
   </tr>
   <tr>
-    <td colspan="2">
+    <td width="50%">
+      <img src="docs/images/themes-editorial.jpg" alt="8 Multi-Tone Curated Themes & Foldable Book Mode" width="100%" />
+      <p align="center"><sub><strong>8 Multi-Tone Themes & Foldables</strong> — Curated palettes (Dark, Light, AMOLED, Midnight, Nordic, Espresso, Sakura, Forest) with instant 1-frame switching plus Book & Tabletop foldable layouts.</sub></p>
+    </td>
+    <td width="50%">
       <img src="docs/images/tagger-uploads.jpg" alt="Streaming Folder Uploads & Native Onzoku Beets Tagger" width="100%" />
-      <p align="center"><sub><strong>Streaming Uploads & Native Server Admin</strong> — Stream entire folders & archives with live byte progress and cancel, plus manage Onzoku's Visual Beets MusicBrainz Tagger directly inside Kikite.</sub></p>
+      <p align="center"><sub><strong>Streaming Uploads & Native Server Admin</strong> — Stream folders & archives with live progress, plus manage Onzoku's Internal Sonic Analyzer and Visual Beets Tagger directly inside Kikite.</sub></p>
     </td>
   </tr>
 </table>
@@ -53,33 +59,35 @@
 
 ### Audio & Playback
 - **Cross-Platform Playback Engines** — `media_kit` on Desktop & Web; `just_audio` + `audio_service` on Android & iOS with background playback and lock-screen controls.
-- **Real-Time FFT Audio Visualizer** — Live frequency spectrum visualization driven by actual audio output.
+- **Onzoku Server Transcode Profiles** — Automatically discovers and displays your Onzoku server's enabled transcode profiles in Streaming Quality and Mobile Data Quality settings (with seamless fallback to built-in presets on other OpenSubsonic servers).
+- **Real-Time FFT Audio Visualizer** — Live frequency spectrum visualization driven by actual audio output, `dt`-normalized for arbitrary refresh rates (60 / 120 / 240 / 480 Hz).
 - **Desktop 10-Band Equalizer & Output Routing** — Parametric EQ presets/custom bands and live audio output device switching.
-- **Crossfade, ReplayGain & Gapless** — Smooth configurable crossfades, track/album ReplayGain loudness normalization, and gapless playback.
+- **Crossfade, ReplayGain & Gapless** — Smooth configurable crossfades, track/album ReplayGain loudness normalization (with Web HTMLMediaElement volume clamping), and gapless playback.
 - **Sleep Timer & Playback Speed** — Quick sleep timer presets (`15m`, `30m`, `60m`, end of track) and `0.5x`–`2.0x` playback speed control.
 - **Smart Offline Mode** — Resumable `.part` downloads, configurable storage cap with LRU eviction, Wi-Fi-only gating, auto-download starred tracks, and offline lyrics caching.
-- **Built for Scale & 60/120fps Smoothness** — Virtualized large playlists/libraries/queues with fixed extents, sliding-window Android MediaSession sync (safe for 10,000+ track queues), O(1) offline cover lookups, off-isolate JSON parsing for large payloads, and zero-jank playback ticks.
+- **Built for Scale & High-Refresh Smoothness** — Virtualized large playlists/libraries/queues with fixed extents, sliding-window Android MediaSession sync (safe for 10,000+ track queues), O(1) offline cover lookups, off-isolate JSON parsing, monotonic microsecond lyrics timing, and Android high-refresh display mode selection.
 - **Chromecast (Android & iOS)** — Native Google Cast with Cast-safe codec transcoding, local offline HTTP Range relay, bidirectional queue/playback handoff, and persistent mobile casting status bar.
 - **Streaming Uploads** — Stream single files, whole folders (preserving relative paths + `cover.jpg`/`.lrc`), and `.zip`/`.tar.*` archives directly from disk with live byte progress, cancel, and Beets album batching.
 
-### Design & Desktop Ergonomics
-- **Adaptive Craft** — Dark, Light, and AMOLED themes with 6 accent presets (default Teal `#2DD4BF`), dynamic cover-art ambience (Blur / Gradient / Solid), and customizable Home layout.
-- **Frameless Custom Desktop Titlebar** — Optional borderless window chrome on Linux, macOS, and Windows.
+### Design, Themes & Adaptive Topologies
+- **8 Curated Multi-Tone Themes** — `Dark`, `Light`, `AMOLED`, `Midnight`, `Nordic`, `Espresso`, `Sakura`, and `Forest` palettes with distinct tonal surfaces, 6 accent presets, instant zero-jank theme switching, and dynamic cover-art ambience (`Blur`, `Gradient`, `Solid`, `None`).
+- **Foldables & Unconventional Displays** — Native `MediaQuery.displayFeaturesOf` support for **Book mode** (hinge-aligned split panes in Expanded Player & Server Admin), **Tabletop / Flex mode** (top artwork/lyrics + bottom controls), ultra-narrow cover screens (`< 340dp`), and ultra-wide monitors (`>= 1920dp`).
+- **Frameless Custom Desktop Titlebar** — Optional borderless window chrome on Linux (Wayland & X11), macOS, and Windows (Win32 DWM + edge resize).
 - **Command Palette & Keyboard Navigation** — Instant fuzzy search and navigation via `Ctrl+K` / `Cmd+K` and full shortcut reference via `?`.
 - **Compact Sidebar with Persistent Playlists** — Playlists stay accessible even when the desktop sidebar is collapsed.
-- **System Integrations** — Discord Rich Presence, MPRIS (Linux) & SMTC (Windows) media keys, wake lock toggle, and a non-intrusive in-app GitHub Releases update banner.
+- **System Integrations** — Discord Rich Presence, MPRIS (Linux) & SMTC (Windows) media keys, wake lock toggle, and a non-intrusive in-app GitHub Releases update banner with build-injected version tracking.
 
 ### Mobile & Automotive
 - **Android Auto & Apple CarPlay** — Glanceable in-car browsing for Now Playing, Quick Picks, Playlists, Offline Downloads, and Library.
 - **Siri Voice Playback** — Native `INPlayMediaIntent` support on iOS.
-- **Mobile Polish** — Swipeable cover-art queue pager, haptics, dynamic app icons matching your accent color, and `kikite://` deep links.
+- **Mobile Polish** — Swipeable cover-art queue pager, haptics, dynamic app icons matching your accent color, and `kikite://` / `onzoku://` deep links.
 
 ### OpenSubsonic & Onzoku Power Features
-- **Full OpenSubsonic Support** — Works with any OpenSubsonic/Subsonic server (Onzoku, Navidrome, Gonic, Subsonic) with multi-server switching, Instant Mix / Radio, server `playQueue` sync, and scrobbling.
+- **Full OpenSubsonic Support** — Works with any OpenSubsonic/Subsonic server (Onzoku, Navidrome, Gonic, Subsonic) with multi-server switching, Instant Mix / Radio, sonic similarity, server `playQueue` sync, and scrobbling.
 - **Word-Level Synced Lyrics** — LRC and TTML karaoke-style synced lyrics with automatic scroll-to-top on track change.
 - **Listening Stats & Recap** — Track your listening hours, play counts, top artists/albums/tracks, and daily activity trends.
 - **Smart Playlists** — Create, edit, and play dynamic rule-based Onzoku smart playlists directly from Kikite.
-- **Built-In Onzoku Admin Dashboard** — Manage libraries, users, transcode cache, lyrics providers, and the **Visual Beets MusicBrainz Tagger** right inside Kikite.
+- **Built-In Onzoku Server Admin** — Flat editorial dashboard to manage libraries, scans, users, API keys, **Internal Sonic Analyzer**, **Visual Beets MusicBrainz Tagger**, transcode profiles/cache, lyrics providers, and server logs right inside Kikite.
 
 ---
 
@@ -89,10 +97,10 @@ Pre-built installers and packages are published automatically on [GitHub Release
 
 | Platform | Package Format | Notes |
 |---|---|---|
-| **macOS** | `.dmg` | Universal / Apple Silicon native app bundle |
+| **macOS** | `.dmg` | Apple Silicon native app bundle |
 | **Windows** | `-setup.exe` / `.zip` | Inno Setup installer & portable archive |
-| **Linux** | `.AppImage` / `.tar.gz` | x86_64 AppImage & tarball |
-| **Android** | `.apk` | Includes Android Auto & Chromecast |
+| **Linux** | `.AppImage` / `.tar.gz` | x86_64 AppImage & tarball (Wayland & X11) |
+| **Android** | `.apk` (universal + arm64) | Includes Android Auto, Chromecast & Foldables |
 | **iOS** | `.ipa` | Includes Apple CarPlay & Siri support |
 | **Web** | Static SPA / Docker | Also **bundled out of the box** in [`ghcr.io/rapidfuge/onzoku`](https://github.com/RapidFuge/onzoku) |
 
@@ -123,20 +131,20 @@ cd kikite
 flutter pub get
 ```
 
-Run or build for your target platform:
+Run or build for your target platform (pass `--dart-define=KIKITE_VERSION=x.y.z` to embed a release version):
 
 ```bash
 # Desktop
-flutter build linux --release
-flutter build macos --release
-flutter build windows --release
+flutter build linux --release --dart-define=KIKITE_VERSION=0.0.16
+flutter build macos --release --dart-define=KIKITE_VERSION=0.0.16
+flutter build windows --release --dart-define=KIKITE_VERSION=0.0.16
 
 # Mobile
-flutter build apk --release
-flutter build ios --release --no-codesign
+flutter build apk --release --dart-define=KIKITE_VERSION=0.0.16
+flutter build ios --release --no-codesign --dart-define=KIKITE_VERSION=0.0.16
 
 # Web SPA
-flutter build web --release
+flutter build web --release --dart-define=KIKITE_VERSION=0.0.16
 ```
 
 ### Web Deployment (Standalone Docker)
@@ -160,6 +168,7 @@ flutter analyze
 flutter test
 ```
 
+- Privacy policy: [`PRIVACY.md`](PRIVACY.md)
 - Technical specification: [`docs/tech-spec.md`](docs/tech-spec.md)
 - Changelog: [`CHANGELOG.md`](CHANGELOG.md)
 
@@ -167,7 +176,7 @@ flutter test
 
 ## Companion Server
 
-Looking for a fast, self-hosted OpenSubsonic server with real-time watching, smart playlists, EBU R128 ReplayGain, visual Beets tagging, and Kikite Web built in? Check out **[Onzoku](https://github.com/RapidFuge/onzoku)**.
+Looking for a fast, self-hosted OpenSubsonic server with an internal sonic analyzer, real-time watching, smart playlists, EBU R128 ReplayGain, visual Beets tagging, and Kikite Web built in? Check out **[Onzoku](https://github.com/RapidFuge/onzoku)**.
 
 ## License
 
