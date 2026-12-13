@@ -69,6 +69,7 @@ class _KikiteAppState extends ConsumerState<KikiteApp> {
   late bool _showSplash = widget.enableSplash;
   Route<void>? _playerRoute;
   double _preMuteVolume = 1.0;
+  bool? _appliedFrameless;
   late final AppLifecycleListener _lifecycle;
   GoRouter? _observedRouter;
 
@@ -296,22 +297,19 @@ class _KikiteAppState extends ConsumerState<KikiteApp> {
     final theme = buildAppTheme(themePrefs.$1, themePrefs.$2);
 
     ref.listen<PlayerSurfaceMode>(playerSurfaceProvider, _syncPlayerRoute);
-    ref.listen<(bool, bool)>(
+    final framelessPref = ref.watch(
       settingsProvider.select((s) => (s.loaded, s.desktopCustomTitleBar)),
-      (prev, next) {
-        if (!DesktopWindow.isSupported) return;
-        final wasLoaded = prev?.$1 ?? false;
-        final isLoaded = next.$1;
-        final frameless = next.$2;
-        if (!wasLoaded && isLoaded) {
-          if (frameless) {
-            unawaited(DesktopWindow.setFrameless(true));
-          }
-        } else if (wasLoaded && isLoaded && prev?.$2 != frameless) {
-          unawaited(DesktopWindow.setFrameless(frameless));
-        }
-      },
     );
+    if (DesktopWindow.isSupported &&
+        framelessPref.$1 &&
+        _appliedFrameless != framelessPref.$2) {
+      final target = framelessPref.$2;
+      _appliedFrameless = target;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) return;
+        unawaited(DesktopWindow.setFrameless(target));
+      });
+    }
     ref.listen<ServersState>(serversProvider, (_, next) {
       final pending = _pendingDeepLinkRoute;
       if (pending != null &&
@@ -339,8 +337,7 @@ class _KikiteAppState extends ConsumerState<KikiteApp> {
         },
       ),
       theme: theme,
-      themeAnimationDuration: const Duration(milliseconds: 360),
-      themeAnimationCurve: Curves.easeInOutCubic,
+      themeAnimationDuration: Duration.zero,
       routerConfig: router,
       builder: (context, child) {
         final mq = MediaQuery.of(context);

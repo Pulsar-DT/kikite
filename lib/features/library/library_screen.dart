@@ -883,7 +883,7 @@ class _LibraryToolbar<T> extends StatelessWidget {
                 icon: Icon(
                   isTableView!
                       ? LucideIcons.layoutGrid
-                      : Icons.table_rows_rounded,
+                      : LucideIcons.list,
                   size: 16,
                   color: c.text,
                 ),
@@ -2041,7 +2041,7 @@ class _PlaylistsViewState extends ConsumerState<_PlaylistsView> {
             children: [
               OutlinedButton.icon(
                 onPressed: () => showSmartPlaylistDialog(context, ref),
-                icon: const Icon(Icons.auto_awesome, size: 15),
+                icon: const Icon(LucideIcons.sparkles, size: 15),
                 label: const Text('New smart playlist'),
               ),
               const SizedBox(width: 8),
@@ -2063,7 +2063,7 @@ class _PlaylistsViewState extends ConsumerState<_PlaylistsView> {
                   padding: EdgeInsets.zero,
                 ),
                 onPressed: () => showSmartPlaylistDialog(context, ref),
-                icon: const Icon(Icons.auto_awesome, size: 15),
+                icon: const Icon(LucideIcons.sparkles, size: 15),
               ),
               const SizedBox(width: 6),
               IconButton.filledTonal(
@@ -2109,7 +2109,7 @@ class _PlaylistsViewState extends ConsumerState<_PlaylistsView> {
                                 OutlinedButton.icon(
                                   onPressed: () =>
                                       showSmartPlaylistDialog(context, ref),
-                                  icon: const Icon(Icons.auto_awesome, size: 15),
+                                  icon: const Icon(LucideIcons.sparkles, size: 15),
                                   label: const Text('New smart playlist'),
                                 ),
                               ],
@@ -2157,7 +2157,7 @@ class _PlaylistsViewState extends ConsumerState<_PlaylistsView> {
                               Tooltip(
                                 message: 'Smart playlist',
                                 child: Icon(
-                                  Icons.auto_awesome,
+                                  LucideIcons.sparkles,
                                   size: 14,
                                   color: c.accent,
                                 ),
@@ -2849,7 +2849,7 @@ class _PlaylistTableRowState extends State<_PlaylistTableRow> {
                       Tooltip(
                         message: 'Smart playlist',
                         child: Icon(
-                          Icons.auto_awesome,
+                          LucideIcons.sparkles,
                           size: 13.5,
                           color: c.accent,
                         ),

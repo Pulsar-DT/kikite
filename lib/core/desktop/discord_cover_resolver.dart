@@ -5,6 +5,7 @@ import 'package:http/http.dart' as http;
 
 import '../api/subsonic_client.dart';
 import '../api/subsonic_models.dart';
+import '../version.dart';
 import 'discord_rpc_service.dart';
 
 class DiscordCoverResolver {
@@ -13,7 +14,7 @@ class DiscordCoverResolver {
       _ownsClient = httpClient == null;
 
   static const String _userAgent =
-      'Kikite/1.0.0 (https://github.com/rapidfuge/kikite)';
+      'Kikite/$kAppVersion (https://github.com/rapidfuge/kikite)';
 
   final http.Client _client;
   final bool _ownsClient;

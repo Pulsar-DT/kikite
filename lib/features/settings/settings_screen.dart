@@ -286,6 +286,123 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
     );
   }
 
+  Widget _buildQualityDropdown({
+    required String keyPrefix,
+    required AudioQualityPreset preset,
+    required TranscodeProfileSelection? serverProfile,
+    required List<OnzokuTranscodeProfileItem> onzokuProfiles,
+    required ValueChanged<AudioQualityPreset> onPresetSelected,
+    required ValueChanged<TranscodeProfileSelection> onProfileSelected,
+  }) {
+    if (onzokuProfiles.isNotEmpty) {
+      final items = <DropdownMenuItem<String>>[
+        DropdownMenuItem(
+          value: 'preset:${AudioQualityPreset.max.id}',
+          child: Text(AudioQualityPreset.max.label),
+        ),
+      ];
+      final seenValues = <String>{'preset:${AudioQualityPreset.max.id}'};
+      final profileById = <String, OnzokuTranscodeProfileItem>{};
+      for (final p in onzokuProfiles) {
+        final val = 'profile:${p.id}';
+        if (!seenValues.add(val)) continue;
+        profileById[p.id] = p;
+        final label = p.bitRate > 0
+            ? '${p.format.toUpperCase()} · ${p.bitRate} kbps'
+            : '${p.format.toUpperCase()} · Lossless';
+        items.add(DropdownMenuItem(value: val, child: Text(label)));
+      }
+
+      final currentValue = serverProfile != null
+          ? 'profile:${serverProfile.id}'
+          : 'preset:${preset.id}';
+      if (!seenValues.contains(currentValue)) {
+        items.add(
+          DropdownMenuItem(
+            value: currentValue,
+            child: Text(serverProfile?.label ?? preset.label),
+          ),
+        );
+      }
+
+      return DropdownButtonFormField<String>(
+        key: ValueKey('${keyPrefix}_onzoku_$currentValue'),
+        initialValue: currentValue,
+        decoration: const InputDecoration(
+          contentPadding: EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+        ),
+        items: items,
+        onChanged: (value) {
+          if (value == null) return;
+          if (value.startsWith('preset:')) {
+            final presetId = value.substring('preset:'.length);
+            onPresetSelected(AudioQualityPreset.fromId(presetId));
+          } else if (value.startsWith('profile:')) {
+            final profileId = value.substring('profile:'.length);
+            final matched = profileById[profileId];
+            if (matched != null) {
+              onProfileSelected(
+                TranscodeProfileSelection(
+                  id: matched.id,
+                  format: matched.format,
+                  bitRate: matched.bitRate,
+                ),
+              );
+            } else if (serverProfile != null && serverProfile.id == profileId) {
+              onProfileSelected(serverProfile);
+            }
+          }
+        },
+      );
+    }
+
+    if (serverProfile != null) {
+      final currentValue = 'profile:${serverProfile.id}';
+      return DropdownButtonFormField<String>(
+        key: ValueKey('${keyPrefix}_saved_profile_$currentValue'),
+        initialValue: currentValue,
+        decoration: const InputDecoration(
+          contentPadding: EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+        ),
+        items: [
+          DropdownMenuItem(
+            value: currentValue,
+            child: Text(serverProfile.label),
+          ),
+          for (final p in AudioQualityPreset.values)
+            DropdownMenuItem(
+              value: 'preset:${p.id}',
+              child: Text(p.label),
+            ),
+        ],
+        onChanged: (value) {
+          if (value == null) return;
+          if (value.startsWith('preset:')) {
+            final presetId = value.substring('preset:'.length);
+            onPresetSelected(AudioQualityPreset.fromId(presetId));
+          }
+        },
+      );
+    }
+
+    return DropdownButtonFormField<AudioQualityPreset>(
+      key: ValueKey('${keyPrefix}_preset_${preset.id}'),
+      initialValue: preset,
+      decoration: const InputDecoration(
+        contentPadding: EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+      ),
+      items: [
+        for (final p in AudioQualityPreset.values)
+          DropdownMenuItem(value: p, child: Text(p.label)),
+      ],
+      onChanged: (selected) {
+        if (selected != null) {
+          onPresetSelected(selected);
+        }
+      },
+    );
+  }
+
   bool _matches(String keywords) {
     final q = _filter.trim().toLowerCase();
     if (q.isEmpty) return true;
@@ -298,6 +415,8 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
     final settings = ref.watch(settingsProvider);
     final srvState = ref.watch(serversProvider);
     final srv = srvState.activeServer;
+    final onzokuProfiles =
+        ref.watch(onzokuTranscodeProfilesProvider).asData?.value ?? const [];
 
     return Scaffold(
       appBar: AppBar(
@@ -729,6 +848,11 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                     if (!kIsWeb &&
                         defaultTargetPlatform == TargetPlatform.android)
                       SwitchListTile(
+                        secondary: Icon(
+                          LucideIcons.sparkles,
+                          size: 18,
+                          color: c.dim,
+                        ),
                         value: settings.dynamicAppIcon,
                         title: const Text('Dynamic app icon'),
                         subtitle: Text(
@@ -911,32 +1035,21 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                             style: Theme.of(context).textTheme.bodyMedium,
                           ),
                           const SizedBox(height: 8),
-                          DropdownButtonFormField<AudioQualityPreset>(
-                            initialValue: settings.audioQuality,
-                            decoration: const InputDecoration(
-                              contentPadding: EdgeInsets.symmetric(
-                                horizontal: 12,
-                                vertical: 10,
-                              ),
-                            ),
-                            items: [
-                              for (final p in AudioQualityPreset.values)
-                                DropdownMenuItem(
-                                  value: p,
-                                  child: Text(p.label),
-                                ),
-                            ],
-                            onChanged: (preset) {
-                              if (preset != null) {
-                                ref
-                                    .read(settingsProvider.notifier)
-                                    .setAudioQuality(preset);
-                              }
-                            },
+                          _buildQualityDropdown(
+                            keyPrefix: 'streaming_quality',
+                            preset: settings.audioQuality,
+                            serverProfile: settings.serverTranscodeProfile,
+                            onzokuProfiles: onzokuProfiles,
+                            onPresetSelected: (preset) => ref
+                                .read(settingsProvider.notifier)
+                                .setAudioQuality(preset),
+                            onProfileSelected: (profile) => ref
+                                .read(settingsProvider.notifier)
+                                .setServerTranscodeProfile(profile),
                           ),
                           const SizedBox(height: 6),
                           Text(
-                            '${settings.audioQuality.subtitle}. Changes apply to the next track.',
+                            '${settings.serverTranscodeProfile?.subtitle ?? settings.audioQuality.subtitle}. Changes apply to the next track.',
                             style: TextStyle(color: c.dim, fontSize: 12),
                           ),
                           const SizedBox(height: AppTokens.spaceMd),
@@ -1032,6 +1145,11 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                       ),
                     ),
                     SwitchListTile(
+                      secondary: Icon(
+                        LucideIcons.infinity,
+                        size: 18,
+                        color: c.dim,
+                      ),
                       value: settings.gaplessEnabled,
                       title: const Text('Gapless playback'),
                       subtitle: Text(
@@ -1118,6 +1236,11 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                       ),
                     ],
                     SwitchListTile(
+                      secondary: Icon(
+                        LucideIcons.listPlus,
+                        size: 18,
+                        color: c.dim,
+                      ),
                       value: settings.autoExtendEnabled,
                       title: const Text('Auto-extend queue'),
                       subtitle: Text(
@@ -1130,10 +1253,15 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                     ),
                     if (isMobilePlatform) ...[
                       SwitchListTile(
+                        secondary: Icon(
+                          LucideIcons.signal,
+                          size: 18,
+                          color: c.dim,
+                        ),
                         value: settings.adaptiveQuality,
                         title: const Text('Network-adaptive quality'),
                         subtitle: Text(
-                          'Use independent mobile data quality (${settings.mobileAudioQuality.label}) on next track',
+                          'Use independent mobile data quality (${settings.mobileServerTranscodeProfile?.label ?? settings.mobileAudioQuality.label}) on next track',
                           style: TextStyle(color: c.dim, fontSize: 12),
                         ),
                         onChanged: (v) => ref
@@ -1156,40 +1284,30 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                                 style: Theme.of(context).textTheme.bodyMedium,
                               ),
                               const SizedBox(height: 8),
-                              DropdownButtonFormField<AudioQualityPreset>(
-                                initialValue: settings.mobileAudioQuality,
-                                decoration: const InputDecoration(
-                                  contentPadding: EdgeInsets.symmetric(
-                                    horizontal: 12,
-                                    vertical: 10,
-                                  ),
-                                ),
-                                items: [
-                                  for (final p in AudioQualityPreset.values)
-                                    DropdownMenuItem(
-                                      value: p,
-                                      child: Text(p.label),
-                                    ),
-                                ],
-                                onChanged: (preset) {
-                                  if (preset != null) {
-                                    ref
-                                        .read(settingsProvider.notifier)
-                                        .setMobileAudioQuality(preset);
-                                  }
-                                },
+                              _buildQualityDropdown(
+                                keyPrefix: 'mobile_quality',
+                                preset: settings.mobileAudioQuality,
+                                serverProfile:
+                                    settings.mobileServerTranscodeProfile,
+                                onzokuProfiles: onzokuProfiles,
+                                onPresetSelected: (preset) => ref
+                                    .read(settingsProvider.notifier)
+                                    .setMobileAudioQuality(preset),
+                                onProfileSelected: (profile) => ref
+                                    .read(settingsProvider.notifier)
+                                    .setMobileServerTranscodeProfile(profile),
                               ),
                               const SizedBox(height: 6),
                               Text(
-                                '${settings.mobileAudioQuality.subtitle}. Applied automatically when your device switches to mobile data.',
+                                '${settings.mobileServerTranscodeProfile?.subtitle ?? settings.mobileAudioQuality.subtitle}. Applied automatically when your device switches to mobile data.',
                                 style: TextStyle(color: c.dim, fontSize: 12),
                               ),
                               const SizedBox(height: AppTokens.spaceSm),
                               Text(
                                 settings.networkCondition ==
                                         NetworkCondition.cellular
-                                    ? 'Detected network: Mobile data (active override: ${settings.mobileAudioQuality.label})'
-                                    : 'Detected network: Wi-Fi / Ethernet (using ${settings.audioQuality.label})',
+                                    ? 'Detected network: Mobile data (active override: ${settings.mobileServerTranscodeProfile?.label ?? settings.mobileAudioQuality.label})'
+                                    : 'Detected network: Wi-Fi / Ethernet (using ${settings.serverTranscodeProfile?.label ?? settings.audioQuality.label})',
                                 style: TextStyle(
                                   color: settings.networkCondition ==
                                           NetworkCondition.cellular

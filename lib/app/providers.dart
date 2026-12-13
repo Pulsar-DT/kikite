@@ -117,6 +117,8 @@ class SettingsState {
     this.ambienceStyle = AmbienceStyle.blur,
     this.audioQuality = AudioQualityPreset.max,
     this.mobileAudioQuality = AudioQualityPreset.opus192,
+    this.serverTranscodeProfile,
+    this.mobileServerTranscodeProfile,
     this.replayGainMode = ReplayGainMode.auto,
     this.replayGainPreAmpDb = 0.0,
     this.gaplessEnabled = true,
@@ -169,6 +171,8 @@ class SettingsState {
   final AmbienceStyle ambienceStyle;
   final AudioQualityPreset audioQuality;
   final AudioQualityPreset mobileAudioQuality;
+  final TranscodeProfileSelection? serverTranscodeProfile;
+  final TranscodeProfileSelection? mobileServerTranscodeProfile;
   final ReplayGainMode replayGainMode;
   final double replayGainPreAmpDb;
   final bool gaplessEnabled;
@@ -231,6 +235,10 @@ class SettingsState {
     AmbienceStyle? ambienceStyle,
     AudioQualityPreset? audioQuality,
     AudioQualityPreset? mobileAudioQuality,
+    TranscodeProfileSelection? serverTranscodeProfile,
+    bool clearServerTranscodeProfile = false,
+    TranscodeProfileSelection? mobileServerTranscodeProfile,
+    bool clearMobileServerTranscodeProfile = false,
     ReplayGainMode? replayGainMode,
     double? replayGainPreAmpDb,
     bool? gaplessEnabled,
@@ -284,6 +292,12 @@ class SettingsState {
     ambienceStyle: ambienceStyle ?? this.ambienceStyle,
     audioQuality: audioQuality ?? this.audioQuality,
     mobileAudioQuality: mobileAudioQuality ?? this.mobileAudioQuality,
+    serverTranscodeProfile: clearServerTranscodeProfile
+        ? null
+        : (serverTranscodeProfile ?? this.serverTranscodeProfile),
+    mobileServerTranscodeProfile: clearMobileServerTranscodeProfile
+        ? null
+        : (mobileServerTranscodeProfile ?? this.mobileServerTranscodeProfile),
     replayGainMode: replayGainMode ?? this.replayGainMode,
     replayGainPreAmpDb: replayGainPreAmpDb ?? this.replayGainPreAmpDb,
     gaplessEnabled: gaplessEnabled ?? this.gaplessEnabled,
@@ -347,6 +361,9 @@ class SettingsNotifier extends Notifier<SettingsState> {
   static const _kAmbience = 'appearance.ambience';
   static const _kQuality = 'playback.quality';
   static const _kMobileQuality = 'playback.mobileQuality';
+  static const _kServerTranscodeProfile = 'server_transcode_profile';
+  static const _kMobileServerTranscodeProfile =
+      'mobile_server_transcode_profile';
   static const _kReplayGain = 'playback.replayGain';
   static const _kReplayGainPreAmp = 'playback.replayGainPreAmpDb';
   static const _kGapless = 'playback.gapless';
@@ -456,6 +473,12 @@ class SettingsNotifier extends Notifier<SettingsState> {
       mobileAudioQuality: map.containsKey(_kMobileQuality)
           ? AudioQualityPreset.fromId(map[_kMobileQuality])
           : AudioQualityPreset.opus192,
+      serverTranscodeProfile: TranscodeProfileSelection.tryDecode(
+        map[_kServerTranscodeProfile],
+      ),
+      mobileServerTranscodeProfile: TranscodeProfileSelection.tryDecode(
+        map[_kMobileServerTranscodeProfile],
+      ),
       replayGainMode: ReplayGainMode.fromId(map[_kReplayGain]),
       replayGainPreAmpDb: rgPreAmpRaw.isFinite
           ? rgPreAmpRaw.clamp(-6.0, 6.0).toDouble()
@@ -558,8 +581,13 @@ class SettingsNotifier extends Notifier<SettingsState> {
   }
 
   Future<void> setAudioQuality(AudioQualityPreset preset) async {
-    state = state.copyWith(audioQuality: preset);
-    await ref.read(appDatabaseProvider).setSetting(_kQuality, preset.id);
+    state = state.copyWith(
+      audioQuality: preset,
+      clearServerTranscodeProfile: true,
+    );
+    final db = ref.read(appDatabaseProvider);
+    await db.setSetting(_kQuality, preset.id);
+    await db.deleteSetting(_kServerTranscodeProfile);
     if (!ref.mounted) return;
     await ref
         .read(playbackControllerProvider)
@@ -567,8 +595,49 @@ class SettingsNotifier extends Notifier<SettingsState> {
   }
 
   Future<void> setMobileAudioQuality(AudioQualityPreset preset) async {
-    state = state.copyWith(mobileAudioQuality: preset);
-    await ref.read(appDatabaseProvider).setSetting(_kMobileQuality, preset.id);
+    state = state.copyWith(
+      mobileAudioQuality: preset,
+      clearMobileServerTranscodeProfile: true,
+    );
+    final db = ref.read(appDatabaseProvider);
+    await db.setSetting(_kMobileQuality, preset.id);
+    await db.deleteSetting(_kMobileServerTranscodeProfile);
+    if (!ref.mounted) return;
+    await ref
+        .read(playbackControllerProvider)
+        .applyPlaybackPreferences(qualityChanged: true);
+  }
+
+  Future<void> setServerTranscodeProfile(
+    TranscodeProfileSelection? profile,
+  ) async {
+    state = profile == null
+        ? state.copyWith(clearServerTranscodeProfile: true)
+        : state.copyWith(serverTranscodeProfile: profile);
+    final db = ref.read(appDatabaseProvider);
+    if (profile == null) {
+      await db.deleteSetting(_kServerTranscodeProfile);
+    } else {
+      await db.setSetting(_kServerTranscodeProfile, profile.encode());
+    }
+    if (!ref.mounted) return;
+    await ref
+        .read(playbackControllerProvider)
+        .applyPlaybackPreferences(qualityChanged: true);
+  }
+
+  Future<void> setMobileServerTranscodeProfile(
+    TranscodeProfileSelection? profile,
+  ) async {
+    state = profile == null
+        ? state.copyWith(clearMobileServerTranscodeProfile: true)
+        : state.copyWith(mobileServerTranscodeProfile: profile);
+    final db = ref.read(appDatabaseProvider);
+    if (profile == null) {
+      await db.deleteSetting(_kMobileServerTranscodeProfile);
+    } else {
+      await db.setSetting(_kMobileServerTranscodeProfile, profile.encode());
+    }
     if (!ref.mounted) return;
     await ref
         .read(playbackControllerProvider)
@@ -1773,6 +1842,15 @@ final downloadManagerProvider = Provider<DownloadManager>((ref) {
       }
       return s.audioQuality;
     },
+    getServerTranscodeProfile: () {
+      final s = ref.read(settingsProvider);
+      if (!kIsWeb && (Platform.isAndroid || Platform.isIOS)) {
+        return s.mobileServerTranscodeProfile;
+      }
+      return s.serverTranscodeProfile;
+    },
+    getMobileServerTranscodeProfile: () =>
+        ref.read(settingsProvider).mobileServerTranscodeProfile,
     getCapMb: () {
       final s = ref.read(settingsProvider);
       return s.offlineMaxStorageBytes > 0 ? 0 : s.downloadCapMb;
@@ -1963,6 +2041,10 @@ final playbackControllerProvider = Provider<PlaybackController>((ref) {
     getClient: () => ref.read(subsonicClientProvider),
     getQualityPreset: () => ref.read(settingsProvider).audioQuality,
     getMobileQualityPreset: () => ref.read(settingsProvider).mobileAudioQuality,
+    getServerTranscodeProfile: () =>
+        ref.read(settingsProvider).serverTranscodeProfile,
+    getMobileServerTranscodeProfile: () =>
+        ref.read(settingsProvider).mobileServerTranscodeProfile,
     getReplayGainMode: () => ref.read(settingsProvider).replayGainMode,
     getReplayGainPreAmpDb: () => ref.read(settingsProvider).replayGainPreAmpDb,
     getGaplessEnabled: () => ref.read(settingsProvider).gaplessEnabled,
@@ -2479,6 +2561,22 @@ final uploadSupportedProvider = FutureProvider<bool>((ref) async {
     return false;
   }
 });
+
+/// Enabled transcode profiles advertised by the active Onzoku server.
+final onzokuTranscodeProfilesProvider =
+    FutureProvider<List<OnzokuTranscodeProfileItem>>((ref) async {
+      final srv = ref.watch(activeServerProvider);
+      final client = ref.watch(subsonicClientProvider);
+      if (srv == null || client == null || !srv.isOnzoku) {
+        return const [];
+      }
+      try {
+        final res = await client.listOnzokuTranscodeProfiles();
+        return res.profiles.where((p) => p.enabled).toList(growable: false);
+      } catch (_) {
+        return const [];
+      }
+    });
 
 /// Caller's own Onzoku upload library & global visibility status (null if none yet).
 final onzokuUploadLibraryProvider = FutureProvider<OnzokuUploadLibrary?>((

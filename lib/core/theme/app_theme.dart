@@ -2,8 +2,14 @@ import 'package:material_ui/material_ui.dart';
 
 import 'tokens.dart';
 
-/// Builds the Material ThemeData from Kikite's token set.
+final Map<(AppThemeMode, AppAccent), ThemeData> _themeCache = {};
+
+/// Builds (and caches) the Material ThemeData from Kikite's token set.
 ThemeData buildAppTheme(AppThemeMode mode, AppAccent accent) {
+  return _themeCache.putIfAbsent((mode, accent), () => _buildAppThemeUncached(mode, accent));
+}
+
+ThemeData _buildAppThemeUncached(AppThemeMode mode, AppAccent accent) {
   final c = AppColors.from(mode, accent);
   final brightness = c.isLight ? Brightness.light : Brightness.dark;
 

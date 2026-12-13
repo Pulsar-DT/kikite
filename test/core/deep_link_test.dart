@@ -4,7 +4,7 @@ import 'package:kikite/core/routing/deep_link.dart';
 
 void main() {
   group('parseDeepLinkUri', () {
-    test('routes kikite://, kikitedev://, and legacy dino:// links', () {
+    test('routes kikite://, kikitedev://, and onzoku:// links', () {
       expect(
         (parseDeepLinkUri(Uri.parse('kikite://album/al-42'))!
                 as NavigateRouteDeepLink)
@@ -48,10 +48,14 @@ void main() {
         '/settings',
       );
       expect(
-        (parseDeepLinkUri(Uri.parse('dino://album/legacy-1'))!
+        (parseDeepLinkUri(Uri.parse('onzoku://album/al-99'))!
                 as NavigateRouteDeepLink)
             .route,
-        '/album/legacy-1',
+        '/album/al-99',
+      );
+      expect(
+        parseDeepLinkUri(Uri.parse('dino://album/legacy-1')),
+        isNull,
       );
     });
 

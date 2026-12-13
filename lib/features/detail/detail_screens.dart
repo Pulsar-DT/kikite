@@ -2339,24 +2339,52 @@ class _CompactPlaylistTrackRow extends ConsumerWidget {
                       }
                     },
                     itemBuilder: (_) => [
-                      const PopupMenuItem(
+                      PopupMenuItem(
                         value: 'next',
-                        child: Text('Play next'),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          spacing: 10,
+                          children: [
+                            Icon(LucideIcons.listStart, size: 16, color: c.dim),
+                            const Text('Play next'),
+                          ],
+                        ),
                       ),
-                      const PopupMenuItem(
+                      PopupMenuItem(
                         value: 'queue',
-                        child: Text('Add to queue'),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          spacing: 10,
+                          children: [
+                            Icon(LucideIcons.listPlus, size: 16, color: c.dim),
+                            const Text('Add to queue'),
+                          ],
+                        ),
                       ),
-                      const PopupMenuItem(
+                      PopupMenuItem(
                         value: 'more',
-                        child: Text('More options…'),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          spacing: 10,
+                          children: [
+                            Icon(LucideIcons.ellipsis, size: 16, color: c.dim),
+                            const Text('More options…'),
+                          ],
+                        ),
                       ),
                       PopupMenuItem(
                         value: 'remove',
                         enabled: !busy,
-                        child: Text(
-                          'Remove from playlist',
-                          style: TextStyle(color: c.err),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          spacing: 10,
+                          children: [
+                            Icon(LucideIcons.trash2, size: 16, color: c.err),
+                            Text(
+                              'Remove from playlist',
+                              style: TextStyle(color: c.err),
+                            ),
+                          ],
                         ),
                       ),
                     ],

@@ -34,10 +34,12 @@
 			<key>CFBundleURLSchemes</key>
 			<array>
 				<string>kikite</string>
-				<string>dino</string>
+				<string>onzoku</string>
 			</array>
 		</dict>
 	</array>
+	<key>ITSAppUsesNonExemptEncryption</key>
+	<false/>
 	<key>LSRequiresIPhoneOS</key>
 	<true/>
 	<key>NSAppTransportSecurity</key>

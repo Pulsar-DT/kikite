@@ -203,6 +203,10 @@ class AppDatabase extends _$AppDatabase {
     );
   }
 
+  Future<void> deleteSetting(String key) async {
+    await (delete(kvSettings)..where((t) => t.key.equals(key))).go();
+  }
+
   /// Appends an entry to the ring buffer and caps total rows at [maxEntries].
   ///
   /// Returns the newly inserted [AppLog] row so callers can prepend it in memory

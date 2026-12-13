@@ -38,8 +38,8 @@ WebRuntimeSettings loadWebRuntimeSettings() {
 const Set<String> _allowedExternalSchemes = {
   'kikite',
   'kikitedev',
-  'dino',
-  'dinodev',
+  'onzoku',
+  'onzokudev',
   'https',
   'http',
 };

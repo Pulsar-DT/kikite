@@ -607,21 +607,52 @@ class _TrackRowTileState extends State<TrackRowTile> {
                   }
                 },
                 itemBuilder: (_) => [
-                  const PopupMenuItem(value: 'play', child: Text('Play')),
+                  PopupMenuItem(
+                    value: 'play',
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      spacing: 10,
+                      children: [
+                        Icon(LucideIcons.play, size: 16, color: c.dim),
+                        const Text('Play'),
+                      ],
+                    ),
+                  ),
                   if (widget.onPlayNext != null)
-                    const PopupMenuItem(
+                    PopupMenuItem(
                       value: 'next',
-                      child: Text('Play next'),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        spacing: 10,
+                        children: [
+                          Icon(LucideIcons.listStart, size: 16, color: c.dim),
+                          const Text('Play next'),
+                        ],
+                      ),
                     ),
                   if (widget.onAddToQueue != null)
-                    const PopupMenuItem(
+                    PopupMenuItem(
                       value: 'queue',
-                      child: Text('Add to queue'),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        spacing: 10,
+                        children: [
+                          Icon(LucideIcons.listPlus, size: 16, color: c.dim),
+                          const Text('Add to queue'),
+                        ],
+                      ),
                     ),
                   if (widget.onOpenAlbum != null)
-                    const PopupMenuItem(
+                    PopupMenuItem(
                       value: 'album',
-                      child: Text('Go to album'),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        spacing: 10,
+                        children: [
+                          Icon(LucideIcons.disc3, size: 16, color: c.dim),
+                          const Text('Go to album'),
+                        ],
+                      ),
                     ),
                 ],
               ),

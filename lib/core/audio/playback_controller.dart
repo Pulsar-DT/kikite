@@ -112,6 +112,8 @@ class PlaybackController {
     required this._getClient,
     required this._getQualityPreset,
     AudioQualityPreset Function()? getMobileQualityPreset,
+    this._getServerTranscodeProfile,
+    this._getMobileServerTranscodeProfile,
     required this._getReplayGainMode,
     double Function()? getReplayGainPreAmpDb,
     required this._getGaplessEnabled,
@@ -171,6 +173,8 @@ class PlaybackController {
   final SubsonicClient? Function() _getClient;
   final AudioQualityPreset Function() _getQualityPreset;
   final AudioQualityPreset Function() _getMobileQualityPreset;
+  final TranscodeProfileSelection? Function()? _getServerTranscodeProfile;
+  final TranscodeProfileSelection? Function()? _getMobileServerTranscodeProfile;
   final ReplayGainMode Function() _getReplayGainMode;
   final double Function() _getReplayGainPreAmpDb;
   final bool Function() _getGaplessEnabled;
@@ -1966,6 +1970,8 @@ class PlaybackController {
         _getQualityPreset(),
         track,
         mobilePreset: _getMobileQualityPreset(),
+        serverProfile: _getServerTranscodeProfile?.call(),
+        mobileServerProfile: _getMobileServerTranscodeProfile?.call(),
         adaptiveQuality: _getAdaptiveQuality(),
         network: _getNetworkCondition(),
         isDownloaded: true,
@@ -1980,6 +1986,8 @@ class PlaybackController {
       _getQualityPreset(),
       track,
       mobilePreset: _getMobileQualityPreset(),
+      serverProfile: _getServerTranscodeProfile?.call(),
+      mobileServerProfile: _getMobileServerTranscodeProfile?.call(),
       adaptiveQuality: _getAdaptiveQuality(),
       network: _getNetworkCondition(),
     );
@@ -2048,6 +2056,8 @@ class PlaybackController {
         _getQualityPreset(),
         item.track,
         mobilePreset: _getMobileQualityPreset(),
+        serverProfile: _getServerTranscodeProfile?.call(),
+        mobileServerProfile: _getMobileServerTranscodeProfile?.call(),
         adaptiveQuality: _getAdaptiveQuality(),
         network: _getNetworkCondition(),
         isDownloaded: true,
@@ -2082,6 +2092,8 @@ class PlaybackController {
       _getQualityPreset(),
       item.track,
       mobilePreset: _getMobileQualityPreset(),
+      serverProfile: _getServerTranscodeProfile?.call(),
+      mobileServerProfile: _getMobileServerTranscodeProfile?.call(),
       adaptiveQuality: _getAdaptiveQuality(),
       network: _getNetworkCondition(),
     );

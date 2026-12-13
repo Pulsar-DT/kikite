@@ -1,12 +1,12 @@
 import '../api/subsonic_models.dart';
 
-/// Primary deep-link schemes (`kikite` release, `kikitedev` debug) and legacy
-/// aliases (`dino`, `dinodev`).
+/// Primary deep-link schemes (`kikite` release, `kikitedev` debug) and Onzoku
+/// ecosystem aliases (`onzoku`, `onzokudev`).
 const Set<String> kSupportedDeepLinkSchemes = {
   'kikite',
   'kikitedev',
-  'dino',
-  'dinodev',
+  'onzoku',
+  'onzokudev',
 };
 
 const Set<String> _allowedExactOpenPaths = {
@@ -69,8 +69,8 @@ class AddServerDeepLink extends DeepLinkAction {
   final String? name;
 }
 
-/// Parses incoming `kikite://` / `kikitedev://` (and legacy `dino://` /
-/// `dinodev://`) URIs, as well as Web `https://host/?deeplink=...` wrappers,
+/// Parses incoming `kikite://` / `kikitedev://` / `onzoku://` /
+/// `onzokudev://` URIs, as well as Web `https://host/?deeplink=...` wrappers,
 /// into in-app navigation targets.
 DeepLinkAction? parseDeepLinkUri(Uri uri, {int depth = 0}) {
   final embedded = uri.queryParameters['deeplink']?.trim();

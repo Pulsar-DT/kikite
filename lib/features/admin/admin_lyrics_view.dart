@@ -425,13 +425,14 @@ class _AdminLyricsTabState extends ConsumerState<AdminLyricsTab> {
           trailing: Wrap(
             spacing: 8,
             children: [
-              OutlinedButton(
+              OutlinedButton.icon(
                 onPressed: _savingProviders || _providers.isEmpty
                     ? null
                     : () => unawaited(_resetProviders()),
-                child: const Text('Reset default'),
+                icon: const Icon(LucideIcons.rotateCcw, size: 15),
+                label: const Text('Reset default'),
               ),
-              FilledButton(
+              FilledButton.icon(
                 onPressed: _savingProviders || _providers.isEmpty
                     ? null
                     : () => unawaited(
@@ -440,7 +441,8 @@ class _AdminLyricsTabState extends ConsumerState<AdminLyricsTab> {
                           'Lyric provider order saved.',
                         ),
                       ),
-                child: const Text('Save order'),
+                icon: const Icon(LucideIcons.save, size: 15),
+                label: const Text('Save order'),
               ),
             ],
           ),

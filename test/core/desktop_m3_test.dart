@@ -6,6 +6,7 @@ import 'package:drift/native.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:kikite/core/version.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:kikite/app/providers.dart';
@@ -222,10 +223,10 @@ void main() {
       expect(compareSemver('1.2.0', '1.1.9'), greaterThan(0));
     });
 
-    test('uses rapidfuge/kikite and 1.0.0 defaults', () {
+    test('uses rapidfuge/kikite and kAppVersion defaults', () {
       final svc = DesktopUpdateService();
       expect(svc.repo, 'rapidfuge/kikite');
-      expect(svc.currentVersion, '1.0.0');
+      expect(svc.currentVersion, kAppVersion);
       expect(
         svc.latestReleaseUri.toString(),
         'https://api.github.com/repos/rapidfuge/kikite/releases/latest',

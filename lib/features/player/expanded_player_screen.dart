@@ -2269,7 +2269,7 @@ class _QueuePanelState extends ConsumerState<QueuePanel> {
                         padding: const EdgeInsets.only(right: 4),
                         child: ActionChip(
                           avatar: Icon(
-                            Icons.bedtime,
+                            LucideIcons.moon,
                             size: 14,
                             color: c.accent,
                           ),
@@ -4330,7 +4330,7 @@ class _SleepTimerButton extends StatelessWidget {
           onTap();
         },
         icon: Icon(
-          Icons.bedtime_outlined,
+          LucideIcons.moon,
           size: 19,
           color: c.text.withValues(alpha: 0.8),
         ),
@@ -4361,7 +4361,7 @@ class _SleepTimerButton extends StatelessWidget {
                 child: Row(
                   mainAxisSize: MainAxisSize.min,
                   children: [
-                    Icon(Icons.bedtime, size: 15, color: accentColor),
+                    Icon(LucideIcons.moon, size: 15, color: accentColor),
                     const SizedBox(width: 4),
                     Text(
                       remaining,
@@ -4440,7 +4440,7 @@ class _SleepAndSpeedSheet extends ConsumerWidget {
             ),
             Row(
               children: [
-                Icon(Icons.speed_rounded, size: 18, color: c.accent),
+                Icon(LucideIcons.gauge, size: 18, color: c.accent),
                 const SizedBox(width: 8),
                 Text(
                   'Playback Speed',
@@ -4513,9 +4513,7 @@ class _SleepAndSpeedSheet extends ConsumerWidget {
             Row(
               children: [
                 Icon(
-                  sleepTimer.isActive
-                      ? Icons.bedtime
-                      : Icons.bedtime_outlined,
+                  LucideIcons.moon,
                   size: 18,
                   color: sleepTimer.isActive ? c.accent : c.dim,
                 ),

@@ -49,6 +49,9 @@ class MediaItemContentProvider : ContentProvider() {
     override fun onCreate(): Boolean = true
 
     override fun openFile(uri: Uri, mode: String): ParcelFileDescriptor {
+        if (mode != "r") {
+            throw SecurityException("MediaItemContentProvider is read-only (mode=$mode)")
+        }
         val encodedFragment = uri.encodedFragment
         if (!encodedFragment.isNullOrEmpty()) {
             return openRemoteArt(uri)

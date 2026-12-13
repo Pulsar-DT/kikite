@@ -382,7 +382,7 @@ class _SharesManagerDialog extends ConsumerWidget {
                                   _showEditShareDialog(context, ref, sh),
                                 ),
                                 icon: const Icon(
-                                  Icons.edit_outlined,
+                                  LucideIcons.pencil,
                                   size: 15,
                                 ),
                               ),

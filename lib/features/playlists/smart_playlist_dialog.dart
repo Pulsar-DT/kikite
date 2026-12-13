@@ -297,7 +297,7 @@ class _SmartPlaylistDialogState extends State<_SmartPlaylistDialog> {
     return AlertDialog(
       title: Row(
         children: [
-          Icon(Icons.auto_awesome, size: 20, color: c.accent),
+          Icon(LucideIcons.sparkles, size: 20, color: c.accent),
           const SizedBox(width: 8),
           Expanded(
             child: Text(

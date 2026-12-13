@@ -58,6 +58,57 @@ enum AudioQualityPreset {
   }
 }
 
+/// User-selected Onzoku server transcode profile.
+@immutable
+class TranscodeProfileSelection {
+  const TranscodeProfileSelection({
+    required this.id,
+    required this.format,
+    required this.bitRate,
+  });
+
+  final String id;
+  final String format;
+  final int bitRate;
+
+  String get label => bitRate > 0
+      ? '${format.toUpperCase()} · $bitRate kbps'
+      : '${format.toUpperCase()} · Lossless';
+
+  String get subtitle => bitRate > 0
+      ? 'Server transcode profile ($bitRate kbps ${format.toUpperCase()})'
+      : 'Server transcode profile (${format.toUpperCase()})';
+
+  String encode() => '$id|$format|$bitRate';
+
+  static TranscodeProfileSelection? tryDecode(String? raw) {
+    if (raw == null || raw.isEmpty) return null;
+    final parts = raw.split('|');
+    if (parts.length != 3) return null;
+    final id = parts[0].trim();
+    final format = parts[1].trim();
+    final bitRate = int.tryParse(parts[2].trim());
+    if (id.isEmpty || format.isEmpty || bitRate == null || bitRate < 0) {
+      return null;
+    }
+    return TranscodeProfileSelection(
+      id: id,
+      format: format,
+      bitRate: bitRate,
+    );
+  }
+
+  @override
+  bool operator ==(Object other) =>
+      other is TranscodeProfileSelection &&
+      other.id == id &&
+      other.format == format &&
+      other.bitRate == bitRate;
+
+  @override
+  int get hashCode => Object.hash(id, format, bitRate);
+}
+
 /// ReplayGain normalization mode.
 enum ReplayGainMode {
   off(id: 'off', label: 'Off'),
@@ -232,11 +283,23 @@ class ResolvedQuality {
   );
 }
 
+ResolvedQuality _resolveServerProfile(TranscodeProfileSelection profile) {
+  return ResolvedQuality(
+    source: PlaybackSource.stream,
+    effectiveFormat: profile.format,
+    effectiveBitrate: profile.bitRate,
+    requestFormat: profile.format,
+    requestMaxBitRate: profile.bitRate > 0 ? profile.bitRate : null,
+  );
+}
+
 /// Resolves effective stream parameters and chip label for [track] under [preset].
 ResolvedQuality resolveEffectiveQuality(
   AudioQualityPreset preset,
   Track track, {
   AudioQualityPreset? mobilePreset,
+  TranscodeProfileSelection? serverProfile,
+  TranscodeProfileSelection? mobileServerProfile,
   bool isDownloaded = false,
   bool adaptiveQuality = false,
   NetworkCondition network = NetworkCondition.wifi,
@@ -252,11 +315,26 @@ ResolvedQuality resolveEffectiveQuality(
   }
   var effectivePreset = preset;
   if (adaptiveQuality && network == NetworkCondition.cellular) {
-    effectivePreset = mobilePreset ??
-        ((preset == AudioQualityPreset.max ||
-                (preset.maxBitRate != null && preset.maxBitRate! > 192))
-            ? AudioQualityPreset.opus192
-            : preset);
+    if (mobileServerProfile != null) {
+      return _resolveServerProfile(mobileServerProfile);
+    }
+    if (mobilePreset != null) {
+      effectivePreset = mobilePreset;
+    } else if (serverProfile != null) {
+      if (serverProfile.bitRate > 192 || serverProfile.bitRate == 0) {
+        effectivePreset = AudioQualityPreset.opus192;
+      } else {
+        return _resolveServerProfile(serverProfile);
+      }
+    } else {
+      effectivePreset =
+          (preset == AudioQualityPreset.max ||
+                  (preset.maxBitRate != null && preset.maxBitRate! > 192))
+              ? AudioQualityPreset.opus192
+              : preset;
+    }
+  } else if (serverProfile != null) {
+    return _resolveServerProfile(serverProfile);
   }
   if (effectivePreset == AudioQualityPreset.max) {
     final trackFmt = track.suffix.trim().toLowerCase();

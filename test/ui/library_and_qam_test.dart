@@ -1194,6 +1194,7 @@ void main() {
         addTearDown(fake.dispose);
         await tester.pumpWidget(
           ProviderScope(
+            key: UniqueKey(),
             overrides: [
               appDatabaseProvider.overrideWithValue(db),
               playerServiceProvider.overrideWithValue(fake),
@@ -1218,6 +1219,11 @@ void main() {
       // Mobile platform reveals it.
       debugDefaultTargetPlatformOverride = TargetPlatform.android;
       await pumpSettings();
+      await tester.scrollUntilVisible(
+        find.text('Dynamic app icon'),
+        200,
+        scrollable: find.byType(Scrollable).first,
+      );
       expect(find.text('Dynamic app icon'), findsOneWidget);
       await tester.scrollUntilVisible(
         find.text('Network-adaptive quality'),

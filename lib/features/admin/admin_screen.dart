@@ -401,6 +401,12 @@ class _ServerAdminScreenState extends ConsumerState<ServerAdminScreen> {
                   final area = AdminArea.values[idx];
                   final selected = _area == area;
                   return ChoiceChip(
+                    avatar: Icon(
+                      area.icon,
+                      size: 15,
+                      color: selected ? c.accent : c.dim,
+                    ),
+                    showCheckmark: false,
                     label: Text(area.label),
                     selected: selected,
                     onSelected: (_) => _setArea(area),

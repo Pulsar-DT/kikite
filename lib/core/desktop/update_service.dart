@@ -5,6 +5,7 @@ import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
 import 'package:kikite/core/logging/app_logger.dart';
 
+import '../version.dart';
 import '../web/web_platform.dart';
 
 void _logUpdateWarn(String message) {
@@ -126,7 +127,7 @@ class DesktopUpdateService {
   }) : _client = httpClient ?? http.Client();
 
   static const String defaultRepo = 'rapidfuge/kikite';
-  static const String defaultAppVersion = '1.0.0';
+  static const String defaultAppVersion = kAppVersion;
 
   final http.Client _client;
   final String repo;

@@ -429,7 +429,7 @@ class _CommandPaletteDialogState extends ConsumerState<CommandPaletteDialog> {
       ),
       if (pb.sleepTimer.isActive)
         _PaletteAction(
-          icon: Icons.bedtime_off_outlined,
+          icon: LucideIcons.timerOff,
           title: 'Cancel Sleep Timer',
           subtitle: 'Active: ${pb.sleepTimer.formattedRemaining}',
           keywords: 'sleep timer off stop',
@@ -437,7 +437,7 @@ class _CommandPaletteDialogState extends ConsumerState<CommandPaletteDialog> {
         )
       else
         _PaletteAction(
-          icon: Icons.bedtime_outlined,
+          icon: LucideIcons.moon,
           title: 'Sleep Timer (30m)',
           subtitle: 'Fade out and pause playback in 30 minutes',
           keywords: 'bedtime sleep timer countdown',
@@ -446,7 +446,7 @@ class _CommandPaletteDialogState extends ConsumerState<CommandPaletteDialog> {
           ),
         ),
       _PaletteAction(
-        icon: Icons.speed_rounded,
+        icon: LucideIcons.gauge,
         title: 'Sleep Timer & Playback Speed',
         subtitle:
             'Speed: ${formatPlaybackSpeed(pb.playbackSpeed)} · '

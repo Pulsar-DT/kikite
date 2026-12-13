@@ -99,7 +99,7 @@ class AppLogger {
   };
 
   static final RegExp _uriPattern = RegExp(
-    r'''\b(?:https?|kikite(?:dev)?|dino(?:dev)?)://[^\s<>"'`)\]]+''',
+    r'''\b(?:https?|kikite(?:dev)?|onzoku(?:dev)?)://[^\s<>"'`)\]]+''',
     caseSensitive: false,
   );
 
@@ -130,7 +130,7 @@ class AppLogger {
     return result;
   }
 
-  /// Finds any `http(s)://`, `kikite(dev)://`, or `dino(dev)://` URIs inside
+  /// Finds any `http(s)://`, `kikite(dev)://`, or `onzoku(dev)://` URIs inside
   /// [message] and redacts their credentials, fragments, and sensitive query
   /// parameters, with regex fallbacks for malformed URIs, relative paths, and
   /// `Authorization` headers.

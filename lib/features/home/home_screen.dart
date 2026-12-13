@@ -235,7 +235,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                                 children: [
                                   if (pl.id.startsWith('smart:')) ...[
                                     Icon(
-                                      Icons.auto_awesome,
+                                      LucideIcons.sparkles,
                                       size: 13,
                                       color: c.accent,
                                     ),

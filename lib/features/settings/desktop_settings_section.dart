@@ -189,6 +189,7 @@ class DesktopSettingsSection extends ConsumerWidget {
           ),
           if (settings.discordRpcEnabled) ...[
             SwitchListTile(
+              secondary: Icon(LucideIcons.pause, size: 18, color: c.dim),
               title: const Text('Show when paused'),
               subtitle: Text(
                 'Keep presence visible while playback is paused',
@@ -199,6 +200,7 @@ class DesktopSettingsSection extends ConsumerWidget {
                   unawaited(notifier.setDiscordShowWhenPaused(v)),
             ),
             SwitchListTile(
+              secondary: Icon(LucideIcons.clock, size: 18, color: c.dim),
               title: const Text('Show timestamps'),
               subtitle: Text(
                 'Display elapsed/remaining progress bar in Discord',
@@ -297,6 +299,7 @@ class DesktopSettingsSection extends ConsumerWidget {
               ),
             ),
             ListTile(
+              leading: Icon(LucideIcons.keyRound, size: 18, color: c.dim),
               title: const Text('Discord Client ID'),
               subtitle: Text(
                 settings.discordClientId,

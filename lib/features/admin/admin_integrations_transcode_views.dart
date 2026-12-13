@@ -476,7 +476,7 @@ class _AdminIntegrationsTabState extends State<AdminIntegrationsTab> {
                       ),
                     ),
                     const SizedBox(width: 10),
-                    FilledButton(
+                    FilledButton.icon(
                       onPressed: _busy
                           ? null
                           : () => _runOp('ListenBrainz linked.', () async {
@@ -490,7 +490,8 @@ class _AdminIntegrationsTabState extends State<AdminIntegrationsTab> {
                               );
                               _lbTokenCtrl.clear();
                             }),
-                      child: const Text('Link'),
+                      icon: const Icon(LucideIcons.link, size: 16),
+                      label: const Text('Link'),
                     ),
                   ],
                 ),
@@ -605,7 +606,7 @@ class _AdminIntegrationsTabState extends State<AdminIntegrationsTab> {
                     const SizedBox(height: 10),
                     Align(
                       alignment: Alignment.centerLeft,
-                      child: FilledButton(
+                      child: FilledButton.icon(
                         onPressed: _busy
                             ? null
                             : () => _runOp('AudioMuse linked.', () async {
@@ -618,7 +619,8 @@ class _AdminIntegrationsTabState extends State<AdminIntegrationsTab> {
                                   apiToken: _amTokenCtrl.text.trim(),
                                 );
                               }),
-                        child: const Text('Link AudioMuse'),
+                        icon: const Icon(LucideIcons.link, size: 16),
+                        label: const Text('Link AudioMuse'),
                       ),
                     ),
                   ],
@@ -893,6 +895,11 @@ class _AdminTranscodeTabState extends State<AdminTranscodeTab> {
                     for (final pref in prefs)
                       ListTile(
                         contentPadding: EdgeInsets.zero,
+                        leading: Icon(
+                          LucideIcons.slidersHorizontal,
+                          size: 18,
+                          color: c.dim,
+                        ),
                         title: Text(
                           '${pref.user.isNotEmpty ? pref.user : pref.userId} · ${pref.client.isEmpty ? 'All clients' : pref.client}',
                         ),

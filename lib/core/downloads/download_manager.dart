@@ -380,6 +380,8 @@ class DownloadManager {
     required this._getServer,
     required this._getClient,
     required this._getQualityPreset,
+    this._getServerTranscodeProfile,
+    this._getMobileServerTranscodeProfile,
     int Function()? getCapMb,
     int maxStorageBytes = 0,
     this._wifiOnlyDownloads = false,
@@ -402,6 +404,8 @@ class DownloadManager {
   final ServerConfig? Function() _getServer;
   final SubsonicClient? Function() _getClient;
   final AudioQualityPreset Function() _getQualityPreset;
+  final TranscodeProfileSelection? Function()? _getServerTranscodeProfile;
+  final TranscodeProfileSelection? Function()? _getMobileServerTranscodeProfile;
   final int Function() _getCapMb;
   final Future<bool> Function() _isOnWifi;
   final Future<String> Function() _resolveRootDir;
@@ -652,6 +656,8 @@ class DownloadManager {
     final root = await _resolveRootDir();
     if (_disposed || _bindEpoch != epoch) return 0;
     final preset = _getQualityPreset();
+    final serverProfile = _getServerTranscodeProfile?.call();
+    final mobileServerProfile = _getMobileServerTranscodeProfile?.call();
     final batchRows = <DownloadedTracksCompanion>[];
     final enqueuedIds = <String>[];
     final seenInBatch = <String>{};
@@ -665,7 +671,12 @@ class DownloadManager {
               existing.status == DownloadTaskStatus.queued)) {
         continue;
       }
-      final quality = resolveEffectiveQuality(preset, track);
+      final quality = resolveEffectiveQuality(
+        preset,
+        track,
+        serverProfile: serverProfile,
+        mobileServerProfile: mobileServerProfile,
+      );
       final ext = _resolveExtension(track, quality);
       final localPath = p.join(
         root,
@@ -686,7 +697,7 @@ class DownloadManager {
           coverId: Value(coverId),
           trackJson: jsonEncode(track.toJson()),
           localPath: Value(localPath),
-          qualityPreset: Value(preset.id),
+          qualityPreset: Value(serverProfile?.encode() ?? preset.id),
           format: Value(quality.effectiveFormat),
           bitRate: Value(quality.effectiveBitrate),
           status: const Value('queued'),
@@ -703,7 +714,7 @@ class DownloadManager {
         }
       }
       _logger?.info(
-        '[downloads] Enqueued ${enqueuedIds.length} track(s) (preset=${preset.id})',
+        '[downloads] Enqueued ${enqueuedIds.length} track(s) (preset=${serverProfile?.id ?? preset.id})',
       );
     }
     await _refreshFromDb(srv.id);
@@ -1118,8 +1129,18 @@ class DownloadManager {
     final track = entry.track;
     final root = await _resolveRootDir();
     if (isStale()) return;
-    final preset = AudioQualityPreset.fromId(entry.qualityPreset);
-    final quality = resolveEffectiveQuality(preset, track);
+    final decodedProfile = TranscodeProfileSelection.tryDecode(
+      entry.qualityPreset,
+    );
+    final preset = decodedProfile != null
+        ? AudioQualityPreset.max
+        : AudioQualityPreset.fromId(entry.qualityPreset);
+    final quality = resolveEffectiveQuality(
+      preset,
+      track,
+      serverProfile: decodedProfile,
+      mobileServerProfile: _getMobileServerTranscodeProfile?.call(),
+    );
     final streamUri = buildStreamUri(
       srv,
       track.id,

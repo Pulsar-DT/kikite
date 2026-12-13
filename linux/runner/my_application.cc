@@ -54,7 +54,34 @@ static void window_method_call_cb(FlMethodChannel* channel,
     if (args != nullptr && fl_value_get_type(args) == FL_VALUE_TYPE_BOOL) {
       frameless = fl_value_get_bool(args);
     }
-    gtk_window_set_decorated(self->main_window, !frameless);
+    gboolean was_decorated = gtk_window_get_decorated(self->main_window);
+    gboolean want_decorated = !frameless;
+    if (was_decorated != want_decorated) {
+      GdkWindow* gdk_win = gtk_widget_get_window(GTK_WIDGET(self->main_window));
+      gboolean is_wayland =
+          gdk_win != nullptr &&
+          g_strcmp0(G_OBJECT_TYPE_NAME(gdk_window_get_display(gdk_win)),
+                    "GdkWaylandDisplay") == 0;
+      gboolean was_visible =
+          gtk_widget_get_visible(GTK_WIDGET(self->main_window));
+
+      // On Wayland compositors (KWin, Mutter), changing server-side decoration
+      // mode after the xdg_toplevel is mapped requires re-mapping the window so
+      // the compositor renegotiates xdg-decoration cleanly.
+      if (is_wayland && was_visible) {
+        gtk_widget_hide(GTK_WIDGET(self->main_window));
+      }
+      gtk_window_set_decorated(self->main_window, want_decorated);
+      gdk_win = gtk_widget_get_window(GTK_WIDGET(self->main_window));
+      if (gdk_win != nullptr) {
+        gdk_window_set_decorations(
+            gdk_win, want_decorated ? GDK_DECOR_ALL : (GdkWMDecoration)0);
+      }
+      if (is_wayland && was_visible) {
+        gtk_widget_show(GTK_WIDGET(self->main_window));
+      }
+      gtk_widget_queue_resize(GTK_WIDGET(self->main_window));
+    }
     response = FL_METHOD_RESPONSE(
         fl_method_success_response_new(fl_value_new_bool(frameless)));
   } else if (strcmp(method, "startDrag") == 0) {

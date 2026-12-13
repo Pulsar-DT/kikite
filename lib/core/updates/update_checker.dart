@@ -3,6 +3,8 @@ import 'dart:convert';
 
 import 'package:http/http.dart' as http;
 
+import '../version.dart';
+
 import '../logging/app_logger.dart';
 
 /// Metadata for a GitHub release of Kikite.
@@ -168,7 +170,7 @@ class UpdateChecker {
        _now = now ?? DateTime.now,
        _latestReleaseUri = latestReleaseUri ?? defaultLatestReleaseUri;
 
-  static const String defaultAppVersion = '1.0.0';
+  static const String defaultAppVersion = kAppVersion;
   static final Uri defaultLatestReleaseUri = Uri.parse(
     'https://api.github.com/repos/RapidFuge/kikite/releases/latest',
   );

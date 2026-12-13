@@ -197,6 +197,29 @@ Win32Window::MessageHandler(HWND hwnd,
       break;
     }
 
+    case WM_NCHITTEST: {
+      if (frameless_ && !fullscreen_ && !IsZoomed(hwnd)) {
+        RECT rect;
+        GetWindowRect(hwnd, &rect);
+        const int x = static_cast<short>(LOWORD(lparam));
+        const int y = static_cast<short>(HIWORD(lparam));
+        const int border = 6;
+        const bool left = x >= rect.left && x < rect.left + border;
+        const bool right = x <= rect.right && x > rect.right - border;
+        const bool top = y >= rect.top && y < rect.top + border;
+        const bool bottom = y <= rect.bottom && y > rect.bottom - border;
+        if (top && left) return HTTOPLEFT;
+        if (top && right) return HTTOPRIGHT;
+        if (bottom && left) return HTBOTTOMLEFT;
+        if (bottom && right) return HTBOTTOMRIGHT;
+        if (left) return HTLEFT;
+        if (right) return HTRIGHT;
+        if (top) return HTTOP;
+        if (bottom) return HTBOTTOM;
+      }
+      break;
+    }
+
     case WM_DESTROY:
       window_handle_ = nullptr;
       Destroy();
@@ -287,8 +310,20 @@ void Win32Window::SetFrameless(bool frameless) {
   }
   frameless_ = frameless;
   if (window_handle_ != nullptr) {
+    // Keep a 1px bottom DWM frame margin when frameless so Windows 11 keeps
+    // rounded corners and drop shadow without rendering the OS title bar.
+    MARGINS margins = frameless ? MARGINS{0, 0, 0, 1} : MARGINS{0, 0, 0, 0};
+    DwmExtendFrameIntoClientArea(window_handle_, &margins);
     SetWindowPos(window_handle_, nullptr, 0, 0, 0, 0,
-                 SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_FRAMECHANGED);
+                 SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_FRAMECHANGED |
+                     SWP_DRAWFRAME);
+    RECT rect = GetClientArea();
+    if (child_content_ != nullptr) {
+      MoveWindow(child_content_, rect.left, rect.top, rect.right - rect.left,
+                 rect.bottom - rect.top, TRUE);
+    }
+    RedrawWindow(window_handle_, nullptr, nullptr,
+                 RDW_FRAME | RDW_INVALIDATE | RDW_UPDATENOW | RDW_ALLCHILDREN);
   }
 }
 
