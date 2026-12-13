@@ -102,7 +102,7 @@ import UIKit
       ?? intent.mediaContainer?.title
       ?? ""
     let mediaType = Self.mapMediaType(intent.mediaSearch?.mediaType)
-    let shuffle = intent.playShuffled?.boolValue ?? false
+    let shuffle = intent.playShuffled ?? false
 
     let args: [String: Any] = [
       "query": query,
