@@ -10,9 +10,17 @@ import '../../core/desktop/desktop_shortcuts.dart';
 import '../../core/desktop/discord_rpc_service.dart';
 import '../../core/desktop/update_service.dart';
 import '../../core/theme/tokens.dart';
+import 'settings_widgets.dart';
 
 class DesktopSettingsSection extends ConsumerWidget {
-  const DesktopSettingsSection({super.key});
+  const DesktopSettingsSection({
+    super.key,
+    this.showHeader = false,
+  });
+
+  /// When rendered standalone (outside SettingsScreen's category header),
+  /// shows an uppercase section header above the flat editorial list.
+  final bool showHeader;
 
   Future<void> _editDiscordClientId(
     BuildContext context,
@@ -135,196 +143,136 @@ class DesktopSettingsSection extends ConsumerWidget {
     final updateState = ref.watch(desktopUpdateProvider);
     final notifier = ref.read(settingsProvider.notifier);
 
-    return Material(
-      color: c.elevated,
-      shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(AppTokens.radiusLg),
-        side: BorderSide(color: c.line),
-      ),
-      clipBehavior: Clip.antiAlias,
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Padding(
-            padding: const EdgeInsets.fromLTRB(
-              AppTokens.spaceMd,
-              AppTokens.spaceMd,
-              AppTokens.spaceMd,
-              AppTokens.spaceXs,
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        if (showHeader) const SettingsMobileSectionHeader(title: 'Desktop'),
+        SettingsEditorialList(
+          children: [
+            SettingsToggleRow(
+              icon: LucideIcons.coffee,
+              title: 'Prevent sleep while playing',
+              subtitle: 'Prevents system sleep during playback',
+              value: settings.wakeLockEnabled,
+              onChanged: (v) => unawaited(notifier.setWakeLockEnabled(v)),
             ),
-            child: Text(
-              'DESKTOP',
-              style: Theme.of(context).textTheme.labelSmall,
+            SettingsToggleRow(
+              icon: LucideIcons.radio,
+              iconColor: settings.discordRpcEnabled ? c.accent : c.dim,
+              title: 'Discord Rich Presence',
+              subtitle:
+                  'Broadcast current track to the local Discord client over IPC',
+              value: settings.discordRpcEnabled,
+              onChanged: (v) => unawaited(notifier.setDiscordRpcEnabled(v)),
             ),
-          ),
-          SwitchListTile(
-            secondary: const Icon(LucideIcons.coffee, size: 18),
-            title: const Text('Prevent sleep while playing'),
-            subtitle: Text(
-              'Prevents system sleep during playback',
-              style: TextStyle(color: c.dim, fontSize: 12),
-            ),
-            value: settings.wakeLockEnabled,
-            onChanged: (v) => unawaited(notifier.setWakeLockEnabled(v)),
-          ),
-          SwitchListTile(
-            secondary: const Icon(LucideIcons.appWindow, size: 18),
-            title: const Text('Custom window titlebar (frameless)'),
-            subtitle: Text(
-              'Hide the OS window frame and use the top bar to drag, minimize, maximize, and close the window.',
-              style: TextStyle(color: c.dim, fontSize: 12),
-            ),
-            value: settings.desktopCustomTitleBar,
-            onChanged: (v) =>
-                unawaited(notifier.setDesktopCustomTitleBar(v)),
-          ),
-          SwitchListTile(
-            secondary: const Icon(LucideIcons.radio, size: 18),
-            title: const Text('Discord Rich Presence'),
-            subtitle: Text(
-              'Broadcast current track to the local Discord client over IPC',
-              style: TextStyle(color: c.dim, fontSize: 12),
-            ),
-            value: settings.discordRpcEnabled,
-            onChanged: (v) => unawaited(notifier.setDiscordRpcEnabled(v)),
-          ),
-          if (settings.discordRpcEnabled) ...[
-            SwitchListTile(
-              secondary: Icon(LucideIcons.pause, size: 18, color: c.dim),
-              title: const Text('Show when paused'),
-              subtitle: Text(
-                'Keep presence visible while playback is paused',
-                style: TextStyle(color: c.dim, fontSize: 12),
+            if (settings.discordRpcEnabled) ...[
+              SettingsToggleRow(
+                icon: LucideIcons.pause,
+                title: 'Show when paused',
+                subtitle: 'Keep presence visible while playback is paused',
+                value: settings.discordShowWhenPaused,
+                onChanged: (v) =>
+                    unawaited(notifier.setDiscordShowWhenPaused(v)),
               ),
-              value: settings.discordShowWhenPaused,
-              onChanged: (v) =>
-                  unawaited(notifier.setDiscordShowWhenPaused(v)),
-            ),
-            SwitchListTile(
-              secondary: Icon(LucideIcons.clock, size: 18, color: c.dim),
-              title: const Text('Show timestamps'),
-              subtitle: Text(
-                'Display elapsed/remaining progress bar in Discord',
-                style: TextStyle(color: c.dim, fontSize: 12),
+              SettingsToggleRow(
+                icon: LucideIcons.clock,
+                title: 'Show timestamps',
+                subtitle: 'Display elapsed/remaining progress bar in Discord',
+                value: settings.discordShowTimestamps,
+                onChanged: (v) =>
+                    unawaited(notifier.setDiscordShowTimestamps(v)),
               ),
-              value: settings.discordShowTimestamps,
-              onChanged: (v) =>
-                  unawaited(notifier.setDiscordShowTimestamps(v)),
-            ),
-            Padding(
-              padding: const EdgeInsets.symmetric(
-                horizontal: AppTokens.spaceMd,
-                vertical: AppTokens.spaceXs,
-              ),
-              child: Row(
-                children: [
-                  Expanded(
-                    child: DropdownButtonFormField<int>(
-                      initialValue: settings.discordDisplayType,
-                      decoration: const InputDecoration(
-                        labelText: 'Discord status display',
-                        border: OutlineInputBorder(),
-                        isDense: true,
-                      ),
-                      items: const [
-                        DropdownMenuItem(value: 0, child: Text('App name')),
-                        DropdownMenuItem(value: 2, child: Text('Song title')),
-                        DropdownMenuItem(value: 1, child: Text('Artist name')),
-                      ],
-                      onChanged: (v) {
-                        if (v != null) {
-                          unawaited(notifier.setDiscordDisplayType(v));
-                        }
-                      },
+              SettingsControlRow(
+                title: 'Discord status display',
+                subtitle: 'Choose what appears as the primary status line',
+                desktopControlWidth: 240,
+                control: DropdownButtonFormField<int>(
+                  initialValue: settings.discordDisplayType,
+                  decoration: const InputDecoration(
+                    isDense: true,
+                    contentPadding: EdgeInsets.symmetric(
+                      horizontal: 12,
+                      vertical: 10,
                     ),
                   ),
-                  const SizedBox(width: AppTokens.spaceSm),
-                  Expanded(
-                    child: DropdownButtonFormField<int>(
-                      initialValue: settings.discordActivityType,
-                      decoration: const InputDecoration(
-                        labelText: 'Activity type',
-                        border: OutlineInputBorder(),
-                        isDense: true,
-                      ),
-                      items: const [
-                        DropdownMenuItem(value: 2, child: Text('Listening')),
-                        DropdownMenuItem(value: 0, child: Text('Playing')),
-                        DropdownMenuItem(value: 3, child: Text('Watching')),
-                        DropdownMenuItem(value: 5, child: Text('Competing')),
-                      ],
-                      onChanged: (v) {
-                        if (v != null) {
-                          unawaited(notifier.setDiscordActivityType(v));
-                        }
-                      },
+                  items: const [
+                    DropdownMenuItem(value: 0, child: Text('App name')),
+                    DropdownMenuItem(value: 2, child: Text('Song title')),
+                    DropdownMenuItem(value: 1, child: Text('Artist name')),
+                  ],
+                  onChanged: (v) {
+                    if (v != null) {
+                      unawaited(notifier.setDiscordDisplayType(v));
+                    }
+                  },
+                ),
+              ),
+              SettingsControlRow(
+                title: 'Activity type',
+                subtitle: 'Verb shown next to Kikite in your Discord profile',
+                desktopControlWidth: 240,
+                control: DropdownButtonFormField<int>(
+                  initialValue: settings.discordActivityType,
+                  decoration: const InputDecoration(
+                    isDense: true,
+                    contentPadding: EdgeInsets.symmetric(
+                      horizontal: 12,
+                      vertical: 10,
                     ),
                   ),
-                ],
+                  items: const [
+                    DropdownMenuItem(value: 2, child: Text('Listening')),
+                    DropdownMenuItem(value: 0, child: Text('Playing')),
+                    DropdownMenuItem(value: 3, child: Text('Watching')),
+                    DropdownMenuItem(value: 5, child: Text('Competing')),
+                  ],
+                  onChanged: (v) {
+                    if (v != null) {
+                      unawaited(notifier.setDiscordActivityType(v));
+                    }
+                  },
+                ),
               ),
-            ),
-            Padding(
-              padding: const EdgeInsets.fromLTRB(
-                AppTokens.spaceMd,
-                AppTokens.spaceSm,
-                AppTokens.spaceMd,
-                AppTokens.spaceXs,
-              ),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  Text(
-                    'Cover art priority',
-                    style: Theme.of(context).textTheme.bodySmall,
-                  ),
-                  const SizedBox(height: 6),
-                  SegmentedButton<DiscordImagePriority>(
-                    showSelectedIcon: false,
-                    segments: [
-                      for (final p in DiscordImagePriority.values)
-                        ButtonSegment(value: p, label: Text(p.label)),
-                    ],
-                    selected: {settings.discordImagePriority},
-                    onSelectionChanged: (sel) => unawaited(
-                      notifier.setDiscordImagePriority(sel.first),
-                    ),
-                  ),
-                  const SizedBox(height: 4),
-                  Text(
+              SettingsControlRow(
+                title: 'Cover art priority',
+                subtitle:
                     settings.discordImagePriority == DiscordImagePriority.server
-                        ? 'Uses public server art first; local/LAN servers fall back to MusicBrainz + CAA.'
-                        : 'Looks up MusicBrainz + Cover Art Archive first, falling back to public server art.',
-                    style: TextStyle(color: c.dim, fontSize: 11.5),
+                    ? 'Uses public server art first; local/LAN servers fall back to MusicBrainz + CAA.'
+                    : 'Looks up MusicBrainz + Cover Art Archive first, falling back to public server art.',
+                desktopControlWidth: 300,
+                control: SegmentedButton<DiscordImagePriority>(
+                  showSelectedIcon: false,
+                  segments: [
+                    for (final p in DiscordImagePriority.values)
+                      ButtonSegment(value: p, label: Text(p.label)),
+                  ],
+                  selected: {settings.discordImagePriority},
+                  onSelectionChanged: (sel) => unawaited(
+                    notifier.setDiscordImagePriority(sel.first),
                   ),
-                ],
+                ),
               ),
+              SettingsActionRow(
+                icon: LucideIcons.keyRound,
+                title: 'Discord Client ID',
+                subtitle: settings.discordClientId,
+                trailing: Icon(LucideIcons.pencil, size: 15, color: c.faint),
+                onTap: () => unawaited(
+                  _editDiscordClientId(context, ref, settings.discordClientId),
+                ),
+              ),
+            ],
+            SettingsActionRow(
+              icon: LucideIcons.keyboard,
+              title: 'Keyboard shortcuts',
+              subtitle:
+                  'Space/K play-pause, arrows seek & volume, Shift+arrows skip',
+              onTap: () => unawaited(_showShortcutsDialog(context)),
             ),
-            ListTile(
-              leading: Icon(LucideIcons.keyRound, size: 18, color: c.dim),
-              title: const Text('Discord Client ID'),
-              subtitle: Text(
-                settings.discordClientId,
-                style: TextStyle(color: c.dim, fontSize: 12),
-              ),
-              trailing: const Icon(LucideIcons.pencil, size: 16),
-              onTap: () => unawaited(
-                _editDiscordClientId(context, ref, settings.discordClientId),
-              ),
-            ),
+            _DesktopUpdaterTile(updateState: updateState),
           ],
-          ListTile(
-            leading: const Icon(LucideIcons.keyboard, size: 18),
-            title: const Text('Keyboard shortcuts'),
-            subtitle: Text(
-              'Space/K play-pause, arrows seek & volume, Shift+arrows skip',
-              style: TextStyle(color: c.dim, fontSize: 12),
-            ),
-            trailing: const Icon(LucideIcons.chevronRight, size: 16),
-            onTap: () => unawaited(_showShortcutsDialog(context)),
-          ),
-          _DesktopUpdaterTile(updateState: updateState),
-        ],
-      ),
+        ),
+      ],
     );
   }
 }
@@ -337,6 +285,7 @@ class _DesktopUpdaterTile extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final c = context.colors;
+    final hPad = SettingsLayoutScope.rowHorizontalPadding(context);
     final res = updateState.checkResult;
     final release = res.release;
 
@@ -344,8 +293,7 @@ class _DesktopUpdaterTile extends ConsumerWidget {
       DesktopUpdateStatus.idle =>
         'Current v${res.currentVersion} · GitHub Releases',
       DesktopUpdateStatus.checking => 'Checking GitHub Releases...',
-      DesktopUpdateStatus.upToDate =>
-        'Up to date (v${res.currentVersion})',
+      DesktopUpdateStatus.upToDate => 'Up to date (v${res.currentVersion})',
       DesktopUpdateStatus.updateAvailable =>
         'Update available: ${release?.tagName ?? ''}',
       DesktopUpdateStatus.noReleases =>
@@ -355,148 +303,170 @@ class _DesktopUpdaterTile extends ConsumerWidget {
     };
 
     return Padding(
-      padding: const EdgeInsets.only(bottom: AppTokens.spaceXs),
+      padding: EdgeInsets.symmetric(horizontal: hPad, vertical: 12),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          ListTile(
-            leading: const Icon(LucideIcons.download, size: 18),
-            title: const Text('App updates'),
-            subtitle: Text(
-              statusText,
-              style: TextStyle(color: c.dim, fontSize: 12),
-            ),
-            trailing: Wrap(
-              spacing: 8,
-              children: [
-                if (release != null && release.htmlUrl.isNotEmpty)
-                  TextButton(
-                    onPressed: () => unawaited(
-                      DesktopUpdateService.openReleasePage(release.htmlUrl),
+          LayoutBuilder(
+            builder: (context, constraints) {
+              final actions = Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                children: [
+                  if (release != null && release.htmlUrl.isNotEmpty)
+                    TextButton(
+                      onPressed: () => unawaited(
+                        DesktopUpdateService.openReleasePage(release.htmlUrl),
+                      ),
+                      child: const Text('Open release'),
                     ),
-                    child: const Text('Open release'),
-                  ),
-                if (res.status == DesktopUpdateStatus.updateAvailable &&
-                    !updateState.downloading)
-                  FilledButton.tonal(
-                    onPressed: () => unawaited(
-                      ref.read(desktopUpdateProvider.notifier).downloadUpdate(),
+                  if (res.status == DesktopUpdateStatus.updateAvailable &&
+                      !updateState.downloading)
+                    FilledButton.tonal(
+                      onPressed: () => unawaited(
+                        ref
+                            .read(desktopUpdateProvider.notifier)
+                            .downloadUpdate(),
+                      ),
+                      child: const Text('Download'),
                     ),
-                    child: const Text('Download'),
+                  OutlinedButton(
+                    onPressed: res.status == DesktopUpdateStatus.checking
+                        ? null
+                        : () => unawaited(
+                            ref
+                                .read(desktopUpdateProvider.notifier)
+                                .checkForUpdates(),
+                          ),
+                    child: const Text('Check'),
                   ),
-                OutlinedButton(
-                  onPressed: res.status == DesktopUpdateStatus.checking
-                      ? null
-                      : () => unawaited(
-                          ref
-                              .read(desktopUpdateProvider.notifier)
-                              .checkForUpdates(),
+                ],
+              );
+
+              final infoRow = Row(
+                children: [
+                  Icon(LucideIcons.download, size: 18, color: c.dim),
+                  const SizedBox(width: 14),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          'App updates',
+                          style: TextStyle(
+                            color: c.text,
+                            fontSize: 14,
+                            fontWeight: FontWeight.w500,
+                          ),
                         ),
-                  child: const Text('Check'),
-                ),
-              ],
-            ),
+                        const SizedBox(height: 2),
+                        Text(
+                          statusText,
+                          style: TextStyle(color: c.dim, fontSize: 12.5),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+              );
+
+              if (constraints.maxWidth >= 520) {
+                return Row(
+                  children: [
+                    Expanded(child: infoRow),
+                    const SizedBox(width: 16),
+                    actions,
+                  ],
+                );
+              }
+              return Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  infoRow,
+                  const SizedBox(height: 10),
+                  actions,
+                ],
+              );
+            },
           ),
-          if (updateState.downloading)
-            Padding(
-              padding: const EdgeInsets.symmetric(
-                horizontal: AppTokens.spaceMd,
-                vertical: AppTokens.spaceXs,
-              ),
-              child: LinearProgressIndicator(
-                value: updateState.downloadProgress > 0
-                    ? updateState.downloadProgress
-                    : null,
-              ),
+          if (updateState.downloading) ...[
+            const SizedBox(height: 10),
+            LinearProgressIndicator(
+              value: updateState.downloadProgress > 0
+                  ? updateState.downloadProgress
+                  : null,
             ),
-          if (updateState.downloadedFilePath != null)
-            Padding(
-              padding: const EdgeInsets.fromLTRB(
-                AppTokens.spaceMd,
-                0,
-                AppTokens.spaceMd,
-                AppTokens.spaceSm,
-              ),
-              child: Builder(
-                builder: (context) {
-                  final path = updateState.downloadedFilePath!;
-                  final filename = p.basename(path);
-                  return Wrap(
-                    spacing: 8,
-                    runSpacing: 8,
-                    crossAxisAlignment: WrapCrossAlignment.center,
-                    children: [
-                      Tooltip(
-                        message: path,
-                        child: Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            Icon(
-                              LucideIcons.circleCheck,
-                              size: 14,
-                              color: c.ok,
+          ],
+          if (updateState.downloadedFilePath != null) ...[
+            const SizedBox(height: 10),
+            Builder(
+              builder: (context) {
+                final path = updateState.downloadedFilePath!;
+                final filename = p.basename(path);
+                return Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  children: [
+                    Tooltip(
+                      message: path,
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Icon(
+                            LucideIcons.circleCheck,
+                            size: 14,
+                            color: c.ok,
+                          ),
+                          const SizedBox(width: 6),
+                          Text(
+                            'Ready: $filename',
+                            style: TextStyle(
+                              color: c.text,
+                              fontSize: 12,
+                              fontWeight: FontWeight.w500,
                             ),
-                            const SizedBox(width: 6),
-                            Text(
-                              'Ready: $filename',
-                              style: TextStyle(
-                                color: c.text,
-                                fontSize: 12,
-                                fontWeight: FontWeight.w500,
-                              ),
-                            ),
-                          ],
-                        ),
+                          ),
+                        ],
                       ),
-                      FilledButton.tonalIcon(
-                        onPressed: () => unawaited(
-                          DesktopUpdateService.openDownloadedFile(path),
-                        ),
-                        icon: const Icon(LucideIcons.externalLink, size: 14),
-                        label: const Text('Open download'),
+                    ),
+                    FilledButton.tonalIcon(
+                      onPressed: () => unawaited(
+                        DesktopUpdateService.openDownloadedFile(path),
                       ),
-                      OutlinedButton.icon(
-                        onPressed: () => unawaited(
-                          DesktopUpdateService.revealInFolder(path),
-                        ),
-                        icon: const Icon(LucideIcons.folderOpen, size: 14),
-                        label: const Text('Show in folder'),
+                      icon: const Icon(LucideIcons.externalLink, size: 14),
+                      label: const Text('Open download'),
+                    ),
+                    OutlinedButton.icon(
+                      onPressed: () => unawaited(
+                        DesktopUpdateService.revealInFolder(path),
                       ),
-                    ],
-                  );
-                },
-              ),
+                      icon: const Icon(LucideIcons.folderOpen, size: 14),
+                      label: const Text('Show in folder'),
+                    ),
+                  ],
+                );
+              },
             ),
-          if (updateState.downloadError != null)
-            Padding(
-              padding: const EdgeInsets.fromLTRB(
-                AppTokens.spaceMd,
-                0,
-                AppTokens.spaceMd,
-                AppTokens.spaceXs,
-              ),
-              child: Text(
-                updateState.downloadError!,
-                style: TextStyle(color: c.err, fontSize: 12),
-              ),
+          ],
+          if (updateState.downloadError != null) ...[
+            const SizedBox(height: 8),
+            Text(
+              updateState.downloadError!,
+              style: TextStyle(color: c.err, fontSize: 12),
             ),
+          ],
           if (release != null &&
               res.status == DesktopUpdateStatus.updateAvailable &&
-              release.releaseNotes.trim().isNotEmpty)
-            Padding(
-              padding: const EdgeInsets.fromLTRB(
-                AppTokens.spaceMd,
-                0,
-                AppTokens.spaceMd,
-                AppTokens.spaceSm,
-              ),
-              child: Text(
-                release.releaseNotes.trim(),
-                maxLines: 4,
-                overflow: TextOverflow.ellipsis,
-                style: TextStyle(color: c.dim, fontSize: 12),
-              ),
+              release.releaseNotes.trim().isNotEmpty) ...[
+            const SizedBox(height: 8),
+            Text(
+              release.releaseNotes.trim(),
+              maxLines: 4,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(color: c.dim, fontSize: 12),
             ),
+          ],
         ],
       ),
     );

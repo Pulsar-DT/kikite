@@ -736,3 +736,117 @@ class TaggerPathPreview {
     );
   }
 }
+
+// =============================================================================
+// Onzoku Runtime Server Settings
+// =============================================================================
+
+@immutable
+class OnzokuRuntimeSettings {
+  const OnzokuRuntimeSettings({
+    this.federationEnabled = false,
+    this.federationAllowPrivate = false,
+    this.federationCacheMB = 256,
+    this.watchEnabled = false,
+    this.watchDebounceSeconds = 5,
+    this.scanInterval = '',
+    this.computeReplayGain = true,
+    this.uploadFolder = '',
+    this.logLevel = 'info',
+  });
+
+  final bool federationEnabled;
+  final bool federationAllowPrivate;
+  final int federationCacheMB;
+  final bool watchEnabled;
+  final int watchDebounceSeconds;
+  final String scanInterval;
+  final bool computeReplayGain;
+  final String uploadFolder;
+  final String logLevel;
+
+  static const List<String> validLogLevels = <String>[
+    'debug',
+    'info',
+    'warn',
+    'error',
+  ];
+
+  OnzokuRuntimeSettings copyWith({
+    bool? federationEnabled,
+    bool? federationAllowPrivate,
+    int? federationCacheMB,
+    bool? watchEnabled,
+    int? watchDebounceSeconds,
+    String? scanInterval,
+    bool? computeReplayGain,
+    String? uploadFolder,
+    String? logLevel,
+  }) => OnzokuRuntimeSettings(
+    federationEnabled: federationEnabled ?? this.federationEnabled,
+    federationAllowPrivate:
+        federationAllowPrivate ?? this.federationAllowPrivate,
+    federationCacheMB: federationCacheMB ?? this.federationCacheMB,
+    watchEnabled: watchEnabled ?? this.watchEnabled,
+    watchDebounceSeconds: watchDebounceSeconds ?? this.watchDebounceSeconds,
+    scanInterval: scanInterval ?? this.scanInterval,
+    computeReplayGain: computeReplayGain ?? this.computeReplayGain,
+    uploadFolder: uploadFolder ?? this.uploadFolder,
+    logLevel: logLevel ?? this.logLevel,
+  );
+
+  factory OnzokuRuntimeSettings.fromJson(Map<String, dynamic> json) {
+    final rawLevel = _asStr(json['logLevel']).trim().toLowerCase();
+    final level = validLogLevels.contains(rawLevel) ? rawLevel : 'info';
+    return OnzokuRuntimeSettings(
+      federationEnabled: _asBool(json['federationEnabled']),
+      federationAllowPrivate: _asBool(json['federationAllowPrivate']),
+      federationCacheMB: _asInt(json['federationCacheMB'], fallback: 256),
+      watchEnabled: _asBool(json['watchEnabled']),
+      watchDebounceSeconds: _asInt(json['watchDebounceSeconds'], fallback: 5),
+      scanInterval: _asStr(json['scanInterval']),
+      computeReplayGain: _asBool(json['computeReplayGain'], fallback: true),
+      uploadFolder: _asStr(json['uploadFolder']),
+      logLevel: level,
+    );
+  }
+
+  Map<String, dynamic> toJson() => {
+    'federationEnabled': federationEnabled,
+    'federationAllowPrivate': federationAllowPrivate,
+    'federationCacheMB': federationCacheMB,
+    'watchEnabled': watchEnabled,
+    'watchDebounceSeconds': watchDebounceSeconds,
+    'scanInterval': scanInterval,
+    'computeReplayGain': computeReplayGain,
+    'uploadFolder': uploadFolder,
+    'logLevel': logLevel,
+  };
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is OnzokuRuntimeSettings &&
+          federationEnabled == other.federationEnabled &&
+          federationAllowPrivate == other.federationAllowPrivate &&
+          federationCacheMB == other.federationCacheMB &&
+          watchEnabled == other.watchEnabled &&
+          watchDebounceSeconds == other.watchDebounceSeconds &&
+          scanInterval == other.scanInterval &&
+          computeReplayGain == other.computeReplayGain &&
+          uploadFolder == other.uploadFolder &&
+          logLevel == other.logLevel;
+
+  @override
+  int get hashCode => Object.hash(
+    federationEnabled,
+    federationAllowPrivate,
+    federationCacheMB,
+    watchEnabled,
+    watchDebounceSeconds,
+    scanInterval,
+    computeReplayGain,
+    uploadFolder,
+    logLevel,
+  );
+}

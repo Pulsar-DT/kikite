@@ -14,6 +14,7 @@ import 'admin_integrations_transcode_views.dart';
 import 'admin_logs_view.dart';
 import 'admin_lyrics_view.dart';
 import 'admin_overview_scan_views.dart';
+import 'admin_settings_view.dart';
 import 'admin_tagger_view.dart';
 import 'admin_users_keys_views.dart';
 import 'admin_widgets.dart';
@@ -27,6 +28,7 @@ enum AdminArea {
   lyrics('Lyrics', LucideIcons.micVocal),
   tagger('Tagger', LucideIcons.tags),
   transcode('Transcode', LucideIcons.slidersHorizontal),
+  settings('Settings', LucideIcons.settings2),
   logs('Logs', LucideIcons.scrollText);
 
   const AdminArea(this.label, this.icon);
@@ -62,6 +64,7 @@ class _ServerAdminScreenState extends ConsumerState<ServerAdminScreen> {
   TaggerStatus? _taggerStatus;
   List<TaggerQueueItem> _taggerQueue = const [];
   OnzokuTranscodeList? _transcode;
+  OnzokuRuntimeSettings? _runtimeSettings;
   String _integrationsUser = '';
 
   @override
@@ -170,6 +173,7 @@ class _ServerAdminScreenState extends ConsumerState<ServerAdminScreen> {
     TaggerStatus? taggerStatus;
     List<TaggerQueueItem>? taggerQueue;
     OnzokuTranscodeList? transcode;
+    OnzokuRuntimeSettings? runtimeSettings;
 
     await Future.wait<void>([
       _guardEndpoint(
@@ -222,6 +226,11 @@ class _ServerAdminScreenState extends ConsumerState<ServerAdminScreen> {
         client.listOnzokuTranscodeProfiles,
         areaErrors,
       ).then((v) => transcode = v),
+      _guardEndpoint(
+        AdminArea.settings,
+        client.getOnzokuSettings,
+        areaErrors,
+      ).then((v) => runtimeSettings = v),
     ]);
 
     if (!mounted) return;
@@ -238,6 +247,7 @@ class _ServerAdminScreenState extends ConsumerState<ServerAdminScreen> {
       if (taggerStatus != null) _taggerStatus = taggerStatus;
       if (taggerQueue != null) _taggerQueue = taggerQueue!;
       if (transcode != null) _transcode = transcode;
+      if (runtimeSettings != null) _runtimeSettings = runtimeSettings;
       _areaErrors = areaErrors;
       _error = areaErrors[AdminArea.overview];
       _loading = false;
@@ -311,6 +321,18 @@ class _ServerAdminScreenState extends ConsumerState<ServerAdminScreen> {
         transcode: _transcode,
         users: _users,
         onRefresh: _loadAll,
+      ),
+      AdminArea.settings => AdminSettingsTab(
+        client: client,
+        settings: _runtimeSettings,
+        loading: _loading,
+        onSettingsUpdated: (updated) {
+          if (mounted) setState(() => _runtimeSettings = updated);
+        },
+        onRefresh: _loadAll,
+        onCapabilitiesChanged: () => ref
+            .read(serversProvider.notifier)
+            .refreshActiveStatus(fullProbe: true),
       ),
       AdminArea.logs => AdminLogsTab(client: client),
     };

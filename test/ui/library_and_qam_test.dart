@@ -810,7 +810,7 @@ void main() {
     expect(await db.loadServers(), isEmpty);
   });
 
-  testWidgets('ServerAdminScreen renders all 8 Onzoku admin tabs natively', (
+  testWidgets('ServerAdminScreen renders all Onzoku admin tabs natively including Settings', (
     tester,
   ) async {
     tester.view.physicalSize = const Size(1280, 820);
@@ -836,6 +836,7 @@ void main() {
     addTearDown(db.close);
     addTearDown(fake.dispose);
 
+    var savedFederationEnabled = false;
     final mockHttp = MockClient((request) async {
       final path = request.url.path.replaceFirst(RegExp(r'\.view$'), '');
       Map<String, dynamic> ok(Map<String, dynamic> body) => {
@@ -1086,6 +1087,29 @@ void main() {
           200,
         );
       }
+      if (path.endsWith('onzoku/settings')) {
+        if (request.method == 'POST') {
+          final body = jsonDecode(request.body) as Map<String, dynamic>;
+          savedFederationEnabled = body['federationEnabled'] == true;
+          return http.Response(jsonEncode({'settings': body}), 200);
+        }
+        return http.Response(
+          jsonEncode({
+            'settings': {
+              'federationEnabled': savedFederationEnabled,
+              'federationAllowPrivate': false,
+              'federationCacheMB': 512,
+              'watchEnabled': true,
+              'watchDebounceSeconds': 5,
+              'scanInterval': '6h',
+              'computeReplayGain': true,
+              'uploadFolder': '/media/uploads',
+              'logLevel': 'info',
+            },
+          }),
+          200,
+        );
+      }
       if (path.endsWith('onzoku/logs')) {
         return http.Response(
           jsonEncode(
@@ -1141,6 +1165,7 @@ void main() {
       'Integrations',
       'Lyrics',
       'Transcode',
+      'Settings',
       'Logs',
     ]) {
       await tester.tap(find.text(tab));
@@ -1148,6 +1173,18 @@ void main() {
     }
 
     expect(find.textContaining('server listening on :4500'), findsOneWidget);
+
+    await tester.tap(find.text('Settings'));
+    await tester.pumpAndSettle();
+    expect(find.text('Enable federation'), findsOneWidget);
+    expect(
+      find.text('Changes apply live immediately without restarting Onzoku.'),
+      findsOneWidget,
+    );
+    await tester.tap(find.text('Enable federation'));
+    await tester.pumpAndSettle();
+    expect(savedFederationEnabled, isTrue);
+    expect(find.text('Federation enabled live.'), findsOneWidget);
 
     await tester.tap(find.text('Lyrics'));
     await tester.pumpAndSettle();
@@ -1618,5 +1655,109 @@ void main() {
       find.textContaining('Supported by Onzoku (v1, v2)'),
       findsWidgets,
     );
+  });
+
+  test('OnzokuRuntimeSettings parses JSON, serializes, and updates via SubsonicClient', () async {
+    final parsed = OnzokuRuntimeSettings.fromJson(const {
+      'federationEnabled': true,
+      'federationAllowPrivate': true,
+      'federationCacheMB': 1024,
+      'watchEnabled': true,
+      'watchDebounceSeconds': 10,
+      'scanInterval': '12h',
+      'computeReplayGain': false,
+      'uploadFolder': '/srv/uploads',
+      'logLevel': 'DEBUG',
+    });
+    expect(parsed.federationEnabled, isTrue);
+    expect(parsed.federationAllowPrivate, isTrue);
+    expect(parsed.federationCacheMB, 1024);
+    expect(parsed.watchEnabled, isTrue);
+    expect(parsed.watchDebounceSeconds, 10);
+    expect(parsed.scanInterval, '12h');
+    expect(parsed.computeReplayGain, isFalse);
+    expect(parsed.uploadFolder, '/srv/uploads');
+    expect(parsed.logLevel, 'debug');
+    expect(OnzokuRuntimeSettings.fromJson(parsed.toJson()), parsed);
+
+    const srv = ServerConfig(
+      id: 'srv-settings',
+      name: 'Onzoku',
+      baseUrl: 'http://localhost:4500',
+      authMode: AuthMode.apiKey,
+      credential: 'k',
+      isActive: true,
+      isAdmin: true,
+    );
+    Map<String, dynamic>? posted;
+    final client = SubsonicClient(
+      srv,
+      httpClient: MockClient((req) async {
+        if (req.url.path.endsWith('/rest/onzoku/settings')) {
+          if (req.method == 'POST') {
+            posted = jsonDecode(req.body) as Map<String, dynamic>;
+            return http.Response(jsonEncode({'settings': posted}), 200);
+          }
+          return http.Response(
+            jsonEncode({'settings': parsed.toJson()}),
+            200,
+          );
+        }
+        return http.Response('{"subsonic-response":{"status":"ok"}}', 200);
+      }),
+    );
+
+    final fetched = await client.getOnzokuSettings();
+    expect(fetched, parsed);
+
+    final updated = await client.updateOnzokuSettings(
+      fetched.copyWith(logLevel: 'warn', federationCacheMB: 512),
+    );
+    expect(posted?['logLevel'], 'warn');
+    expect(posted?['federationCacheMB'], 512);
+    expect(updated.logLevel, 'warn');
+    expect(updated.federationCacheMB, 512);
+  });
+
+  testWidgets('SettingsScreen adapts between desktop two-pane and mobile flat list', (
+    tester,
+  ) async {
+    final db = AppDatabase(NativeDatabase.memory());
+    final fake = FakePlayerService();
+    addTearDown(db.close);
+    addTearDown(fake.dispose);
+
+    // Wide desktop (>= 840px): shows two-pane category rail + right content pane.
+    tester.view.physicalSize = const Size(1440, 900);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          appDatabaseProvider.overrideWithValue(db),
+          playerServiceProvider.overrideWithValue(fake),
+          enableDesktopIntegrationsProvider.overrideWithValue(false),
+        ],
+        child: MaterialApp(
+          theme: buildAppTheme(AppThemeMode.dark, AppAccent.teal),
+          home: const SettingsScreen(),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.byKey(const Key('settings-desktop-rail')), findsOneWidget);
+    expect(find.byKey(const Key('settings-desktop-content')), findsOneWidget);
+    await tester.tap(find.text('Playback'));
+    await tester.pumpAndSettle();
+    expect(find.text('Streaming quality'), findsOneWidget);
+
+    // Compact mobile (< 840px): drops rail and renders flat edge-to-edge list.
+    tester.view.physicalSize = const Size(390, 844);
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('settings-desktop-rail')), findsNothing);
+    expect(find.text('SERVERS'), findsOneWidget);
   });
 }

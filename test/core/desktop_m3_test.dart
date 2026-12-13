@@ -510,13 +510,10 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      await tester.scrollUntilVisible(
-        find.text('Discord Rich Presence'),
-        300,
-        scrollable: find.byType(Scrollable).first,
-      );
-      await tester.ensureVisible(find.text('Discord Rich Presence'));
+      // Desktop wide layout shows the left category rail; select Desktop.
+      await tester.tap(find.text('Desktop'));
       await tester.pumpAndSettle();
+
       expect(find.text('Prevent sleep while playing'), findsOneWidget);
       expect(find.text('Discord Rich Presence'), findsOneWidget);
 
@@ -531,7 +528,10 @@ void main() {
       await tester.scrollUntilVisible(
         find.text('Keyboard shortcuts'),
         200,
-        scrollable: find.byType(Scrollable).first,
+        scrollable: find.descendant(
+          of: find.byKey(const Key('settings-desktop-content')),
+          matching: find.byType(Scrollable),
+        ),
       );
       await tester.ensureVisible(find.text('Keyboard shortcuts'));
       await tester.pumpAndSettle();

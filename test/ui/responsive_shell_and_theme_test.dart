@@ -182,42 +182,28 @@ void main() {
     await tester.tap(find.text('Settings'));
     await tester.pumpAndSettle();
 
-    expect(find.text('APPEARANCE'), findsOneWidget);
-    await tester.scrollUntilVisible(
-      find.text('PLAYBACK'),
-      200,
-      scrollable: find.byType(Scrollable).first,
-    );
-    expect(find.text('PLAYBACK'), findsOneWidget);
-    await tester.scrollUntilVisible(
-      find.text('ABOUT'),
-      200,
-      scrollable: find.byType(Scrollable).first,
-    );
-    expect(find.text('ABOUT'), findsOneWidget);
+    // Wide desktop viewport (>= 840px) renders the two-pane preferences layout.
+    expect(find.byKey(const Key('settings-desktop-rail')), findsOneWidget);
+    expect(find.byKey(const Key('settings-desktop-content')), findsOneWidget);
+    expect(find.text('Servers'), findsWidgets);
+    expect(find.text('Appearance'), findsOneWidget);
+    expect(find.text('Playback'), findsOneWidget);
+    expect(find.text('About'), findsOneWidget);
+
+    await tester.tap(find.text('About'));
+    await tester.pumpAndSettle();
     expect(find.text('DIAGNOSTICS'), findsNothing);
     expect(find.text('Lyrics conformance readout'), findsNothing);
     expect(find.text('App logs'), findsOneWidget);
 
-    await tester.scrollUntilVisible(
-      find.text('AMOLED'),
-      -300,
-      scrollable: find.byType(Scrollable).first,
-    );
-    await tester.ensureVisible(find.text('AMOLED'));
+    await tester.tap(find.text('Appearance'));
     await tester.pumpAndSettle();
-
     await tester.tap(find.text('AMOLED'));
     await tester.pumpAndSettle();
     final ctx = tester.element(find.text('Settings').first);
     expect(ctx.colors.bg, const Color(0xFF000000));
 
-    await tester.scrollUntilVisible(
-      find.byType(TextField),
-      -300,
-      scrollable: find.byType(Scrollable).first,
-    );
-    await tester.ensureVisible(find.byType(TextField));
+    // Searching in the left rail surfaces matching sections in the right pane.
     await tester.enterText(find.byType(TextField), 'logs');
     await tester.pumpAndSettle();
     expect(find.text('App logs'), findsOneWidget);

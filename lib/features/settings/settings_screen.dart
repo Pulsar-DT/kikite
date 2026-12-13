@@ -3,10 +3,10 @@ import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
-import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
+import 'package:material_ui/material_ui.dart';
 
 import '../../app/providers.dart';
 import '../../core/api/subsonic_auth.dart';
@@ -31,8 +31,79 @@ import '../downloads/downloads_screen.dart';
 import '../shares/shares_sheet.dart';
 import '../upload/upload_sheet.dart';
 import 'desktop_settings_section.dart';
+import 'settings_widgets.dart';
 
-/// Single scrollable grouped settings screen with live search filter.
+enum _SettingsCategory {
+  servers(
+    label: 'Servers',
+    description: 'Manage connected servers, library scans, uploads, shares, and admin tools.',
+    icon: LucideIcons.server,
+    keywords:
+        'servers account url api token onzoku switch sign out logout shares links open kikite app native desktop admin scan upload',
+  ),
+  appearance(
+    label: 'Appearance',
+    description: 'Theme, accent palette, ambience, window chrome, and expanded player layout.',
+    icon: LucideIcons.palette,
+    keywords:
+        'appearance theme dark light amoled accent teal color background blur gradient solid dynamic app icon launcher desktop top bar search command frameless titlebar window frame expanded player layout immersive docked specs audio quality bottom bar side panel queue lyrics default tab ambient visualizer',
+  ),
+  playback(
+    label: 'Playback',
+    description: 'Streaming quality, ReplayGain, crossfade, equalizer, output device, and sleep timer.',
+    icon: LucideIcons.volume2,
+    keywords:
+        'playback audio quality max mp3 opus aac replaygain preamp pre-amp loudness gapless streaming bitrate crossfade fade equalizer eq bands preset output device keep screen on wake lock wakelock sleep timer mobile data adaptive device name',
+  ),
+  offline(
+    label: 'Offline & Downloads',
+    description: 'Download location, storage cap, Wi-Fi rules, and offline track management.',
+    icon: LucideIcons.hardDriveDownload,
+    keywords:
+        'offline downloads storage limit cap wifi wi-fi starred favorites auto download cache folder directory location path custom',
+  ),
+  desktop(
+    label: 'Desktop',
+    description: 'Wake lock, Discord Rich Presence, keyboard shortcuts, and desktop updates.',
+    icon: LucideIcons.monitor,
+    keywords:
+        'desktop mpris wake lock sleep inhibit discord rich presence musicbrainz caa cover priority updates github shortcuts tray',
+  ),
+  extensions(
+    label: 'Extensions',
+    headerTitle: 'OpenSubsonic extensions',
+    description: 'OpenSubsonic protocol capabilities and per-feature client toggles.',
+    icon: LucideIcons.puzzle,
+    keywords:
+        'opensubsonic extensions capabilities formPost post songLyrics v2 word sync enhanced sonicSimilarity indexBasedQueue playbackReport transcodeOffset',
+  ),
+  about(
+    label: 'About',
+    description: 'App version, update checks, diagnostic logs, lyrics conformance, and project links.',
+    icon: LucideIcons.info,
+    keywords:
+        'about version kikite milestone logs diagnostics export debug crash lyrics conformance updates check release github repository source issues bug report links',
+  );
+
+  const _SettingsCategory({
+    required this.label,
+    String? headerTitle,
+    required this.description,
+    required this.icon,
+    required this.keywords,
+  }) : headerTitle = headerTitle ?? label;
+
+  final String label;
+  final String headerTitle;
+  final String description;
+  final IconData icon;
+  final String keywords;
+}
+
+/// Adaptive Settings screen with two distinct paradigms:
+/// - Desktop / Wide (`width >= 840`): two-pane preferences with flat left
+///   category rail + wide fluid editorial content pane.
+/// - Mobile / Compact (`width < 840`): edge-to-edge flat hairline-divided list.
 class SettingsScreen extends ConsumerStatefulWidget {
   const SettingsScreen({super.key});
 
@@ -42,6 +113,8 @@ class SettingsScreen extends ConsumerStatefulWidget {
 
 class _SettingsScreenState extends ConsumerState<SettingsScreen> {
   final TextEditingController _searchCtrl = TextEditingController();
+  final ScrollController _rightPaneScrollCtrl = ScrollController();
+  _SettingsCategory _selectedCategory = _SettingsCategory.servers;
   String _filter = '';
   bool _checkingLyricsConformance = false;
   bool? _lyricsConformanceOk;
@@ -51,7 +124,47 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
   @override
   void dispose() {
     _searchCtrl.dispose();
+    _rightPaneScrollCtrl.dispose();
     super.dispose();
+  }
+
+  List<_SettingsCategory> _availableCategories() => [
+    _SettingsCategory.servers,
+    _SettingsCategory.appearance,
+    _SettingsCategory.playback,
+    if (DownloadStorage.isSupported) _SettingsCategory.offline,
+    if (isDesktopOS) _SettingsCategory.desktop,
+    _SettingsCategory.extensions,
+    _SettingsCategory.about,
+  ];
+
+  bool _matchesCategory(_SettingsCategory cat) {
+    final q = _filter.trim().toLowerCase();
+    if (q.isEmpty) return true;
+    return cat.label.toLowerCase().contains(q) ||
+        cat.keywords.toLowerCase().contains(q);
+  }
+
+  void _selectCategory(_SettingsCategory cat) {
+    setState(() {
+      _selectedCategory = cat;
+      if (_filter.isNotEmpty) {
+        _searchCtrl.clear();
+        _filter = '';
+      }
+    });
+    if (_rightPaneScrollCtrl.hasClients) {
+      _rightPaneScrollCtrl.jumpTo(0);
+    }
+  }
+
+  void _exitSettings() {
+    final router = GoRouter.maybeOf(context);
+    if (router != null && router.canPop()) {
+      router.pop();
+    } else if (Navigator.of(context).canPop()) {
+      Navigator.of(context).pop();
+    }
   }
 
   Future<void> _runLyricsConformanceCheck() async {
@@ -266,7 +379,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
     return '$desc · Supported by ${srv.name}$verLabel';
   }
 
-  Widget _buildExtensionTile(
+  Widget _buildExtensionRow(
     BuildContext context, {
     required IconData icon,
     required String title,
@@ -276,17 +389,11 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
     required ValueChanged<bool>? onChanged,
   }) {
     final c = context.colors;
-    return SwitchListTile(
-      secondary: Icon(
-        icon,
-        size: 18,
-        color: supported && value ? c.accent : c.dim,
-      ),
-      title: Text(title),
-      subtitle: Text(
-        subtitle,
-        style: TextStyle(color: c.dim, fontSize: 12),
-      ),
+    return SettingsToggleRow(
+      icon: icon,
+      iconColor: supported && value ? c.accent : c.dim,
+      title: title,
+      subtitle: subtitle,
       value: value,
       onChanged: onChanged,
     );
@@ -334,7 +441,9 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
       return DropdownButtonFormField<String>(
         key: ValueKey('${keyPrefix}_onzoku_$currentValue'),
         initialValue: currentValue,
+        isExpanded: true,
         decoration: const InputDecoration(
+          isDense: true,
           contentPadding: EdgeInsets.symmetric(horizontal: 12, vertical: 10),
         ),
         items: items,
@@ -367,7 +476,9 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
       return DropdownButtonFormField<String>(
         key: ValueKey('${keyPrefix}_saved_profile_$currentValue'),
         initialValue: currentValue,
+        isExpanded: true,
         decoration: const InputDecoration(
+          isDense: true,
           contentPadding: EdgeInsets.symmetric(horizontal: 12, vertical: 10),
         ),
         items: [
@@ -394,7 +505,9 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
     return DropdownButtonFormField<AudioQualityPreset>(
       key: ValueKey('${keyPrefix}_preset_${preset.id}'),
       initialValue: preset,
+      isExpanded: true,
       decoration: const InputDecoration(
+        isDense: true,
         contentPadding: EdgeInsets.symmetric(horizontal: 12, vertical: 10),
       ),
       items: [
@@ -407,12 +520,6 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
         }
       },
     );
-  }
-
-  bool _matches(String keywords) {
-    final q = _filter.trim().toLowerCase();
-    if (q.isEmpty) return true;
-    return keywords.toLowerCase().contains(q);
   }
 
   Future<void> _openInKikiteApp(ServerConfig srv) async {
@@ -464,1323 +571,1403 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
     }
   }
 
-  @override
-  Widget build(BuildContext context) {
+  Widget _buildSearchField(BuildContext context, {bool compact = false}) {
     final c = context.colors;
-    final settings = ref.watch(settingsProvider);
-    final srvState = ref.watch(serversProvider);
-    final srv = srvState.activeServer;
-    final onzokuProfiles =
-        ref.watch(onzokuTranscodeProfilesProvider).asData?.value ?? const [];
-
-    return Scaffold(
-      appBar: AppBar(
-        backgroundColor: c.bg,
-        surfaceTintColor: Colors.transparent,
-        title: const Text('Settings'),
+    return TextField(
+      controller: _searchCtrl,
+      onChanged: (v) => setState(() => _filter = v),
+      style: TextStyle(fontSize: compact ? 13 : 14, color: c.text),
+      decoration: InputDecoration(
+        hintText: 'Search settings…',
+        isDense: compact,
+        filled: true,
+        fillColor: compact ? c.bg : c.elevated.withValues(alpha: 0.6),
+        contentPadding: EdgeInsets.symmetric(
+          horizontal: 12,
+          vertical: compact ? 9 : 11,
+        ),
+        prefixIcon: Icon(
+          LucideIcons.search,
+          size: compact ? 15 : 17,
+          color: c.dim,
+        ),
+        prefixIconConstraints: compact
+            ? const BoxConstraints(minWidth: 34, minHeight: 34)
+            : null,
+        suffixIcon: _filter.isNotEmpty
+            ? IconButton(
+                tooltip: 'Clear search',
+                onPressed: () {
+                  _searchCtrl.clear();
+                  setState(() => _filter = '');
+                },
+                icon: Icon(LucideIcons.x, size: 15, color: c.dim),
+              )
+            : null,
+        border: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(AppTokens.radiusMd),
+          borderSide: BorderSide(color: c.line),
+        ),
+        enabledBorder: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(AppTokens.radiusMd),
+          borderSide: BorderSide(color: c.line.withValues(alpha: 0.75)),
+        ),
+        focusedBorder: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(AppTokens.radiusMd),
+          borderSide: BorderSide(color: c.accent),
+        ),
       ),
-      body: Center(
-        child: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 680),
-          child: ListView(
-            padding: const EdgeInsets.all(AppTokens.spaceLg),
-            children: [
-              TextField(
-                controller: _searchCtrl,
-                onChanged: (v) => setState(() => _filter = v),
-                decoration: InputDecoration(
-                  hintText: 'Search settings…',
-                  prefixIcon: Icon(LucideIcons.search, size: 18, color: c.dim),
-                  suffixIcon: _filter.isNotEmpty
-                      ? IconButton(
-                          tooltip: 'Clear search',
-                          onPressed: () {
-                            _searchCtrl.clear();
-                            setState(() => _filter = '');
+    );
+  }
+
+  Widget _buildCategoryContent(
+    BuildContext context,
+    _SettingsCategory cat,
+    SettingsState settings,
+    ServersState srvState,
+    List<OnzokuTranscodeProfileItem> onzokuProfiles,
+  ) {
+    return switch (cat) {
+      _SettingsCategory.servers => _buildServersBody(context, srvState),
+      _SettingsCategory.appearance => _buildAppearanceBody(context, settings),
+      _SettingsCategory.playback => _buildPlaybackBody(
+        context,
+        settings,
+        onzokuProfiles,
+      ),
+      _SettingsCategory.offline => _OfflineDownloadsSettingsBody(
+        settings: settings,
+      ),
+      _SettingsCategory.desktop => const DesktopSettingsSection(),
+      _SettingsCategory.extensions => _buildExtensionsBody(
+        context,
+        settings,
+        srvState.activeServer,
+      ),
+      _SettingsCategory.about => _buildAboutBody(context, settings),
+    };
+  }
+
+  Widget _buildServersBody(BuildContext context, ServersState srvState) {
+    final c = context.colors;
+    final srv = srvState.activeServer;
+
+    return SettingsEditorialList(
+      children: [
+        SettingsActionRow(
+          leading: ServerBrandIcon(
+            isOnzoku: srv?.isOnzoku == true,
+            size: 18,
+          ),
+          title: srv?.name ?? 'No server connected',
+          subtitle: srv == null
+              ? 'Add Onzoku or an OpenSubsonic server'
+              : '${srv.baseUrl} · ${srv.serverType} ${srv.serverVersion}',
+          onTap: () {
+            final locked = ref.read(webSettingsProvider).serverLock;
+            if (locked && srv != null) {
+              context.push('/auth/add', extra: srv);
+            } else {
+              context.push('/auth');
+            }
+          },
+        ),
+        if (srv != null)
+          SettingsActionRow(
+            icon: LucideIcons.scanSearch,
+            title: 'Library scan status',
+            subtitle: srvState.scanStatus == null
+                ? 'Scan status unavailable'
+                : (srvState.scanStatus!.scanning
+                      ? 'Scanning… ${srvState.scanStatus!.count} tracks indexed'
+                      : '${srvState.scanStatus!.count} tracks · ${srvState.scanStatus!.folderCount} folders${srvState.scanStatus!.lastScan.isNotEmpty ? ' · last ${srvState.scanStatus!.lastScan.split('T').first}' : ''}'),
+            showChevron: false,
+            trailing: srv.isAdmin
+                ? OutlinedButton(
+                    onPressed: srvState.scanStatus?.scanning == true
+                        ? null
+                        : () async {
+                            final client = ref.read(subsonicClientProvider);
+                            if (client == null) return;
+                            try {
+                              await client.startScan();
+                              await ref
+                                  .read(serversProvider.notifier)
+                                  .refreshActiveStatus();
+                            } on SubsonicException catch (e) {
+                              if (context.mounted) {
+                                ScaffoldMessenger.of(context).showSnackBar(
+                                  SnackBar(
+                                    content: Text('Scan failed: ${e.message}'),
+                                  ),
+                                );
+                              }
+                            }
                           },
-                          icon: Icon(LucideIcons.x, size: 16, color: c.dim),
-                        )
-                      : null,
-                ),
-              ),
-              const SizedBox(height: AppTokens.spaceLg),
-              if (_matches('servers account url api token onzoku switch sign out logout shares links open kikite app native desktop')) ...[
-                _SettingsSection(
-                  title: 'Servers',
-                  children: [
-                    ListTile(
-                      leading: ServerBrandIcon(
-                        isOnzoku: srv?.isOnzoku == true,
-                        size: 18,
-                      ),
-                      title: Text(srv?.name ?? 'No server connected'),
-                      subtitle: Text(
-                        srv == null
-                            ? 'Add Onzoku or an OpenSubsonic server'
-                            : '${srv.baseUrl} · ${srv.serverType} ${srv.serverVersion}',
-                        style: TextStyle(color: c.dim, fontSize: 12),
-                      ),
-                      trailing: const Icon(LucideIcons.chevronRight, size: 16),
-                      onTap: () {
-                        final locked = ref.read(webSettingsProvider).serverLock;
-                        if (locked && srv != null) {
-                          context.push('/auth/add', extra: srv);
-                        } else {
-                          context.push('/auth');
-                        }
-                      },
+                    child: Text(
+                      srvState.scanStatus?.scanning == true
+                          ? 'Scanning…'
+                          : 'Start scan',
                     ),
-                    if (srv != null)
-                      ListTile(
-                        leading: const Icon(LucideIcons.scanSearch, size: 18),
-                        title: const Text('Library scan status'),
-                        subtitle: Text(
-                          srvState.scanStatus == null
-                              ? 'Scan status unavailable'
-                              : (srvState.scanStatus!.scanning
-                                    ? 'Scanning… ${srvState.scanStatus!.count} tracks indexed'
-                                    : '${srvState.scanStatus!.count} tracks · ${srvState.scanStatus!.folderCount} folders${srvState.scanStatus!.lastScan.isNotEmpty ? ' · last ${srvState.scanStatus!.lastScan.split('T').first}' : ''}'),
-                          style: TextStyle(color: c.dim, fontSize: 12),
-                        ),
-                        trailing: srv.isAdmin
-                            ? TextButton(
-                                style: TextButton.styleFrom(
-                                  padding: const EdgeInsets.symmetric(
-                                    horizontal: 4,
-                                    vertical: 6,
-                                  ),
-                                  minimumSize: Size.zero,
-                                  tapTargetSize:
-                                      MaterialTapTargetSize.shrinkWrap,
-                                ),
-                                onPressed: srvState.scanStatus?.scanning == true
-                                    ? null
-                                    : () async {
-                                        final client = ref.read(
-                                          subsonicClientProvider,
-                                        );
-                                        if (client == null) return;
-                                        try {
-                                          await client.startScan();
-                                          await ref
-                                              .read(serversProvider.notifier)
-                                              .refreshActiveStatus();
-                                        } on SubsonicException catch (e) {
-                                          if (context.mounted) {
-                                            ScaffoldMessenger.of(context)
-                                                .showSnackBar(
-                                              SnackBar(
-                                                content: Text(
-                                                  'Scan failed: ${e.message}',
-                                                ),
-                                              ),
-                                            );
-                                          }
-                                        }
-                                      },
-                                child: Text(
-                                  srvState.scanStatus?.scanning == true
-                                      ? 'Scanning…'
-                                      : 'Start scan',
-                                ),
-                              )
-                            : null,
+                  )
+                : null,
+          ),
+        if (srv != null &&
+            (ref.watch(uploadSupportedProvider).asData?.value ?? false))
+          SettingsActionRow(
+            icon: LucideIcons.upload,
+            title: 'Upload music',
+            subtitle: 'Send audio files or archives via upload.view',
+            onTap: () => showUploadDialog(context, ref),
+          ),
+        if (srv != null)
+          SettingsActionRow(
+            icon: LucideIcons.share2,
+            title: 'Manage shares',
+            subtitle: 'View, copy, or revoke your shared media links',
+            onTap: () => showSharesManagerDialog(context, ref),
+          ),
+        if (kIsWeb && srv != null)
+          SettingsActionRow(
+            icon: LucideIcons.externalLink,
+            iconColor: c.accent,
+            title: 'Open in Kikite App',
+            subtitle:
+                'Sign in to ${srv.name} in the installed desktop or mobile app',
+            trailing: _openingInApp
+                ? const SizedBox(
+                    width: 16,
+                    height: 16,
+                    child: CircularProgressIndicator(strokeWidth: 2),
+                  )
+                : null,
+            onTap: _openingInApp ? null : () => unawaited(_openInKikiteApp(srv)),
+          ),
+        if (srv != null && srv.canOpenAdmin)
+          SettingsActionRow(
+            icon: LucideIcons.shield,
+            iconColor: c.accent,
+            title: 'Server admin',
+            subtitle:
+                'Overview, scan, users, keys, integrations, lyrics, transcode & logs',
+            onTap: () => context.push('/admin'),
+          ),
+        if (srv != null)
+          SettingsActionRow(
+            icon: LucideIcons.logOut,
+            iconColor: c.err,
+            title: 'Sign out',
+            titleColor: c.err,
+            subtitle: srv.username.isNotEmpty
+                ? 'Signed in as ${srv.username}'
+                : 'Clear active session for ${srv.name}',
+            showChevron: false,
+            onTap: () async {
+              final confirmed = await showDialog<bool>(
+                context: context,
+                builder: (dialogCtx) => AlertDialog(
+                  backgroundColor: c.elevated,
+                  title: const Text('Sign out?'),
+                  content: Text(
+                    'Remove ${srv.name} and clear the active session on this device?',
+                  ),
+                  actions: [
+                    TextButton(
+                      onPressed: () => Navigator.of(dialogCtx).pop(false),
+                      child: const Text('Cancel'),
+                    ),
+                    FilledButton(
+                      style: FilledButton.styleFrom(
+                        backgroundColor: c.err,
+                        foregroundColor: Colors.white,
                       ),
-                    if (srv != null &&
-                        (ref.watch(uploadSupportedProvider).asData?.value ??
-                            false))
-                      ListTile(
-                        leading: const Icon(LucideIcons.upload, size: 18),
-                        title: const Text('Upload music'),
-                        subtitle: Text(
-                          'Send audio files or archives via upload.view',
-                          style: TextStyle(color: c.dim, fontSize: 12),
-                        ),
-                        trailing: const Icon(
-                          LucideIcons.chevronRight,
-                          size: 16,
-                        ),
-                        onTap: () => showUploadDialog(context, ref),
-                      ),
-                    if (srv != null)
-                      ListTile(
-                        leading: const Icon(LucideIcons.share2, size: 18),
-                        title: const Text('Manage shares'),
-                        subtitle: Text(
-                          'View, copy, or revoke your shared media links',
-                          style: TextStyle(color: c.dim, fontSize: 12),
-                        ),
-                        trailing: const Icon(LucideIcons.chevronRight, size: 16),
-                        onTap: () => showSharesManagerDialog(context, ref),
-                      ),
-                    if (kIsWeb && srv != null)
-                      ListTile(
-                        leading: Icon(
-                          LucideIcons.externalLink,
-                          size: 18,
-                          color: c.accent,
-                        ),
-                        title: const Text('Open in Kikite App'),
-                        subtitle: Text(
-                          'Sign in to ${srv.name} in the installed desktop or mobile app',
-                          style: TextStyle(color: c.dim, fontSize: 12),
-                        ),
-                        trailing: _openingInApp
-                            ? const SizedBox(
-                                width: 16,
-                                height: 16,
-                                child: CircularProgressIndicator(strokeWidth: 2),
-                              )
-                            : const Icon(LucideIcons.chevronRight, size: 16),
-                        onTap: _openingInApp
-                            ? null
-                            : () => unawaited(_openInKikiteApp(srv)),
-                      ),
-                    if (srv != null && srv.canOpenAdmin)
-                      ListTile(
-                        leading: Icon(
-                          LucideIcons.shield,
-                          size: 18,
-                          color: c.accent,
-                        ),
-                        title: const Text('Server admin'),
-                        subtitle: Text(
-                          'Overview, scan, users, keys, integrations, lyrics, transcode & logs',
-                          style: TextStyle(color: c.dim, fontSize: 12),
-                        ),
-                        trailing: const Icon(LucideIcons.chevronRight, size: 16),
-                        onTap: () => context.push('/admin'),
-                      ),
-                    if (srv != null)
-                      ListTile(
-                        leading: Icon(
-                          LucideIcons.logOut,
-                          size: 18,
-                          color: c.err,
-                        ),
-                        title: const Text('Sign out'),
-                        subtitle: Text(
-                          srv.username.isNotEmpty
-                              ? 'Signed in as ${srv.username}'
-                              : 'Clear active session for ${srv.name}',
-                          style: TextStyle(color: c.dim, fontSize: 12),
-                        ),
-                        onTap: () async {
-                          final confirmed = await showDialog<bool>(
-                            context: context,
-                            builder: (dialogCtx) => AlertDialog(
-                              backgroundColor: c.elevated,
-                              title: const Text('Sign out?'),
-                              content: Text(
-                                'Remove ${srv.name} and clear the active session on this device?',
+                      onPressed: () => Navigator.of(dialogCtx).pop(true),
+                      child: const Text('Sign out'),
+                    ),
+                  ],
+                ),
+              );
+              if (confirmed != true || !context.mounted) return;
+              await ref
+                  .read(playbackControllerProvider)
+                  .onServerSwitched();
+              await ref.read(serversProvider.notifier).removeServer(srv.id);
+              if (!context.mounted) return;
+              final router = GoRouter.maybeOf(context);
+              if (router != null && router.canPop()) {
+                router.pop();
+              }
+            },
+          ),
+      ],
+    );
+  }
+
+  Widget _buildAppearanceBody(BuildContext context, SettingsState settings) {
+    final c = context.colors;
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        SettingsEditorialList(
+          children: [
+            SettingsControlRow(
+              title: 'Theme',
+              subtitle: 'Choose the base surface palette across Kikite',
+              alwaysStacked: true,
+              control: Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                children: [
+                  for (final m in AppThemeMode.values)
+                    Builder(
+                      builder: (context) {
+                        final preview = AppColors.from(m, settings.accent);
+                        final selected = settings.themeMode == m;
+                        return InkWell(
+                          borderRadius: BorderRadius.circular(
+                            AppTokens.radiusMd,
+                          ),
+                          onTap: () => ref
+                              .read(settingsProvider.notifier)
+                              .setTheme(m),
+                          child: AnimatedContainer(
+                            duration: const Duration(milliseconds: 180),
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 10,
+                              vertical: 7,
+                            ),
+                            decoration: BoxDecoration(
+                              color: preview.bg,
+                              borderRadius: BorderRadius.circular(
+                                AppTokens.radiusMd,
                               ),
-                              actions: [
-                                TextButton(
-                                  onPressed: () =>
-                                      Navigator.of(dialogCtx).pop(false),
-                                  child: const Text('Cancel'),
-                                ),
-                                FilledButton(
-                                  style: FilledButton.styleFrom(
-                                    backgroundColor: c.err,
-                                    foregroundColor: Colors.white,
+                              border: Border.all(
+                                color: selected ? c.accent : preview.line,
+                                width: selected ? 1.8 : 1,
+                              ),
+                            ),
+                            child: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Container(
+                                  width: 10,
+                                  height: 16,
+                                  decoration: BoxDecoration(
+                                    color: preview.card,
+                                    borderRadius: const BorderRadius.horizontal(
+                                      left: Radius.circular(3),
+                                    ),
                                   ),
-                                  onPressed: () =>
-                                      Navigator.of(dialogCtx).pop(true),
-                                  child: const Text('Sign out'),
+                                ),
+                                Container(
+                                  width: 6,
+                                  height: 16,
+                                  color: preview.secondary,
+                                ),
+                                Container(
+                                  width: 6,
+                                  height: 16,
+                                  decoration: BoxDecoration(
+                                    color: preview.accent,
+                                    borderRadius: const BorderRadius.horizontal(
+                                      right: Radius.circular(3),
+                                    ),
+                                  ),
+                                ),
+                                const SizedBox(width: 8),
+                                Text(
+                                  m.label,
+                                  style: TextStyle(
+                                    color: preview.text,
+                                    fontSize: 12.5,
+                                    fontWeight: selected
+                                        ? FontWeight.w700
+                                        : FontWeight.w500,
+                                  ),
                                 ),
                               ],
                             ),
-                          );
-                          if (confirmed != true || !context.mounted) return;
-                          await ref
-                              .read(playbackControllerProvider)
-                              .onServerSwitched();
-                          await ref
-                              .read(serversProvider.notifier)
-                              .removeServer(srv.id);
-                          if (!context.mounted) return;
-                          final router = GoRouter.maybeOf(context);
-                          if (router != null && router.canPop()) {
-                            router.pop();
-                          }
-                        },
+                          ),
+                        );
+                      },
+                    ),
+                ],
+              ),
+            ),
+            SettingsControlRow(
+              title: 'Accent color',
+              subtitle: 'Highlight color for active controls, indicators, and focus states',
+              alwaysStacked: true,
+              control: Wrap(
+                spacing: 10,
+                runSpacing: 10,
+                children: [
+                  for (final acc in AppAccent.values)
+                    Tooltip(
+                      message: acc.label,
+                      child: Semantics(
+                        label: acc.label,
+                        button: true,
+                        selected: settings.accent == acc,
+                        child: InkWell(
+                          borderRadius: BorderRadius.circular(10),
+                          onTap: () => ref
+                              .read(settingsProvider.notifier)
+                              .setAccent(acc),
+                          child: AnimatedContainer(
+                            duration: const Duration(milliseconds: 240),
+                            curve: Curves.easeOutCubic,
+                            width: 36,
+                            height: 36,
+                            decoration: BoxDecoration(
+                              color: acc.color,
+                              borderRadius: BorderRadius.circular(10),
+                              border: Border.all(
+                                color: settings.accent == acc
+                                    ? c.text
+                                    : Colors.transparent,
+                                width: 2.5,
+                              ),
+                            ),
+                            child: settings.accent == acc
+                                ? Center(
+                                    child: Icon(
+                                      LucideIcons.check,
+                                      size: 16,
+                                      color: acc.onAccent,
+                                    ),
+                                  )
+                                : null,
+                          ),
+                        ),
                       ),
+                    ),
+                ],
+              ),
+            ),
+            SettingsControlRow(
+              title: 'Background ambience',
+              subtitle: 'Artwork-derived backdrop style behind detail and player views',
+              desktopControlWidth: 320,
+              control: SegmentedButton<AmbienceStyle>(
+                showSelectedIcon: false,
+                style: const ButtonStyle(
+                  visualDensity: VisualDensity.compact,
+                  padding: WidgetStatePropertyAll(
+                    EdgeInsets.symmetric(horizontal: 6),
+                  ),
+                ),
+                segments: [
+                  for (final b in AmbienceStyle.values)
+                    ButtonSegment(
+                      value: b,
+                      label: FittedBox(
+                        fit: BoxFit.scaleDown,
+                        child: Text(b.label, maxLines: 1),
+                      ),
+                    ),
+                ],
+                selected: {settings.ambienceStyle},
+                onSelectionChanged: (sel) => ref
+                    .read(settingsProvider.notifier)
+                    .setAmbienceStyle(sel.first),
+              ),
+            ),
+            if (kIsWeb ||
+                defaultTargetPlatform == TargetPlatform.linux ||
+                defaultTargetPlatform == TargetPlatform.macOS ||
+                defaultTargetPlatform == TargetPlatform.windows)
+              SettingsToggleRow(
+                icon: LucideIcons.search,
+                title: 'Desktop top bar search',
+                subtitle:
+                    'Show the floating search bar at the top of the desktop shell',
+                value: settings.showDesktopTopSearchBar,
+                onChanged: (v) => unawaited(
+                  ref
+                      .read(settingsProvider.notifier)
+                      .setShowDesktopTopSearchBar(v),
+                ),
+              ),
+            if (isDesktopOS)
+              SettingsToggleRow(
+                icon: LucideIcons.appWindow,
+                title: 'Custom window titlebar (frameless)',
+                subtitle:
+                    'Hide the OS window frame and use the top bar to drag, minimize, maximize, and close the window.',
+                value: settings.desktopCustomTitleBar,
+                onChanged: (v) => unawaited(
+                  ref
+                      .read(settingsProvider.notifier)
+                      .setDesktopCustomTitleBar(v),
+                ),
+              ),
+            if (!kIsWeb && defaultTargetPlatform == TargetPlatform.android)
+              SettingsToggleRow(
+                icon: LucideIcons.sparkles,
+                title: 'Dynamic app icon',
+                subtitle:
+                    'Match launcher icon to accent color (brief launcher refresh on change)',
+                value: settings.dynamicAppIcon,
+                onChanged: (v) =>
+                    ref.read(settingsProvider.notifier).setDynamicAppIcon(v),
+              ),
+          ],
+        ),
+        SettingsEditorialList(
+          subheading: 'Expanded Player Layout',
+          children: [
+            SettingsControlRow(
+              title: 'Layout preset',
+              subtitle: settings.expandedPlayerLayout == 'docked_specs'
+                  ? 'Compact artwork paired with inline audio specs and docked controls.'
+                  : 'Large centered artwork with spacious immersive playback controls.',
+              desktopControlWidth: 280,
+              control: SegmentedButton<String>(
+                showSelectedIcon: false,
+                segments: const [
+                  ButtonSegment(value: 'immersive', label: Text('Immersive')),
+                  ButtonSegment(
+                    value: 'docked_specs',
+                    label: Text('Docked + Specs'),
+                  ),
+                ],
+                selected: {
+                  settings.expandedPlayerLayout == 'docked_specs'
+                      ? 'docked_specs'
+                      : 'immersive',
+                },
+                onSelectionChanged: (sel) => unawaited(
+                  ref
+                      .read(settingsProvider.notifier)
+                      .setExpandedPlayerLayout(sel.first),
+                ),
+              ),
+            ),
+            SettingsControlRow(
+              title: 'Default side panel tab',
+              subtitle: 'Initial tab shown when opening the expanded player side panel',
+              desktopControlWidth: 240,
+              control: SegmentedButton<String>(
+                showSelectedIcon: false,
+                segments: const [
+                  ButtonSegment(value: 'lyrics', label: Text('Lyrics')),
+                  ButtonSegment(value: 'queue', label: Text('Queue')),
+                ],
+                selected: {
+                  settings.expandedDefaultPanelTab == 'queue'
+                      ? 'queue'
+                      : 'lyrics',
+                },
+                onSelectionChanged: (sel) => unawaited(
+                  ref
+                      .read(settingsProvider.notifier)
+                      .setExpandedDefaultPanelTab(sel.first),
+                ),
+              ),
+            ),
+            SettingsToggleRow(
+              icon: LucideIcons.audioLines,
+              title: 'Show inline audio specs',
+              subtitle:
+                  'Display codec, sample rate, bit depth, and bitrate pills on the player',
+              value: settings.expandedShowAudioSpecs,
+              onChanged: (v) => unawaited(
+                ref
+                    .read(settingsProvider.notifier)
+                    .setExpandedShowAudioSpecs(v),
+              ),
+            ),
+            SettingsToggleRow(
+              icon: LucideIcons.slidersHorizontal,
+              title: 'Show persistent bottom bar',
+              subtitle:
+                  'Keep the docked transport and scrubber bar visible at the bottom',
+              value: settings.expandedShowBottomBar,
+              onChanged: (v) => unawaited(
+                ref
+                    .read(settingsProvider.notifier)
+                    .setExpandedShowBottomBar(v),
+              ),
+            ),
+            SettingsToggleRow(
+              icon: LucideIcons.panelRightOpen,
+              title: 'Show side panel (Queue / Lyrics)',
+              subtitle: 'Open the side panel alongside artwork on wide screens',
+              value: settings.expandedShowSidePanel,
+              onChanged: (v) => unawaited(
+                ref
+                    .read(settingsProvider.notifier)
+                    .setExpandedShowSidePanel(v),
+              ),
+            ),
+            SettingsToggleRow(
+              icon: LucideIcons.sparkles,
+              title: 'Show ambient visualizer',
+              subtitle:
+                  'Render subtle audio-reactive ambience behind the expanded player',
+              value: settings.expandedShowVisualizer,
+              onChanged: (v) => unawaited(
+                ref
+                    .read(settingsProvider.notifier)
+                    .setExpandedShowVisualizer(v),
+              ),
+            ),
+          ],
+        ),
+      ],
+    );
+  }
+
+  Widget _buildPlaybackBody(
+    BuildContext context,
+    SettingsState settings,
+    List<OnzokuTranscodeProfileItem> onzokuProfiles,
+  ) {
+    final c = context.colors;
+    final hPad = SettingsLayoutScope.rowHorizontalPadding(context);
+    final rawDb = settings.replayGainPreAmpDb.clamp(-6.0, 6.0);
+    final db = rawDb.abs() < 0.05 ? 0.0 : rawDb;
+    final dbLabel = db > 0
+        ? '+${db.toStringAsFixed(1)} dB'
+        : '${db.toStringAsFixed(1)} dB';
+
+    return SettingsEditorialList(
+      children: [
+        SettingsControlRow(
+          title: isMobilePlatform && settings.adaptiveQuality
+              ? 'Streaming quality (Wi-Fi)'
+              : 'Streaming quality',
+          subtitle:
+              '${settings.serverTranscodeProfile?.subtitle ?? settings.audioQuality.subtitle}. Changes apply to the next track.',
+          desktopControlWidth: 280,
+          control: _buildQualityDropdown(
+            keyPrefix: 'streaming_quality',
+            preset: settings.audioQuality,
+            serverProfile: settings.serverTranscodeProfile,
+            onzokuProfiles: onzokuProfiles,
+            onPresetSelected: (preset) =>
+                ref.read(settingsProvider.notifier).setAudioQuality(preset),
+            onProfileSelected: (profile) => ref
+                .read(settingsProvider.notifier)
+                .setServerTranscodeProfile(profile),
+          ),
+        ),
+        SettingsControlRow(
+          title: 'ReplayGain',
+          subtitle: 'Normalize playback loudness using track or album gain tags',
+          desktopControlWidth: 320,
+          control: SegmentedButton<ReplayGainMode>(
+            showSelectedIcon: false,
+            style: const ButtonStyle(
+              visualDensity: VisualDensity.compact,
+              padding: WidgetStatePropertyAll(
+                EdgeInsets.symmetric(horizontal: 6),
+              ),
+            ),
+            segments: [
+              for (final rg in ReplayGainMode.values)
+                ButtonSegment(
+                  value: rg,
+                  label: FittedBox(
+                    fit: BoxFit.scaleDown,
+                    child: Text(rg.label, maxLines: 1),
+                  ),
+                ),
+            ],
+            selected: {settings.replayGainMode},
+            onSelectionChanged: (sel) => ref
+                .read(settingsProvider.notifier)
+                .setReplayGainMode(sel.first),
+          ),
+        ),
+        if (settings.replayGainMode != ReplayGainMode.off)
+          Padding(
+            padding: EdgeInsets.symmetric(horizontal: hPad, vertical: 12),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: [
+                    Text(
+                      'ReplayGain pre-amp',
+                      style: TextStyle(
+                        color: c.text,
+                        fontSize: 14,
+                        fontWeight: FontWeight.w500,
+                      ),
+                    ),
+                    Text(
+                      dbLabel,
+                      style: TextStyle(
+                        color: c.accent,
+                        fontSize: 12.5,
+                        fontWeight: FontWeight.w600,
+                        fontFeatures: const [FontFeature.tabularFigures()],
+                      ),
+                    ),
                   ],
                 ),
-                const SizedBox(height: AppTokens.spaceMd),
+                Slider(
+                  value: db,
+                  min: -6.0,
+                  max: 6.0,
+                  divisions: 24,
+                  label: dbLabel,
+                  onChanged: (v) => ref
+                      .read(settingsProvider.notifier)
+                      .setReplayGainPreAmpDb(v),
+                ),
+                Text(
+                  'Adjusts loudness target before anti-clipping peak limiting.',
+                  style: TextStyle(color: c.dim, fontSize: 12),
+                ),
               ],
-              if (_matches(
-                'appearance theme dark light amoled accent teal color background blur gradient solid dynamic app icon launcher desktop top bar search command',
-              )) ...[
-                _SettingsSection(
-                  title: 'Appearance',
+            ),
+          ),
+        SettingsToggleRow(
+          icon: LucideIcons.infinity,
+          title: 'Gapless playback',
+          subtitle: 'Seamless transitions between consecutive tracks',
+          value: settings.gaplessEnabled,
+          onChanged: (v) =>
+              ref.read(settingsProvider.notifier).setGaplessEnabled(v),
+        ),
+        Padding(
+          padding: EdgeInsets.symmetric(horizontal: hPad, vertical: 12),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  Text(
+                    'Crossfade',
+                    style: TextStyle(
+                      color: c.text,
+                      fontSize: 14,
+                      fontWeight: FontWeight.w500,
+                    ),
+                  ),
+                  Text(
+                    settings.crossfadeSeconds == 0
+                        ? 'Off'
+                        : '${settings.crossfadeSeconds}s',
+                    style: TextStyle(
+                      color: settings.crossfadeSeconds > 0 ? c.accent : c.dim,
+                      fontSize: 12.5,
+                      fontWeight: FontWeight.w600,
+                      fontFeatures: const [FontFeature.tabularFigures()],
+                    ),
+                  ),
+                ],
+              ),
+              Slider(
+                value: settings.crossfadeSeconds.clamp(0, 12).toDouble(),
+                min: 0,
+                max: 12,
+                divisions: 12,
+                label: settings.crossfadeSeconds == 0
+                    ? 'Off'
+                    : '${settings.crossfadeSeconds}s',
+                onChanged: (v) => unawaited(
+                  ref
+                      .read(settingsProvider.notifier)
+                      .setCrossfadeSeconds(v.round()),
+                ),
+              ),
+              Text(
+                'Smoothly fades between consecutive tracks when enabled.',
+                style: TextStyle(color: c.dim, fontSize: 12),
+              ),
+            ],
+          ),
+        ),
+        if (isDesktopOS) ...[
+          _AudioOutputDeviceTile(
+            selectedDeviceId: settings.audioDeviceId,
+            onSelected: (id) => unawaited(
+              ref.read(settingsProvider.notifier).setAudioDeviceId(id),
+            ),
+          ),
+          _DesktopEqualizerPanel(
+            config: settings.equalizerConfig,
+            onChanged: (cfg) => unawaited(
+              ref.read(settingsProvider.notifier).setEqualizerConfig(cfg),
+            ),
+          ),
+        ],
+        SettingsToggleRow(
+          icon: LucideIcons.listPlus,
+          title: 'Auto-extend queue',
+          subtitle: 'Append similar tracks when fewer than 2 songs remain',
+          value: settings.autoExtendEnabled,
+          onChanged: (v) =>
+              ref.read(settingsProvider.notifier).setAutoExtendEnabled(v),
+        ),
+        SettingsActionRow(
+          icon: LucideIcons.monitorSpeaker,
+          title: 'Device name',
+          subtitle: settings.sessionDeviceName.isNotEmpty
+              ? settings.sessionDeviceName
+              : defaultSessionDeviceName(),
+          trailing: Icon(LucideIcons.pencil, size: 15, color: c.faint),
+          onTap: () => _editSessionDeviceName(
+            context,
+            ref,
+            settings.sessionDeviceName.isNotEmpty
+                ? settings.sessionDeviceName
+                : defaultSessionDeviceName(),
+          ),
+        ),
+        if (isMobilePlatform) ...[
+          SettingsToggleRow(
+            icon: LucideIcons.signal,
+            title: 'Network-adaptive quality',
+            subtitle:
+                'Use independent mobile data quality (${settings.mobileServerTranscodeProfile?.label ?? settings.mobileAudioQuality.label}) on next track',
+            value: settings.adaptiveQuality,
+            onChanged: (v) =>
+                ref.read(settingsProvider.notifier).setAdaptiveQuality(v),
+          ),
+          if (settings.adaptiveQuality)
+            Padding(
+              padding: EdgeInsets.symmetric(horizontal: hPad, vertical: 14),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    'Mobile data quality',
+                    style: TextStyle(
+                      color: c.text,
+                      fontSize: 14,
+                      fontWeight: FontWeight.w500,
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                  _buildQualityDropdown(
+                    keyPrefix: 'mobile_quality',
+                    preset: settings.mobileAudioQuality,
+                    serverProfile: settings.mobileServerTranscodeProfile,
+                    onzokuProfiles: onzokuProfiles,
+                    onPresetSelected: (preset) => ref
+                        .read(settingsProvider.notifier)
+                        .setMobileAudioQuality(preset),
+                    onProfileSelected: (profile) => ref
+                        .read(settingsProvider.notifier)
+                        .setMobileServerTranscodeProfile(profile),
+                  ),
+                  const SizedBox(height: 6),
+                  Text(
+                    '${settings.mobileServerTranscodeProfile?.subtitle ?? settings.mobileAudioQuality.subtitle}. Applied automatically when your device switches to mobile data.',
+                    style: TextStyle(color: c.dim, fontSize: 12),
+                  ),
+                  const SizedBox(height: AppTokens.spaceSm),
+                  Text(
+                    settings.networkCondition == NetworkCondition.offline
+                        ? 'Detected network: Offline (no internet connection)'
+                        : settings.networkCondition == NetworkCondition.cellular
+                        ? 'Detected network: Mobile data (active override: ${settings.mobileServerTranscodeProfile?.label ?? settings.mobileAudioQuality.label})'
+                        : 'Detected network: Wi-Fi / Ethernet (using ${settings.serverTranscodeProfile?.label ?? settings.audioQuality.label})',
+                    style: TextStyle(
+                      color:
+                          settings.networkCondition == NetworkCondition.offline
+                          ? c.warn
+                          : settings.networkCondition ==
+                                NetworkCondition.cellular
+                          ? c.accent
+                          : c.faint,
+                      fontSize: 12,
+                      fontWeight: FontWeight.w500,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          SettingsToggleRow(
+            key: const Key('settings-keep-screen-on-switch'),
+            icon: LucideIcons.sun,
+            title: 'Keep screen on while playing',
+            subtitle:
+                'Prevent the screen from sleeping during active audio playback',
+            value: settings.keepScreenOnWhilePlaying,
+            onChanged: (v) => unawaited(
+              ref
+                  .read(settingsProvider.notifier)
+                  .setKeepScreenOnWhilePlaying(v),
+            ),
+          ),
+        ],
+        SettingsActionRow(
+          icon: LucideIcons.timer,
+          title: 'Sleep timer',
+          subtitle: switch (ref.watch(
+            playbackProvider.select((s) => s.sleepTimerMode),
+          )) {
+            SleepTimerMode.off => 'Off',
+            SleepTimerMode.endOfTrack => 'Pause at end of track',
+            SleepTimerMode.timed =>
+              '${(ref.watch(playbackProvider.select((s) => s.sleepRemaining?.inMinutes)) ?? 0) + 1}m remaining',
+          },
+          onTap: () => showSleepTimerDialog(context, ref),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildExtensionsBody(
+    BuildContext context,
+    SettingsState settings,
+    ServerConfig? srv,
+  ) {
+    return SettingsEditorialList(
+      children: [
+        _buildExtensionRow(
+          context,
+          icon: LucideIcons.send,
+          title: 'Use POST requests (formPost)',
+          subtitle: _extensionSubtitle(
+            srv,
+            'formPost',
+            'Send API calls as form POST when supported',
+          ),
+          value: settings.extFormPost,
+          supported: srv == null || srv.supportsExtension('formPost'),
+          onChanged: (v) =>
+              ref.read(settingsProvider.notifier).setExtFormPost(v),
+        ),
+        _buildExtensionRow(
+          context,
+          icon: LucideIcons.alignLeft,
+          title: 'Structured lyrics (songLyrics)',
+          subtitle: _extensionSubtitle(
+            srv,
+            'songLyrics',
+            'Fetch synced lyrics by song ID',
+          ),
+          value: settings.extSongLyrics,
+          supported: srv == null || srv.supportsExtension('songLyrics'),
+          onChanged: (v) =>
+              ref.read(settingsProvider.notifier).setExtSongLyrics(v),
+        ),
+        _buildExtensionRow(
+          context,
+          icon: LucideIcons.micVocal,
+          title: 'Word-sync lyrics (songLyrics v2)',
+          subtitle: _extensionSubtitle(
+            srv,
+            'songLyrics',
+            'Use enhanced word-level timing & agent roles',
+            minVersion: 2,
+          ),
+          value: settings.extSongLyrics && settings.extSongLyricsV2,
+          supported:
+              srv == null || srv.supportsExtension('songLyrics', minVersion: 2),
+          onChanged: settings.extSongLyrics
+              ? (v) =>
+                    ref.read(settingsProvider.notifier).setExtSongLyricsV2(v)
+              : null,
+        ),
+        _buildExtensionRow(
+          context,
+          icon: LucideIcons.audioLines,
+          title: 'Sonic similarity (sonicSimilarity)',
+          subtitle: _extensionSubtitle(
+            srv,
+            'sonicSimilarity',
+            'Use audio-based similarity for mixes when supported',
+          ),
+          value: settings.extSonicSimilarity,
+          supported: srv == null || srv.supportsExtension('sonicSimilarity'),
+          onChanged: (v) =>
+              ref.read(settingsProvider.notifier).setExtSonicSimilarity(v),
+        ),
+        _buildExtensionRow(
+          context,
+          icon: LucideIcons.listOrdered,
+          title: 'Index-based queue (indexBasedQueue)',
+          subtitle: _extensionSubtitle(
+            srv,
+            'indexBasedQueue',
+            'Sync duplicate-safe active index with play queue',
+          ),
+          value: settings.extIndexBasedQueue,
+          supported: srv == null || srv.supportsExtension('indexBasedQueue'),
+          onChanged: (v) =>
+              ref.read(settingsProvider.notifier).setExtIndexBasedQueue(v),
+        ),
+        _buildExtensionRow(
+          context,
+          icon: LucideIcons.activity,
+          title: 'Playback reporting (playbackReport)',
+          subtitle: _extensionSubtitle(
+            srv,
+            'playbackReport',
+            'Report real-time playback state to server',
+          ),
+          value: settings.extPlaybackReport,
+          supported: srv == null || srv.supportsExtension('playbackReport'),
+          onChanged: (v) =>
+              ref.read(settingsProvider.notifier).setExtPlaybackReport(v),
+        ),
+        _buildExtensionRow(
+          context,
+          icon: LucideIcons.clock,
+          title: 'Transcode time offset (transcodeOffset)',
+          subtitle: _extensionSubtitle(
+            srv,
+            'transcodeOffset',
+            'Allow mid-song handoff & server-side transcode seeks',
+          ),
+          value: settings.extTranscodeOffset,
+          supported: srv == null || srv.supportsExtension('transcodeOffset'),
+          onChanged: (v) =>
+              ref.read(settingsProvider.notifier).setExtTranscodeOffset(v),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildAboutBody(BuildContext context, SettingsState settings) {
+    final c = context.colors;
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        SettingsEditorialList(
+          children: [
+            SettingsActionRow(
+              icon: LucideIcons.info,
+              title: 'Kikite',
+              subtitle:
+                  'v${UpdateChecker.defaultAppVersion} · ${platformClientName()}',
+              showChevron: false,
+            ),
+            if (!kIsWeb) ...[
+              SettingsToggleRow(
+                icon: LucideIcons.refreshCw,
+                title: 'Check for updates automatically',
+                subtitle: 'Periodically check GitHub Releases in the background',
+                value: settings.checkUpdatesEnabled,
+                onChanged: (v) => unawaited(
+                  ref
+                      .read(settingsProvider.notifier)
+                      .setCheckUpdatesEnabled(v),
+                ),
+              ),
+              const _AppUpdatesTile(),
+            ],
+            SettingsActionRow(
+              icon: LucideIcons.terminal,
+              title: 'App logs',
+              subtitle: 'View, filter, and export client logs',
+              onTap: () => context.push('/logs'),
+            ),
+            SettingsActionRow(
+              icon: _lyricsConformanceOk == null
+                  ? LucideIcons.micVocal
+                  : (_lyricsConformanceOk!
+                        ? LucideIcons.circleCheck
+                        : LucideIcons.circleAlert),
+              iconColor: _lyricsConformanceOk == null
+                  ? c.dim
+                  : (_lyricsConformanceOk! ? c.ok : c.err),
+              title: 'Check lyrics conformance',
+              subtitle:
+                  _lyricsConformanceSummary ??
+                  'Validate current track structured lyrics & cue offsets',
+              subtitleColor: _lyricsConformanceOk == false ? c.err : c.dim,
+              trailing: _checkingLyricsConformance
+                  ? const SizedBox(
+                      width: 16,
+                      height: 16,
+                      child: CircularProgressIndicator(strokeWidth: 2),
+                    )
+                  : null,
+              onTap: _checkingLyricsConformance
+                  ? null
+                  : () => unawaited(_runLyricsConformanceCheck()),
+            ),
+          ],
+        ),
+        SettingsEditorialList(
+          subheading: 'Links',
+          children: [
+            SettingsActionRow(
+              icon: LucideIcons.code,
+              title: 'GitHub Repository',
+              subtitle: 'github.com/RapidFuge/kikite',
+              trailing: Icon(LucideIcons.externalLink, size: 15, color: c.dim),
+              onTap: () => unawaited(
+                _openExternalLink(
+                  context,
+                  'https://github.com/RapidFuge/kikite',
+                ),
+              ),
+            ),
+            SettingsActionRow(
+              icon: LucideIcons.tag,
+              title: 'Releases',
+              subtitle: 'Download builds & view release notes',
+              trailing: Icon(LucideIcons.externalLink, size: 15, color: c.dim),
+              onTap: () => unawaited(
+                _openExternalLink(
+                  context,
+                  'https://github.com/RapidFuge/kikite/releases',
+                ),
+              ),
+            ),
+            SettingsActionRow(
+              icon: LucideIcons.bug,
+              title: 'Report an Issue',
+              subtitle: 'Submit bug reports or feature requests on GitHub',
+              trailing: Icon(LucideIcons.externalLink, size: 15, color: c.dim),
+              onTap: () => unawaited(
+                _openExternalLink(
+                  context,
+                  'https://github.com/RapidFuge/kikite/issues',
+                ),
+              ),
+            ),
+          ],
+        ),
+      ],
+    );
+  }
+
+  Widget _buildDesktopLayout(
+    BuildContext context,
+    double width,
+    SettingsState settings,
+    ServersState srvState,
+    List<OnzokuTranscodeProfileItem> onzokuProfiles,
+  ) {
+    final c = context.colors;
+    final categories = _availableCategories();
+    final effectiveSelected = categories.contains(_selectedCategory)
+        ? _selectedCategory
+        : categories.first;
+    final isSearching = _filter.trim().isNotEmpty;
+    final matchingCategories = [
+      for (final cat in categories)
+        if (_matchesCategory(cat)) cat,
+    ];
+    final canPop =
+        (GoRouter.maybeOf(context)?.canPop() ?? false) ||
+        Navigator.of(context).canPop();
+    final contentHPad = width >= 1280 ? 48.0 : 36.0;
+
+    return SettingsLayoutScope(
+      isDesktop: true,
+      child: Scaffold(
+        backgroundColor: c.bg,
+        body: SafeArea(
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              // Left Category Rail — flat surface + 1px hairline border
+              Container(
+                key: const Key('settings-desktop-rail'),
+                width: 236,
+                decoration: BoxDecoration(
+                  color: c.shellSurface,
+                  border: Border(right: BorderSide(color: c.line)),
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
                     Padding(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: AppTokens.spaceMd,
-                        vertical: AppTokens.spaceSm,
-                      ),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
+                      padding: const EdgeInsets.fromLTRB(12, 16, 14, 10),
+                      child: Row(
                         children: [
-                          Text(
-                            'Theme',
-                            style: Theme.of(context).textTheme.bodyMedium,
-                          ),
-                          const SizedBox(height: 8),
-                          Wrap(
-                            spacing: 8,
-                            runSpacing: 8,
-                            children: [
-                              for (final m in AppThemeMode.values)
-                                Builder(
-                                  builder: (context) {
-                                    final preview = AppColors.from(
-                                      m,
-                                      settings.accent,
-                                    );
-                                    final selected = settings.themeMode == m;
-                                    return InkWell(
-                                      borderRadius: BorderRadius.circular(
-                                        AppTokens.radiusMd,
-                                      ),
-                                      onTap: () => ref
-                                          .read(settingsProvider.notifier)
-                                          .setTheme(m),
-                                      child: AnimatedContainer(
-                                        duration: const Duration(
-                                          milliseconds: 180,
-                                        ),
-                                        padding: const EdgeInsets.symmetric(
-                                          horizontal: 10,
-                                          vertical: 7,
-                                        ),
-                                        decoration: BoxDecoration(
-                                          color: preview.bg,
-                                          borderRadius: BorderRadius.circular(
-                                            AppTokens.radiusMd,
-                                          ),
-                                          border: Border.all(
-                                            color: selected
-                                                ? c.accent
-                                                : preview.line,
-                                            width: selected ? 1.8 : 1,
-                                          ),
-                                        ),
-                                        child: Row(
-                                          mainAxisSize: MainAxisSize.min,
-                                          children: [
-                                            Container(
-                                              width: 10,
-                                              height: 16,
-                                              decoration: BoxDecoration(
-                                                color: preview.card,
-                                                borderRadius:
-                                                    const BorderRadius.horizontal(
-                                                      left: Radius.circular(3),
-                                                    ),
-                                              ),
-                                            ),
-                                            Container(
-                                              width: 6,
-                                              height: 16,
-                                              color: preview.secondary,
-                                            ),
-                                            Container(
-                                              width: 6,
-                                              height: 16,
-                                              decoration: BoxDecoration(
-                                                color: preview.accent,
-                                                borderRadius:
-                                                    const BorderRadius.horizontal(
-                                                      right: Radius.circular(3),
-                                                    ),
-                                              ),
-                                            ),
-                                            const SizedBox(width: 8),
-                                            Text(
-                                              m.label,
-                                              style: TextStyle(
-                                                color: preview.text,
-                                                fontSize: 12.5,
-                                                fontWeight: selected
-                                                    ? FontWeight.w700
-                                                    : FontWeight.w500,
-                                              ),
-                                            ),
-                                          ],
-                                        ),
-                                      ),
-                                    );
-                                  },
-                                ),
-                            ],
-                          ),
-                          const SizedBox(height: AppTokens.spaceMd),
-                          Text(
-                            'Accent color',
-                            style: Theme.of(context).textTheme.bodyMedium,
-                          ),
-                          const SizedBox(height: 8),
-                          Wrap(
-                            spacing: 10,
-                            runSpacing: 10,
-                            children: [
-                              for (final acc in AppAccent.values)
-                                Tooltip(
-                                  message: acc.label,
-                                  child: Semantics(
-                                    label: acc.label,
-                                    button: true,
-                                    selected: settings.accent == acc,
-                                    child: InkWell(
-                                      borderRadius: BorderRadius.circular(10),
-                                      onTap: () => ref
-                                          .read(settingsProvider.notifier)
-                                          .setAccent(acc),
-                                      child: AnimatedContainer(
-                                        duration: const Duration(
-                                          milliseconds: 240,
-                                        ),
-                                        curve: Curves.easeOutCubic,
-                                        width: 36,
-                                        height: 36,
-                                        decoration: BoxDecoration(
-                                          color: acc.color,
-                                          borderRadius: BorderRadius.circular(
-                                            10,
-                                          ),
-                                          border: Border.all(
-                                            color: settings.accent == acc
-                                                ? c.text
-                                                : Colors.transparent,
-                                            width: 2.5,
-                                          ),
-                                        ),
-                                        child: settings.accent == acc
-                                            ? Center(
-                                                child: Icon(
-                                                  LucideIcons.check,
-                                                  size: 16,
-                                                  color: acc.onAccent,
-                                                ),
-                                              )
-                                            : null,
-                                      ),
-                                    ),
-                                  ),
-                                ),
-                            ],
-                          ),
-                          const SizedBox(height: AppTokens.spaceMd),
-                          Text(
-                            'Background ambience',
-                            style: Theme.of(context).textTheme.bodyMedium,
-                          ),
-                          const SizedBox(height: 8),
-                          SegmentedButton<AmbienceStyle>(
-                            showSelectedIcon: false,
-                            style: const ButtonStyle(
+                          if (canPop) ...[
+                            IconButton(
+                              tooltip: 'Back',
+                              onPressed: _exitSettings,
+                              icon: const Icon(
+                                LucideIcons.chevronLeft,
+                                size: 18,
+                              ),
                               visualDensity: VisualDensity.compact,
-                              padding: WidgetStatePropertyAll(
-                                EdgeInsets.symmetric(horizontal: 6),
-                              ),
                             ),
-                            segments: [
-                              for (final b in AmbienceStyle.values)
-                                ButtonSegment(
-                                  value: b,
-                                  label: FittedBox(
-                                    fit: BoxFit.scaleDown,
-                                    child: Text(b.label, maxLines: 1),
-                                  ),
-                                ),
-                            ],
-                            selected: {settings.ambienceStyle},
-                            onSelectionChanged: (sel) => ref
-                                .read(settingsProvider.notifier)
-                                .setAmbienceStyle(sel.first),
-                          ),
-                        ],
-                      ),
-                    ),
-                    if (kIsWeb ||
-                        defaultTargetPlatform == TargetPlatform.linux ||
-                        defaultTargetPlatform == TargetPlatform.macOS ||
-                        defaultTargetPlatform == TargetPlatform.windows)
-                      SwitchListTile(
-                        secondary: const Icon(LucideIcons.search, size: 18),
-                        value: settings.showDesktopTopSearchBar,
-                        title: const Text('Desktop top bar search'),
-                        subtitle: Text(
-                          'Show the floating search bar at the top of the desktop shell',
-                          style: TextStyle(color: c.dim, fontSize: 12),
-                        ),
-                        onChanged: (v) => unawaited(
-                          ref
-                              .read(settingsProvider.notifier)
-                              .setShowDesktopTopSearchBar(v),
-                        ),
-                      ),
-                    if (!kIsWeb &&
-                        defaultTargetPlatform == TargetPlatform.android)
-                      SwitchListTile(
-                        secondary: Icon(
-                          LucideIcons.sparkles,
-                          size: 18,
-                          color: c.dim,
-                        ),
-                        value: settings.dynamicAppIcon,
-                        title: const Text('Dynamic app icon'),
-                        subtitle: Text(
-                          'Match launcher icon to accent color (brief launcher refresh on change)',
-                          style: TextStyle(color: c.dim, fontSize: 12),
-                        ),
-                        onChanged: (v) => ref
-                            .read(settingsProvider.notifier)
-                            .setDynamicAppIcon(v),
-                      ),
-                  ],
-                ),
-                const SizedBox(height: AppTokens.spaceMd),
-              ],
-              if (_matches(
-                'expanded player layout immersive docked specs audio quality bottom bar side panel queue lyrics default tab ambient visualizer',
-              )) ...[
-                _SettingsSection(
-                  title: 'Expanded Player Layout',
-                  children: [
-                    Padding(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: AppTokens.spaceMd,
-                        vertical: AppTokens.spaceSm,
-                      ),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            'Layout preset',
-                            style: Theme.of(context).textTheme.bodyMedium,
-                          ),
-                          const SizedBox(height: 8),
-                          SegmentedButton<String>(
-                            showSelectedIcon: false,
-                            segments: const [
-                              ButtonSegment(
-                                value: 'immersive',
-                                label: Text('Immersive'),
+                            const SizedBox(width: 2),
+                          ] else
+                            const SizedBox(width: 6),
+                          Expanded(
+                            child: Text(
+                              'Settings',
+                              style: TextStyle(
+                                color: c.text,
+                                fontSize: 16,
+                                fontWeight: FontWeight.w700,
+                                letterSpacing: -0.3,
                               ),
-                              ButtonSegment(
-                                value: 'docked_specs',
-                                label: Text('Docked + Specs'),
-                              ),
-                            ],
-                            selected: {
-                              settings.expandedPlayerLayout == 'docked_specs'
-                                  ? 'docked_specs'
-                                  : 'immersive',
-                            },
-                            onSelectionChanged: (sel) => unawaited(
-                              ref
-                                  .read(settingsProvider.notifier)
-                                  .setExpandedPlayerLayout(sel.first),
-                            ),
-                          ),
-                          const SizedBox(height: 6),
-                          Text(
-                            settings.expandedPlayerLayout == 'docked_specs'
-                                ? 'Compact artwork paired with inline audio specs and docked controls.'
-                                : 'Large centered artwork with spacious immersive playback controls.',
-                            style: TextStyle(color: c.dim, fontSize: 12),
-                          ),
-                          const SizedBox(height: AppTokens.spaceMd),
-                          Text(
-                            'Default side panel tab',
-                            style: Theme.of(context).textTheme.bodyMedium,
-                          ),
-                          const SizedBox(height: 8),
-                          SegmentedButton<String>(
-                            showSelectedIcon: false,
-                            segments: const [
-                              ButtonSegment(
-                                value: 'lyrics',
-                                label: Text('Lyrics'),
-                              ),
-                              ButtonSegment(
-                                value: 'queue',
-                                label: Text('Queue'),
-                              ),
-                            ],
-                            selected: {
-                              settings.expandedDefaultPanelTab == 'queue'
-                                  ? 'queue'
-                                  : 'lyrics',
-                            },
-                            onSelectionChanged: (sel) => unawaited(
-                              ref
-                                  .read(settingsProvider.notifier)
-                                  .setExpandedDefaultPanelTab(sel.first),
                             ),
                           ),
                         ],
                       ),
-                    ),
-                    SwitchListTile(
-                      secondary: const Icon(LucideIcons.audioLines, size: 18),
-                      value: settings.expandedShowAudioSpecs,
-                      title: const Text('Show inline audio specs'),
-                      subtitle: Text(
-                        'Display codec, sample rate, bit depth, and bitrate pills on the player',
-                        style: TextStyle(color: c.dim, fontSize: 12),
-                      ),
-                      onChanged: (v) => unawaited(
-                        ref
-                            .read(settingsProvider.notifier)
-                            .setExpandedShowAudioSpecs(v),
-                      ),
-                    ),
-                    SwitchListTile(
-                      secondary: const Icon(
-                        LucideIcons.slidersHorizontal,
-                        size: 18,
-                      ),
-                      value: settings.expandedShowBottomBar,
-                      title: const Text('Show persistent bottom bar'),
-                      subtitle: Text(
-                        'Keep the docked transport and scrubber bar visible at the bottom',
-                        style: TextStyle(color: c.dim, fontSize: 12),
-                      ),
-                      onChanged: (v) => unawaited(
-                        ref
-                            .read(settingsProvider.notifier)
-                            .setExpandedShowBottomBar(v),
-                      ),
-                    ),
-                    SwitchListTile(
-                      secondary: const Icon(
-                        LucideIcons.panelRightOpen,
-                        size: 18,
-                      ),
-                      value: settings.expandedShowSidePanel,
-                      title: const Text('Show side panel (Queue / Lyrics)'),
-                      subtitle: Text(
-                        'Open the side panel alongside artwork on wide screens',
-                        style: TextStyle(color: c.dim, fontSize: 12),
-                      ),
-                      onChanged: (v) => unawaited(
-                        ref
-                            .read(settingsProvider.notifier)
-                            .setExpandedShowSidePanel(v),
-                      ),
-                    ),
-                    SwitchListTile(
-                      secondary: const Icon(LucideIcons.sparkles, size: 18),
-                      value: settings.expandedShowVisualizer,
-                      title: const Text('Show ambient visualizer'),
-                      subtitle: Text(
-                        'Render subtle audio-reactive ambience behind the expanded player',
-                        style: TextStyle(color: c.dim, fontSize: 12),
-                      ),
-                      onChanged: (v) => unawaited(
-                        ref
-                            .read(settingsProvider.notifier)
-                            .setExpandedShowVisualizer(v),
-                      ),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: AppTokens.spaceMd),
-              ],
-              if (_matches(
-                'playback audio quality max mp3 opus aac replaygain preamp pre-amp loudness gapless streaming bitrate crossfade fade equalizer eq bands preset output device keep screen on wake lock wakelock sleep timer',
-              )) ...[
-                _SettingsSection(
-                  title: 'Playback',
-                  children: [
-                    Padding(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: AppTokens.spaceMd,
-                        vertical: AppTokens.spaceSm,
-                      ),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            isMobilePlatform && settings.adaptiveQuality
-                                ? 'Streaming quality (Wi-Fi)'
-                                : 'Streaming quality',
-                            style: Theme.of(context).textTheme.bodyMedium,
-                          ),
-                          const SizedBox(height: 8),
-                          _buildQualityDropdown(
-                            keyPrefix: 'streaming_quality',
-                            preset: settings.audioQuality,
-                            serverProfile: settings.serverTranscodeProfile,
-                            onzokuProfiles: onzokuProfiles,
-                            onPresetSelected: (preset) => ref
-                                .read(settingsProvider.notifier)
-                                .setAudioQuality(preset),
-                            onProfileSelected: (profile) => ref
-                                .read(settingsProvider.notifier)
-                                .setServerTranscodeProfile(profile),
-                          ),
-                          const SizedBox(height: 6),
-                          Text(
-                            '${settings.serverTranscodeProfile?.subtitle ?? settings.audioQuality.subtitle}. Changes apply to the next track.',
-                            style: TextStyle(color: c.dim, fontSize: 12),
-                          ),
-                          const SizedBox(height: AppTokens.spaceMd),
-                          Text(
-                            'ReplayGain',
-                            style: Theme.of(context).textTheme.bodyMedium,
-                          ),
-                          const SizedBox(height: 8),
-                          SegmentedButton<ReplayGainMode>(
-                            showSelectedIcon: false,
-                            style: const ButtonStyle(
-                              visualDensity: VisualDensity.compact,
-                              padding: WidgetStatePropertyAll(
-                                EdgeInsets.symmetric(horizontal: 6),
-                              ),
-                            ),
-                            segments: [
-                              for (final rg in ReplayGainMode.values)
-                                ButtonSegment(
-                                  value: rg,
-                                  label: FittedBox(
-                                    fit: BoxFit.scaleDown,
-                                    child: Text(rg.label, maxLines: 1),
-                                  ),
-                                ),
-                            ],
-                            selected: {settings.replayGainMode},
-                            onSelectionChanged: (sel) => ref
-                                .read(settingsProvider.notifier)
-                                .setReplayGainMode(sel.first),
-                          ),
-                          if (settings.replayGainMode != ReplayGainMode.off) ...[
-                            const SizedBox(height: AppTokens.spaceMd),
-                            Builder(
-                              builder: (context) {
-                                final rawDb = settings.replayGainPreAmpDb.clamp(
-                                  -6.0,
-                                  6.0,
-                                );
-                                final db = rawDb.abs() < 0.05 ? 0.0 : rawDb;
-                                final dbLabel = db > 0
-                                    ? '+${db.toStringAsFixed(1)} dB'
-                                    : '${db.toStringAsFixed(1)} dB';
-                                return Column(
-                                  crossAxisAlignment: CrossAxisAlignment.start,
-                                  children: [
-                                    Row(
-                                      mainAxisAlignment:
-                                          MainAxisAlignment.spaceBetween,
-                                      children: [
-                                        Text(
-                                          'ReplayGain pre-amp',
-                                          style: Theme.of(
-                                            context,
-                                          ).textTheme.bodyMedium,
-                                        ),
-                                        Text(
-                                          dbLabel,
-                                          style: TextStyle(
-                                            color: c.accent,
-                                            fontSize: 12.5,
-                                            fontWeight: FontWeight.w600,
-                                            fontFeatures: const [
-                                              FontFeature.tabularFigures(),
-                                            ],
-                                          ),
-                                        ),
-                                      ],
-                                    ),
-                                    Slider(
-                                      value: db,
-                                      min: -6.0,
-                                      max: 6.0,
-                                      divisions: 24,
-                                      label: dbLabel,
-                                      onChanged: (v) => ref
-                                          .read(settingsProvider.notifier)
-                                          .setReplayGainPreAmpDb(v),
-                                    ),
-                                    Text(
-                                      'Adjusts loudness target before anti-clipping peak limiting.',
-                                      style: TextStyle(
-                                        color: c.dim,
-                                        fontSize: 12,
-                                      ),
-                                    ),
-                                  ],
-                                );
-                              },
-                            ),
-                          ],
-                        ],
-                      ),
-                    ),
-                    SwitchListTile(
-                      secondary: Icon(
-                        LucideIcons.infinity,
-                        size: 18,
-                        color: c.dim,
-                      ),
-                      value: settings.gaplessEnabled,
-                      title: const Text('Gapless playback'),
-                      subtitle: Text(
-                        'Seamless transitions between consecutive tracks',
-                        style: TextStyle(color: c.dim, fontSize: 12),
-                      ),
-                      onChanged: (v) => ref
-                          .read(settingsProvider.notifier)
-                          .setGaplessEnabled(v),
                     ),
                     Padding(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: AppTokens.spaceMd,
-                        vertical: AppTokens.spaceXs,
-                      ),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Row(
-                            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                            children: [
-                              Text(
-                                'Crossfade',
-                                style: Theme.of(context).textTheme.bodyMedium,
-                              ),
-                              Text(
-                                settings.crossfadeSeconds == 0
-                                    ? 'Off'
-                                    : '${settings.crossfadeSeconds}s',
-                                style: TextStyle(
-                                  color: settings.crossfadeSeconds > 0
-                                      ? c.accent
-                                      : c.dim,
-                                  fontSize: 12.5,
-                                  fontWeight: FontWeight.w600,
-                                  fontFeatures: const [
-                                    FontFeature.tabularFigures(),
-                                  ],
-                                ),
-                              ),
-                            ],
-                          ),
-                          Slider(
-                            value: settings.crossfadeSeconds
-                                .clamp(0, 12)
-                                .toDouble(),
-                            min: 0,
-                            max: 12,
-                            divisions: 12,
-                            label: settings.crossfadeSeconds == 0
-                                ? 'Off'
-                                : '${settings.crossfadeSeconds}s',
-                            onChanged: (v) => unawaited(
-                              ref
-                                  .read(settingsProvider.notifier)
-                                  .setCrossfadeSeconds(v.round()),
-                            ),
-                          ),
-                          Text(
-                            'Smoothly fades between consecutive tracks when enabled.',
-                            style: TextStyle(color: c.dim, fontSize: 12),
-                          ),
-                        ],
-                      ),
-                    ),
-                    if (isDesktopOS) ...[
-                      Divider(height: 1, color: c.line),
-                      _AudioOutputDeviceTile(
-                        selectedDeviceId: settings.audioDeviceId,
-                        onSelected: (id) => unawaited(
-                          ref
-                              .read(settingsProvider.notifier)
-                              .setAudioDeviceId(id),
-                        ),
-                      ),
-                      Divider(height: 1, color: c.line),
-                      _DesktopEqualizerPanel(
-                        config: settings.equalizerConfig,
-                        onChanged: (cfg) => unawaited(
-                          ref
-                              .read(settingsProvider.notifier)
-                              .setEqualizerConfig(cfg),
-                        ),
-                      ),
-                    ],
-                    SwitchListTile(
-                      secondary: Icon(
-                        LucideIcons.listPlus,
-                        size: 18,
-                        color: c.dim,
-                      ),
-                      value: settings.autoExtendEnabled,
-                      title: const Text('Auto-extend queue'),
-                      subtitle: Text(
-                        'Append similar tracks when fewer than 2 songs remain',
-                        style: TextStyle(color: c.dim, fontSize: 12),
-                      ),
-                      onChanged: (v) => ref
-                          .read(settingsProvider.notifier)
-                          .setAutoExtendEnabled(v),
+                      padding: const EdgeInsets.fromLTRB(14, 0, 14, 12),
+                      child: _buildSearchField(context, compact: true),
                     ),
                     Divider(height: 1, color: c.line),
-                    ListTile(
-                      leading: Icon(
-                        LucideIcons.monitorSpeaker,
-                        size: 18,
-                        color: c.dim,
+                    Expanded(
+                      child: ListView(
+                        padding: const EdgeInsets.symmetric(vertical: 8),
+                        children: [
+                          for (final cat in categories)
+                            _DesktopCategoryRailItem(
+                              icon: cat.icon,
+                              label: cat.label,
+                              selected: !isSearching && effectiveSelected == cat,
+                              dimmed:
+                                  isSearching &&
+                                  !matchingCategories.contains(cat),
+                              onTap: () => _selectCategory(cat),
+                            ),
+                        ],
                       ),
-                      title: const Text('Device name'),
-                      subtitle: Text(
-                        settings.sessionDeviceName.isNotEmpty
-                            ? settings.sessionDeviceName
-                            : defaultSessionDeviceName(),
-                        style: TextStyle(color: c.dim, fontSize: 12),
-                      ),
-                      trailing: Icon(
-                        LucideIcons.pencil,
-                        size: 15,
-                        color: c.faint,
-                      ),
-                      onTap: () => _editSessionDeviceName(
-                        context,
-                        ref,
-                        settings.sessionDeviceName.isNotEmpty
-                            ? settings.sessionDeviceName
-                            : defaultSessionDeviceName(),
-                      ),
-                    ),
-                    if (isMobilePlatform) ...[
-                      SwitchListTile(
-                        secondary: Icon(
-                          LucideIcons.signal,
-                          size: 18,
-                          color: c.dim,
-                        ),
-                        value: settings.adaptiveQuality,
-                        title: const Text('Network-adaptive quality'),
-                        subtitle: Text(
-                          'Use independent mobile data quality (${settings.mobileServerTranscodeProfile?.label ?? settings.mobileAudioQuality.label}) on next track',
-                          style: TextStyle(color: c.dim, fontSize: 12),
-                        ),
-                        onChanged: (v) => ref
-                            .read(settingsProvider.notifier)
-                            .setAdaptiveQuality(v),
-                      ),
-                      if (settings.adaptiveQuality)
-                        Padding(
-                          padding: const EdgeInsets.fromLTRB(
-                            AppTokens.spaceMd,
-                            0,
-                            AppTokens.spaceMd,
-                            AppTokens.spaceMd,
-                          ),
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Text(
-                                'Mobile data quality',
-                                style: Theme.of(context).textTheme.bodyMedium,
-                              ),
-                              const SizedBox(height: 8),
-                              _buildQualityDropdown(
-                                keyPrefix: 'mobile_quality',
-                                preset: settings.mobileAudioQuality,
-                                serverProfile:
-                                    settings.mobileServerTranscodeProfile,
-                                onzokuProfiles: onzokuProfiles,
-                                onPresetSelected: (preset) => ref
-                                    .read(settingsProvider.notifier)
-                                    .setMobileAudioQuality(preset),
-                                onProfileSelected: (profile) => ref
-                                    .read(settingsProvider.notifier)
-                                    .setMobileServerTranscodeProfile(profile),
-                              ),
-                              const SizedBox(height: 6),
-                              Text(
-                                '${settings.mobileServerTranscodeProfile?.subtitle ?? settings.mobileAudioQuality.subtitle}. Applied automatically when your device switches to mobile data.',
-                                style: TextStyle(color: c.dim, fontSize: 12),
-                              ),
-                              const SizedBox(height: AppTokens.spaceSm),
-                              Text(
-                                settings.networkCondition ==
-                                        NetworkCondition.offline
-                                    ? 'Detected network: Offline (no internet connection)'
-                                    : settings.networkCondition ==
-                                          NetworkCondition.cellular
-                                    ? 'Detected network: Mobile data (active override: ${settings.mobileServerTranscodeProfile?.label ?? settings.mobileAudioQuality.label})'
-                                    : 'Detected network: Wi-Fi / Ethernet (using ${settings.serverTranscodeProfile?.label ?? settings.audioQuality.label})',
-                                style: TextStyle(
-                                  color: settings.networkCondition ==
-                                          NetworkCondition.offline
-                                      ? c.warn
-                                      : settings.networkCondition ==
-                                            NetworkCondition.cellular
-                                      ? c.accent
-                                      : c.faint,
-                                  fontSize: 12,
-                                  fontWeight: FontWeight.w500,
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
-                    ],
-                    if (isMobilePlatform)
-                      SwitchListTile(
-                        key: const Key('settings-keep-screen-on-switch'),
-                        secondary: const Icon(LucideIcons.sun, size: 18),
-                        value: settings.keepScreenOnWhilePlaying,
-                        title: const Text('Keep screen on while playing'),
-                        subtitle: Text(
-                          'Prevent the screen from sleeping during active audio playback',
-                          style: TextStyle(color: c.dim, fontSize: 12),
-                        ),
-                        onChanged: (v) => unawaited(
-                          ref
-                              .read(settingsProvider.notifier)
-                              .setKeepScreenOnWhilePlaying(v),
-                        ),
-                      ),
-                    ListTile(
-                      leading: const Icon(LucideIcons.timer, size: 18),
-                      title: const Text('Sleep timer'),
-                      subtitle: Text(
-                        switch (ref.watch(
-                          playbackProvider.select((s) => s.sleepTimerMode),
-                        )) {
-                          SleepTimerMode.off => 'Off',
-                          SleepTimerMode.endOfTrack => 'Pause at end of track',
-                          SleepTimerMode.timed =>
-                            '${(ref.watch(playbackProvider.select((s) => s.sleepRemaining?.inMinutes)) ?? 0) + 1}m remaining',
-                        },
-                        style: TextStyle(color: c.dim, fontSize: 12),
-                      ),
-                      trailing: const Icon(LucideIcons.chevronRight, size: 16),
-                      onTap: () => showSleepTimerDialog(context, ref),
                     ),
                   ],
                 ),
-                const SizedBox(height: AppTokens.spaceMd),
-              ],
-              if (DownloadStorage.isSupported &&
-                  _matches(
-                    'offline downloads storage limit cap wifi wi-fi starred favorites auto download cache folder directory location path custom',
-                  )) ...[
-                _OfflineDownloadsSettingsSection(settings: settings),
-                const SizedBox(height: AppTokens.spaceMd),
-              ],
-              if (_matches(
-                'opensubsonic extensions capabilities formPost post songLyrics v2 word sync enhanced sonicSimilarity indexBasedQueue playbackReport transcodeOffset',
-              )) ...[
-                _SettingsSection(
-                  title: 'OpenSubsonic extensions',
+              ),
+              // Right Content Pane — generous fluid padding, left-aligned max measure ~960px
+              Expanded(
+                child: ListView(
+                  key: const Key('settings-desktop-content'),
+                  controller: _rightPaneScrollCtrl,
+                  padding: EdgeInsets.symmetric(
+                    horizontal: contentHPad,
+                    vertical: 28,
+                  ),
                   children: [
-                    _buildExtensionTile(
-                      context,
-                      icon: LucideIcons.send,
-                      title: 'Use POST requests (formPost)',
-                      subtitle: _extensionSubtitle(
-                        srv,
-                        'formPost',
-                        'Send API calls as form POST when supported',
-                      ),
-                      value: settings.extFormPost,
-                      supported:
-                          srv == null || srv.supportsExtension('formPost'),
-                      onChanged: (v) =>
-                          ref.read(settingsProvider.notifier).setExtFormPost(v),
-                    ),
-                    _buildExtensionTile(
-                      context,
-                      icon: LucideIcons.alignLeft,
-                      title: 'Structured lyrics (songLyrics)',
-                      subtitle: _extensionSubtitle(
-                        srv,
-                        'songLyrics',
-                        'Fetch synced lyrics by song ID',
-                      ),
-                      value: settings.extSongLyrics,
-                      supported:
-                          srv == null || srv.supportsExtension('songLyrics'),
-                      onChanged: (v) => ref
-                          .read(settingsProvider.notifier)
-                          .setExtSongLyrics(v),
-                    ),
-                    _buildExtensionTile(
-                      context,
-                      icon: LucideIcons.micVocal,
-                      title: 'Word-sync lyrics (songLyrics v2)',
-                      subtitle: _extensionSubtitle(
-                        srv,
-                        'songLyrics',
-                        'Use enhanced word-level timing & agent roles',
-                        minVersion: 2,
-                      ),
-                      value: settings.extSongLyrics && settings.extSongLyricsV2,
-                      supported: srv == null ||
-                          srv.supportsExtension('songLyrics', minVersion: 2),
-                      onChanged: settings.extSongLyrics
-                          ? (v) => ref
-                              .read(settingsProvider.notifier)
-                              .setExtSongLyricsV2(v)
-                          : null,
-                    ),
-                    _buildExtensionTile(
-                      context,
-                      icon: LucideIcons.audioLines,
-                      title: 'Sonic similarity (sonicSimilarity)',
-                      subtitle: _extensionSubtitle(
-                        srv,
-                        'sonicSimilarity',
-                        'Use audio-based similarity for mixes when supported',
-                      ),
-                      value: settings.extSonicSimilarity,
-                      supported: srv == null ||
-                          srv.supportsExtension('sonicSimilarity'),
-                      onChanged: (v) => ref
-                          .read(settingsProvider.notifier)
-                          .setExtSonicSimilarity(v),
-                    ),
-                    _buildExtensionTile(
-                      context,
-                      icon: LucideIcons.listOrdered,
-                      title: 'Index-based queue (indexBasedQueue)',
-                      subtitle: _extensionSubtitle(
-                        srv,
-                        'indexBasedQueue',
-                        'Sync duplicate-safe active index with play queue',
-                      ),
-                      value: settings.extIndexBasedQueue,
-                      supported: srv == null ||
-                          srv.supportsExtension('indexBasedQueue'),
-                      onChanged: (v) => ref
-                          .read(settingsProvider.notifier)
-                          .setExtIndexBasedQueue(v),
-                    ),
-                    _buildExtensionTile(
-                      context,
-                      icon: LucideIcons.activity,
-                      title: 'Playback reporting (playbackReport)',
-                      subtitle: _extensionSubtitle(
-                        srv,
-                        'playbackReport',
-                        'Report real-time playback state to server',
-                      ),
-                      value: settings.extPlaybackReport,
-                      supported: srv == null ||
-                          srv.supportsExtension('playbackReport'),
-                      onChanged: (v) => ref
-                          .read(settingsProvider.notifier)
-                          .setExtPlaybackReport(v),
-                    ),
-                    _buildExtensionTile(
-                      context,
-                      icon: LucideIcons.clock,
-                      title: 'Transcode time offset (transcodeOffset)',
-                      subtitle: _extensionSubtitle(
-                        srv,
-                        'transcodeOffset',
-                        'Allow mid-song handoff & server-side transcode seeks',
-                      ),
-                      value: settings.extTranscodeOffset,
-                      supported: srv == null ||
-                          srv.supportsExtension('transcodeOffset'),
-                      onChanged: (v) => ref
-                          .read(settingsProvider.notifier)
-                          .setExtTranscodeOffset(v),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: AppTokens.spaceMd),
-              ],
-              if (isDesktopOS &&
-                  _matches(
-                    'desktop mpris wake lock sleep inhibit discord rich presence musicbrainz caa cover priority updates github shortcuts',
-                  )) ...[
-                const DesktopSettingsSection(),
-                const SizedBox(height: AppTokens.spaceMd),
-              ],
-              if (_matches('about version kikite milestone logs diagnostics export debug crash lyrics conformance updates check release github repository source issues bug report links'))
-                _SettingsSection(
-                  title: 'About',
-                  children: [
-                    ListTile(
-                      leading: const Icon(LucideIcons.info, size: 18),
-                      title: const Text('Kikite'),
-                      subtitle: Text(
-                        'v${UpdateChecker.defaultAppVersion} · ${platformClientName()}',
-                        style: TextStyle(color: c.dim, fontSize: 12),
-                      ),
-                    ),
-                    if (!kIsWeb) ...[
-                      SwitchListTile(
-                        secondary: const Icon(LucideIcons.refreshCw, size: 18),
-                        value: settings.checkUpdatesEnabled,
-                        title: const Text('Check for updates automatically'),
-                        subtitle: Text(
-                          'Periodically check GitHub Releases in the background',
-                          style: TextStyle(color: c.dim, fontSize: 12),
-                        ),
-                        onChanged: (v) => unawaited(
-                          ref
-                              .read(settingsProvider.notifier)
-                              .setCheckUpdatesEnabled(v),
-                        ),
-                      ),
-                      const _AppUpdatesTile(),
-                    ],
-                    ListTile(
-                      leading: const Icon(LucideIcons.terminal, size: 18),
-                      title: const Text('App logs'),
-                      subtitle: Text(
-                        'View, filter, and export client logs',
-                        style: TextStyle(color: c.dim, fontSize: 12),
-                      ),
-                      trailing: const Icon(LucideIcons.chevronRight, size: 16),
-                      onTap: () => context.push('/logs'),
-                    ),
-                    ListTile(
-                      leading: Icon(
-                        _lyricsConformanceOk == null
-                            ? LucideIcons.micVocal
-                            : (_lyricsConformanceOk!
-                                  ? LucideIcons.circleCheck
-                                  : LucideIcons.circleAlert),
-                        size: 18,
-                        color: _lyricsConformanceOk == null
-                            ? null
-                            : (_lyricsConformanceOk! ? c.ok : c.err),
-                      ),
-                      title: const Text('Check lyrics conformance'),
-                      subtitle: Text(
-                        _lyricsConformanceSummary ??
-                            'Validate current track structured lyrics & cue offsets',
-                        style: TextStyle(
-                          color: _lyricsConformanceOk == false ? c.err : c.dim,
-                          fontSize: 12,
-                        ),
-                      ),
-                      trailing: _checkingLyricsConformance
-                          ? const SizedBox(
-                              width: 16,
-                              height: 16,
-                              child: CircularProgressIndicator(strokeWidth: 2),
-                            )
-                          : const Icon(LucideIcons.chevronRight, size: 16),
-                      onTap: _checkingLyricsConformance
-                          ? null
-                          : () => unawaited(_runLyricsConformanceCheck()),
-                    ),
-                    Divider(height: 1, color: c.line.withValues(alpha: 0.55)),
-                    ListTile(
-                      leading: Icon(LucideIcons.code, size: 18, color: c.dim),
-                      title: const Text('GitHub Repository'),
-                      subtitle: Text(
-                        'github.com/RapidFuge/kikite',
-                        style: TextStyle(color: c.dim, fontSize: 12),
-                      ),
-                      trailing: Icon(
-                        LucideIcons.externalLink,
-                        size: 15,
-                        color: c.dim,
-                      ),
-                      onTap: () => unawaited(
-                        _openExternalLink(
-                          context,
-                          'https://github.com/RapidFuge/kikite',
-                        ),
-                      ),
-                    ),
-                    ListTile(
-                      leading: Icon(LucideIcons.tag, size: 18, color: c.dim),
-                      title: const Text('Releases'),
-                      subtitle: Text(
-                        'Download builds & view release notes',
-                        style: TextStyle(color: c.dim, fontSize: 12),
-                      ),
-                      trailing: Icon(
-                        LucideIcons.externalLink,
-                        size: 15,
-                        color: c.dim,
-                      ),
-                      onTap: () => unawaited(
-                        _openExternalLink(
-                          context,
-                          'https://github.com/RapidFuge/kikite/releases',
-                        ),
-                      ),
-                    ),
-                    ListTile(
-                      leading: Icon(LucideIcons.bug, size: 18, color: c.dim),
-                      title: const Text('Report an Issue'),
-                      subtitle: Text(
-                        'Submit bug reports or feature requests on GitHub',
-                        style: TextStyle(color: c.dim, fontSize: 12),
-                      ),
-                      trailing: Icon(
-                        LucideIcons.externalLink,
-                        size: 15,
-                        color: c.dim,
-                      ),
-                      onTap: () => unawaited(
-                        _openExternalLink(
-                          context,
-                          'https://github.com/RapidFuge/kikite/issues',
-                        ),
+                    Align(
+                      alignment: Alignment.topLeft,
+                      child: ConstrainedBox(
+                        constraints: const BoxConstraints(maxWidth: 960),
+                        child: isSearching
+                            ? (matchingCategories.isEmpty
+                                  ? Padding(
+                                      padding: const EdgeInsets.symmetric(
+                                        vertical: 48,
+                                      ),
+                                      child: Text(
+                                        'No settings match "${_filter.trim()}".',
+                                        style: TextStyle(
+                                          color: c.dim,
+                                          fontSize: 14,
+                                        ),
+                                      ),
+                                    )
+                                  : Column(
+                                      crossAxisAlignment:
+                                          CrossAxisAlignment.stretch,
+                                      children: [
+                                        for (var i = 0;
+                                            i < matchingCategories.length;
+                                            i++) ...[
+                                          if (i > 0)
+                                            const SizedBox(height: 36),
+                                          SettingsCategoryHeader(
+                                            title: matchingCategories[i]
+                                                .headerTitle,
+                                            description: matchingCategories[i]
+                                                .description,
+                                          ),
+                                          _buildCategoryContent(
+                                            context,
+                                            matchingCategories[i],
+                                            settings,
+                                            srvState,
+                                            onzokuProfiles,
+                                          ),
+                                        ],
+                                      ],
+                                    ))
+                            : Column(
+                                crossAxisAlignment: CrossAxisAlignment.stretch,
+                                children: [
+                                  SettingsCategoryHeader(
+                                    title: effectiveSelected.headerTitle,
+                                    description: effectiveSelected.description,
+                                  ),
+                                  _buildCategoryContent(
+                                    context,
+                                    effectiveSelected,
+                                    settings,
+                                    srvState,
+                                    onzokuProfiles,
+                                  ),
+                                ],
+                              ),
                       ),
                     ),
                   ],
                 ),
+              ),
             ],
           ),
         ),
       ),
     );
   }
+
+  Widget _buildMobileLayout(
+    BuildContext context,
+    SettingsState settings,
+    ServersState srvState,
+    List<OnzokuTranscodeProfileItem> onzokuProfiles,
+  ) {
+    final c = context.colors;
+    final categories = _availableCategories();
+    final matching = [
+      for (final cat in categories)
+        if (_matchesCategory(cat)) cat,
+    ];
+
+    return SettingsLayoutScope(
+      isDesktop: false,
+      child: Scaffold(
+        backgroundColor: c.bg,
+        appBar: AppBar(
+          backgroundColor: c.bg,
+          surfaceTintColor: Colors.transparent,
+          title: const Text('Settings'),
+        ),
+        body: ListView(
+          padding: const EdgeInsets.only(bottom: AppTokens.spaceXl),
+          children: [
+            Padding(
+              padding: const EdgeInsets.fromLTRB(
+                AppTokens.spaceMd,
+                AppTokens.spaceSm,
+                AppTokens.spaceMd,
+                AppTokens.spaceXs,
+              ),
+              child: _buildSearchField(context, compact: false),
+            ),
+            if (matching.isEmpty)
+              Padding(
+                padding: const EdgeInsets.all(AppTokens.spaceLg),
+                child: Text(
+                  'No settings match "${_filter.trim()}".',
+                  style: TextStyle(color: c.dim, fontSize: 14),
+                ),
+              )
+            else
+              for (final cat in matching) ...[
+                SettingsMobileSectionHeader(title: cat.headerTitle),
+                _buildCategoryContent(
+                  context,
+                  cat,
+                  settings,
+                  srvState,
+                  onzokuProfiles,
+                ),
+              ],
+          ],
+        ),
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final settings = ref.watch(settingsProvider);
+    final srvState = ref.watch(serversProvider);
+    final onzokuProfiles =
+        ref.watch(onzokuTranscodeProfilesProvider).asData?.value ?? const [];
+
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        if (constraints.maxWidth >= 840) {
+          return _buildDesktopLayout(
+            context,
+            constraints.maxWidth,
+            settings,
+            srvState,
+            onzokuProfiles,
+          );
+        }
+        return _buildMobileLayout(
+          context,
+          settings,
+          srvState,
+          onzokuProfiles,
+        );
+      },
+    );
+  }
 }
 
-class _SettingsSection extends StatelessWidget {
-  const _SettingsSection({required this.title, required this.children});
+class _DesktopCategoryRailItem extends StatelessWidget {
+  const _DesktopCategoryRailItem({
+    required this.icon,
+    required this.label,
+    required this.selected,
+    required this.dimmed,
+    required this.onTap,
+  });
 
-  final String title;
-  final List<Widget> children;
+  final IconData icon;
+  final String label;
+  final bool selected;
+  final bool dimmed;
+  final VoidCallback onTap;
 
   @override
   Widget build(BuildContext context) {
     final c = context.colors;
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        Padding(
-          padding: const EdgeInsets.fromLTRB(4, 2, 4, 8),
-          child: Text(
-            title.toUpperCase(),
-            style: Theme.of(context).textTheme.labelSmall?.copyWith(
-              color: c.dim,
-              letterSpacing: 1.0,
-            ),
+    return Material(
+      color: selected ? c.accentDim : Colors.transparent,
+      child: InkWell(
+        onTap: onTap,
+        child: SizedBox(
+          height: 40,
+          child: Row(
+            children: [
+              AnimatedContainer(
+                duration: const Duration(milliseconds: 160),
+                width: 3,
+                height: selected ? 22 : 0,
+                decoration: BoxDecoration(
+                  color: selected ? c.accent : Colors.transparent,
+                  borderRadius: const BorderRadius.horizontal(
+                    right: Radius.circular(2),
+                  ),
+                ),
+              ),
+              const SizedBox(width: 13),
+              Icon(
+                icon,
+                size: 16,
+                color: selected
+                    ? c.accent
+                    : (dimmed ? c.faint : c.dim),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Text(
+                  label,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: 13.5,
+                    fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
+                    color: selected
+                        ? c.accent
+                        : (dimmed ? c.faint : c.text),
+                  ),
+                ),
+              ),
+              const SizedBox(width: 12),
+            ],
           ),
         ),
-        Material(
-          color: c.elevated.withValues(alpha: c.isLight ? 0.85 : 0.65),
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(AppTokens.radiusMd),
-            side: BorderSide(color: c.line.withValues(alpha: 0.55)),
-          ),
-          clipBehavior: Clip.antiAlias,
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: children,
-          ),
-        ),
-      ],
+      ),
     );
   }
 }
@@ -1812,7 +1999,6 @@ class _AudioOutputDeviceTile extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final c = context.colors;
     final playback = ref.watch(playbackControllerProvider);
 
     return StreamBuilder<List<AudioOutputDevice>>(
@@ -1830,8 +2016,9 @@ class _AudioOutputDeviceTile extends ConsumerWidget {
         for (final d in rawDevices) {
           addUnique(d);
         }
-        final effectiveSelected =
-            selectedDeviceId.trim().isEmpty ? AudioOutputDevice.auto.id : selectedDeviceId;
+        final effectiveSelected = selectedDeviceId.trim().isEmpty
+            ? AudioOutputDevice.auto.id
+            : selectedDeviceId;
         if (!seenIds.contains(effectiveSelected)) {
           addUnique(
             AudioOutputDevice(
@@ -1841,50 +2028,35 @@ class _AudioOutputDeviceTile extends ConsumerWidget {
           );
         }
 
-        return Padding(
-          padding: const EdgeInsets.symmetric(
-            horizontal: AppTokens.spaceMd,
-            vertical: AppTokens.spaceSm,
-          ),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(
-                'Audio output device',
-                style: Theme.of(context).textTheme.bodyMedium,
+        return SettingsControlRow(
+          title: 'Audio output device',
+          subtitle: 'Select which audio output device receives playback.',
+          desktopControlWidth: 280,
+          control: DropdownButtonFormField<String>(
+            key: ValueKey('audio-device-$effectiveSelected-${devices.length}'),
+            initialValue: effectiveSelected,
+            isExpanded: true,
+            decoration: const InputDecoration(
+              isDense: true,
+              contentPadding: EdgeInsets.symmetric(
+                horizontal: 12,
+                vertical: 10,
               ),
-              const SizedBox(height: 8),
-              DropdownButtonFormField<String>(
-                key: ValueKey('audio-device-$effectiveSelected-${devices.length}'),
-                initialValue: effectiveSelected,
-                isExpanded: true,
-                decoration: const InputDecoration(
-                  contentPadding: EdgeInsets.symmetric(
-                    horizontal: 12,
-                    vertical: 10,
+            ),
+            items: [
+              for (final d in devices)
+                DropdownMenuItem<String>(
+                  value: d.id,
+                  child: Text(
+                    d.label,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
                   ),
                 ),
-                items: [
-                  for (final d in devices)
-                    DropdownMenuItem<String>(
-                      value: d.id,
-                      child: Text(
-                        d.label,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                      ),
-                    ),
-                ],
-                onChanged: (value) {
-                  if (value != null) onSelected(value);
-                },
-              ),
-              const SizedBox(height: 6),
-              Text(
-                'Select which audio output device receives playback.',
-                style: TextStyle(color: c.dim, fontSize: 12),
-              ),
             ],
+            onChanged: (value) {
+              if (value != null) onSelected(value);
+            },
           ),
         );
       },
@@ -1904,6 +2076,7 @@ class _DesktopEqualizerPanel extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final c = context.colors;
+    final hPad = SettingsLayoutScope.rowHorizontalPadding(context);
     final presetOptions = <String>[
       ...EqualizerPresets.names,
       EqualizerPresets.custom,
@@ -1915,25 +2088,18 @@ class _DesktopEqualizerPanel extends StatelessWidget {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        SwitchListTile(
-          secondary: const Icon(LucideIcons.slidersVertical, size: 18),
+        SettingsToggleRow(
+          icon: LucideIcons.slidersVertical,
+          iconColor: config.enabled ? c.accent : c.dim,
+          title: '10-band equalizer',
+          subtitle: config.enabled
+              ? 'Active · $currentPreset'
+              : 'Off · Adjust frequency bands for desktop playback',
           value: config.enabled,
-          title: const Text('10-band equalizer'),
-          subtitle: Text(
-            config.enabled
-                ? 'Active · $currentPreset'
-                : 'Off · Adjust frequency bands for desktop playback',
-            style: TextStyle(color: c.dim, fontSize: 12),
-          ),
           onChanged: (enabled) => onChanged(config.copyWith(enabled: enabled)),
         ),
         Padding(
-          padding: const EdgeInsets.fromLTRB(
-            AppTokens.spaceMd,
-            0,
-            AppTokens.spaceMd,
-            AppTokens.spaceMd,
-          ),
+          padding: EdgeInsets.fromLTRB(hPad, 0, hPad, AppTokens.spaceMd),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
@@ -2007,7 +2173,8 @@ class _DesktopEqualizerPanel extends StatelessWidget {
                                       maxLines: 1,
                                       softWrap: false,
                                       style: TextStyle(
-                                        color: config.bandGainsDb[i].abs() >= 0.05
+                                        color:
+                                            config.bandGainsDb[i].abs() >= 0.05
                                             ? c.accent
                                             : c.dim,
                                         fontSize: 10,
@@ -2021,16 +2188,18 @@ class _DesktopEqualizerPanel extends StatelessWidget {
                                       child: RotatedBox(
                                         quarterTurns: 3,
                                         child: SliderTheme(
-                                          data: SliderTheme.of(context).copyWith(
-                                            trackHeight: 3,
-                                            thumbShape: const RoundSliderThumbShape(
-                                              enabledThumbRadius: 6,
-                                            ),
-                                            overlayShape:
-                                                const RoundSliderOverlayShape(
-                                              overlayRadius: 12,
-                                            ),
-                                          ),
+                                          data: SliderTheme.of(context)
+                                              .copyWith(
+                                                trackHeight: 3,
+                                                thumbShape:
+                                                    const RoundSliderThumbShape(
+                                                      enabledThumbRadius: 6,
+                                                    ),
+                                                overlayShape:
+                                                    const RoundSliderOverlayShape(
+                                                      overlayRadius: 12,
+                                                    ),
+                                              ),
                                           child: Slider(
                                             value: config.bandGainsDb[i].clamp(
                                               kEqualizerMinGainDb,
@@ -2041,8 +2210,8 @@ class _DesktopEqualizerPanel extends StatelessWidget {
                                             divisions: 48,
                                             onChanged: config.enabled
                                                 ? (v) => onChanged(
-                                                      config.withBandGain(i, v),
-                                                    )
+                                                    config.withBandGain(i, v),
+                                                  )
                                                 : null,
                                           ),
                                         ),
@@ -2087,8 +2256,8 @@ class _DesktopEqualizerPanel extends StatelessWidget {
   }
 }
 
-class _OfflineDownloadsSettingsSection extends ConsumerWidget {
-  const _OfflineDownloadsSettingsSection({required this.settings});
+class _OfflineDownloadsSettingsBody extends ConsumerWidget {
+  const _OfflineDownloadsSettingsBody({required this.settings});
 
   final SettingsState settings;
 
@@ -2102,96 +2271,67 @@ class _OfflineDownloadsSettingsSection extends ConsumerWidget {
       options.sort();
     }
 
-    return _SettingsSection(
-      title: 'Offline & Downloads',
+    return SettingsEditorialList(
       children: [
-        Padding(
-          padding: const EdgeInsets.fromLTRB(
-            AppTokens.spaceMd,
-            AppTokens.spaceSm,
-            AppTokens.spaceMd,
-            AppTokens.spaceXs,
-          ),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Row(
-                mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                children: [
-                  Text(
-                    'Offline storage limit',
-                    style: Theme.of(context).textTheme.bodyMedium,
-                  ),
-                  Text(
-                    '${formatDownloadBytes(dl.totalCompletedBytes)} used',
-                    style: TextStyle(
-                      color: c.dim,
-                      fontSize: 12,
-                      fontFeatures: const [FontFeature.tabularFigures()],
-                    ),
-                  ),
-                ],
-              ),
-              const SizedBox(height: 8),
-              DropdownButtonFormField<int>(
-                key: ValueKey('offline-limit-${settings.offlineMaxStorageBytes}'),
-                initialValue: settings.offlineMaxStorageBytes,
-                decoration: const InputDecoration(
-                  contentPadding: EdgeInsets.symmetric(
-                    horizontal: 12,
-                    vertical: 10,
-                  ),
-                ),
-                items: [
-                  for (final bytes in options)
-                    DropdownMenuItem<int>(
-                      value: bytes,
-                      child: Text(_formatOfflineStorageLimit(bytes)),
-                    ),
-                ],
-                onChanged: (bytes) {
-                  if (bytes != null) {
-                    unawaited(
-                      ref
-                          .read(settingsProvider.notifier)
-                          .setOfflineMaxStorageBytes(bytes),
-                    );
-                  }
-                },
-              ),
-              const SizedBox(height: 6),
-              Text(
-                'Least-recently-played offline tracks are evicted automatically when the cap is exceeded.',
-                style: TextStyle(color: c.dim, fontSize: 12),
-              ),
-            ],
-          ),
-        ),
-        SwitchListTile(
-          secondary: const Icon(LucideIcons.wifi, size: 18),
-          value: settings.wifiOnlyDownloads,
-          title: const Text('Wi-Fi only downloads'),
-          subtitle: Text(
-            dl.waitingForWifi
-                ? 'Waiting for Wi-Fi connection before resuming downloads'
-                : 'Defer offline downloads when on metered mobile data',
+        SettingsControlRow(
+          title: 'Offline storage limit',
+          subtitle:
+              'Least-recently-played offline tracks are evicted automatically when the cap is exceeded.',
+          trailingMeta: Text(
+            '${formatDownloadBytes(dl.totalCompletedBytes)} used',
             style: TextStyle(
-              color: dl.waitingForWifi ? c.warn : c.dim,
+              color: c.dim,
               fontSize: 12,
+              fontFeatures: const [FontFeature.tabularFigures()],
             ),
           ),
+          desktopControlWidth: 220,
+          control: DropdownButtonFormField<int>(
+            key: ValueKey('offline-limit-${settings.offlineMaxStorageBytes}'),
+            initialValue: settings.offlineMaxStorageBytes,
+            isExpanded: true,
+            decoration: const InputDecoration(
+              isDense: true,
+              contentPadding: EdgeInsets.symmetric(
+                horizontal: 12,
+                vertical: 10,
+              ),
+            ),
+            items: [
+              for (final bytes in options)
+                DropdownMenuItem<int>(
+                  value: bytes,
+                  child: Text(_formatOfflineStorageLimit(bytes)),
+                ),
+            ],
+            onChanged: (bytes) {
+              if (bytes != null) {
+                unawaited(
+                  ref
+                      .read(settingsProvider.notifier)
+                      .setOfflineMaxStorageBytes(bytes),
+                );
+              }
+            },
+          ),
+        ),
+        SettingsToggleRow(
+          icon: LucideIcons.wifi,
+          title: 'Wi-Fi only downloads',
+          subtitle: dl.waitingForWifi
+              ? 'Waiting for Wi-Fi connection before resuming downloads'
+              : 'Defer offline downloads when on metered mobile data',
+          subtitleColor: dl.waitingForWifi ? c.warn : c.dim,
+          value: settings.wifiOnlyDownloads,
           onChanged: (v) => unawaited(
             ref.read(settingsProvider.notifier).setWifiOnlyDownloads(v),
           ),
         ),
-        SwitchListTile(
-          secondary: const Icon(LucideIcons.heart, size: 18),
+        SettingsToggleRow(
+          icon: LucideIcons.heart,
+          title: 'Auto-download starred tracks',
+          subtitle: 'Automatically save favorited tracks for offline playback',
           value: settings.autoDownloadStarred,
-          title: const Text('Auto-download starred tracks'),
-          subtitle: Text(
-            'Automatically save favorited tracks for offline playback',
-            style: TextStyle(color: c.dim, fontSize: 12),
-          ),
           onChanged: (v) {
             unawaited(
               ref.read(settingsProvider.notifier).setAutoDownloadStarred(v),
@@ -2213,14 +2353,11 @@ class _OfflineDownloadsSettingsSection extends ConsumerWidget {
             }
           },
         ),
-        ListTile(
-          leading: const Icon(LucideIcons.hardDriveDownload, size: 18),
-          title: const Text('Offline storage & downloads'),
-          subtitle: Text(
-            '${formatDownloadBytes(dl.totalCompletedBytes)} used · ${dl.completedTracks.length} tracks',
-            style: TextStyle(color: c.dim, fontSize: 12),
-          ),
-          trailing: const Icon(LucideIcons.chevronRight, size: 16),
+        SettingsActionRow(
+          icon: LucideIcons.hardDriveDownload,
+          title: 'Offline storage & downloads',
+          subtitle:
+              '${formatDownloadBytes(dl.totalCompletedBytes)} used · ${dl.completedTracks.length} tracks',
           onTap: () => context.push('/downloads'),
         ),
         if (DownloadFolderService.isSupported)
@@ -2271,6 +2408,7 @@ class _DownloadsFolderTileState extends ConsumerState<_DownloadsFolderTile> {
   @override
   Widget build(BuildContext context) {
     final c = context.colors;
+    final hPad = SettingsLayoutScope.rowHorizontalPadding(context);
     final customUri = widget.settings.downloadsCustomRootUri;
     final hasCustom = customUri != null && customUri.isNotEmpty;
     final displayLabel = hasCustom
@@ -2280,26 +2418,25 @@ class _DownloadsFolderTileState extends ConsumerState<_DownloadsFolderTile> {
         : 'Default app folder';
 
     return Padding(
-      padding: const EdgeInsets.fromLTRB(
-        AppTokens.spaceMd,
-        AppTokens.spaceSm,
-        AppTokens.spaceMd,
-        AppTokens.spaceMd,
-      ),
+      padding: EdgeInsets.symmetric(horizontal: hPad, vertical: 14),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Row(
             children: [
               Icon(LucideIcons.folder, size: 18, color: c.dim),
-              const SizedBox(width: AppTokens.spaceSm),
+              const SizedBox(width: 14),
               Expanded(
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(
                       'Downloads folder',
-                      style: Theme.of(context).textTheme.bodyMedium,
+                      style: TextStyle(
+                        color: c.text,
+                        fontSize: 14,
+                        fontWeight: FontWeight.w500,
+                      ),
                     ),
                     const SizedBox(height: 2),
                     Text(
@@ -2307,14 +2444,14 @@ class _DownloadsFolderTileState extends ConsumerState<_DownloadsFolderTile> {
                       key: const Key('settings-downloads-folder-label'),
                       maxLines: 2,
                       overflow: TextOverflow.ellipsis,
-                      style: TextStyle(color: c.dim, fontSize: 12),
+                      style: TextStyle(color: c.dim, fontSize: 12.5),
                     ),
                   ],
                 ),
               ),
             ],
           ),
-          const SizedBox(height: 8),
+          const SizedBox(height: 10),
           Wrap(
             spacing: AppTokens.spaceSm,
             runSpacing: AppTokens.spaceXs,
@@ -2333,7 +2470,7 @@ class _DownloadsFolderTileState extends ConsumerState<_DownloadsFolderTile> {
                 ),
             ],
           ),
-          const SizedBox(height: 4),
+          const SizedBox(height: 6),
           Text(
             hasCustom
                 ? 'New downloads are saved here; existing downloads keep their current location.'
@@ -2359,6 +2496,7 @@ class _AppUpdatesTile extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final c = context.colors;
+    final hPad = SettingsLayoutScope.rowHorizontalPadding(context);
     final state = ref.watch(updateBannerProvider);
     final res = state.result;
     final release = res?.latestRelease;
@@ -2382,61 +2520,79 @@ class _AppUpdatesTile extends ConsumerWidget {
       statusColor = c.ok;
     }
 
-    return LayoutBuilder(
-      builder: (context, constraints) {
-        final actions = Wrap(
-          spacing: 8,
-          runSpacing: 8,
-          children: [
-            if (res?.updateAvailable == true &&
-                release != null &&
-                release.htmlUrl.isNotEmpty)
-              FilledButton.tonal(
-                onPressed: () => unawaited(_openUrl(release.htmlUrl)),
-                child: const Text('Download'),
-              ),
-            OutlinedButton(
-              onPressed: state.checking
-                  ? null
-                  : () => unawaited(
+    return Padding(
+      padding: EdgeInsets.symmetric(horizontal: hPad, vertical: 12),
+      child: LayoutBuilder(
+        builder: (context, constraints) {
+          final actions = Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            children: [
+              if (res?.updateAvailable == true &&
+                  release != null &&
+                  release.htmlUrl.isNotEmpty)
+                FilledButton.tonal(
+                  onPressed: () => unawaited(_openUrl(release.htmlUrl)),
+                  child: const Text('Download'),
+                ),
+              OutlinedButton(
+                onPressed: state.checking
+                    ? null
+                    : () => unawaited(
                         ref.read(updateBannerProvider.notifier).checkNow(),
                       ),
-              child: const Text('Check for Updates'),
-            ),
-          ],
-        );
-
-        final inlineActions = constraints.maxWidth >= 520;
-        if (inlineActions) {
-          return ListTile(
-            leading: const Icon(LucideIcons.download, size: 18),
-            title: const Text('App updates'),
-            subtitle: Text(
-              statusText,
-              style: TextStyle(color: statusColor, fontSize: 12),
-            ),
-            trailing: actions,
-          );
-        }
-
-        return Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            ListTile(
-              leading: const Icon(LucideIcons.download, size: 18),
-              title: const Text('App updates'),
-              subtitle: Text(
-                statusText,
-                style: TextStyle(color: statusColor, fontSize: 12),
+                child: const Text('Check for Updates'),
               ),
-            ),
-            Padding(
-              padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
-              child: actions,
-            ),
-          ],
-        );
-      },
+            ],
+          );
+
+          final infoRow = Row(
+            children: [
+              Icon(LucideIcons.download, size: 18, color: c.dim),
+              const SizedBox(width: 14),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      'App updates',
+                      style: TextStyle(
+                        color: c.text,
+                        fontSize: 14,
+                        fontWeight: FontWeight.w500,
+                      ),
+                    ),
+                    const SizedBox(height: 2),
+                    Text(
+                      statusText,
+                      style: TextStyle(color: statusColor, fontSize: 12.5),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          );
+
+          if (constraints.maxWidth >= 520) {
+            return Row(
+              children: [
+                Expanded(child: infoRow),
+                const SizedBox(width: 16),
+                actions,
+              ],
+            );
+          }
+
+          return Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              infoRow,
+              const SizedBox(height: 10),
+              actions,
+            ],
+          );
+        },
+      ),
     );
   }
 }

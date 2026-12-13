@@ -2308,6 +2308,40 @@ class SubsonicClient {
     final uri = buildSharedSessionEventsUri(sessionId, deviceId: deviceId);
     return openSessionSseStream(uri);
   }
+
+  // ---------------------------------------------------------------------------
+  // Onzoku Live Runtime Server Settings (Admin)
+  // ---------------------------------------------------------------------------
+
+  /// Fetches live runtime server settings (`GET /rest/onzoku/settings`).
+  Future<OnzokuRuntimeSettings> getOnzokuSettings() async {
+    final data = await _callOnzokuJson('GET', 'onzoku/settings');
+    final box =
+        (data['settings'] ?? data['onzokuSettings']) as Map<String, dynamic>? ??
+        data;
+    return OnzokuRuntimeSettings.fromJson(box);
+  }
+
+  /// Updates live runtime server settings (`POST /rest/onzoku/settings`).
+  Future<OnzokuRuntimeSettings> updateOnzokuSettings(
+    OnzokuRuntimeSettings settings,
+  ) async {
+    final data = await _callOnzokuJson(
+      'POST',
+      'onzoku/settings',
+      jsonBody: settings.toJson(),
+    );
+    final box =
+        (data['settings'] ?? data['onzokuSettings']) as Map<String, dynamic>? ??
+        data;
+    if (box.containsKey('federationEnabled') ||
+        box.containsKey('watchEnabled') ||
+        box.containsKey('logLevel') ||
+        box.containsKey('uploadFolder')) {
+      return OnzokuRuntimeSettings.fromJson(box);
+    }
+    return settings;
+  }
 }
 
 String _encodeQuery(
