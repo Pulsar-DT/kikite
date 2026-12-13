@@ -17,6 +17,20 @@ ThemeData buildAppTheme(AppThemeMode mode, AppAccent accent) {
   final colorScheme = seeded.copyWith(
     primary: c.accent,
     onPrimary: c.onAccent,
+    secondary: c.secondary,
+    onSecondary: AppAccent.onAccentFor(c.secondary),
+    secondaryContainer: Color.alphaBlend(
+      c.secondary.withValues(alpha: c.isLight ? 0.16 : 0.22),
+      c.card,
+    ),
+    onSecondaryContainer: c.text,
+    tertiary: c.tertiary,
+    onTertiary: AppAccent.onAccentFor(c.tertiary),
+    tertiaryContainer: Color.alphaBlend(
+      c.tertiary.withValues(alpha: c.isLight ? 0.15 : 0.20),
+      c.card,
+    ),
+    onTertiaryContainer: c.text,
     error: c.err,
     onError: Colors.white,
     surface: c.elevated,

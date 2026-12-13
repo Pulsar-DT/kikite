@@ -1,10 +1,16 @@
 import 'package:material_ui/material_ui.dart';
 
-/// Supported visual themes.
+/// Supported visual themes — includes neutral modes plus curated multi-tone
+/// palettes with distinct canvas, surface, secondary, and tertiary identities.
 enum AppThemeMode {
   dark('dark', 'Dark'),
   light('light', 'Light'),
-  amoled('amoled', 'AMOLED');
+  amoled('amoled', 'AMOLED'),
+  midnight('midnight', 'Midnight'),
+  nordic('nordic', 'Nordic'),
+  espresso('espresso', 'Espresso'),
+  sakura('sakura', 'Sakura'),
+  forest('forest', 'Forest');
 
   const AppThemeMode(this.id, this.label);
   final String id;
@@ -106,10 +112,10 @@ abstract final class AppTokens {
   static const double spaceXl = 24;
   static const double space2xl = 36;
 
-  static const double radiusSm = 8;
-  static const double radiusMd = 10;
-  static const double radiusLg = 14;
-  static const double radiusXl = 18;
+  static const double radiusSm = 6;
+  static const double radiusMd = 8;
+  static const double radiusLg = 12;
+  static const double radiusXl = 16;
 
   static const double sidebarWidth = 248;
   static const double miniCardHeight = 76;
@@ -133,6 +139,8 @@ class AppColors extends ThemeExtension<AppColors> {
     required this.accentDim,
     required this.accentLine,
     required this.onAccent,
+    required this.secondary,
+    required this.tertiary,
     required this.ok,
     required this.warn,
     required this.err,
@@ -151,6 +159,8 @@ class AppColors extends ThemeExtension<AppColors> {
   final Color accentDim;
   final Color accentLine;
   final Color onAccent;
+  final Color secondary;
+  final Color tertiary;
   final Color ok;
   final Color warn;
   final Color err;
@@ -177,6 +187,18 @@ class AppColors extends ThemeExtension<AppColors> {
     Color tint(Color base, double amount) =>
         Color.lerp(base, accentColor, amount) ?? base;
 
+    // Analogous secondary/tertiary shift for neutral modes so even Dark/Light/
+    // AMOLED have genuine 3-tone depth instead of repeating one accent color.
+    final hsl = HSLColor.fromColor(accentColor);
+    final shiftedSecondary = hsl
+        .withHue((hsl.hue + 34) % 360)
+        .withSaturation((hsl.saturation * 0.72).clamp(0.25, 0.85))
+        .toColor();
+    final shiftedTertiary = hsl
+        .withHue((hsl.hue + 320) % 360)
+        .withSaturation((hsl.saturation * 0.68).clamp(0.25, 0.82))
+        .toColor();
+
     switch (mode) {
       case AppThemeMode.light:
         return AppColors(
@@ -191,6 +213,8 @@ class AppColors extends ThemeExtension<AppColors> {
           accentDim: accentDim,
           accentLine: accentLine,
           onAccent: onAccent,
+          secondary: shiftedSecondary,
+          tertiary: shiftedTertiary,
           ok: semanticOkLight,
           warn: semanticWarnLight,
           err: semanticErrLight,
@@ -210,10 +234,117 @@ class AppColors extends ThemeExtension<AppColors> {
           accentDim: accentDim,
           accentLine: accentLine,
           onAccent: onAccent,
+          secondary: shiftedSecondary,
+          tertiary: shiftedTertiary,
           ok: semanticOk,
           warn: semanticWarn,
           err: semanticErr,
           shellSurface: tint(const Color(0xFF060609), 0.03),
+          isLight: false,
+        );
+      case AppThemeMode.midnight:
+        return AppColors(
+          bg: const Color(0xFF0B1020),
+          elevated: const Color(0xFF131B32),
+          card: const Color(0xFF1A2442),
+          line: const Color(0xFF29365E),
+          text: const Color(0xFFEDF1FC),
+          dim: const Color(0xFF9AA7CC),
+          faint: const Color(0xFF7583AC),
+          accent: accentColor,
+          accentDim: accentDim,
+          accentLine: accentLine,
+          onAccent: onAccent,
+          secondary: const Color(0xFF818CF8),
+          tertiary: const Color(0xFF38BDF8),
+          ok: semanticOk,
+          warn: semanticWarn,
+          err: semanticErr,
+          shellSurface: const Color(0xFF0E1428),
+          isLight: false,
+        );
+      case AppThemeMode.nordic:
+        return AppColors(
+          bg: const Color(0xFF1B212C),
+          elevated: const Color(0xFF242B39),
+          card: const Color(0xFF2D3647),
+          line: const Color(0xFF3E4A60),
+          text: const Color(0xFFECEFF4),
+          dim: const Color(0xFFA7B3C7),
+          faint: const Color(0xFF8290A8),
+          accent: accentColor,
+          accentDim: accentDim,
+          accentLine: accentLine,
+          onAccent: onAccent,
+          secondary: const Color(0xFF88C0D0),
+          tertiary: const Color(0xFFA3BE8C),
+          ok: const Color(0xFFA3BE8C),
+          warn: const Color(0xFFEBCB8B),
+          err: const Color(0xFFBF616A),
+          shellSurface: const Color(0xFF1F2633),
+          isLight: false,
+        );
+      case AppThemeMode.espresso:
+        return AppColors(
+          bg: const Color(0xFF14100E),
+          elevated: const Color(0xFF1F1916),
+          card: const Color(0xFF2A221E),
+          line: const Color(0xFF3E332D),
+          text: const Color(0xFFF5EDE4),
+          dim: const Color(0xFFB8A99B),
+          faint: const Color(0xFF8E7E70),
+          accent: accentColor,
+          accentDim: accentDim,
+          accentLine: accentLine,
+          onAccent: onAccent,
+          secondary: const Color(0xFFE5A158),
+          tertiary: const Color(0xFF9BB582),
+          ok: const Color(0xFF9BB582),
+          warn: const Color(0xFFE5A158),
+          err: const Color(0xFFE07A68),
+          shellSurface: const Color(0xFF191411),
+          isLight: false,
+        );
+      case AppThemeMode.sakura:
+        return AppColors(
+          bg: const Color(0xFF161019),
+          elevated: const Color(0xFF211826),
+          card: const Color(0xFF2C2033),
+          line: const Color(0xFF42314C),
+          text: const Color(0xFFF5ECF4),
+          dim: const Color(0xFFB9A3BE),
+          faint: const Color(0xFF8E7896),
+          accent: accentColor,
+          accentDim: accentDim,
+          accentLine: accentLine,
+          onAccent: onAccent,
+          secondary: const Color(0xFFE899B8),
+          tertiary: const Color(0xFFC4A7E7),
+          ok: const Color(0xFF8BD5CA),
+          warn: const Color(0xFFF6C177),
+          err: const Color(0xFFEB6F92),
+          shellSurface: const Color(0xFF1B1420),
+          isLight: false,
+        );
+      case AppThemeMode.forest:
+        return AppColors(
+          bg: const Color(0xFF0E1512),
+          elevated: const Color(0xFF16211C),
+          card: const Color(0xFF1E2D26),
+          line: const Color(0xFF2E4339),
+          text: const Color(0xFFECF3EE),
+          dim: const Color(0xFF9BB2A4),
+          faint: const Color(0xFF768F80),
+          accent: accentColor,
+          accentDim: accentDim,
+          accentLine: accentLine,
+          onAccent: onAccent,
+          secondary: const Color(0xFF7FBF9F),
+          tertiary: const Color(0xFFE0B866),
+          ok: const Color(0xFF7FBF9F),
+          warn: const Color(0xFFE0B866),
+          err: const Color(0xFFE67E80),
+          shellSurface: const Color(0xFF121B17),
           isLight: false,
         );
       case AppThemeMode.dark:
@@ -229,6 +360,8 @@ class AppColors extends ThemeExtension<AppColors> {
           accentDim: accentDim,
           accentLine: accentLine,
           onAccent: onAccent,
+          secondary: shiftedSecondary,
+          tertiary: shiftedTertiary,
           ok: semanticOk,
           warn: semanticWarn,
           err: semanticErr,
@@ -251,6 +384,8 @@ class AppColors extends ThemeExtension<AppColors> {
     Color? accentDim,
     Color? accentLine,
     Color? onAccent,
+    Color? secondary,
+    Color? tertiary,
     Color? ok,
     Color? warn,
     Color? err,
@@ -268,6 +403,8 @@ class AppColors extends ThemeExtension<AppColors> {
     accentDim: accentDim ?? this.accentDim,
     accentLine: accentLine ?? this.accentLine,
     onAccent: onAccent ?? this.onAccent,
+    secondary: secondary ?? this.secondary,
+    tertiary: tertiary ?? this.tertiary,
     ok: ok ?? this.ok,
     warn: warn ?? this.warn,
     err: err ?? this.err,
@@ -290,6 +427,8 @@ class AppColors extends ThemeExtension<AppColors> {
       accentDim: Color.lerp(accentDim, other.accentDim, t)!,
       accentLine: Color.lerp(accentLine, other.accentLine, t)!,
       onAccent: Color.lerp(onAccent, other.onAccent, t)!,
+      secondary: Color.lerp(secondary, other.secondary, t)!,
+      tertiary: Color.lerp(tertiary, other.tertiary, t)!,
       ok: Color.lerp(ok, other.ok, t)!,
       warn: Color.lerp(warn, other.warn, t)!,
       err: Color.lerp(err, other.err, t)!,

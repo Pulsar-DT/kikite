@@ -2041,6 +2041,62 @@ class SubsonicClient {
       jsonBody: {'id': id},
     );
   }
+
+  // ---------------------------------------------------------------------------
+  // Onzoku Internal Sonic Analyzer (Admin)
+  // ---------------------------------------------------------------------------
+
+  OnzokuSonicStatus _parseSonicStatus(Map<String, dynamic> data) {
+    final box = data['sonicStatus'] as Map<String, dynamic>? ?? data;
+    return OnzokuSonicStatus.fromJson(box);
+  }
+
+  /// Fetches internal Sonic Analyzer status and progress.
+  Future<OnzokuSonicStatus> getSonicStatus() async {
+    final data = await _callOnzokuJson('GET', 'onzoku/sonic/status');
+    return _parseSonicStatus(data);
+  }
+
+  /// Starts installing the internal Sonic Analyzer environment on the server.
+  Future<OnzokuSonicStatus> installSonicAnalyzer() async {
+    final data = await _callOnzokuJson('POST', 'onzoku/sonic/install');
+    return _parseSonicStatus(data);
+  }
+
+  /// Uninstalls the internal Sonic Analyzer environment on the server.
+  Future<OnzokuSonicStatus> uninstallSonicAnalyzer() async {
+    final data = await _callOnzokuJson('POST', 'onzoku/sonic/uninstall');
+    return _parseSonicStatus(data);
+  }
+
+  /// Updates internal Sonic Analyzer configuration on the server.
+  Future<OnzokuSonicStatus> updateSonicConfig({
+    required bool enabled,
+    required bool autoAnalyze,
+  }) async {
+    final data = await _callOnzokuJson(
+      'POST',
+      'onzoku/sonic/config',
+      jsonBody: {'enabled': enabled, 'autoAnalyze': autoAnalyze},
+    );
+    return _parseSonicStatus(data);
+  }
+
+  /// Starts sonic analysis across the library.
+  Future<OnzokuSonicStatus> startSonicAnalysis({bool force = false}) async {
+    final data = await _callOnzokuJson(
+      'POST',
+      'onzoku/sonic/analyze',
+      params: force ? const {'force': 'true'} : const {},
+    );
+    return _parseSonicStatus(data);
+  }
+
+  /// Stops an in-progress sonic analysis run.
+  Future<OnzokuSonicStatus> stopSonicAnalysis() async {
+    final data = await _callOnzokuJson('POST', 'onzoku/sonic/stop');
+    return _parseSonicStatus(data);
+  }
 }
 
 String _encodeQuery(

@@ -523,16 +523,93 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                             style: Theme.of(context).textTheme.bodyMedium,
                           ),
                           const SizedBox(height: 8),
-                          SegmentedButton<AppThemeMode>(
-                            showSelectedIcon: false,
-                            segments: [
+                          Wrap(
+                            spacing: 8,
+                            runSpacing: 8,
+                            children: [
                               for (final m in AppThemeMode.values)
-                                ButtonSegment(value: m, label: Text(m.label)),
+                                Builder(
+                                  builder: (context) {
+                                    final preview = AppColors.from(
+                                      m,
+                                      settings.accent,
+                                    );
+                                    final selected = settings.themeMode == m;
+                                    return InkWell(
+                                      borderRadius: BorderRadius.circular(
+                                        AppTokens.radiusMd,
+                                      ),
+                                      onTap: () => ref
+                                          .read(settingsProvider.notifier)
+                                          .setTheme(m),
+                                      child: AnimatedContainer(
+                                        duration: const Duration(
+                                          milliseconds: 180,
+                                        ),
+                                        padding: const EdgeInsets.symmetric(
+                                          horizontal: 10,
+                                          vertical: 7,
+                                        ),
+                                        decoration: BoxDecoration(
+                                          color: preview.bg,
+                                          borderRadius: BorderRadius.circular(
+                                            AppTokens.radiusMd,
+                                          ),
+                                          border: Border.all(
+                                            color: selected
+                                                ? c.accent
+                                                : preview.line,
+                                            width: selected ? 1.8 : 1,
+                                          ),
+                                        ),
+                                        child: Row(
+                                          mainAxisSize: MainAxisSize.min,
+                                          children: [
+                                            Container(
+                                              width: 10,
+                                              height: 16,
+                                              decoration: BoxDecoration(
+                                                color: preview.card,
+                                                borderRadius:
+                                                    const BorderRadius.horizontal(
+                                                      left: Radius.circular(3),
+                                                    ),
+                                              ),
+                                            ),
+                                            Container(
+                                              width: 6,
+                                              height: 16,
+                                              color: preview.secondary,
+                                            ),
+                                            Container(
+                                              width: 6,
+                                              height: 16,
+                                              decoration: BoxDecoration(
+                                                color: preview.accent,
+                                                borderRadius:
+                                                    const BorderRadius.horizontal(
+                                                      right: Radius.circular(3),
+                                                    ),
+                                              ),
+                                            ),
+                                            const SizedBox(width: 8),
+                                            Text(
+                                              m.label,
+                                              style: TextStyle(
+                                                color: preview.text,
+                                                fontSize: 12.5,
+                                                fontWeight: selected
+                                                    ? FontWeight.w700
+                                                    : FontWeight.w500,
+                                              ),
+                                            ),
+                                          ],
+                                        ),
+                                      ),
+                                    );
+                                  },
+                                ),
                             ],
-                            selected: {settings.themeMode},
-                            onSelectionChanged: (sel) => ref
-                                .read(settingsProvider.notifier)
-                                .setTheme(sel.first),
                           ),
                           const SizedBox(height: AppTokens.spaceMd),
                           Text(
@@ -1362,31 +1439,32 @@ class _SettingsSection extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final c = context.colors;
-    return Material(
-      color: c.elevated,
-      shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(AppTokens.radiusLg),
-        side: BorderSide(color: c.line),
-      ),
-      clipBehavior: Clip.antiAlias,
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Padding(
-            padding: const EdgeInsets.fromLTRB(
-              AppTokens.spaceMd,
-              AppTokens.spaceMd,
-              AppTokens.spaceMd,
-              AppTokens.spaceXs,
-            ),
-            child: Text(
-              title.toUpperCase(),
-              style: Theme.of(context).textTheme.labelSmall,
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(4, 2, 4, 8),
+          child: Text(
+            title.toUpperCase(),
+            style: Theme.of(context).textTheme.labelSmall?.copyWith(
+              color: c.dim,
+              letterSpacing: 1.0,
             ),
           ),
-          ...children,
-        ],
-      ),
+        ),
+        Material(
+          color: c.elevated.withValues(alpha: c.isLight ? 0.85 : 0.65),
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(AppTokens.radiusMd),
+            side: BorderSide(color: c.line.withValues(alpha: 0.55)),
+          ),
+          clipBehavior: Clip.antiAlias,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: children,
+          ),
+        ),
+      ],
     );
   }
 }

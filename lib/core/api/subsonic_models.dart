@@ -1810,6 +1810,53 @@ class OnzokuIntegrationsStatus {
 }
 
 @immutable
+class OnzokuSonicStatus {
+  const OnzokuSonicStatus({
+    this.installed = false,
+    this.installing = false,
+    this.pythonAvailable = false,
+    this.ffmpegAvailable = false,
+    this.enabled = false,
+    this.autoAnalyze = false,
+    this.running = false,
+    this.analyzed = 0,
+    this.total = 0,
+    this.currentTrack = '',
+    this.lastError = '',
+    this.installLog = '',
+  });
+
+  final bool installed;
+  final bool installing;
+  final bool pythonAvailable;
+  final bool ffmpegAvailable;
+  final bool enabled;
+  final bool autoAnalyze;
+  final bool running;
+  final int analyzed;
+  final int total;
+  final String currentTrack;
+  final String lastError;
+  final String installLog;
+
+  factory OnzokuSonicStatus.fromJson(Map<String, dynamic> j) =>
+      OnzokuSonicStatus(
+        installed: j['installed'] == true,
+        installing: j['installing'] == true,
+        pythonAvailable: j['pythonAvailable'] == true,
+        ffmpegAvailable: j['ffmpegAvailable'] == true,
+        enabled: j['enabled'] == true,
+        autoAnalyze: j['autoAnalyze'] == true,
+        running: j['running'] == true,
+        analyzed: _asInt(j['analyzed']),
+        total: _asInt(j['total']),
+        currentTrack: _asString(j['currentTrack']),
+        lastError: _asString(j['lastError']),
+        installLog: _asString(j['installLog']),
+      );
+}
+
+@immutable
 class OnzokuLyricProviderItem {
   const OnzokuLyricProviderItem({
     required this.provider,
