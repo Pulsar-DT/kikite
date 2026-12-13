@@ -1,0 +1,422 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:flutter/foundation.dart';
+
+import '../api/subsonic_models.dart';
+
+/// Preferred cover art source priority for Discord Rich Presence.
+enum DiscordImagePriority {
+  server('server', 'Server first'),
+  musicbrainz('musicbrainz', 'MBZ + CAA first');
+
+  const DiscordImagePriority(this.id, this.label);
+
+  final String id;
+  final String label;
+
+  static DiscordImagePriority fromId(String? id) {
+    for (final v in values) {
+      if (v.id == id) return v;
+    }
+    return DiscordImagePriority.server;
+  }
+}
+
+/// User configuration for Discord Rich Presence.
+@immutable
+class DiscordRpcConfig {
+  const DiscordRpcConfig({
+    this.enabled = false,
+    this.showWhenPaused = true,
+    this.displayType = 0,
+    this.clientId = defaultClientId,
+    this.activityType = 2,
+    this.showTimestamps = true,
+    this.imagePriority = DiscordImagePriority.server,
+  });
+
+  static const String defaultClientId = '797506661857099858';
+
+  final bool enabled;
+  final bool showWhenPaused;
+  final int displayType;
+  final String clientId;
+  final int activityType;
+  final bool showTimestamps;
+  final DiscordImagePriority imagePriority;
+
+  String get effectiveClientId =>
+      clientId.trim().isEmpty ? defaultClientId : clientId.trim();
+
+  @override
+  bool operator ==(Object other) =>
+      other is DiscordRpcConfig &&
+      other.enabled == enabled &&
+      other.showWhenPaused == showWhenPaused &&
+      other.displayType == displayType &&
+      other.clientId == clientId &&
+      other.activityType == activityType &&
+      other.showTimestamps == showTimestamps &&
+      other.imagePriority == imagePriority;
+
+  @override
+  int get hashCode => Object.hash(
+    enabled,
+    showWhenPaused,
+    displayType,
+    clientId,
+    activityType,
+    showTimestamps,
+    imagePriority,
+  );
+}
+
+/// Decoded Discord IPC packet `(op, payload)`.
+@immutable
+class DiscordIpcPacket {
+  const DiscordIpcPacket({required this.op, required this.payload});
+
+  final int op;
+  final Map<String, dynamic> payload;
+}
+
+/// Encodes a single Discord IPC binary frame: `[u32le op][u32le len][utf8 json]`.
+Uint8List encodeDiscordIpcPacket(int op, Map<String, dynamic> payload) {
+  final bodyBytes = utf8.encode(jsonEncode(payload));
+  final header = ByteData(8)
+    ..setUint32(0, op, Endian.little)
+    ..setUint32(4, bodyBytes.length, Endian.little);
+  final out = Uint8List(8 + bodyBytes.length);
+  out.setRange(0, 8, header.buffer.asUint8List());
+  out.setRange(8, out.length, bodyBytes);
+  return out;
+}
+
+({List<DiscordIpcPacket> packets, Uint8List remainder}) decodeDiscordIpcPackets(
+  Uint8List buffer,
+) {
+  final packets = <DiscordIpcPacket>[];
+  var offset = 0;
+  while (buffer.length - offset >= 8) {
+    final header = ByteData.sublistView(buffer, offset, offset + 8);
+    final op = header.getUint32(0, Endian.little);
+    final len = header.getUint32(4, Endian.little);
+    if (len > 1024 * 1024 || buffer.length - offset < 8 + len) {
+      break;
+    }
+    final jsonBytes = buffer.sublist(offset + 8, offset + 8 + len);
+    try {
+      final decoded = jsonDecode(utf8.decode(jsonBytes));
+      if (decoded is Map<String, dynamic>) {
+        packets.add(DiscordIpcPacket(op: op, payload: decoded));
+      }
+    } catch (_) {}
+    offset += 8 + len;
+  }
+  return (
+    packets: packets,
+    remainder: Uint8List.fromList(buffer.sublist(offset)),
+  );
+}
+
+/// Pure-Dart Discord Rich Presence client talking to local `discord-ipc-N` Unix domain sockets.
+class DiscordRpcService {
+  DiscordRpcService({
+    List<String> Function()? socketCandidatesResolver,
+    this.reconnectCooldown = const Duration(seconds: 10),
+    DateTime Function()? now,
+  }) : _resolveSocketCandidates =
+           socketCandidatesResolver ?? defaultUnixSocketCandidates,
+       _now = now ?? DateTime.now;
+
+  static const int _opHandshake = 0;
+  static const int _opFrame = 1;
+  static const int _opClose = 2;
+
+  final List<String> Function() _resolveSocketCandidates;
+  final Duration reconnectCooldown;
+  final DateTime Function() _now;
+
+  // ignore: close_sinks - closed cleanly in disconnect()
+  Socket? _socket;
+  // ignore: cancel_subscriptions - cancelled cleanly in disconnect()
+  StreamSubscription<Uint8List>? _socketSub;
+  Uint8List _rxBuffer = Uint8List(0);
+  Completer<void>? _readyCompleter;
+  String? _connectedClientId;
+  DateTime? _lastConnectAttempt;
+  bool _connecting = false;
+  bool _disposed = false;
+  int _nonceSeq = 0;
+  String? _lastSentSignature;
+
+  /// Enumerates standard Linux/macOS Discord IPC socket paths in priority order.
+  static List<String> defaultUnixSocketCandidates() {
+    if (kIsWeb || Platform.isWindows) return const [];
+    final dirs = <String>[
+      if ((Platform.environment['XDG_RUNTIME_DIR'] ?? '').isNotEmpty)
+        Platform.environment['XDG_RUNTIME_DIR']!,
+      if ((Platform.environment['TMPDIR'] ?? '').isNotEmpty)
+        Platform.environment['TMPDIR']!,
+      if ((Platform.environment['TMP'] ?? '').isNotEmpty)
+        Platform.environment['TMP']!,
+      '/tmp',
+      if ((Platform.environment['XDG_RUNTIME_DIR'] ?? '').isEmpty)
+        '/run/user/1000',
+    ];
+    final seen = <String>{};
+    final out = <String>[];
+    for (final rawDir in dirs) {
+      final dir = rawDir.endsWith('/')
+          ? rawDir.substring(0, rawDir.length - 1)
+          : rawDir;
+      if (dir.isEmpty || !seen.add(dir)) continue;
+      for (var i = 0; i < 10; i++) {
+        out.add('$dir/discord-ipc-$i');
+        out.add('$dir/app/com.discordapp.Discord/discord-ipc-$i');
+        out.add('$dir/snap.discord/discord-ipc-$i');
+      }
+    }
+    return out;
+  }
+
+  /// Synchronizes Discord Rich Presence for the active playback state.
+  Future<void> update({
+    required DiscordRpcConfig config,
+    required Track? track,
+    required bool playing,
+    required Duration position,
+    required Duration duration,
+    String? artUrl,
+  }) async {
+    if (_disposed || kIsWeb || Platform.isWindows) return;
+    if (!config.enabled) {
+      await clearPresence();
+      await disconnect();
+      return;
+    }
+
+    if (_connectedClientId != null &&
+        _connectedClientId != config.effectiveClientId) {
+      await disconnect();
+    }
+
+    if (_socket == null) {
+      final ok = await _ensureConnected(config.effectiveClientId);
+      if (!ok) return;
+    }
+
+    final shouldClear =
+        track == null || (!playing && !config.showWhenPaused);
+    if (shouldClear) {
+      await clearPresence();
+      return;
+    }
+
+    final activity = _buildActivityPayload(
+      config: config,
+      track: track,
+      playing: playing,
+      position: position,
+      duration: duration,
+      artUrl: artUrl,
+    );
+    final sig = jsonEncode(activity);
+    if (sig == _lastSentSignature) return;
+    _lastSentSignature = sig;
+
+    await _sendFrame({
+      'cmd': 'SET_ACTIVITY',
+      'args': {'pid': pid, 'activity': activity},
+      'nonce': _nextNonce(),
+    });
+  }
+
+  Map<String, dynamic> _buildActivityPayload({
+    required DiscordRpcConfig config,
+    required Track track,
+    required bool playing,
+    required Duration position,
+    required Duration duration,
+    String? artUrl,
+  }) {
+    final artistText = track.formattedArtist.trim().isNotEmpty
+        ? track.formattedArtist.trim()
+        : (track.artist.trim().isNotEmpty
+              ? track.artist.trim()
+              : 'Unknown Artist');
+    final albumText = track.album.trim();
+
+    final activity = <String, dynamic>{
+      'type': config.activityType,
+      'status_display_type': config.displayType,
+      'details': _clampDiscordText(track.title),
+      'state': _clampDiscordText(artistText),
+    };
+
+    if (config.showTimestamps && playing) {
+      final nowMs = _now().millisecondsSinceEpoch;
+      final startMs = (nowMs - position.inMilliseconds).clamp(0, nowMs);
+      final timestamps = <String, dynamic>{'start': startMs};
+      if (duration > Duration.zero) {
+        timestamps['end'] = startMs + duration.inMilliseconds;
+      }
+      activity['timestamps'] = timestamps;
+    }
+
+    final largeImage = (artUrl != null && artUrl.startsWith('http'))
+        ? artUrl
+        : 'kikite';
+    final assets = <String, dynamic>{'large_image': largeImage};
+    if (albumText.isNotEmpty) {
+      assets['large_text'] = _clampDiscordText(albumText);
+    }
+    if (!playing) {
+      assets['small_image'] = 'paused';
+      assets['small_text'] = 'Paused';
+    }
+    activity['assets'] = assets;
+    return activity;
+  }
+
+  /// Clears any active Discord Rich Presence activity on an open socket.
+  Future<void> clearPresence() async {
+    if (_socket == null) {
+      _lastSentSignature = null;
+      return;
+    }
+    if (_lastSentSignature == 'cleared') return;
+    _lastSentSignature = 'cleared';
+    await _sendFrame({
+      'cmd': 'SET_ACTIVITY',
+      'args': {'pid': pid},
+      'nonce': _nextNonce(),
+    });
+  }
+
+  Future<bool> _ensureConnected(String clientId) async {
+    if (_socket != null) return true;
+    if (_connecting) return false;
+    final now = _now();
+    if (_lastConnectAttempt != null &&
+        now.difference(_lastConnectAttempt!) < reconnectCooldown) {
+      return false;
+    }
+    _lastConnectAttempt = now;
+    _connecting = true;
+    try {
+      for (final path in _resolveSocketCandidates()) {
+        try {
+          if (FileSystemEntity.typeSync(path) !=
+              FileSystemEntityType.unixDomainSock) {
+            continue;
+          }
+        } catch (_) {
+          continue;
+        }
+        try {
+          _socket = await Socket.connect(
+            InternetAddress(path, type: InternetAddressType.unix),
+            0,
+            timeout: const Duration(milliseconds: 500),
+          );
+          _connectedClientId = clientId;
+          _rxBuffer = Uint8List(0);
+          final ready = Completer<void>();
+          _readyCompleter = ready;
+          // ignore: cancel_subscriptions - cancelled cleanly in disconnect()
+          _socketSub = _socket!.listen(
+            _onSocketData,
+            onError: (_) => unawaited(disconnect()),
+            onDone: () => unawaited(disconnect()),
+            cancelOnError: true,
+          );
+          _socket!.add(
+            encodeDiscordIpcPacket(_opHandshake, {
+              'v': 1,
+              'client_id': clientId,
+            }),
+          );
+          await _socket!.flush();
+          await ready.future.timeout(
+            const Duration(seconds: 2),
+            onTimeout: () {},
+          );
+          return _socket != null;
+        } catch (_) {
+          await disconnect();
+        }
+      }
+      return false;
+    } finally {
+      _connecting = false;
+    }
+  }
+
+  void _onSocketData(Uint8List chunk) {
+    final combined = Uint8List(_rxBuffer.length + chunk.length);
+    combined.setRange(0, _rxBuffer.length, _rxBuffer);
+    combined.setRange(_rxBuffer.length, combined.length, chunk);
+    final decoded = decodeDiscordIpcPackets(combined);
+    _rxBuffer = decoded.remainder;
+    for (final pkt in decoded.packets) {
+      if (pkt.op == _opFrame &&
+          pkt.payload['evt'] == 'READY' &&
+          !(_readyCompleter?.isCompleted ?? true)) {
+        _readyCompleter?.complete();
+      } else if (pkt.op == _opClose) {
+        unawaited(disconnect());
+      }
+    }
+  }
+
+  Future<void> _sendFrame(Map<String, dynamic> payload) async {
+    final sock = _socket;
+    if (sock == null) return;
+    try {
+      sock.add(encodeDiscordIpcPacket(_opFrame, payload));
+      await sock.flush();
+    } catch (_) {
+      await disconnect();
+    }
+  }
+
+  /// Closes the Discord IPC socket cleanly.
+  Future<void> disconnect() async {
+    final sub = _socketSub;
+    final sock = _socket;
+    _socketSub = null;
+    _socket = null;
+    _connectedClientId = null;
+    _lastSentSignature = null;
+    if (!(_readyCompleter?.isCompleted ?? true)) {
+      _readyCompleter?.complete();
+    }
+    _readyCompleter = null;
+    await sub?.cancel();
+    if (sock != null) {
+      try {
+        await sock.close();
+      } catch (_) {}
+    }
+  }
+
+  /// Permanently shuts down the Discord RPC service.
+  Future<void> dispose() async {
+    _disposed = true;
+    await clearPresence();
+    await disconnect();
+  }
+
+  String _nextNonce() => 'kikite-${++_nonceSeq}';
+
+  static String _clampDiscordText(String value) {
+    final trimmed = value.trim();
+    if (trimmed.isEmpty) return 'Kikite';
+    if (trimmed.length == 1) return '$trimmed ';
+    if (trimmed.length > 128) return '${trimmed.substring(0, 125)}...';
+    return trimmed;
+  }
+}

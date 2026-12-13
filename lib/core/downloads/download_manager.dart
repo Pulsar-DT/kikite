@@ -1,0 +1,844 @@
+import 'dart:async';
+import 'dart:convert';
+
+import 'package:drift/drift.dart' show Value;
+import 'package:http/http.dart' as http;
+import 'package:path/path.dart' as p;
+
+import '../api/subsonic_auth.dart';
+import '../api/subsonic_client.dart';
+import '../api/subsonic_models.dart';
+import '../audio/playback_quality.dart';
+import '../logging/app_logger.dart';
+import '../persistence/app_database.dart';
+import 'download_storage.dart';
+
+enum DownloadTaskStatus { queued, downloading, completed, failed }
+
+DownloadTaskStatus _parseStatus(String raw) => switch (raw) {
+  'downloading' => DownloadTaskStatus.downloading,
+  'completed' => DownloadTaskStatus.completed,
+  'failed' => DownloadTaskStatus.failed,
+  _ => DownloadTaskStatus.queued,
+};
+
+class OfflineTrackEntry {
+  const OfflineTrackEntry({
+    required this.track,
+    required this.status,
+    required this.localPath,
+    required this.coverPath,
+    required this.lyricsJson,
+    required this.qualityPreset,
+    required this.format,
+    required this.bitRate,
+    required this.fileBytes,
+    required this.bytesReceived,
+    required this.totalBytes,
+    this.errorMessage,
+    required this.addedAt,
+    required this.lastPlayedAt,
+    this.completedAt,
+  });
+
+  final Track track;
+  final DownloadTaskStatus status;
+  final String localPath;
+  final String? coverPath;
+  final String? lyricsJson;
+  final String qualityPreset;
+  final String format;
+  final int bitRate;
+  final int fileBytes;
+  final int bytesReceived;
+  final int totalBytes;
+  final String? errorMessage;
+  final DateTime addedAt;
+  final DateTime lastPlayedAt;
+  final DateTime? completedAt;
+
+  bool get isCompleted =>
+      status == DownloadTaskStatus.completed &&
+      localPath.isNotEmpty &&
+      DownloadStorage.fileExistsSync(localPath);
+
+  bool get hasLyrics => lyricsJson != null && lyricsJson!.isNotEmpty;
+
+  double get progress {
+    if (status == DownloadTaskStatus.completed) return 1.0;
+    if (totalBytes <= 0) return 0.0;
+    return (bytesReceived / totalBytes).clamp(0.0, 1.0);
+  }
+
+  List<StructuredLyrics> decodeLyrics() {
+    final raw = lyricsJson;
+    if (raw == null || raw.isEmpty) return const [];
+    try {
+      final list = jsonDecode(raw) as List<dynamic>;
+      return list
+          .whereType<Map<String, dynamic>>()
+          .map(StructuredLyrics.fromJson)
+          .toList(growable: false);
+    } catch (_) {
+      return const [];
+    }
+  }
+}
+
+class OfflineContainerEntry {
+  const OfflineContainerEntry({
+    required this.type,
+    required this.id,
+    required this.title,
+    required this.subtitle,
+    required this.coverId,
+    required this.trackIds,
+    required this.addedAt,
+  });
+
+  final String type; // album | playlist
+  final String id;
+  final String title;
+  final String subtitle;
+  final String coverId;
+  final List<String> trackIds;
+  final DateTime addedAt;
+}
+
+class DownloadsState {
+  const DownloadsState({
+    this.serverId = '',
+    this.tracks = const {},
+    this.containers = const [],
+    this.backfillingLyrics = false,
+  });
+
+  final String serverId;
+  final Map<String, OfflineTrackEntry> tracks;
+  final List<OfflineContainerEntry> containers;
+  final bool backfillingLyrics;
+
+  List<OfflineTrackEntry> get allList {
+    final list = tracks.values.toList()
+      ..sort((a, b) => b.addedAt.compareTo(a.addedAt));
+    return list;
+  }
+
+  List<OfflineTrackEntry> get activeTransfers => [
+    for (final e in allList)
+      if (e.status == DownloadTaskStatus.queued ||
+          e.status == DownloadTaskStatus.downloading ||
+          e.status == DownloadTaskStatus.failed)
+        e,
+  ];
+
+  List<OfflineTrackEntry> get completedTracks => [
+    for (final e in allList)
+      if (e.status == DownloadTaskStatus.completed) e,
+  ];
+
+  List<OfflineContainerEntry> get albums => [
+    for (final c in containers)
+      if (c.type == 'album') c,
+  ];
+
+  List<OfflineContainerEntry> get playlists => [
+    for (final c in containers)
+      if (c.type == 'playlist') c,
+  ];
+
+  int get totalBytes => tracks.values.fold<int>(
+    0,
+    (sum, e) => sum + (e.fileBytes > 0 ? e.fileBytes : 0),
+  );
+
+  int get missingLyricsCount => completedTracks.where((e) => !e.hasLyrics).length;
+
+  bool isTrackDownloaded(String trackId) =>
+      tracks[trackId]?.isCompleted == true;
+
+  bool isTrackQueuedOrDone(String trackId) {
+    final e = tracks[trackId];
+    if (e == null) return false;
+    return e.status != DownloadTaskStatus.failed;
+  }
+
+  String? localAudioPath(String trackId) {
+    final entry = tracks[trackId];
+    if (entry != null && entry.isCompleted) {
+      return entry.localPath;
+    }
+    return null;
+  }
+
+  String? localCoverPathFor(String coverIdOrTrackId) {
+    if (coverIdOrTrackId.isEmpty) return null;
+    for (final e in tracks.values) {
+      if ((e.track.coverArt == coverIdOrTrackId ||
+              e.track.id == coverIdOrTrackId ||
+              'al-${e.track.albumId}' == coverIdOrTrackId) &&
+          e.coverPath != null &&
+          e.coverPath!.isNotEmpty &&
+          DownloadStorage.fileExistsSync(e.coverPath)) {
+        return e.coverPath;
+      }
+    }
+    return null;
+  }
+}
+
+/// Manages concurrent offline track/album/playlist downloads, cover caching,
+/// lyrics backfill, resume on restart, and LRU storage-cap eviction.
+class DownloadManager {
+  DownloadManager({
+    required this._db,
+    required this._getServer,
+    required this._getClient,
+    required this._getQualityPreset,
+    required this._getCapMb,
+    Future<String> Function()? resolveRootDir,
+    http.Client Function()? createHttpClient,
+    this._getCachedLyrics,
+    this.getUseSongLyricsV2,
+    this._logger,
+    this.maxConcurrent = 2,
+    this._onStateChanged,
+  }) : _resolveRootDir = resolveRootDir ?? DownloadStorage.resolveDownloadsRoot,
+       _createHttpClient = createHttpClient ?? http.Client.new;
+
+  final AppDatabase _db;
+  final ServerConfig? Function() _getServer;
+  final SubsonicClient? Function() _getClient;
+  final AudioQualityPreset Function() _getQualityPreset;
+  final int Function() _getCapMb;
+  final Future<String> Function() _resolveRootDir;
+  final http.Client Function() _createHttpClient;
+  final List<StructuredLyrics>? Function(String serverId, String trackId)?
+  _getCachedLyrics;
+  final bool Function()? getUseSongLyricsV2;
+  final AppLogger? _logger;
+  final int maxConcurrent;
+  final void Function(DownloadsState state)? _onStateChanged;
+
+  DownloadsState _state = const DownloadsState();
+  DownloadsState get state => _state;
+
+  final StreamController<DownloadsState> _stateCtrl =
+      StreamController<DownloadsState>.broadcast();
+  Stream<DownloadsState> get stream => _stateCtrl.stream;
+
+  final Map<String, DownloadTransferCancelToken> _activeTokens = {};
+  final List<String> _pendingQueue = [];
+  String? _boundServerId;
+  bool _disposed = false;
+  bool _pumping = false;
+
+  Future<void> _refreshFromDb(String serverId) async {
+    if (_disposed || _boundServerId != serverId || serverId.isEmpty) return;
+    final trackRows = await _db.loadDownloadedTracks(serverId);
+    final containerRows = await _db.loadDownloadContainers(serverId);
+    _applyDbSnapshot(
+      serverId: serverId,
+      trackRows: trackRows,
+      containerRows: containerRows,
+    );
+  }
+
+  Future<void> bindServer(ServerConfig? server) async {
+    final nextId = server?.id ?? '';
+    if (_boundServerId == nextId) return;
+    _cancelAllActive();
+    _pendingQueue.clear();
+    _boundServerId = nextId;
+
+    if (nextId.isEmpty) {
+      _emit(const DownloadsState());
+      return;
+    }
+
+    final trackRows = await _db.loadDownloadedTracks(nextId);
+    final containerRows = await _db.loadDownloadContainers(nextId);
+    _applyDbSnapshot(
+      serverId: nextId,
+      trackRows: trackRows,
+      containerRows: containerRows,
+    );
+
+    if (DownloadStorage.isSupported) {
+      // Resume interrupted queued/downloading entries on startup.
+      for (final row in trackRows) {
+        if (row.status == 'queued' || row.status == 'downloading') {
+          if (row.status == 'downloading') {
+            await _db.updateDownloadProgress(
+              nextId,
+              row.trackId,
+              status: 'queued',
+            );
+          }
+          if (!_pendingQueue.contains(row.trackId)) {
+            _pendingQueue.add(row.trackId);
+          }
+        }
+      }
+      _schedulePump();
+    }
+  }
+
+  void _applyDbSnapshot({
+    required String serverId,
+    required List<DownloadedTrack> trackRows,
+    List<DownloadContainer>? containerRows,
+  }) {
+    if (_disposed || serverId != _boundServerId) return;
+    final map = <String, OfflineTrackEntry>{};
+    for (final row in trackRows) {
+      Track? track;
+      try {
+        track = Track.fromJson(
+          jsonDecode(row.trackJson) as Map<String, dynamic>,
+        );
+      } catch (_) {
+        track = Track(
+          id: row.trackId,
+          title: row.title,
+          artist: row.artist,
+          album: row.album,
+          coverArt: row.coverId,
+          bitRate: row.bitRate,
+          suffix: row.format,
+        );
+      }
+      map[row.trackId] = OfflineTrackEntry(
+        track: track,
+        status: _parseStatus(row.status),
+        localPath: row.localPath,
+        coverPath: row.coverPath,
+        lyricsJson: row.lyricsJson,
+        qualityPreset: row.qualityPreset,
+        format: row.format,
+        bitRate: row.bitRate,
+        fileBytes: row.fileBytes,
+        bytesReceived: row.bytesReceived,
+        totalBytes: row.totalBytes,
+        errorMessage: row.errorMessage,
+        addedAt: row.addedAt,
+        lastPlayedAt: row.lastPlayedAt,
+        completedAt: row.completedAt,
+      );
+    }
+    _emit(
+      DownloadsState(
+        serverId: serverId,
+        tracks: map,
+        containers: containerRows != null
+            ? _decodeContainers(containerRows)
+            : _state.containers,
+        backfillingLyrics: _state.backfillingLyrics,
+      ),
+    );
+    var addedQueued = false;
+    for (final e in map.values) {
+      if (e.status == DownloadTaskStatus.queued &&
+          !_activeTokens.containsKey(e.track.id) &&
+          !_pendingQueue.contains(e.track.id)) {
+        _pendingQueue.add(e.track.id);
+        addedQueued = true;
+      }
+    }
+    if (addedQueued || _pendingQueue.isNotEmpty) {
+      _schedulePump();
+    }
+  }
+
+  List<OfflineContainerEntry> _decodeContainers(
+    List<DownloadContainer> rows,
+  ) {
+    return [
+      for (final r in rows)
+        OfflineContainerEntry(
+          type: r.containerType,
+          id: r.containerId,
+          title: r.title,
+          subtitle: r.subtitle,
+          coverId: r.coverId,
+          trackIds: _decodeTrackIdList(r.trackIdsJson),
+          addedAt: r.addedAt,
+        ),
+    ];
+  }
+
+  static List<String> _decodeTrackIdList(String raw) {
+    try {
+      final decoded = jsonDecode(raw) as List<dynamic>;
+      return [for (final x in decoded) x.toString()];
+    } catch (_) {
+      return const [];
+    }
+  }
+
+  Future<void> enqueueTracks(List<Track> tracks) async {
+    final srv = _getServer();
+    if (srv == null || tracks.isEmpty) return;
+    if (!DownloadStorage.isSupported) return;
+
+    final root = await _resolveRootDir();
+    final preset = _getQualityPreset();
+    for (final track in tracks) {
+      if (track.id.isEmpty) continue;
+      final existing = _state.tracks[track.id];
+      if (existing != null &&
+          (existing.isCompleted ||
+              existing.status == DownloadTaskStatus.downloading ||
+              existing.status == DownloadTaskStatus.queued)) {
+        continue;
+      }
+      final quality = resolveEffectiveQuality(preset, track);
+      final ext = _resolveExtension(track, quality);
+      final localPath = p.join(
+        root,
+        _sanitizeSegment(srv.id),
+        'tracks',
+        '${_sanitizeSegment(track.id)}.$ext',
+      );
+      final coverId = track.coverArt.isNotEmpty
+          ? track.coverArt
+          : (track.albumId.isNotEmpty ? 'al-${track.albumId}' : '');
+      await _db.upsertDownloadedTrack(
+        DownloadedTracksCompanion.insert(
+          serverId: srv.id,
+          trackId: track.id,
+          title: track.title,
+          artist: Value(track.formattedArtist),
+          album: Value(track.album),
+          coverId: Value(coverId),
+          trackJson: jsonEncode(track.toJson()),
+          localPath: Value(localPath),
+          qualityPreset: Value(preset.id),
+          format: Value(quality.effectiveFormat),
+          bitRate: Value(quality.effectiveBitrate),
+          status: const Value('queued'),
+        ),
+      );
+      if (!_pendingQueue.contains(track.id)) {
+        _pendingQueue.add(track.id);
+      }
+    }
+    await _refreshFromDb(srv.id);
+    _schedulePump();
+  }
+
+  Future<void> enqueueAlbum(Album album, List<Track> tracks) async {
+    final srv = _getServer();
+    if (srv == null || tracks.isEmpty || !DownloadStorage.isSupported) return;
+    await _db.upsertDownloadContainer(
+      DownloadContainersCompanion.insert(
+        serverId: srv.id,
+        containerType: 'album',
+        containerId: album.id,
+        title: album.name,
+        subtitle: Value(album.formattedArtist),
+        coverId: Value(album.coverArt),
+        trackIdsJson: Value(jsonEncode([for (final t in tracks) t.id])),
+      ),
+    );
+    await enqueueTracks(tracks);
+  }
+
+  Future<void> enqueuePlaylist(Playlist playlist, List<Track> tracks) async {
+    final srv = _getServer();
+    if (srv == null || tracks.isEmpty || !DownloadStorage.isSupported) return;
+    await _db.upsertDownloadContainer(
+      DownloadContainersCompanion.insert(
+        serverId: srv.id,
+        containerType: 'playlist',
+        containerId: playlist.id,
+        title: playlist.name,
+        subtitle: Value('${tracks.length} tracks'),
+        coverId: Value(playlist.displayCoverArt),
+        trackIdsJson: Value(jsonEncode([for (final t in tracks) t.id])),
+      ),
+    );
+    await enqueueTracks(tracks);
+  }
+
+  Future<void> retryDownload(String trackId) async {
+    final srv = _getServer();
+    final entry = _state.tracks[trackId];
+    if (srv == null || entry == null || !DownloadStorage.isSupported) return;
+    await _db.updateDownloadProgress(
+      srv.id,
+      trackId,
+      status: 'queued',
+      errorMessage: null,
+    );
+    if (!_pendingQueue.contains(trackId)) {
+      _pendingQueue.add(trackId);
+    }
+    await _refreshFromDb(srv.id);
+    _schedulePump();
+  }
+
+  Future<void> removeTrackDownload(String trackId) async {
+    final srv = _getServer();
+    if (srv == null) return;
+    _pendingQueue.remove(trackId);
+    _activeTokens.remove(trackId)?.cancel();
+    final entry = _state.tracks[trackId];
+    await _db.deleteDownloadedTrack(srv.id, trackId);
+    if (entry != null) {
+      await DownloadStorage.deleteFileQuietly(entry.localPath);
+      await _pruneOrphanedCover(srv.id, entry.coverPath);
+    }
+    await _refreshFromDb(srv.id);
+  }
+
+  Future<void> removeContainerDownload(String type, String id) async {
+    final srv = _getServer();
+    if (srv == null) return;
+    final container = _state.containers
+        .where((c) => c.type == type && c.id == id)
+        .firstOrNull;
+    await _db.deleteDownloadContainer(srv.id, type, id);
+    if (container == null) {
+      await _refreshFromDb(srv.id);
+      return;
+    }
+
+    final referencedElsewhere = <String>{};
+    for (final c in _state.containers) {
+      if (c.type == type && c.id == id) continue;
+      referencedElsewhere.addAll(c.trackIds);
+    }
+    for (final tid in container.trackIds) {
+      if (!referencedElsewhere.contains(tid)) {
+        await removeTrackDownload(tid);
+      }
+    }
+    await _refreshFromDb(srv.id);
+  }
+
+  Future<void> clearAllDownloads() async {
+    final srv = _getServer();
+    if (srv == null) return;
+    _cancelAllActive();
+    _pendingQueue.clear();
+    final entries = List.of(_state.tracks.values);
+    await _db.clearAllDownloadsForServer(srv.id);
+    for (final e in entries) {
+      await DownloadStorage.deleteFileQuietly(e.localPath);
+      await DownloadStorage.deleteFileQuietly(e.coverPath);
+    }
+    await _refreshFromDb(srv.id);
+  }
+
+  Future<void> touchPlayed(String trackId) async {
+    final srv = _getServer();
+    if (srv == null) return;
+    if (_state.tracks.containsKey(trackId)) {
+      await _db.touchDownloadPlayed(srv.id, trackId);
+    }
+  }
+
+  /// Fetches and persists lyrics for any completed offline tracks missing cached lyrics.
+  Future<int> backfillMissingLyrics() async {
+    final srv = _getServer();
+    final client = _getClient();
+    if (srv == null || client == null) return 0;
+    final missing = _state.completedTracks.where((e) => !e.hasLyrics).toList();
+    if (missing.isEmpty) return 0;
+
+    _emit(
+      DownloadsState(
+        serverId: _state.serverId,
+        tracks: _state.tracks,
+        containers: _state.containers,
+        backfillingLyrics: true,
+      ),
+    );
+    var filled = 0;
+    try {
+      for (final entry in missing) {
+        if (_disposed || _boundServerId != srv.id) break;
+        try {
+          final lyrics = await client.getLyricsBySongId(
+            entry.track.id,
+            enhanced:
+                (getUseSongLyricsV2?.call() ?? true) &&
+                srv.supportsExtension('songLyrics', minVersion: 2),
+          );
+          if (lyrics.isNotEmpty) {
+            final encoded = jsonEncode([for (final l in lyrics) l.toJson()]);
+            await _db.updateDownloadLyricsJson(srv.id, entry.track.id, encoded);
+            filled++;
+          }
+        } catch (_) {}
+      }
+    } finally {
+      if (!_disposed && _boundServerId == srv.id) {
+        _emit(
+          DownloadsState(
+            serverId: _state.serverId,
+            tracks: _state.tracks,
+            containers: _state.containers,
+            backfillingLyrics: false,
+          ),
+        );
+        await _refreshFromDb(srv.id);
+      }
+    }
+    return filled;
+  }
+
+  /// Evicts least-recently-played completed downloads to honor the configured cap.
+  Future<int> enforceStorageCap({String? protectTrackId}) async {
+    final srv = _getServer();
+    if (srv == null) return 0;
+    final capMb = _getCapMb();
+    if (capMb <= 0) return 0;
+    final capBytes = capMb * 1024 * 1024;
+    final oldest = await _db.loadCompletedDownloadsOldestFirst(srv.id);
+    var used = oldest.fold<int>(0, (s, r) => s + r.fileBytes);
+    var evicted = 0;
+    for (final row in oldest) {
+      if (used <= capBytes) break;
+      if (protectTrackId != null && row.trackId == protectTrackId) continue;
+      await _db.deleteDownloadedTrack(srv.id, row.trackId);
+      await DownloadStorage.deleteFileQuietly(row.localPath);
+      await _pruneOrphanedCover(srv.id, row.coverPath);
+      used -= row.fileBytes;
+      evicted++;
+    }
+    if (evicted > 0) {
+      await _refreshFromDb(srv.id);
+    }
+    return evicted;
+  }
+
+  void _schedulePump() {
+    if (_pumping || _disposed) return;
+    _pumping = true;
+    scheduleMicrotask(() {
+      _pumping = false;
+      _pump();
+    });
+  }
+
+  void _pump() {
+    if (_disposed || !DownloadStorage.isSupported) return;
+    while (_activeTokens.length < maxConcurrent && _pendingQueue.isNotEmpty) {
+      final trackId = _pendingQueue.removeAt(0);
+      if (_activeTokens.containsKey(trackId)) continue;
+      final entry = _state.tracks[trackId];
+      if (entry == null || entry.isCompleted) continue;
+      final token = DownloadTransferCancelToken();
+      _activeTokens[trackId] = token;
+      unawaited(
+        _runDownload(entry, token).whenComplete(() {
+          _activeTokens.remove(trackId);
+          _schedulePump();
+        }),
+      );
+    }
+  }
+
+  Future<void> _runDownload(
+    OfflineTrackEntry entry,
+    DownloadTransferCancelToken token,
+  ) async {
+    final srv = _getServer();
+    final client = _getClient();
+    if (srv == null || client == null) return;
+    final serverId = srv.id;
+    final track = entry.track;
+    final root = await _resolveRootDir();
+    final preset = AudioQualityPreset.fromId(entry.qualityPreset);
+    final quality = resolveEffectiveQuality(preset, track);
+    final streamUri = buildStreamUri(
+      srv,
+      track.id,
+      maxBitRate: quality.requestMaxBitRate,
+      format: quality.requestFormat,
+    );
+    if (streamUri == null) {
+      await _db.updateDownloadProgress(
+        serverId,
+        track.id,
+        status: 'failed',
+        errorMessage: 'Invalid stream URL',
+      );
+      return;
+    }
+
+    final ext = _resolveExtension(track, quality);
+    final localPath = entry.localPath.isNotEmpty
+        ? entry.localPath
+        : p.join(
+            root,
+            _sanitizeSegment(serverId),
+            'tracks',
+            '${_sanitizeSegment(track.id)}.$ext',
+          );
+
+    await _db.updateDownloadProgress(
+      serverId,
+      track.id,
+      status: 'downloading',
+      localPath: localPath,
+      errorMessage: null,
+    );
+    await _refreshFromDb(serverId);
+
+    final httpClient = _createHttpClient();
+    var lastProgressWrite = DateTime.fromMillisecondsSinceEpoch(0);
+    try {
+      final res = await DownloadStorage.downloadToFile(
+        client: httpClient,
+        uri: streamUri,
+        finalPath: localPath,
+        cancelToken: token,
+        onProgress: (received, total) {
+          final now = DateTime.now();
+          if (now.difference(lastProgressWrite).inMilliseconds < 350 &&
+              (total <= 0 || received < total)) {
+            return;
+          }
+          lastProgressWrite = now;
+          unawaited(() async {
+            await _db.updateDownloadProgress(
+              serverId,
+              track.id,
+              status: 'downloading',
+              bytesReceived: received,
+              totalBytes: total,
+            );
+            await _refreshFromDb(serverId);
+          }());
+        },
+      );
+      if (token.cancelled || _disposed) return;
+
+      // Best-effort offline cover art cache.
+      String? coverPath = entry.coverPath;
+      final coverId = track.coverArt.isNotEmpty
+          ? track.coverArt
+          : (track.albumId.isNotEmpty ? 'al-${track.albumId}' : '');
+      if (coverId.isNotEmpty) {
+        final targetCover = p.join(
+          root,
+          _sanitizeSegment(serverId),
+          'covers',
+          '${_sanitizeSegment(coverId)}.img',
+        );
+        if (!DownloadStorage.fileExistsSync(targetCover)) {
+          final coverUri = buildCoverArtUri(srv, coverId, size: 512);
+          if (coverUri != null) {
+            try {
+              final resp = await httpClient.get(coverUri);
+              if (resp.statusCode == 200 && resp.bodyBytes.isNotEmpty) {
+                await DownloadStorage.writeBytesAtomic(
+                  targetCover,
+                  resp.bodyBytes,
+                );
+                coverPath = targetCover;
+              }
+            } catch (_) {}
+          }
+        } else {
+          coverPath = targetCover;
+        }
+      }
+
+      // Best-effort offline lyrics cache (reuse in-memory cache first, else fetch).
+      String? lyricsJson = entry.lyricsJson;
+      if (lyricsJson == null || lyricsJson.isEmpty) {
+        final memCached = _getCachedLyrics?.call(serverId, track.id);
+        if (memCached != null && memCached.isNotEmpty) {
+          lyricsJson = jsonEncode([for (final l in memCached) l.toJson()]);
+        } else {
+          try {
+            final srv = _getServer();
+            final lyrics = await client.getLyricsBySongId(
+              track.id,
+              enhanced:
+                  (getUseSongLyricsV2?.call() ?? true) &&
+                  (srv?.supportsExtension('songLyrics', minVersion: 2) ?? false),
+            );
+            if (lyrics.isNotEmpty) {
+              lyricsJson = jsonEncode([for (final l in lyrics) l.toJson()]);
+            }
+          } catch (e) {
+            _logger?.warn('[downloads] Lyrics fetch skipped for "${track.title}": $e');
+          }
+        }
+      }
+
+      await _db.markDownloadCompleted(
+        serverId,
+        track.id,
+        localPath: res.finalPath,
+        fileBytes: res.bytes,
+        coverPath: coverPath,
+        lyricsJson: lyricsJson,
+      );
+      await _refreshFromDb(serverId);
+      await enforceStorageCap(protectTrackId: track.id);
+    } catch (e) {
+      if (token.cancelled) return;
+      _logger?.warn('[downloads] Failed "${track.title}": $e');
+      await _db.updateDownloadProgress(
+        serverId,
+        track.id,
+        status: 'failed',
+        errorMessage: e.toString(),
+      );
+      await _refreshFromDb(serverId);
+    } finally {
+      httpClient.close();
+    }
+  }
+
+  Future<void> _pruneOrphanedCover(String serverId, String? coverPath) async {
+    if (coverPath == null || coverPath.isEmpty) return;
+    final rows = await _db.loadDownloadedTracks(serverId);
+    final stillUsed = rows.any((r) => r.coverPath == coverPath);
+    if (!stillUsed) {
+      await DownloadStorage.deleteFileQuietly(coverPath);
+    }
+  }
+
+  void _cancelAllActive() {
+    for (final token in _activeTokens.values) {
+      token.cancel();
+    }
+    _activeTokens.clear();
+  }
+
+  void _emit(DownloadsState next) {
+    if (_disposed) return;
+    _state = next;
+    if (!_stateCtrl.isClosed) {
+      _stateCtrl.add(next);
+    }
+    _onStateChanged?.call(next);
+  }
+
+  static String _resolveExtension(Track track, ResolvedQuality quality) {
+    final fmt = quality.effectiveFormat.trim().toLowerCase();
+    if (fmt == 'raw' || fmt.isEmpty) {
+      final suf = track.suffix.trim().toLowerCase();
+      return suf.isEmpty ? 'bin' : suf;
+    }
+    if (fmt == 'aac') return 'm4a';
+    return fmt;
+  }
+
+  static String _sanitizeSegment(String raw) =>
+      raw.replaceAll(RegExp(r'[^a-zA-Z0-9._-]'), '_');
+
+  Future<void> dispose() async {
+    _disposed = true;
+    _cancelAllActive();
+    _pendingQueue.clear();
+    await _stateCtrl.close();
+  }
+}

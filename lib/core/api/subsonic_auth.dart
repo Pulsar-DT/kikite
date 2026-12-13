@@ -1,0 +1,212 @@
+import 'dart:convert';
+import 'dart:math';
+
+import 'package:crypto/crypto.dart';
+import 'package:flutter/foundation.dart';
+
+import 'subsonic_models.dart';
+
+const String subsonicApiVersion = '1.16.1';
+
+/// Returns the per-platform client name sent in the Subsonic `c=` parameter.
+String platformClientName() {
+  if (kIsWeb) return 'Kikite Web';
+  switch (defaultTargetPlatform) {
+    case TargetPlatform.android:
+    case TargetPlatform.iOS:
+      return 'Kikite Mobile';
+    case TargetPlatform.linux:
+    case TargetPlatform.windows:
+    case TargetPlatform.macOS:
+    case TargetPlatform.fuchsia:
+      return 'Kikite Desktop';
+  }
+}
+
+String normalizeServerUrl(String raw) {
+  var url = raw.trim();
+  if (url.isEmpty) return '';
+  if (!url.startsWith('http://') && !url.startsWith('https://')) {
+    url = 'https://$url';
+  }
+  while (url.endsWith('/')) {
+    url = url.substring(0, url.length - 1);
+  }
+  if (url.endsWith('/rest')) {
+    url = url.substring(0, url.length - 5);
+  }
+  return url;
+}
+
+Map<String, String> buildAuthParams(
+  ServerConfig server, {
+  Map<String, String> extra = const {},
+  String? clientName,
+  String? saltOverride,
+}) {
+  final params = <String, String>{
+    'v': subsonicApiVersion,
+    'c': clientName ?? platformClientName(),
+    'f': 'json',
+    ...extra,
+  };
+  switch (server.authMode) {
+    case AuthMode.apiKey:
+      params['apiKey'] = server.credential;
+    case AuthMode.token:
+      final salt = saltOverride ?? _stableSessionSalt(server.id);
+      final tokenDigest =
+          md5.convert(utf8.encode('${server.credential}$salt')).toString();
+      params['u'] = server.username;
+      params['s'] = salt;
+      params['t'] = tokenDigest;
+    case AuthMode.legacy:
+      params['u'] = server.username;
+      params['p'] = server.credential;
+  }
+  return params;
+}
+
+/// Builds an authenticated `/rest/getCoverArt` URI, or returns an absolute URL unchanged.
+Uri? buildCoverArtUri(
+  ServerConfig? server,
+  String coverIdOrUrl, {
+  int? size,
+  String? saltOverride,
+}) {
+  if (coverIdOrUrl.isEmpty) return null;
+  if (coverIdOrUrl.startsWith('http://') || coverIdOrUrl.startsWith('https://')) {
+    final parsed = Uri.tryParse(coverIdOrUrl);
+    if (parsed == null) return null;
+    if (size != null && size > 0 && !parsed.queryParameters.containsKey('size')) {
+      return parsed.replace(
+        queryParameters: {
+          ...parsed.queryParameters,
+          'size': size.toString(),
+        },
+      );
+    }
+    return parsed;
+  }
+  if (server == null) return null;
+  final base = normalizeServerUrl(server.baseUrl);
+  if (base.isEmpty) return null;
+  final baseUri = Uri.parse(base);
+  final extra = <String, String>{'id': coverIdOrUrl};
+  if (size != null && size > 0) {
+    extra['size'] = size.toString();
+  }
+  return baseUri.replace(
+    path: '${baseUri.path}/rest/getCoverArt.view',
+    queryParameters: buildAuthParams(
+      server,
+      extra: extra,
+      saltOverride: saltOverride,
+    ),
+  );
+}
+
+/// Builds an authenticated `/rest/stream.view` URI for streaming a track.
+Uri? buildStreamUri(
+  ServerConfig? server,
+  String trackId, {
+  int? maxBitRate,
+  String? format,
+  int? timeOffset,
+  bool estimateContentLength = false,
+  String? saltOverride,
+}) {
+  if (trackId.isEmpty || server == null) return null;
+  final base = normalizeServerUrl(server.baseUrl);
+  if (base.isEmpty) return null;
+  final baseUri = Uri.parse(base);
+  final extra = <String, String>{'id': trackId};
+  if (maxBitRate != null && maxBitRate > 0) {
+    extra['maxBitRate'] = maxBitRate.toString();
+  }
+  if (format != null && format.isNotEmpty) {
+    extra['format'] = format;
+  }
+  if (timeOffset != null && timeOffset > 0) {
+    extra['timeOffset'] = timeOffset.toString();
+  }
+  if (estimateContentLength) {
+    extra['estimateContentLength'] = 'true';
+  }
+  return baseUri.replace(
+    path: '${baseUri.path}/rest/stream.view',
+    queryParameters: buildAuthParams(
+      server,
+      extra: extra,
+      saltOverride: saltOverride,
+    ),
+  );
+}
+
+/// Builds an unauthenticated `/rest/publicCover.view` URI for a shared asset.
+Uri? buildPublicShareCoverUri(
+  String baseUrl,
+  String shareId,
+  String coverIdOrUrl, {
+  String? password,
+  int? size,
+}) {
+  if (coverIdOrUrl.isEmpty || shareId.isEmpty) return null;
+  if (coverIdOrUrl.startsWith('http://') || coverIdOrUrl.startsWith('https://')) {
+    return buildCoverArtUri(null, coverIdOrUrl, size: size);
+  }
+  final base = normalizeServerUrl(baseUrl);
+  if (base.isEmpty) return null;
+  final baseUri = Uri.parse(base);
+  final query = <String, String>{
+    'share': shareId,
+    'id': coverIdOrUrl,
+  };
+  if (password != null && password.isNotEmpty) {
+    query['pass'] = password;
+  }
+  if (size != null && size > 0) {
+    query['size'] = size.toString();
+  }
+  return baseUri.replace(
+    path: '${baseUri.path}/rest/publicCover.view',
+    queryParameters: query,
+  );
+}
+
+/// Builds an unauthenticated `/rest/shareStream.view` URI for streaming a shared track.
+Uri? buildPublicShareStreamUri(
+  String baseUrl,
+  String shareId,
+  String trackId, {
+  String? password,
+}) {
+  if (shareId.isEmpty || trackId.isEmpty) return null;
+  final base = normalizeServerUrl(baseUrl);
+  if (base.isEmpty) return null;
+  final baseUri = Uri.parse(base);
+  final query = <String, String>{
+    'shareId': shareId,
+    'id': trackId,
+  };
+  if (password != null && password.isNotEmpty) {
+    query['pass'] = password;
+  }
+  return baseUri.replace(
+    path: '${baseUri.path}/rest/shareStream.view',
+    queryParameters: query,
+  );
+}
+
+final Map<String, String> _sessionSalts = {};
+
+String _stableSessionSalt(String serverId) => _sessionSalts.putIfAbsent(
+  serverId,
+  _randomSalt,
+);
+
+String _randomSalt() {
+  final rng = Random.secure();
+  final bytes = List<int>.generate(8, (_) => rng.nextInt(256));
+  return bytes.map((b) => b.toRadixString(16).padLeft(2, '0')).join();
+}

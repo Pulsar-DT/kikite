@@ -1,0 +1,230 @@
+import 'dart:async';
+import 'dart:io';
+
+import 'package:flutter/foundation.dart';
+
+import '../api/subsonic_auth.dart';
+import '../api/subsonic_client.dart';
+import '../api/subsonic_models.dart';
+import '../audio/playback_controller.dart';
+import 'discord_cover_resolver.dart';
+import 'discord_rpc_service.dart';
+import 'mpris_service.dart';
+import 'wake_lock_service.dart';
+
+/// Coordinates desktop OS integrations across playback and settings updates.
+class DesktopIntegrationCoordinator {
+  DesktopIntegrationCoordinator({
+    required this.controller,
+    required this.getActiveServer,
+    this.getSubsonicClient,
+    this.onRaiseRequested,
+    this.onQuitRequested,
+    this.onVolumeSaved,
+    LinuxMprisService? mpris,
+    DesktopWakeLockService? wakeLock,
+    DiscordRpcService? discordRpc,
+    DiscordCoverResolver? coverResolver,
+    bool enabled = true,
+  }) : _wakeLock = wakeLock ?? DesktopWakeLockService(),
+       _discordRpc = discordRpc ?? DiscordRpcService(),
+       _coverResolver = coverResolver ?? DiscordCoverResolver(),
+       _enabled = enabled && !kIsWeb && _isDesktopPlatform {
+    _mpris = mpris ?? LinuxMprisService(handlers: _buildMprisHandlers());
+  }
+
+  final PlaybackController controller;
+  final ServerConfig? Function() getActiveServer;
+  final SubsonicClient? Function()? getSubsonicClient;
+  final Future<void> Function()? onRaiseRequested;
+  final Future<void> Function()? onQuitRequested;
+  final Future<void> Function(double volume01)? onVolumeSaved;
+
+  late final LinuxMprisService _mpris;
+  final DesktopWakeLockService _wakeLock;
+  final DiscordRpcService _discordRpc;
+  final DiscordCoverResolver _coverResolver;
+  final bool _enabled;
+
+  // ignore: cancel_subscriptions - cancelled cleanly in dispose()
+  StreamSubscription<PlaybackState>? _playbackSub;
+  bool _wakeLockEnabled = false;
+  DiscordRpcConfig _discordConfig = const DiscordRpcConfig();
+  Duration _lastPosition = Duration.zero;
+  String? _lastTrackId;
+  bool _lastPlaying = false;
+  bool _disposed = false;
+  DateTime _lastDiscordTick = DateTime.fromMillisecondsSinceEpoch(0);
+
+  static bool get _isDesktopPlatform {
+    if (kIsWeb) return false;
+    return Platform.isLinux || Platform.isWindows || Platform.isMacOS;
+  }
+
+  /// Starts listening to playback changes and exports MPRIS on Linux.
+  Future<void> start() async {
+    if (!_enabled || _disposed || _playbackSub != null) return;
+    await _mpris.start();
+    _playbackSub = controller.stream.listen(_onPlaybackState);
+    _onPlaybackState(controller.state, forceDiscord: true);
+  }
+
+  /// Applies updated user preferences from Settings.
+  Future<void> applySettings({
+    required bool wakeLockEnabled,
+    required DiscordRpcConfig discordConfig,
+  }) async {
+    _wakeLockEnabled = wakeLockEnabled;
+    _discordConfig = discordConfig;
+    if (!_enabled || _disposed) return;
+
+    final state = controller.state;
+    await _wakeLock.setActive(wakeLockEnabled && state.playing);
+    await _syncDiscord(state, force: true);
+  }
+
+  MprisCommandHandlers _buildMprisHandlers() {
+    return MprisCommandHandlers(
+      onPlay: () async {
+        if (!controller.state.playing &&
+            controller.state.currentTrack != null) {
+          await controller.togglePlayPause();
+        }
+      },
+      onPause: () async {
+        if (controller.state.playing) {
+          await controller.togglePlayPause();
+        }
+      },
+      onPlayPause: () => controller.togglePlayPause(),
+      onStop: () async {
+        if (controller.state.playing) {
+          await controller.togglePlayPause();
+        }
+        await controller.seek(Duration.zero);
+      },
+      onNext: () => controller.next(),
+      onPrevious: () => controller.previous(),
+      onSeekBy: (offset) async {
+        final target = controller.state.position + offset;
+        final dur = controller.state.duration;
+        final clamped = target < Duration.zero
+            ? Duration.zero
+            : (dur > Duration.zero && target > dur ? dur : target);
+        await controller.seek(clamped);
+      },
+      onSetPosition: (pos) => controller.seek(pos),
+      onSetVolume: (vol) async {
+        await controller.setVolume(vol);
+        await onVolumeSaved?.call(vol);
+      },
+      onSetShuffle: (shuffled) async {
+        if (controller.state.queue.shuffled != shuffled) {
+          await controller.toggleShuffle();
+        }
+      },
+      onSetLoopStatus: (mode) async {
+        var guard = 0;
+        while (controller.state.queue.repeatMode != mode && guard++ < 4) {
+          await controller.cycleRepeatMode();
+        }
+      },
+      onRaise: onRaiseRequested,
+      onQuit: onQuitRequested,
+    );
+  }
+
+  void _onPlaybackState(
+    PlaybackState state, {
+    bool forceDiscord = false,
+  }) {
+    if (!_enabled || _disposed) return;
+
+    final track = state.currentTrack;
+    final trackChanged = track?.id != _lastTrackId;
+    final playingChanged = state.playing != _lastPlaying;
+    final jumped = (state.position - _lastPosition).abs() >
+        const Duration(seconds: 2);
+
+    _lastTrackId = track?.id;
+    _lastPlaying = state.playing;
+    _lastPosition = state.position;
+
+    final artUrl = _resolveArtUrl(track);
+    unawaited(
+      _mpris.updateSnapshot(
+        MprisPlayerSnapshot(
+          track: track,
+          playing: state.playing,
+          position: state.position,
+          duration: state.duration,
+          volume: state.volume,
+          shuffled: state.queue.shuffled,
+          repeatMode: state.queue.repeatMode,
+          artUrl: artUrl,
+        ),
+        seeked: jumped || trackChanged,
+      ),
+    );
+
+    if (playingChanged || forceDiscord) {
+      unawaited(_wakeLock.setActive(_wakeLockEnabled && state.playing));
+    }
+
+    if (forceDiscord || trackChanged || playingChanged || jumped) {
+      unawaited(_syncDiscord(state, force: true, artUrl: artUrl));
+    } else if (_discordConfig.enabled) {
+      final now = DateTime.now();
+      if (now.difference(_lastDiscordTick) >= const Duration(seconds: 15)) {
+        unawaited(_syncDiscord(state, force: false, artUrl: artUrl));
+      }
+    }
+  }
+
+  Future<void> _syncDiscord(
+    PlaybackState state, {
+    required bool force,
+    String? artUrl,
+  }) async {
+    if (!force && !_discordConfig.enabled) return;
+    _lastDiscordTick = DateTime.now();
+    final track = state.currentTrack;
+    String? resolvedArt;
+    if (_discordConfig.enabled && track != null) {
+      resolvedArt = await _coverResolver.resolveCoverUrl(
+        track: track,
+        priority: _discordConfig.imagePriority,
+        server: getActiveServer(),
+        client: getSubsonicClient?.call(),
+      );
+      if (_disposed) return;
+    }
+    final current = controller.state;
+    await _discordRpc.update(
+      config: _discordConfig,
+      track: current.currentTrack,
+      playing: current.playing,
+      position: current.position,
+      duration: current.duration,
+      artUrl: resolvedArt,
+    );
+  }
+
+  String? _resolveArtUrl(Track? track) {
+    if (track == null || track.coverArt.isEmpty) return null;
+    final srv = getActiveServer();
+    if (srv == null) return null;
+    return buildCoverArtUri(srv, track.coverArt, size: 512).toString();
+  }
+
+  /// Shuts down all desktop integrations cleanly.
+  Future<void> dispose() async {
+    _disposed = true;
+    await _playbackSub?.cancel();
+    _playbackSub = null;
+    await _mpris.dispose();
+    await _wakeLock.dispose();
+    await _discordRpc.dispose();
+    _coverResolver.dispose();
+  }
+}

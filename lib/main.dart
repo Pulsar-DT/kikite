@@ -1,0 +1,314 @@
+import 'dart:async';
+import 'dart:io';
+import 'dart:ui' show AppExitResponse, PointerDeviceKind;
+
+import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:material_ui/material_ui.dart';
+
+import 'app/providers.dart';
+import 'app/router.dart';
+import 'app/splash.dart';
+import 'core/audio/media_kit_player_service.dart';
+import 'core/audio/mobile_audio_player_service.dart';
+import 'core/desktop/desktop_shortcuts.dart';
+import 'core/logging/global_error_hooks.dart';
+import 'core/routing/deep_link.dart';
+import 'core/theme/app_theme.dart';
+import 'core/theme/tokens.dart';
+import 'features/player/expanded_player_screen.dart';
+import 'features/player/player_widgets.dart';
+
+Future<void> main(List<String> args) async {
+  WidgetsFlutterBinding.ensureInitialized();
+  if (kIsWeb) {
+    unawaited(BrowserContextMenu.disableContextMenu());
+  }
+  if (!kIsWeb && (Platform.isAndroid || Platform.isIOS)) {
+    await MobileAudioPlayerService.ensureInitialized();
+  } else {
+    MediaKitPlayerService.ensureInitialized();
+  }
+  PaintingBinding.instance.imageCache.maximumSizeBytes = 128 << 20;
+  final container = ProviderContainer();
+  final logger = container.read(appLoggerProvider);
+  attachLoggerErrorHooks(logger);
+  final audioInitErr = MobileAudioPlayerService.lastInitError;
+  if (audioInitErr != null) {
+    logger.warn('[audio] AudioService init fallback: $audioInitErr');
+  }
+  runApp(
+    UncontrolledProviderScope(
+      container: container,
+      child: KikiteApp(initialLinks: args),
+    ),
+  );
+}
+
+class KikiteApp extends ConsumerStatefulWidget {
+  const KikiteApp({
+    super.key,
+    this.enableSplash = true,
+    this.initialLinks = const [],
+  });
+
+  final bool enableSplash;
+  final List<String> initialLinks;
+
+  @override
+  ConsumerState<KikiteApp> createState() => _KikiteAppState();
+}
+
+class _KikiteAppState extends ConsumerState<KikiteApp> {
+  static const _deepLinkChannel = MethodChannel('kikite/deeplink');
+
+  late bool _showSplash = widget.enableSplash;
+  Route<void>? _playerRoute;
+  double _preMuteVolume = 1.0;
+  late final AppLifecycleListener _lifecycle;
+
+  @override
+  void initState() {
+    super.initState();
+    _lifecycle = AppLifecycleListener(
+      onPause: _flushQueueOnLifecycle,
+      onInactive: _flushQueueOnLifecycle,
+      onHide: _flushQueueOnLifecycle,
+      onDetach: _flushQueueOnLifecycle,
+      onExitRequested: () async {
+        await ref
+            .read(playbackControllerProvider)
+            .syncQueueToServer()
+            .timeout(const Duration(seconds: 2), onTimeout: () => false);
+        return AppExitResponse.exit;
+      },
+    );
+    _bindDeepLinks();
+  }
+
+  String? _pendingDeepLinkRoute;
+
+  void _bindDeepLinks() {
+    if (kIsWeb) {
+      final action = parseDeepLinkUri(Uri.base);
+      if (action != null) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          _applyDeepLinkAction(action);
+        });
+      }
+      return;
+    }
+
+    for (final raw in widget.initialLinks) {
+      final action = parseDeepLinkString(raw);
+      if (action != null) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          _applyDeepLinkAction(action);
+        });
+        break;
+      }
+    }
+
+    _deepLinkChannel.setMethodCallHandler((call) async {
+      if (call.method == 'onLink' && call.arguments is String) {
+        _handleDeepLinkString(call.arguments as String);
+      }
+    });
+    if (Platform.isAndroid || Platform.isIOS) {
+      unawaited(
+        _deepLinkChannel
+            .invokeMethod<String>('getInitialLink')
+            .then((link) {
+              if (link != null && link.isNotEmpty) {
+                WidgetsBinding.instance.addPostFrameCallback((_) {
+                  _handleDeepLinkString(link);
+                });
+              }
+            })
+            .catchError((_) {}),
+      );
+    }
+  }
+
+  void _handleDeepLinkString(String raw) {
+    final action = parseDeepLinkString(raw);
+    if (action == null || !mounted) return;
+    _applyDeepLinkAction(action);
+  }
+
+  void _applyDeepLinkAction(DeepLinkAction action) {
+    if (!mounted) return;
+    final router = ref.read(routerProvider);
+    final srvState = ref.read(serversProvider);
+    switch (action) {
+      case NavigateRouteDeepLink(:final route):
+        final isShare = route.startsWith('/share/');
+        if (!srvState.loaded || (srvState.servers.isEmpty && !isShare)) {
+          _pendingDeepLinkRoute = route;
+          return;
+        }
+        _pendingDeepLinkRoute = null;
+        router.go(route);
+      case AddServerDeepLink():
+        final locked = ref.read(webSettingsProvider).serverLock;
+        if (!locked) {
+          unawaited(
+            router.push('/auth/add', extra: serverPrefillFromDeepLink(action)),
+          );
+        }
+    }
+  }
+
+  void _flushQueueOnLifecycle() {
+    unawaited(ref.read(playbackControllerProvider).syncQueueToServer());
+  }
+
+  @override
+  void dispose() {
+    _lifecycle.dispose();
+    super.dispose();
+  }
+
+  void _syncPlayerRoute(PlayerSurfaceMode? prev, PlayerSurfaceMode next) {
+    final nav = rootNavigatorKey.currentState;
+    if (nav == null) return;
+
+    if ((prev == null || prev == PlayerSurfaceMode.mini) &&
+        next != PlayerSurfaceMode.mini) {
+      if (_playerRoute != null) return;
+      final ctxWidth = rootNavigatorKey.currentContext != null
+          ? MediaQuery.sizeOf(rootNavigatorKey.currentContext!).width
+          : 800.0;
+      final isCompact = ctxWidth < AppLayoutClass.compactMax;
+      final route = PageRouteBuilder<void>(
+        opaque: false,
+        transitionDuration: const Duration(milliseconds: 280),
+        reverseTransitionDuration: const Duration(milliseconds: 240),
+        pageBuilder: (_, _, _) => const ExpandedPlayerOverlay(),
+        transitionsBuilder: (_, anim, _, child) {
+          final slideAnim = CurvedAnimation(
+            parent: anim,
+            curve: Curves.easeOutCubic,
+            reverseCurve: Curves.easeInCubic,
+          );
+          return SlideTransition(
+            position: Tween<Offset>(
+              begin: isCompact ? const Offset(0, 1.0) : const Offset(0, 0.14),
+              end: Offset.zero,
+            ).animate(slideAnim),
+            child: isCompact ? child : FadeTransition(opacity: anim, child: child),
+          );
+        },
+      );
+      _playerRoute = route;
+      unawaited(
+        nav.push(route).whenComplete(() {
+          if (_playerRoute == route) {
+            _playerRoute = null;
+          }
+          if (mounted &&
+              ref.read(playerSurfaceProvider) != PlayerSurfaceMode.mini) {
+            ref.read(playerSurfaceProvider.notifier).collapseToMini();
+          }
+        }),
+      );
+    } else if (prev != null &&
+        prev != PlayerSurfaceMode.mini &&
+        next == PlayerSurfaceMode.mini) {
+      final active = _playerRoute;
+      if (active != null && active.isCurrent) {
+        nav.pop();
+      } else if (active != null && active.isActive) {
+        nav.removeRoute(active);
+      }
+      _playerRoute = null;
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final themePrefs = ref.watch(
+      settingsProvider.select((s) => (s.themeMode, s.accent)),
+    );
+    final router = ref.watch(routerProvider);
+    final hasTrack = ref.watch(playbackProvider.select((s) => s.hasTrack));
+    ref.watch(desktopCoordinatorProvider);
+    ref.watch(networkMonitorProvider);
+    ref.watch(lyricsPreloaderProvider);
+    final theme = buildAppTheme(themePrefs.$1, themePrefs.$2);
+
+    ref.listen<PlayerSurfaceMode>(playerSurfaceProvider, _syncPlayerRoute);
+    ref.listen<ServersState>(serversProvider, (_, next) {
+      final pending = _pendingDeepLinkRoute;
+      if (pending != null &&
+          next.loaded &&
+          (next.servers.isNotEmpty || pending.startsWith('/share/'))) {
+        _pendingDeepLinkRoute = null;
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted) {
+            ref.read(routerProvider).go(pending);
+          }
+        });
+      }
+    });
+
+    return MaterialApp.router(
+      title: 'Kikite',
+      debugShowCheckedModeBanner: false,
+      scrollBehavior: const MaterialScrollBehavior().copyWith(
+        dragDevices: const {
+          PointerDeviceKind.touch,
+          PointerDeviceKind.mouse,
+          PointerDeviceKind.trackpad,
+          PointerDeviceKind.stylus,
+          PointerDeviceKind.unknown,
+        },
+      ),
+      theme: theme,
+      themeAnimationDuration: const Duration(milliseconds: 360),
+      themeAnimationCurve: Curves.easeInOutCubic,
+      routerConfig: router,
+      builder: (context, child) {
+        final mq = MediaQuery.of(context);
+        final w = mq.size.width;
+        final desktopScale = w >= 1650
+            ? 1.14
+            : w >= 1360
+                ? 1.07
+                : 1.0;
+        final scaledData = desktopScale == 1.0
+            ? mq
+            : mq.copyWith(textScaler: TextScaler.linear(desktopScale));
+
+        return MediaQuery(
+          data: scaledData,
+          child: Focus(
+            autofocus: true,
+            skipTraversal: true,
+            onKeyEvent: (_, event) => handleDesktopKeyEvent(
+              event: event,
+              context: context,
+              ref: ref,
+              hasTrack: hasTrack,
+              isTextInputFocused: isTextInputFocused,
+              getPreMuteVolume: () => _preMuteVolume,
+              setPreMuteVolume: (v) => _preMuteVolume = v,
+            ),
+            child: Stack(
+              children: [
+                if (child != null) RepaintBoundary(child: child),
+                if (_showSplash)
+                  Positioned.fill(
+                    child: ColdStartSplashOverlay(
+                      onFinished: () => setState(() => _showSplash = false),
+                    ),
+                  ),
+              ],
+            ),
+          ),
+        );
+      },
+    );
+  }
+}

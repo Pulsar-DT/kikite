@@ -1,0 +1,310 @@
+import 'dart:async';
+
+import 'package:flutter/foundation.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
+import 'package:material_ui/material_ui.dart';
+
+import '../core/api/subsonic_models.dart';
+import '../core/mix/mix_engine.dart';
+import '../core/routing/deep_link.dart';
+import '../features/admin/admin_screen.dart';
+import '../features/auth/auth_screens.dart';
+import '../features/detail/detail_screens.dart';
+import '../features/downloads/downloads_screen.dart';
+import '../features/home/home_screen.dart';
+import '../features/library/library_screen.dart';
+import '../features/logs/app_logs_screen.dart';
+import '../features/search/search_screen.dart';
+import '../features/settings/settings_screen.dart';
+import '../features/shares/public_share_screen.dart';
+import 'providers.dart';
+import 'shell.dart';
+
+/// Resolves the initial router location from [base] when Web opens `/share/<id>`.
+String initialLocationForUri(Uri base, {required bool isWeb}) {
+  if (!isWeb) return '/';
+  final segs = base.pathSegments.where((s) => s.isNotEmpty).toList();
+  if (segs.length >= 2 && segs.first == 'share') {
+    return Uri(
+      path: '/share/${segs[1]}',
+      queryParameters: base.queryParameters.isEmpty ? null : base.queryParameters,
+    ).toString();
+  }
+  return '/';
+}
+
+final rootNavigatorKey = GlobalKey<NavigatorState>(debugLabel: 'root');
+final _shellNavKey = GlobalKey<NavigatorState>(debugLabel: 'shell');
+
+final routerProvider = Provider<GoRouter>((ref) {
+  final refreshNotifier = ValueNotifier<int>(0);
+  ref.onDispose(refreshNotifier.dispose);
+  ref.listen<ServersState>(serversProvider, (_, _) => refreshNotifier.value++);
+  String? pendingAuthRoute;
+
+  return GoRouter(
+    navigatorKey: rootNavigatorKey,
+    initialLocation: initialLocationForUri(Uri.base, isWeb: kIsWeb),
+    refreshListenable: refreshNotifier,
+    redirect: (context, state) {
+      if (state.uri.hasScheme) {
+        final action = parseDeepLinkUri(state.uri);
+        if (action is NavigateRouteDeepLink) {
+          return action.route;
+        }
+      }
+      final srvState = ref.read(serversProvider);
+      if (!srvState.loaded) return null;
+      final loc = state.uri.path;
+      final fullUri = state.uri.toString();
+      final isShareRoute = loc.startsWith('/share/');
+      final isAuthRoute =
+          loc == '/onboarding' ||
+          loc.startsWith('/auth') ||
+          loc == '/settings' ||
+          loc == '/logs';
+
+      if (srvState.servers.isEmpty && !isAuthRoute && !isShareRoute) {
+        if (loc != '/') {
+          pendingAuthRoute = fullUri;
+        }
+        return '/onboarding';
+      }
+      if (srvState.servers.isNotEmpty && loc == '/onboarding') {
+        final target = pendingAuthRoute;
+        pendingAuthRoute = null;
+        return target ?? '/';
+      }
+      if (srvState.servers.isNotEmpty &&
+          pendingAuthRoute != null &&
+          loc == '/') {
+        final target = pendingAuthRoute;
+        pendingAuthRoute = null;
+        return target;
+      }
+      return null;
+    },
+    onException: (context, state, router) {
+      final action = parseDeepLinkUri(state.uri);
+      switch (action) {
+        case NavigateRouteDeepLink(:final route):
+          router.go(route);
+          return;
+        case AddServerDeepLink():
+          final locked = ref.read(webSettingsProvider).serverLock;
+          if (!locked) {
+            unawaited(
+              router.push('/auth/add', extra: serverPrefillFromDeepLink(action)),
+            );
+            return;
+          }
+        case null:
+          break;
+      }
+      router.go('/');
+    },
+    routes: [
+      ShellRoute(
+        navigatorKey: _shellNavKey,
+        builder: (context, state, child) =>
+            AppShell(location: state.uri.path, child: child),
+        routes: [
+          StatefulShellRoute(
+            builder: (context, state, navigationShell) => navigationShell,
+            navigatorContainerBuilder: (context, navigationShell, children) =>
+                _AnimatedBranchContainer(
+                  currentIndex: navigationShell.currentIndex,
+                  children: children,
+                ),
+            branches: [
+              StatefulShellBranch(
+                routes: [
+                  GoRoute(
+                    path: '/',
+                    pageBuilder: (_, _) =>
+                        const NoTransitionPage(child: HomeScreen()),
+                  ),
+                ],
+              ),
+              StatefulShellBranch(
+                routes: [
+                  GoRoute(
+                    path: '/search',
+                    pageBuilder: (_, state) => NoTransitionPage(
+                      child: SearchScreen(
+                        initialQuery: state.uri.queryParameters['q'],
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+              StatefulShellBranch(
+                routes: [
+                  GoRoute(
+                    path: '/library',
+                    pageBuilder: (_, state) => NoTransitionPage(
+                      child: LibraryScreen(
+                        initialTab: LibraryTab.fromId(
+                          state.uri.queryParameters['tab'],
+                        ),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+              StatefulShellBranch(
+                routes: [
+                  GoRoute(
+                    path: '/downloads',
+                    pageBuilder: (_, _) =>
+                        const NoTransitionPage(child: DownloadsScreen()),
+                  ),
+                ],
+              ),
+            ],
+          ),
+          GoRoute(
+            path: '/album/:id',
+            builder: (_, state) =>
+                AlbumDetailScreen(albumId: state.pathParameters['id']!),
+          ),
+          GoRoute(
+            path: '/artist/:id',
+            builder: (_, state) =>
+                ArtistDetailScreen(artistId: state.pathParameters['id']!),
+          ),
+          GoRoute(
+            path: '/playlist/:id',
+            builder: (_, state) =>
+                PlaylistDetailScreen(playlistId: state.pathParameters['id']!),
+          ),
+          GoRoute(
+            path: '/quick-pick/:id',
+            builder: (_, state) => QuickPickDetailScreen(
+              pickId: state.pathParameters['id']!,
+              initialPick: state.extra is QuickPick
+                  ? state.extra as QuickPick
+                  : null,
+            ),
+          ),
+          GoRoute(
+            path: '/share/:id',
+            builder: (_, state) => PublicShareScreen(
+              shareId: state.pathParameters['id']!,
+              kindHint: state.uri.queryParameters['kind'],
+              initialPassword: state.uri.queryParameters['pass'],
+              serverUrl: state.uri.queryParameters['server'],
+            ),
+          ),
+        ],
+      ),
+      GoRoute(
+        parentNavigatorKey: rootNavigatorKey,
+        path: '/onboarding',
+        builder: (_, _) => const OnboardingScreen(),
+      ),
+      GoRoute(
+        parentNavigatorKey: rootNavigatorKey,
+        path: '/auth',
+        builder: (_, _) => const ServerListScreen(),
+      ),
+      GoRoute(
+        parentNavigatorKey: rootNavigatorKey,
+        path: '/auth/add',
+        builder: (_, state) => AddServerScreen(
+          existing:
+              state.extra is ServerConfig ? state.extra as ServerConfig : null,
+        ),
+      ),
+      GoRoute(
+        parentNavigatorKey: rootNavigatorKey,
+        path: '/settings',
+        builder: (_, _) => const SettingsScreen(),
+      ),
+      GoRoute(
+        parentNavigatorKey: rootNavigatorKey,
+        path: '/logs',
+        builder: (_, _) => const AppLogsScreen(),
+      ),
+      GoRoute(
+        parentNavigatorKey: rootNavigatorKey,
+        path: '/admin',
+        builder: (_, _) => const ServerAdminScreen(),
+      ),
+    ],
+  );
+});
+
+class _AnimatedBranchContainer extends StatelessWidget {
+  const _AnimatedBranchContainer({
+    required this.currentIndex,
+    required this.children,
+  });
+
+  final int currentIndex;
+  final List<Widget> children;
+
+  @override
+  Widget build(BuildContext context) {
+    return Stack(
+      children: [
+        for (var i = 0; i < children.length; i++)
+          _BranchSlide(
+            active: i == currentIndex,
+            child: children[i],
+          ),
+      ],
+    );
+  }
+}
+
+class _BranchSlide extends StatefulWidget {
+  const _BranchSlide({required this.active, required this.child});
+
+  final bool active;
+  final Widget child;
+
+  @override
+  State<_BranchSlide> createState() => _BranchSlideState();
+}
+
+class _BranchSlideState extends State<_BranchSlide> {
+  late bool _settledOffstage = !widget.active;
+
+  @override
+  void didUpdateWidget(covariant _BranchSlide oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.active && _settledOffstage) {
+      _settledOffstage = false;
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return IgnorePointer(
+      ignoring: !widget.active,
+      child: ExcludeSemantics(
+        excluding: !widget.active,
+        child: AnimatedOpacity(
+          opacity: widget.active ? 1.0 : 0.0,
+          duration: const Duration(milliseconds: 140),
+          curve: Curves.easeOutCubic,
+          onEnd: () {
+            if (!widget.active && !_settledOffstage && mounted) {
+              setState(() => _settledOffstage = true);
+            }
+          },
+          // Keep TickerMode + Offstage inside AnimatedOpacity so faded-out branches never re-layout during window resizes.
+          child: TickerMode(
+            enabled: widget.active,
+            child: Offstage(
+              offstage: _settledOffstage && !widget.active,
+              child: widget.child,
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}

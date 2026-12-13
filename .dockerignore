@@ -1,0 +1,10 @@
+.dart_tool/
+.git/
+.idea/
+build/
+!build/web
+android/.gradle/
+android/app/.cxx/
+linux/flutter/ephemeral/
+macos/Flutter/ephemeral/
+windows/flutter/ephemeral/

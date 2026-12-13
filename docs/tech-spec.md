@@ -1,46 +1,97 @@
-# Greenfield (provisional name) — Unified Flutter Music Player
+# Kikite (provisional name) — Unified Flutter Music Player
 ## Technical Specification
 
-> Status: **FINAL v1.0** — frozen; UI section owner-approved against the
-> interactive mockup (see `docs/ui-mockups/index.html`)
-> Date: 2026-11-01
+> Status: **FINAL v1.0** (frozen 2026-11-01) + **delta v1.1** (2026-11-02,
+> additive — Server admin unified model, Onzoku detection, Diagnostics/app
+> logs; owner-approved against the interactive mockup,
+> `docs/ui-mockups/index.html` §§12/16) + **delta v1.2** (2026-11-02,
+> additive — Quick picks & instant mix §6.11, Radio action, optimistic
+> mix playback §5.2) + **delta v1.3** (2026-11-03, additive — music
+> upload: §2.4, §6.12, M2 step 11) + **delta v1.4** (2026-11-14,
+> additive — lyrics rendering engine §6.13: songLyrics v2 karaoke
+> behavior frozen from the reference test page (word-fill sweep, SWEET
+> caps, line settle/reset, auto-scroll, tap-to-seek, synthetic
+> line-level sweep); M2 step 5, §9.1) + **delta v1.5** (2026-11-14,
+> additive — §6.13 multi-agent rendering addendum: the frozen
+> "first (main) wins on a shared cueLine index" simplification is
+> replaced by the reference page's full multi-agent model — per-voice
+> columns, grid on shared lines, side assignment (first agent left,
+> later agents right, inherited sides), backing sub-lines (own window,
+> stacked render), idle dimming of non-singing columns, agent name
+> labels once per agent) + **delta v1.6** (2026-11-14, change — §6.13:
+> line-level lines no longer sweep left-to-right; the synthetic
+> whole-line cue now highlights the entire line at once (full sung
+> color); the glow is then held `SWEET_HOLD_MS` and fades `GLOW_FADE`
+> (same fade as a finished word), inside the line's window;
+> `SWEET_LINE_MS` no longer applies) + **delta v1.7**
+> (2026-11-14, change — §6.13 multi-agent sides follow the song's
+> credit order: the `main` agent (v1, the main artist — the server
+> emits `agents[]` in the TTML head's declaration order, Onzoku delta
+> v1.20) renders left; every other agent (features) renders right.
+> First appearance in the lyrics and line counts no longer matter)
+> + **delta v1.8** (2026-11-14, change — §6.13 multi-agent sides
+> become zones: the v1000 group agent (lrc.red's ensemble choruses —
+> everyone singing at once) renders in the middle; every other voice
+> (features v2+, and other group ids such as v2000 whose semantics are
+> not documented) renders on the right. The `main` agent (v1) always
+> renders left; tracks without a v1000 agent are unchanged from v1.7)
+> + **delta v1.9** (2026-11-15, additive — §6.13 lyrics provenance
+> display, server side Onzoku delta v1.21: enhanced `structuredLyrics`
+> gains optional `source` ("lrclib" | "lrc.red" | "netease" |
+> "stored:embedded" | "stored:sidecar:<path>"), `timing` ("word" |
+> "line" | "plain") and `instrumental` (true only when the winning
+> source genuinely reports it). The client displays the source —
+> e.g. "Source: LRCLIB" — as a small caption with the lyrics
+> header, and an INSTRUMENTAL badge when present; all three are
+> optional and may be absent (classic servers, v1 requests), so the
+> caption simply omits what is not there. No rendering-engine change:
+> timing quality and cues are derived from the payload as before)
+> + **delta v1.10** (2026-12-12, **fix** — §6.12 upload destination):
+> the upload dialog defaults to **no target** ("Your upload library" on
+> Onzoku / "Server default" elsewhere), and a picked library is passed
+> as its library id — Onzoku resolves that to the library root (its
+> per-user `Uploads/<user>` folder for shared libraries; Onzoku delta
+> v1.51). Previously the dialog defaulted to the first library id and
+> sent it as a folder `sid`, which Onzoku rejected
+> (`unknown folder "<n>"`), so every upload with a shown target failed.
+> Date: 2026-11-02
 
 ---
 
 ## 1. Product definition
 
-**Greenfield** is a single Flutter application providing a premium
+**Kikite** is a single Flutter application providing a premium
 OpenSubsonic music player for **Android, iOS, Linux, Windows, and Web**.
 
-- **Naming is provisional:** the app is called **Greenfield** for now — a
-  temporary placeholder ("Project Greenfield"). The primary target server
-  (Dinosonic) is being deprecated in favor of **Lyra**, a new server the
-  owner and a friend are developing — "Lyra" itself is not the final name.
-  The app targets Lyra specifically but must keep working against **any**
+- **Naming is provisional:** the app is called **Kikite** for now — a
+  temporary placeholder ("Project Kikite"). The primary target server
+  (Dinosonic) is being deprecated in favor of **Onzoku**, a new server the
+  owner and a friend are developing — "Onzoku" itself is not the final name.
+  The app targets Onzoku specifically but must keep working against **any**
   OpenSubsonic server. Identity items (app name, repo name, deep-link
-  scheme, client names) use the Greenfield placeholder and will be
-  confirmed/renamed together when the Lyra project settles its name.
+  scheme, client names) use the Kikite placeholder and will be
+  confirmed/renamed together when the Onzoku project settles its name.
 - **Target users:** people coming from Spotify / YouTube Music who host their
   own OpenSubsonic-compatible server and want an app that *looks* good and
   *functions* reliably.
-- **Greenfield:** both existing apps (`Dino` / Expo RN, `dino-desktop` /
+- **Kikite:** both existing apps (`Dino` / Expo RN, `dino-desktop` /
   React+Electron) are **behavioral references only**. Their code is consulted
   to learn *what a feature should do*; nothing is ported. Their CODE_DEBT files
   are treated as a list of bad behaviors **not** to repeat.
 - **Cut-over:** when the 1.0 ships, the old repos are archived:
   - `dino-desktop` → archived, README points to new repo
   - `Dino` → **renamed to `dino-mobile`**, then archived, README points to new repo
-  - New repo: **`greenfield`** (follows the provisional app name)
+  - New repo: **`kikite`** (follows the provisional app name)
 
 ### Identity
 
 | Item | Value |
 |---|---|
-| App name | **Greenfield** (provisional placeholder — "Project Greenfield") |
-| Repo | `greenfield` (follows the provisional app name) |
+| App name | **Kikite** (provisional placeholder — "Project Kikite") |
+| Repo | `kikite` (follows the provisional app name) |
 | Deep-link scheme | `dino://` kept for continuity with existing share links from the old apps; may change with final naming (mobile **and** desktop, including `dino://share`, `dino://add-server`) |
 | Versioning | `0.0.x` pre-release during build → `1.0.0+` at cut-over |
-| Client names (API `c=` param) | Per-platform: `Greenfield Mobile`, `Greenfield Desktop`, `Greenfield Web` (provisional) |
+| Client names (API `c=` param) | Per-platform: `Kikite Mobile`, `Kikite Desktop`, `Kikite Web` (provisional) |
 | State migration/importer | **None** — fresh start, nothing to import |
 
 ---
@@ -87,7 +138,7 @@ in the old codebases.
 |---|---|
 | **UPnP/DLNA** | Owner barely uses it; Chromecast only from now on |
 | Web "server-locked" mode | **Kept** (see 2.3) — listed here only to note the web config system stays |
-| Anything RN/Expo or Electron-specific plumbing | Greenfield |
+| Anything RN/Expo or Electron-specific plumbing | Kikite |
 
 ### 2.3 Redefine (new design, old UI as reference only)
 
@@ -106,6 +157,7 @@ in the old codebases.
 | **CarPlay** | **Open door** (like macOS): not a hard target — owner has no iOS device to test it. `audio_service` gives most of the backbone almost for free, so the cost of enabling it later is low; no dedicated milestone, best-effort at M7 if time allows |
 | Tablet / foldable responsive layouts | First-class breakpoints, not afterthoughts (see §6.3) |
 | Cast of **downloaded** tracks + covers | Embedded local HTTP server (see §5.3) — **must not be a bloat point**: minimal dependency-free implementation, zero footprint when no Cast session is active, verified app-size and runtime impact in M5 |
+| **Music upload** | `upload.view` (standard OpenSubsonic): upload local audio files into a server folder. Desktop-first (drag & drop + folder context menu, §6.12); mobile later. Shown only against servers that support it (Onzoku: M6) |
 
 ---
 
@@ -179,6 +231,11 @@ state, testable without widgets.
   **downloaded music** (jumps to Downloads / offline-queue filter), playback
   from downloads keeps working, server-dependent actions are gracefully
   disabled rather than erroring.
+- **Onzoku detection (delta v1.1):** the same `getOpenSubsonicExtensions`
+  probing watches for a **`onzoku/v1`** extension (name + server version +
+  capability list). It is the Onzoku version signal and — together with
+  `isAdmin` from `tokenInfo` — the **sole gate** for the Server admin
+  surface (§6.9).
 
 ### 4.4 Caching design (done properly this time)
 
@@ -267,6 +324,21 @@ New, clean semantics — replaces the "messy" shuffle in both apps:
   never appended if it already exists anywhere in the queue (match by
   server + id), and duplicates from the similar-tracks response itself are
   de-duplicated before appending.
+- **Instant mix / Radio (delta v1.2) — optimistic playback:** the seed
+  track is enqueued and **starts playing immediately on press** — the only
+  request gating the first note is the seed's own stream URL. The mix
+  request (`getSonicSimilarTracks` → `getSimilarSongs2` → local heuristic,
+  chosen by capability probe) fires **in parallel** and its result is
+  spliced in **atomically** behind the seed on arrival (de-duplicated,
+  seed excluded). Exactly **one mix request in flight at a time**; a new
+  Radio press cancels the previous one. On splice, immediately start
+  **prefetching the next 2–3 tracks**. **Fallback:** if the mix request
+  times out (4 s) or fails, splice in a **locally built heuristic mix**
+  (offline, instant) — including the "seed nearing end while the mix is
+  still pending" case, so the queue never runs dry while the user is
+  listening. **Pending-mix queue view:** current track + **one placeholder
+  row** ("Building mix…") — never an empty or half-populated list; rows
+  replace the placeholder in place when the mix lands (§6.11).
 - **Scrobbling:** play-scrobble on start; submit only when
   `position ≥ min(duration/2, 240s)`; correct handling on skip/seek (the
   old desktop app had a scrobble-on-skip bug — spec the exact rules in
@@ -419,7 +491,8 @@ One responsive player with three states (mini / expanded / fullscreen).
   full-screen section on narrow. Lyrics text size is comfortable, not
   cramped. Rendering is the advanced one (§4.1): per-line sync + line-type
   aware layout + token-level karaoke highlight when the server's
-  `songLyrics` v2 payload is present.
+  `songLyrics` v2 payload is present; engine behavior frozen in §6.13
+  (delta v1.4).
 - **Fullscreen:** OS fullscreen on desktop (`F` key cycles
   mini→expanded→fullscreen); full-screen on mobile.
 - Queue: **full-screen section on compact** (same treatment as lyrics —
@@ -436,8 +509,8 @@ One responsive player with three states (mini / expanded / fullscreen).
   before implementing — no visualizer ships in M1 by default.
 - Controls auto-hide after 3s inactivity (desktop).
 - Context menus on all media rows (play / play next / add to queue / add to
-  playlist / download / share / similar / star) — right-click on desktop,
-  long-press + overflow on touch.
+  playlist / download / share / similar / star / **radio (delta v1.2)**) —
+  right-click on desktop, long-press + overflow on touch.
 
 ### 6.3 Responsive layout (phones, tablets, foldables, desktops)
 
@@ -459,8 +532,9 @@ how destinations render (tabs vs sidebar).
 - **Structure (owner decision): one vertically scrollable page made of
   horizontal, left-to-right scrolling rows. No expand/collapse, no nested
   sections** — the current desktop app's row system is the right shape.
-- Rows: Hero (now-playing / resume) at top, then Recently played, Most
-  played, Newly added, Random picks, Playlists.
+- Rows: Hero (now-playing / resume) at top, then **Quick picks
+  (delta v1.2 — §6.11)**, Recently played, Most played, Newly added,
+  Random picks, Playlists.
 - Desktop: denser rows (more visible items), section-level refresh +
   independent error/empty states per row (behavior kept from old desktop
   home). Cover sizes on Home stay conventional — the bigger-cover treatment
@@ -500,7 +574,8 @@ how destinations render (tabs vs sidebar).
 a search box at the top that filters settings as you type.** Scales as
 settings grow; no tabs. Live-preview toggles. Sections:
 
-1. **Servers** (add/edit/remove, auth mode incl. legacy, capabilities shown)
+1. **Servers** (add/edit/remove, auth mode incl. legacy, capabilities shown;
+   the per-server detail page carries the **Server admin** entry — §6.9)
 2. **Playback** (quality/format preset, gapless on/off, replay gain off/auto,
    sleep timer default)
 3. **Network** (adaptive streaming on/off, per-network tiers, download caps)
@@ -509,13 +584,15 @@ settings grow; no tabs. Live-preview toggles. Sections:
    palette, default cyan/teal**, background style mode)
 6. **Desktop** (Discord RPC panel, wake lock, auto-update + status, window)
 7. **About** (version, links, deep-link tester)
+8. **Diagnostics** (App logs — §6.10)
 
-### 6.7 Screen inventory (deduped union, ~18 screens)
+### 6.7 Screen inventory (deduped union, ~20 screens)
 
 Auth (server selection / server setup / login) · Home · Search · Library
 (albums/artists/favorites/playlists tabs) · Album · Artist · Playlist ·
 Shares · Downloads · Settings · Player (3 states, 1 widget) · Queue · Lyrics ·
-NotFound.
+NotFound · **Server admin (standalone surface, 7 areas — §6.9)** ·
+**App logs (§6.10)**.
 Each screen gets a one-paragraph behavior spec + reference paths to old
 implementations when the implementation starts (kept in the per-milestone
 checklists).
@@ -531,8 +608,8 @@ never wraps to a second line** (a wrapped tab pushes the other tabs down,
 which is the bug being fixed).
 
 **Artist page — fixed section order (owner decision, all platforms):**
-biography (truncated) + **"View on Last.fm" link, rendered only when the
-server returns `lastFmUrl`** → top songs → **albums, chronological, newest
+biography (truncated) + optional external URL link (rendered only when the
+server returns `lastFmUrl` / external URL; omitted otherwise) → top songs → **albums, chronological, newest
 → oldest** → **singles & EPs in their own section** — split from albums by
 the album's `releaseTypes` metadata: any album tagged `single` or `ep`
 (case-insensitive) is a single/EP; same rule as the old apps (`Dino`
@@ -574,6 +651,268 @@ platform, including the cast/car media libraries.
 - **Local-only playlists** (offline, not on server): **MAYBE — not in v1
   scope** (owner: "keep it a maybe, not adding"). If requested later, the
   persistence layer (§4.5) just needs one table; no rework expected.
+
+### 6.9 Server admin (standalone surface — delta v1.1)
+
+The full admin panel is a **native client surface** (mockup §16b). It is
+**the same admin panel the Onzoku server serves at `/admin/`** — one panel,
+two hosts, no logic in the panel; the client is the native host (Onzoku spec
+§8).
+
+- **Entry:** Settings → [server] detail page → **Server admin** — the only
+  entry point, no permanent nav item. Shown **only when** the server
+  advertises the **`onzoku/v1`** extension (§4.3) **and** the account is
+  `isAdmin`; on any other server there is no admin surface anywhere in the
+  app.
+- **Standalone surface (Jellyfin-style):** the app shell (sidebar/tabs,
+  mini player) is *not* behind it; playback keeps going in the background.
+  **Back / Exit admin returns to the client exactly where you left off.**
+- **Areas — all seven, same names and order on every host:**
+  **Overview** (server info, vitals, live scan status) · **Scan**
+  (per-library status, trigger; Pause/Trigger state-paired) · **Users** ·
+  **Keys** (API keys: create / list / revoke, label + optional expiry) ·
+  **Integrations** (ListenBrainz link/unlink/sync + MusicBrainz enrichment) · **Transcode**
+  (profiles + per-user/per-client overrides) · **Logs** (full server log
+  viewer — level filter · text search · auto-refresh · `.log` download;
+  identical layout to the web host, no "View all" step).
+- **Chrome:** the panel's chrome — sidebar with **Onzoku logo on top,
+  ‹ Exit admin row below it**, area nav, server chip (name + version) in
+  the footer — identical to the web host; exit is host-provided (client:
+  back to the app; web: server root). At phone width the sidebar becomes
+  horizontal segments under the back header (back = exit).
+- **Data:** the standard Subsonic admin endpoints + Onzoku-namespaced
+  `onzoku/*` endpoints (Onzoku spec §8.2) — the client renders responses; all
+  admin logic is server-side.
+
+### 6.10 Diagnostics & app logs (delta v1.1)
+
+Settings → **Diagnostics** → **App logs** (mockup §12).
+
+- **Client app logs** — a separate thing from the server log viewer: a
+  **drift-backed ring buffer in the app** (recent entries, capped),
+  **filter All / Warn / Error** (same labels as the server viewer),
+  **clear**, **export** via OS share sheet with app + OS + server versions
+  attached. Visible to all users; no admin needed. The server never sees
+  them except in bug-report exports.
+- **Mobile:** compact rows (time + level + message, truncated with
+  expand), filter segments, clear + share buttons.
+- **Desktop/tablet:** denser — full timestamps, untruncated messages,
+  save-file dialog instead of a share sheet.
+- **No search box, no component filter** on app logs (decision #31).
+
+### 6.11 Quick picks & instant mix (delta v1.2)
+
+One feature, two entry points: the **Quick picks** Home row (§6.4) and a
+**Radio** action on any track / album / artist (context menu §6.2 +
+album/artist detail). Both use the same **optimistic playback** mechanics
+(§5.2): the seed plays at press time, the 30–50-track queue lands behind
+it while the user is already listening.
+
+- **1.0 = client-side pick generator** (works against *any* OpenSubsonic
+  server — no new endpoint required):
+  - **Fixed recipes:** **For you** (time-decayed per-user `playCount` +
+    star boost, from the per-user song/album stats the server already
+    returns) · **Fresh** (recently added) · **Rewind** (most played) ·
+    **Deep cuts** (low play count / high rating) · mood recipes such as
+    **Chill / Focus** (tag + `bpm` affinity when tagged).
+  - **Daily seed** (date + user hash) — the list is stable within a day,
+    changes at midnight.
+  - Card = label + **2×2 cover collage**; tap → the card's seed track
+    starts playing immediately, queue spliced behind it.
+  - **Cold start** (no listening history yet): falls back to genres +
+    recently added.
+- **Moods:** when the server returns a `moods` field on track/album
+  objects (Onzoku/Navidrome shape), render them as chips on detail screens
+  and use them as the input for the mood recipes (Onzoku populates it from
+  tags/genre in 1.0, AcousticBrainz/AudioMuse enrichment post-1.0 — Onzoku
+  spec §5.2/§5.8/§13).
+- **Onzoku upgrade path (P2, server advertises `sonicSimilarity` /
+  `onzoku/v1 getQuickPicks` — Onzoku spec §13):** picks and queues become
+  **server-computed** (Onzoku listening stats + AudioMuse sonic similarity),
+  making the row cross-device consistent; the client recipe demotes to
+  **fallback for unlinked servers and request failures**.
+- **The UI is identical either way** — picks render the same, only the
+  queue source changes (server-computed vs local heuristic). No
+  server-specific code in the row itself. When the server source is
+  active, mixes are fresh per press (Onzoku overscans and samples per
+  request — Onzoku spec §13); pick cards stay daily-stable.
+- **Build:** with M2 step 6 (instant mix / similar tracks).
+
+### 6.12 Music upload (delta v1.3)
+
+`upload.view` (standard OpenSubsonic; Onzoku implements it at M6,
+Onzoku spec §5.9). Deliberately light — a file-transfer convenience, not
+a library feature:
+
+- **Entry points:** folder context menu **"Upload files…"** everywhere a
+  folder is shown (file manager, artist/album views), plus **drag & drop
+  of audio files onto a folder** on desktop (uploads into that folder).
+- **Gating:** the action appears only when the server supports
+  `upload.view` (feature-detect once per server, cached with the server's
+  capabilities); against servers without it the action is hidden, never
+  a dead button.
+- **Flow:** pick files → multipart upload with per-file progress (small
+  queue, sequential) → per-file success/failure (bad extension, over
+  server cap, network drop). On success the file appears in the library
+  — the server ingests it immediately, the client just refreshes the
+  affected folder.
+- **Destination (delta v1.10):** defaults to the caller's own upload
+  library (no `sid`); a picked music folder is sent as its **library
+  id** and Onzoku resolves it to that library's root (per-user
+  `Uploads/<user>/` for shared libraries). The dialog never sends a
+  library id as a folder id.
+- **Formats:** the server's scanner whitelist is the arbiter; the client
+  offers any audio extension and shows the server's error otherwise.
+
+### 6.13 Lyrics rendering engine (delta v1.4)
+
+The enhanced-lyrics renderer is **frozen to the behavior of the reference
+implementation** — the songLyrics v2 test page (`onzoku/tools/lyrics-test.html`
+in the Onzoku repo). It is a behavioral reference exactly like the old apps:
+the app reproduces its timing model, state machine, and interactions; its
+**constants are locked** in the table below. Visual treatment follows §6.1
+tokens + the mockups (the test page's fonts/palette are *not* normative);
+placement follows §6.2 (full-screen section on compact, tabbed panel on
+wide).
+
+**Locked constants (from the reference page):**
+
+| Constant | Value | Meaning |
+|---|---|---|
+| `LEAD_MS` | 70 | highlight leads the voice — time base `t = audioMs + entry.offset + manualOffset + 70` |
+| `FILL_SPEED` | 1.6 | a word's fill finishes early (`f = min(1, (t−start)·1.6/span)`) so the next word never waits on the last |
+| `SWEET_MS` | 1000 | cap on the sweep span of a real word cue |
+| `LINGER` | 1200 | a line stays active up to 1.2 s past its end, clamped to the next line's start |
+| `SCROLL_MS` | 160 | auto-scroll centering duration (cubic ease-out) |
+| `SCROLL_RESUME` | 2500 | auto-scroll re-engages 2.5 s after a user scroll |
+| `CUE_MIN_SPAN` | 50 | minimum span for a word fill |
+| `CUE_TAIL` | 1500 | a last cue with unknown end falls back to `start + 1500` |
+| `LINE_TAIL` | 2000 | a line-level end with no next line falls back to `start + 2000` |
+| `GLOW_FADE` | 500 | the glow fades out 0.5 s after a word's fill completes |
+| `SWEET_HOLD_MS` | 800 | line-level (synthetic) glow: held this long after the instant full-line highlight, then fades `GLOW_FADE` |
+
+**Preparation (pure logic, unit-tested; the entry is never mutated):**
+- `cueLine` entries map to `line` by `index`. Several cueLines may
+  share one index (multi-agent): the line then carries one column per
+  cueLine (see **Multi-agent** below).
+- Line start: `line.start`, else the mapped `cueLine.start`.
+- Missing cue ends are derived: a cue ends where the next cue starts; the
+  last cue of a line runs to `CUE_TAIL` (or the line's known end when
+  later).
+- Missing line ends are derived: the next synced line's start, else
+  `start + LINE_TAIL`.
+- **Line-level (no cue) lines get one synthetic whole-line cue**
+  (start → derived end, trimmed value, flagged as synthetic). They do
+  not sweep: at the cue's start the whole line is highlighted at once
+  (full sung color); the glow is then held `SWEET_HOLD_MS` and fades
+  `GLOW_FADE` (same fade as a finished word) — no left-to-right fill,
+  no `SWEET_LINE_MS` cap (delta v1.6; the old capped sweep is gone).
+  The derived end still bounds the window, so a line's highlight ends
+  with the voice, not across the instrumental gap.
+- Word mode (`hasCues`) = the entry carries `cueLine`.
+
+**Multi-agent (delta v1.5):** a word-synced track can attribute lines
+to several voices (`agents[]` + `agentId` on `cueLine`, `role:"bg"` on
+backing-vocal cueLines — the server contract is Onzoku spec delta
+v1.18). A solo track carries neither field; then none of this applies
+(one column, no labels).
+- **Columns:** the `cueLine`s sharing an index are the line's columns,
+  the `main` agent's column first; a line with no `cueLine` at all is a
+  single column of its own `line` value. Each column sweeps its own
+  cues with the same word-fill rules above.
+- **Grid (shared lines):** a line with more than one non-`bg` cued
+  column renders as a grid — the columns sit side by side (the
+  reference is 1fr/1fr, 2.5 em gap; the app's layout follows §6.1
+  tokens), each column sweeping independently. In a grid line, a
+  column whose agent is not singing at `t` is dimmed (idle); the
+  singing column(s) stay at full weight.
+- **Sides (zones, delta v1.8):** the `main` agent (v1 — the song's
+  main artist; the server emits `agents[]` in the track's credit
+  order, Onzoku delta v1.20) renders on side 0 (left). The v1000 group
+  agent (lrc.red's ensemble choruses — everyone singing at once)
+  renders on side 1 (middle, centered); every other voice — features
+  (v2+) and other group ids (v2000+), whose semantics are not
+  documented — renders on side 2 (right). First appearance in the
+  lyrics and line counts do not matter. A line owned by a single
+  agent takes that agent's side (a side-1 line is a centered whole
+  line, a side-2 line a right-aligned whole line, not a grid); a line
+  shared by several agents is a grid and stays left; a line with no
+  owning agent inherits the previous line's side.
+- **Backing sub-lines:** a line whose single column is `role:"bg"` is
+  a sub-line, never a grid column — it renders stacked under its
+  parent line (centered when on side 1, right-aligned when on side 2).
+  Its active window is its
+  own end + 400 ms, and the other lines' next-line-start clamp skips
+  bg sub-lines (a sub-line starts inside its parent's span and never
+  shortens the parent's window).
+- **Agent name labels:** an agent's `name` is shown once, at the
+  agent's first line — and only when that line is a grid or off side 0
+  (a side-0 solo-side line needs no label). When the source carries no
+  names the labels are simply absent — never invented.
+- **Owner tests (M2 step 5):** a two-agent word-synced track
+  side-by-side with the reference page — grid split at the shared
+  line, zone assignment (main agent left, v1000 group centered,
+  features right, inherited zones), bg
+  sub-lines stacked and aligned to their parent's zone,
+  idle dimming of the non-singing column, agent labels once each; a
+  solo word-synced track stays a single column with no labels.
+
+**Per-frame tick (runs only while playing — zero idle cost; one-shot
+ticks on pause/seek keep the pane correct when the loop is not running):**
+- Line state machine `future / active / past`; a line is active until
+  `max(end, min(end + LINGER, nextStart))`.
+  - Entering `past`: **settle** — all its words marked sung/dim and the
+    fill vars cleared; without this a word frozen mid-sweep would keep
+    showing half-lit on a dimmed past line.
+  - Entering `future` (seek back): **reset** — words back to pristine.
+- Active words: left→right fill from `start` to `end` with
+  `span = max(CUE_MIN_SPAN, min(end−start, sweet))`; the word's trailing
+  space stays outside the word span so the fill edge lands on the glyph;
+  a glow (a shadow copy of the word) reveals up to the fill edge and
+  fades `GLOW_FADE` after the fill completes; sung words stay lit,
+  upcoming words dim.
+- Focus (last line with `start <= t`) drives auto-scroll: center the line
+  in `SCROLL_MS`; auto-scroll is suspended while the user scrolls and
+  re-engages after `SCROLL_RESUME`.
+- **Tap-to-seek:** tapping a line (or a word within it) seeks playback
+  to the line's (word's) start and resumes playback if paused.
+
+**Entry selection:** with multiple `structuredLyrics` entries, prefer
+`kind=main`; keep the owner's prior selection when it still exists; a
+selector is offered when more than one entry exists (as on the reference
+page).
+
+**Effective mode is visible in the view:** word-level (real `cueLine`) /
+line-level (LRC, synthetic sweep) / unsynced (plain text — no highlight,
+no auto-scroll) / none / error. Line types render as section chips;
+instrumental sections dimmed (§2.1).
+
+**Flutter mapping (implementation notes, not behavior):** preparation +
+tick math live in `core/` as pure functions, unit-tested against the
+reference page's pure section as the oracle; the view runs a `Ticker`
+only during playback; the per-word fill is a per-word `ShaderMask`
+(gradient stop at the fill fraction); the glow is a masked shadow-text
+layer; auto-scroll is `ScrollController.animateTo` (easeOutCubic,
+`SCROLL_MS`).
+
+**Conformance (diagnostics, §6.10):** a pure check per entry — byte
+offsets (0-based, inclusive) index exactly `cue.value` inside
+`cueLine.value`, and `cue.end` is all-or-nothing within each cueLine —
+surfaced in the diagnostics view the way the reference page's readout
+does.
+
+**Manual offset:** the lyrics view exposes a manual sync offset (ms,
+step 50; positive = lyrics appear sooner) applied on top of
+`entry.offset`, as the reference page's offset input; session-scoped
+(persistence undecided — revisit in M2 if requested).
+
+**Owner tests (M2 step 5):** karaoke sweep side-by-side with the
+reference page on the same track + server (word timing, fill cadence,
+glow); line-level instant full-line highlight (no sweep) on a track with long gaps; settle/reset on
+forward seek, seek-back, and pause; auto-scroll hand-off on user scroll
+and re-engagement; tap-to-seek at line and word level; the offset
+control shifting the whole display; entry selector on a multi-language
+track.
 
 ---
 
@@ -633,12 +972,15 @@ milestone where mobile surface is touched.
 4. Server queue sync (save/load, 30s, restore-on-launch; **load-not-submit on open, server queue wins** — §5.2 policy)
 5. Lyrics (synced + unsynced + **enhanced `songLyrics` rendering** — line
    types, karaoke where v2 available; full-screen sections on compact,
-   panel on wide; auto-scroll, comfortable text size)
-6. Instant mix / similar tracks
+   panel on wide; auto-scroll, comfortable text size; **rendering engine
+   per §6.13 (delta v1.4)** — frozen reference test-page behavior)
+6. Instant mix / similar tracks (**+ Quick picks row + Radio action —
+    §6.11, optimistic playback §5.2**)
 7. Auto-extend queue
 8. Sleep timer
 9. Scan library + **status view**
 10. Network-adaptive quality (seamless rules, status chip)
+11. Music upload (§6.12 — requires a server that supports `upload.view`)
 - **Owner tests:** one checklist item at a time, in order.
 
 ### M3 — Desktop platform layer
@@ -651,31 +993,31 @@ milestone where mobile surface is touched.
   available).
 
 ### M4 — Android core (dev + release app IDs)
-1. `just_audio`/`audio_service` engine swap; background audio
-2. Media notification + lock screen + media buttons
-3. Playback while screen off; battery behavior
-4. Mobile shell pass: navigation feel, gestures, haptics
+1. `just_audio`/`audio_service` engine swap; background audio + `audio_session` interruption/becoming-noisy handling
+2. Media notification + lock screen + media buttons (`MobileAudioPlayerService` queue/MediaItem sync + local `file://` audio & cover support)
+3. Deep links (`dino://` & `dinodev://`) via `MainActivity` `kikite/deeplink` channel + `deep_link.dart`
+4. Mobile shell pass: MiniPlayer horizontal swipe next/prev, mobile haptics
 5. Tablet + foldable emulator passes (all breakpoints)
 - **Owner tests:** background playback, lock-screen controls, notification
   correctness, fold/unfold behavior on emulators.
 
 ### M5 — Chromecast
-- `google_cast` integration (spike first: plugin maturity, local receiver).
-- Cast session lifecycle; metadata/volume/seek mirroring.
-- **Local-file casting** via embedded HTTP server (downloaded tracks +
-  covers), correct MIME types.
+- `flutter_chrome_cast` cross-platform bridge (`CastBridge` / `CastController`, conditional `dart:io` import + mobile OS guard so desktop/Web remain isolated).
+- Cast session lifecycle; metadata/volume/seek/queue mirroring + local <-> Cast playback handoff (`PlaybackController`).
+- **Local-file casting** via embedded `LocalCastServer` HTTP relay (downloaded tracks + cached covers), `audio/*` & `image/*` MIME types, and HTTP `Range` (`206 Partial Content`).
+- Multi-device picker (`showCastSheet`) wired to expanded player Cast controls.
 - **Owner tests:** cast live tracks; cast downloaded tracks (incl. covers);
   cast → back to local mid-playback; multi-device picker.
 
 ### M6 — Offline (mobile)
-1. Downloader (tracks/albums/playlists), resume, concurrency, disk cap
-2. Downloads screen + cache manager
-3. Offline playback + offline lyrics/backfill
-4. Offline notification/cast correctness (owner's known pain point)
+1. Downloader (`DownloadManager` + `DownloadStorage` concurrent queue, HTTP `206` `.part` resume, Drift v2 `downloaded_tracks` & `download_containers` tables, LRU storage-cap eviction)
+2. `DownloadsScreen` + cache manager + Settings storage cap controls + QAM/Detail Download actions
+3. Offline playback (`DOWNLOADED` chip) + offline cached covers (`CoverArtView`) + offline lyrics caching/backfill (`trackLyricsProvider`)
+4. Offline local-file casting via `LocalCastServer`
 - **Owner tests:** airplane-mode playback, download resume after kill,
   cache eviction, cast while offline.
 
-### M7 — Android Auto (+ CarPlay best-effort)
+### M7 — Android Auto (+ CarPlay best-effort) *(Deferred)*
 - **Android Auto:** spike referencing **Finamp's** Flutter approach (Media3
   based); implement, or document fallback if nothing workable.
 - CarPlay: best-effort only (open door — no iOS test device); enable if the
@@ -693,7 +1035,7 @@ milestone where mobile surface is touched.
 
 ### M9 — Cut-over → 1.0.0
 - Polish pass, code-debt file for the new repo, changelog.
-- Client names `Greenfield Mobile/Desktop/Web`; deep links live; CI full
+- Client names `Kikite Mobile/Desktop/Web`; deep links live; CI full
   matrix.
 - Archive `dino-desktop`; rename `Dino` → `dino-mobile` and archive both;
   README pointers.
@@ -735,7 +1077,7 @@ checklists per milestone (the owner is the functional tester).
 | **Settings model** | Defaults, migration/versioning, per-server vs global scoping |
 | **Downloader** | Concurrency limits, resume metadata, disk-cap eviction order |
 | **Quality selector** | Network-tier rules, seamless next-track application, chip state |
-| **Lyrics parser** | LRC timing edge cases (multi-timestamp lines, offsets, seek tolerance), unsynced fallback |
+| **Lyrics** | LRC timing edge cases (multi-timestamp lines, offsets, seek tolerance), unsynced fallback; **rendering engine (delta v1.4)** — preparation (missing-end derivation, synthetic line cue), multi-agent columns / sides / sub-lines (delta v1.5), line windows + settle/reset transitions, fill fraction + SWEET caps, tap-to-seek targets, byte-offset / cue-end conformance |
 | **Scan-status** | Polling state machine (running/done/error) |
 
 - Property-based tests (Dart `test` + seeded generators) for shuffle and
@@ -789,7 +1131,7 @@ checklists per milestone (the owner is the functional tester).
 6. Visualizer placement in the full player: undecided — resolved by the M1
    spike (feasibility + placement together).
 7. **Final naming** (app name, repo name, `dino://` scheme, client names) —
-   to be settled together with the Lyra server project's naming; all
+   to be settled together with the Onzoku server project's naming; all
    identity values above are provisional until then.
 8. UI visual review cadence — resolved iteratively against running M0 builds
    (§6 collaboration note).

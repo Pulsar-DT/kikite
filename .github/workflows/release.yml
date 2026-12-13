@@ -1,0 +1,197 @@
+name: Release
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Release version without leading v (e.g. 1.0.0)"
+        required: true
+        type: string
+      build_docker:
+        description: "Build and push Web Docker image to GHCR"
+        required: false
+        default: true
+        type: boolean
+
+permissions:
+  contents: write
+  packages: write
+
+env:
+  FLUTTER_VERSION: "3.50.1"
+
+jobs:
+  meta:
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.vars.outputs.version }}
+      tag: ${{ steps.vars.outputs.tag }}
+    steps:
+      - id: vars
+        run: |
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            ver="${{ inputs.version }}"
+            ver="${ver#v}"
+          else
+            ver="${GITHUB_REF_NAME#v}"
+          fi
+          echo "version=$ver" >> "$GITHUB_OUTPUT"
+          echo "tag=v$ver" >> "$GITHUB_OUTPUT"
+
+  analyze_and_test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          channel: stable
+      - run: flutter pub get
+      - run: flutter analyze
+      - run: flutter test
+
+  build_android:
+    needs: [meta, analyze_and_test]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          channel: stable
+      - run: flutter pub get
+      - run: |
+          ver="${{ needs.meta.outputs.version }}"
+          flutter build apk --release --build-name="$ver"
+          flutter build apk --release --split-per-abi --build-name="$ver"
+          mkdir -p dist
+          cp build/app/outputs/flutter-apk/app-release.apk "dist/kikite-v${ver}-android.apk"
+          cp build/app/outputs/flutter-apk/app-arm64-v8a-release.apk "dist/kikite-v${ver}-android-arm64.apk"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dist-android
+          path: dist/*
+
+  build_linux:
+    needs: [meta, analyze_and_test]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          sudo apt-get update
+          sudo apt-get install -y clang cmake ninja-build pkg-config libgtk-3-dev libsqlite3-dev libmpv-dev mpv
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          channel: stable
+      - run: flutter pub get
+      - run: |
+          ver="${{ needs.meta.outputs.version }}"
+          flutter build linux --release --build-name="$ver"
+          mkdir -p dist
+          tar -czf "dist/kikite-v${ver}-linux-x64.tar.gz" -C build/linux/x64/release/bundle .
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dist-linux
+          path: dist/*
+
+  build_windows:
+    needs: [meta, analyze_and_test]
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - shell: pwsh
+        run: choco install unzip -y
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          channel: stable
+      - run: flutter pub get
+      - shell: pwsh
+        run: |
+          $ver = "${{ needs.meta.outputs.version }}"
+          flutter build windows --release --build-name="$ver"
+          New-Item -ItemType Directory -Force -Path dist | Out-Null
+          Compress-Archive -Path "build\windows\x64\runner\Release\*" -DestinationPath "dist\kikite-v$ver-windows-x64.zip" -Force
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dist-windows
+          path: dist/*
+
+  build_web:
+    needs: [meta, analyze_and_test]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          channel: stable
+      - run: flutter pub get
+      - run: |
+          ver="${{ needs.meta.outputs.version }}"
+          echo 'window.__KIKITE_SETTINGS__ = {};' > web/settings.js
+          flutter build web --release --build-name="$ver"
+          mkdir -p dist
+          tar -czf "dist/kikite-v${ver}-web.tar.gz" -C build/web .
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dist-web
+          path: dist/*
+
+  docker_web:
+    needs: [meta, build_web]
+    if: github.event_name != 'workflow_dispatch' || inputs.build_docker
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: dist-web
+          path: dist
+      - run: |
+          mkdir -p build/web
+          tar -xzf dist/*-web.tar.gz -C build/web
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: web/Dockerfile
+          push: true
+          tags: |
+            ghcr.io/rapidfuge/kikite:latest
+            ghcr.io/rapidfuge/kikite:${{ needs.meta.outputs.tag }}
+
+  publish_release:
+    needs: [meta, build_android, build_linux, build_windows, build_web]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+          pattern: dist-*
+          merge-multiple: true
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          tag="${{ needs.meta.outputs.tag }}"
+          notes_file="CHANGELOG.md"
+          if [ ! -s "$notes_file" ]; then
+            echo "Release $tag" > release-notes.md
+            notes_file="release-notes.md"
+          fi
+          gh release create "$tag" artifacts/* \
+            --target "${{ github.sha }}" \
+            --title "Kikite $tag" \
+            --notes-file "$notes_file"

@@ -1,0 +1,1924 @@
+import 'package:flutter/foundation.dart';
+
+/// Auth credential strategies supported across all platforms.
+enum AuthMode {
+  apiKey('apiKey', 'API Token'),
+  token('token', 'Username & Password'),
+  legacy('legacy', 'Legacy u/p');
+
+  const AuthMode(this.id, this.label);
+  final String id;
+  final String label;
+
+  static AuthMode fromId(String? id) => values.firstWhere(
+    (e) => e.id == id,
+    orElse: () => AuthMode.apiKey,
+  );
+}
+
+/// Configured server profile persisted in Drift.
+@immutable
+class ServerConfig {
+  const ServerConfig({
+    required this.id,
+    required this.name,
+    required this.baseUrl,
+    required this.authMode,
+    required this.credential,
+    this.username = '',
+    this.isActive = false,
+    this.isAdmin = false,
+    this.serverType = '',
+    this.serverVersion = '',
+    this.onzokuVersion = '',
+    this.extensions = const [],
+  });
+
+  final String id;
+  final String name;
+  final String baseUrl;
+  final AuthMode authMode;
+  final String username;
+  final String credential;
+  final bool isActive;
+  final bool isAdmin;
+  final String serverType;
+  final String serverVersion;
+  final String onzokuVersion;
+  final List<OpenSubsonicExtension> extensions;
+
+  bool get isOnzoku =>
+      onzokuVersion.isNotEmpty ||
+      extensions.any((e) {
+        final lower = e.name.toLowerCase();
+        return lower == 'onzoku' || lower == 'onzoku/v1';
+      }) ||
+      serverType.toLowerCase().contains('onzoku');
+
+  bool supportsExtension(String name, {int? minVersion}) {
+    for (final ext in extensions) {
+      if (ext.name.toLowerCase() == name.toLowerCase()) {
+        if (minVersion == null) return true;
+        return ext.versions.any((v) => v >= minVersion);
+      }
+    }
+    return false;
+  }
+
+  /// Returns whether extension [name] (optionally >= [minVersion]) is enabled.
+  /// When [extensions] is empty (classic server without `getOpenSubsonicExtensions`),
+  /// returns [fallbackWhenEmpty].
+  bool extensionEnabledFor(
+    String name, {
+    int? minVersion,
+    bool fallbackWhenEmpty = true,
+  }) {
+    if (extensions.isEmpty) return fallbackWhenEmpty;
+    return supportsExtension(name, minVersion: minVersion);
+  }
+
+  /// Sole gate for the native Server admin surface.
+  bool get canOpenAdmin => isOnzoku && isAdmin;
+
+  ServerConfig copyWith({
+    String? id,
+    String? name,
+    String? baseUrl,
+    AuthMode? authMode,
+    String? username,
+    String? credential,
+    bool? isActive,
+    bool? isAdmin,
+    String? serverType,
+    String? serverVersion,
+    String? onzokuVersion,
+    List<OpenSubsonicExtension>? extensions,
+  }) => ServerConfig(
+    id: id ?? this.id,
+    name: name ?? this.name,
+    baseUrl: baseUrl ?? this.baseUrl,
+    authMode: authMode ?? this.authMode,
+    username: username ?? this.username,
+    credential: credential ?? this.credential,
+    isActive: isActive ?? this.isActive,
+    isAdmin: isAdmin ?? this.isAdmin,
+    serverType: serverType ?? this.serverType,
+    serverVersion: serverVersion ?? this.serverVersion,
+    onzokuVersion: onzokuVersion ?? this.onzokuVersion,
+    extensions: extensions ?? this.extensions,
+  );
+
+  @override
+  bool operator ==(Object other) {
+    if (identical(this, other)) return true;
+    if (other is! ServerConfig) return false;
+    return id == other.id &&
+        name == other.name &&
+        baseUrl == other.baseUrl &&
+        authMode == other.authMode &&
+        username == other.username &&
+        credential == other.credential &&
+        isActive == other.isActive &&
+        isAdmin == other.isAdmin &&
+        serverType == other.serverType &&
+        serverVersion == other.serverVersion &&
+        onzokuVersion == other.onzokuVersion &&
+        extensionListsEqual(extensions, other.extensions);
+  }
+
+  @override
+  int get hashCode => Object.hash(
+    id,
+    name,
+    baseUrl,
+    authMode,
+    username,
+    credential,
+    isActive,
+    isAdmin,
+    serverType,
+    serverVersion,
+    onzokuVersion,
+    Object.hashAll(extensions),
+  );
+}
+
+@immutable
+class OpenSubsonicExtension {
+  const OpenSubsonicExtension({required this.name, required this.versions});
+
+  final String name;
+  final List<int> versions;
+
+  factory OpenSubsonicExtension.fromJson(Map<String, dynamic> json) {
+    final raw = json['versions'] as List<dynamic>? ?? const [];
+    return OpenSubsonicExtension(
+      name: _asString(json['name']),
+      versions: raw.map(_asInt).where((v) => v > 0).toList(),
+    );
+  }
+
+  Map<String, dynamic> toJson() => {'name': name, 'versions': versions};
+
+  @override
+  bool operator ==(Object other) {
+    if (identical(this, other)) return true;
+    if (other is! OpenSubsonicExtension) return false;
+    if (name != other.name || versions.length != other.versions.length) {
+      return false;
+    }
+    for (var i = 0; i < versions.length; i++) {
+      if (versions[i] != other.versions[i]) return false;
+    }
+    return true;
+  }
+
+  @override
+  int get hashCode => Object.hash(name, Object.hashAll(versions));
+}
+
+bool extensionListsEqual(
+  List<OpenSubsonicExtension> a,
+  List<OpenSubsonicExtension> b,
+) {
+  if (a.length != b.length) return false;
+  for (var i = 0; i < a.length; i++) {
+    if (a[i] != b[i]) return false;
+  }
+  return true;
+}
+
+@immutable
+class ServerProbeResult {
+  const ServerProbeResult({
+    required this.serverType,
+    required this.serverVersion,
+    required this.openSubsonic,
+    required this.extensions,
+    required this.isAdmin,
+    required this.resolvedUsername,
+  });
+
+  final String serverType;
+  final String serverVersion;
+  final bool openSubsonic;
+  final List<OpenSubsonicExtension> extensions;
+  final bool isAdmin;
+  final String resolvedUsername;
+
+  String get onzokuVersion {
+    for (final ext in extensions) {
+      final lower = ext.name.toLowerCase();
+      if (lower == 'onzoku/v1' || lower == 'onzoku') {
+        return ext.versions.isEmpty ? '1' : ext.versions.first.toString();
+      }
+    }
+    return '';
+  }
+}
+
+@immutable
+class ArtistRef {
+  const ArtistRef({required this.id, required this.name});
+
+  final String id;
+  final String name;
+
+  factory ArtistRef.fromJson(Map<String, dynamic> json) => ArtistRef(
+        id: _asString(json['id']),
+        name: _asString(json['name']),
+      );
+
+  Map<String, dynamic> toJson() => {'id': id, 'name': name};
+}
+
+List<ArtistRef> _parseArtistRefs(dynamic raw) {
+  if (raw is! List) return const [];
+  final out = <ArtistRef>[];
+  final seen = <String>{};
+  for (final item in raw) {
+    if (item is Map<String, dynamic>) {
+      final ref = ArtistRef.fromJson(item);
+      if (ref.name.isEmpty && ref.id.isEmpty) continue;
+      final key = '${ref.id}|${ref.name.toLowerCase()}';
+      if (seen.add(key)) out.add(ref);
+    }
+  }
+  return out;
+}
+
+String _formatArtistsList(List<ArtistRef> artists) {
+  if (artists.isEmpty) return '';
+  if (artists.length == 1) return artists.first.name;
+  if (artists.length == 2) {
+    return '${artists[0].name} & ${artists[1].name}';
+  }
+  final prefix = artists
+      .sublist(0, artists.length - 1)
+      .map((a) => a.name)
+      .join(', ');
+  return '$prefix & ${artists.last.name}';
+}
+
+String _resolveFormattedArtist({
+  required String displayArtist,
+  required List<ArtistRef> artists,
+  required String fallbackArtist,
+}) {
+  if (displayArtist.trim().isNotEmpty) return displayArtist.trim();
+  if (artists.isNotEmpty) return _formatArtistsList(artists);
+  if (fallbackArtist.trim().isNotEmpty) return fallbackArtist.trim();
+  return '';
+}
+
+@immutable
+class Album {
+  const Album({
+    required this.id,
+    required this.name,
+    required this.artist,
+    this.artistId = '',
+    this.artists = const [],
+    this.displayArtist = '',
+    this.coverArt = '',
+    this.songCount = 0,
+    this.duration = 0,
+    this.year = 0,
+    this.genre = '',
+    this.playCount = 0,
+    this.userRating = 0,
+    this.starred = '',
+    this.releaseDate = '',
+    this.originalReleaseDate = '',
+    this.releaseTypes = const [],
+    this.recordLabels = const [],
+    this.version = '',
+    this.explicitStatus = '',
+    this.moods = const [],
+    this.songs = const [],
+  });
+
+  final String id;
+  final String name;
+  final String artist;
+  final String artistId;
+  final List<ArtistRef> artists;
+  final String displayArtist;
+  final String coverArt;
+  final int songCount;
+  final int duration;
+  final int year;
+  final String genre;
+  final int playCount;
+  final int userRating;
+  final String starred;
+  final String releaseDate;
+  final String originalReleaseDate;
+  final List<String> releaseTypes;
+  final List<String> recordLabels;
+  final String version;
+  final String explicitStatus;
+  final List<String> moods;
+  final List<Track> songs;
+
+  String get formattedArtist => _resolveFormattedArtist(
+        displayArtist: displayArtist,
+        artists: artists,
+        fallbackArtist: artist,
+      );
+
+  List<ArtistRef> get navigableArtists {
+    if (artists.isNotEmpty) return artists;
+    if (artistId.isNotEmpty || artist.isNotEmpty) {
+      return [ArtistRef(id: artistId, name: artist)];
+    }
+    return const [];
+  }
+
+  /// Singles & EPs split rule: case-insensitive 'single' or 'ep'.
+  bool get isSingleOrEp => releaseTypes.any((rt) {
+    final lower = rt.trim().toLowerCase();
+    return lower == 'single' || lower == 'ep';
+  });
+
+  String get displayReleaseDate {
+    if (releaseDate.isNotEmpty) return releaseDate;
+    if (originalReleaseDate.isNotEmpty) return originalReleaseDate;
+    if (year > 0) return year.toString();
+    return '';
+  }
+
+  /// Chronological sort key (YYYY-MM-DD lexical compatible).
+  String get sortDateKey {
+    if (releaseDate.isNotEmpty) return releaseDate;
+    if (originalReleaseDate.isNotEmpty) return originalReleaseDate;
+    if (year > 0) return year.toString().padLeft(4, '0');
+    return '';
+  }
+
+  factory Album.fromJson(Map<String, dynamic> json) {
+    final songList = json['song'] as List<dynamic>? ?? const [];
+    final labelsRaw = json['recordLabels'] as List<dynamic>? ?? const [];
+    final typesRaw = json['releaseTypes'] as List<dynamic>? ?? const [];
+    final moodsRaw = json['moods'] as List<dynamic>? ?? const [];
+    return Album(
+      id: _asString(json['id']),
+      name: _asString(json['name']).isNotEmpty
+          ? _asString(json['name'])
+          : _asString(json['title']),
+      artist: _asString(json['artist']),
+      artistId: _asString(json['artistId']),
+      artists: _parseArtistRefs(json['artists']),
+      displayArtist: _asString(json['displayArtist']),
+      coverArt: _asString(json['coverArt']),
+      songCount: _asInt(json['songCount']),
+      duration: _asInt(json['duration']),
+      year: _asInt(json['year']),
+      genre: _asString(json['genre']),
+      playCount: _asInt(json['playCount']),
+      userRating: _asInt(json['userRating']),
+      starred: _asString(json['starred']),
+      releaseDate: _formatItemDate(json['releaseDate']),
+      originalReleaseDate: _formatItemDate(json['originalReleaseDate']),
+      releaseTypes: typesRaw.map(_asString).where((s) => s.isNotEmpty).toList(),
+      recordLabels: labelsRaw
+          .map(
+            (e) => e is Map<String, dynamic>
+                ? _asString(e['name'])
+                : _asString(e),
+          )
+          .where((s) => s.isNotEmpty)
+          .toList(),
+      version: _asString(json['version']),
+      explicitStatus: _asString(json['explicitStatus']),
+      moods: moodsRaw.map(_asString).where((s) => s.isNotEmpty).toList(),
+      songs: songList.whereType<Map<String, dynamic>>().map(Track.fromJson).toList(),
+    );
+  }
+}
+
+@immutable
+class Artist {
+  const Artist({
+    required this.id,
+    required this.name,
+    this.albumCount = 0,
+    this.coverArt = '',
+    this.artistImageUrl = '',
+    this.starred = '',
+    this.disambiguation = '',
+    this.albums = const [],
+  });
+
+  final String id;
+  final String name;
+  final int albumCount;
+  final String coverArt;
+  final String artistImageUrl;
+  final String starred;
+  final String disambiguation;
+  final List<Album> albums;
+
+  String get preferredCoverId {
+    if (coverArt.isNotEmpty) return coverArt;
+    if (artistImageUrl.startsWith('http://') ||
+        artistImageUrl.startsWith('https://')) {
+      return artistImageUrl;
+    }
+    return id.isNotEmpty ? 'ar-$id' : '';
+  }
+
+  factory Artist.fromJson(Map<String, dynamic> json) {
+    final albumRaw = json['album'] as List<dynamic>? ?? const [];
+    return Artist(
+      id: _asString(json['id']),
+      name: _asString(json['name']),
+      albumCount: _asInt(json['albumCount']),
+      coverArt: _asString(json['coverArt']),
+      artistImageUrl: _asString(json['artistImageUrl']),
+      starred: _asString(json['starred']),
+      disambiguation: _asString(json['disambiguation']),
+      albums: albumRaw.whereType<Map<String, dynamic>>().map(Album.fromJson).toList(),
+    );
+  }
+}
+
+@immutable
+class ArtistInfo {
+  const ArtistInfo({
+    this.biography = '',
+    this.musicBrainzId = '',
+    this.externalUrl = '',
+    this.smallImageUrl = '',
+    this.mediumImageUrl = '',
+    this.largeImageUrl = '',
+    this.similarArtists = const [],
+  });
+
+  final String biography;
+  final String musicBrainzId;
+  final String externalUrl;
+  final String smallImageUrl;
+  final String mediumImageUrl;
+  final String largeImageUrl;
+  final List<Artist> similarArtists;
+
+  String get preferredImageUrl =>
+      largeImageUrl.isNotEmpty
+          ? largeImageUrl
+          : (mediumImageUrl.isNotEmpty ? mediumImageUrl : smallImageUrl);
+
+  factory ArtistInfo.fromJson(Map<String, dynamic> json) {
+    final simRaw = json['similarArtist'] as List<dynamic>? ?? const [];
+    return ArtistInfo(
+      biography: _asString(json['biography']),
+      musicBrainzId: _asString(json['musicBrainzId']),
+      externalUrl: _asString(json['lastFmUrl']),
+      smallImageUrl: _asString(json['smallImageUrl']),
+      mediumImageUrl: _asString(json['mediumImageUrl']),
+      largeImageUrl: _asString(json['largeImageUrl']),
+      similarArtists: simRaw
+          .whereType<Map<String, dynamic>>()
+          .map(Artist.fromJson)
+          .toList(),
+    );
+  }
+}
+
+@immutable
+class AlbumInfo {
+  const AlbumInfo({
+    this.notes = '',
+    this.musicBrainzId = '',
+    this.externalUrl = '',
+    this.smallImageUrl = '',
+    this.mediumImageUrl = '',
+    this.largeImageUrl = '',
+  });
+
+  final String notes;
+  final String musicBrainzId;
+  final String externalUrl;
+  final String smallImageUrl;
+  final String mediumImageUrl;
+  final String largeImageUrl;
+
+  factory AlbumInfo.fromJson(Map<String, dynamic> json) => AlbumInfo(
+    notes: _asString(json['notes']),
+    musicBrainzId: _asString(json['musicBrainzId']),
+    externalUrl: _asString(json['lastFmUrl']),
+    smallImageUrl: _asString(json['smallImageUrl']),
+    mediumImageUrl: _asString(json['mediumImageUrl']),
+    largeImageUrl: _asString(json['largeImageUrl']),
+  );
+}
+
+@immutable
+class ReplayGainInfo {
+  const ReplayGainInfo({
+    this.trackGain,
+    this.albumGain,
+    this.trackPeak,
+    this.albumPeak,
+  });
+
+  final double? trackGain;
+  final double? albumGain;
+  final double? trackPeak;
+  final double? albumPeak;
+
+  bool get hasAny => trackGain != null || albumGain != null;
+
+  factory ReplayGainInfo.fromJson(Map<String, dynamic>? json) {
+    if (json == null || json.isEmpty) return const ReplayGainInfo();
+    return ReplayGainInfo(
+      trackGain: _asDouble(json['trackGain']),
+      albumGain: _asDouble(json['albumGain']),
+      trackPeak: _asDouble(json['trackPeak']),
+      albumPeak: _asDouble(json['albumPeak']),
+    );
+  }
+
+  Map<String, dynamic> toJson() => {
+    if (trackGain != null) 'trackGain': trackGain,
+    if (albumGain != null) 'albumGain': albumGain,
+    if (trackPeak != null) 'trackPeak': trackPeak,
+    if (albumPeak != null) 'albumPeak': albumPeak,
+  };
+}
+
+@immutable
+class Track {
+  const Track({
+    required this.id,
+    required this.title,
+    this.artist = '',
+    this.artistId = '',
+    this.artists = const [],
+    this.displayArtist = '',
+    this.album = '',
+    this.albumId = '',
+    this.coverArt = '',
+    this.duration = 0,
+    this.track = 0,
+    this.discNumber = 0,
+    this.year = 0,
+    this.genre = '',
+    this.bitRate = 0,
+    this.suffix = '',
+    this.size = 0,
+    this.playCount = 0,
+    this.starred = '',
+    this.moods = const [],
+    this.replayGain = const ReplayGainInfo(),
+  });
+
+  final String id;
+  final String title;
+  final String artist;
+  final String artistId;
+  final List<ArtistRef> artists;
+  final String displayArtist;
+  final String album;
+  final String albumId;
+  final String coverArt;
+  final int duration;
+  final int track;
+  final int discNumber;
+  final int year;
+  final String genre;
+  final int bitRate;
+  final String suffix;
+  final int size;
+  final int playCount;
+  final String starred;
+  final List<String> moods;
+  final ReplayGainInfo replayGain;
+
+  String get formattedArtist => _resolveFormattedArtist(
+        displayArtist: displayArtist,
+        artists: artists,
+        fallbackArtist: artist,
+      );
+
+  List<ArtistRef> get navigableArtists {
+    if (artists.isNotEmpty) return artists;
+    if (artistId.isNotEmpty || artist.isNotEmpty) {
+      return [ArtistRef(id: artistId, name: artist)];
+    }
+    return const [];
+  }
+
+  String get formattedDuration {
+    if (duration <= 0) return '--:--';
+    final mins = duration ~/ 60;
+    final secs = (duration % 60).toString().padLeft(2, '0');
+    return '$mins:$secs';
+  }
+
+  Track copyWith({String? coverArt}) => Track(
+    id: id,
+    title: title,
+    artist: artist,
+    artistId: artistId,
+    artists: artists,
+    displayArtist: displayArtist,
+    album: album,
+    albumId: albumId,
+    coverArt: coverArt ?? this.coverArt,
+    duration: duration,
+    track: track,
+    discNumber: discNumber,
+    year: year,
+    genre: genre,
+    bitRate: bitRate,
+    suffix: suffix,
+    size: size,
+    playCount: playCount,
+    starred: starred,
+    moods: moods,
+    replayGain: replayGain,
+  );
+
+  factory Track.fromJson(Map<String, dynamic> json) {
+    final moodsRaw = json['moods'] as List<dynamic>? ?? const [];
+    return Track(
+      id: _asString(json['id']),
+      title: _asString(json['title']),
+      artist: _asString(json['artist']),
+      artistId: _asString(json['artistId']),
+      artists: _parseArtistRefs(json['artists']),
+      displayArtist: _asString(json['displayArtist']),
+      album: _asString(json['album']),
+      albumId: _asString(json['albumId']),
+      coverArt: _asString(json['coverArt']),
+      duration: _asInt(json['duration']),
+      track: _asInt(json['track']),
+      discNumber: _asInt(json['discNumber']),
+      year: _asInt(json['year']),
+      genre: _asString(json['genre']),
+      bitRate: _asInt(json['bitRate']),
+      suffix: _asString(json['suffix']),
+      size: _asInt(json['size']),
+      playCount: _asInt(json['playCount']),
+      starred: _asString(json['starred']),
+      moods: moodsRaw.map(_asString).where((s) => s.isNotEmpty).toList(),
+      replayGain: ReplayGainInfo.fromJson(
+        json['replayGain'] as Map<String, dynamic>?,
+      ),
+    );
+  }
+
+  Map<String, dynamic> toJson() => {
+    'id': id,
+    'title': title,
+    if (artist.isNotEmpty) 'artist': artist,
+    if (artistId.isNotEmpty) 'artistId': artistId,
+    if (artists.isNotEmpty) 'artists': [for (final a in artists) a.toJson()],
+    if (displayArtist.isNotEmpty) 'displayArtist': displayArtist,
+    if (album.isNotEmpty) 'album': album,
+    if (albumId.isNotEmpty) 'albumId': albumId,
+    if (coverArt.isNotEmpty) 'coverArt': coverArt,
+    if (duration > 0) 'duration': duration,
+    if (track > 0) 'track': track,
+    if (discNumber > 0) 'discNumber': discNumber,
+    if (year > 0) 'year': year,
+    if (genre.isNotEmpty) 'genre': genre,
+    if (bitRate > 0) 'bitRate': bitRate,
+    if (suffix.isNotEmpty) 'suffix': suffix,
+    if (size > 0) 'size': size,
+    if (playCount > 0) 'playCount': playCount,
+    if (starred.isNotEmpty) 'starred': starred,
+    if (moods.isNotEmpty) 'moods': moods,
+    if (replayGain.hasAny) 'replayGain': replayGain.toJson(),
+  };
+}
+
+@immutable
+class Playlist {
+  const Playlist({
+    required this.id,
+    required this.name,
+    this.comment = '',
+    this.owner = '',
+    this.public = false,
+    this.songCount = 0,
+    this.duration = 0,
+    this.coverArt = '',
+    this.entries = const [],
+  });
+
+  final String id;
+  final String name;
+  final String comment;
+  final String owner;
+  final bool public;
+  final int songCount;
+  final int duration;
+  final String coverArt;
+  final List<Track> entries;
+
+  String get displayCoverArt {
+    if (coverArt.isNotEmpty) return coverArt;
+    for (final t in entries) {
+      if (t.coverArt.isNotEmpty) return t.coverArt;
+    }
+    return '';
+  }
+
+  factory Playlist.fromJson(Map<String, dynamic> json) {
+    final rawEntries = json['entry'] as List<dynamic>? ?? const [];
+    return Playlist(
+      id: _asString(json['id']),
+      name: _asString(json['name']),
+      comment: _asString(json['comment']),
+      owner: _asString(json['owner']),
+      public: json['public'] == true,
+      songCount: _asInt(json['songCount']),
+      duration: _asInt(json['duration']),
+      coverArt: _asString(json['coverArt']),
+      entries: rawEntries
+          .whereType<Map<String, dynamic>>()
+          .map(Track.fromJson)
+          .toList(),
+    );
+  }
+}
+
+@immutable
+class SearchResult {
+  const SearchResult({
+    this.artists = const [],
+    this.albums = const [],
+    this.songs = const [],
+  });
+
+  final List<Artist> artists;
+  final List<Album> albums;
+  final List<Track> songs;
+
+  bool get isEmpty => artists.isEmpty && albums.isEmpty && songs.isEmpty;
+
+  factory SearchResult.fromJson(Map<String, dynamic> json) {
+    final artistRaw = json['artist'] as List<dynamic>? ?? const [];
+    final albumRaw = json['album'] as List<dynamic>? ?? const [];
+    final songRaw = json['song'] as List<dynamic>? ?? const [];
+    return SearchResult(
+      artists: artistRaw
+          .whereType<Map<String, dynamic>>()
+          .map(Artist.fromJson)
+          .toList(),
+      albums: albumRaw
+          .whereType<Map<String, dynamic>>()
+          .map(Album.fromJson)
+          .toList(),
+      songs: songRaw
+          .whereType<Map<String, dynamic>>()
+          .map(Track.fromJson)
+          .toList(),
+    );
+  }
+}
+
+@immutable
+class ScanStatus {
+  const ScanStatus({
+    required this.scanning,
+    this.count = 0,
+    this.folderCount = 0,
+    this.lastScan = '',
+  });
+
+  final bool scanning;
+  final int count;
+  final int folderCount;
+  final String lastScan;
+
+  factory ScanStatus.fromJson(Map<String, dynamic> json) => ScanStatus(
+    scanning: json['scanning'] == true,
+    count: _asInt(json['count']),
+    folderCount: _asInt(json['folderCount']),
+    lastScan: _asString(json['lastScan']),
+  );
+}
+
+@immutable
+class LyricAgent {
+  const LyricAgent({required this.id, this.name = '', this.role = ''});
+
+  final String id;
+  final String name;
+  final String role;
+
+  factory LyricAgent.fromJson(Map<String, dynamic> json) => LyricAgent(
+    id: _asString(json['id']),
+    name: _asString(json['name']),
+    role: _asString(json['role']),
+  );
+
+  Map<String, dynamic> toJson() => {
+    'id': id,
+    if (name.isNotEmpty) 'name': name,
+    if (role.isNotEmpty) 'role': role,
+  };
+}
+
+@immutable
+class LyricCue {
+  const LyricCue({
+    required this.start,
+    this.end,
+    this.byteStart = 0,
+    this.byteEnd = 0,
+    required this.value,
+  });
+
+  final int start;
+  final int? end;
+  final int byteStart;
+  final int byteEnd;
+  final String value;
+
+  factory LyricCue.fromJson(Map<String, dynamic> json) => LyricCue(
+    start: _asInt(json['start']),
+    end: json.containsKey('end') && json['end'] != null
+        ? _asInt(json['end'])
+        : null,
+    byteStart: _asInt(json['byteStart']),
+    byteEnd: _asInt(json['byteEnd']),
+    value: _asString(json['value']),
+  );
+
+  Map<String, dynamic> toJson() => {
+    'start': start,
+    if (end != null) 'end': end,
+    'byteStart': byteStart,
+    'byteEnd': byteEnd,
+    'value': value,
+  };
+}
+
+@immutable
+class LyricCueLine {
+  const LyricCueLine({
+    required this.index,
+    this.agentId,
+    this.role = '',
+    this.start,
+    this.end,
+    required this.value,
+    this.cues = const [],
+  });
+
+  final int index;
+  final String? agentId;
+  final String role;
+  final int? start;
+  final int? end;
+  final String value;
+  final List<LyricCue> cues;
+
+  factory LyricCueLine.fromJson(Map<String, dynamic> json) {
+    final rawCues = json['cue'] as List<dynamic>? ?? const [];
+    final aid = _asString(json['agentId']);
+    return LyricCueLine(
+      index: _asInt(json['index']),
+      agentId: aid.isEmpty ? null : aid,
+      role: _asString(json['role']),
+      start: json.containsKey('start') && json['start'] != null
+          ? _asInt(json['start'])
+          : null,
+      end: json.containsKey('end') && json['end'] != null
+          ? _asInt(json['end'])
+          : null,
+      value: _asString(json['value']),
+      cues: rawCues
+          .whereType<Map<String, dynamic>>()
+          .map(LyricCue.fromJson)
+          .toList(),
+    );
+  }
+
+  Map<String, dynamic> toJson() => {
+    'index': index,
+    if (agentId != null && agentId!.isNotEmpty) 'agentId': agentId,
+    if (role.isNotEmpty) 'role': role,
+    if (start != null) 'start': start,
+    if (end != null) 'end': end,
+    'value': value,
+    if (cues.isNotEmpty) 'cue': [for (final c in cues) c.toJson()],
+  };
+}
+
+@immutable
+class LyricLine {
+  const LyricLine({
+    this.start,
+    this.end,
+    this.type = '',
+    required this.value,
+  });
+
+  final int? start;
+  final int? end;
+  final String type;
+  final String value;
+
+  factory LyricLine.fromJson(Map<String, dynamic> json) => LyricLine(
+    start: json.containsKey('start') && json['start'] != null
+        ? _asInt(json['start'])
+        : null,
+    end: json.containsKey('end') && json['end'] != null
+        ? _asInt(json['end'])
+        : null,
+    type: _asString(json['type']),
+    value: _asString(json['value']),
+  );
+
+  Map<String, dynamic> toJson() => {
+    if (start != null) 'start': start,
+    if (end != null) 'end': end,
+    if (type.isNotEmpty) 'type': type,
+    'value': value,
+  };
+}
+
+@immutable
+class StructuredLyrics {
+  const StructuredLyrics({
+    this.displayArtist = '',
+    this.displayTitle = '',
+    this.lang = 'und',
+    this.offset = 0,
+    this.synced = false,
+    this.kind = '',
+    this.agents = const [],
+    this.lines = const [],
+    this.cueLines = const [],
+    this.source = '',
+    this.timing = '',
+    this.instrumental = false,
+  });
+
+  final String displayArtist;
+  final String displayTitle;
+  final String lang;
+  final int offset;
+  final bool synced;
+  final String kind;
+  final List<LyricAgent> agents;
+  final List<LyricLine> lines;
+  final List<LyricCueLine> cueLines;
+  final String source;
+  final String timing;
+  final bool instrumental;
+
+  bool get hasCues => cueLines.isNotEmpty;
+
+  String get selectorLabel {
+    final parts = <String>[
+      if (lang.isNotEmpty) lang.toUpperCase(),
+      if (kind.isNotEmpty) kind,
+      if (cueLines.isNotEmpty)
+        'word-sync'
+      else if (synced)
+        'synced'
+      else
+        'plain',
+      if (source.isNotEmpty) source,
+    ];
+    return parts.join(' · ');
+  }
+
+  factory StructuredLyrics.fromJson(Map<String, dynamic> json) {
+    final rawAgents = json['agents'] as List<dynamic>? ?? const [];
+    final rawLines = json['line'] as List<dynamic>? ?? const [];
+    final rawCueLines = json['cueLine'] as List<dynamic>? ?? const [];
+    return StructuredLyrics(
+      displayArtist: _asString(json['displayArtist']),
+      displayTitle: _asString(json['displayTitle']),
+      lang: _asString(json['lang']).isEmpty ? 'und' : _asString(json['lang']),
+      offset: _asInt(json['offset']),
+      synced: json['synced'] == true,
+      kind: _asString(json['kind']),
+      agents: rawAgents
+          .whereType<Map<String, dynamic>>()
+          .map(LyricAgent.fromJson)
+          .toList(),
+      lines: rawLines
+          .whereType<Map<String, dynamic>>()
+          .map(LyricLine.fromJson)
+          .toList(),
+      cueLines: rawCueLines
+          .whereType<Map<String, dynamic>>()
+          .map(LyricCueLine.fromJson)
+          .toList(),
+      source: _asString(json['source']),
+      timing: _asString(json['timing']),
+      instrumental: json['instrumental'] == true,
+    );
+  }
+
+  Map<String, dynamic> toJson() => {
+    if (displayArtist.isNotEmpty) 'displayArtist': displayArtist,
+    if (displayTitle.isNotEmpty) 'displayTitle': displayTitle,
+    'lang': lang,
+    'offset': offset,
+    'synced': synced,
+    if (kind.isNotEmpty) 'kind': kind,
+    if (agents.isNotEmpty) 'agents': [for (final a in agents) a.toJson()],
+    if (lines.isNotEmpty) 'line': [for (final l in lines) l.toJson()],
+    if (cueLines.isNotEmpty)
+      'cueLine': [for (final cl in cueLines) cl.toJson()],
+    if (source.isNotEmpty) 'source': source,
+    if (timing.isNotEmpty) 'timing': timing,
+    'instrumental': instrumental,
+  };
+}
+
+@immutable
+class ServerPlayQueue {
+  const ServerPlayQueue({
+    this.currentId = '',
+    this.currentIndex = -1,
+    this.positionMs = 0,
+    this.username = '',
+    this.changed = '',
+    this.changedBy = '',
+    this.entries = const [],
+  });
+
+  final String currentId;
+  final int currentIndex;
+  final int positionMs;
+  final String username;
+  final String changed;
+  final String changedBy;
+  final List<Track> entries;
+
+  factory ServerPlayQueue.fromJson(Map<String, dynamic> json) {
+    final raw = json['entry'] as List<dynamic>? ?? const [];
+    final rawIdx = json['currentIndex'];
+    return ServerPlayQueue(
+      currentId: _asString(json['current']),
+      currentIndex: rawIdx == null ? -1 : _asInt(rawIdx),
+      positionMs: _asInt(json['position']),
+      username: _asString(json['username']),
+      changed: _asString(json['changed']),
+      changedBy: _asString(json['changedBy']),
+      entries: raw.whereType<Map<String, dynamic>>().map(Track.fromJson).toList(),
+    );
+  }
+}
+
+@immutable
+class ShareInfo {
+  const ShareInfo({
+    required this.id,
+    this.url = '',
+    this.description = '',
+    this.username = '',
+    this.created = '',
+    this.expires = '',
+    this.lastVisited = '',
+    this.hasPassword = false,
+    this.visitCount = 0,
+    this.entries = const [],
+  });
+
+  final String id;
+  final String url;
+  final String description;
+  final String username;
+  final String created;
+  final String expires;
+  final String lastVisited;
+  final bool hasPassword;
+  final int visitCount;
+  final List<Track> entries;
+
+  factory ShareInfo.fromJson(Map<String, dynamic> json) {
+    final raw = json['entry'] as List<dynamic>? ?? const [];
+    return ShareInfo(
+      id: _asString(json['id']),
+      url: _asString(json['url']),
+      description: _asString(json['description']),
+      username: _asString(json['username']),
+      created: _asString(json['created']),
+      expires: _asString(json['expires']),
+      lastVisited: _asString(json['lastVisited']),
+      hasPassword: json['hasPassword'] == true,
+      visitCount: _asInt(json['visitCount']),
+      entries: raw.whereType<Map<String, dynamic>>().map(Track.fromJson).toList(),
+    );
+  }
+}
+
+/// Logical presentation mode for a shared collection or single item.
+enum ShareKind {
+  track('track'),
+  album('album'),
+  playlist('playlist');
+
+  const ShareKind(this.wireValue);
+  final String wireValue;
+}
+
+/// Parses a `kind` query parameter (`track`, `album`, `playlist`), or null.
+ShareKind? parseShareKind(String? raw) {
+  final norm = raw?.trim().toLowerCase();
+  if (norm == null || norm.isEmpty) return null;
+  for (final k in ShareKind.values) {
+    if (k.wireValue == norm) return k;
+  }
+  return null;
+}
+
+/// Infers whether a [ShareInfo] represents a track, album, or playlist share.
+ShareKind inferShareKind(ShareInfo share, {String? kindHint}) {
+  final explicit = parseShareKind(kindHint);
+  if (explicit != null) return explicit;
+  final entries = share.entries;
+  if (entries.isEmpty) return ShareKind.playlist;
+
+  final desc = share.description.trim().toLowerCase();
+  if (entries.length == 1) {
+    final t = entries.first;
+    final album = t.album.trim().toLowerCase();
+    final title = t.title.trim().toLowerCase();
+    if (desc.isNotEmpty && album.isNotEmpty && desc == album && desc != title) {
+      return ShareKind.album;
+    }
+    return ShareKind.track;
+  }
+
+  final firstAlbumId = entries.first.albumId.trim();
+  final firstAlbum = entries.first.album.trim();
+  final sameAlbumId = firstAlbumId.isNotEmpty &&
+      entries.every((e) => e.albumId.trim() == firstAlbumId);
+  final sameAlbumName = firstAlbum.isNotEmpty &&
+      entries.every((e) => e.album.trim().toLowerCase() == firstAlbum.toLowerCase());
+  if ((sameAlbumId || sameAlbumName) &&
+      (desc.isEmpty || (firstAlbum.isNotEmpty && desc == firstAlbum.toLowerCase()))) {
+    return ShareKind.album;
+  }
+  return ShareKind.playlist;
+}
+
+@immutable
+class MusicFolder {
+  const MusicFolder({required this.id, required this.name});
+
+  final String id;
+  final String name;
+
+  factory MusicFolder.fromJson(Map<String, dynamic> json) => MusicFolder(
+    id: _asString(json['id']),
+    name: _asString(json['name']),
+  );
+}
+
+@immutable
+class UploadItem {
+  const UploadItem({
+    required this.id,
+    this.title = '',
+    this.artist = '',
+    this.album = '',
+    this.suffix = '',
+    this.size = 0,
+  });
+
+  final String id;
+  final String title;
+  final String artist;
+  final String album;
+  final String suffix;
+  final int size;
+
+  factory UploadItem.fromJson(Map<String, dynamic> json) => UploadItem(
+    id: _asString(json['id']),
+    title: _asString(json['title']),
+    artist: _asString(json['artist']),
+    album: _asString(json['album']),
+    suffix: _asString(json['suffix']),
+    size: _asInt(json['size']),
+  );
+}
+
+@immutable
+class UploadSkippedItem {
+  const UploadSkippedItem({required this.name, this.reason = ''});
+
+  final String name;
+  final String reason;
+
+  factory UploadSkippedItem.fromJson(Map<String, dynamic> json) =>
+      UploadSkippedItem(
+        name: _asString(json['name']),
+        reason: _asString(json['reason']),
+      );
+}
+
+@immutable
+class UploadResult {
+  const UploadResult({this.uploads = const [], this.skipped = const []});
+
+  final List<UploadItem> uploads;
+  final List<UploadSkippedItem> skipped;
+
+  factory UploadResult.fromJson(Map<String, dynamic> json) {
+    final up = json['upload'] as List<dynamic>? ?? const [];
+    final sk = json['skipped'] as List<dynamic>? ?? const [];
+    return UploadResult(
+      uploads: up
+          .whereType<Map<String, dynamic>>()
+          .map(UploadItem.fromJson)
+          .toList(),
+      skipped: sk
+          .whereType<Map<String, dynamic>>()
+          .map(UploadSkippedItem.fromJson)
+          .toList(),
+    );
+  }
+}
+
+/// Onzoku user-owned upload library metadata (`onzoku/uploadLibrary`).
+@immutable
+class OnzokuUploadLibrary {
+  const OnzokuUploadLibrary({
+    required this.id,
+    required this.name,
+    required this.path,
+    required this.owner,
+    this.shared = false,
+    this.songs = 0,
+    this.accessCount = 0,
+    this.userCount = 0,
+  });
+
+  final int id;
+  final String name;
+  final String path;
+  final String owner;
+  final bool shared;
+  final int songs;
+  final int accessCount;
+  final int userCount;
+
+  factory OnzokuUploadLibrary.fromJson(Map<String, dynamic> json) =>
+      OnzokuUploadLibrary(
+        id: _asInt(json['id']),
+        name: _asString(json['name']),
+        path: _asString(json['path']),
+        owner: _asString(json['owner']),
+        shared: json['shared'] == true,
+        songs: _asInt(json['songs']),
+        accessCount: _asInt(json['accessCount']),
+        userCount: _asInt(json['userCount']),
+      );
+}
+
+/// Onzoku admin library summary (`onzoku/library?action=list`).
+@immutable
+class OnzokuLibraryItem {
+  const OnzokuLibraryItem({
+    required this.id,
+    required this.name,
+    required this.path,
+    this.owner = '',
+    this.songs = 0,
+    this.albums = 0,
+    this.artists = 0,
+    this.size = 0,
+    this.duration = 0,
+    this.lastScan = '',
+    this.scanning = false,
+  });
+
+  final int id;
+  final String name;
+  final String path;
+  final String owner;
+  final int songs;
+  final int albums;
+  final int artists;
+  final int size;
+  final double duration;
+  final String lastScan;
+  final bool scanning;
+
+  bool get isUserOwned => owner.isNotEmpty;
+
+  factory OnzokuLibraryItem.fromJson(Map<String, dynamic> json) =>
+      OnzokuLibraryItem(
+        id: _asInt(json['id']),
+        name: _asString(json['name']),
+        path: _asString(json['path']),
+        owner: _asString(json['owner']),
+        songs: _asInt(json['songs']),
+        albums: _asInt(json['albums']),
+        artists: _asInt(json['artists']),
+        size: _asInt(json['size']),
+        duration: _asDouble(json['duration']) ?? 0,
+        lastScan: _asString(json['lastScan']),
+        scanning: json['scanning'] == true,
+      );
+}
+
+@immutable
+class OnzokuServerInfo {
+  const OnzokuServerInfo({
+    this.version = '',
+    this.gitCommit = '',
+    this.buildDate = '',
+    this.startedAt = '',
+    this.uptimeSec = 0,
+    this.dbEngine = '',
+    this.dbSizeBytes = 0,
+    this.ftsRows = 0,
+    this.mediaFiles = 0,
+    this.ftsHealthy = true,
+    this.ffmpegPath = '',
+    this.ffmpegPresent = false,
+    this.ffmpegVersion = '',
+    this.libraryCount = 0,
+    this.songs = 0,
+    this.albums = 0,
+    this.artists = 0,
+    this.librarySizeBytes = 0,
+    this.durationSec = 0,
+  });
+
+  final String version;
+  final String gitCommit;
+  final String buildDate;
+  final String startedAt;
+  final int uptimeSec;
+  final String dbEngine;
+  final int dbSizeBytes;
+  final int ftsRows;
+  final int mediaFiles;
+  final bool ftsHealthy;
+  final String ffmpegPath;
+  final bool ffmpegPresent;
+  final String ffmpegVersion;
+  final int libraryCount;
+  final int songs;
+  final int albums;
+  final int artists;
+  final int librarySizeBytes;
+  final double durationSec;
+
+  factory OnzokuServerInfo.fromJson(Map<String, dynamic> json) {
+    final db = json['db'] as Map<String, dynamic>? ?? const {};
+    final ff = json['ffmpeg'] as Map<String, dynamic>? ?? const {};
+    final libs = json['libraries'] as Map<String, dynamic>? ?? const {};
+    return OnzokuServerInfo(
+      version: _asString(json['version']),
+      gitCommit: _asString(json['gitCommit']),
+      buildDate: _asString(json['buildDate']),
+      startedAt: _asString(json['startedAt']),
+      uptimeSec: _asInt(json['uptimeSec']),
+      dbEngine: _asString(db['engine']),
+      dbSizeBytes: _asInt(db['sizeBytes']),
+      ftsRows: _asInt(db['ftsRows']),
+      mediaFiles: _asInt(db['mediaFiles']),
+      ftsHealthy: db['ftsHealthy'] == true,
+      ffmpegPath: _asString(ff['path']),
+      ffmpegPresent: ff['present'] == true,
+      ffmpegVersion: _asString(ff['version']),
+      libraryCount: _asInt(libs['count']),
+      songs: _asInt(libs['songs']),
+      albums: _asInt(libs['albums']),
+      artists: _asInt(libs['artists']),
+      librarySizeBytes: _asInt(libs['sizeBytes']),
+      durationSec: _asDouble(libs['durationSec']) ?? 0,
+    );
+  }
+}
+
+@immutable
+class OnzokuLibraryScanItem {
+  const OnzokuLibraryScanItem({
+    required this.libraryId,
+    required this.name,
+    required this.path,
+    required this.state,
+    this.phase = '',
+    this.processed = 0,
+    this.total = 0,
+    this.lastScan = '',
+    this.errors = const [],
+  });
+
+  final int libraryId;
+  final String name;
+  final String path;
+  final String state;
+  final String phase;
+  final int processed;
+  final int total;
+  final String lastScan;
+  final List<String> errors;
+
+  factory OnzokuLibraryScanItem.fromJson(Map<String, dynamic> json) {
+    final errBox = json['errors'];
+    final rawErrs = errBox is List
+        ? errBox
+        : (errBox is Map<String, dynamic>
+              ? (errBox['error'] as List<dynamic>? ?? const [])
+              : const []);
+    return OnzokuLibraryScanItem(
+      libraryId: _asInt(json['libraryId']),
+      name: _asString(json['name']),
+      path: _asString(json['path']),
+      state: _asString(json['state']),
+      phase: _asString(json['phase']),
+      processed: _asInt(json['processed']),
+      total: _asInt(json['total']),
+      lastScan: _asString(json['lastScan']),
+      errors: rawErrs.map((e) => e.toString()).toList(growable: false),
+    );
+  }
+}
+
+@immutable
+class OnzokuScanStatus {
+  const OnzokuScanStatus({
+    this.scanning = false,
+    this.paused = false,
+    this.processed = 0,
+    this.total = 0,
+    this.lastScan = '',
+    this.libraries = const [],
+  });
+
+  final bool scanning;
+  final bool paused;
+  final int processed;
+  final int total;
+  final String lastScan;
+  final List<OnzokuLibraryScanItem> libraries;
+
+  factory OnzokuScanStatus.fromJson(Map<String, dynamic> json) {
+    final raw = json['onzokuLibraryScan'] as List<dynamic>? ?? const [];
+    return OnzokuScanStatus(
+      scanning: json['scanning'] == true,
+      paused: json['paused'] == true,
+      processed: _asInt(json['processed']),
+      total: _asInt(json['total']),
+      lastScan: _asString(json['lastScan']),
+      libraries: raw
+          .whereType<Map<String, dynamic>>()
+          .map(OnzokuLibraryScanItem.fromJson)
+          .toList(growable: false),
+    );
+  }
+}
+
+@immutable
+class SubsonicUser {
+  const SubsonicUser({
+    this.id = '',
+    required this.username,
+    this.email = '',
+    this.maxBitRate = 0,
+    this.scrobblingEnabled = true,
+    this.adminRole = false,
+    this.settingsRole = true,
+    this.streamRole = true,
+    this.downloadRole = false,
+    this.uploadRole = false,
+    this.playlistRole = false,
+    this.coverArtRole = false,
+    this.commentRole = false,
+    this.podcastRole = false,
+    this.shareRole = false,
+    this.jukeboxRole = false,
+    this.videoConversionRole = false,
+    this.lastLoggedIn = '',
+    this.createdAt = '',
+    this.folders = const [],
+  });
+
+  final String id;
+  final String username;
+  final String email;
+  final int maxBitRate;
+  final bool scrobblingEnabled;
+  final bool adminRole;
+  final bool settingsRole;
+  final bool streamRole;
+  final bool downloadRole;
+  final bool uploadRole;
+  final bool playlistRole;
+  final bool coverArtRole;
+  final bool commentRole;
+  final bool podcastRole;
+  final bool shareRole;
+  final bool jukeboxRole;
+  final bool videoConversionRole;
+  final String lastLoggedIn;
+  final String createdAt;
+  final List<int> folders;
+
+  Map<String, bool> get roleMap => {
+    'adminRole': adminRole,
+    'settingsRole': settingsRole,
+    'streamRole': streamRole,
+    'downloadRole': downloadRole,
+    'uploadRole': uploadRole,
+    'playlistRole': playlistRole,
+    'coverArtRole': coverArtRole,
+    'commentRole': commentRole,
+    'podcastRole': podcastRole,
+    'shareRole': shareRole,
+    'jukeboxRole': jukeboxRole,
+    'videoConversionRole': videoConversionRole,
+  };
+
+  factory SubsonicUser.fromJson(Map<String, dynamic> json) {
+    final rawFolders = json['folder'] as List<dynamic>? ?? const [];
+    return SubsonicUser(
+      id: _asString(json['id']),
+      username: _asString(json['username']),
+      email: _asString(json['email']),
+      maxBitRate: _asInt(json['maxBitRate']),
+      scrobblingEnabled: json['scrobblingEnabled'] != false,
+      adminRole: json['adminRole'] == true,
+      settingsRole: json['settingsRole'] == true,
+      streamRole: json['streamRole'] == true,
+      downloadRole: json['downloadRole'] == true,
+      uploadRole: json['uploadRole'] == true,
+      playlistRole: json['playlistRole'] == true,
+      coverArtRole: json['coverArtRole'] == true,
+      commentRole: json['commentRole'] == true,
+      podcastRole: json['podcastRole'] == true,
+      shareRole: json['shareRole'] == true,
+      jukeboxRole: json['jukeboxRole'] == true,
+      videoConversionRole: json['videoConversionRole'] == true,
+      lastLoggedIn: _asString(json['lastLoggedIn']),
+      createdAt: _asString(json['createdAt']),
+      folders: rawFolders.map(_asInt).where((i) => i > 0).toList(growable: false),
+    );
+  }
+}
+
+@immutable
+class OnzokuApiKeyItem {
+  const OnzokuApiKeyItem({
+    required this.id,
+    required this.userId,
+    required this.user,
+    required this.name,
+    this.key = '',
+    this.createdAt = '',
+    this.expiresAt = '',
+  });
+
+  final String id;
+  final String userId;
+  final String user;
+  final String name;
+  final String key;
+  final String createdAt;
+  final String expiresAt;
+
+  factory OnzokuApiKeyItem.fromJson(Map<String, dynamic> json) =>
+      OnzokuApiKeyItem(
+        id: _asString(json['id']),
+        userId: _asString(json['userId']),
+        user: _asString(json['user']),
+        name: _asString(json['name']),
+        key: _asString(json['key']),
+        createdAt: _asString(json['createdAt']),
+        expiresAt: _asString(json['expiresAt']),
+      );
+}
+
+@immutable
+class OnzokuLogLine {
+  const OnzokuLogLine({
+    required this.seq,
+    required this.time,
+    required this.level,
+    required this.line,
+  });
+
+  final int seq;
+  final String time;
+  final String level;
+  final String line;
+
+  factory OnzokuLogLine.fromJson(Map<String, dynamic> json) => OnzokuLogLine(
+    seq: _asInt(json['seq']),
+    time: _asString(json['time']),
+    level: _asString(json['level']),
+    line: _asString(json['line']),
+  );
+}
+
+@immutable
+class OnzokuLogPage {
+  const OnzokuLogPage({
+    this.next = 0,
+    this.count = 0,
+    this.capacity = 0,
+    this.entries = const [],
+  });
+
+  final int next;
+  final int count;
+  final int capacity;
+  final List<OnzokuLogLine> entries;
+
+  factory OnzokuLogPage.fromJson(Map<String, dynamic> json) {
+    final raw = json['onzokuLogEntry'] as List<dynamic>? ?? const [];
+    return OnzokuLogPage(
+      next: _asInt(json['next']),
+      count: _asInt(json['count']),
+      capacity: _asInt(json['capacity']),
+      entries: raw
+          .whereType<Map<String, dynamic>>()
+          .map(OnzokuLogLine.fromJson)
+          .toList(growable: false),
+    );
+  }
+}
+
+@immutable
+class OnzokuTranscodeProfileItem {
+  const OnzokuTranscodeProfileItem({
+    required this.id,
+    required this.format,
+    required this.bitRate,
+    this.builtin = false,
+    this.enabled = true,
+  });
+
+  final String id;
+  final String format;
+  final int bitRate;
+  final bool builtin;
+  final bool enabled;
+
+  factory OnzokuTranscodeProfileItem.fromJson(Map<String, dynamic> json) =>
+      OnzokuTranscodeProfileItem(
+        id: _asString(json['id']),
+        format: _asString(json['format']),
+        bitRate: _asInt(json['bitRate']),
+        builtin: json['builtin'] == true,
+        enabled: json['enabled'] == true,
+      );
+}
+
+@immutable
+class OnzokuTranscodePrefItem {
+  const OnzokuTranscodePrefItem({
+    required this.userId,
+    required this.user,
+    required this.client,
+    required this.format,
+    required this.bitRate,
+  });
+
+  final String userId;
+  final String user;
+  final String client;
+  final String format;
+  final int bitRate;
+
+  factory OnzokuTranscodePrefItem.fromJson(Map<String, dynamic> json) =>
+      OnzokuTranscodePrefItem(
+        userId: _asString(json['userId']),
+        user: _asString(json['user']),
+        client: _asString(json['client']),
+        format: _asString(json['format']),
+        bitRate: _asInt(json['bitRate']),
+      );
+}
+
+@immutable
+class OnzokuTranscodeList {
+  const OnzokuTranscodeList({
+    this.profiles = const [],
+    this.prefs = const [],
+  });
+
+  final List<OnzokuTranscodeProfileItem> profiles;
+  final List<OnzokuTranscodePrefItem> prefs;
+
+  factory OnzokuTranscodeList.fromJson(Map<String, dynamic> json) {
+    final rawProfs = json['onzokuTranscodeProfile'] as List<dynamic>? ?? const [];
+    final prefBox = json['prefs'] as Map<String, dynamic>? ?? const {};
+    final rawPrefs = prefBox['onzokuTranscodePref'] as List<dynamic>? ?? const [];
+    return OnzokuTranscodeList(
+      profiles: rawProfs
+          .whereType<Map<String, dynamic>>()
+          .map(OnzokuTranscodeProfileItem.fromJson)
+          .toList(growable: false),
+      prefs: rawPrefs
+          .whereType<Map<String, dynamic>>()
+          .map(OnzokuTranscodePrefItem.fromJson)
+          .toList(growable: false),
+    );
+  }
+}
+
+@immutable
+class OnzokuEnrichmentStatus {
+  const OnzokuEnrichmentStatus({
+    this.enabled = false,
+    this.running = false,
+    this.total = 0,
+    this.enriched = 0,
+    this.missing = 0,
+  });
+
+  final bool enabled;
+  final bool running;
+  final int total;
+  final int enriched;
+  final int missing;
+
+  factory OnzokuEnrichmentStatus.fromJson(Map<String, dynamic> json) =>
+      OnzokuEnrichmentStatus(
+        enabled: json['enabled'] == true,
+        running: json['running'] == true,
+        total: _asInt(json['total']),
+        enriched: _asInt(json['enriched']),
+        missing: _asInt(json['missing']),
+      );
+}
+
+@immutable
+class OnzokuIntegrationsStatus {
+  const OnzokuIntegrationsStatus({
+    this.artistInfo = const OnzokuEnrichmentStatus(),
+    this.albumInfo = const OnzokuEnrichmentStatus(),
+    this.listenBrainzLinked = false,
+    this.listenBrainzUser = '',
+    this.listenBrainzSyncing = false,
+    this.listenBrainzTotal = 0,
+    this.listenBrainzLastSynced = '',
+    this.audioMuseLinked = false,
+    this.audioMuseUrl = '',
+  });
+
+  final OnzokuEnrichmentStatus artistInfo;
+  final OnzokuEnrichmentStatus albumInfo;
+  final bool listenBrainzLinked;
+  final String listenBrainzUser;
+  final bool listenBrainzSyncing;
+  final int listenBrainzTotal;
+  final String listenBrainzLastSynced;
+  final bool audioMuseLinked;
+  final String audioMuseUrl;
+
+  factory OnzokuIntegrationsStatus.fromJson(Map<String, dynamic> json) {
+    final lb = json['listenBrainz'] as Map<String, dynamic>? ?? const {};
+    final lbSync = json['listenBrainzSync'] as Map<String, dynamic>? ?? const {};
+    final am = json['audioMuse'] as Map<String, dynamic>? ?? const {};
+    return OnzokuIntegrationsStatus(
+      artistInfo: OnzokuEnrichmentStatus.fromJson(
+        json['artistInfo'] as Map<String, dynamic>? ?? const {},
+      ),
+      albumInfo: OnzokuEnrichmentStatus.fromJson(
+        json['albumInfo'] as Map<String, dynamic>? ?? const {},
+      ),
+      listenBrainzLinked: lb['linked'] == true,
+      listenBrainzUser: _asString(lb['username']),
+      listenBrainzSyncing: lbSync['syncing'] == true,
+      listenBrainzTotal: _asInt(lbSync['total']),
+      listenBrainzLastSynced: _asString(lbSync['lastSynced']),
+      audioMuseLinked: am['linked'] == true,
+      audioMuseUrl: _asString(am['username']),
+    );
+  }
+}
+
+@immutable
+class OnzokuLyricProviderItem {
+  const OnzokuLyricProviderItem({
+    required this.provider,
+    required this.enabled,
+    required this.order,
+    this.quality = '',
+  });
+
+  final String provider;
+  final bool enabled;
+  final int order;
+  final String quality;
+
+  factory OnzokuLyricProviderItem.fromJson(Map<String, dynamic> json) =>
+      OnzokuLyricProviderItem(
+        provider: _asString(json['provider']),
+        enabled: json['enabled'] == true,
+        order: _asInt(json['order']),
+        quality: _asString(json['quality']),
+      );
+}
+
+@immutable
+class OnzokuLyricsStep {
+  const OnzokuLyricsStep({
+    required this.provider,
+    required this.consulted,
+    this.outcome = '',
+    this.rank = '',
+    this.detail = '',
+  });
+
+  final String provider;
+  final bool consulted;
+  final String outcome;
+  final String rank;
+  final String detail;
+
+  factory OnzokuLyricsStep.fromJson(Map<String, dynamic> json) =>
+      OnzokuLyricsStep(
+        provider: _asString(json['provider']),
+        consulted: json['consulted'] == true,
+        outcome: _asString(json['outcome']),
+        rank: _asString(json['rank']),
+        detail: _asString(json['detail']),
+      );
+}
+
+@immutable
+class OnzokuLyricsTrace {
+  const OnzokuLyricsTrace({
+    required this.id,
+    required this.title,
+    required this.artist,
+    required this.winner,
+    this.timing = '',
+    this.cached = false,
+    this.ref = '',
+    this.steps = const [],
+  });
+
+  final String id;
+  final String title;
+  final String artist;
+  final String winner;
+  final String timing;
+  final bool cached;
+  final String ref;
+  final List<OnzokuLyricsStep> steps;
+
+  factory OnzokuLyricsTrace.fromJson(Map<String, dynamic> json) {
+    final raw = json['step'] as List<dynamic>? ?? const [];
+    return OnzokuLyricsTrace(
+      id: _asString(json['id']),
+      title: _asString(json['title']),
+      artist: _asString(json['artist']),
+      winner: _asString(json['winner']),
+      timing: _asString(json['timing']),
+      cached: json['cached'] == true,
+      ref: _asString(json['ref']),
+      steps: raw
+          .whereType<Map<String, dynamic>>()
+          .map(OnzokuLyricsStep.fromJson)
+          .toList(growable: false),
+    );
+  }
+}
+
+String _asString(Object? value) => value == null ? '' : value.toString();
+
+int _asInt(Object? value) {
+  if (value is int) return value;
+  if (value is num) return value.toInt();
+  if (value is String) return int.tryParse(value) ?? 0;
+  return 0;
+}
+
+double? _asDouble(Object? value) {
+  if (value == null) return null;
+  if (value is double) return value;
+  if (value is num) return value.toDouble();
+  if (value is String) return double.tryParse(value);
+  return null;
+}
+
+String _formatItemDate(Object? value) {
+  if (value == null) return '';
+  if (value is String) return value;
+  if (value is Map<String, dynamic>) {
+    final y = _asInt(value['year']);
+    if (y <= 0) return '';
+    final m = _asInt(value['month']);
+    final d = _asInt(value['day']);
+    if (m > 0 && d > 0) {
+      return '${y.toString().padLeft(4, '0')}-${m.toString().padLeft(2, '0')}-${d.toString().padLeft(2, '0')}';
+    }
+    if (m > 0) {
+      return '${y.toString().padLeft(4, '0')}-${m.toString().padLeft(2, '0')}';
+    }
+    return y.toString().padLeft(4, '0');
+  }
+  return '';
+}

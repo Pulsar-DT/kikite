@@ -1,0 +1,1039 @@
+import 'dart:async';
+import 'dart:math' as math;
+
+import 'package:flutter/foundation.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
+import 'package:material_ui/material_ui.dart';
+
+import '../api/subsonic_auth.dart';
+import '../api/subsonic_models.dart';
+import '../desktop/desktop_shortcuts.dart';
+import '../downloads/download_storage.dart';
+import '../theme/haptics.dart';
+import '../theme/tokens.dart';
+import '../../app/providers.dart';
+
+int quantizeCoverBucketPx(int rawPx) =>
+    rawPx <= 280 ? 256 : (rawPx <= 520 ? 384 : 640);
+
+/// Cover image widget using CoverSizes tokens with graceful fallback & rounded corners.
+class CoverArtView extends ConsumerWidget {
+  const CoverArtView({
+    super.key,
+    required this.coverIdOrUrl,
+    required this.size,
+    this.radius = AppTokens.radiusMd,
+    this.isCircular = false,
+    this.fallbackIcon = LucideIcons.disc3,
+  });
+
+  final String coverIdOrUrl;
+  final double size;
+  final double radius;
+  final bool isCircular;
+  final IconData fallbackIcon;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final c = context.colors;
+    final srv = ref.watch(activeServerProvider);
+    final localCoverPath = ref.watch(
+      downloadsProvider.select((d) => d.localCoverPathFor(coverIdOrUrl)),
+    );
+    final rawPx = (size * MediaQuery.devicePixelRatioOf(context)).round();
+    final bucketPx = quantizeCoverBucketPx(rawPx);
+    final uri = buildCoverArtUri(srv, coverIdOrUrl, size: bucketPx);
+
+    final placeholder = Container(
+      width: size,
+      height: size,
+      decoration: BoxDecoration(
+        color: c.card,
+        shape: isCircular ? BoxShape.circle : BoxShape.rectangle,
+        borderRadius: isCircular ? null : BorderRadius.circular(radius),
+        border: Border.all(color: c.line),
+      ),
+      alignment: Alignment.center,
+      child: Icon(
+        fallbackIcon,
+        size: (size * 0.42).clamp(16, 48),
+        color: c.faint,
+      ),
+    );
+
+    final localImg = localCoverPath == null
+        ? null
+        : DownloadStorage.buildLocalImage(
+            path: localCoverPath,
+            width: size,
+            height: size,
+            cacheWidth: bucketPx,
+            cacheHeight: bucketPx,
+            filterQuality: size <= 96 ? FilterQuality.low : FilterQuality.medium,
+            fallback: placeholder,
+          );
+
+    if (localImg == null && uri == null) return placeholder;
+
+    final img =
+        localImg ??
+        Image.network(
+          uri.toString(),
+          width: size,
+          height: size,
+          cacheWidth: bucketPx,
+          cacheHeight: bucketPx,
+          gaplessPlayback: true,
+          filterQuality: size <= 96 ? FilterQuality.low : FilterQuality.medium,
+          fit: BoxFit.cover,
+          errorBuilder: (_, _, _) => placeholder,
+        );
+
+    if (isCircular) {
+      return ClipOval(child: img);
+    }
+    if (radius <= 0) {
+      return img;
+    }
+    return ClipRRect(
+      borderRadius: BorderRadius.circular(radius),
+      child: img,
+    );
+  }
+}
+
+/// Track row supporting optional cover thumbnails.
+class TrackRowTile extends StatelessWidget {
+  const TrackRowTile({
+    super.key,
+    required this.track,
+    this.index,
+    this.showCover = false,
+    this.isActive = false,
+    this.isPlaying = false,
+    this.onTap,
+    this.onPlayNext,
+    this.onAddToQueue,
+    this.onOpenAlbum,
+    this.onMenuPressed,
+  });
+
+  final Track track;
+  final int? index;
+  final bool showCover;
+  final bool isActive;
+  final bool isPlaying;
+  final VoidCallback? onTap;
+  final VoidCallback? onPlayNext;
+  final VoidCallback? onAddToQueue;
+  final VoidCallback? onOpenAlbum;
+  final void Function(Offset globalPos)? onMenuPressed;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.colors;
+    final coverId = track.coverArt.isNotEmpty
+        ? track.coverArt
+        : (track.albumId.isNotEmpty ? 'al-${track.albumId}' : '');
+    final hasMenu =
+        onMenuPressed != null ||
+        onPlayNext != null ||
+        onAddToQueue != null ||
+        onOpenAlbum != null;
+    return InkWell(
+      borderRadius: BorderRadius.circular(AppTokens.radiusMd),
+      onTap: onTap == null
+          ? null
+          : () {
+              AppHaptics.light();
+              onTap!();
+            },
+      child: Container(
+        decoration: isActive
+            ? BoxDecoration(
+                color: Color.alphaBlend(
+                  c.accent.withValues(alpha: 0.14),
+                  c.elevated.withValues(alpha: 0.80),
+                ),
+                border: Border.all(color: c.accent.withValues(alpha: 0.35)),
+                borderRadius: BorderRadius.circular(AppTokens.radiusMd),
+              )
+            : null,
+        padding: const EdgeInsets.symmetric(
+          horizontal: AppTokens.spaceMd,
+          vertical: 9,
+        ),
+        child: Row(
+          children: [
+            if (index != null)
+              SizedBox(
+                width: 32,
+                child: isActive
+                    ? Icon(
+                        isPlaying
+                            ? LucideIcons.volume2
+                            : Icons.play_arrow_rounded,
+                        size: 16,
+                        color: c.accent,
+                      )
+                    : Text(
+                        index.toString(),
+                        textAlign: TextAlign.center,
+                        style: TextStyle(
+                          color: c.text.withValues(alpha: 0.65),
+                          fontSize: 13,
+                          fontFeatures: const [FontFeature.tabularFigures()],
+                        ),
+                      ),
+              ),
+            if (showCover) ...[
+              CoverArtView(
+                coverIdOrUrl: coverId,
+                size: CoverSizes.row,
+                radius: 7,
+              ),
+              const SizedBox(width: AppTokens.spaceMd),
+            ],
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text(
+                    track.title,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      color: isActive ? c.accent : c.text,
+                      fontSize: 14.5,
+                      fontWeight: isActive ? FontWeight.w600 : FontWeight.w500,
+                    ),
+                  ),
+                  const SizedBox(height: 2),
+                  Text(
+                    showCover && track.album.isNotEmpty
+                        ? '${track.formattedArtist} · ${track.album}'
+                        : (track.formattedArtist.isNotEmpty
+                            ? track.formattedArtist
+                            : track.album),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      color: c.text.withValues(alpha: isActive ? 0.78 : 0.68),
+                      fontSize: 12.5,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(width: AppTokens.spaceSm),
+            Text(
+              track.formattedDuration,
+              style: TextStyle(
+                color: c.text.withValues(alpha: isActive ? 0.84 : 0.68),
+                fontSize: 12.5,
+                fontFeatures: const [FontFeature.tabularFigures()],
+              ),
+            ),
+            if (hasMenu && onMenuPressed != null)
+              Builder(
+                builder: (btnCtx) => IconButton(
+                  tooltip: 'Track options',
+                  padding: EdgeInsets.zero,
+                  icon: Icon(
+                    LucideIcons.ellipsisVertical,
+                    size: 17,
+                    color: c.text.withValues(alpha: isActive ? 0.84 : 0.72),
+                  ),
+                  onPressed: () {
+                    final box = btnCtx.findRenderObject() as RenderBox?;
+                    final pos = box != null
+                        ? box.localToGlobal(box.size.center(Offset.zero))
+                        : Offset.zero;
+                    onMenuPressed!(pos);
+                  },
+                ),
+              )
+            else if (hasMenu)
+              PopupMenuButton<String>(
+                tooltip: 'Track options',
+                padding: EdgeInsets.zero,
+                icon: Icon(
+                  LucideIcons.ellipsisVertical,
+                  size: 17,
+                  color: c.text.withValues(alpha: isActive ? 0.84 : 0.72),
+                ),
+                onSelected: (value) {
+                  switch (value) {
+                    case 'play':
+                      onTap?.call();
+                    case 'next':
+                      onPlayNext?.call();
+                    case 'queue':
+                      onAddToQueue?.call();
+                    case 'album':
+                      onOpenAlbum?.call();
+                  }
+                },
+                itemBuilder: (_) => [
+                  const PopupMenuItem(value: 'play', child: Text('Play')),
+                  if (onPlayNext != null)
+                    const PopupMenuItem(
+                      value: 'next',
+                      child: Text('Play next'),
+                    ),
+                  if (onAddToQueue != null)
+                    const PopupMenuItem(
+                      value: 'queue',
+                      child: Text('Add to queue'),
+                    ),
+                  if (onOpenAlbum != null)
+                    const PopupMenuItem(
+                      value: 'album',
+                      child: Text('Go to album'),
+                    ),
+                ],
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+double responsiveCardSize(double width) {
+  if (width >= 1800) return 240;
+  if (width >= 1400) return 216;
+  if (width >= 1050) return 192;
+  if (width >= AppLayoutClass.compactMax) return 172;
+  return 148;
+}
+
+/// Standard album card used in horizontal Home rows and Library grids.
+class AlbumCard extends StatefulWidget {
+  const AlbumCard({
+    super.key,
+    required this.album,
+    required this.onTap,
+    this.onContextMenu,
+    this.coverSize = CoverSizes.homeCard,
+  });
+
+  final Album album;
+  final VoidCallback onTap;
+  final ValueChanged<Offset>? onContextMenu;
+  final double coverSize;
+
+  @override
+  State<AlbumCard> createState() => _AlbumCardState();
+}
+
+class _AlbumCardState extends State<AlbumCard> {
+  bool _hovered = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.colors;
+    final cover = CoverArtView(
+      coverIdOrUrl: widget.album.coverArt.isNotEmpty
+          ? widget.album.coverArt
+          : widget.album.id,
+      size: widget.coverSize,
+      radius: AppTokens.radiusMd,
+    );
+    final coverWithHover = isDesktopOS
+        ? DecoratedBox(
+            position: DecorationPosition.foreground,
+            decoration: BoxDecoration(
+              borderRadius: BorderRadius.circular(AppTokens.radiusMd),
+              border: Border.all(
+                color: _hovered
+                    ? c.accent.withValues(alpha: 0.72)
+                    : Colors.transparent,
+                width: 1.5,
+              ),
+              boxShadow: _hovered
+                  ? [
+                      BoxShadow(
+                        color: c.accent.withValues(alpha: 0.18),
+                        blurRadius: 16,
+                        offset: const Offset(0, 6),
+                      ),
+                    ]
+                  : null,
+            ),
+            child: cover,
+          )
+        : cover;
+
+    final interactive = GestureDetector(
+      onSecondaryTapDown: widget.onContextMenu == null
+          ? null
+          : (d) => widget.onContextMenu!(d.globalPosition),
+      onLongPressStart: widget.onContextMenu == null
+          ? null
+          : (d) {
+              AppHaptics.medium();
+              widget.onContextMenu!(d.globalPosition);
+            },
+      child: InkWell(
+        borderRadius: BorderRadius.circular(AppTokens.radiusMd),
+        onTap: () {
+          AppHaptics.light();
+          widget.onTap();
+        },
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            coverWithHover,
+            const SizedBox(height: 8),
+            Text(
+              widget.album.name,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                color: (isDesktopOS && _hovered) ? c.accent : c.text,
+                fontSize: 13.5,
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+            const SizedBox(height: 2),
+            Text(
+              widget.album.formattedArtist,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(color: c.dim, fontSize: 12),
+            ),
+          ],
+        ),
+      ),
+    );
+
+    return SizedBox(
+      width: widget.coverSize,
+      child: isDesktopOS
+          ? MouseRegion(
+              onEnter: (_) => setState(() => _hovered = true),
+              onExit: (_) => setState(() => _hovered = false),
+              child: interactive,
+            )
+          : interactive,
+    );
+  }
+}
+
+class SectionHeader extends StatelessWidget {
+  const SectionHeader({
+    super.key,
+    required this.title,
+    this.trailing,
+  });
+
+  final String title;
+  final Widget? trailing;
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.only(bottom: AppTokens.spaceMd),
+      child: Row(
+        children: [
+          Expanded(
+            child: Text(
+              title,
+              style: Theme.of(context).textTheme.titleLarge,
+            ),
+          ),
+          ?trailing,
+        ],
+      ),
+    );
+  }
+}
+
+class NetworkErrorView extends StatelessWidget {
+  const NetworkErrorView({
+    super.key,
+    required this.message,
+    required this.onRetry,
+    required this.onBrowseDownloads,
+  });
+
+  final String message;
+  final VoidCallback onRetry;
+  final VoidCallback onBrowseDownloads;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.colors;
+    return Center(
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 420),
+        child: Padding(
+          padding: const EdgeInsets.all(AppTokens.spaceXl),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(LucideIcons.wifiOff, size: 36, color: c.warn),
+              const SizedBox(height: AppTokens.spaceMd),
+              Text(
+                'Could not load from server',
+                style: Theme.of(context).textTheme.titleMedium,
+                textAlign: TextAlign.center,
+              ),
+              const SizedBox(height: AppTokens.spaceXs),
+              Text(
+                message,
+                style: TextStyle(color: c.dim, fontSize: 12.5),
+                textAlign: TextAlign.center,
+              ),
+              const SizedBox(height: AppTokens.spaceLg),
+              Wrap(
+                spacing: AppTokens.spaceSm,
+                runSpacing: AppTokens.spaceSm,
+                alignment: WrapAlignment.center,
+                children: [
+                  FilledButton.icon(
+                    onPressed: onRetry,
+                    icon: const Icon(LucideIcons.refreshCw, size: 16),
+                    label: const Text('Retry now'),
+                  ),
+                  OutlinedButton.icon(
+                    onPressed: onBrowseDownloads,
+                    icon: const Icon(LucideIcons.download, size: 16),
+                    label: const Text('Browse downloads'),
+                  ),
+                ],
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class SkeletonCardRow extends StatelessWidget {
+  const SkeletonCardRow({super.key, this.cardSize = CoverSizes.homeCard});
+  final double cardSize;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.colors;
+    return SizedBox(
+      height: cardSize + 48,
+      child: ListView.separated(
+        scrollDirection: Axis.horizontal,
+        itemCount: 6,
+        separatorBuilder: (_, _) => const SizedBox(width: AppTokens.spaceMd),
+        itemBuilder: (_, _) => Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Container(
+              width: cardSize,
+              height: cardSize,
+              decoration: BoxDecoration(
+                color: c.elevated,
+                borderRadius: BorderRadius.circular(AppTokens.radiusMd),
+              ),
+            ),
+            const SizedBox(height: 6),
+            Container(
+              width: cardSize * 0.78,
+              height: 11,
+              decoration: BoxDecoration(
+                color: c.elevated,
+                borderRadius: BorderRadius.circular(4),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class MarqueeSegment {
+  const MarqueeSegment({
+    required this.text,
+    this.style,
+    this.onTap,
+  });
+
+  final String text;
+  final TextStyle? style;
+  final VoidCallback? onTap;
+}
+
+/// Smooth GPU-translated horizontal marquee for plain single-line text.
+class MarqueeText extends StatelessWidget {
+  const MarqueeText(
+    this.text, {
+    super.key,
+    this.style,
+    this.gap = 40.0,
+    this.pixelsPerSecond = 28.0,
+    this.pauseDuration = const Duration(milliseconds: 1800),
+  });
+
+  final String text;
+  final TextStyle? style;
+  final double gap;
+  final double pixelsPerSecond;
+  final Duration pauseDuration;
+
+  @override
+  Widget build(BuildContext context) => InteractiveMarquee(
+        segments: [MarqueeSegment(text: text, style: style)],
+        gap: gap,
+        pixelsPerSecond: pixelsPerSecond,
+        pauseDuration: pauseDuration,
+      );
+}
+
+/// Smooth GPU-translated horizontal marquee supporting individually clickable inline text segments.
+class InteractiveMarquee extends StatefulWidget {
+  const InteractiveMarquee({
+    super.key,
+    required this.segments,
+    this.gap = 40.0,
+    this.pixelsPerSecond = 28.0,
+    this.pauseDuration = const Duration(milliseconds: 1800),
+  });
+
+  final List<MarqueeSegment> segments;
+  final double gap;
+  final double pixelsPerSecond;
+  final Duration pauseDuration;
+
+  @override
+  State<InteractiveMarquee> createState() => _InteractiveMarqueeState();
+}
+
+class _InteractiveMarqueeState extends State<InteractiveMarquee>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _ctrl;
+  Timer? _pauseTimer;
+  double _scrollDistance = 0;
+
+  @override
+  void initState() {
+    super.initState();
+    _ctrl = AnimationController(vsync: this)
+      ..addStatusListener((status) {
+        if (status == AnimationStatus.completed && mounted) {
+          _ctrl.value = 0;
+          _scheduleStart();
+        }
+      });
+  }
+
+  void _scheduleStart() {
+    _pauseTimer?.cancel();
+    if (_scrollDistance <= 0) return;
+    _pauseTimer = Timer(widget.pauseDuration, () {
+      if (!mounted || _scrollDistance <= 0) return;
+      unawaited(_ctrl.forward(from: 0));
+    });
+  }
+
+  void _syncMetrics(double contentWidth, double maxWidth) {
+    final needed = contentWidth > maxWidth + 1 ? contentWidth + widget.gap : 0.0;
+    if ((needed - _scrollDistance).abs() < 0.5) return;
+    _scrollDistance = needed;
+    _pauseTimer?.cancel();
+    _ctrl.stop();
+    _ctrl.value = 0;
+    if (needed > 0) {
+      final ms = ((needed / widget.pixelsPerSecond) * 1000).round().clamp(
+        1200,
+        60000,
+      );
+      _ctrl.duration = Duration(milliseconds: ms);
+      _scheduleStart();
+    }
+  }
+
+  String get _signature =>
+      widget.segments.map((s) => '${s.text}:${s.style?.fontSize}').join('|');
+
+  @override
+  void didUpdateWidget(covariant InteractiveMarquee oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    final oldSig = oldWidget.segments
+        .map((s) => '${s.text}:${s.style?.fontSize}')
+        .join('|');
+    if (oldSig != _signature) {
+      _scrollDistance = 0;
+      _pauseTimer?.cancel();
+      _ctrl.stop();
+      _ctrl.value = 0;
+    }
+  }
+
+  @override
+  void dispose() {
+    _pauseTimer?.cancel();
+    _ctrl.dispose();
+    super.dispose();
+  }
+
+  Widget _buildRow(TextStyle baseStyle, {bool allowEllipsis = false}) {
+    final children = <Widget>[];
+    for (var i = 0; i < widget.segments.length; i++) {
+      final seg = widget.segments[i];
+      final style = baseStyle.merge(seg.style);
+      final label = Text(
+        seg.text,
+        maxLines: 1,
+        softWrap: false,
+        overflow: allowEllipsis ? TextOverflow.ellipsis : TextOverflow.visible,
+        style: style,
+      );
+      Widget item = seg.onTap == null
+          ? label
+          : MouseRegion(
+              cursor: SystemMouseCursors.click,
+              child: GestureDetector(
+                behavior: HitTestBehavior.opaque,
+                onTap: seg.onTap,
+                child: label,
+              ),
+            );
+      if (allowEllipsis && widget.segments.length == 1) {
+        item = Flexible(child: item);
+      }
+      children.add(item);
+    }
+    return Row(mainAxisSize: MainAxisSize.min, children: children);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final baseStyle = DefaultTextStyle.of(context).style;
+    final dir = Directionality.of(context);
+    final painter = TextPainter(
+      text: TextSpan(
+        children: [
+          for (final seg in widget.segments)
+            TextSpan(text: seg.text, style: baseStyle.merge(seg.style)),
+        ],
+      ),
+      maxLines: 1,
+      textDirection: dir,
+      textScaler: MediaQuery.textScalerOf(context),
+    )..layout();
+
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final maxW = constraints.maxWidth;
+        if (!maxW.isFinite || painter.width <= maxW + 1) {
+          _syncMetrics(painter.width, double.infinity);
+          return _buildRow(baseStyle, allowEllipsis: true);
+        }
+
+        _syncMetrics(painter.width, maxW);
+        return ClipRect(
+          child: RepaintBoundary(
+            child: SizedBox(
+              width: maxW,
+              height: painter.height,
+              child: AnimatedBuilder(
+                animation: _ctrl,
+                builder: (context, child) {
+                  final dx = -_ctrl.value * _scrollDistance;
+                  return Transform.translate(
+                    offset: Offset(dx, 0),
+                    child: child,
+                  );
+                },
+                child: OverflowBox(
+                  alignment: Alignment.centerLeft,
+                  minWidth: 0,
+                  maxWidth: double.infinity,
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      _buildRow(baseStyle),
+                      SizedBox(width: widget.gap),
+                      _buildRow(baseStyle),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          ),
+        );
+      },
+    );
+  }
+}
+
+Future<void> navigateToArtistOrPick(
+  BuildContext context,
+  List<ArtistRef> artists, {
+  VoidCallback? onBeforeNavigate,
+}) async {
+  final valid = artists.where((a) => a.id.isNotEmpty).toList();
+  if (valid.isEmpty) return;
+  if (valid.length == 1) {
+    onBeforeNavigate?.call();
+    unawaited(context.push('/artist/${valid.first.id}'));
+    return;
+  }
+  final chosen = await showDialog<ArtistRef>(
+    context: context,
+    useRootNavigator: true,
+    builder: (dlgCtx) {
+      final c = dlgCtx.colors;
+      return AlertDialog(
+        backgroundColor: c.elevated,
+        title: const Text('Select artist'),
+        contentPadding: const EdgeInsets.symmetric(vertical: 8),
+        content: SizedBox(
+          width: 320,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              for (final a in valid)
+                ListTile(
+                  leading: CircleAvatar(
+                    radius: 16,
+                    backgroundColor: c.accentDim,
+                    child: Icon(
+                      LucideIcons.user,
+                      size: 16,
+                      color: c.accent,
+                    ),
+                  ),
+                  title: Text(a.name, maxLines: 1, overflow: TextOverflow.ellipsis),
+                  trailing: Icon(LucideIcons.chevronRight, size: 16, color: c.dim),
+                  onTap: () => Navigator.of(dlgCtx).pop(a),
+                ),
+            ],
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(dlgCtx).pop(),
+            child: const Text('Cancel'),
+          ),
+        ],
+      );
+    },
+  );
+  if (chosen != null && chosen.id.isNotEmpty && context.mounted) {
+    onBeforeNavigate?.call();
+    unawaited(context.push('/artist/${chosen.id}'));
+  }
+}
+
+class KikiteLogo extends StatelessWidget {
+  const KikiteLogo({
+    super.key,
+    this.size = 32,
+    this.bodyColor,
+    this.accentColor,
+    this.dotOpacity = 1.0,
+    this.wave1Opacity = 1.0,
+    this.wave2Opacity = 1.0,
+    this.dotScale = 1.0,
+    this.wave1Scale = 1.0,
+    this.wave2Scale = 1.0,
+  });
+
+  final double size;
+  final Color? bodyColor;
+  final Color? accentColor;
+  final double dotOpacity;
+  final double wave1Opacity;
+  final double wave2Opacity;
+  final double dotScale;
+  final double wave1Scale;
+  final double wave2Scale;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.colors;
+    return SizedBox.square(
+      dimension: size,
+      child: CustomPaint(
+        painter: _KikiteLogoPainter(
+          bodyColor: bodyColor ?? c.text,
+          accentColor: accentColor ?? c.accent,
+          dotOpacity: dotOpacity.clamp(0.0, 1.0),
+          wave1Opacity: wave1Opacity.clamp(0.0, 1.0),
+          wave2Opacity: wave2Opacity.clamp(0.0, 1.0),
+          dotScale: dotScale,
+          wave1Scale: wave1Scale,
+          wave2Scale: wave2Scale,
+        ),
+      ),
+    );
+  }
+}
+
+class _KikiteLogoPainter extends CustomPainter {
+  const _KikiteLogoPainter({
+    required this.bodyColor,
+    required this.accentColor,
+    required this.dotOpacity,
+    required this.wave1Opacity,
+    required this.wave2Opacity,
+    required this.dotScale,
+    required this.wave1Scale,
+    required this.wave2Scale,
+  });
+
+  final Color bodyColor;
+  final Color accentColor;
+  final double dotOpacity;
+  final double wave1Opacity;
+  final double wave2Opacity;
+  final double dotScale;
+  final double wave1Scale;
+  final double wave2Scale;
+
+  static const Offset _focalCenter = Offset(19.0, 32.0);
+
+  void _paintScaled(
+    Canvas canvas,
+    double scaleFactor,
+    VoidCallback draw,
+  ) {
+    if (scaleFactor == 1.0) {
+      draw();
+      return;
+    }
+    canvas.save();
+    canvas.translate(_focalCenter.dx, _focalCenter.dy);
+    canvas.scale(scaleFactor, scaleFactor);
+    canvas.translate(-_focalCenter.dx, -_focalCenter.dy);
+    draw();
+    canvas.restore();
+  }
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final s = size.width / 64.0;
+    canvas.save();
+    canvas.scale(s, s);
+
+    final bodyPaint = Paint()
+      ..color = bodyColor
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 7.6
+      ..strokeCap = StrokeCap.round
+      ..strokeJoin = StrokeJoin.round
+      ..isAntiAlias = true;
+
+    final bodyPath = Path()
+      ..arcTo(
+        Rect.fromCircle(center: _focalCenter, radius: 10.5),
+        0.92,
+        2 * math.pi - 0.92 - math.pi / 2,
+        false,
+      )
+      ..cubicTo(26.2, 21.5, 36.2, 49.5, 48.0, 49.5)
+      ..moveTo(37.6, 21.8)
+      ..cubicTo(40.4, 17.6, 43.8, 14.5, 48.0, 14.5);
+    canvas.drawPath(bodyPath, bodyPaint);
+
+    if (dotOpacity > 0.005) {
+      final dotPaint = Paint()
+        ..color = accentColor.withValues(alpha: accentColor.a * dotOpacity)
+        ..style = PaintingStyle.fill
+        ..isAntiAlias = true;
+      _paintScaled(canvas, dotScale, () {
+        canvas.drawCircle(_focalCenter, 3.2, dotPaint);
+      });
+    }
+
+    if (wave1Opacity > 0.005) {
+      final w1Paint = Paint()
+        ..color = accentColor.withValues(alpha: accentColor.a * wave1Opacity)
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 5.6
+        ..strokeCap = StrokeCap.round
+        ..isAntiAlias = true;
+      _paintScaled(canvas, wave1Scale, () {
+        canvas.drawArc(
+          Rect.fromCircle(center: const Offset(23.5, 32.0), radius: 22.5),
+          -0.28,
+          0.56,
+          false,
+          w1Paint,
+        );
+      });
+    }
+
+    if (wave2Opacity > 0.005) {
+      final w2Paint = Paint()
+        ..color = accentColor.withValues(alpha: accentColor.a * wave2Opacity)
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 5.6
+        ..strokeCap = StrokeCap.round
+        ..isAntiAlias = true;
+      _paintScaled(canvas, wave2Scale, () {
+        canvas.drawArc(
+          Rect.fromCircle(center: const Offset(23.5, 32.0), radius: 33.0),
+          -0.34,
+          0.68,
+          false,
+          w2Paint,
+        );
+      });
+    }
+
+    canvas.restore();
+  }
+
+  @override
+  bool shouldRepaint(covariant _KikiteLogoPainter old) =>
+      old.bodyColor != bodyColor ||
+      old.accentColor != accentColor ||
+      old.dotOpacity != dotOpacity ||
+      old.wave1Opacity != wave1Opacity ||
+      old.wave2Opacity != wave2Opacity ||
+      old.dotScale != dotScale ||
+      old.wave1Scale != wave1Scale ||
+      old.wave2Scale != wave2Scale;
+}
+
+/// True on native Android/iOS mobile builds (hidden on web and desktop).
+bool get isMobilePlatform =>
+    !kIsWeb &&
+    (defaultTargetPlatform == TargetPlatform.android ||
+        defaultTargetPlatform == TargetPlatform.iOS);
+
+/// Server identity icon: Onzoku mark for Onzoku backends, generic server icon otherwise.
+class ServerBrandIcon extends StatelessWidget {
+  const ServerBrandIcon({
+    super.key,
+    required this.isOnzoku,
+    this.size = 18,
+    this.color,
+  });
+
+  final bool isOnzoku;
+  final double size;
+  final Color? color;
+
+  @override
+  Widget build(BuildContext context) {
+    if (isOnzoku) {
+      return Image.asset(
+        'assets/icons/onzoku.png',
+        width: size,
+        height: size,
+        fit: BoxFit.contain,
+        filterQuality: FilterQuality.medium,
+        errorBuilder: (_, _, _) =>
+            Icon(LucideIcons.server, size: size, color: color),
+      );
+    }
+    return Icon(LucideIcons.server, size: size, color: color);
+  }
+}

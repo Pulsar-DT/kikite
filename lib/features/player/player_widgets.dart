@@ -1,0 +1,2004 @@
+import 'dart:async';
+import 'dart:io';
+
+import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
+import 'package:material_ui/material_ui.dart' hide RepeatMode;
+
+import '../../app/providers.dart';
+import '../../core/api/subsonic_models.dart';
+import '../../core/audio/playback_quality.dart';
+import '../../core/audio/queue_engine.dart';
+import '../../core/downloads/download_storage.dart';
+import '../../core/theme/haptics.dart';
+import '../../core/theme/tokens.dart';
+import '../../core/theme/widgets.dart';
+import '../../core/web/web_platform.dart';
+import '../playlists/playlist_dialogs.dart';
+import '../shares/shares_sheet.dart';
+import 'expanded_player_screen.dart';
+
+/// Native window fullscreen bridge for desktop targets (`kikite/window` channel in `linux/runner/my_application.cc`).
+abstract final class WindowFullscreen {
+  static const MethodChannel _channel = MethodChannel('kikite/window');
+
+  static Future<void> setFullscreen(bool fullscreen) async {
+    if (kIsWeb) {
+      await setWebFullscreen(fullscreen);
+      return;
+    }
+    if (!Platform.isLinux && !Platform.isWindows && !Platform.isMacOS) {
+      return;
+    }
+    try {
+      await _channel.invokeMethod<bool>('setFullscreen', fullscreen);
+    } on MissingPluginException {
+      // Headless widget tests / platforms without native handler.
+    } catch (_) {}
+  }
+}
+
+/// Derives a cover art ID for a [Track], falling back to its album cover ID.
+String trackCoverId(Track track) => track.coverArt.isNotEmpty
+    ? track.coverArt
+    : (track.albumId.isNotEmpty ? 'al-${track.albumId}' : '');
+
+/// Formats a [Duration] into `m:ss` (or `h:mm:ss` when >= 1 hour).
+String formatPlayerDuration(Duration d) {
+  if (d <= Duration.zero) return '0:00';
+  final totalSecs = d.inSeconds;
+  final hours = totalSecs ~/ 3600;
+  final mins = (totalSecs % 3600) ~/ 60;
+  final secs = (totalSecs % 60).toString().padLeft(2, '0');
+  if (hours > 0) {
+    return '$hours:${mins.toString().padLeft(2, '0')}:$secs';
+  }
+  return '$mins:$secs';
+}
+
+class QualityChip extends ConsumerWidget {
+  const QualityChip({super.key, this.dense = false, this.accentColor});
+
+  final bool dense;
+  final Color? accentColor;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final c = context.colors;
+    final label = ref.watch(playbackProvider.select((s) => s.qualityChipLabel));
+    final isHiResOrOffline = label == 'MAX' || label == 'DOWNLOADED';
+    final chipAccent = accentColor ?? c.accent;
+    final tintWithAccent = isHiResOrOffline || accentColor != null;
+
+    return Material(
+      color: tintWithAccent
+          ? (accentColor != null
+                ? chipAccent.withValues(alpha: isHiResOrOffline ? 0.18 : 0.10)
+                : c.accentDim)
+          : c.elevated,
+      borderRadius: BorderRadius.circular(999),
+      child: InkWell(
+        borderRadius: BorderRadius.circular(999),
+        onTap: () => showQualityPicker(context, ref),
+        child: Container(
+          padding: EdgeInsets.symmetric(
+            horizontal: dense ? 7 : 9,
+            vertical: dense ? 2 : 3,
+          ),
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(999),
+            border: Border.all(
+              color: tintWithAccent
+                  ? chipAccent.withValues(alpha: isHiResOrOffline ? 0.60 : 0.45)
+                  : c.line,
+            ),
+          ),
+          child: Text(
+            label,
+            style: TextStyle(
+              fontSize: dense ? 9.5 : 10,
+              fontWeight: FontWeight.w700,
+              letterSpacing: 0.7,
+              height: 1.1,
+              color: tintWithAccent ? chipAccent : c.text,
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Opens the quick streaming quality / ReplayGain picker directly from the quality chip.
+Future<void> showQualityPicker(BuildContext context, WidgetRef ref) async {
+  final width = MediaQuery.sizeOf(context).width;
+  if (width < AppLayoutClass.compactMax) {
+    await showModalBottomSheet<void>(
+      context: context,
+      backgroundColor: context.colors.elevated,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(18)),
+      ),
+      builder: (_) => const SafeArea(child: _QualityPickerContent()),
+    );
+  } else {
+    await showDialog<void>(
+      context: context,
+      builder: (_) => Dialog(
+        backgroundColor: context.colors.elevated,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(AppTokens.radiusXl),
+        ),
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 420),
+          child: const _QualityPickerContent(),
+        ),
+      ),
+    );
+  }
+}
+
+class _QualityPickerContent extends ConsumerWidget {
+  const _QualityPickerContent();
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final c = context.colors;
+    final settings = ref.watch(settingsProvider);
+    final activeInfo = ref.watch(
+      playbackProvider.select(
+        (s) => (
+          track: s.currentTrack,
+          quality: s.effectiveQuality,
+          chipLabel: s.qualityChipLabel,
+          measuredKbps: s.measuredAudioBitrate,
+        ),
+      ),
+    );
+    final activeTrack = activeInfo.track;
+    final eq = activeInfo.quality;
+    final measuredKbps =
+        activeInfo.measuredKbps != null && activeInfo.measuredKbps! > 0
+            ? activeInfo.measuredKbps!.round()
+            : 0;
+    final streamFormat =
+        eq != null && eq.effectiveFormat.isNotEmpty && eq.effectiveFormat != 'raw'
+            ? eq.effectiveFormat.toUpperCase()
+            : (activeTrack?.suffix.isNotEmpty == true
+                  ? activeTrack!.suffix.toUpperCase()
+                  : 'ORIGINAL');
+    final streamBitrate = measuredKbps > 0
+        ? measuredKbps
+        : (eq != null && eq.effectiveBitrate > 0
+              ? eq.effectiveBitrate
+              : (activeTrack?.bitRate ?? 0));
+    final isTranscoding =
+        eq != null && eq.requestFormat != null && eq.requestFormat!.isNotEmpty;
+
+    return Padding(
+      padding: const EdgeInsets.all(AppTokens.spaceLg),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            children: [
+              Icon(LucideIcons.audioLines, size: 18, color: c.accent),
+              const SizedBox(width: 8),
+              Text(
+                'Streaming quality',
+                style: Theme.of(context).textTheme.titleMedium,
+              ),
+              const Spacer(),
+              IconButton(
+                visualDensity: VisualDensity.compact,
+                onPressed: () => Navigator.of(context).pop(),
+                icon: const Icon(LucideIcons.x, size: 18),
+              ),
+            ],
+          ),
+          if (activeTrack != null) ...[
+            const SizedBox(height: 8),
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+              decoration: BoxDecoration(
+                color: c.card,
+                borderRadius: BorderRadius.circular(AppTokens.radiusMd),
+                border: Border.all(color: c.line),
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    isTranscoding
+                        ? 'Transcoding · $streamFormat${streamBitrate > 0 ? ' · $streamBitrate kbps' : ''}'
+                        : 'Direct Stream · $streamFormat${streamBitrate > 0 ? ' · $streamBitrate kbps' : ''}',
+                    style: TextStyle(
+                      color: c.text,
+                      fontSize: 13,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                  if (isTranscoding && activeTrack.suffix.isNotEmpty) ...[
+                    const SizedBox(height: 2),
+                    Text(
+                      'Source: ${activeTrack.suffix.toUpperCase()}${activeTrack.bitRate > 0 ? ' · ${activeTrack.bitRate} kbps' : ''}',
+                      style: TextStyle(color: c.dim, fontSize: 11.5),
+                    ),
+                  ],
+                  const SizedBox(height: 2),
+                  Text(
+                    isMobilePlatform &&
+                            settings.adaptiveQuality &&
+                            settings.networkCondition ==
+                                NetworkCondition.cellular
+                        ? 'Adaptive mobile data preset active (${settings.mobileAudioQuality.label}) · applies next track'
+                        : 'Quality changes apply seamlessly on the next track',
+                    style: TextStyle(color: c.dim, fontSize: 11.5),
+                  ),
+                ],
+              ),
+            ),
+          ],
+          const SizedBox(height: AppTokens.spaceMd),
+          for (final preset in AudioQualityPreset.values) ...[
+            _QualityOptionTile(
+              preset: preset,
+              selected: settings.audioQuality == preset,
+              onTap: () async {
+                await ref
+                    .read(settingsProvider.notifier)
+                    .setAudioQuality(preset);
+                if (context.mounted) Navigator.of(context).pop();
+              },
+            ),
+            const SizedBox(height: 4),
+          ],
+          const SizedBox(height: AppTokens.spaceSm),
+          Divider(color: c.line, height: 1),
+          const SizedBox(height: AppTokens.spaceSm),
+          Row(
+            children: [
+              Text(
+                'ReplayGain',
+                style: TextStyle(
+                  fontSize: 12.5,
+                  fontWeight: FontWeight.w600,
+                  color: c.text,
+                ),
+              ),
+              const Spacer(),
+              SegmentedButton<ReplayGainMode>(
+                showSelectedIcon: false,
+                style: SegmentedButton.styleFrom(
+                  visualDensity: VisualDensity.compact,
+                ),
+                segments: [
+                  for (final rg in ReplayGainMode.values)
+                    ButtonSegment(value: rg, label: Text(rg.label)),
+                ],
+                selected: {settings.replayGainMode},
+                onSelectionChanged: (sel) => ref
+                    .read(settingsProvider.notifier)
+                    .setReplayGainMode(sel.first),
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _QualityOptionTile extends StatelessWidget {
+  const _QualityOptionTile({
+    required this.preset,
+    required this.selected,
+    required this.onTap,
+  });
+
+  final AudioQualityPreset preset;
+  final bool selected;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.colors;
+    return Material(
+      color: selected ? c.accentDim : Colors.transparent,
+      borderRadius: BorderRadius.circular(AppTokens.radiusMd),
+      child: InkWell(
+        borderRadius: BorderRadius.circular(AppTokens.radiusMd),
+        onTap: onTap,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
+          child: Row(
+            children: [
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      preset.label,
+                      style: TextStyle(
+                        fontSize: 13,
+                        fontWeight: FontWeight.w600,
+                        color: selected ? c.accent : c.text,
+                      ),
+                    ),
+                    Text(
+                      preset.subtitle,
+                      style: TextStyle(fontSize: 11, color: c.dim),
+                    ),
+                  ],
+                ),
+              ),
+              if (selected) Icon(LucideIcons.check, size: 16, color: c.accent),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Desktop persistent bottom mini player bar.
+class MiniPlayerBar extends ConsumerWidget {
+  const MiniPlayerBar({super.key});
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final c = context.colors;
+    final track = ref.watch(playbackProvider.select((s) => s.currentTrack));
+    final playing = ref.watch(playbackProvider.select((s) => s.playing));
+    final buffering = ref.watch(playbackProvider.select((s) => s.buffering));
+    final shuffled = ref.watch(playbackProvider.select((s) => s.queue.shuffled));
+    final repeatMode = ref.watch(
+      playbackProvider.select((s) => s.queue.repeatMode),
+    );
+    final hasNext = ref.watch(playbackProvider.select((s) => s.queue.hasNext));
+    final volume = ref.watch(playbackProvider.select((s) => s.volume));
+    final lastError = ref.watch(playbackProvider.select((s) => s.lastError));
+    final retryAttempt = ref.watch(
+      playbackProvider.select((s) => s.retryAttempt),
+    );
+    final ctrl = ref.read(playbackControllerProvider);
+
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        if (lastError != null)
+          _PlayerErrorBanner(
+            message: lastError,
+            onDismiss: ctrl.dismissError,
+          ),
+        Container(
+          height: AppTokens.miniBarHeight,
+          padding: const EdgeInsets.symmetric(horizontal: 16),
+          decoration: BoxDecoration(
+            color: c.shellSurface,
+            border: Border(top: BorderSide(color: c.line)),
+          ),
+          child: Row(
+            children: [
+              Expanded(
+                flex: 3,
+                child: InkWell(
+                  borderRadius: BorderRadius.circular(AppTokens.radiusMd),
+                  onTap: track != null
+                      ? () => ref
+                            .read(playerSurfaceProvider.notifier)
+                            .openExpanded()
+                      : null,
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 4,
+                      vertical: 6,
+                    ),
+                    child: Row(
+                      children: [
+                        if (track != null)
+                          CoverArtView(
+                            coverIdOrUrl: trackCoverId(track),
+                            size: CoverSizes.miniPlayer,
+                            radius: AppTokens.radiusSm,
+                          )
+                        else
+                          Container(
+                            width: CoverSizes.miniPlayer,
+                            height: CoverSizes.miniPlayer,
+                            decoration: BoxDecoration(
+                              color: c.elevated,
+                              borderRadius: BorderRadius.circular(
+                                AppTokens.radiusSm,
+                              ),
+                            ),
+                            child: Icon(
+                              LucideIcons.disc3,
+                              size: 18,
+                              color: c.faint,
+                            ),
+                          ),
+                        const SizedBox(width: 12),
+                        Expanded(
+                          child: Column(
+                            mainAxisAlignment: MainAxisAlignment.center,
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Row(
+                                children: [
+                                  Flexible(
+                                    child: MarqueeText(
+                                      track?.title ?? 'Ready to play',
+                                      style: TextStyle(
+                                        fontSize: 14,
+                                        fontWeight: FontWeight.w600,
+                                        color: c.text,
+                                      ),
+                                    ),
+                                  ),
+                                  if (track != null) ...[
+                                    const SizedBox(width: 8),
+                                    const QualityChip(dense: true),
+                                  ],
+                                ],
+                              ),
+                              const SizedBox(height: 2),
+                              MarqueeText(
+                                retryAttempt > 0
+                                    ? 'Retrying stream ($retryAttempt/3)…'
+                                      : (track != null
+                                            ? track.formattedArtist
+                                            : 'Pick any album, artist, or song'),
+                                style: TextStyle(
+                                  fontSize: 12.5,
+                                  color: retryAttempt > 0 ? c.warn : c.dim,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+              Expanded(
+                flex: 4,
+                child: Column(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      children: [
+                        IconButton(
+                          tooltip: shuffled ? 'Shuffle on' : 'Shuffle off',
+                          visualDensity: VisualDensity.compact,
+                          onPressed: track != null ? ctrl.toggleShuffle : null,
+                          icon: Icon(
+                            LucideIcons.shuffle,
+                            size: 15,
+                            color: shuffled ? c.accent : c.dim,
+                          ),
+                        ),
+                        IconButton(
+                          tooltip: 'Previous',
+                          visualDensity: VisualDensity.compact,
+                          onPressed: track != null ? ctrl.previous : null,
+                          icon: Icon(
+                            LucideIcons.skipBack,
+                            size: 16,
+                            color: track != null ? c.text : c.faint,
+                          ),
+                        ),
+                        const SizedBox(width: 4),
+                        FilledButton(
+                          onPressed: track != null ? ctrl.togglePlayPause : null,
+                          style: FilledButton.styleFrom(
+                            shape: const CircleBorder(),
+                            padding: EdgeInsets.zero,
+                            minimumSize: const Size(40, 40),
+                            tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                          ),
+                          child: buffering && track != null
+                              ? SizedBox(
+                                  width: 16,
+                                  height: 16,
+                                  child: CircularProgressIndicator(
+                                    strokeWidth: 2,
+                                    color: c.onAccent,
+                                  ),
+                                )
+                              : Icon(
+                                  playing
+                                      ? Icons.pause_rounded
+                                      : Icons.play_arrow_rounded,
+                                  size: 22,
+                                ),
+                        ),
+                        const SizedBox(width: 4),
+                        IconButton(
+                          tooltip: 'Next',
+                          visualDensity: VisualDensity.compact,
+                          onPressed: track != null && hasNext
+                              ? () => ctrl.next()
+                              : null,
+                          icon: Icon(
+                            LucideIcons.skipForward,
+                            size: 16,
+                            color: track != null && hasNext ? c.text : c.faint,
+                          ),
+                        ),
+                        IconButton(
+                          tooltip: repeatMode.label,
+                          visualDensity: VisualDensity.compact,
+                          onPressed: track != null ? ctrl.cycleRepeatMode : null,
+                          icon: Icon(
+                            repeatMode == RepeatMode.one
+                                ? LucideIcons.repeat1
+                                : LucideIcons.repeat,
+                            size: 15,
+                            color: repeatMode != RepeatMode.off
+                                ? c.accent
+                                : c.dim,
+                          ),
+                        ),
+                      ],
+                    ),
+                    _MiniBarSeekRow(track: track),
+                  ],
+                ),
+              ),
+              Expanded(
+                flex: 3,
+                child: Row(
+                  mainAxisAlignment: MainAxisAlignment.end,
+                  children: [
+                    IconButton(
+                      tooltip: volume > 0 ? 'Mute' : 'Unmute',
+                      visualDensity: VisualDensity.compact,
+                      onPressed: () {
+                        final target = volume > 0 ? 0.0 : 1.0;
+                        unawaited(ctrl.setVolume(target));
+                        unawaited(
+                          ref.read(settingsProvider.notifier).setVolume(target),
+                        );
+                      },
+                      icon: Icon(
+                        volume == 0
+                            ? LucideIcons.volumeX
+                            : (volume < 0.5
+                                  ? LucideIcons.volume1
+                                  : LucideIcons.volume2),
+                        size: 16,
+                        color: c.dim,
+                      ),
+                    ),
+                    SizedBox(
+                      width: 96,
+                      child: SliderTheme(
+                        data: _compactSliderTheme(context),
+                        child: Slider(
+                          value: volume,
+                          onChanged: ctrl.setVolume,
+                          onChangeEnd: (v) =>
+                              ref.read(settingsProvider.notifier).setVolume(v),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 4),
+                    IconButton(
+                      tooltip: 'Play queue',
+                      visualDensity: VisualDensity.compact,
+                      onPressed: () => _showDesktopQueuePopover(context),
+                      icon: Icon(
+                        LucideIcons.listMusic,
+                        size: 16,
+                        color: track != null ? c.dim : c.faint,
+                      ),
+                    ),
+                    IconButton(
+                      tooltip: 'Expand player (F)',
+                      visualDensity: VisualDensity.compact,
+                      onPressed: track != null
+                          ? () => ref
+                                .read(playerSurfaceProvider.notifier)
+                                .openExpanded()
+                          : null,
+                      icon: Icon(
+                        LucideIcons.maximize2,
+                        size: 15,
+                        color: track != null ? c.dim : c.faint,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+
+  Future<void> _showDesktopQueuePopover(BuildContext context) async {
+    await showGeneralDialog<void>(
+      context: context,
+      barrierDismissible: true,
+      barrierLabel: 'Close queue',
+      barrierColor: Colors.black26,
+      transitionDuration: AppTokens.uiMotion,
+      pageBuilder: (dialogCtx, _, _) {
+        final c = dialogCtx.colors;
+        final size = MediaQuery.sizeOf(dialogCtx);
+        final panelWidth = (size.width * 0.36).clamp(360.0, 480.0);
+        final panelHeight = (size.height * 0.64).clamp(340.0, 560.0);
+        return Align(
+          alignment: Alignment.bottomRight,
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(
+              16,
+              16,
+              16,
+              AppTokens.miniBarHeight + 12,
+            ),
+            child: Material(
+              color: c.elevated,
+              elevation: 18,
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(AppTokens.radiusXl),
+                side: BorderSide(color: c.line),
+              ),
+              clipBehavior: Clip.antiAlias,
+              child: SizedBox(
+                width: panelWidth,
+                height: panelHeight,
+                child: QueuePanel(
+                  onClose: () => Navigator.of(dialogCtx).pop(),
+                ),
+              ),
+            ),
+          ),
+        );
+      },
+      transitionBuilder: (_, anim, _, child) => FadeTransition(
+        opacity: anim,
+        child: SlideTransition(
+          position: Tween<Offset>(
+            begin: const Offset(0, 0.04),
+            end: Offset.zero,
+          ).animate(CurvedAnimation(parent: anim, curve: Curves.easeOutCubic)),
+          child: child,
+        ),
+      ),
+    );
+  }
+}
+
+class _MiniBarSeekRow extends ConsumerStatefulWidget {
+  const _MiniBarSeekRow({required this.track});
+
+  final Track? track;
+
+  @override
+  ConsumerState<_MiniBarSeekRow> createState() => _MiniBarSeekRowState();
+}
+
+class _MiniBarSeekRowState extends ConsumerState<_MiniBarSeekRow> {
+  double? _dragSeconds;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.colors;
+    final pos = ref.watch(playbackProvider.select((s) => s.position));
+    final dur = ref.watch(playbackProvider.select((s) => s.duration));
+    final buffer = ref.watch(playbackProvider.select((s) => s.buffer));
+    final ctrl = ref.read(playbackControllerProvider);
+
+    final durSecs = dur.inSeconds > 0
+        ? dur.inSeconds.toDouble()
+        : (widget.track?.duration ?? 0).toDouble();
+    final maxSecs = durSecs > 0 ? durSecs : 1.0;
+    final posSecs = (_dragSeconds ?? pos.inMilliseconds / 1000.0).clamp(
+      0.0,
+      maxSecs,
+    );
+    final bufSecs = (buffer.inMilliseconds / 1000.0).clamp(0.0, maxSecs);
+
+    return SizedBox(
+      height: 20,
+      child: Row(
+        children: [
+          SizedBox(
+            width: 38,
+            child: Text(
+              formatPlayerDuration(
+                Duration(milliseconds: (posSecs * 1000).round()),
+              ),
+              textAlign: TextAlign.right,
+              style: TextStyle(fontSize: 10.5, color: c.faint),
+            ),
+          ),
+          Expanded(
+            child: SliderTheme(
+              data: _compactSliderTheme(context),
+              child: Slider(
+                value: durSecs > 0 ? posSecs : 0,
+                secondaryTrackValue:
+                    durSecs > 0 && bufSecs > posSecs ? bufSecs : null,
+                max: maxSecs,
+                onChanged: widget.track != null && durSecs > 0
+                    ? (v) => setState(() => _dragSeconds = v)
+                    : null,
+                onChangeEnd: widget.track != null && durSecs > 0
+                    ? (v) async {
+                        setState(() => _dragSeconds = null);
+                        await ctrl.seek(
+                          Duration(milliseconds: (v * 1000).round()),
+                        );
+                      }
+                    : null,
+              ),
+            ),
+          ),
+          SizedBox(
+            width: 38,
+            child: Text(
+              formatPlayerDuration(Duration(seconds: durSecs.round())),
+              style: TextStyle(fontSize: 10.5, color: c.faint),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// Directional queue-synced `PageView` that reveals adjacent tracks on drag and
+/// smoothly slides in the incoming track on Next/Prev or natural advance.
+class QueueTrackPager extends ConsumerStatefulWidget {
+  const QueueTrackPager({
+    super.key,
+    required this.itemBuilder,
+    this.emptyBuilder,
+    this.enableSwipe = true,
+    this.clipBehavior = Clip.hardEdge,
+  });
+
+  final Widget Function(BuildContext context, QueueItem item) itemBuilder;
+  final WidgetBuilder? emptyBuilder;
+  final bool enableSwipe;
+  final Clip clipBehavior;
+
+  @override
+  ConsumerState<QueueTrackPager> createState() => _QueueTrackPagerState();
+}
+
+class _QueueTrackPagerState extends ConsumerState<QueueTrackPager> {
+  PageController? _controller;
+  int _syncedPage = 0;
+  int _syncedCount = 0;
+  bool _hasActiveUserDrag = false;
+  bool _wasTickerEnabled = true;
+
+  @override
+  void dispose() {
+    _controller?.dispose();
+    super.dispose();
+  }
+
+  void _disposeController() {
+    _controller?.dispose();
+    _controller = null;
+  }
+
+  PageController _ensureController(int initialPage) {
+    final existing = _controller;
+    if (existing != null) return existing;
+    _syncedPage = initialPage;
+    final ctrl = PageController(initialPage: initialPage, keepPage: false);
+    _controller = ctrl;
+    return ctrl;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final queue = ref.watch(playbackProvider.select((s) => s.queue));
+    final tickerEnabled = TickerMode.valuesOf(context).enabled;
+    ref.listen<QueueState>(playbackProvider.select((s) => s.queue), (
+      prev,
+      next,
+    ) {
+      if (next.items.isEmpty) {
+        _syncedCount = 0;
+        _syncedPage = 0;
+        _hasActiveUserDrag = false;
+        _disposeController();
+        return;
+      }
+      final target = next.currentIndex.clamp(0, next.items.length - 1);
+      final sameLength = next.items.length == _syncedCount;
+      _syncedCount = next.items.length;
+
+      final ctrl = _controller;
+      if (ctrl == null || !ctrl.hasClients) {
+        _syncedPage = target;
+        _hasActiveUserDrag = false;
+        return;
+      }
+      if (target == _syncedPage) return;
+
+      final prevPage = _syncedPage;
+      final sameQueue =
+          prev != null &&
+          sameLength &&
+          prevPage >= 0 &&
+          prevPage < prev.items.length &&
+          prevPage < next.items.length &&
+          prev.items[prevPage].uid == next.items[prevPage].uid;
+      _syncedPage = target;
+      _hasActiveUserDrag = false;
+
+      final activeTicker = mounted && TickerMode.valuesOf(context).enabled;
+      final routeCurrent =
+          mounted && (ModalRoute.of(context)?.isCurrent ?? true);
+      if (activeTicker &&
+          routeCurrent &&
+          sameQueue &&
+          (target - prevPage).abs() == 1) {
+        unawaited(
+          ctrl.animateToPage(
+            target,
+            duration: const Duration(milliseconds: 300),
+            curve: Curves.easeOutCubic,
+          ),
+        );
+      } else {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted && ctrl.hasClients) {
+            ctrl.jumpToPage(target);
+          }
+        });
+      }
+    });
+
+    if (queue.items.isEmpty) {
+      _hasActiveUserDrag = false;
+      _disposeController();
+      _wasTickerEnabled = tickerEnabled;
+      return widget.emptyBuilder?.call(context) ?? const SizedBox.shrink();
+    }
+
+    final safeIndex = queue.currentIndex.clamp(0, queue.items.length - 1);
+    _syncedCount = queue.items.length;
+    final controller = _ensureController(safeIndex);
+
+    // When a background MiniPlayerCard wakes back up (TickerMode false -> true),
+    // snap straight to the authoritative queue index with no catch-up animation.
+    if (tickerEnabled && !_wasTickerEnabled) {
+      _hasActiveUserDrag = false;
+      _syncedPage = safeIndex;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted || !controller.hasClients) return;
+        if (controller.page?.round() != safeIndex) {
+          controller.jumpToPage(safeIndex);
+        }
+      });
+    }
+    _wasTickerEnabled = tickerEnabled;
+
+    return NotificationListener<ScrollNotification>(
+      onNotification: (notification) {
+        if (notification is ScrollStartNotification) {
+          _hasActiveUserDrag = notification.dragDetails != null;
+        } else if (notification is ScrollEndNotification) {
+          _hasActiveUserDrag = false;
+        }
+        return false;
+      },
+      child: PageView.builder(
+        controller: controller,
+        clipBehavior: widget.clipBehavior,
+        physics: widget.enableSwipe && queue.items.length > 1
+            ? const PageScrollPhysics()
+            : const NeverScrollableScrollPhysics(),
+        itemCount: queue.items.length,
+        onPageChanged: (page) {
+          if (!_hasActiveUserDrag) return;
+          final routeCurrent = ModalRoute.of(context)?.isCurrent ?? true;
+          if (!routeCurrent || !TickerMode.valuesOf(context).enabled) {
+            _hasActiveUserDrag = false;
+            return;
+          }
+          if (page == _syncedPage) return;
+          _syncedPage = page;
+          AppHaptics.selection();
+          unawaited(ref.read(playbackControllerProvider).jumpToQueueIndex(page));
+        },
+        itemBuilder: (context, idx) =>
+            widget.itemBuilder(context, queue.items[idx]),
+      ),
+    );
+  }
+}
+
+/// Mobile / tablet floating mini player card.
+class MiniPlayerCard extends ConsumerWidget {
+  const MiniPlayerCard({super.key});
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final c = context.colors;
+    final track = ref.watch(playbackProvider.select((s) => s.currentTrack));
+    final playing = ref.watch(playbackProvider.select((s) => s.playing));
+    final lastError = ref.watch(playbackProvider.select((s) => s.lastError));
+    final retryAttempt = ref.watch(
+      playbackProvider.select((s) => s.retryAttempt),
+    );
+    final ctrl = ref.read(playbackControllerProvider);
+
+    Widget buildTrackRow(Track? rowTrack) => Row(
+      children: [
+        if (rowTrack != null)
+          CoverArtView(
+            coverIdOrUrl: trackCoverId(rowTrack),
+            size: CoverSizes.miniPlayer,
+            radius: AppTokens.radiusSm,
+          )
+        else
+          Container(
+            width: CoverSizes.miniPlayer,
+            height: CoverSizes.miniPlayer,
+            decoration: BoxDecoration(
+              color: c.card,
+              borderRadius: BorderRadius.circular(AppTokens.radiusSm),
+            ),
+            child: Icon(
+              LucideIcons.disc3,
+              size: 18,
+              color: c.faint,
+            ),
+          ),
+        const SizedBox(width: 10),
+        Expanded(
+          child: Column(
+            mainAxisAlignment: MainAxisAlignment.center,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  Flexible(
+                    child: MarqueeText(
+                      rowTrack?.title ?? 'Ready to play',
+                      style: TextStyle(
+                        fontSize: 14,
+                        fontWeight: FontWeight.w600,
+                        color: c.text,
+                      ),
+                    ),
+                  ),
+                  if (rowTrack != null) ...[
+                    const SizedBox(width: 6),
+                    const QualityChip(dense: true),
+                  ],
+                ],
+              ),
+              const SizedBox(height: 2),
+              MarqueeText(
+                retryAttempt > 0
+                    ? 'Retrying stream ($retryAttempt/3)…'
+                    : (rowTrack != null
+                          ? rowTrack.formattedArtist
+                          : 'Tap any track to play'),
+                style: TextStyle(
+                  fontSize: 12.5,
+                  color: retryAttempt > 0 ? c.warn : c.dim,
+                ),
+              ),
+            ],
+          ),
+        ),
+      ],
+    );
+
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        if (lastError != null)
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 10),
+            child: _PlayerErrorBanner(
+              message: lastError,
+              onDismiss: ctrl.dismissError,
+            ),
+          ),
+        Container(
+          height: AppTokens.miniCardHeight,
+          margin: const EdgeInsets.fromLTRB(10, 4, 10, 8),
+          decoration: BoxDecoration(
+            color: c.elevated,
+            borderRadius: BorderRadius.circular(AppTokens.radiusLg),
+            border: Border.all(color: c.line),
+          ),
+          clipBehavior: Clip.antiAlias,
+          child: InkWell(
+            onTap: track != null
+                ? () {
+                    AppHaptics.light();
+                    ref.read(playerSurfaceProvider.notifier).openExpanded();
+                  }
+                : null,
+            child: Column(
+              children: [
+                Expanded(
+                  child: Padding(
+                    padding: const EdgeInsets.only(left: 12, right: 6),
+                    child: Row(
+                      children: [
+                        Expanded(
+                          child: QueueTrackPager(
+                            emptyBuilder: (_) => buildTrackRow(null),
+                            itemBuilder: (_, item) => buildTrackRow(item.track),
+                          ),
+                        ),
+                        IconButton(
+                          tooltip: playing ? 'Pause' : 'Play',
+                          onPressed: track != null
+                              ? () {
+                                  AppHaptics.light();
+                                  unawaited(ctrl.togglePlayPause());
+                                }
+                              : null,
+                          icon: Icon(
+                            playing
+                                ? Icons.pause_rounded
+                                : Icons.play_arrow_rounded,
+                            size: 26,
+                            color: track != null ? c.text : c.faint,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+                _MiniCardProgressStrip(track: track),
+              ],
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+class _MiniCardProgressStrip extends ConsumerWidget {
+  const _MiniCardProgressStrip({required this.track});
+
+  final Track? track;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final c = context.colors;
+    final pos = ref.watch(playbackProvider.select((s) => s.position));
+    final dur = ref.watch(playbackProvider.select((s) => s.duration));
+    final buffer = ref.watch(playbackProvider.select((s) => s.buffer));
+    final durMs = dur.inMilliseconds > 0
+        ? dur.inMilliseconds
+        : ((track?.duration ?? 0) * 1000);
+    final progress = durMs > 0
+        ? (pos.inMilliseconds / durMs).clamp(0.0, 1.0)
+        : 0.0;
+    final bufProgress = durMs > 0
+        ? (buffer.inMilliseconds / durMs).clamp(0.0, 1.0)
+        : 0.0;
+
+    return SizedBox(
+      height: 2,
+      child: Stack(
+        fit: StackFit.expand,
+        children: [
+          ColoredBox(color: c.line),
+          if (bufProgress > progress)
+            FractionallySizedBox(
+              alignment: AlignmentDirectional.centerStart,
+              widthFactor: bufProgress,
+              child: ColoredBox(color: c.accent.withValues(alpha: 0.36)),
+            ),
+          if (progress > 0)
+            FractionallySizedBox(
+              alignment: AlignmentDirectional.centerStart,
+              widthFactor: progress,
+              child: ColoredBox(color: c.accent),
+            ),
+        ],
+      ),
+    );
+  }
+}
+
+class _PlayerErrorBanner extends StatelessWidget {
+  const _PlayerErrorBanner({required this.message, required this.onDismiss});
+
+  final String message;
+  final VoidCallback onDismiss;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.colors;
+    return Material(
+      color: c.err.withValues(alpha: 0.16),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
+        child: Row(
+          children: [
+            Icon(LucideIcons.circleAlert, size: 15, color: c.err),
+            const SizedBox(width: 8),
+            Expanded(
+              child: Text(
+                message,
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(fontSize: 12, color: c.text),
+              ),
+            ),
+            IconButton(
+              visualDensity: VisualDensity.compact,
+              onPressed: onDismiss,
+              icon: Icon(LucideIcons.x, size: 14, color: c.dim),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+SliderThemeData _compactSliderTheme(BuildContext context) {
+  final c = context.colors;
+  return SliderThemeData(
+    trackHeight: 3,
+    thumbShape: const RoundSliderThumbShape(enabledThumbRadius: 5),
+    overlayShape: const RoundSliderOverlayShape(overlayRadius: 11),
+    activeTrackColor: c.accent,
+    secondaryActiveTrackColor: c.accent.withValues(alpha: 0.42),
+    inactiveTrackColor: c.line,
+    thumbColor: c.text,
+  );
+}
+
+RelativeRect _menuPositionAt(BuildContext context, Offset globalPos) {
+  final overlay =
+      Overlay.of(context, rootOverlay: true).context.findRenderObject()
+          as RenderBox;
+  final local = overlay.globalToLocal(globalPos);
+  return RelativeRect.fromRect(
+    Rect.fromPoints(local, local),
+    Offset.zero & overlay.size,
+  );
+}
+
+class _AdaptiveMenuAction {
+  const _AdaptiveMenuAction({
+    required this.value,
+    required this.label,
+    required this.icon,
+    this.destructive = false,
+  });
+
+  final String value;
+  final String label;
+  final IconData icon;
+  final bool destructive;
+}
+
+Future<String?> _showAdaptiveActionMenu({
+  required BuildContext context,
+  required Offset globalPos,
+  required String title,
+  String? subtitle,
+  String? coverId,
+  bool circularCover = false,
+  IconData? fallbackIcon,
+  required List<_AdaptiveMenuAction> actions,
+}) async {
+  final width = MediaQuery.sizeOf(context).width;
+  if (width >= AppLayoutClass.compactMax) {
+    final c = context.colors;
+    return showMenu<String>(
+      context: context,
+      useRootNavigator: true,
+      position: _menuPositionAt(context, globalPos),
+      items: [
+        for (final a in actions)
+          PopupMenuItem<String>(
+            value: a.value,
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Icon(
+                  a.icon,
+                  size: 16,
+                  color: a.destructive ? c.err : c.dim,
+                ),
+                const SizedBox(width: 10),
+                Flexible(
+                  child: Text(
+                    a.label,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: a.destructive ? TextStyle(color: c.err) : null,
+                  ),
+                ),
+              ],
+            ),
+          ),
+      ],
+    );
+  }
+
+  final c = context.colors;
+  AppHaptics.medium();
+  return showModalBottomSheet<String>(
+    context: context,
+    useRootNavigator: true,
+    isScrollControlled: true,
+    backgroundColor: c.elevated,
+    shape: const RoundedRectangleBorder(
+      borderRadius: BorderRadius.vertical(top: Radius.circular(18)),
+    ),
+    builder: (sheetCtx) => SafeArea(
+      child: ConstrainedBox(
+        constraints: BoxConstraints(
+          maxHeight: MediaQuery.sizeOf(sheetCtx).height * 0.72,
+        ),
+        child: Padding(
+          padding: const EdgeInsets.only(bottom: AppTokens.spaceSm),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Padding(
+                padding: const EdgeInsets.fromLTRB(
+                  AppTokens.spaceLg,
+                  AppTokens.spaceMd,
+                  AppTokens.spaceSm,
+                  AppTokens.spaceSm,
+                ),
+                child: Row(
+                  children: [
+                    if (coverId != null || fallbackIcon != null) ...[
+                      CoverArtView(
+                        coverIdOrUrl: coverId ?? '',
+                        size: 44,
+                        radius: AppTokens.radiusMd,
+                        isCircular: circularCover,
+                        fallbackIcon: fallbackIcon ?? LucideIcons.disc3,
+                      ),
+                      const SizedBox(width: AppTokens.spaceMd),
+                    ],
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            title,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: Theme.of(sheetCtx).textTheme.titleMedium,
+                          ),
+                          if (subtitle != null && subtitle.isNotEmpty)
+                            Text(
+                              subtitle,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(color: c.dim, fontSize: 12),
+                            ),
+                        ],
+                      ),
+                    ),
+                    IconButton(
+                      visualDensity: VisualDensity.compact,
+                      onPressed: () => Navigator.of(sheetCtx).pop(),
+                      icon: const Icon(LucideIcons.x, size: 18),
+                    ),
+                  ],
+                ),
+              ),
+              Divider(color: c.line, height: 1),
+              Flexible(
+                child: ListView(
+                  shrinkWrap: true,
+                  children: [
+                    for (final a in actions)
+                      ListTile(
+                        leading: Icon(
+                          a.icon,
+                          size: 19,
+                          color: a.destructive ? c.err : c.text,
+                        ),
+                        title: Text(
+                          a.label,
+                          style: a.destructive
+                              ? TextStyle(color: c.err)
+                              : null,
+                        ),
+                        onTap: () => Navigator.of(sheetCtx).pop(a.value),
+                      ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    ),
+  );
+}
+
+Future<void> showTrackContextMenuAt({
+  required BuildContext context,
+  required WidgetRef ref,
+  required Track track,
+  required Offset globalPos,
+  List<Track> trackList = const [],
+  int listIndex = 0,
+  bool includePlay = true,
+  bool includeAlbumAction = false,
+  VoidCallback? onNavigateAway,
+}) async {
+  final ctrl = ref.read(playbackControllerProvider);
+  final activeSrv = ref.read(activeServerProvider);
+  final publicShare = ref.read(publicShareSessionProvider);
+  final hasAccount =
+      activeSrv != null && !usesPublicShareFor(activeSrv, publicShare, track.id);
+  final dlState = ref.read(downloadsProvider);
+  final isTrackOffline = dlState.isTrackQueuedOrDone(track.id);
+  final canPlayFromList = includePlay && trackList.isNotEmpty;
+  final selected = await _showAdaptiveActionMenu(
+    context: context,
+    globalPos: globalPos,
+    title: track.title,
+    subtitle: track.formattedArtist,
+    coverId: trackCoverId(track),
+    fallbackIcon: LucideIcons.music,
+    actions: [
+      if (canPlayFromList)
+        const _AdaptiveMenuAction(
+          value: 'play',
+          label: 'Play',
+          icon: LucideIcons.play,
+        ),
+      const _AdaptiveMenuAction(
+        value: 'next',
+        label: 'Play next',
+        icon: LucideIcons.listStart,
+      ),
+      const _AdaptiveMenuAction(
+        value: 'queue',
+        label: 'Add to queue',
+        icon: LucideIcons.listPlus,
+      ),
+      if (hasAccount && DownloadStorage.isSupported)
+        _AdaptiveMenuAction(
+          value: 'download',
+          label: isTrackOffline ? 'Remove download' : 'Download',
+          icon: isTrackOffline ? LucideIcons.trash2 : LucideIcons.download,
+          destructive: isTrackOffline,
+        ),
+      if (hasAccount) ...[
+        const _AdaptiveMenuAction(
+          value: 'playlist',
+          label: 'Add to playlist…',
+          icon: LucideIcons.listMusic,
+        ),
+        const _AdaptiveMenuAction(
+          value: 'radio',
+          label: 'Start radio',
+          icon: LucideIcons.radio,
+        ),
+        const _AdaptiveMenuAction(
+          value: 'share',
+          label: 'Share…',
+          icon: LucideIcons.share2,
+        ),
+      ],
+      if (hasAccount && includeAlbumAction && track.albumId.isNotEmpty)
+        const _AdaptiveMenuAction(
+          value: 'album',
+          label: 'Go to album',
+          icon: LucideIcons.disc3,
+        ),
+      if (hasAccount && track.navigableArtists.any((a) => a.id.isNotEmpty))
+        const _AdaptiveMenuAction(
+          value: 'artist',
+          label: 'Go to artist',
+          icon: LucideIcons.user,
+        ),
+    ],
+  );
+  switch (selected) {
+    case 'play':
+      if (canPlayFromList) {
+        await ctrl.playTracks(trackList, startIndex: listIndex);
+      }
+    case 'next':
+      await ctrl.playNext([track]);
+    case 'queue':
+      await ctrl.addToQueue([track]);
+    case 'download':
+      final dm = ref.read(downloadManagerProvider);
+      if (isTrackOffline) {
+        await dm.removeTrackDownload(track.id);
+      } else {
+        await dm.enqueueTracks([track]);
+      }
+    case 'playlist':
+      if (context.mounted) {
+        await showAddToPlaylistDialog(
+          context,
+          ref,
+          songIds: [track.id],
+          itemLabel: track.title,
+        );
+      }
+    case 'radio':
+      await ctrl.startRadio(track, fallbackPool: trackList);
+    case 'share':
+      if (context.mounted) {
+        await showCreateShareDialog(
+          context,
+          ref,
+          itemIds: [track.id],
+          itemLabel: track.title,
+          kind: ShareKind.track,
+        );
+      }
+    case 'album':
+      if (context.mounted && track.albumId.isNotEmpty) {
+        onNavigateAway?.call();
+        unawaited(context.push('/album/${track.albumId}'));
+      }
+    case 'artist':
+      if (context.mounted && track.navigableArtists.any((a) => a.id.isNotEmpty)) {
+        await navigateToArtistOrPick(
+          context,
+          track.navigableArtists,
+          onBeforeNavigate: onNavigateAway,
+        );
+      }
+  }
+}
+
+Widget buildPlayableTrackRow({
+  required BuildContext context,
+  required WidgetRef ref,
+  required Track track,
+  required List<Track> trackList,
+  required int listIndex,
+  int? displayIndex,
+  bool showCover = false,
+  bool includeAlbumAction = false,
+}) {
+  final isActive = ref.watch(
+    playbackProvider.select((s) => s.currentTrack?.id == track.id),
+  );
+  final activeSrv = ref.watch(activeServerProvider);
+  final publicShare = ref.watch(publicShareSessionProvider);
+  final hasAccount =
+      activeSrv != null && !usesPublicShareFor(activeSrv, publicShare, track.id);
+  final isPlaying = isActive &&
+      ref.watch(playbackProvider.select((s) => s.playing));
+  final ctrl = ref.read(playbackControllerProvider);
+
+  Future<void> showMenuAt(Offset globalPos) => showTrackContextMenuAt(
+        context: context,
+        ref: ref,
+        track: track,
+        globalPos: globalPos,
+        trackList: trackList,
+        listIndex: listIndex,
+        includeAlbumAction: includeAlbumAction,
+      );
+
+  return GestureDetector(
+    onSecondaryTapDown: (d) => showMenuAt(d.globalPosition),
+    onLongPressStart: (d) => showMenuAt(d.globalPosition),
+    child: TrackRowTile(
+      track: track,
+      index: displayIndex,
+      showCover: showCover,
+      isActive: isActive,
+      isPlaying: isPlaying,
+      onTap: () => ctrl.playTracks(trackList, startIndex: listIndex),
+      onPlayNext: () => ctrl.playNext([track]),
+      onAddToQueue: () => ctrl.addToQueue([track]),
+      onOpenAlbum: hasAccount && includeAlbumAction && track.albumId.isNotEmpty
+          ? () => context.push('/album/${track.albumId}')
+          : null,
+      onMenuPressed: showMenuAt,
+    ),
+  );
+}
+
+/// Adaptive QAM for Albums across Home, Search, Library, and Artist detail.
+Future<void> showAlbumContextMenu(
+  BuildContext context,
+  WidgetRef ref,
+  Album album,
+  Offset globalPos,
+) async {
+  final isAlbumSaved = ref
+      .read(downloadsProvider)
+      .albums
+      .any((a) => a.id == album.id);
+  final selected = await _showAdaptiveActionMenu(
+    context: context,
+    globalPos: globalPos,
+    title: album.name,
+    subtitle: album.formattedArtist,
+    coverId: album.coverArt,
+    fallbackIcon: LucideIcons.disc3,
+    actions: [
+      const _AdaptiveMenuAction(value: 'play', label: 'Play', icon: LucideIcons.play),
+      const _AdaptiveMenuAction(
+        value: 'shuffle',
+        label: 'Shuffle',
+        icon: LucideIcons.shuffle,
+      ),
+      const _AdaptiveMenuAction(
+        value: 'next',
+        label: 'Play next',
+        icon: LucideIcons.listStart,
+      ),
+      const _AdaptiveMenuAction(
+        value: 'queue',
+        label: 'Add to queue',
+        icon: LucideIcons.listPlus,
+      ),
+      if (DownloadStorage.isSupported)
+        _AdaptiveMenuAction(
+          value: 'download',
+          label: isAlbumSaved ? 'Remove download' : 'Download album',
+          icon: isAlbumSaved ? LucideIcons.trash2 : LucideIcons.download,
+          destructive: isAlbumSaved,
+        ),
+      const _AdaptiveMenuAction(
+        value: 'playlist',
+        label: 'Add to playlist…',
+        icon: LucideIcons.listMusic,
+      ),
+      const _AdaptiveMenuAction(
+        value: 'radio',
+        label: 'Start radio',
+        icon: LucideIcons.radio,
+      ),
+      const _AdaptiveMenuAction(
+        value: 'share',
+        label: 'Share…',
+        icon: LucideIcons.share2,
+      ),
+      const _AdaptiveMenuAction(
+        value: 'open',
+        label: 'Go to album',
+        icon: LucideIcons.arrowUpRight,
+      ),
+    ],
+  );
+  if (selected == null) return;
+  if (selected == 'open') {
+    if (context.mounted) unawaited(context.push('/album/${album.id}'));
+    return;
+  }
+  if (selected == 'download' && isAlbumSaved) {
+    await ref.read(downloadManagerProvider).removeContainerDownload('album', album.id);
+    return;
+  }
+  final tracks = album.songs.isNotEmpty
+      ? album.songs
+      : (await ref.read(albumDetailProvider(album.id).future)).album.songs;
+  if (tracks.isEmpty) return;
+  final ctrl = ref.read(playbackControllerProvider);
+  switch (selected) {
+    case 'play':
+      await ctrl.playTracks(tracks, startIndex: 0);
+    case 'shuffle':
+      await ctrl.playTracks(tracks, shuffle: true, pickRandomStart: true);
+    case 'next':
+      await ctrl.playNext(tracks);
+    case 'queue':
+      await ctrl.addToQueue(tracks);
+    case 'download':
+      await ref.read(downloadManagerProvider).enqueueAlbum(album, tracks);
+    case 'playlist':
+      if (context.mounted) {
+        await showAddToPlaylistDialog(
+          context,
+          ref,
+          songIds: [for (final t in tracks) t.id],
+          itemLabel: album.name,
+        );
+      }
+    case 'radio':
+      await ctrl.startRadio(tracks.first, fallbackPool: tracks);
+    case 'share':
+      if (context.mounted) {
+        await showCreateShareDialog(
+          context,
+          ref,
+          itemIds: [for (final t in tracks) t.id],
+          itemLabel: album.name,
+          kind: ShareKind.album,
+        );
+      }
+  }
+}
+
+/// Adaptive QAM for Playlists.
+Future<void> showPlaylistContextMenu(
+  BuildContext context,
+  WidgetRef ref,
+  Playlist playlist,
+  Offset globalPos,
+) async {
+  final isPlaylistSaved = ref
+      .read(downloadsProvider)
+      .playlists
+      .any((p) => p.id == playlist.id);
+  final selected = await _showAdaptiveActionMenu(
+    context: context,
+    globalPos: globalPos,
+    title: playlist.name,
+    subtitle: '${playlist.songCount} tracks',
+    coverId: playlist.displayCoverArt,
+    fallbackIcon: LucideIcons.listMusic,
+    actions: [
+      const _AdaptiveMenuAction(value: 'play', label: 'Play', icon: LucideIcons.play),
+      const _AdaptiveMenuAction(
+        value: 'shuffle',
+        label: 'Shuffle',
+        icon: LucideIcons.shuffle,
+      ),
+      const _AdaptiveMenuAction(
+        value: 'next',
+        label: 'Play next',
+        icon: LucideIcons.listStart,
+      ),
+      const _AdaptiveMenuAction(
+        value: 'queue',
+        label: 'Add to queue',
+        icon: LucideIcons.listPlus,
+      ),
+      if (DownloadStorage.isSupported)
+        _AdaptiveMenuAction(
+          value: 'download',
+          label: isPlaylistSaved ? 'Remove download' : 'Download playlist',
+          icon: isPlaylistSaved ? LucideIcons.trash2 : LucideIcons.download,
+          destructive: isPlaylistSaved,
+        ),
+      const _AdaptiveMenuAction(
+        value: 'edit',
+        label: 'Rename / edit…',
+        icon: LucideIcons.pencil,
+      ),
+      const _AdaptiveMenuAction(
+        value: 'share',
+        label: 'Share…',
+        icon: LucideIcons.share2,
+      ),
+      const _AdaptiveMenuAction(
+        value: 'open',
+        label: 'Go to playlist',
+        icon: LucideIcons.arrowUpRight,
+      ),
+      const _AdaptiveMenuAction(
+        value: 'delete',
+        label: 'Delete playlist',
+        icon: LucideIcons.trash2,
+        destructive: true,
+      ),
+    ],
+  );
+  if (selected == null) return;
+  if (selected == 'open') {
+    if (context.mounted) unawaited(context.push('/playlist/${playlist.id}'));
+    return;
+  }
+  if (selected == 'download' && isPlaylistSaved) {
+    await ref
+        .read(downloadManagerProvider)
+        .removeContainerDownload('playlist', playlist.id);
+    return;
+  }
+  if (selected == 'edit') {
+    if (context.mounted) await showEditPlaylistDialog(context, ref, playlist);
+    return;
+  }
+  if (selected == 'delete') {
+    if (context.mounted) await confirmDeletePlaylist(context, ref, playlist);
+    return;
+  }
+  final full = playlist.entries.isNotEmpty
+      ? playlist
+      : await ref.read(playlistDetailProvider(playlist.id).future);
+  if (full.entries.isEmpty) return;
+  final ctrl = ref.read(playbackControllerProvider);
+  switch (selected) {
+    case 'play':
+      await ctrl.playTracks(full.entries, startIndex: 0);
+    case 'shuffle':
+      await ctrl.playTracks(full.entries, shuffle: true, pickRandomStart: true);
+    case 'next':
+      await ctrl.playNext(full.entries);
+    case 'queue':
+      await ctrl.addToQueue(full.entries);
+    case 'download':
+      await ref.read(downloadManagerProvider).enqueuePlaylist(full, full.entries);
+    case 'share':
+      if (context.mounted) {
+        await showCreateShareDialog(
+          context,
+          ref,
+          itemIds: [for (final t in full.entries) t.id],
+          itemLabel: playlist.name,
+          kind: ShareKind.playlist,
+        );
+      }
+  }
+}
+
+/// Adaptive QAM for Artists.
+Future<void> showArtistContextMenu(
+  BuildContext context,
+  WidgetRef ref,
+  Artist artist,
+  Offset globalPos,
+) async {
+  final selected = await _showAdaptiveActionMenu(
+    context: context,
+    globalPos: globalPos,
+    title: artist.name,
+    subtitle: '${artist.albumCount} releases',
+    coverId: artist.preferredCoverId,
+    circularCover: true,
+    fallbackIcon: LucideIcons.user,
+    actions: const [
+      _AdaptiveMenuAction(
+        value: 'play',
+        label: 'Play top songs',
+        icon: LucideIcons.play,
+      ),
+      _AdaptiveMenuAction(
+        value: 'shuffle',
+        label: 'Shuffle top songs',
+        icon: LucideIcons.shuffle,
+      ),
+      _AdaptiveMenuAction(
+        value: 'queue',
+        label: 'Add top songs to queue',
+        icon: LucideIcons.listPlus,
+      ),
+      _AdaptiveMenuAction(
+        value: 'radio',
+        label: 'Start artist radio',
+        icon: LucideIcons.radio,
+      ),
+      _AdaptiveMenuAction(
+        value: 'open',
+        label: 'Go to artist',
+        icon: LucideIcons.arrowUpRight,
+      ),
+    ],
+  );
+  if (selected == null) return;
+  if (selected == 'open') {
+    if (context.mounted) unawaited(context.push('/artist/${artist.id}'));
+    return;
+  }
+  final bundle = await ref.read(artistDetailProvider(artist.id).future);
+  var tracks = bundle.topSongs;
+  if (tracks.isEmpty && bundle.artist.albums.isNotEmpty) {
+    tracks = (await ref.read(
+      albumDetailProvider(bundle.artist.albums.first.id).future,
+    )).album.songs;
+  }
+  if (tracks.isEmpty) return;
+  final ctrl = ref.read(playbackControllerProvider);
+  switch (selected) {
+    case 'play':
+      await ctrl.playTracks(tracks, startIndex: 0);
+    case 'shuffle':
+      await ctrl.playTracks(tracks, shuffle: true, pickRandomStart: true);
+    case 'queue':
+      await ctrl.addToQueue(tracks);
+    case 'radio':
+      await ctrl.startRadio(tracks.first, fallbackPool: tracks);
+  }
+}
+
+/// Adaptive QAM for Queue entries inside the player.
+Future<void> showQueueItemContextMenu(
+  BuildContext context,
+  WidgetRef ref,
+  Track track,
+  int index,
+  int currentIndex,
+  Offset globalPos,
+) async {
+  final activeSrv = ref.read(activeServerProvider);
+  final publicShare = ref.read(publicShareSessionProvider);
+  final hasAccount =
+      activeSrv != null && !usesPublicShareFor(activeSrv, publicShare, track.id);
+  final canMoveUp = index > 0 && index > currentIndex + 1;
+  final selected = await _showAdaptiveActionMenu(
+    context: context,
+    globalPos: globalPos,
+    title: track.title,
+    subtitle: track.formattedArtist,
+    coverId: trackCoverId(track),
+    fallbackIcon: LucideIcons.music,
+    actions: [
+      const _AdaptiveMenuAction(
+        value: 'jump',
+        label: 'Play now',
+        icon: LucideIcons.play,
+      ),
+      const _AdaptiveMenuAction(
+        value: 'next',
+        label: 'Play next',
+        icon: LucideIcons.listStart,
+      ),
+      if (canMoveUp)
+        const _AdaptiveMenuAction(
+          value: 'move_next',
+          label: 'Move to next',
+          icon: LucideIcons.arrowUp,
+        ),
+      if (hasAccount) ...[
+        const _AdaptiveMenuAction(
+          value: 'playlist',
+          label: 'Add to playlist…',
+          icon: LucideIcons.listMusic,
+        ),
+        const _AdaptiveMenuAction(
+          value: 'radio',
+          label: 'Start radio',
+          icon: LucideIcons.radio,
+        ),
+        const _AdaptiveMenuAction(
+          value: 'share',
+          label: 'Share…',
+          icon: LucideIcons.share2,
+        ),
+      ],
+      if (hasAccount && track.albumId.isNotEmpty)
+        const _AdaptiveMenuAction(
+          value: 'album',
+          label: 'Go to album',
+          icon: LucideIcons.disc3,
+        ),
+      if (hasAccount && track.navigableArtists.any((a) => a.id.isNotEmpty))
+        const _AdaptiveMenuAction(
+          value: 'artist',
+          label: 'Go to artist',
+          icon: LucideIcons.user,
+        ),
+      const _AdaptiveMenuAction(
+        value: 'remove',
+        label: 'Remove from queue',
+        icon: LucideIcons.trash2,
+        destructive: true,
+      ),
+    ],
+  );
+  if (selected == null) return;
+  final ctrl = ref.read(playbackControllerProvider);
+  switch (selected) {
+    case 'jump':
+      await ctrl.jumpToQueueIndex(index);
+    case 'next':
+      await ctrl.playNext([track]);
+    case 'move_next':
+      await ctrl.reorderQueue(index, currentIndex + 1);
+    case 'radio':
+      await ctrl.startRadio(track);
+    case 'playlist':
+      if (context.mounted) {
+        await showAddToPlaylistDialog(
+          context,
+          ref,
+          songIds: [track.id],
+          itemLabel: track.title,
+        );
+      }
+    case 'share':
+      if (context.mounted) {
+        await showCreateShareDialog(
+          context,
+          ref,
+          itemIds: [track.id],
+          itemLabel: track.title,
+          kind: ShareKind.track,
+        );
+      }
+    case 'remove':
+      await ctrl.removeQueueItem(index);
+    case 'album':
+      if (context.mounted && track.albumId.isNotEmpty) {
+        ref.read(playerSurfaceProvider.notifier).collapseToMini();
+        unawaited(context.push('/album/${track.albumId}'));
+      }
+    case 'artist':
+      if (context.mounted && track.navigableArtists.any((a) => a.id.isNotEmpty)) {
+        await navigateToArtistOrPick(
+          context,
+          track.navigableArtists,
+          onBeforeNavigate: () =>
+              ref.read(playerSurfaceProvider.notifier).collapseToMini(),
+        );
+      }
+  }
+}
+
+bool isTextInputFocused() {
+  final focus = FocusManager.instance.primaryFocus;
+  final ctx = focus?.context;
+  if (ctx == null) return false;
+  return ctx.widget is EditableText ||
+      ctx.findAncestorWidgetOfExactType<EditableText>() != null;
+}
+
+/// Player surface mode matching the 3-state model (mini / expanded / fullscreen).
+enum PlayerSurfaceMode { mini, expanded, fullscreen }
+
+class PlayerSurfaceNotifier extends Notifier<PlayerSurfaceMode> {
+  @override
+  PlayerSurfaceMode build() => PlayerSurfaceMode.mini;
+
+  void openExpanded() {
+    state = PlayerSurfaceMode.expanded;
+    unawaited(WindowFullscreen.setFullscreen(false));
+    unawaited(SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge));
+  }
+
+  void openFullscreen() {
+    state = PlayerSurfaceMode.fullscreen;
+    unawaited(WindowFullscreen.setFullscreen(true));
+    unawaited(
+      SystemChrome.setEnabledSystemUIMode(SystemUiMode.immersiveSticky),
+    );
+  }
+
+  void collapseToMini() {
+    state = PlayerSurfaceMode.mini;
+    unawaited(WindowFullscreen.setFullscreen(false));
+    unawaited(SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge));
+  }
+
+  void toggleFullscreen() {
+    if (state == PlayerSurfaceMode.fullscreen) {
+      openExpanded();
+    } else {
+      openFullscreen();
+    }
+  }
+
+  /// Desktop `F` key cycles mini -> expanded -> fullscreen -> mini.
+  void cycleDesktopMode({required bool hasTrack}) {
+    switch (state) {
+      case PlayerSurfaceMode.mini:
+        if (hasTrack) openExpanded();
+      case PlayerSurfaceMode.expanded:
+        openFullscreen();
+      case PlayerSurfaceMode.fullscreen:
+        collapseToMini();
+    }
+  }
+}
+
+final playerSurfaceProvider =
+    NotifierProvider<PlayerSurfaceNotifier, PlayerSurfaceMode>(
+      PlayerSurfaceNotifier.new,
+    );

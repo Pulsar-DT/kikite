@@ -1,0 +1,281 @@
+import 'package:material_ui/material_ui.dart';
+
+/// Supported visual themes.
+enum AppThemeMode {
+  dark('dark', 'Dark'),
+  light('light', 'Light'),
+  amoled('amoled', 'AMOLED');
+
+  const AppThemeMode(this.id, this.label);
+  final String id;
+  final String label;
+
+  static AppThemeMode fromId(String? id) => values.firstWhere(
+    (e) => e.id == id,
+    orElse: () => AppThemeMode.dark,
+  );
+}
+
+/// Fixed accent palette.
+enum AppAccent {
+  teal('teal', 'Teal', Color(0xFF2DD4BF)),
+  green('green', 'Green', Color(0xFF3DDC84)),
+  blue('blue', 'Blue', Color(0xFF60A5FA)),
+  purple('purple', 'Purple', Color(0xFFA78BFA)),
+  orange('orange', 'Orange', Color(0xFFFB923C)),
+  pink('pink', 'Pink', Color(0xFFF472B6));
+
+  const AppAccent(this.id, this.label, this.color);
+  final String id;
+  final String label;
+  final Color color;
+
+  Color get dim => color.withValues(alpha: 0.15);
+  Color get line => color.withValues(alpha: 0.40);
+
+  Color get onAccent =>
+      color.computeLuminance() > 0.45 ? const Color(0xFF04211D) : Colors.white;
+
+  static AppAccent fromId(String? id) => values.firstWhere(
+    (e) => e.id == id,
+    orElse: () => AppAccent.teal,
+  );
+}
+
+/// Dynamic cover-art ambience rendering modes.
+enum AmbienceStyle {
+  blur('blur', 'Blur'),
+  gradient('gradient', 'Gradient'),
+  solid('solid', 'Solid'),
+  none('none', 'None');
+
+  const AmbienceStyle(this.id, this.label);
+  final String id;
+  final String label;
+
+  static AmbienceStyle fromId(String? id) => values.firstWhere(
+    (e) => e.id == id,
+    orElse: () => AmbienceStyle.blur,
+  );
+}
+
+/// Layout breakpoints derived purely from window width.
+enum AppLayoutClass {
+  compact,
+  medium,
+  expanded;
+
+  static const double compactMax = 600.0;
+  static const double mediumMax = 840.0;
+
+  static AppLayoutClass fromWidth(double width) {
+    if (width < compactMax) return AppLayoutClass.compact;
+    if (width <= mediumMax) return AppLayoutClass.medium;
+    return AppLayoutClass.expanded;
+  }
+
+  bool get isDesktopShell => this == AppLayoutClass.expanded;
+  bool get isSplitPlayer => this != AppLayoutClass.compact;
+}
+
+/// Standard cover art tiers.
+abstract final class CoverSizes {
+  static const double row = 46;
+  static const double list = 56;
+  static const double homeCard = 176;
+  static const double gridMin = 192;
+  static const double detail = 200;
+  static const double miniPlayer = 52;
+  static const double playerLarge = 480;
+}
+
+/// Spacing, radius, and timing constants (single source of truth).
+abstract final class AppTokens {
+  static const double spaceXs = 4;
+  static const double spaceSm = 8;
+  static const double spaceMd = 12;
+  static const double spaceLg = 18;
+  static const double spaceXl = 24;
+  static const double space2xl = 36;
+
+  static const double radiusSm = 8;
+  static const double radiusMd = 10;
+  static const double radiusLg = 14;
+  static const double radiusXl = 18;
+
+  static const double sidebarWidth = 248;
+  static const double miniCardHeight = 76;
+  static const double miniBarHeight = 90;
+
+  static const Duration uiMotion = Duration(milliseconds: 200);
+  static const Duration ambienceFade = Duration(milliseconds: 700);
+}
+
+/// Semantic + neutral palette attached via ThemeExtension.
+class AppColors extends ThemeExtension<AppColors> {
+  const AppColors({
+    required this.bg,
+    required this.elevated,
+    required this.card,
+    required this.line,
+    required this.text,
+    required this.dim,
+    required this.faint,
+    required this.accent,
+    required this.accentDim,
+    required this.accentLine,
+    required this.onAccent,
+    required this.ok,
+    required this.warn,
+    required this.err,
+    required this.shellSurface,
+    required this.isLight,
+  });
+
+  final Color bg;
+  final Color elevated;
+  final Color card;
+  final Color line;
+  final Color text;
+  final Color dim;
+  final Color faint;
+  final Color accent;
+  final Color accentDim;
+  final Color accentLine;
+  final Color onAccent;
+  final Color ok;
+  final Color warn;
+  final Color err;
+  final Color shellSurface;
+  final bool isLight;
+
+  static const Color semanticOk = Color(0xFF34D399);
+  static const Color semanticWarn = Color(0xFFFBBF24);
+  static const Color semanticErr = Color(0xFFF87171);
+
+  factory AppColors.from(AppThemeMode mode, AppAccent accent) {
+    switch (mode) {
+      case AppThemeMode.light:
+        return AppColors(
+          bg: const Color(0xFFE9E9EF),
+          elevated: const Color(0xFFF5F5F9),
+          card: const Color(0xFFFFFFFF),
+          line: const Color(0xFFD2D2DC),
+          text: const Color(0xFF17171C),
+          dim: const Color(0xFF54545F),
+          faint: const Color(0xFF8E8E9A),
+          accent: accent.color,
+          accentDim: accent.dim,
+          accentLine: accent.line,
+          onAccent: accent.onAccent,
+          ok: semanticOk,
+          warn: semanticWarn,
+          err: semanticErr,
+          shellSurface: const Color(0xFFF0F0F5),
+          isLight: true,
+        );
+      case AppThemeMode.amoled:
+        return AppColors(
+          bg: const Color(0xFF000000),
+          elevated: const Color(0xFF0B0B0F),
+          card: const Color(0xFF111116),
+          line: const Color(0xFF23232E),
+          text: const Color(0xFFF2F2F5),
+          dim: const Color(0xFF9A9AA3),
+          faint: const Color(0xFF5F5F6A),
+          accent: accent.color,
+          accentDim: accent.dim,
+          accentLine: accent.line,
+          onAccent: accent.onAccent,
+          ok: semanticOk,
+          warn: semanticWarn,
+          err: semanticErr,
+          shellSurface: const Color(0xFF050507),
+          isLight: false,
+        );
+      case AppThemeMode.dark:
+        return AppColors(
+          bg: const Color(0xFF0F0F11),
+          elevated: const Color(0xFF191920),
+          card: const Color(0xFF232329),
+          line: const Color(0xFF2B2B33),
+          text: const Color(0xFFF4F4F6),
+          dim: const Color(0xFF9A9AA3),
+          faint: const Color(0xFF62626B),
+          accent: accent.color,
+          accentDim: accent.dim,
+          accentLine: accent.line,
+          onAccent: accent.onAccent,
+          ok: semanticOk,
+          warn: semanticWarn,
+          err: semanticErr,
+          shellSurface: const Color(0xFF121216),
+          isLight: false,
+        );
+    }
+  }
+
+  @override
+  AppColors copyWith({
+    Color? bg,
+    Color? elevated,
+    Color? card,
+    Color? line,
+    Color? text,
+    Color? dim,
+    Color? faint,
+    Color? accent,
+    Color? accentDim,
+    Color? accentLine,
+    Color? onAccent,
+    Color? ok,
+    Color? warn,
+    Color? err,
+    Color? shellSurface,
+    bool? isLight,
+  }) => AppColors(
+    bg: bg ?? this.bg,
+    elevated: elevated ?? this.elevated,
+    card: card ?? this.card,
+    line: line ?? this.line,
+    text: text ?? this.text,
+    dim: dim ?? this.dim,
+    faint: faint ?? this.faint,
+    accent: accent ?? this.accent,
+    accentDim: accentDim ?? this.accentDim,
+    accentLine: accentLine ?? this.accentLine,
+    onAccent: onAccent ?? this.onAccent,
+    ok: ok ?? this.ok,
+    warn: warn ?? this.warn,
+    err: err ?? this.err,
+    shellSurface: shellSurface ?? this.shellSurface,
+    isLight: isLight ?? this.isLight,
+  );
+
+  @override
+  AppColors lerp(ThemeExtension<AppColors>? other, double t) {
+    if (other is! AppColors) return this;
+    return AppColors(
+      bg: Color.lerp(bg, other.bg, t)!,
+      elevated: Color.lerp(elevated, other.elevated, t)!,
+      card: Color.lerp(card, other.card, t)!,
+      line: Color.lerp(line, other.line, t)!,
+      text: Color.lerp(text, other.text, t)!,
+      dim: Color.lerp(dim, other.dim, t)!,
+      faint: Color.lerp(faint, other.faint, t)!,
+      accent: Color.lerp(accent, other.accent, t)!,
+      accentDim: Color.lerp(accentDim, other.accentDim, t)!,
+      accentLine: Color.lerp(accentLine, other.accentLine, t)!,
+      onAccent: Color.lerp(onAccent, other.onAccent, t)!,
+      ok: Color.lerp(ok, other.ok, t)!,
+      warn: Color.lerp(warn, other.warn, t)!,
+      err: Color.lerp(err, other.err, t)!,
+      shellSurface: Color.lerp(shellSurface, other.shellSurface, t)!,
+      isLight: t < 0.5 ? isLight : other.isLight,
+    );
+  }
+}
+
+extension AppColorsBuildContext on BuildContext {
+  AppColors get colors => Theme.of(this).extension<AppColors>()!;
+}

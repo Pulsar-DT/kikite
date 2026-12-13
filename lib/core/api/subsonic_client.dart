@@ -1,0 +1,1330 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:http/http.dart' as http;
+
+import 'subsonic_auth.dart';
+import 'subsonic_models.dart';
+
+class SubsonicException implements Exception {
+  const SubsonicException({
+    required this.code,
+    required this.message,
+    this.isNetworkError = false,
+  });
+
+  final int code;
+  final String message;
+  final bool isNetworkError;
+
+  bool get isAuthError => code == 40 || code == 41 || code == 43 || code == 44;
+  bool get isPermissionError => code == 50 || code == 60;
+
+  @override
+  String toString() =>
+      isNetworkError ? message : 'Subsonic error $code: $message';
+}
+
+/// Typed OpenSubsonic HTTP client owned by Kikite.
+class SubsonicClient {
+  SubsonicClient(
+    this.server, {
+    http.Client? httpClient,
+    this.timeout = const Duration(seconds: 30),
+    this.preferFormPost = false,
+  }) : _http = httpClient ?? http.Client();
+
+  final ServerConfig server;
+  final http.Client _http;
+  final Duration timeout;
+  final bool preferFormPost;
+
+  Future<Map<String, dynamic>> call(
+    String endpoint, {
+    Map<String, String> params = const {},
+    Map<String, List<String>> multiParams = const {},
+  }) async {
+    final base = normalizeServerUrl(server.baseUrl);
+    if (base.isEmpty) {
+      throw const SubsonicException(
+        code: 0,
+        message: 'Server URL is empty',
+        isNetworkError: true,
+      );
+    }
+    final cleanEndpoint = endpoint.endsWith('.view')
+        ? endpoint
+        : '$endpoint.view';
+    final rawName = cleanEndpoint.substring(0, cleanEndpoint.length - 5);
+    final baseUri = Uri.parse(base);
+    final authParams = buildAuthParams(server, extra: params);
+
+    final usePost = preferFormPost &&
+        server.supportsExtension('formPost') &&
+        rawName != 'ping' &&
+        rawName != 'getOpenSubsonicExtensions';
+    if (usePost) {
+      final postUri = baseUri.replace(path: '${baseUri.path}/rest/$cleanEndpoint');
+      final formBody = _encodeQuery(authParams, multiParams);
+      return _performPost(_http, postUri, formBody, timeout);
+    }
+
+    final uri = multiParams.isEmpty
+        ? baseUri.replace(
+            path: '${baseUri.path}/rest/$cleanEndpoint',
+            queryParameters: authParams,
+          )
+        : baseUri.replace(
+            path: '${baseUri.path}/rest/$cleanEndpoint',
+            query: _encodeQuery(authParams, multiParams),
+          );
+
+    return _performGet(_http, uri, timeout);
+  }
+
+  /// Calls an unauthenticated public Subsonic/Onzoku endpoint (e.g. `getShare.view`).
+  static Future<Map<String, dynamic>> callPublic(
+    String baseUrl,
+    String endpoint, {
+    Map<String, String> params = const {},
+    http.Client? httpClient,
+    Duration timeout = const Duration(seconds: 30),
+  }) async {
+    final base = normalizeServerUrl(baseUrl);
+    if (base.isEmpty) {
+      throw const SubsonicException(
+        code: 0,
+        message: 'Server URL is empty',
+        isNetworkError: true,
+      );
+    }
+    final cleanEndpoint = endpoint.endsWith('.view')
+        ? endpoint
+        : '$endpoint.view';
+    final baseUri = Uri.parse(base);
+    final uri = baseUri.replace(
+      path: '${baseUri.path}/rest/$cleanEndpoint',
+      queryParameters: {
+        ...params,
+        'f': 'json',
+      },
+    );
+    final ownedClient = httpClient == null;
+    final client = httpClient ?? http.Client();
+    try {
+      return await _performGet(client, uri, timeout);
+    } finally {
+      if (ownedClient) client.close();
+    }
+  }
+
+  /// Fetches a public share manifest via `/rest/getShare.view` and rewrites
+  /// track `coverArt` IDs to unauthenticated `/rest/publicCover.view` URLs.
+  static Future<ShareInfo> fetchPublicShare(
+    String baseUrl,
+    String shareId, {
+    String? password,
+    http.Client? httpClient,
+  }) async {
+    final env = await callPublic(
+      baseUrl,
+      'getShare',
+      params: {
+        'shareId': shareId,
+        if (password != null && password.isNotEmpty) 'pass': password,
+      },
+      httpClient: httpClient,
+    );
+    final box = env['share'] as Map<String, dynamic>?;
+    if (box == null) {
+      throw const SubsonicException(code: 70, message: 'Share not found');
+    }
+    final raw = ShareInfo.fromJson(box);
+    final rewrittenEntries = [
+      for (final track in raw.entries)
+        track.copyWith(
+          coverArt: track.coverArt.isEmpty
+              ? ''
+              : (buildPublicShareCoverUri(
+                      baseUrl,
+                      shareId,
+                      track.coverArt,
+                      password: password,
+                    )?.toString() ??
+                    track.coverArt),
+        ),
+    ];
+    return ShareInfo(
+      id: raw.id,
+      url: raw.url,
+      description: raw.description,
+      username: raw.username,
+      created: raw.created,
+      expires: raw.expires,
+      lastVisited: raw.lastVisited,
+      hasPassword: raw.hasPassword,
+      visitCount: raw.visitCount,
+      entries: rewrittenEntries,
+    );
+  }
+
+  /// Fetches structured lyrics for a track inside a public share (`/rest/shareLyrics.view`).
+  static Future<List<StructuredLyrics>> fetchPublicShareLyrics(
+    String baseUrl,
+    String shareId,
+    String trackId, {
+    String? password,
+    bool enhanced = true,
+    http.Client? httpClient,
+  }) async {
+    final env = await callPublic(
+      baseUrl,
+      'shareLyrics',
+      params: {
+        'shareId': shareId,
+        'id': trackId,
+        if (password != null && password.isNotEmpty) 'pass': password,
+        if (enhanced) 'enhanced': 'true',
+      },
+      httpClient: httpClient,
+    );
+    return _parseLyricsList(env);
+  }
+
+  static List<StructuredLyrics> _parseLyricsList(Map<String, dynamic> env) {
+    final listBox = env['lyricsList'] as Map<String, dynamic>? ?? const {};
+    final list = listBox['structuredLyrics'] as List<dynamic>? ?? const [];
+    return list
+        .whereType<Map<String, dynamic>>()
+        .map(StructuredLyrics.fromJson)
+        .toList();
+  }
+
+  static Future<Map<String, dynamic>> _performGet(
+    http.Client client,
+    Uri uri,
+    Duration timeout,
+  ) => _sendRequest(() => client.get(uri).timeout(timeout));
+
+  static Future<Map<String, dynamic>> _performPost(
+    http.Client client,
+    Uri uri,
+    String formBody,
+    Duration timeout,
+  ) => _sendRequest(
+    () => client
+        .post(
+          uri,
+          headers: const {'Content-Type': 'application/x-www-form-urlencoded'},
+          body: formBody,
+        )
+        .timeout(timeout),
+  );
+
+  static Future<Map<String, dynamic>> _sendRequest(
+    Future<http.Response> Function() send,
+  ) async {
+    http.Response resp;
+    try {
+      resp = await send();
+    } on TimeoutException {
+      throw const SubsonicException(
+        code: 0,
+        message: 'Request timed out after 30s',
+        isNetworkError: true,
+      );
+    } on SocketException catch (e) {
+      throw SubsonicException(
+        code: 0,
+        message: 'Server unreachable: ${e.message}',
+        isNetworkError: true,
+      );
+    } on http.ClientException catch (e) {
+      throw SubsonicException(
+        code: 0,
+        message: 'Network error: ${e.message}',
+        isNetworkError: true,
+      );
+    }
+
+    if (resp.statusCode >= 500) {
+      throw SubsonicException(
+        code: 0,
+        message: 'HTTP ${resp.statusCode} from server',
+        isNetworkError: true,
+      );
+    }
+    if (resp.statusCode == 401 || resp.statusCode == 403) {
+      throw SubsonicException(
+        code: resp.statusCode == 401 ? 40 : 50,
+        message: 'HTTP ${resp.statusCode} authentication failed',
+      );
+    }
+
+    Map<String, dynamic> decoded;
+    try {
+      final body = jsonDecode(utf8.decode(resp.bodyBytes));
+      if (body is! Map<String, dynamic>) {
+        throw const FormatException('Root JSON is not an object');
+      }
+      decoded = body;
+    } on FormatException catch (e) {
+      throw SubsonicException(
+        code: 0,
+        message: 'Invalid server response: ${e.message}',
+      );
+    }
+
+    final envelope = decoded['subsonic-response'];
+    if (envelope is! Map<String, dynamic>) {
+      throw const SubsonicException(
+        code: 0,
+        message: 'Missing subsonic-response envelope',
+      );
+    }
+    if (envelope['status'] != 'ok') {
+      final errObj = envelope['error'] as Map<String, dynamic>?;
+      final code = (errObj?['code'] as num?)?.toInt() ?? 0;
+      final msg =
+          errObj?['message']?.toString() ?? 'Unknown OpenSubsonic error';
+      throw SubsonicException(code: code, message: msg);
+    }
+    return envelope;
+  }
+
+  Future<ServerProbeResult> probeServer() async {
+    final pingEnv = await call('ping');
+    final serverType = pingEnv['type']?.toString() ?? '';
+    final serverVersion = pingEnv['serverVersion']?.toString() ?? '';
+    final openSubsonic = pingEnv['openSubsonic'] == true;
+
+    final extensions = <OpenSubsonicExtension>[];
+    try {
+      final extEnv = await call('getOpenSubsonicExtensions');
+      final rawList = extEnv['openSubsonicExtensions'] as List<dynamic>? ?? const [];
+      for (final item in rawList) {
+        if (item is Map<String, dynamic>) {
+          extensions.add(OpenSubsonicExtension.fromJson(item));
+        }
+      }
+    } on SubsonicException {
+      // Extensions endpoint is optional on classic Subsonic servers.
+    }
+
+    var username = server.username;
+    var isAdmin = false;
+    if (server.authMode == AuthMode.apiKey) {
+      try {
+        final ti = await call('tokenInfo');
+        final info = ti['tokenInfo'] as Map<String, dynamic>?;
+        if (info != null && info['username'] != null) {
+          username = info['username'].toString();
+        }
+      } on SubsonicException {
+        // Fallback cleanly when tokenInfo is unsupported.
+      }
+    }
+    if (username.isNotEmpty) {
+      try {
+        final ue = await call('getUser', params: {'username': username});
+        final userObj = ue['user'] as Map<String, dynamic>?;
+        isAdmin = userObj?['adminRole'] == true;
+      } on SubsonicException {
+        // Non-admin accounts cannot query getUser.
+      }
+    }
+
+    return ServerProbeResult(
+      serverType: serverType,
+      serverVersion: serverVersion,
+      openSubsonic: openSubsonic,
+      extensions: extensions,
+      isAdmin: isAdmin,
+      resolvedUsername: username,
+    );
+  }
+
+  Future<bool> ping() async {
+    await call('ping');
+    return true;
+  }
+
+  Future<List<Album>> getAlbumList2({
+    required String type,
+    int size = 20,
+    int offset = 0,
+    int? fromYear,
+    int? toYear,
+    String? genre,
+    String? musicFolderId,
+  }) async {
+    final p = <String, String>{
+      'type': type,
+      'size': size.toString(),
+      'offset': offset.toString(),
+    };
+    if (fromYear != null) p['fromYear'] = fromYear.toString();
+    if (toYear != null) p['toYear'] = toYear.toString();
+    if (genre != null && genre.isNotEmpty) p['genre'] = genre;
+    if (musicFolderId != null && musicFolderId.isNotEmpty) {
+      p['musicFolderId'] = musicFolderId;
+    }
+    final env = await call('getAlbumList2', params: p);
+    final box = env['albumList2'] as Map<String, dynamic>? ?? const {};
+    final list = box['album'] as List<dynamic>? ?? const [];
+    return list.whereType<Map<String, dynamic>>().map(Album.fromJson).toList();
+  }
+
+  Future<Album> getAlbum(String id) async {
+    final env = await call('getAlbum', params: {'id': id});
+    final obj = env['album'] as Map<String, dynamic>?;
+    if (obj == null) {
+      throw const SubsonicException(code: 70, message: 'Album not found');
+    }
+    return Album.fromJson(obj);
+  }
+
+  Future<AlbumInfo> getAlbumInfo2(String id) async {
+    final env = await call('getAlbumInfo2', params: {'id': id});
+    final obj = env['albumInfo'] as Map<String, dynamic>? ?? const {};
+    return AlbumInfo.fromJson(obj);
+  }
+
+  Future<List<Artist>> getArtists() async {
+    final env = await call('getArtists');
+    final artistsBox = env['artists'] as Map<String, dynamic>? ?? const {};
+    final indexes = artistsBox['index'] as List<dynamic>? ?? const [];
+    final out = <Artist>[];
+    for (final bucket in indexes) {
+      if (bucket is Map<String, dynamic>) {
+        final list = bucket['artist'] as List<dynamic>? ?? const [];
+        for (final item in list) {
+          if (item is Map<String, dynamic>) {
+            out.add(Artist.fromJson(item));
+          }
+        }
+      }
+    }
+    return out;
+  }
+
+  Future<Artist> getArtist(String id) async {
+    final env = await call('getArtist', params: {'id': id});
+    final obj = env['artist'] as Map<String, dynamic>?;
+    if (obj == null) {
+      throw const SubsonicException(code: 70, message: 'Artist not found');
+    }
+    return Artist.fromJson(obj);
+  }
+
+  Future<ArtistInfo> getArtistInfo2(String id) async {
+    final env = await call('getArtistInfo2', params: {'id': id});
+    final obj = env['artistInfo2'] as Map<String, dynamic>? ?? const {};
+    return ArtistInfo.fromJson(obj);
+  }
+
+  Future<List<Track>> getTopSongs(String artistName, {int count = 10}) async {
+    final env = await call(
+      'getTopSongs',
+      params: {'artist': artistName, 'count': count.toString()},
+    );
+    final box = env['topSongs'] as Map<String, dynamic>? ?? const {};
+    final list = box['song'] as List<dynamic>? ?? const [];
+    return list.whereType<Map<String, dynamic>>().map(Track.fromJson).toList();
+  }
+
+  Future<List<Playlist>> getPlaylists() async {
+    final env = await call('getPlaylists');
+    final box = env['playlists'] as Map<String, dynamic>? ?? const {};
+    final list = box['playlist'] as List<dynamic>? ?? const [];
+    return list
+        .whereType<Map<String, dynamic>>()
+        .map(Playlist.fromJson)
+        .toList();
+  }
+
+  Future<Playlist> getPlaylist(String id) async {
+    final env = await call('getPlaylist', params: {'id': id});
+    final obj = env['playlist'] as Map<String, dynamic>?;
+    if (obj == null) {
+      throw const SubsonicException(code: 70, message: 'Playlist not found');
+    }
+    return Playlist.fromJson(obj);
+  }
+
+  /// Creates a playlist on the server populated with [songIds] (`createPlaylist`).
+  Future<Playlist?> createPlaylist({
+    required String name,
+    List<String> songIds = const [],
+  }) async {
+    final env = await call(
+      'createPlaylist',
+      params: {'name': name.trim()},
+      multiParams: songIds.isEmpty ? const {} : {'songId': songIds},
+    );
+    final obj = env['playlist'] as Map<String, dynamic>?;
+    return obj == null ? null : Playlist.fromJson(obj);
+  }
+
+  /// Updates playlist metadata or adds/removes tracks (`updatePlaylist`).
+  Future<void> updatePlaylist({
+    required String playlistId,
+    String? name,
+    String? comment,
+    bool? isPublic,
+    List<String> songIdsToAdd = const [],
+    List<int> songIndexesToRemove = const [],
+  }) async {
+    await call(
+      'updatePlaylist',
+      params: {
+        'playlistId': playlistId,
+        if (name != null) 'name': name.trim(),
+        if (comment != null) 'comment': comment.trim(),
+        if (isPublic != null) 'public': isPublic ? 'true' : 'false',
+      },
+      multiParams: {
+        if (songIdsToAdd.isNotEmpty) 'songIdToAdd': songIdsToAdd,
+        if (songIndexesToRemove.isNotEmpty)
+          'songIndexToRemove': [for (final i in songIndexesToRemove) '$i'],
+      },
+    );
+  }
+
+  /// Deletes a playlist on the server (`deletePlaylist`).
+  Future<void> deletePlaylist(String id) async {
+    await call('deletePlaylist', params: {'id': id});
+  }
+
+  Future<SearchResult> getStarred2() async {
+    final env = await call('getStarred2');
+    final box = env['starred2'] as Map<String, dynamic>? ?? const {};
+    return SearchResult.fromJson(box);
+  }
+
+  /// Stars a track, album, or artist (`star`).
+  Future<void> star({String? id, String? albumId, String? artistId}) async {
+    await call(
+      'star',
+      params: {
+        if (id != null && id.isNotEmpty) 'id': id,
+        if (albumId != null && albumId.isNotEmpty) 'albumId': albumId,
+        if (artistId != null && artistId.isNotEmpty) 'artistId': artistId,
+      },
+    );
+  }
+
+  /// Removes a star from a track, album, or artist (`unstar`).
+  Future<void> unstar({String? id, String? albumId, String? artistId}) async {
+    await call(
+      'unstar',
+      params: {
+        if (id != null && id.isNotEmpty) 'id': id,
+        if (albumId != null && albumId.isNotEmpty) 'albumId': albumId,
+        if (artistId != null && artistId.isNotEmpty) 'artistId': artistId,
+      },
+    );
+  }
+
+  Future<SearchResult> search3(
+    String query, {
+    int artistCount = 20,
+    int albumCount = 20,
+    int songCount = 30,
+  }) async {
+    final env = await call(
+      'search3',
+      params: {
+        'query': query,
+        'artistCount': artistCount.toString(),
+        'albumCount': albumCount.toString(),
+        'songCount': songCount.toString(),
+      },
+    );
+    final box = env['searchResult3'] as Map<String, dynamic>? ?? const {};
+    return SearchResult.fromJson(box);
+  }
+
+  Future<ScanStatus> getScanStatus() async {
+    final env = await call('getScanStatus');
+    final box = env['scanStatus'] as Map<String, dynamic>? ?? const {};
+    return ScanStatus.fromJson(box);
+  }
+
+  /// Sends a play-now (`submission: false`) or completed (`submission: true`) scrobble event for [id].
+  Future<void> scrobble({
+    required String id,
+    bool submission = true,
+    int? timeMs,
+  }) async {
+    final params = <String, String>{
+      'id': id,
+      'submission': submission ? 'true' : 'false',
+    };
+    if (timeMs != null && timeMs > 0) {
+      params['time'] = timeMs.toString();
+    }
+    await call('scrobble', params: params);
+  }
+
+  /// Fetches structured lyrics (OpenSubsonic `getLyricsBySongId`).
+  Future<List<StructuredLyrics>> getLyricsBySongId(
+    String id, {
+    bool enhanced = true,
+  }) async {
+    final env = await call(
+      'getLyricsBySongId',
+      params: {
+        'id': id,
+        if (enhanced) 'enhanced': 'true',
+      },
+    );
+    return _parseLyricsList(env);
+  }
+
+  /// Legacy Subsonic `getLyrics` by artist & song title.
+  Future<List<StructuredLyrics>> getLyrics({
+    required String artist,
+    String title = '',
+  }) async {
+    if (artist.trim().isEmpty) return const [];
+    final env = await call(
+      'getLyrics',
+      params: {
+        'artist': artist,
+        if (title.trim().isNotEmpty) 'title': title,
+      },
+    );
+    final box = env['lyrics'] as Map<String, dynamic>?;
+    final value = box?['value']?.toString() ?? '';
+    if (value.trim().isEmpty) return const [];
+    return [
+      StructuredLyrics(
+        displayArtist: box?['artist']?.toString() ?? artist,
+        displayTitle: box?['title']?.toString() ?? title,
+        synced: false,
+        lines: [
+          for (final raw in value.split('\n'))
+            LyricLine(value: raw.replaceAll('\r', '')),
+        ],
+      ),
+    ];
+  }
+
+  /// Reports playback state via OpenSubsonic `reportPlayback` extension.
+  Future<void> reportPlayback({
+    required String mediaId,
+    String mediaType = 'song',
+    required String state,
+    required int positionMs,
+    double? playbackRate,
+    bool ignoreScrobble = false,
+  }) async {
+    await call(
+      'reportPlayback',
+      params: {
+        'mediaId': mediaId,
+        'mediaType': mediaType,
+        'state': state,
+        'positionMs': (positionMs < 0 ? 0 : positionMs).toString(),
+        if (playbackRate != null && playbackRate > 0)
+          'playbackRate': playbackRate.toString(),
+        if (ignoreScrobble) 'ignoreScrobble': 'true',
+      },
+    );
+  }
+
+  /// Loads the server-persisted play queue (`getPlayQueue`), or null if none.
+  Future<ServerPlayQueue?> getPlayQueue() async {
+    final env = await call('getPlayQueue');
+    final box = env['playQueue'] as Map<String, dynamic>?;
+    if (box == null || box.isEmpty) return null;
+    final pq = ServerPlayQueue.fromJson(box);
+    return pq.entries.isEmpty && pq.currentId.isEmpty ? null : pq;
+  }
+
+  /// Loads the index-based server play queue (`getPlayQueueByIndex`).
+  Future<ServerPlayQueue?> getPlayQueueByIndex() async {
+    final env = await call('getPlayQueueByIndex');
+    final box = env['playQueueByIndex'] as Map<String, dynamic>?;
+    if (box == null || box.isEmpty) return null;
+    final pq = ServerPlayQueue.fromJson(box);
+    return pq.entries.isEmpty && pq.currentIndex < 0 ? null : pq;
+  }
+
+  /// Persists the current play queue on the server (`savePlayQueue`).
+  Future<void> savePlayQueue({
+    required List<String> trackIds,
+    String? currentTrackId,
+    int? positionMs,
+  }) async {
+    final params = <String, String>{};
+    if (currentTrackId != null && currentTrackId.isNotEmpty) {
+      params['current'] = currentTrackId;
+    }
+    if (positionMs != null && positionMs >= 0) {
+      params['position'] = positionMs.toString();
+    }
+    await call(
+      'savePlayQueue',
+      params: params,
+      multiParams: trackIds.isEmpty ? const {} : {'id': trackIds},
+    );
+  }
+
+  /// Persists the index-based play queue on the server (`savePlayQueueByIndex`).
+  Future<void> savePlayQueueByIndex({
+    required List<String> trackIds,
+    required int currentIndex,
+    int? positionMs,
+  }) async {
+    final params = <String, String>{};
+    if (trackIds.isNotEmpty) {
+      final safeIdx = currentIndex.clamp(0, trackIds.length - 1);
+      params['currentIndex'] = safeIdx.toString();
+    }
+    if (positionMs != null && positionMs >= 0) {
+      params['position'] = positionMs.toString();
+    }
+    await call(
+      'savePlayQueueByIndex',
+      params: params,
+      multiParams: trackIds.isEmpty ? const {} : {'id': trackIds},
+    );
+  }
+
+  /// Fetches similar tracks using AudioMuse sonic similarity if linked.
+  Future<List<Track>> getSonicSimilarTracks(
+    String id, {
+    int count = 30,
+  }) async {
+    final env = await call(
+      'getSonicSimilarTracks',
+      params: {'id': id, 'count': count.toString()},
+    );
+    final raw = env['sonicMatch'] as List<dynamic>? ?? const [];
+    final tracks = <Track>[];
+    for (final item in raw) {
+      if (item is Map<String, dynamic>) {
+        final entry = item['entry'];
+        if (entry is Map<String, dynamic>) {
+          tracks.add(Track.fromJson(entry));
+        }
+      }
+    }
+    return tracks;
+  }
+
+  /// Standard OpenSubsonic similar tracks (`getSimilarSongs2`).
+  Future<List<Track>> getSimilarSongs2(String id, {int count = 30}) async {
+    final env = await call(
+      'getSimilarSongs2',
+      params: {'id': id, 'count': count.toString()},
+    );
+    final box = env['similarSongs2'] as Map<String, dynamic>? ?? const {};
+    final raw = box['song'] as List<dynamic>? ?? const [];
+    return raw.whereType<Map<String, dynamic>>().map(Track.fromJson).toList();
+  }
+
+  Future<List<Track>> getRandomSongs({int size = 40, String? genre}) async {
+    final env = await call(
+      'getRandomSongs',
+      params: {
+        'size': size.toString(),
+        if (genre != null && genre.isNotEmpty) 'genre': genre,
+      },
+    );
+    final box = env['randomSongs'] as Map<String, dynamic>? ?? const {};
+    final raw = box['song'] as List<dynamic>? ?? const [];
+    return raw.whereType<Map<String, dynamic>>().map(Track.fromJson).toList();
+  }
+
+  Future<List<Track>> getSongsByGenre(String genre, {int count = 30}) async {
+    final env = await call(
+      'getSongsByGenre',
+      params: {'genre': genre, 'count': count.toString()},
+    );
+    final box = env['songsByGenre'] as Map<String, dynamic>? ?? const {};
+    final raw = box['song'] as List<dynamic>? ?? const [];
+    return raw.whereType<Map<String, dynamic>>().map(Track.fromJson).toList();
+  }
+
+  Future<List<ShareInfo>> getShares() async {
+    final env = await call('getShares');
+    final box = env['shares'] as Map<String, dynamic>? ?? const {};
+    final raw = box['share'] as List<dynamic>? ?? const [];
+    return raw
+        .whereType<Map<String, dynamic>>()
+        .map(ShareInfo.fromJson)
+        .toList();
+  }
+
+  Future<ShareInfo> createShare({
+    required List<String> ids,
+    String? description,
+    int? expiresMs,
+  }) async {
+    final params = <String, String>{};
+    if (description != null && description.trim().isNotEmpty) {
+      params['description'] = description.trim();
+    }
+    if (expiresMs != null && expiresMs > 0) {
+      params['expires'] = expiresMs.toString();
+    }
+    final env = await call(
+      'createShare',
+      params: params,
+      multiParams: {'id': ids},
+    );
+    final box = env['shares'] as Map<String, dynamic>? ?? const {};
+    final raw = box['share'] as List<dynamic>? ?? const [];
+    for (final item in raw) {
+      if (item is Map<String, dynamic>) {
+        return ShareInfo.fromJson(item);
+      }
+    }
+    throw const SubsonicException(code: 0, message: 'Share creation returned empty response');
+  }
+
+  Future<void> deleteShare(String id) async {
+    await call('deleteShare', params: {'id': id});
+  }
+
+  Future<ScanStatus> startScan() async {
+    final env = await call('startScan');
+    final box = env['scanStatus'] as Map<String, dynamic>? ?? const {};
+    return ScanStatus.fromJson(box);
+  }
+
+  Future<List<MusicFolder>> getMusicFolders() async {
+    final env = await call('getMusicFolders');
+    final box = env['musicFolders'] as Map<String, dynamic>? ?? const {};
+    final raw = box['musicFolder'] as List<dynamic>? ?? const [];
+    return raw
+        .whereType<Map<String, dynamic>>()
+        .map(MusicFolder.fromJson)
+        .toList();
+  }
+
+  /// Feature-detects whether the server exposes `upload.view`.
+  Future<bool> supportsUpload() async {
+    try {
+      await call('upload');
+      return true;
+    } on SubsonicException catch (e) {
+      if (e.isNetworkError) rethrow;
+      return e.code == 10;
+    }
+  }
+
+  /// Uploads a local audio file or archive via OpenSubsonic `upload.view`.
+  Future<UploadResult> uploadFile({
+    required String filename,
+    required List<int> bytes,
+    String? folderId,
+  }) async {
+    final base = normalizeServerUrl(server.baseUrl);
+    if (base.isEmpty) {
+      throw const SubsonicException(
+        code: 0,
+        message: 'Server URL is empty',
+        isNetworkError: true,
+      );
+    }
+    final baseUri = Uri.parse(base);
+    final params = buildAuthParams(
+      server,
+      extra: {
+        if (folderId != null && folderId.isNotEmpty) 'sid': folderId,
+      },
+    );
+    final uri = baseUri.replace(
+      path: '${baseUri.path}/rest/upload.view',
+      queryParameters: params,
+    );
+    final req = http.MultipartRequest('POST', uri)
+      ..files.add(
+        http.MultipartFile.fromBytes('file', bytes, filename: filename),
+      );
+    http.StreamedResponse streamed;
+    try {
+      streamed = await _http.send(req).timeout(const Duration(minutes: 5));
+    } on TimeoutException {
+      throw const SubsonicException(
+        code: 0,
+        message: 'Upload timed out',
+        isNetworkError: true,
+      );
+    } on SocketException catch (e) {
+      throw SubsonicException(
+        code: 0,
+        message: 'Upload network error: ${e.message}',
+        isNetworkError: true,
+      );
+    } on http.ClientException catch (e) {
+      throw SubsonicException(
+        code: 0,
+        message: 'Upload error: ${e.message}',
+        isNetworkError: true,
+      );
+    }
+    final resp = await http.Response.fromStream(streamed);
+    if (resp.statusCode == 404) {
+      throw const SubsonicException(
+        code: 0,
+        message: 'Server does not support upload.view',
+      );
+    }
+    final decoded = jsonDecode(utf8.decode(resp.bodyBytes)) as Map<String, dynamic>;
+    final env = decoded['subsonic-response'] as Map<String, dynamic>? ?? const {};
+    if (env['status'] != 'ok') {
+      final errObj = env['error'] as Map<String, dynamic>?;
+      throw SubsonicException(
+        code: (errObj?['code'] as num?)?.toInt() ?? 0,
+        message: errObj?['message']?.toString() ?? 'Upload failed',
+      );
+    }
+    final resBox = env['upload'] as Map<String, dynamic>? ?? env;
+    return UploadResult.fromJson(resBox);
+  }
+
+  /// Queries the caller's own Onzoku upload library status (`onzoku/uploadLibrary`).
+  Future<OnzokuUploadLibrary?> getOnzokuUploadLibrary() async {
+    final env = await call('onzoku/uploadLibrary', params: {'action': 'status'});
+    final box = env['onzokuUploadLibrary'] as Map<String, dynamic>?;
+    if (box == null || box.isEmpty) return null;
+    return OnzokuUploadLibrary.fromJson(box);
+  }
+
+  /// Toggles visibility (`share` vs `unshare`) of the caller's upload library.
+  Future<void> setOnzokuUploadLibraryShared(bool shared) async {
+    await call(
+      'onzoku/uploadLibrary',
+      params: {'action': shared ? 'share' : 'unshare'},
+    );
+  }
+
+  /// Admin: lists all libraries registered on a Onzoku server (`onzoku/library`).
+  Future<List<OnzokuLibraryItem>> getOnzokuLibraries() async {
+    final env = await call('onzoku/library', params: {'action': 'list'});
+    final box = env['onzokuLibraries'] as Map<String, dynamic>? ?? const {};
+    final raw = box['onzokuLibrary'] as List<dynamic>? ?? const [];
+    return raw
+        .whereType<Map<String, dynamic>>()
+        .map(OnzokuLibraryItem.fromJson)
+        .toList();
+  }
+
+  /// Admin: shares (`share`) or makes private (`unshare`) any upload library.
+  Future<void> setOnzokuLibraryShared(int libraryId, bool shared) async {
+    await call(
+      'onzoku/library',
+      params: {'action': shared ? 'share' : 'unshare', 'id': '$libraryId'},
+    );
+  }
+
+  /// Admin: unregisters a library row from Onzoku (`onzoku/library?action=remove`).
+  Future<void> removeOnzokuLibrary(int libraryId) async {
+    await call(
+      'onzoku/library',
+      params: {'action': 'remove', 'id': '$libraryId'},
+    );
+  }
+
+  /// Owner or admin: triggers a force scan of a specific upload library (`onzoku/scan`).
+  Future<void> forceScanOnzokuLibrary(int libraryId) async {
+    await call(
+      'onzoku/scan',
+      params: {'action': 'force', 'libraryId': '$libraryId'},
+    );
+  }
+
+  Future<OnzokuLibraryItem> addOnzokuLibrary(String path) async {
+    final env = await call(
+      'onzoku/library',
+      params: {'action': 'add', 'path': path},
+    );
+    final box = env['onzokuLibraries'] as Map<String, dynamic>? ?? const {};
+    final raw = box['onzokuLibrary'] as List<dynamic>? ?? const [];
+    final first = raw.whereType<Map<String, dynamic>>().firstOrNull;
+    if (first == null) {
+      return OnzokuLibraryItem(id: 0, name: path, path: path);
+    }
+    return OnzokuLibraryItem.fromJson(first);
+  }
+
+  Future<OnzokuServerInfo> getOnzokuServerInfo() async {
+    final env = await call('onzoku/server');
+    final box = env['onzokuServerInfo'] as Map<String, dynamic>? ?? const {};
+    return OnzokuServerInfo.fromJson(box);
+  }
+
+  Future<OnzokuScanStatus> getOnzokuScanStatus() async {
+    final env = await call('onzoku/scan', params: {'action': 'status'});
+    final box = env['onzokuScan'] as Map<String, dynamic>? ?? const {};
+    return OnzokuScanStatus.fromJson(box);
+  }
+
+  Future<OnzokuScanStatus> triggerOnzokuScan({int? libraryId}) async {
+    final env = await call(
+      'onzoku/scan',
+      params: {
+        'action': 'trigger',
+        if (libraryId != null) 'libraryId': '$libraryId',
+      },
+    );
+    final box = env['onzokuScan'] as Map<String, dynamic>? ?? const {};
+    return OnzokuScanStatus.fromJson(box);
+  }
+
+  Future<OnzokuScanStatus> pauseOnzokuScan({int? libraryId}) async {
+    final env = await call(
+      'onzoku/scan',
+      params: {
+        'action': 'pause',
+        if (libraryId != null) 'libraryId': '$libraryId',
+      },
+    );
+    final box = env['onzokuScan'] as Map<String, dynamic>? ?? const {};
+    return OnzokuScanStatus.fromJson(box);
+  }
+
+  Future<List<SubsonicUser>> getUsers() async {
+    final env = await call('getUsers');
+    final box = env['users'] as Map<String, dynamic>? ?? const {};
+    final raw = box['user'] as List<dynamic>? ?? const [];
+    return raw
+        .whereType<Map<String, dynamic>>()
+        .map(SubsonicUser.fromJson)
+        .toList(growable: false);
+  }
+
+  Future<void> createUser({
+    required String username,
+    required String password,
+    String email = '',
+    Map<String, bool> roles = const {},
+    List<int>? musicFolderIds,
+  }) async {
+    final params = <String, String>{
+      'username': username,
+      'password': password,
+      if (email.trim().isNotEmpty) 'email': email.trim(),
+      for (final e in roles.entries) e.key: e.value ? 'true' : 'false',
+    };
+    final multi = musicFolderIds != null && musicFolderIds.isNotEmpty
+        ? {'musicFolderId': musicFolderIds.map((e) => '$e').toList()}
+        : const <String, List<String>>{};
+    await call('createUser', params: params, multiParams: multi);
+  }
+
+  Future<void> updateUser({
+    required String username,
+    String? password,
+    String? email,
+    int? maxBitRate,
+    Map<String, bool> roles = const {},
+    List<int>? musicFolderIds,
+  }) async {
+    final params = <String, String>{
+      'username': username,
+      if (password != null && password.isNotEmpty) 'password': password,
+      if (email != null) 'email': email.trim(),
+      if (maxBitRate != null) 'maxBitRate': '$maxBitRate',
+      for (final e in roles.entries) e.key: e.value ? 'true' : 'false',
+    };
+    final multi = musicFolderIds != null
+        ? {'musicFolderId': musicFolderIds.map((e) => '$e').toList()}
+        : const <String, List<String>>{};
+    await call('updateUser', params: params, multiParams: multi);
+  }
+
+  Future<void> deleteUser(String username) async {
+    await call('deleteUser', params: {'username': username});
+  }
+
+  Future<List<OnzokuApiKeyItem>> listOnzokuApiKeys() async {
+    final env = await call('onzoku/apiKey', params: {'action': 'list'});
+    final box = env['onzokuApiKeys'] as Map<String, dynamic>? ?? const {};
+    final raw = box['onzokuApiKey'] as List<dynamic>? ?? const [];
+    return raw
+        .whereType<Map<String, dynamic>>()
+        .map(OnzokuApiKeyItem.fromJson)
+        .toList(growable: false);
+  }
+
+  Future<OnzokuApiKeyItem> createOnzokuApiKey({
+    required String name,
+    String user = '',
+    String expiresIso = '',
+  }) async {
+    final env = await call(
+      'onzoku/apiKey',
+      params: {
+        'action': 'create',
+        'name': name,
+        if (user.trim().isNotEmpty) 'user': user.trim(),
+        if (expiresIso.trim().isNotEmpty) 'expires': expiresIso.trim(),
+      },
+    );
+    final box = env['onzokuApiKeys'] as Map<String, dynamic>? ?? const {};
+    final raw = box['onzokuApiKey'] as List<dynamic>? ?? const [];
+    final first = raw.whereType<Map<String, dynamic>>().firstOrNull;
+    if (first == null) {
+      throw const SubsonicException(code: 0, message: 'No key returned');
+    }
+    return OnzokuApiKeyItem.fromJson(first);
+  }
+
+  Future<void> revokeOnzokuApiKey(String id) async {
+    await call('onzoku/apiKey', params: {'action': 'revoke', 'id': id});
+  }
+
+  Future<OnzokuIntegrationsStatus> getOnzokuIntegrations({
+    String user = '',
+  }) async {
+    final env = await call(
+      'onzoku/integrations',
+      params: {if (user.trim().isNotEmpty) 'user': user.trim()},
+    );
+    final box = env['integrations'] as Map<String, dynamic>? ?? const {};
+    return OnzokuIntegrationsStatus.fromJson(box);
+  }
+
+  Future<String> linkListenBrainz({
+    required String token,
+    String user = '',
+  }) async {
+    final env = await call(
+      'onzoku/integrations/listenBrainz/link',
+      params: {
+        'token': token,
+        if (user.trim().isNotEmpty) 'user': user.trim(),
+      },
+    );
+    final box = env['listenBrainzLink'] as Map<String, dynamic>? ?? const {};
+    return box['username']?.toString() ?? '';
+  }
+
+  Future<void> unlinkListenBrainz({String user = ''}) async {
+    await call(
+      'onzoku/integrations/listenBrainz/unlink',
+      params: {if (user.trim().isNotEmpty) 'user': user.trim()},
+    );
+  }
+
+  Future<void> syncListenBrainz({String user = ''}) async {
+    await call(
+      'onzoku/integrations/listenBrainz/sync',
+      params: {if (user.trim().isNotEmpty) 'user': user.trim()},
+    );
+  }
+
+  Future<void> triggerMusicBrainzArtistInfo() async {
+    await call('onzoku/integrations/musicBrainz/artistInfo');
+  }
+
+  Future<void> triggerMusicBrainzAlbumInfo() async {
+    await call('onzoku/integrations/musicBrainz/albumInfo');
+  }
+
+  Future<void> linkAudioMuse({
+    required String url,
+    String apiToken = '',
+  }) async {
+    await call(
+      'onzoku/integrations/audiomuse/link',
+      params: {
+        'url': url,
+        if (apiToken.trim().isNotEmpty) 'apiToken': apiToken.trim(),
+      },
+    );
+  }
+
+  Future<void> unlinkAudioMuse() async {
+    await call('onzoku/integrations/audiomuse/unlink');
+  }
+
+  Future<List<OnzokuLyricProviderItem>> getLyricProviders() async {
+    final env = await call('getLyricProviders');
+    final box =
+        env['onzokuLyricProviders'] as Map<String, dynamic>? ?? const {};
+    final raw = box['provider'] as List<dynamic>? ?? const [];
+    return raw
+        .whereType<Map<String, dynamic>>()
+        .map(OnzokuLyricProviderItem.fromJson)
+        .toList(growable: false);
+  }
+
+  Future<List<OnzokuLyricProviderItem>> setLyricProviders(
+    List<OnzokuLyricProviderItem> providers,
+  ) async {
+    final spec = providers
+        .map((p) {
+          final token =
+              p.quality.isNotEmpty ? '${p.provider}:${p.quality}' : p.provider;
+          return p.enabled ? token : 'off:$token';
+        })
+        .join(',');
+    final env = await call('setLyricProviders', params: {'providers': spec});
+    final box =
+        env['onzokuLyricProviders'] as Map<String, dynamic>? ?? const {};
+    final raw = box['provider'] as List<dynamic>? ?? const [];
+    return raw
+        .whereType<Map<String, dynamic>>()
+        .map(OnzokuLyricProviderItem.fromJson)
+        .toList(growable: false);
+  }
+
+  Future<OnzokuLyricsTrace> traceOnzokuLyrics({
+    required String trackId,
+    bool enhanced = true,
+    bool providerOnly = false,
+    bool live = true,
+    bool allProviders = true,
+  }) async {
+    final env = await call(
+      'onzoku/lyricsTrace',
+      params: {
+        'id': trackId,
+        'enhanced': enhanced ? 'true' : 'false',
+        if (providerOnly) 'enhancedSource': 'provider',
+        if (live) 'live': 'true',
+        if (allProviders) 'all': 'true',
+      },
+    );
+    final box = env['onzokuLyricsTrace'] as Map<String, dynamic>? ?? const {};
+    return OnzokuLyricsTrace.fromJson(box);
+  }
+
+  Future<OnzokuTranscodeList> listOnzokuTranscodeProfiles() async {
+    final env = await call(
+      'onzoku/transcodeProfile',
+      params: {'action': 'list'},
+    );
+    final box =
+        env['onzokuTranscodeProfiles'] as Map<String, dynamic>? ?? const {};
+    return OnzokuTranscodeList.fromJson(box);
+  }
+
+  Future<void> createOnzokuTranscodeProfile({
+    required String format,
+    required int bitRate,
+  }) async {
+    await call(
+      'onzoku/transcodeProfile',
+      params: {'action': 'create', 'format': format, 'bitrate': '$bitRate'},
+    );
+  }
+
+  Future<void> setOnzokuTranscodeProfileEnabled({
+    required String id,
+    required bool enabled,
+  }) async {
+    await call(
+      'onzoku/transcodeProfile',
+      params: {
+        'action': 'update',
+        'id': id,
+        'enabled': enabled ? '1' : '0',
+      },
+    );
+  }
+
+  Future<void> deleteOnzokuTranscodeProfile(String id) async {
+    await call(
+      'onzoku/transcodeProfile',
+      params: {'action': 'delete', 'id': id},
+    );
+  }
+
+  Future<void> setOnzokuTranscodeOverride({
+    required String user,
+    String clientName = '',
+    required String format,
+    required int bitRate,
+  }) async {
+    await call(
+      'onzoku/transcodeProfile',
+      params: {
+        'action': 'setOverride',
+        'user': user,
+        if (clientName.trim().isNotEmpty) 'client': clientName.trim(),
+        'format': format,
+        'bitrate': '$bitRate',
+      },
+    );
+  }
+
+  Future<void> clearOnzokuTranscodeOverride({
+    required String user,
+    String clientName = '',
+  }) async {
+    await call(
+      'onzoku/transcodeProfile',
+      params: {
+        'action': 'clearOverride',
+        'user': user,
+        if (clientName.trim().isNotEmpty) 'client': clientName.trim(),
+      },
+    );
+  }
+
+  Future<OnzokuLogPage> getOnzokuLogs({
+    String level = '',
+    String query = '',
+    int? after,
+    int limit = 200,
+  }) async {
+    final env = await call(
+      'onzoku/logs',
+      params: {
+        if (level.isNotEmpty) 'level': level,
+        if (query.trim().isNotEmpty) 'q': query.trim(),
+        if (after != null) 'after': '$after',
+        'limit': '$limit',
+      },
+    );
+    final box = env['onzokuLogEntries'] as Map<String, dynamic>? ?? const {};
+    return OnzokuLogPage.fromJson(box);
+  }
+
+  Future<String> downloadOnzokuLogsText() async {
+    final base = normalizeServerUrl(server.baseUrl);
+    if (base.isEmpty) {
+      throw const SubsonicException(
+        code: 0,
+        message: 'Server URL is empty',
+        isNetworkError: true,
+      );
+    }
+    final baseUri = Uri.parse(base);
+    final uri = baseUri.replace(
+      path: '${baseUri.path}/rest/onzoku/logs/download',
+      queryParameters: buildAuthParams(server),
+    );
+    final resp = await _http.get(uri).timeout(timeout);
+    if (resp.statusCode >= 400) {
+      throw SubsonicException(
+        code: resp.statusCode,
+        message: 'Log download failed (HTTP ${resp.statusCode})',
+      );
+    }
+    return utf8.decode(resp.bodyBytes);
+  }
+}
+
+String _encodeQuery(
+  Map<String, String> single,
+  Map<String, List<String>> multi,
+) {
+  final parts = <String>[
+    for (final e in single.entries)
+      '${Uri.encodeQueryComponent(e.key)}=${Uri.encodeQueryComponent(e.value)}',
+    for (final e in multi.entries)
+      for (final v in e.value)
+        '${Uri.encodeQueryComponent(e.key)}=${Uri.encodeQueryComponent(v)}',
+  ];
+  return parts.join('&');
+}

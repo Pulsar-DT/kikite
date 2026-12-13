@@ -1,0 +1,111 @@
+import 'dart:async';
+import 'dart:io';
+
+import 'package:flutter/foundation.dart';
+
+typedef WakeLockProcessStarter =
+    Future<Process> Function(String executable, List<String> arguments);
+
+/// Keeps the desktop awake during active playback.
+class DesktopWakeLockService {
+  DesktopWakeLockService({
+    WakeLockProcessStarter? processStarter,
+    this.isLinuxOverride,
+    this.isMacOsOverride,
+  }) : _startProcess = processStarter ?? Process.start;
+
+  final WakeLockProcessStarter _startProcess;
+  final bool? isLinuxOverride;
+  final bool? isMacOsOverride;
+
+  Process? _inhibitProcess;
+  bool _desiredActive = false;
+  bool _transitioning = false;
+
+  bool get isSupported {
+    if (kIsWeb) return false;
+    return _isLinux || _isMacOs;
+  }
+
+  bool get isActive => _inhibitProcess != null;
+
+  bool get _isLinux =>
+      !kIsWeb && (isLinuxOverride ?? Platform.isLinux);
+
+  bool get _isMacOs =>
+      !kIsWeb && (isMacOsOverride ?? Platform.isMacOS);
+
+  /// Updates the wake-lock state idempotently for the requested [active] flag.
+  Future<void> setActive(bool active) async {
+    if (!isSupported) return;
+    _desiredActive = active;
+    if (_transitioning) return;
+    _transitioning = true;
+    try {
+      while ((_desiredActive && _inhibitProcess == null) ||
+          (!_desiredActive && _inhibitProcess != null)) {
+        if (_desiredActive) {
+          await _acquire();
+          // If acquiring failed, stop retrying to avoid a busy loop.
+          if (_inhibitProcess == null) break;
+        } else {
+          await _release();
+        }
+      }
+    } finally {
+      _transitioning = false;
+    }
+  }
+
+  Future<void> _acquire() async {
+    final (String executable, List<String> args) = _isLinux
+        ? (
+            'systemd-inhibit',
+            <String>[
+              '--what=sleep',
+              '--who=Kikite',
+              '--why=Playing music',
+              'sleep',
+              'infinity',
+            ],
+          )
+        : (
+            'caffeinate',
+            <String>['-i', '-w', '$pid'],
+          );
+
+    try {
+      final proc = await _startProcess(executable, args);
+      if (!_desiredActive) {
+        proc.kill(ProcessSignal.sigterm);
+        return;
+      }
+      _inhibitProcess = proc;
+      unawaited(
+        proc.exitCode.then((_) {
+          if (identical(_inhibitProcess, proc)) {
+            _inhibitProcess = null;
+          }
+        }),
+      );
+    } catch (_) {
+      // Host environment may lack systemd-inhibit/caffeinate (containers/CI).
+      _inhibitProcess = null;
+    }
+  }
+
+  Future<void> _release() async {
+    final proc = _inhibitProcess;
+    _inhibitProcess = null;
+    if (proc == null) return;
+    try {
+      proc.kill(ProcessSignal.sigterm);
+    } catch (_) {}
+  }
+
+  /// Releases any held sleep inhibitor process.
+  Future<void> dispose() async {
+    _desiredActive = false;
+    await _release();
+  }
+}

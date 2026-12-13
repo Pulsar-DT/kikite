@@ -1,0 +1,351 @@
+import 'dart:async';
+
+import 'package:kikite/core/audio/playback_quality.dart';
+import 'package:kikite/core/audio/player_service.dart';
+import 'package:kikite/core/audio/queue_engine.dart';
+
+class FakePlayerService implements PlayerService {
+  final StreamController<bool> _playingCtrl = StreamController<bool>.broadcast();
+  final StreamController<Duration> _positionCtrl =
+      StreamController<Duration>.broadcast();
+  final StreamController<Duration> _durationCtrl =
+      StreamController<Duration>.broadcast();
+  final StreamController<Duration> _bufferCtrl =
+      StreamController<Duration>.broadcast();
+  final StreamController<bool> _bufferingCtrl =
+      StreamController<bool>.broadcast();
+  final StreamController<EngineIndexEvent> _indexCtrl =
+      StreamController<EngineIndexEvent>.broadcast();
+  final StreamController<bool> _completedCtrl =
+      StreamController<bool>.broadcast();
+  final StreamController<String> _errorCtrl =
+      StreamController<String>.broadcast();
+  final StreamController<double?> _bitrateCtrl =
+      StreamController<double?>.broadcast();
+
+  final List<PlaybackTrackSource> sources = [];
+  final List<String> opsLog = [];
+
+  int openPlaylistCount = 0;
+  int seekCount = 0;
+  int jumpCount = 0;
+  bool failOnOpen = false;
+  int failOpenRemaining = 0;
+  String simulatedError = 'Simulated audio decode error';
+
+  bool _playing = false;
+  Duration _position = Duration.zero;
+  Duration _duration = Duration.zero;
+  Duration _buffer = Duration.zero;
+  final bool _buffering = false;
+  int _index = -1;
+  double _volume = 1.0;
+  RepeatMode repeatMode = RepeatMode.off;
+  ReplayGainMode replayGainMode = ReplayGainMode.auto;
+  bool gaplessEnabled = true;
+
+  @override
+  Stream<bool> get playingStream => _playingCtrl.stream;
+  @override
+  Stream<Duration> get positionStream => _positionCtrl.stream;
+  @override
+  Stream<Duration> get durationStream => _durationCtrl.stream;
+  @override
+  Stream<Duration> get bufferStream => _bufferCtrl.stream;
+  @override
+  Stream<bool> get bufferingStream => _bufferingCtrl.stream;
+  @override
+  Stream<EngineIndexEvent> get indexStream => _indexCtrl.stream;
+  @override
+  Stream<bool> get completedStream => _completedCtrl.stream;
+  @override
+  Stream<String> get errorStream => _errorCtrl.stream;
+  @override
+  Stream<double?> get audioBitrateStream => _bitrateCtrl.stream;
+
+  int handoffCount = 0;
+  bool failNextHandoff = false;
+  bool simulateSeekable = true;
+  Completer<void>? pendingHandoffGate;
+  Duration _activeStartOffset = Duration.zero;
+  Future<void> Function(Duration position)? _onSeekBeforeOffset;
+
+  @override
+  bool get playing => _playing;
+  @override
+  bool get isStreamSeekable =>
+      _activeStartOffset == Duration.zero && simulateSeekable;
+  @override
+  Duration get position => _position;
+  @override
+  Duration get duration => _duration;
+  @override
+  Duration get buffer => _buffer;
+  @override
+  bool get buffering => _buffering;
+  @override
+  int get currentIndex => _index;
+  @override
+  double get volume => _volume;
+
+  String? get activeUid =>
+      _index >= 0 && _index < sources.length ? sources[_index].uid : null;
+
+  @override
+  Future<void> openPlaylist(
+    List<PlaybackTrackSource> newSources, {
+    int initialIndex = 0,
+    bool play = true,
+  }) async {
+    openPlaylistCount += 1;
+    opsLog.add('openPlaylist(${newSources.length}, idx=$initialIndex)');
+    sources
+      ..clear()
+      ..addAll(newSources);
+    _index = sources.isEmpty ? -1 : initialIndex.clamp(0, sources.length - 1);
+    _activeStartOffset =
+        _index >= 0 ? sources[_index].startOffset : Duration.zero;
+    _position = _activeStartOffset;
+    if (_index >= 0) {
+      _duration = Duration(seconds: sources[_index].track.duration);
+      _durationCtrl.add(_duration);
+      _indexCtrl.add(EngineIndexEvent(index: _index, uid: sources[_index].uid));
+    }
+    if (failOnOpen || failOpenRemaining > 0) {
+      if (failOpenRemaining > 0) failOpenRemaining -= 1;
+      _playing = false;
+      _playingCtrl.add(false);
+      _errorCtrl.add(simulatedError);
+      return;
+    }
+    _playing = play;
+    _playingCtrl.add(_playing);
+  }
+
+  @override
+  Future<void> appendSource(PlaybackTrackSource source) async {
+    opsLog.add('append(${source.track.id})');
+    sources.add(source);
+  }
+
+  @override
+  Future<void> insertSource(int index, PlaybackTrackSource source) async {
+    opsLog.add('insert($index, ${source.track.id})');
+    final target = index.clamp(0, sources.length);
+    sources.insert(target, source);
+    if (_index >= target && _index >= 0) {
+      _index += 1;
+    }
+  }
+
+  @override
+  Future<void> removeSourceAt(int index) async {
+    opsLog.add('remove($index)');
+    if (index < 0 || index >= sources.length) return;
+    sources.removeAt(index);
+    if (sources.isEmpty) {
+      _index = -1;
+    } else if (_index > index) {
+      _index -= 1;
+    } else if (_index >= sources.length) {
+      _index = sources.length - 1;
+    }
+  }
+
+  @override
+  Future<void> moveSource(int oldIndex, int targetIndex) async {
+    opsLog.add('move($oldIndex->$targetIndex)');
+    final activeId = activeUid;
+    final moved = sources.removeAt(oldIndex);
+    sources.insert(targetIndex, moved);
+    if (activeId != null) {
+      _index = sources.indexWhere((s) => s.uid == activeId);
+    }
+  }
+
+  @override
+  Future<void> clearAfter(int index) async {
+    opsLog.add('clearAfter($index)');
+    if (index + 1 < sources.length) {
+      sources.removeRange(index + 1, sources.length);
+    }
+  }
+
+  @override
+  Future<void> replaceSourceAt(int index, PlaybackTrackSource source) async {
+    opsLog.add('replace($index, ${source.track.id})');
+    if (index >= 0 && index < sources.length) {
+      sources[index] = source;
+    }
+  }
+
+  @override
+  Future<void> reconcileQueueKeepingCurrent(
+    List<PlaybackTrackSource> nextSources,
+    int nextCurrentIndex,
+  ) async {
+    opsLog.add('reconcile(${nextSources.length}, idx=$nextCurrentIndex)');
+    sources
+      ..clear()
+      ..addAll(nextSources);
+    _index = nextCurrentIndex;
+    _activeStartOffset =
+        (_index >= 0 && _index < sources.length)
+            ? sources[_index].startOffset
+            : Duration.zero;
+  }
+
+  @override
+  Future<bool> handoffActivePlaylist(
+    List<PlaybackTrackSource> newSources, {
+    required int initialIndex,
+    required Duration streamPosition,
+    Duration? handoffAt,
+    bool play = true,
+    bool Function()? isCancelled,
+  }) async {
+    opsLog.add(
+      'handoff(${newSources.length}, idx=$initialIndex, pos=${streamPosition.inSeconds}s, target=${handoffAt?.inSeconds}s)',
+    );
+    if (pendingHandoffGate != null && !pendingHandoffGate!.isCompleted) {
+      await pendingHandoffGate!.future;
+    }
+    if (isCancelled?.call() ?? false) return false;
+    if (failNextHandoff) {
+      failNextHandoff = false;
+      return false;
+    }
+    handoffCount += 1;
+    sources
+      ..clear()
+      ..addAll(newSources);
+    _index = sources.isEmpty ? -1 : initialIndex.clamp(0, sources.length - 1);
+    _activeStartOffset =
+        _index >= 0 ? sources[_index].startOffset : Duration.zero;
+    _position = _activeStartOffset + streamPosition;
+    if (_index >= 0) {
+      _duration = Duration(seconds: sources[_index].track.duration);
+      _durationCtrl.add(_duration);
+    }
+    _positionCtrl.add(_position);
+    _playing = play;
+    _playingCtrl.add(_playing);
+    return true;
+  }
+
+  @override
+  Future<void> jumpToIndex(int index) async {
+    jumpCount += 1;
+    opsLog.add('jump($index)');
+    if (index < 0 || index >= sources.length) return;
+    _index = index;
+    _activeStartOffset = sources[index].startOffset;
+    _position = _activeStartOffset;
+    _duration = Duration(seconds: sources[index].track.duration);
+    _durationCtrl.add(_duration);
+    _positionCtrl.add(_position);
+    _indexCtrl.add(EngineIndexEvent(index: _index, uid: sources[index].uid));
+    if (failOnOpen || failOpenRemaining > 0) {
+      if (failOpenRemaining > 0) failOpenRemaining -= 1;
+      _errorCtrl.add(simulatedError);
+      return;
+    }
+    _playing = true;
+    _playingCtrl.add(true);
+  }
+
+  @override
+  Future<void> play() async {
+    _playing = true;
+    _playingCtrl.add(true);
+  }
+
+  @override
+  Future<void> pause() async {
+    _playing = false;
+    _playingCtrl.add(false);
+  }
+
+  @override
+  Future<void> stop() async {
+    _playing = false;
+    _playingCtrl.add(false);
+  }
+
+  @override
+  Future<void> seek(Duration position) async {
+    seekCount += 1;
+    if ((_activeStartOffset > Duration.zero || !isStreamSeekable) &&
+        _onSeekBeforeOffset != null) {
+      await _onSeekBeforeOffset!(position);
+      return;
+    }
+    _position = position;
+    _positionCtrl.add(position);
+  }
+
+  @override
+  Future<void> setVolume(double volume01) async {
+    _volume = volume01.clamp(0.0, 1.0);
+  }
+
+  @override
+  Future<void> setRepeatMode(RepeatMode mode) async {
+    repeatMode = mode;
+  }
+
+  @override
+  Future<void> setReplayGain(ReplayGainMode mode) async {
+    replayGainMode = mode;
+  }
+
+  @override
+  Future<void> setGapless(bool enabled) async {
+    gaplessEnabled = enabled;
+  }
+
+  void simulatePosition(Duration position) {
+    _position = position;
+    _positionCtrl.add(position);
+  }
+
+  void simulateDuration(Duration duration) {
+    _duration = duration;
+    _durationCtrl.add(duration);
+  }
+
+  void simulateBuffer(Duration buffer) {
+    _buffer = buffer;
+    _bufferCtrl.add(buffer);
+  }
+
+  void simulateCompleted([bool completed = true]) {
+    _completedCtrl.add(completed);
+  }
+
+  void simulateError(String message) {
+    _errorCtrl.add(message);
+  }
+
+  @override
+  void bindMediaControls({
+    Future<void> Function()? onNext,
+    Future<void> Function()? onPrevious,
+    Future<void> Function(Duration position)? onSeekBeforeOffset,
+  }) {
+    _onSeekBeforeOffset = onSeekBeforeOffset;
+  }
+
+  @override
+  Future<void> dispose() async {
+    await _playingCtrl.close();
+    await _positionCtrl.close();
+    await _durationCtrl.close();
+    await _bufferCtrl.close();
+    await _bufferingCtrl.close();
+    await _indexCtrl.close();
+    await _completedCtrl.close();
+    await _errorCtrl.close();
+    await _bitrateCtrl.close();
+  }
+}
