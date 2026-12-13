@@ -414,8 +414,18 @@ class SharedSessionController {
     }
   }
 
-  /// Joins an existing session by [sessionId] or 6-char [joinCode].
-  Future<bool> joinSession({String? sessionId, String? joinCode}) async {
+  /// Convenience wrapper for joining a session by 6-char [code], optionally on
+  /// a federated [remoteServer].
+  Future<bool> joinByCode(String code, {String? remoteServer}) =>
+      joinSession(joinCode: code, remoteServer: remoteServer);
+
+  /// Joins an existing session by [sessionId] or 6-char [joinCode], optionally
+  /// federating to a [remoteServer].
+  Future<bool> joinSession({
+    String? sessionId,
+    String? joinCode,
+    String? remoteServer,
+  }) async {
     final client = _getClient();
     if (!_canCommunicate || client == null || _state.deviceId.isEmpty) {
       _emit(_state.copyWith(lastError: 'Server does not support sessions or is offline.'));
@@ -423,6 +433,7 @@ class SharedSessionController {
     }
     final cleanCode = joinCode?.trim().toUpperCase();
     final cleanId = sessionId?.trim();
+    final cleanRemote = remoteServer?.trim();
     if ((cleanId == null || cleanId.isEmpty) &&
         (cleanCode == null || cleanCode.isEmpty)) {
       _emit(_state.copyWith(lastError: 'Enter a 6-character session code.'));
@@ -440,6 +451,8 @@ class SharedSessionController {
       final resp = await client.joinSharedSession(
         sessionId: cleanId,
         joinCode: cleanCode,
+        remoteServer:
+            (cleanRemote != null && cleanRemote.isNotEmpty) ? cleanRemote : null,
         deviceId: _state.deviceId,
         deviceName: _state.deviceName,
         platform: _platform,

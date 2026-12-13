@@ -211,21 +211,31 @@ class _KikiteAppState extends ConsumerState<KikiteApp> {
       }
       return;
     }
+    var matchedLocalServer = false;
     if (action.server != null && action.server!.isNotEmpty) {
       final targetNorm = normalizeServerUrl(action.server!);
       for (final s in srvState.servers) {
-        if (normalizeServerUrl(s.baseUrl) == targetNorm &&
-            s.id != srvState.activeServer?.id) {
-          await ref.read(serversProvider.notifier).switchServer(s.id);
+        if (normalizeServerUrl(s.baseUrl) == targetNorm) {
+          matchedLocalServer = true;
+          if (s.id != srvState.activeServer?.id) {
+            await ref.read(serversProvider.notifier).switchServer(s.id);
+          }
           break;
         }
       }
     }
     if (!mounted) return;
     router.go('/');
+    final activeServer = ref.read(activeServerProvider);
+    final remoteServer = (!matchedLocalServer &&
+            action.server != null &&
+            action.server!.isNotEmpty &&
+            (activeServer?.supportsFederatedSessions ?? false))
+        ? normalizeServerUrl(action.server!)
+        : null;
     final ok = await ref
         .read(sharedSessionControllerProvider)
-        .joinSession(joinCode: action.code);
+        .joinByCode(action.code, remoteServer: remoteServer);
     if (!mounted) return;
     final ctx = rootNavigatorKey.currentContext;
     if (ctx != null && ctx.mounted) {

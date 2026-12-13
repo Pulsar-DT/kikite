@@ -46,6 +46,8 @@ Map<String, dynamic> _sampleSessionJson({
   bool shuffle = false,
   String repeatMode = 'off',
   List<Map<String, dynamic>>? devices,
+  String? remoteServer,
+  bool? isFederated,
 }) => {
   'id': id,
   'name': name,
@@ -60,6 +62,8 @@ Map<String, dynamic> _sampleSessionJson({
   'positionUpdatedAtMs': positionUpdatedAtMs,
   'shuffle': shuffle,
   'repeatMode': repeatMode,
+  'remoteServer': ?remoteServer,
+  'isFederated': ?isFederated,
   'devices':
       devices ??
       [
@@ -111,6 +115,66 @@ void main() {
         ),
       ]);
       expect(caps.sharedSessions, isFalse);
+      expect(caps.federatedSessions, isFalse);
+    });
+  });
+
+  group('ServerCapabilities.federatedSessions', () {
+    test('detects federatedSessions from standalone OpenSubsonic extension', () {
+      final caps = ServerCapabilities.fromExtensions(const [
+        OpenSubsonicExtension(name: 'sharedSessions', versions: [1]),
+        OpenSubsonicExtension(name: 'federatedSessions', versions: [1]),
+      ]);
+      expect(caps.sharedSessions, isTrue);
+      expect(caps.federatedSessions, isTrue);
+    });
+
+    test('detects federatedSessions from onzoku capabilities list', () {
+      final ext = OpenSubsonicExtension.fromJson(const {
+        'name': 'onzoku',
+        'versions': [1],
+        'capabilities': ['sharedSessions', 'federatedSessions'],
+      });
+      final srv = _onzokuServer(extensions: [ext]);
+      expect(srv.supportsSharedSessions, isTrue);
+      expect(srv.supportsFederatedSessions, isTrue);
+    });
+
+    test('ServerConfig.supportsFederatedSessions is false when absent', () {
+      final srv = _onzokuServer();
+      expect(srv.supportsSharedSessions, isTrue);
+      expect(srv.supportsFederatedSessions, isFalse);
+    });
+  });
+
+  group('parseJoinCodeInput', () {
+    test('parses plain join code', () {
+      final res = parseJoinCodeInput('  k7m9p2  ');
+      expect(res.code, 'K7M9P2');
+      expect(res.remoteServer, isNull);
+    });
+
+    test('parses federated join code with full https URL', () {
+      final res = parseJoinCodeInput('k7m9p2@https://music.friend.com/');
+      expect(res.code, 'K7M9P2');
+      expect(res.remoteServer, 'https://music.friend.com');
+    });
+
+    test('parses federated join code with bare hostname and adds https://', () {
+      final res = parseJoinCodeInput('K7M9P2@music.friend.com');
+      expect(res.code, 'K7M9P2');
+      expect(res.remoteServer, 'https://music.friend.com');
+    });
+
+    test('preserves explicit http scheme and port', () {
+      final res = parseJoinCodeInput('K7M9P2@http://192.168.1.5:4533/');
+      expect(res.code, 'K7M9P2');
+      expect(res.remoteServer, 'http://192.168.1.5:4533');
+    });
+
+    test('handles empty input and trailing @ cleanly', () {
+      expect(parseJoinCodeInput('   '), (code: '', remoteServer: null));
+      expect(parseJoinCodeInput('K7M9P2@'), (code: 'K7M9P2', remoteServer: null));
     });
   });
 
@@ -147,6 +211,29 @@ void main() {
 
       final pausedSession = playingSession.copyWith(playing: false);
       expect(pausedSession.livePositionMs(90000), 12000);
+    });
+
+    test('parses federated session fields remoteServer and isFederated', () {
+      final local = SharedSession.fromJson(_sampleSessionJson());
+      expect(local.isFederated, isFalse);
+      expect(local.remoteServer, '');
+      expect(local.remoteHost, '');
+
+      final federated = SharedSession.fromJson(
+        _sampleSessionJson(
+          remoteServer: 'https://music.friend.com:8443',
+          isFederated: true,
+        ),
+      );
+      expect(federated.isFederated, isTrue);
+      expect(federated.remoteServer, 'https://music.friend.com:8443');
+      expect(federated.remoteHost, 'music.friend.com:8443');
+
+      final standardPort = federated.copyWith(
+        remoteServer: 'https://music.friend.com',
+      );
+      expect(standardPort.remoteHost, 'music.friend.com');
+      expect(standardPort == federated, isFalse);
     });
   });
 
@@ -456,6 +543,93 @@ void main() {
         ),
       );
       expect(ctrl.state.isInSession, isFalse);
+
+      ctrl.dispose();
+      await sseController.close();
+      client.close();
+    });
+
+    test('joinByCode forwards remoteServer for federated joins and omits when null', () async {
+      final sseController = StreamController<SessionSseEvent>.broadcast();
+      final joinBodies = <Map<String, dynamic>>[];
+
+      final mockHttp = MockClient((req) async {
+        if (req.url.path.endsWith('/rest/getSong.view')) {
+          final id = req.url.queryParameters['id'] ?? 't1';
+          return http.Response(
+            jsonEncode({
+              'subsonic-response': {
+                'status': 'ok',
+                'version': '1.16.1',
+                'song': {'id': id, 'title': 'Song $id', 'duration': 180},
+              },
+            }),
+            200,
+          );
+        }
+        if (req.url.path.endsWith('/rest/onzoku/sessions/join')) {
+          final body = jsonDecode(req.body) as Map<String, dynamic>;
+          joinBodies.add(body);
+          final remote = body['remoteServer'] as String?;
+          return http.Response(
+            jsonEncode({
+              'session': _sampleSessionJson(
+                id: remote != null ? 'sess-fed-1' : 'sess-local-1',
+                revision: 1,
+                remoteServer: remote,
+                isFederated: remote != null,
+              ),
+              'serverNowMs': 1000000,
+            }),
+            200,
+          );
+        }
+        if (req.url.path.endsWith('/rest/onzoku/sessions/leave')) {
+          return http.Response(
+            jsonEncode({'ok': true, 'deleted': false, 'serverNowMs': 1000000}),
+            200,
+          );
+        }
+        return http.Response('{}', 404);
+      });
+
+      final server = _onzokuServer(
+        extensions: const [
+          OpenSubsonicExtension(name: 'sharedSessions', versions: [1]),
+          OpenSubsonicExtension(name: 'federatedSessions', versions: [1]),
+        ],
+      );
+      final client = SubsonicClient(server, httpClient: mockHttp);
+      final ctrl = SharedSessionController(
+        getServer: () => server,
+        getClient: () => client,
+        isOnline: () => true,
+        getAudioOutputs: () => const [],
+        getActiveOutputId: () => '',
+        deviceId: 'dev-desktop',
+        deviceName: 'Linux Desktop',
+        platform: 'linux',
+        nowMs: () => 1000000,
+        openEvents: (_, _, _) => sseController.stream,
+      );
+
+      final fedOk = await ctrl.joinByCode(
+        'k7m9p2',
+        remoteServer: 'https://music.friend.com',
+      );
+      expect(fedOk, isTrue);
+      expect(joinBodies, hasLength(1));
+      expect(joinBodies.last['joinCode'], 'K7M9P2');
+      expect(joinBodies.last['remoteServer'], 'https://music.friend.com');
+      expect(ctrl.state.session?.isFederated, isTrue);
+      expect(ctrl.state.session?.remoteServer, 'https://music.friend.com');
+
+      final localOk = await ctrl.joinByCode('ABC123');
+      expect(localOk, isTrue);
+      expect(joinBodies, hasLength(2));
+      expect(joinBodies.last['joinCode'], 'ABC123');
+      expect(joinBodies.last.containsKey('remoteServer'), isFalse);
+      expect(ctrl.state.session?.isFederated, isFalse);
 
       ctrl.dispose();
       await sseController.close();

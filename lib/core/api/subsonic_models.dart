@@ -59,6 +59,7 @@ class ServerConfig {
       ServerCapabilities.fromExtensions(extensions);
 
   bool get supportsSharedSessions => capabilities.sharedSessions;
+  bool get supportsFederatedSessions => capabilities.federatedSessions;
 
   bool supportsExtension(String name, {int? minVersion}) {
     for (final ext in extensions) {
@@ -205,36 +206,51 @@ class OpenSubsonicExtension {
 /// Parsed server capability flags derived from `getOpenSubsonicExtensions`.
 @immutable
 class ServerCapabilities {
-  const ServerCapabilities({this.sharedSessions = false});
+  const ServerCapabilities({
+    this.sharedSessions = false,
+    this.federatedSessions = false,
+  });
 
   final bool sharedSessions;
+  final bool federatedSessions;
 
   factory ServerCapabilities.fromExtensions(
     List<OpenSubsonicExtension> extensions,
   ) {
     var hasSharedSessions = false;
+    var hasFederatedSessions = false;
     for (final ext in extensions) {
       final lower = ext.name.toLowerCase();
       if (lower == 'sharedsessions') {
         hasSharedSessions = true;
-        break;
-      }
-      if ((lower == 'onzoku' || lower == 'onzoku/v1') &&
-          ext.capabilities.any((c) => c.toLowerCase() == 'sharedsessions')) {
-        hasSharedSessions = true;
-        break;
+      } else if (lower == 'federatedsessions') {
+        hasFederatedSessions = true;
+      } else if (lower == 'onzoku' || lower == 'onzoku/v1') {
+        for (final cap in ext.capabilities) {
+          final capLower = cap.toLowerCase();
+          if (capLower == 'sharedsessions') {
+            hasSharedSessions = true;
+          } else if (capLower == 'federatedsessions') {
+            hasFederatedSessions = true;
+          }
+        }
       }
     }
-    return ServerCapabilities(sharedSessions: hasSharedSessions);
+    return ServerCapabilities(
+      sharedSessions: hasSharedSessions,
+      federatedSessions: hasFederatedSessions,
+    );
   }
 
   @override
   bool operator ==(Object other) =>
       identical(this, other) ||
-      other is ServerCapabilities && other.sharedSessions == sharedSessions;
+      other is ServerCapabilities &&
+          other.sharedSessions == sharedSessions &&
+          other.federatedSessions == federatedSessions;
 
   @override
-  int get hashCode => sharedSessions.hashCode;
+  int get hashCode => Object.hash(sharedSessions, federatedSessions);
 }
 
 bool extensionListsEqual(

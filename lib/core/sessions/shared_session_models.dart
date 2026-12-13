@@ -175,6 +175,33 @@ enum SessionGuestAccess {
   }
 }
 
+/// Parses a user-entered session join input into a normalized `(code, remoteServer)` pair.
+///
+/// Accepts either a plain join code (`"K7M9P2"`) or a federated code with a
+/// remote server (`"K7M9P2@https://music.friend.com"` or `"K7M9P2@music.friend.com"`).
+({String code, String? remoteServer}) parseJoinCodeInput(String raw) {
+  final trimmed = raw.trim();
+  if (trimmed.isEmpty) {
+    return (code: '', remoteServer: null);
+  }
+  final atIdx = trimmed.indexOf('@');
+  if (atIdx < 0) {
+    return (code: trimmed.toUpperCase(), remoteServer: null);
+  }
+  final code = trimmed.substring(0, atIdx).trim().toUpperCase();
+  var server = trimmed.substring(atIdx + 1).trim();
+  if (server.isEmpty) {
+    return (code: code, remoteServer: null);
+  }
+  if (!server.contains('://')) {
+    server = 'https://$server';
+  }
+  while (server.endsWith('/')) {
+    server = server.substring(0, server.length - 1);
+  }
+  return (code: code, remoteServer: server);
+}
+
 /// Synchronized playback, queue, and device state for an Onzoku listening session.
 @immutable
 class SharedSession {
@@ -196,6 +223,8 @@ class SharedSession {
     this.devices = const [],
     this.createdAtMs = 0,
     this.updatedAtMs = 0,
+    this.remoteServer = '',
+    this.isFederated = false,
   });
 
   final String id;
@@ -215,6 +244,19 @@ class SharedSession {
   final List<SessionDevice> devices;
   final int createdAtMs;
   final int updatedAtMs;
+  final String remoteServer;
+  final bool isFederated;
+
+  /// Human-readable host (and non-default port) of [remoteServer] for UI subtitles.
+  String get remoteHost {
+    final trimmed = remoteServer.trim();
+    if (trimmed.isEmpty) return '';
+    final uri = Uri.tryParse(trimmed);
+    if (uri != null && uri.host.isNotEmpty) {
+      return uri.hasPort ? '${uri.host}:${uri.port}' : uri.host;
+    }
+    return trimmed;
+  }
 
   String? get currentTrackId =>
       currentIndex >= 0 && currentIndex < queue.length
@@ -272,6 +314,8 @@ class SharedSession {
           .toList(growable: false),
       createdAtMs: _asInt(json['createdAtMs']),
       updatedAtMs: _asInt(json['updatedAtMs']),
+      remoteServer: _asString(json['remoteServer']),
+      isFederated: json['isFederated'] == true,
     );
   }
 
@@ -293,6 +337,8 @@ class SharedSession {
     List<SessionDevice>? devices,
     int? createdAtMs,
     int? updatedAtMs,
+    String? remoteServer,
+    bool? isFederated,
   }) => SharedSession(
     id: id ?? this.id,
     name: name ?? this.name,
@@ -311,6 +357,8 @@ class SharedSession {
     devices: devices ?? this.devices,
     createdAtMs: createdAtMs ?? this.createdAtMs,
     updatedAtMs: updatedAtMs ?? this.updatedAtMs,
+    remoteServer: remoteServer ?? this.remoteServer,
+    isFederated: isFederated ?? this.isFederated,
   );
 
   @override
@@ -332,6 +380,8 @@ class SharedSession {
         other.repeatMode == repeatMode &&
         other.createdAtMs == createdAtMs &&
         other.updatedAtMs == updatedAtMs &&
+        other.remoteServer == remoteServer &&
+        other.isFederated == isFederated &&
         listEquals(other.queue, queue) &&
         listEquals(other.devices, devices);
   }
@@ -355,6 +405,8 @@ class SharedSession {
     Object.hashAll(devices),
     createdAtMs,
     updatedAtMs,
+    remoteServer,
+    isFederated,
   );
 }
 

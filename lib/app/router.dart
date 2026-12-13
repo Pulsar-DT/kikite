@@ -171,19 +171,29 @@ final routerProvider = Provider<GoRouter>((ref) {
               }
               return;
             }
+            var matchedLocalServer = false;
             if (action.server != null && action.server!.isNotEmpty) {
               final targetNorm = normalizeServerUrl(action.server!);
               for (final s in srvState.servers) {
-                if (normalizeServerUrl(s.baseUrl) == targetNorm &&
-                    s.id != srvState.activeServer?.id) {
-                  await ref.read(serversProvider.notifier).switchServer(s.id);
+                if (normalizeServerUrl(s.baseUrl) == targetNorm) {
+                  matchedLocalServer = true;
+                  if (s.id != srvState.activeServer?.id) {
+                    await ref.read(serversProvider.notifier).switchServer(s.id);
+                  }
                   break;
                 }
               }
             }
+            final activeServer = ref.read(activeServerProvider);
+            final remoteServer = (!matchedLocalServer &&
+                    action.server != null &&
+                    action.server!.isNotEmpty &&
+                    (activeServer?.supportsFederatedSessions ?? false))
+                ? normalizeServerUrl(action.server!)
+                : null;
             final ok = await ref
                 .read(sharedSessionControllerProvider)
-                .joinSession(joinCode: action.code);
+                .joinByCode(action.code, remoteServer: remoteServer);
             final postCtx = rootNavigatorKey.currentContext;
             if (postCtx != null && postCtx.mounted) {
               final err = ref.read(sharedSessionProvider).lastError;

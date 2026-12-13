@@ -2164,10 +2164,11 @@ class SubsonicClient {
   }
 
   /// Joins an existing listening session by [sessionId] or [joinCode] via
-  /// `POST /rest/onzoku/sessions/join`.
+  /// `POST /rest/onzoku/sessions/join`, optionally federating via [remoteServer].
   Future<SessionResponse> joinSharedSession({
     String? sessionId,
     String? joinCode,
+    String? remoteServer,
     required String deviceId,
     required String deviceName,
     required String platform,
@@ -2181,6 +2182,8 @@ class SubsonicClient {
       jsonBody: {
         if (sessionId != null && sessionId.isNotEmpty) 'sessionId': sessionId,
         if (joinCode != null && joinCode.isNotEmpty) 'joinCode': joinCode,
+        if (remoteServer != null && remoteServer.isNotEmpty)
+          'remoteServer': remoteServer,
         'deviceId': deviceId,
         'deviceName': deviceName,
         'platform': platform,

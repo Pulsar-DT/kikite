@@ -6,6 +6,7 @@ import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../app/providers.dart';
+import '../../core/api/subsonic_auth.dart';
 import '../../core/routing/deep_link.dart';
 import '../../core/sessions/shared_session_controller.dart';
 import '../../core/sessions/shared_session_models.dart';
@@ -169,13 +170,18 @@ class _SessionsSheetBodyState extends ConsumerState<_SessionsSheetBody> {
   }
 
   Future<void> _submitJoinCode() async {
-    final code = _codeCtrl.text.trim().toUpperCase();
-    if (code.isEmpty || _joiningCode) return;
+    final parsed = parseJoinCodeInput(_codeCtrl.text);
+    if (parsed.code.isEmpty || _joiningCode) return;
+    final supportsFederated =
+        ref.read(activeServerProvider)?.supportsFederatedSessions ?? false;
     setState(() => _joiningCode = true);
     AppHaptics.medium();
     final ok = await ref
         .read(sharedSessionControllerProvider)
-        .joinSession(joinCode: code);
+        .joinByCode(
+          parsed.code,
+          remoteServer: supportsFederated ? parsed.remoteServer : null,
+        );
     if (!mounted) return;
     setState(() => _joiningCode = false);
     if (ok) {
@@ -194,7 +200,12 @@ class _SessionsSheetBodyState extends ConsumerState<_SessionsSheetBody> {
   }
 
   Future<void> _copyJoinLink(String code) async {
-    final link = buildKikiteSessionDeepLinkUri(code).toString();
+    final rawBase = ref.read(activeServerProvider)?.baseUrl ?? '';
+    final serverUrl = rawBase.isEmpty ? null : normalizeServerUrl(rawBase);
+    final link = buildKikiteSessionDeepLinkUri(
+      code,
+      serverUrl: serverUrl,
+    ).toString();
     await Clipboard.setData(ClipboardData(text: link));
     AppHaptics.light();
     if (!mounted) return;
@@ -208,6 +219,9 @@ class _SessionsSheetBodyState extends ConsumerState<_SessionsSheetBody> {
   Widget build(BuildContext context) {
     final c = context.colors;
     final state = ref.watch(sharedSessionProvider);
+    final supportsFederated = ref.watch(
+      activeServerProvider.select((s) => s?.supportsFederatedSessions ?? false),
+    );
     final ctrl = ref.read(sharedSessionControllerProvider);
     final playbackCtrl = ref.read(playbackControllerProvider);
     final session = state.session;
@@ -233,9 +247,24 @@ class _SessionsSheetBodyState extends ConsumerState<_SessionsSheetBody> {
               Icon(LucideIcons.monitorSpeaker, size: 18, color: c.accent),
               const SizedBox(width: 8),
               Expanded(
-                child: Text(
-                  'Listening session',
-                  style: Theme.of(context).textTheme.titleMedium,
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text(
+                      'Listening session',
+                      style: Theme.of(context).textTheme.titleMedium,
+                    ),
+                    if (session != null &&
+                        session.isFederated &&
+                        session.remoteHost.isNotEmpty)
+                      Text(
+                        'Hosted on ${session.remoteHost}',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(fontSize: 12, color: c.dim),
+                      ),
+                  ],
                 ),
               ),
               if (state.loadingSessions)
@@ -545,25 +574,31 @@ class _SessionsSheetBodyState extends ConsumerState<_SessionsSheetBody> {
                       Expanded(
                         child: TextField(
                           controller: _codeCtrl,
-                          maxLength: 6,
-                          textCapitalization: TextCapitalization.characters,
-                          inputFormatters: [
-                            FilteringTextInputFormatter.allow(
-                              RegExp(r'[a-zA-Z0-9]'),
-                            ),
-                          ],
-                          decoration: const InputDecoration(
-                            hintText: 'K7M9P2',
+                          maxLength: supportsFederated ? null : 6,
+                          textCapitalization: supportsFederated
+                              ? TextCapitalization.none
+                              : TextCapitalization.characters,
+                          inputFormatters: supportsFederated
+                              ? null
+                              : [
+                                  FilteringTextInputFormatter.allow(
+                                    RegExp(r'[a-zA-Z0-9]'),
+                                  ),
+                                ],
+                          decoration: InputDecoration(
+                            hintText: supportsFederated
+                                ? 'K7M9P2 or K7M9P2@server.example.com'
+                                : 'K7M9P2',
                             counterText: '',
                             isDense: true,
-                            contentPadding: EdgeInsets.symmetric(
+                            contentPadding: const EdgeInsets.symmetric(
                               horizontal: 12,
                               vertical: 10,
                             ),
                           ),
-                          style: const TextStyle(
+                          style: TextStyle(
                             fontFamily: 'monospace',
-                            letterSpacing: 2,
+                            letterSpacing: supportsFederated ? null : 2,
                             fontWeight: FontWeight.w600,
                           ),
                           onSubmitted: (_) => unawaited(_submitJoinCode()),
@@ -584,6 +619,13 @@ class _SessionsSheetBodyState extends ConsumerState<_SessionsSheetBody> {
                       ),
                     ],
                   ),
+                  if (supportsFederated) ...[
+                    const SizedBox(height: 6),
+                    Text(
+                      'Accepts CODE or CODE@server.example.com for federated servers.',
+                      style: TextStyle(fontSize: 11.5, color: c.dim),
+                    ),
+                  ],
                 ],
               ),
             ),
