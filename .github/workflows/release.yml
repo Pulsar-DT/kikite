@@ -48,12 +48,13 @@ jobs:
         with:
           flutter-version: ${{ env.FLUTTER_VERSION }}
           channel: stable
+          cache: true
       - run: flutter pub get
       - run: flutter analyze
       - run: flutter test
 
   build_android:
-    needs: [meta, analyze_and_test]
+    needs: [meta]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -61,10 +62,12 @@ jobs:
         with:
           distribution: temurin
           java-version: "21"
+          cache: gradle
       - uses: subosito/flutter-action@v2
         with:
           flutter-version: ${{ env.FLUTTER_VERSION }}
           channel: stable
+          cache: true
       - run: flutter pub get
       - name: Configure Android signing
         env:
@@ -85,7 +88,7 @@ jobs:
       - run: |
           ver="${{ needs.meta.outputs.version }}"
           flutter build apk --release --build-name="$ver"
-          flutter build apk --release --split-per-abi --build-name="$ver"
+          flutter build apk --release --split-per-abi --target-platform android-arm64 --build-name="$ver"
           mkdir -p dist
           cp build/app/outputs/flutter-apk/app-release.apk "dist/kikite-v${ver}-android.apk"
           cp build/app/outputs/flutter-apk/app-arm64-v8a-release.apk "dist/kikite-v${ver}-android-arm64.apk"
@@ -95,7 +98,7 @@ jobs:
           path: dist/*
 
   build_ios:
-    needs: [meta, analyze_and_test]
+    needs: [meta]
     runs-on: [self-hosted, macOS, ARM64]
     steps:
       - uses: actions/checkout@v7
@@ -119,7 +122,7 @@ jobs:
           path: dist/*
 
   build_macos:
-    needs: [meta, analyze_and_test]
+    needs: [meta]
     runs-on: [self-hosted, macOS, ARM64]
     steps:
       - uses: actions/checkout@v7
@@ -146,7 +149,7 @@ jobs:
           path: dist/*
 
   build_linux:
-    needs: [meta, analyze_and_test]
+    needs: [meta]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -157,6 +160,7 @@ jobs:
         with:
           flutter-version: ${{ env.FLUTTER_VERSION }}
           channel: stable
+          cache: true
       - run: flutter pub get
       - run: |
           ver="${{ needs.meta.outputs.version }}"
@@ -185,7 +189,7 @@ jobs:
           path: dist/*
 
   build_windows:
-    needs: [meta, analyze_and_test]
+    needs: [meta]
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v7
@@ -195,6 +199,7 @@ jobs:
         with:
           flutter-version: ${{ env.FLUTTER_VERSION }}
           channel: stable
+          cache: true
       - run: flutter pub get
       - shell: pwsh
         run: |
@@ -220,7 +225,7 @@ jobs:
           path: dist/*
 
   build_web:
-    needs: [meta, analyze_and_test]
+    needs: [meta]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -228,6 +233,7 @@ jobs:
         with:
           flutter-version: ${{ env.FLUTTER_VERSION }}
           channel: stable
+          cache: true
       - run: flutter pub get
       - run: |
           ver="${{ needs.meta.outputs.version }}"
@@ -241,7 +247,7 @@ jobs:
           path: dist/*
 
   docker_web:
-    needs: [meta, build_web]
+    needs: [meta, analyze_and_test, build_web]
     if: github.event_name != 'workflow_dispatch' || inputs.build_docker
     runs-on: ubuntu-latest
     steps:
@@ -280,7 +286,7 @@ jobs:
           labels: ${{ steps.meta.outputs.labels }}
 
   publish_release:
-    needs: [meta, build_android, build_ios, build_macos, build_linux, build_windows, build_web]
+    needs: [meta, analyze_and_test, build_android, build_ios, build_macos, build_linux, build_windows, build_web]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
