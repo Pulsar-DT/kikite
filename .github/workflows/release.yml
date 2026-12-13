@@ -66,6 +66,22 @@ jobs:
           flutter-version: ${{ env.FLUTTER_VERSION }}
           channel: stable
       - run: flutter pub get
+      - name: Configure Android signing
+        env:
+          KEYSTORE_B64: ${{ secrets.KIKITE_KEYSTORE_BASE64 }}
+          KEYSTORE_PASS: ${{ secrets.KIKITE_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KIKITE_KEY_ALIAS }}
+          KEY_PASS: ${{ secrets.KIKITE_KEY_PASSWORD }}
+        run: |
+          if [ -n "$KEYSTORE_B64" ]; then
+            echo "$KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/kikite-release.jks"
+            echo "KIKITE_KEYSTORE_PATH=$RUNNER_TEMP/kikite-release.jks" >> "$GITHUB_ENV"
+            echo "KIKITE_KEYSTORE_PASSWORD=$KEYSTORE_PASS" >> "$GITHUB_ENV"
+            echo "KIKITE_KEY_ALIAS=$KEY_ALIAS" >> "$GITHUB_ENV"
+            echo "KIKITE_KEY_PASSWORD=$KEY_PASS" >> "$GITHUB_ENV"
+          else
+            echo "ORG_GRADLE_PROJECT_kikiteAllowDebugReleaseSigning=true" >> "$GITHUB_ENV"
+          fi
       - run: |
           ver="${{ needs.meta.outputs.version }}"
           flutter build apk --release --build-name="$ver"
@@ -166,7 +182,7 @@ jobs:
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
-          password: ${{ secrets.GITHUB_TOKEN }}
+          password: ${{ secrets.ACTIONS_TOKEN || secrets.GITHUB_TOKEN }}
       - name: Extract Docker metadata
         id: meta
         uses: docker/metadata-action@v5
