@@ -4,6 +4,9 @@ import 'dart:io';
 import 'package:flutter/foundation.dart';
 import 'package:kikite/core/logging/app_logger.dart';
 
+import 'wake_lock_windows_stub.dart'
+    if (dart.library.ffi) 'wake_lock_windows.dart';
+
 void _logWakeLockDebug(String message) {
   if (kDebugMode) {
     debugPrint(AppLogger.redactText('[wake-lock] $message'));
@@ -13,28 +16,36 @@ void _logWakeLockDebug(String message) {
 typedef WakeLockProcessStarter =
     Future<Process> Function(String executable, List<String> arguments);
 
+typedef WindowsWakeLockSetter = bool Function(bool active);
+
 /// Keeps the desktop awake during active playback.
 class DesktopWakeLockService {
   DesktopWakeLockService({
     WakeLockProcessStarter? processStarter,
+    WindowsWakeLockSetter? windowsWakeLockSetter,
     this.isLinuxOverride,
     this.isMacOsOverride,
-  }) : _startProcess = processStarter ?? Process.start;
+    this.isWindowsOverride,
+  }) : _startProcess = processStarter ?? Process.start,
+       _setWindowsWakeLock = windowsWakeLockSetter ?? setWindowsWakeLock;
 
   final WakeLockProcessStarter _startProcess;
+  final WindowsWakeLockSetter _setWindowsWakeLock;
   final bool? isLinuxOverride;
   final bool? isMacOsOverride;
+  final bool? isWindowsOverride;
 
   Process? _inhibitProcess;
+  bool _windowsActive = false;
   bool _desiredActive = false;
   bool _transitioning = false;
 
   bool get isSupported {
     if (kIsWeb) return false;
-    return _isLinux || _isMacOs;
+    return _isLinux || _isMacOs || _isWindows;
   }
 
-  bool get isActive => _inhibitProcess != null;
+  bool get isActive => _isWindows ? _windowsActive : _inhibitProcess != null;
 
   bool get _isLinux =>
       !kIsWeb && (isLinuxOverride ?? Platform.isLinux);
@@ -42,10 +53,33 @@ class DesktopWakeLockService {
   bool get _isMacOs =>
       !kIsWeb && (isMacOsOverride ?? Platform.isMacOS);
 
+  bool get _isWindows =>
+      !kIsWeb && (isWindowsOverride ?? Platform.isWindows);
+
   /// Updates the wake-lock state idempotently for the requested [active] flag.
   Future<void> setActive(bool active) async {
     if (!isSupported) return;
     _desiredActive = active;
+    if (_isWindows) {
+      if (_desiredActive == _windowsActive) return;
+      try {
+        final ok = _setWindowsWakeLock(_desiredActive);
+        if (_desiredActive) {
+          _windowsActive = ok;
+          if (!ok) {
+            _logWakeLockDebug('SetThreadExecutionState failed to acquire wake lock');
+          }
+        } else {
+          _windowsActive = false;
+        }
+      } catch (e) {
+        _logWakeLockDebug('Windows wake lock transition failed: $e');
+        if (!_desiredActive) {
+          _windowsActive = false;
+        }
+      }
+      return;
+    }
     if (_transitioning) return;
     _transitioning = true;
     try {
@@ -103,6 +137,14 @@ class DesktopWakeLockService {
   }
 
   Future<void> _release() async {
+    if (_windowsActive) {
+      _windowsActive = false;
+      try {
+        _setWindowsWakeLock(false);
+      } catch (e) {
+        _logWakeLockDebug('Ignoring error releasing Windows wake lock: $e');
+      }
+    }
     final proc = _inhibitProcess;
     _inhibitProcess = null;
     if (proc == null) return;

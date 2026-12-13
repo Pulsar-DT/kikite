@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -14,6 +15,7 @@ import 'package:kikite/app/router.dart';
 import 'package:kikite/core/api/subsonic_client.dart';
 import 'package:kikite/core/api/subsonic_models.dart';
 import 'package:kikite/core/audio/queue_engine.dart';
+import 'package:kikite/core/desktop/desktop_media_controls.dart';
 import 'package:kikite/core/desktop/discord_cover_resolver.dart';
 import 'package:kikite/core/desktop/discord_rpc_service.dart';
 import 'package:kikite/core/desktop/mpris_service.dart';
@@ -99,6 +101,36 @@ void main() {
       await wakeLock.setActive(false);
       expect(wakeLock.isActive, isFalse);
       await wakeLock.dispose();
+    });
+
+    test('uses Windows SetThreadExecutionState hook idempotently and releases on dispose', () async {
+      final calls = <bool>[];
+      final wakeLock = DesktopWakeLockService(
+        isLinuxOverride: false,
+        isMacOsOverride: false,
+        isWindowsOverride: true,
+        windowsWakeLockSetter: (active) {
+          calls.add(active);
+          return true;
+        },
+      );
+
+      expect(wakeLock.isSupported, isTrue);
+      await wakeLock.setActive(true);
+      await wakeLock.setActive(true);
+      expect(wakeLock.isActive, isTrue);
+      expect(calls, [true]);
+
+      await wakeLock.setActive(false);
+      await wakeLock.setActive(false);
+      expect(wakeLock.isActive, isFalse);
+      expect(calls, [true, false]);
+
+      await wakeLock.setActive(true);
+      expect(wakeLock.isActive, isTrue);
+      await wakeLock.dispose();
+      expect(wakeLock.isActive, isFalse);
+      expect(calls, [true, false, true, false]);
     });
   });
 
@@ -212,6 +244,155 @@ void main() {
           await tmpDir.delete(recursive: true);
         }
       }
+    });
+
+    test('enumerates Windows named pipe candidates and works over Windows transport', () async {
+      final candidates = DiscordRpcService.defaultWindowsPipeCandidates();
+      expect(candidates, hasLength(10));
+      expect(candidates.first, r'\\.\pipe\discord-ipc-0');
+      expect(candidates.last, r'\\.\pipe\discord-ipc-9');
+
+      final received = <DiscordIpcPacket>[];
+      final controller = StreamController<Uint8List>();
+      var closed = false;
+
+      final rpc = DiscordRpcService(
+        isWindowsOverride: true,
+        reconnectCooldown: Duration.zero,
+        transportOpener: (path) async {
+          if (path != r'\\.\pipe\discord-ipc-1') return null;
+          return _FakeDiscordTransport(
+            stream: controller.stream,
+            onWrite: (bytes) {
+              final decoded = decodeDiscordIpcPackets(bytes);
+              for (final pkt in decoded.packets) {
+                received.add(pkt);
+                if (pkt.op == 0) {
+                  controller.add(encodeDiscordIpcPacket(1, {'evt': 'READY'}));
+                }
+              }
+            },
+            onClose: () async {
+              closed = true;
+              if (!controller.isClosed) {
+                await controller.close();
+              }
+            },
+          );
+        },
+      );
+
+      const track = Track(
+        id: 't-win',
+        title: 'Digital Love',
+        artist: 'Daft Punk',
+        album: 'Discovery',
+        duration: 301,
+      );
+      const cfg = DiscordRpcConfig(enabled: true, clientId: '111222333');
+
+      await rpc.update(
+        config: cfg,
+        track: track,
+        playing: true,
+        position: const Duration(seconds: 12),
+        duration: const Duration(seconds: 301),
+      );
+
+      expect(received, hasLength(2));
+      expect(received[0].op, 0);
+      expect(received[0].payload['client_id'], '111222333');
+      expect(received[1].payload['cmd'], 'SET_ACTIVITY');
+      expect(received[1].payload['args']['activity']['details'], 'Digital Love');
+
+      await rpc.dispose();
+      expect(closed, isTrue);
+    });
+  });
+
+  group('Desktop ChannelDesktopMediaControls', () {
+    test('pushes metadata updates and handles native remote commands', () async {
+      TestWidgetsFlutterBinding.ensureInitialized();
+      const channel = MethodChannel('kikite/media_controls_test');
+      final outgoing = <MethodCall>[];
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(channel, (call) async {
+            outgoing.add(call);
+            return true;
+          });
+      addTearDown(() {
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+            .setMockMethodCallHandler(channel, null);
+      });
+
+      final events = <String>[];
+      Duration? seekedTo;
+      final controls = ChannelDesktopMediaControls(
+        channel: channel,
+        isSupportedOverride: true,
+        handlers: MprisCommandHandlers(
+          onPlay: () async => events.add('play'),
+          onPause: () async => events.add('pause'),
+          onPlayPause: () async => events.add('playPause'),
+          onStop: () async => events.add('stop'),
+          onNext: () async => events.add('next'),
+          onPrevious: () async => events.add('previous'),
+          onSeekBy: (_) async {},
+          onSetPosition: (pos) async => seekedTo = pos,
+          onSetVolume: (_) async {},
+          onSetShuffle: (_) async {},
+          onSetLoopStatus: (_) async {},
+        ),
+      );
+
+      await controls.start();
+      await controls.updateSnapshot(
+        const MprisPlayerSnapshot(
+          track: Track(
+            id: 'tr-1',
+            title: 'Midnight City',
+            artist: 'M83',
+            album: 'Hurry Up',
+            duration: 243,
+          ),
+          playing: true,
+          position: Duration(seconds: 42),
+          duration: Duration(seconds: 243),
+          artUrl: 'https://example.org/art.jpg',
+        ),
+      );
+
+      expect(outgoing, hasLength(1));
+      expect(outgoing.first.method, 'updateMetadata');
+      final args = outgoing.first.arguments as Map<Object?, Object?>;
+      expect(args['hasTrack'], isTrue);
+      expect(args['title'], 'Midnight City');
+      expect(args['artist'], 'M83');
+      expect(args['album'], 'Hurry Up');
+      expect(args['durationMs'], 243000);
+      expect(args['positionMs'], 42000);
+      expect(args['playing'], isTrue);
+
+      Future<void> sendNative(String method, [dynamic arg]) async {
+        final data = const StandardMethodCodec().encodeMethodCall(
+          MethodCall(method, arg),
+        );
+        await TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+            .handlePlatformMessage(channel.name, data, (_) {});
+      }
+
+      await sendNative('play');
+      await sendNative('pause');
+      await sendNative('playPause');
+      await sendNative('next');
+      await sendNative('previous');
+      await sendNative('seek', 95000);
+
+      expect(events, ['play', 'pause', 'playPause', 'next', 'previous']);
+      expect(seekedTo, const Duration(seconds: 95));
+
+      await controls.dispose();
+      expect(outgoing.last.method, 'clear');
     });
   });
 
@@ -631,4 +812,25 @@ void main() {
       );
     });
   });
+}
+
+class _FakeDiscordTransport implements DiscordIpcTransport {
+  _FakeDiscordTransport({
+    required this.stream,
+    required this.onWrite,
+    required this.onClose,
+  });
+
+  @override
+  final Stream<Uint8List> stream;
+  final void Function(Uint8List bytes) onWrite;
+  final Future<void> Function() onClose;
+
+  @override
+  Future<void> write(Uint8List bytes) async {
+    onWrite(bytes);
+  }
+
+  @override
+  Future<void> close() => onClose();
 }

@@ -40,5 +40,15 @@ Source: "..\..\build\windows\x64\runner\Release\*"; DestDir: "{app}"; Flags: ign
 Name: "{autoprograms}\Kikite"; Filename: "{app}\kikite.exe"
 Name: "{autodesktop}\Kikite"; Filename: "{app}\kikite.exe"; Tasks: desktopicon
 
+[Registry]
+Root: HKA; Subkey: "Software\Classes\kikite"; ValueType: string; ValueName: ""; ValueData: "URL:Kikite Protocol"; Flags: uninsdeletekey
+Root: HKA; Subkey: "Software\Classes\kikite"; ValueType: string; ValueName: "URL Protocol"; ValueData: ""
+Root: HKA; Subkey: "Software\Classes\kikite\DefaultIcon"; ValueType: string; ValueName: ""; ValueData: "{app}\kikite.exe,0"
+Root: HKA; Subkey: "Software\Classes\kikite\shell\open\command"; ValueType: string; ValueName: ""; ValueData: """{app}\kikite.exe"" ""%1"""
+Root: HKA; Subkey: "Software\Classes\onzoku"; ValueType: string; ValueName: ""; ValueData: "URL:Onzoku Protocol"; Flags: uninsdeletekey
+Root: HKA; Subkey: "Software\Classes\onzoku"; ValueType: string; ValueName: "URL Protocol"; ValueData: ""
+Root: HKA; Subkey: "Software\Classes\onzoku\DefaultIcon"; ValueType: string; ValueName: ""; ValueData: "{app}\kikite.exe,0"
+Root: HKA; Subkey: "Software\Classes\onzoku\shell\open\command"; ValueType: string; ValueName: ""; ValueData: """{app}\kikite.exe"" ""%1"""
+
 [Run]
 Filename: "{app}\kikite.exe"; Description: "{cm:LaunchProgram,Kikite}"; Flags: nowait postinstall skipifsilent

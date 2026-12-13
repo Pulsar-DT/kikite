@@ -2,8 +2,9 @@
 Type=Application
 Name=Kikite
 Comment=Unified OpenSubsonic music player
-Exec=kikite
+Exec=kikite %u
 Icon=kikite
 Categories=AudioVideo;Audio;Player;
 Terminal=false
 StartupWMClass=com.kikite.kikite
+MimeType=x-scheme-handler/kikite;x-scheme-handler/kikitedev;x-scheme-handler/onzoku;x-scheme-handler/onzokudev;

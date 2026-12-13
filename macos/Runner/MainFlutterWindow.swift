@@ -2,6 +2,8 @@ import Cocoa
 import FlutterMacOS
 
 class MainFlutterWindow: NSWindow {
+  private var mediaControlsPlugin: MediaControlsPlugin?
+
   override func awakeFromNib() {
     let flutterViewController = FlutterViewController()
     let windowFrame = self.frame
@@ -12,9 +14,13 @@ class MainFlutterWindow: NSWindow {
 
     RegisterGeneratedPlugins(registry: flutterViewController)
 
+    let messenger = flutterViewController.engine.binaryMessenger
+    self.mediaControlsPlugin = MediaControlsPlugin(messenger: messenger)
+    (NSApp.delegate as? AppDelegate)?.attachDeepLinkChannel(messenger: messenger)
+
     let windowChannel = FlutterMethodChannel(
       name: "kikite/window",
-      binaryMessenger: flutterViewController.engine.binaryMessenger
+      binaryMessenger: messenger
     )
     windowChannel.setMethodCallHandler { [weak self] call, result in
       guard let self = self else {

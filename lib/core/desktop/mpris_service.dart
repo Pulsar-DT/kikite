@@ -13,6 +13,7 @@ import 'package:path/path.dart' as p;
 
 import '../api/subsonic_models.dart';
 import '../audio/queue_engine.dart';
+import 'desktop_media_controls.dart';
 
 const Set<String> _sensitiveArtQueryKeys = {
   'p',
@@ -176,7 +177,7 @@ Map<String, DBusValue> buildMprisMetadata(
 }
 
 /// Exports `org.mpris.MediaPlayer2.kikite` on the Linux session D-Bus.
-class LinuxMprisService {
+class LinuxMprisService implements DesktopMediaControls {
   LinuxMprisService({
     required this.handlers,
     http.Client? httpClient,
@@ -213,6 +214,7 @@ class LinuxMprisService {
   bool get isRunning => _started;
 
   /// Connects to the session D-Bus and exports the MPRIS2 interfaces.
+  @override
   Future<void> start() async {
     if (_started || _disposed || kIsWeb || !Platform.isLinux) return;
     try {
@@ -234,6 +236,7 @@ class LinuxMprisService {
   }
 
   /// Updates exported MPRIS properties and emits `PropertiesChanged` deltas.
+  @override
   Future<void> updateSnapshot(
     MprisPlayerSnapshot next, {
     bool seeked = false,
@@ -559,6 +562,7 @@ class LinuxMprisService {
 
   /// Releases the D-Bus name, closes the session bus connection, and removes
   /// any private temporary cover-art cache created by this service.
+  @override
   Future<void> dispose() async {
     _disposed = true;
     _artUrlCache.clear();

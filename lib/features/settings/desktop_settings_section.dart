@@ -160,7 +160,7 @@ class DesktopSettingsSection extends ConsumerWidget {
             secondary: const Icon(LucideIcons.coffee, size: 18),
             title: const Text('Prevent sleep while playing'),
             subtitle: Text(
-              'Hold OS wake lock during active desktop playback (systemd-inhibit)',
+              'Prevents system sleep during playback',
               style: TextStyle(color: c.dim, fontSize: 12),
             ),
             value: settings.wakeLockEnabled,

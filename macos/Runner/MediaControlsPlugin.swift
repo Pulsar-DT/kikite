@@ -1,0 +1,179 @@
+import Cocoa
+import FlutterMacOS
+import MediaPlayer
+
+/// Bridges macOS `MPNowPlayingInfoCenter` and `MPRemoteCommandCenter` to Flutter
+/// via the `kikite/media_controls` method channel.
+final class MediaControlsPlugin {
+  private let channel: FlutterMethodChannel
+  private var lastArtworkUrl: String?
+  private var cachedArtwork: MPMediaItemArtwork?
+  private var artworkTask: URLSessionDataTask?
+  private var commandTargets: [(MPRemoteCommand, Any)] = []
+
+  init(messenger: FlutterBinaryMessenger) {
+    self.channel = FlutterMethodChannel(
+      name: "kikite/media_controls",
+      binaryMessenger: messenger
+    )
+    self.channel.setMethodCallHandler { [weak self] call, result in
+      guard let self = self else {
+        result(nil)
+        return
+      }
+      switch call.method {
+      case "updateMetadata":
+        if let args = call.arguments as? [String: Any] {
+          self.handleUpdateMetadata(args)
+        }
+        result(true)
+      case "clear":
+        self.clearNowPlaying()
+        result(true)
+      default:
+        result(FlutterMethodNotImplemented)
+      }
+    }
+    registerRemoteCommands()
+  }
+
+  deinit {
+    artworkTask?.cancel()
+    artworkTask = nil
+    for (command, target) in commandTargets {
+      command.removeTarget(target)
+    }
+    commandTargets.removeAll()
+    channel.setMethodCallHandler(nil)
+    clearNowPlaying()
+  }
+
+  private func registerRemoteCommands() {
+    let center = MPRemoteCommandCenter.shared()
+
+    addCommand(center.playCommand) { [weak self] _ in
+      self?.channel.invokeMethod("play", arguments: nil)
+      return .success
+    }
+    addCommand(center.pauseCommand) { [weak self] _ in
+      self?.channel.invokeMethod("pause", arguments: nil)
+      return .success
+    }
+    addCommand(center.togglePlayPauseCommand) { [weak self] _ in
+      self?.channel.invokeMethod("playPause", arguments: nil)
+      return .success
+    }
+    addCommand(center.stopCommand) { [weak self] _ in
+      self?.channel.invokeMethod("stop", arguments: nil)
+      return .success
+    }
+    addCommand(center.nextTrackCommand) { [weak self] _ in
+      self?.channel.invokeMethod("next", arguments: nil)
+      return .success
+    }
+    addCommand(center.previousTrackCommand) { [weak self] _ in
+      self?.channel.invokeMethod("previous", arguments: nil)
+      return .success
+    }
+    addCommand(center.changePlaybackPositionCommand) { [weak self] event in
+      guard let posEvent = event as? MPChangePlaybackPositionCommandEvent else {
+        return .commandFailed
+      }
+      let posMs = Int((posEvent.positionTime * 1000.0).rounded())
+      self?.channel.invokeMethod("seek", arguments: posMs)
+      return .success
+    }
+  }
+
+  private func addCommand(
+    _ command: MPRemoteCommand,
+    handler: @escaping (MPRemoteCommandEvent) -> MPRemoteCommandHandlerStatus
+  ) {
+    command.isEnabled = true
+    let token = command.addTarget(handler: handler)
+    commandTargets.append((command, token))
+  }
+
+  private func handleUpdateMetadata(_ args: [String: Any]) {
+    let hasTrack = (args["hasTrack"] as? Bool) ?? false
+    if !hasTrack {
+      clearNowPlaying()
+      return
+    }
+
+    let title = (args["title"] as? String) ?? ""
+    let artist = (args["artist"] as? String) ?? ""
+    let album = (args["album"] as? String) ?? ""
+    let durationMs = (args["durationMs"] as? NSNumber)?.doubleValue ?? 0
+    let positionMs = (args["positionMs"] as? NSNumber)?.doubleValue ?? 0
+    let playing = (args["playing"] as? Bool) ?? false
+    let artUrl = args["artUrl"] as? String
+
+    var info: [String: Any] = [
+      MPMediaItemPropertyTitle: title,
+      MPMediaItemPropertyArtist: artist,
+      MPNowPlayingInfoPropertyElapsedPlaybackTime: max(0.0, positionMs / 1000.0),
+      MPNowPlayingInfoPropertyPlaybackRate: playing ? 1.0 : 0.0,
+      MPNowPlayingInfoPropertyDefaultPlaybackRate: 1.0,
+    ]
+    if !album.isEmpty {
+      info[MPMediaItemPropertyAlbumTitle] = album
+    }
+    if durationMs > 0 {
+      info[MPMediaItemPropertyPlaybackDuration] = durationMs / 1000.0
+    }
+
+    if let artUrl = artUrl, !artUrl.isEmpty {
+      if artUrl == lastArtworkUrl, let cached = cachedArtwork {
+        info[MPMediaItemPropertyArtwork] = cached
+      } else if artUrl != lastArtworkUrl {
+        fetchArtwork(for: artUrl)
+      }
+    } else {
+      artworkTask?.cancel()
+      artworkTask = nil
+      lastArtworkUrl = nil
+      cachedArtwork = nil
+    }
+
+    let center = MPNowPlayingInfoCenter.default()
+    center.nowPlayingInfo = info
+    center.playbackState = playing ? .playing : .paused
+  }
+
+  private func fetchArtwork(for urlString: String) {
+    artworkTask?.cancel()
+    artworkTask = nil
+    lastArtworkUrl = urlString
+    cachedArtwork = nil
+
+    guard let url = URL(string: urlString) else { return }
+    let task = URLSession.shared.dataTask(with: url) { [weak self] data, _, _ in
+      guard let self = self, let data = data, let image = NSImage(data: data) else {
+        return
+      }
+      let artwork = MPMediaItemArtwork(boundsSize: image.size) { _ in image }
+      DispatchQueue.main.async {
+        guard self.lastArtworkUrl == urlString else { return }
+        self.cachedArtwork = artwork
+        let center = MPNowPlayingInfoCenter.default()
+        if var current = center.nowPlayingInfo {
+          current[MPMediaItemPropertyArtwork] = artwork
+          center.nowPlayingInfo = current
+        }
+      }
+    }
+    artworkTask = task
+    task.resume()
+  }
+
+  private func clearNowPlaying() {
+    artworkTask?.cancel()
+    artworkTask = nil
+    lastArtworkUrl = nil
+    cachedArtwork = nil
+    let center = MPNowPlayingInfoCenter.default()
+    center.nowPlayingInfo = nil
+    center.playbackState = .stopped
+  }
+}

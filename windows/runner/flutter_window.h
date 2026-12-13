@@ -8,7 +8,11 @@
 
 #include <memory>
 
+#include "media_controls.h"
 #include "win32_window.h"
+
+// Identifier tag for WM_COPYDATA payloads carrying a forwarded deep-link URI.
+inline constexpr ULONG_PTR kDeepLinkCopyDataId = 0x4B494B49;  // 'KIKI'
 
 // A window that does nothing but host a Flutter view.
 class FlutterWindow : public Win32Window {
@@ -34,6 +38,13 @@ class FlutterWindow : public Win32Window {
   // Native window control method channel ("kikite/window").
   std::unique_ptr<flutter::MethodChannel<flutter::EncodableValue>>
       window_channel_;
+
+  // Native deep-link forwarding method channel ("kikite/deeplink").
+  std::unique_ptr<flutter::MethodChannel<flutter::EncodableValue>>
+      deeplink_channel_;
+
+  // Windows SMTC bridge ("kikite/media_controls").
+  std::unique_ptr<WindowsMediaControls> media_controls_;
 };
 
 #endif  // RUNNER_FLUTTER_WINDOW_H_

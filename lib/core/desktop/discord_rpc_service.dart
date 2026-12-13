@@ -6,6 +6,8 @@ import 'package:flutter/foundation.dart';
 import 'package:kikite/core/logging/app_logger.dart';
 
 import '../api/subsonic_models.dart';
+import 'discord_pipe_stub.dart'
+    if (dart.library.ffi) 'discord_pipe_windows.dart';
 
 void _logDiscordDebug(String message) {
   if (kDebugMode) {
@@ -134,28 +136,112 @@ Uint8List encodeDiscordIpcPacket(int op, Map<String, dynamic> payload) {
   );
 }
 
-/// Pure-Dart Discord Rich Presence client talking to local `discord-ipc-N` Unix domain sockets.
+/// Transport abstraction for local Discord IPC (Unix socket or Windows named pipe).
+abstract class DiscordIpcTransport {
+  Stream<Uint8List> get stream;
+  Future<void> write(Uint8List bytes);
+  Future<void> close();
+}
+
+class _UnixSocketTransport implements DiscordIpcTransport {
+  _UnixSocketTransport(this._socket);
+
+  final Socket _socket;
+
+  @override
+  Stream<Uint8List> get stream => _socket;
+
+  @override
+  Future<void> write(Uint8List bytes) async {
+    _socket.add(bytes);
+    await _socket.flush();
+  }
+
+  @override
+  Future<void> close() => _socket.close();
+}
+
+class _WindowsPipeTransport implements DiscordIpcTransport {
+  _WindowsPipeTransport(this._pipe) {
+    _pollTimer = Timer.periodic(
+      const Duration(milliseconds: 100),
+      (_) => _poll(),
+    );
+  }
+
+  final WindowsDiscordPipe _pipe;
+  final StreamController<Uint8List> _controller = StreamController<Uint8List>();
+  Timer? _pollTimer;
+  bool _closed = false;
+
+  @override
+  Stream<Uint8List> get stream => _controller.stream;
+
+  void _poll() {
+    if (_closed) return;
+    final data = _pipe.readAvailable();
+    if (data == null) {
+      unawaited(close());
+      return;
+    }
+    if (data.isNotEmpty && !_controller.isClosed) {
+      _controller.add(data);
+    }
+  }
+
+  @override
+  Future<void> write(Uint8List bytes) async {
+    if (_closed) {
+      throw const SocketException('Discord named pipe is closed');
+    }
+    if (!_pipe.writeAll(bytes)) {
+      await close();
+      throw const SocketException('Failed to write to Discord named pipe');
+    }
+    // Check immediately for a synchronous reply (e.g. READY handshake).
+    _poll();
+  }
+
+  @override
+  Future<void> close() async {
+    if (_closed) return;
+    _closed = true;
+    _pollTimer?.cancel();
+    _pollTimer = null;
+    _pipe.close();
+    if (!_controller.isClosed) {
+      await _controller.close();
+    }
+  }
+}
+
+/// Pure-Dart Discord Rich Presence client talking to local `discord-ipc-N`
+/// Unix domain sockets (Linux/macOS) or Win32 named pipes (Windows).
 class DiscordRpcService {
   DiscordRpcService({
     List<String> Function()? socketCandidatesResolver,
+    Future<DiscordIpcTransport?> Function(String path)? transportOpener,
+    this.isWindowsOverride,
     this.reconnectCooldown = const Duration(seconds: 10),
     DateTime Function()? now,
-  }) : _resolveSocketCandidates =
-           socketCandidatesResolver ?? defaultUnixSocketCandidates,
+  }) : _customCandidatesResolver = socketCandidatesResolver,
+       _customTransportOpener = transportOpener,
        _now = now ?? DateTime.now;
 
   static const int _opHandshake = 0;
   static const int _opFrame = 1;
   static const int _opClose = 2;
 
-  final List<String> Function() _resolveSocketCandidates;
+  final List<String> Function()? _customCandidatesResolver;
+  final Future<DiscordIpcTransport?> Function(String path)?
+      _customTransportOpener;
+  final bool? isWindowsOverride;
   final Duration reconnectCooldown;
   final DateTime Function() _now;
 
-  // ignore: close_sinks - closed cleanly in disconnect()
-  Socket? _socket;
+  DiscordIpcTransport? _transport;
   // ignore: cancel_subscriptions - cancelled cleanly in disconnect()
-  StreamSubscription<Uint8List>? _socketSub;
+  StreamSubscription<Uint8List>? _transportSub;
   Uint8List _rxBuffer = Uint8List(0);
   Completer<void>? _readyCompleter;
   String? _connectedClientId;
@@ -164,6 +250,21 @@ class DiscordRpcService {
   bool _disposed = false;
   int _nonceSeq = 0;
   String? _lastSentSignature;
+
+  bool get _isWindows => !kIsWeb && (isWindowsOverride ?? Platform.isWindows);
+
+  /// Enumerates standard Windows Discord IPC named pipe paths.
+  static List<String> defaultWindowsPipeCandidates() =>
+      WindowsDiscordPipe.defaultPipeCandidates();
+
+  List<String> _resolveCandidates() {
+    if (_customCandidatesResolver != null) {
+      return _customCandidatesResolver();
+    }
+    return _isWindows
+        ? defaultWindowsPipeCandidates()
+        : defaultUnixSocketCandidates();
+  }
 
   /// Enumerates standard Linux/macOS Discord IPC socket paths in priority order.
   static List<String> defaultUnixSocketCandidates() {
@@ -204,7 +305,7 @@ class DiscordRpcService {
     required Duration duration,
     String? artUrl,
   }) async {
-    if (_disposed || kIsWeb || Platform.isWindows) return;
+    if (_disposed || kIsWeb) return;
     if (!config.enabled) {
       await clearPresence();
       await disconnect();
@@ -216,7 +317,7 @@ class DiscordRpcService {
       await disconnect();
     }
 
-    if (_socket == null) {
+    if (_transport == null) {
       final ok = await _ensureConnected(config.effectiveClientId);
       if (!ok) return;
     }
@@ -296,9 +397,9 @@ class DiscordRpcService {
     return activity;
   }
 
-  /// Clears any active Discord Rich Presence activity on an open socket.
+  /// Clears any active Discord Rich Presence activity on an open transport.
   Future<void> clearPresence() async {
-    if (_socket == null) {
+    if (_transport == null) {
       _lastSentSignature = null;
       return;
     }
@@ -311,8 +412,34 @@ class DiscordRpcService {
     });
   }
 
+  Future<DiscordIpcTransport?> _openTransport(String path) async {
+    if (_customTransportOpener != null) {
+      return _customTransportOpener(path);
+    }
+    if (_isWindows) {
+      final pipe = WindowsDiscordPipe.tryOpen(path);
+      return pipe == null ? null : _WindowsPipeTransport(pipe);
+    }
+    try {
+      if (FileSystemEntity.typeSync(path) !=
+          FileSystemEntityType.unixDomainSock) {
+        return null;
+      }
+    } catch (e) {
+      _logDiscordDebug('Skipping unreadable Discord socket $path: $e');
+      return null;
+    }
+    // ignore: close_sinks - closed cleanly by _UnixSocketTransport.close()
+    final sock = await Socket.connect(
+      InternetAddress(path, type: InternetAddressType.unix),
+      0,
+      timeout: const Duration(milliseconds: 500),
+    );
+    return _UnixSocketTransport(sock);
+  }
+
   Future<bool> _ensureConnected(String clientId) async {
-    if (_socket != null) return true;
+    if (_transport != null) return true;
     if (_connecting) return false;
     final now = _now();
     if (_lastConnectAttempt != null &&
@@ -322,45 +449,33 @@ class DiscordRpcService {
     _lastConnectAttempt = now;
     _connecting = true;
     try {
-      for (final path in _resolveSocketCandidates()) {
+      for (final path in _resolveCandidates()) {
         try {
-          if (FileSystemEntity.typeSync(path) !=
-              FileSystemEntityType.unixDomainSock) {
-            continue;
-          }
-        } catch (e) {
-          _logDiscordDebug('Skipping unreadable Discord socket $path: $e');
-          continue;
-        }
-        try {
-          _socket = await Socket.connect(
-            InternetAddress(path, type: InternetAddressType.unix),
-            0,
-            timeout: const Duration(milliseconds: 500),
-          );
+          final transport = await _openTransport(path);
+          if (transport == null) continue;
+          _transport = transport;
           _connectedClientId = clientId;
           _rxBuffer = Uint8List(0);
           final ready = Completer<void>();
           _readyCompleter = ready;
           // ignore: cancel_subscriptions - cancelled cleanly in disconnect()
-          _socketSub = _socket!.listen(
+          _transportSub = transport.stream.listen(
             _onSocketData,
             onError: (_) => unawaited(disconnect()),
             onDone: () => unawaited(disconnect()),
             cancelOnError: true,
           );
-          _socket!.add(
+          await transport.write(
             encodeDiscordIpcPacket(_opHandshake, {
               'v': 1,
               'client_id': clientId,
             }),
           );
-          await _socket!.flush();
           await ready.future.timeout(
             const Duration(seconds: 2),
             onTimeout: () {},
           );
-          return _socket != null;
+          return _transport != null;
         } catch (e) {
           _logDiscordDebug('Discord IPC connection failed on $path: $e');
           await disconnect();
@@ -390,23 +505,22 @@ class DiscordRpcService {
   }
 
   Future<void> _sendFrame(Map<String, dynamic> payload) async {
-    final sock = _socket;
-    if (sock == null) return;
+    final transport = _transport;
+    if (transport == null) return;
     try {
-      sock.add(encodeDiscordIpcPacket(_opFrame, payload));
-      await sock.flush();
+      await transport.write(encodeDiscordIpcPacket(_opFrame, payload));
     } catch (e) {
       _logDiscordWarn('Failed to send Discord IPC frame: $e');
       await disconnect();
     }
   }
 
-  /// Closes the Discord IPC socket cleanly.
+  /// Closes the Discord IPC transport cleanly.
   Future<void> disconnect() async {
-    final sub = _socketSub;
-    final sock = _socket;
-    _socketSub = null;
-    _socket = null;
+    final sub = _transportSub;
+    final transport = _transport;
+    _transportSub = null;
+    _transport = null;
     _connectedClientId = null;
     _lastSentSignature = null;
     if (!(_readyCompleter?.isCompleted ?? true)) {
@@ -414,11 +528,11 @@ class DiscordRpcService {
     }
     _readyCompleter = null;
     await sub?.cancel();
-    if (sock != null) {
+    if (transport != null) {
       try {
-        await sock.close();
+        await transport.close();
       } catch (e) {
-        _logDiscordDebug('Ignoring error closing Discord IPC socket: $e');
+        _logDiscordDebug('Ignoring error closing Discord IPC transport: $e');
       }
     }
   }

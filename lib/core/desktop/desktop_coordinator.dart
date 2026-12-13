@@ -7,6 +7,7 @@ import '../api/subsonic_auth.dart';
 import '../api/subsonic_client.dart';
 import '../api/subsonic_models.dart';
 import '../audio/playback_controller.dart';
+import 'desktop_media_controls.dart';
 import 'discord_cover_resolver.dart';
 import 'discord_rpc_service.dart';
 import 'mpris_service.dart';
@@ -21,6 +22,7 @@ class DesktopIntegrationCoordinator {
     this.onRaiseRequested,
     this.onQuitRequested,
     this.onVolumeSaved,
+    DesktopMediaControls? mediaControls,
     LinuxMprisService? mpris,
     DesktopWakeLockService? wakeLock,
     DiscordRpcService? discordRpc,
@@ -30,7 +32,17 @@ class DesktopIntegrationCoordinator {
        _discordRpc = discordRpc ?? DiscordRpcService(),
        _coverResolver = coverResolver ?? DiscordCoverResolver(),
        _enabled = enabled && !kIsWeb && _isDesktopPlatform {
-    _mpris = mpris ?? LinuxMprisService(handlers: _buildMprisHandlers());
+    _mediaControls =
+        mediaControls ?? mpris ?? _createDefaultMediaControls(_buildMprisHandlers());
+  }
+
+  static DesktopMediaControls _createDefaultMediaControls(
+    MprisCommandHandlers handlers,
+  ) {
+    if (!kIsWeb && (Platform.isMacOS || Platform.isWindows)) {
+      return ChannelDesktopMediaControls(handlers: handlers);
+    }
+    return LinuxMprisService(handlers: handlers);
   }
 
   final PlaybackController controller;
@@ -40,7 +52,7 @@ class DesktopIntegrationCoordinator {
   final Future<void> Function()? onQuitRequested;
   final Future<void> Function(double volume01)? onVolumeSaved;
 
-  late final LinuxMprisService _mpris;
+  late final DesktopMediaControls _mediaControls;
   final DesktopWakeLockService _wakeLock;
   final DiscordRpcService _discordRpc;
   final DiscordCoverResolver _coverResolver;
@@ -69,10 +81,10 @@ class DesktopIntegrationCoordinator {
     return Platform.isLinux || Platform.isWindows || Platform.isMacOS;
   }
 
-  /// Starts listening to playback changes and exports MPRIS on Linux.
+  /// Starts listening to playback changes and exports desktop OS media controls.
   Future<void> start() async {
     if (!_enabled || _disposed || _playbackSub != null) return;
-    await _mpris.start();
+    await _mediaControls.start();
     if (_disposed || _playbackSub != null) return;
     _playbackSub = controller.stream.listen(_onPlaybackState);
     _onPlaybackState(controller.state, forceDiscord: true);
@@ -179,7 +191,7 @@ class DesktopIntegrationCoordinator {
         jumped;
     if (mprisChanged) {
       unawaited(
-        _mpris.updateSnapshot(
+        _mediaControls.updateSnapshot(
           MprisPlayerSnapshot(
             track: track,
             playing: state.playing,
@@ -265,7 +277,7 @@ class DesktopIntegrationCoordinator {
     _disposed = true;
     await _playbackSub?.cancel();
     _playbackSub = null;
-    await _mpris.dispose();
+    await _mediaControls.dispose();
     await _wakeLock.dispose();
     await _discordRpc.dispose();
     _coverResolver.dispose();

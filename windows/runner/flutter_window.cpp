@@ -86,6 +86,14 @@ bool FlutterWindow::OnCreate() {
         }
       });
 
+  deeplink_channel_ =
+      std::make_unique<flutter::MethodChannel<flutter::EncodableValue>>(
+          flutter_controller_->engine()->messenger(), "kikite/deeplink",
+          &flutter::StandardMethodCodec::GetInstance());
+
+  media_controls_ = std::make_unique<WindowsMediaControls>(
+      GetHandle(), flutter_controller_->engine()->messenger());
+
   SetChildContent(flutter_controller_->view()->GetNativeWindow());
 
   flutter_controller_->engine()->SetNextFrameCallback([&]() {
@@ -101,6 +109,14 @@ bool FlutterWindow::OnCreate() {
 }
 
 void FlutterWindow::OnDestroy() {
+  if (media_controls_) {
+    media_controls_->Dispose();
+    media_controls_ = nullptr;
+  }
+  if (deeplink_channel_) {
+    deeplink_channel_->SetMethodCallHandler(nullptr);
+    deeplink_channel_ = nullptr;
+  }
   if (window_channel_) {
     window_channel_->SetMethodCallHandler(nullptr);
     window_channel_ = nullptr;
@@ -130,6 +146,25 @@ FlutterWindow::MessageHandler(HWND hwnd, UINT const message,
     case WM_FONTCHANGE:
       flutter_controller_->engine()->ReloadSystemFonts();
       break;
+    case kMediaControlCommandMessage:
+      if (media_controls_) {
+        media_controls_->HandlePostedCommand(wparam);
+      }
+      return 0;
+    case WM_COPYDATA: {
+      const auto* cds = reinterpret_cast<const COPYDATASTRUCT*>(lparam);
+      if (cds != nullptr && cds->dwData == kDeepLinkCopyDataId &&
+          cds->lpData != nullptr && cds->cbData > 0 && cds->cbData <= 4096) {
+        std::string link(reinterpret_cast<const char*>(cds->lpData),
+                         cds->cbData);
+        if (deeplink_channel_) {
+          deeplink_channel_->InvokeMethod(
+              "onLink", std::make_unique<flutter::EncodableValue>(link));
+        }
+        return TRUE;
+      }
+      break;
+    }
   }
 
   return Win32Window::MessageHandler(hwnd, message, wparam, lparam);

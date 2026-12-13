@@ -120,7 +120,7 @@ class _KikiteAppState extends ConsumerState<KikiteApp> {
         _handleDeepLinkString(call.arguments as String);
       }
     });
-    if (Platform.isAndroid || Platform.isIOS) {
+    if (Platform.isAndroid || Platform.isIOS || Platform.isMacOS) {
       unawaited(
         _deepLinkChannel
             .invokeMethod<String>('getInitialLink')
