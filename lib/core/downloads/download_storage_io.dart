@@ -230,10 +230,9 @@ Widget? buildLocalImage({
   required FilterQuality filterQuality,
   required Widget fallback,
 }) {
-  final f = File(path);
-  if (!f.existsSync()) return null;
+  if (path.isEmpty) return null;
   return Image.file(
-    f,
+    File(path),
     width: width,
     height: height,
     cacheWidth: cacheWidth,

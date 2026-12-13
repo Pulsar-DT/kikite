@@ -21,6 +21,7 @@ class AppLogger {
   final AppDatabase _db;
   final void Function(List<AppLog>)? _onChanged;
   final Set<void Function(List<AppLog>)> _listeners = {};
+  final Set<void Function(AppLog)> _entryListeners = {};
 
   void addListener(void Function(List<AppLog>) listener) {
     _listeners.add(listener);
@@ -30,12 +31,26 @@ class AppLogger {
     _listeners.remove(listener);
   }
 
-  bool get _hasListeners => _onChanged != null || _listeners.isNotEmpty;
+  void addEntryListener(void Function(AppLog) listener) {
+    _entryListeners.add(listener);
+  }
+
+  void removeEntryListener(void Function(AppLog) listener) {
+    _entryListeners.remove(listener);
+  }
+
+  bool get _hasFullListListeners => _onChanged != null || _listeners.isNotEmpty;
 
   void _notify(List<AppLog> entries) {
     _onChanged?.call(entries);
     for (final listener in List.of(_listeners)) {
       listener(entries);
+    }
+  }
+
+  void _notifyEntry(AppLog entry) {
+    for (final listener in List.of(_entryListeners)) {
+      listener(entry);
     }
   }
 
@@ -47,8 +62,11 @@ class AppLogger {
 
   Future<void> log(AppLogLevel level, String message) async {
     try {
-      await _db.insertAppLog(level.id, redactText(message));
-      if (_hasListeners) {
+      final inserted = await _db.insertAppLog(level.id, redactText(message));
+      if (_entryListeners.isNotEmpty) {
+        _notifyEntry(inserted);
+      }
+      if (_hasFullListListeners) {
         await refresh();
       }
     } catch (_) {

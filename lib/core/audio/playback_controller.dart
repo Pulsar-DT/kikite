@@ -349,6 +349,7 @@ class PlaybackController {
           _ensurePeriodicQueueSync();
           _syncStallWatchdog();
         } else {
+          _cancelPeriodicQueueSync();
           _cancelStallWatchdog();
           if (_queueDirtyForServerSync || _state.queue.items.isNotEmpty) {
             unawaited(syncQueueToServer());
@@ -1000,9 +1001,7 @@ class PlaybackController {
       await _syncQueueToCast(nextQueue);
       return;
     }
-    for (final src in appendedSources) {
-      await _player.appendSource(src);
-    }
+    await _player.appendSources(appendedSources);
     await _syncReplayGain();
   }
 
@@ -1063,9 +1062,7 @@ class PlaybackController {
       await _syncQueueToCast(nextQueue);
       return;
     }
-    for (var offset = 0; offset < insertedSources.length; offset++) {
-      await _player.insertSource(insertStart + offset, insertedSources[offset]);
-    }
+    await _player.insertSources(insertStart, insertedSources);
     await _syncReplayGain();
   }
 
@@ -2427,15 +2424,35 @@ class PlaybackController {
       final wasDirty = _queueDirtyForServerSync;
       final ids = [for (final item in _state.queue.items) item.track.id];
       final byIndex = _canUseIndexBasedQueue();
+      final usesFormPost =
+          client.preferFormPost && client.server.supportsExtension('formPost');
+      const maxGetQueueTracks = 500;
+      var syncIds = ids;
+      var syncIndex = _state.queue.currentIndex;
+      if (!usesFormPost && ids.length > maxGetQueueTracks) {
+        final cur = syncIndex.clamp(0, ids.length - 1);
+        var start = cur - (maxGetQueueTracks ~/ 2);
+        var end = start + maxGetQueueTracks;
+        if (start < 0) {
+          end = (end - start).clamp(0, ids.length);
+          start = 0;
+        }
+        if (end > ids.length) {
+          start = (start - (end - ids.length)).clamp(0, ids.length);
+          end = ids.length;
+        }
+        syncIds = ids.sublist(start, end);
+        syncIndex = (cur - start).clamp(0, syncIds.length - 1);
+      }
       if (byIndex) {
         await client.savePlayQueueByIndex(
-          trackIds: ids,
-          currentIndex: _state.queue.currentIndex,
+          trackIds: syncIds,
+          currentIndex: syncIndex,
           positionMs: _state.position.inMilliseconds,
         );
       } else {
         await client.savePlayQueue(
-          trackIds: ids,
+          trackIds: syncIds,
           currentTrackId: _state.currentTrack?.id,
           positionMs: _state.position.inMilliseconds,
         );
@@ -2443,8 +2460,8 @@ class PlaybackController {
       _queueDirtyForServerSync = false;
       if (force || wasDirty) {
         _logger?.info(
-          '[queue] Synced playQueue to server (${ids.length} track(s), '
-          'index=${_state.queue.currentIndex}, '
+          '[queue] Synced playQueue to server (${syncIds.length} track(s), '
+          'index=$syncIndex, '
           'pos=${_formatDuration(_state.position)}, '
           'mode=${byIndex ? 'byIndex' : 'legacy'})',
         );
@@ -2467,10 +2484,15 @@ class PlaybackController {
 
   void _ensurePeriodicQueueSync() {
     _periodicSyncTimer ??= Timer.periodic(const Duration(seconds: 30), (_) {
-      if (!_disposed && !_state.queue.isEmpty) {
+      if (!_disposed && _state.playing && !_state.queue.isEmpty) {
         unawaited(syncQueueToServer());
       }
     });
+  }
+
+  void _cancelPeriodicQueueSync() {
+    _periodicSyncTimer?.cancel();
+    _periodicSyncTimer = null;
   }
 
   /// Sleep timer: pauses playback after [duration] with a smooth 5s fade-out.

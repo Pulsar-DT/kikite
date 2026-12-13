@@ -22,7 +22,10 @@ class MediaKitPlayerService implements PlayerService {
     unawaited(_configureNetworkProperties(_player));
   }
 
+  static bool _initialized = false;
+
   static void ensureInitialized() {
+    if (_initialized) return;
     if (!kIsWeb && Platform.isLinux) {
       final envPath = Platform.environment['LIBMPV_LIBRARY_PATH'];
       final user = Platform.environment['USER'] ?? '';
@@ -39,6 +42,7 @@ class MediaKitPlayerService implements PlayerService {
         if (File(path).existsSync()) {
           try {
             MediaKit.ensureInitialized(libmpv: path);
+            _initialized = true;
             debugPrint('[media_kit] Initialized libmpv from $path');
             return;
           } catch (e) {
@@ -49,6 +53,7 @@ class MediaKitPlayerService implements PlayerService {
       }
     }
     MediaKit.ensureInitialized();
+    _initialized = true;
     debugPrint('[media_kit] Initialized libmpv (default library path)');
   }
 
@@ -229,6 +234,19 @@ class MediaKitPlayerService implements PlayerService {
     _subs.add(
       target.stream.playing.listen((v) {
         if (!_playingController.isClosed) _playingController.add(v);
+        if (_visualizerEnabled) {
+          if (v) {
+            if (_visualizerTimer == null) {
+              _startVisualizerTimer();
+            }
+          } else {
+            _stopVisualizerTimer();
+            _visualizerEnvelope.reset();
+            if (!_visualizerController.isClosed) {
+              _visualizerController.add(_zeroVisualizerBands);
+            }
+          }
+        }
       }),
     );
     _subs.add(
@@ -443,6 +461,14 @@ class MediaKitPlayerService implements PlayerService {
   }
 
   @override
+  Future<void> appendSources(List<PlaybackTrackSource> sources) async {
+    if (sources.isEmpty) return;
+    for (final source in sources) {
+      await appendSource(source);
+    }
+  }
+
+  @override
   Future<void> insertSource(int index, PlaybackTrackSource source) async {
     final len = _player.state.playlist.medias.length;
     final clamped = index.clamp(0, _sources.length);
@@ -451,6 +477,23 @@ class MediaKitPlayerService implements PlayerService {
     await _player.add(_toMedia(source));
     if (index >= 0 && index < len) {
       await _player.move(len, index);
+    }
+  }
+
+  @override
+  Future<void> insertSources(
+    int index,
+    List<PlaybackTrackSource> sources,
+  ) async {
+    if (sources.isEmpty) return;
+    _mutatingQueue = true;
+    try {
+      for (var i = 0; i < sources.length; i++) {
+        await insertSource(index + i, sources[i]);
+      }
+    } finally {
+      _mutatingQueue = false;
+      _syncActiveOffset();
     }
   }
 
@@ -492,6 +535,21 @@ class MediaKitPlayerService implements PlayerService {
         _offsetByUid.remove(_sources[i].uid);
       }
       _sources.removeRange(index + 1, _sources.length);
+    }
+    if (index + 1 >= len) return;
+    // Fast O(1) mpv `playlist-clear` removes all entries except the current one;
+    // safe when the current track is at index 0 (nothing precedes it).
+    if (index == 0 && index == _player.state.playlist.index) {
+      final platform = _player.platform;
+      if (!kIsWeb && platform is NativePlayer) {
+        try {
+          // ignore: avoid_dynamic_calls
+          await (platform as dynamic).command(const ['playlist-clear']);
+          return;
+        } catch (_) {
+          // Fall back to per-index removal below.
+        }
+      }
     }
     for (var i = len - 1; i > index; i--) {
       await _player.remove(i);
@@ -861,7 +919,11 @@ class MediaKitPlayerService implements PlayerService {
       _emptyVisualizerPolls = 0;
       _visualizerEnvelope.reset();
       await _applyAudioFilters(_player);
-      _startVisualizerTimer();
+      if (_player.state.playing) {
+        _startVisualizerTimer();
+      } else if (!_visualizerController.isClosed) {
+        _visualizerController.add(_zeroVisualizerBands);
+      }
     } else {
       _stopVisualizerTimer();
       _visualizerEnvelope.reset();
@@ -893,6 +955,7 @@ class MediaKitPlayerService implements PlayerService {
       return;
     }
     if (!_player.state.playing) {
+      _stopVisualizerTimer();
       _visualizerEnvelope.reset();
       _visualizerController.add(_zeroVisualizerBands);
       return;

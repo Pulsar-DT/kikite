@@ -147,6 +147,7 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
   PlaylistSortMode _playlistSort = PlaylistSortMode.nameAsc;
 
   final TextEditingController _filterCtrl = TextEditingController();
+  Timer? _filterDebounce;
   String _filterQuery = '';
 
   final List<Album> _extraAlbums = [];
@@ -184,6 +185,7 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
     final prevTab = LibraryScreen.resolveTab(oldWidget.initialTab);
     if (nextTab != prevTab) {
       _tab = nextTab;
+      _filterDebounce?.cancel();
       _filterCtrl.clear();
       _filterQuery = '';
       if (_tab == LibraryTab.tracks &&
@@ -198,8 +200,28 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
 
   @override
   void dispose() {
+    _filterDebounce?.cancel();
     _filterCtrl.dispose();
     super.dispose();
+  }
+
+  void _onFilterChanged(String value) {
+    _filterDebounce?.cancel();
+    _filterDebounce = Timer(const Duration(milliseconds: 150), () {
+      if (mounted && _filterQuery != value) {
+        setState(() => _filterQuery = value);
+      }
+    });
+  }
+
+  void _onClearFilter() {
+    _filterDebounce?.cancel();
+    _filterCtrl.clear();
+    if (_filterQuery.isNotEmpty) {
+      setState(() => _filterQuery = '');
+    } else {
+      setState(() {});
+    }
   }
 
   void _resetAlbumPagination() {
@@ -412,6 +434,7 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
                                 ),
                                 onTap: () {
                                   AppHaptics.selection();
+                                  _filterDebounce?.cancel();
                                   setState(() {
                                     _tab = tab;
                                     _filterCtrl.clear();
@@ -541,12 +564,8 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
               final mergedAlbums = _mergedAlbums(data.albums);
               final hasMoreAlbums =
                   !_albumsExhausted && data.albums.length >= _albumPageSize;
-              void onFilterChanged(String v) =>
-                  setState(() => _filterQuery = v);
-              void onClearFilter() {
-                _filterCtrl.clear();
-                setState(() => _filterQuery = '');
-              }
+              final onFilterChanged = _onFilterChanged;
+              final onClearFilter = _onClearFilter;
               void onToggleTableView() {
                 AppHaptics.selection();
                 unawaited(
@@ -951,41 +970,38 @@ class _AlbumGridState extends ConsumerState<_AlbumGrid> {
       return _cachedResult;
     }
     final q = widget.filterQuery.trim().toLowerCase();
-    final copy = q.isEmpty
-        ? [...widget.albums]
-        : widget.albums
-              .where(
-                (a) =>
-                    a.name.toLowerCase().contains(q) ||
-                    a.formattedArtist.toLowerCase().contains(q) ||
-                    a.genre.toLowerCase().contains(q),
-              )
-              .toList();
-    int cmpText(String a, String b) =>
-        a.toLowerCase().compareTo(b.toLowerCase());
-    copy.sort((a, b) {
-      switch (widget.sortMode) {
-        case AlbumSortMode.nameAsc:
-          return cmpText(a.name, b.name);
-        case AlbumSortMode.nameDesc:
-          return cmpText(b.name, a.name);
-        case AlbumSortMode.yearDesc:
-          return b.year != a.year
-              ? b.year.compareTo(a.year)
-              : cmpText(a.name, b.name);
-        case AlbumSortMode.yearAsc:
-          return a.year != b.year
-              ? a.year.compareTo(b.year)
-              : cmpText(a.name, b.name);
-        case AlbumSortMode.artistAsc:
-          final artistCmp = cmpText(a.formattedArtist, b.formattedArtist);
-          return artistCmp != 0 ? artistCmp : cmpText(a.name, b.name);
-        case AlbumSortMode.playsDesc:
-          return b.playCount != a.playCount
-              ? b.playCount.compareTo(a.playCount)
-              : cmpText(a.name, b.name);
+    final keyed = <({Album item, String name, String artist})>[];
+    for (final a in widget.albums) {
+      final nameLower = a.name.toLowerCase();
+      final artistLower = a.formattedArtist.toLowerCase();
+      if (q.isEmpty ||
+          nameLower.contains(q) ||
+          artistLower.contains(q) ||
+          a.genre.toLowerCase().contains(q)) {
+        keyed.add((item: a, name: nameLower, artist: artistLower));
       }
+    }
+    keyed.sort((a, b) => switch (widget.sortMode) {
+      AlbumSortMode.nameAsc => a.name.compareTo(b.name),
+      AlbumSortMode.nameDesc => b.name.compareTo(a.name),
+      AlbumSortMode.yearDesc =>
+        b.item.year != a.item.year
+            ? b.item.year.compareTo(a.item.year)
+            : a.name.compareTo(b.name),
+      AlbumSortMode.yearAsc =>
+        a.item.year != b.item.year
+            ? a.item.year.compareTo(b.item.year)
+            : a.name.compareTo(b.name),
+      AlbumSortMode.artistAsc =>
+        a.artist != b.artist
+            ? a.artist.compareTo(b.artist)
+            : a.name.compareTo(b.name),
+      AlbumSortMode.playsDesc =>
+        b.item.playCount != a.item.playCount
+            ? b.item.playCount.compareTo(a.item.playCount)
+            : a.name.compareTo(b.name),
     });
+    final copy = [for (final k in keyed) k.item];
     _cachedSource = widget.albums;
     _cachedSort = widget.sortMode;
     _cachedQuery = widget.filterQuery;
@@ -1085,29 +1101,27 @@ class _AlbumGridState extends ConsumerState<_AlbumGrid> {
                               delegate: SliverChildBuilderDelegate(
                                 (context, idx) {
                                   final al = sorted[idx];
-                                  return LayoutBuilder(
-                                    builder: (context, box) => AlbumCard(
-                                      album: al,
-                                      coverSize: box.maxWidth,
-                                      onTap: () =>
-                                          context.push('/album/${al.id}'),
-                                      onPlay: () => unawaited(
-                                        playAlbumById(
+                                  return AlbumCard(
+                                    album: al,
+                                    coverSize: itemWidth,
+                                    onTap: () =>
+                                        context.push('/album/${al.id}'),
+                                    onPlay: () => unawaited(
+                                      playAlbumById(
+                                        context,
+                                        ref,
+                                        al.id,
+                                        albumName: al.name,
+                                        prefetchedTracks: al.songs,
+                                      ),
+                                    ),
+                                    onContextMenu: (pos) =>
+                                        showAlbumContextMenu(
                                           context,
                                           ref,
-                                          al.id,
-                                          albumName: al.name,
-                                          prefetchedTracks: al.songs,
+                                          al,
+                                          pos,
                                         ),
-                                      ),
-                                      onContextMenu: (pos) =>
-                                          showAlbumContextMenu(
-                                            context,
-                                            ref,
-                                            al,
-                                            pos,
-                                          ),
-                                    ),
                                   );
                                 },
                                 childCount: sorted.length,
@@ -1215,21 +1229,22 @@ class _ArtistListState extends ConsumerState<_ArtistList> {
       return (_cachedSorted, _cachedBuckets);
     }
     final q = widget.filterQuery.trim().toLowerCase();
-    final copy = q.isEmpty
-        ? [...widget.artists]
-        : widget.artists
-              .where((a) => a.name.toLowerCase().contains(q))
-              .toList();
-    int cmpText(String a, String b) =>
-        a.toLowerCase().compareTo(b.toLowerCase());
-    copy.sort((a, b) => switch (widget.sortMode) {
-      ArtistSortMode.nameAsc => cmpText(a.name, b.name),
-      ArtistSortMode.nameDesc => cmpText(b.name, a.name),
+    final keyed = <({Artist item, String name})>[];
+    for (final a in widget.artists) {
+      final nameLower = a.name.toLowerCase();
+      if (q.isEmpty || nameLower.contains(q)) {
+        keyed.add((item: a, name: nameLower));
+      }
+    }
+    keyed.sort((a, b) => switch (widget.sortMode) {
+      ArtistSortMode.nameAsc => a.name.compareTo(b.name),
+      ArtistSortMode.nameDesc => b.name.compareTo(a.name),
       ArtistSortMode.releasesDesc =>
-        b.albumCount != a.albumCount
-            ? b.albumCount.compareTo(a.albumCount)
-            : cmpText(a.name, b.name),
+        b.item.albumCount != a.item.albumCount
+            ? b.item.albumCount.compareTo(a.item.albumCount)
+            : a.name.compareTo(b.name),
     });
+    final copy = [for (final k in keyed) k.item];
     final showAlphabetRail =
         q.isEmpty && widget.sortMode != ArtistSortMode.releasesDesc;
     final buckets =
@@ -1528,32 +1543,36 @@ class _TrackListState extends ConsumerState<_TrackList> {
       return _cachedResult;
     }
     final q = widget.filterQuery.trim().toLowerCase();
-    final copy = q.isEmpty
-        ? [...widget.tracks]
-        : widget.tracks
-              .where(
-                (t) =>
-                    t.title.toLowerCase().contains(q) ||
-                    t.formattedArtist.toLowerCase().contains(q) ||
-                    t.album.toLowerCase().contains(q),
-              )
-              .toList();
-    int cmpText(String a, String b) =>
-        a.toLowerCase().compareTo(b.toLowerCase());
-    copy.sort((a, b) {
-      switch (widget.sortMode) {
-        case TrackSortMode.titleAsc:
-          return cmpText(a.title, b.title);
-        case TrackSortMode.titleDesc:
-          return cmpText(b.title, a.title);
-        case TrackSortMode.artistAsc:
-          final artistCmp = cmpText(a.formattedArtist, b.formattedArtist);
-          return artistCmp != 0 ? artistCmp : cmpText(a.title, b.title);
-        case TrackSortMode.albumAsc:
-          final albumCmp = cmpText(a.album, b.album);
-          return albumCmp != 0 ? albumCmp : cmpText(a.title, b.title);
+    final keyed = <({Track item, String title, String artist, String album})>[];
+    for (final t in widget.tracks) {
+      final titleLower = t.title.toLowerCase();
+      final artistLower = t.formattedArtist.toLowerCase();
+      final albumLower = t.album.toLowerCase();
+      if (q.isEmpty ||
+          titleLower.contains(q) ||
+          artistLower.contains(q) ||
+          albumLower.contains(q)) {
+        keyed.add((
+          item: t,
+          title: titleLower,
+          artist: artistLower,
+          album: albumLower,
+        ));
       }
+    }
+    keyed.sort((a, b) => switch (widget.sortMode) {
+      TrackSortMode.titleAsc => a.title.compareTo(b.title),
+      TrackSortMode.titleDesc => b.title.compareTo(a.title),
+      TrackSortMode.artistAsc =>
+        a.artist != b.artist
+            ? a.artist.compareTo(b.artist)
+            : a.title.compareTo(b.title),
+      TrackSortMode.albumAsc =>
+        a.album != b.album
+            ? a.album.compareTo(b.album)
+            : a.title.compareTo(b.title),
     });
+    final copy = [for (final k in keyed) k.item];
     _cachedSource = widget.tracks;
     _cachedSort = widget.sortMode;
     _cachedQuery = widget.filterQuery;
@@ -1655,61 +1674,70 @@ class _TrackListState extends ConsumerState<_TrackList> {
                     }
                     return false;
                   },
-                  child: ListView.builder(
-                    padding: const EdgeInsets.fromLTRB(
-                      AppTokens.spaceLg,
-                      4,
-                      AppTokens.spaceLg,
-                      AppTokens.spaceLg,
-                    ),
-                    itemCount: sorted.length + (showFooter ? 1 : 0),
-                    itemBuilder: (context, idx) {
-                      if (idx >= sorted.length) {
-                        return Padding(
-                          padding: const EdgeInsets.symmetric(
-                            vertical: AppTokens.spaceLg,
+                  child: CustomScrollView(
+                    slivers: [
+                      SliverPadding(
+                        padding: EdgeInsets.fromLTRB(
+                          AppTokens.spaceLg,
+                          4,
+                          AppTokens.spaceLg,
+                          showFooter ? 0 : AppTokens.spaceLg,
+                        ),
+                        sliver: SliverFixedExtentList.builder(
+                          itemExtent: 68.0,
+                          itemCount: sorted.length,
+                          itemBuilder: (context, idx) => buildPlayableTrackRow(
+                            context: context,
+                            ref: ref,
+                            track: sorted[idx],
+                            trackList: sorted,
+                            listIndex: idx,
+                            showCover: true,
+                            includeAlbumAction: true,
                           ),
-                          child: Center(
-                            child: widget.loadingMore
-                                ? const SizedBox(
-                                    width: 24,
-                                    height: 24,
-                                    child: CircularProgressIndicator(
-                                      strokeWidth: 2.2,
-                                    ),
-                                  )
-                                : widget.loadMoreError != null
-                                ? OutlinedButton.icon(
-                                    onPressed: () =>
-                                        unawaited(widget.onLoadMore()),
-                                    icon: const Icon(
-                                      LucideIcons.refreshCw,
-                                      size: 15,
-                                    ),
-                                    label: const Text('Retry loading tracks'),
-                                  )
-                                : OutlinedButton.icon(
-                                    onPressed: () =>
-                                        unawaited(widget.onLoadMore()),
-                                    icon: const Icon(
-                                      LucideIcons.chevronDown,
-                                      size: 15,
-                                    ),
-                                    label: const Text('Load more tracks'),
-                                  ),
+                        ),
+                      ),
+                      if (showFooter)
+                        SliverPadding(
+                          padding: const EdgeInsets.fromLTRB(
+                            AppTokens.spaceLg,
+                            AppTokens.spaceLg,
+                            AppTokens.spaceLg,
+                            AppTokens.spaceXl,
                           ),
-                        );
-                      }
-                      return buildPlayableTrackRow(
-                        context: context,
-                        ref: ref,
-                        track: sorted[idx],
-                        trackList: sorted,
-                        listIndex: idx,
-                        showCover: true,
-                        includeAlbumAction: true,
-                      );
-                    },
+                          sliver: SliverToBoxAdapter(
+                            child: Center(
+                              child: widget.loadingMore
+                                  ? const SizedBox(
+                                      width: 24,
+                                      height: 24,
+                                      child: CircularProgressIndicator(
+                                        strokeWidth: 2.2,
+                                      ),
+                                    )
+                                  : widget.loadMoreError != null
+                                  ? OutlinedButton.icon(
+                                      onPressed: () =>
+                                          unawaited(widget.onLoadMore()),
+                                      icon: const Icon(
+                                        LucideIcons.refreshCw,
+                                        size: 15,
+                                      ),
+                                      label: const Text('Retry loading tracks'),
+                                    )
+                                  : OutlinedButton.icon(
+                                      onPressed: () =>
+                                          unawaited(widget.onLoadMore()),
+                                      icon: const Icon(
+                                        LucideIcons.chevronDown,
+                                        size: 15,
+                                      ),
+                                      label: const Text('Load more tracks'),
+                                    ),
+                            ),
+                          ),
+                        ),
+                    ],
                   ),
                 ),
         ),
@@ -1785,61 +1813,86 @@ class _FavoritesView extends ConsumerWidget {
                     style: TextStyle(color: c.dim),
                   ),
                 )
-              : ListView(
-                  padding: const EdgeInsets.fromLTRB(
-                    AppTokens.spaceLg,
-                    4,
-                    AppTokens.spaceLg,
-                    AppTokens.spaceLg,
-                  ),
-                  children: [
-                    if (albums.isNotEmpty) ...[
-                      const SectionHeader(title: 'Starred albums'),
-                      SizedBox(
-                        height:
-                            CoverSizes.homeCard +
-                            MediaQuery.textScalerOf(context).scale(46) +
-                            10,
-                        child: ListView.separated(
-                          scrollDirection: Axis.horizontal,
-                          itemCount: albums.length,
-                          separatorBuilder: (_, _) =>
-                              const SizedBox(width: AppTokens.spaceMd),
-                          itemBuilder: (context, idx) {
-                            final al = albums[idx];
-                            return AlbumCard(
-                              album: al,
-                              onTap: () => context.push('/album/${al.id}'),
-                              onPlay: () => unawaited(
-                                playAlbumById(
-                                  context,
-                                  ref,
-                                  al.id,
-                                  albumName: al.name,
-                                  prefetchedTracks: al.songs,
+              : CustomScrollView(
+                  slivers: [
+                    SliverPadding(
+                      padding: EdgeInsets.fromLTRB(
+                        AppTokens.spaceLg,
+                        4,
+                        AppTokens.spaceLg,
+                        songs.isEmpty ? AppTokens.spaceLg : 0,
+                      ),
+                      sliver: SliverToBoxAdapter(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            if (albums.isNotEmpty) ...[
+                              const SectionHeader(title: 'Starred albums'),
+                              SizedBox(
+                                height:
+                                    CoverSizes.homeCard +
+                                    MediaQuery.textScalerOf(context).scale(46) +
+                                    10,
+                                child: ListView.separated(
+                                  scrollDirection: Axis.horizontal,
+                                  itemCount: albums.length,
+                                  separatorBuilder: (_, _) =>
+                                      const SizedBox(width: AppTokens.spaceMd),
+                                  itemBuilder: (context, idx) {
+                                    final al = albums[idx];
+                                    return AlbumCard(
+                                      album: al,
+                                      onTap: () =>
+                                          context.push('/album/${al.id}'),
+                                      onPlay: () => unawaited(
+                                        playAlbumById(
+                                          context,
+                                          ref,
+                                          al.id,
+                                          albumName: al.name,
+                                          prefetchedTracks: al.songs,
+                                        ),
+                                      ),
+                                      onContextMenu: (pos) =>
+                                          showAlbumContextMenu(
+                                            context,
+                                            ref,
+                                            al,
+                                            pos,
+                                          ),
+                                    );
+                                  },
                                 ),
                               ),
-                              onContextMenu: (pos) =>
-                                  showAlbumContextMenu(context, ref, al, pos),
-                            );
-                          },
+                              const SizedBox(height: AppTokens.spaceLg),
+                            ],
+                            if (songs.isNotEmpty)
+                              const SectionHeader(title: 'Starred songs'),
+                          ],
                         ),
                       ),
-                      const SizedBox(height: AppTokens.spaceLg),
-                    ],
-                    if (songs.isNotEmpty) ...[
-                      const SectionHeader(title: 'Starred songs'),
-                      for (var i = 0; i < songs.length; i++)
-                        buildPlayableTrackRow(
-                          context: context,
-                          ref: ref,
-                          track: songs[i],
-                          trackList: songs,
-                          listIndex: i,
-                          showCover: true,
-                          includeAlbumAction: true,
+                    ),
+                    if (songs.isNotEmpty)
+                      SliverPadding(
+                        padding: const EdgeInsets.fromLTRB(
+                          AppTokens.spaceLg,
+                          0,
+                          AppTokens.spaceLg,
+                          AppTokens.spaceLg,
                         ),
-                    ],
+                        sliver: SliverList.builder(
+                          itemCount: songs.length,
+                          itemBuilder: (context, i) => buildPlayableTrackRow(
+                            context: context,
+                            ref: ref,
+                            track: songs[i],
+                            trackList: songs,
+                            listIndex: i,
+                            showCover: true,
+                            includeAlbumAction: true,
+                          ),
+                        ),
+                      ),
                   ],
                 ),
         ),
@@ -1888,26 +1941,25 @@ class _PlaylistsViewState extends ConsumerState<_PlaylistsView> {
       return _cachedResult;
     }
     final q = widget.filterQuery.trim().toLowerCase();
-    final copy = q.isEmpty
-        ? [...widget.playlists]
-        : widget.playlists
-              .where(
-                (pl) =>
-                    pl.name.toLowerCase().contains(q) ||
-                    pl.comment.toLowerCase().contains(q) ||
-                    pl.owner.toLowerCase().contains(q),
-              )
-              .toList();
-    int cmpText(String a, String b) =>
-        a.toLowerCase().compareTo(b.toLowerCase());
-    copy.sort((a, b) => switch (widget.sortMode) {
-      PlaylistSortMode.nameAsc => cmpText(a.name, b.name),
-      PlaylistSortMode.nameDesc => cmpText(b.name, a.name),
+    final keyed = <({Playlist item, String name})>[];
+    for (final pl in widget.playlists) {
+      final nameLower = pl.name.toLowerCase();
+      if (q.isEmpty ||
+          nameLower.contains(q) ||
+          pl.comment.toLowerCase().contains(q) ||
+          pl.owner.toLowerCase().contains(q)) {
+        keyed.add((item: pl, name: nameLower));
+      }
+    }
+    keyed.sort((a, b) => switch (widget.sortMode) {
+      PlaylistSortMode.nameAsc => a.name.compareTo(b.name),
+      PlaylistSortMode.nameDesc => b.name.compareTo(a.name),
       PlaylistSortMode.tracksDesc =>
-        b.songCount != a.songCount
-            ? b.songCount.compareTo(a.songCount)
-            : cmpText(a.name, b.name),
+        b.item.songCount != a.item.songCount
+            ? b.item.songCount.compareTo(a.item.songCount)
+            : a.name.compareTo(b.name),
     });
+    final copy = [for (final k in keyed) k.item];
     _cachedSource = widget.playlists;
     _cachedSort = widget.sortMode;
     _cachedQuery = widget.filterQuery;
@@ -2281,68 +2333,79 @@ class _AlbumTableView extends ConsumerWidget {
                   }
                   return false;
                 },
-                child: ListView.builder(
-                  padding: const EdgeInsets.fromLTRB(
-                    AppTokens.spaceLg,
-                    2,
-                    AppTokens.spaceLg,
-                    AppTokens.spaceLg,
-                  ),
-                  itemCount: albums.length + (showFooter ? 1 : 0),
-                  itemBuilder: (context, idx) {
-                    if (idx >= albums.length) {
-                      return Padding(
-                        padding: const EdgeInsets.symmetric(
-                          vertical: AppTokens.spaceLg,
+                child: CustomScrollView(
+                  slivers: [
+                    SliverPadding(
+                      padding: EdgeInsets.fromLTRB(
+                        AppTokens.spaceLg,
+                        2,
+                        AppTokens.spaceLg,
+                        showFooter ? 0 : AppTokens.spaceLg,
+                      ),
+                      sliver: SliverFixedExtentList.builder(
+                        itemExtent: 54.0,
+                        itemCount: albums.length,
+                        itemBuilder: (context, idx) {
+                          final al = albums[idx];
+                          return _AlbumTableRow(
+                            album: al,
+                            showYear: showYear,
+                            showTime: showTime,
+                            onTap: () => context.push('/album/${al.id}'),
+                            onPlay: () => unawaited(
+                              playAlbumById(
+                                context,
+                                ref,
+                                al.id,
+                                albumName: al.name,
+                                prefetchedTracks: al.songs,
+                              ),
+                            ),
+                            onContextMenu: (pos) =>
+                                showAlbumContextMenu(context, ref, al, pos),
+                          );
+                        },
+                      ),
+                    ),
+                    if (showFooter)
+                      SliverPadding(
+                        padding: const EdgeInsets.fromLTRB(
+                          AppTokens.spaceLg,
+                          AppTokens.spaceLg,
+                          AppTokens.spaceLg,
+                          AppTokens.spaceXl,
                         ),
-                        child: Center(
-                          child: loadingMore
-                              ? const SizedBox(
-                                  width: 24,
-                                  height: 24,
-                                  child: CircularProgressIndicator(
-                                    strokeWidth: 2.2,
+                        sliver: SliverToBoxAdapter(
+                          child: Center(
+                            child: loadingMore
+                                ? const SizedBox(
+                                    width: 24,
+                                    height: 24,
+                                    child: CircularProgressIndicator(
+                                      strokeWidth: 2.2,
+                                    ),
+                                  )
+                                : loadMoreError != null
+                                ? OutlinedButton.icon(
+                                    onPressed: () => unawaited(onLoadMore()),
+                                    icon: const Icon(
+                                      LucideIcons.refreshCw,
+                                      size: 15,
+                                    ),
+                                    label: const Text('Retry loading albums'),
+                                  )
+                                : OutlinedButton.icon(
+                                    onPressed: () => unawaited(onLoadMore()),
+                                    icon: const Icon(
+                                      LucideIcons.chevronDown,
+                                      size: 15,
+                                    ),
+                                    label: const Text('Load more albums'),
                                   ),
-                                )
-                              : loadMoreError != null
-                              ? OutlinedButton.icon(
-                                  onPressed: () => unawaited(onLoadMore()),
-                                  icon: const Icon(
-                                    LucideIcons.refreshCw,
-                                    size: 15,
-                                  ),
-                                  label: const Text('Retry loading albums'),
-                                )
-                              : OutlinedButton.icon(
-                                  onPressed: () => unawaited(onLoadMore()),
-                                  icon: const Icon(
-                                    LucideIcons.chevronDown,
-                                    size: 15,
-                                  ),
-                                  label: const Text('Load more albums'),
-                                ),
-                        ),
-                      );
-                    }
-                    final al = albums[idx];
-                    return _AlbumTableRow(
-                      album: al,
-                      showYear: showYear,
-                      showTime: showTime,
-                      onTap: () => context.push('/album/${al.id}'),
-                      onPlay: () => unawaited(
-                        playAlbumById(
-                          context,
-                          ref,
-                          al.id,
-                          albumName: al.name,
-                          prefetchedTracks: al.songs,
+                          ),
                         ),
                       ),
-                      onContextMenu: (pos) =>
-                          showAlbumContextMenu(context, ref, al, pos),
-                    );
-                  },
+                  ],
                 ),
               ),
             ),

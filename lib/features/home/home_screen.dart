@@ -1524,8 +1524,8 @@ class _HomeMixesSectionState extends ConsumerState<_HomeMixesSection> {
   @override
   Widget build(BuildContext context) {
     final starredSongs = ref.watch(
-      libraryOverviewProvider.select(
-        (a) => a.asData?.value.starred.songs ?? const <Track>[],
+      starredProvider.select(
+        (a) => a.asData?.value.songs ?? const <Track>[],
       ),
     );
     final feed = widget.feed;

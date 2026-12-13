@@ -67,11 +67,16 @@ class AmbienceExtractor {
   }
 
   void _store(String key, AmbiencePalette palette) {
-    _cache.remove(key);
+    final existing = _cache.remove(key);
+    if (existing != null &&
+        !identical(existing.blurredImage, palette.blurredImage)) {
+      existing.blurredImage?.dispose();
+    }
     _cache[key] = palette;
     while (_cache.length > maxEntries) {
       final oldestKey = _cache.keys.first;
-      _cache.remove(oldestKey);
+      final evicted = _cache.remove(oldestKey);
+      evicted?.blurredImage?.dispose();
     }
   }
 
@@ -303,8 +308,10 @@ class AmbienceExtractor {
       return const AmbiencePalette(Color(0xFF1A343B), Color(0xFF131824));
     }
 
-    final sorted = buckets.values.toList()
-      ..sort((a, b) => b.score.compareTo(a.score));
+    final scored = [
+      for (final b in buckets.values) (bucket: b, score: b.score),
+    ]..sort((a, b) => b.score.compareTo(a.score));
+    final sorted = [for (final entry in scored) entry.bucket];
 
     final rawPrimary = sorted.first.toColor();
     final primaryHue = HSLColor.fromColor(rawPrimary).hue;

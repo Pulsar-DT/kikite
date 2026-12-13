@@ -1098,7 +1098,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                           SleepTimerMode.off => 'Off',
                           SleepTimerMode.endOfTrack => 'Pause at end of track',
                           SleepTimerMode.timed =>
-                            '${(ref.watch(playbackProvider.select((s) => s.sleepRemaining))?.inMinutes ?? 0) + 1}m remaining',
+                            '${(ref.watch(playbackProvider.select((s) => s.sleepRemaining?.inMinutes)) ?? 0) + 1}m remaining',
                         },
                         style: TextStyle(color: c.dim, fontSize: 12),
                       ),

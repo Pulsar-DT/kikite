@@ -291,11 +291,10 @@ class _PlayingIndicatorState extends State<PlayingIndicator>
     return SizedBox(
       width: widget.size,
       height: widget.size,
-      child: AnimatedBuilder(
-        animation: _ctrl,
-        builder: (context, _) => CustomPaint(
+      child: RepaintBoundary(
+        child: CustomPaint(
           painter: _PlayingBarsPainter(
-            progress: _ctrl.value,
+            animation: _ctrl,
             color: barColor,
             animated: widget.isPlaying && !_reduceMotion,
             isPlaying: widget.isPlaying,
@@ -307,32 +306,32 @@ class _PlayingIndicatorState extends State<PlayingIndicator>
 }
 
 class _PlayingBarsPainter extends CustomPainter {
-  const _PlayingBarsPainter({
-    required this.progress,
+  _PlayingBarsPainter({
+    required this.animation,
     required this.color,
     required this.animated,
     required this.isPlaying,
-  });
+  }) : _paint = Paint()
+         ..color = color
+         ..style = PaintingStyle.fill
+         ..isAntiAlias = true,
+       super(repaint: animation);
 
-  final double progress;
+  final Animation<double> animation;
   final Color color;
   final bool animated;
   final bool isPlaying;
+  final Paint _paint;
 
   @override
   void paint(Canvas canvas, Size size) {
-    final paint = Paint()
-      ..color = color
-      ..style = PaintingStyle.fill
-      ..isAntiAlias = true;
-
     final barWidth = size.width * 0.22;
     final gap = (size.width - barWidth * 3) / 2;
     final radius = Radius.circular(barWidth * 0.5);
 
     final List<double> heights;
     if (animated) {
-      final phase = progress * 2 * math.pi;
+      final phase = animation.value * 2 * math.pi;
       heights = [
         0.26 + 0.74 * (0.5 + 0.5 * math.sin(phase)),
         0.26 + 0.74 * (0.5 + 0.5 * math.sin(phase + 2.1)),
@@ -348,13 +347,13 @@ class _PlayingBarsPainter extends CustomPainter {
       final x = i * (barWidth + gap);
       final h = (size.height * heights[i]).clamp(barWidth, size.height);
       final rect = Rect.fromLTWH(x, size.height - h, barWidth, h);
-      canvas.drawRRect(RRect.fromRectAndRadius(rect, radius), paint);
+      canvas.drawRRect(RRect.fromRectAndRadius(rect, radius), _paint);
     }
   }
 
   @override
   bool shouldRepaint(covariant _PlayingBarsPainter old) =>
-      old.progress != progress ||
+      old.animation != animation ||
       old.color != color ||
       old.animated != animated ||
       old.isPlaying != isPlaying;

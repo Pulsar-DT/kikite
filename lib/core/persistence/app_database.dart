@@ -91,20 +91,56 @@ class AppDatabase extends _$AppDatabase {
     : super(executor ?? _openConnection());
 
   static const int maxAppLogEntries = 500;
+  static const int _appLogPruneInterval = 25;
+  int _appLogInsertsSincePrune = 0;
 
   @override
   int get schemaVersion => 2;
 
   @override
   MigrationStrategy get migration => MigrationStrategy(
-    onCreate: (m) => m.createAll(),
+    onCreate: (m) async {
+      await m.createAll();
+      await _ensureIndexes();
+    },
     onUpgrade: (m, from, to) async {
       if (from < 2) {
         await m.createTable(downloadedTracks);
         await m.createTable(downloadContainers);
       }
+      await _ensureIndexes();
+    },
+    beforeOpen: (details) async {
+      await _ensureIndexes();
     },
   );
+
+  Future<void> _ensureIndexes() async {
+    await customStatement(
+      'CREATE INDEX IF NOT EXISTS idx_downloaded_tracks_server_status '
+      'ON downloaded_tracks (server_id, status)',
+    );
+    await customStatement(
+      'CREATE INDEX IF NOT EXISTS idx_downloaded_tracks_server_cover '
+      'ON downloaded_tracks (server_id, cover_path)',
+    );
+    await customStatement(
+      'CREATE INDEX IF NOT EXISTS idx_downloaded_tracks_server_last_played '
+      'ON downloaded_tracks (server_id, status, last_played_at)',
+    );
+    await customStatement(
+      'CREATE INDEX IF NOT EXISTS idx_downloaded_tracks_server_added '
+      'ON downloaded_tracks (server_id, added_at)',
+    );
+    await customStatement(
+      'CREATE INDEX IF NOT EXISTS idx_download_containers_server_added '
+      'ON download_containers (server_id, added_at)',
+    );
+    await customStatement(
+      'CREATE INDEX IF NOT EXISTS idx_app_logs_level_id '
+      'ON app_logs (level, id)',
+    );
+  }
 
   static QueryExecutor _openConnection() => driftDatabase(
     name: 'kikite_db',
@@ -168,30 +204,36 @@ class AppDatabase extends _$AppDatabase {
   }
 
   /// Appends an entry to the ring buffer and caps total rows at [maxEntries].
-  Future<void> insertAppLog(
+  ///
+  /// Returns the newly inserted [AppLog] row so callers can prepend it in memory
+  /// without reloading the entire table.
+  Future<AppLog> insertAppLog(
     String level,
     String message, {
     int maxEntries = maxAppLogEntries,
   }) async {
-    await into(appLogs).insert(
+    final now = DateTime.now();
+    final id = await into(appLogs).insert(
       AppLogsCompanion.insert(
         level: level,
         message: message,
-        createdAt: Value(DateTime.now()),
+        createdAt: Value(now),
       ),
     );
-    final total = await appLogs.count().getSingle();
-    if (total > maxEntries) {
-      final excess = total - maxEntries;
-      final oldest = await (select(appLogs)
-            ..orderBy([(t) => OrderingTerm.asc(t.id)])
-            ..limit(excess))
-          .get();
-      if (oldest.isNotEmpty) {
-        final ids = oldest.map((e) => e.id).toList();
-        await (delete(appLogs)..where((t) => t.id.isIn(ids))).go();
-      }
+    final shouldPrune =
+        maxEntries < _appLogPruneInterval ||
+        ++_appLogInsertsSincePrune >= _appLogPruneInterval;
+    if (shouldPrune) {
+      _appLogInsertsSincePrune = 0;
+      await transaction(() async {
+        await customStatement(
+          'DELETE FROM app_logs WHERE id NOT IN '
+          '(SELECT id FROM app_logs ORDER BY id DESC LIMIT ?)',
+          [maxEntries],
+        );
+      });
     }
+    return AppLog(id: id, createdAt: now, level: level, message: message);
   }
 
   Future<List<AppLog>> loadAppLogs({String? level}) async {
@@ -203,6 +245,7 @@ class AppDatabase extends _$AppDatabase {
   }
 
   Future<void> clearAppLogs() async {
+    _appLogInsertsSincePrune = 0;
     await delete(appLogs).go();
   }
 
@@ -237,6 +280,33 @@ class AppDatabase extends _$AppDatabase {
 
   Future<void> upsertDownloadedTrack(DownloadedTracksCompanion row) async {
     await into(downloadedTracks).insertOnConflictUpdate(row);
+  }
+
+  Future<void> upsertDownloadedTracks(
+    List<DownloadedTracksCompanion> rows,
+  ) async {
+    if (rows.isEmpty) return;
+    await batch((b) {
+      b.insertAllOnConflictUpdate(downloadedTracks, rows);
+    });
+  }
+
+  Future<int> resetInterruptedDownloads(String serverId) {
+    return (update(downloadedTracks)..where(
+          (t) => t.serverId.equals(serverId) & t.status.equals('downloading'),
+        ))
+        .write(const DownloadedTracksCompanion(status: Value('queued')));
+  }
+
+  Future<bool> hasCoverPathReference(String serverId, String coverPath) async {
+    final rows = await (select(downloadedTracks)
+          ..where(
+            (t) =>
+                t.serverId.equals(serverId) & t.coverPath.equals(coverPath),
+          )
+          ..limit(1))
+        .get();
+    return rows.isNotEmpty;
   }
 
   Future<void> updateDownloadProgress(
@@ -318,6 +388,25 @@ class AppDatabase extends _$AppDatabase {
           (t) => t.serverId.equals(serverId) & t.trackId.equals(trackId),
         ))
         .go();
+  }
+
+  Future<void> deleteDownloadedTracks(
+    String serverId,
+    Iterable<String> trackIds,
+  ) async {
+    final ids = trackIds.toList(growable: false);
+    if (ids.isEmpty) return;
+    const chunkSize = 500;
+    await transaction(() async {
+      for (var i = 0; i < ids.length; i += chunkSize) {
+        final end = i + chunkSize < ids.length ? i + chunkSize : ids.length;
+        final chunk = ids.sublist(i, end);
+        await (delete(downloadedTracks)..where(
+              (t) => t.serverId.equals(serverId) & t.trackId.isIn(chunk),
+            ))
+            .go();
+      }
+    });
   }
 
   Future<List<DownloadedTrack>> loadCompletedDownloadsOldestFirst(

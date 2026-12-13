@@ -89,6 +89,14 @@ class KikiteMobileAudioHandler extends asvc.BaseAudioHandler
     }
   }
 
+  static const int maxQueueWindowSize = 100;
+  static const int _queueWindowLookbehind = 20;
+  static const int _queueWindowLookahead = 80;
+
+  int _queueWindowStart = 0;
+  int get queueWindowStart => _queueWindowStart;
+  int get queueWindowEnd => _queueWindowStart + queue.value.length;
+
   ja.AudioPlayer get player => _player;
   Duration _activeStartOffset = Duration.zero;
   Duration get activeStartOffset => _activeStartOffset;
@@ -360,6 +368,15 @@ class KikiteMobileAudioHandler extends asvc.BaseAudioHandler
       ja.ProcessingState.completed => asvc.AudioProcessingState.completed,
     };
 
+    final rawIndex = event.currentIndex;
+    final winLen = queue.value.length;
+    final windowedIndex =
+        (rawIndex != null &&
+            rawIndex >= _queueWindowStart &&
+            rawIndex < _queueWindowStart + winLen)
+        ? rawIndex - _queueWindowStart
+        : null;
+
     playbackState.add(
       playbackState.value.copyWith(
         controls: [
@@ -390,7 +407,7 @@ class KikiteMobileAudioHandler extends asvc.BaseAudioHandler
         updatePosition: target.position + _activeStartOffset,
         bufferedPosition: target.bufferedPosition + _activeStartOffset,
         speed: target.speed,
-        queueIndex: event.currentIndex,
+        queueIndex: windowedIndex,
       ),
     );
   }
@@ -400,6 +417,7 @@ class KikiteMobileAudioHandler extends asvc.BaseAudioHandler
     List<PlaybackTrackSource> sources, {
     required int activeIndex,
     required bool shouldPlay,
+    List<asvc.MediaItem>? prebuiltItems,
   }) async {
     final oldPlayer = _player;
     final targetVolume = oldPlayer.volume.clamp(0.0, 1.0);
@@ -410,9 +428,17 @@ class KikiteMobileAudioHandler extends asvc.BaseAudioHandler
         (activeIndex >= 0 && activeIndex < sources.length)
             ? sources[activeIndex].startOffset
             : Duration.zero;
-    syncQueueMediaItems(sources);
+    syncQueueMediaItems(
+      sources,
+      currentIndex: activeIndex,
+      prebuiltItems: prebuiltItems,
+    );
     if (activeIndex >= 0 && activeIndex < sources.length) {
-      mediaItem.add(toMediaItem(sources[activeIndex]));
+      mediaItem.add(
+        (prebuiltItems != null && activeIndex < prebuiltItems.length)
+            ? prebuiltItems[activeIndex]
+            : toMediaItem(sources[activeIndex]),
+      );
     }
 
     await nextPlayer.setVolume(targetVolume);
@@ -446,9 +472,7 @@ class KikiteMobileAudioHandler extends asvc.BaseAudioHandler
     final track = src.track;
     final srv = getActiveServer?.call();
     Uri? artUri;
-    if (src.localCoverPath != null &&
-        src.localCoverPath!.isNotEmpty &&
-        File(src.localCoverPath!).existsSync()) {
+    if (src.localCoverPath != null && src.localCoverPath!.isNotEmpty) {
       artUri = Uri.file(src.localCoverPath!);
     } else {
       final coverId = track.coverArt.isNotEmpty
@@ -469,24 +493,55 @@ class KikiteMobileAudioHandler extends asvc.BaseAudioHandler
     );
   }
 
-  ja.AudioSource toAudioSource(PlaybackTrackSource src) {
-    final item = toMediaItem(src);
+  ja.AudioSource toAudioSource(
+    PlaybackTrackSource src, {
+    asvc.MediaItem? item,
+  }) {
+    final tag = item ?? toMediaItem(src);
     if (src.isLocalFile) {
-      return ja.AudioSource.file(src.localPath!, tag: item);
+      return ja.AudioSource.file(src.localPath!, tag: tag);
     }
     final parsed = Uri.parse(src.uri);
     if (parsed.scheme == 'file') {
-      return ja.AudioSource.file(parsed.toFilePath(), tag: item);
+      return ja.AudioSource.file(parsed.toFilePath(), tag: tag);
     }
     return ja.AudioSource.uri(
       parsed,
       headers: src.headers.isEmpty ? null : src.headers,
-      tag: item,
+      tag: tag,
     );
   }
 
-  void syncQueueMediaItems(List<PlaybackTrackSource> sources) {
-    final items = [for (final s in sources) toMediaItem(s)];
+  void syncQueueMediaItems(
+    List<PlaybackTrackSource> sources, {
+    int? currentIndex,
+    List<asvc.MediaItem>? prebuiltItems,
+  }) {
+    if (sources.isEmpty) {
+      _queueWindowStart = 0;
+      queue.add(const []);
+      return;
+    }
+    final len = sources.length;
+    final cur = (currentIndex ?? _player.currentIndex ?? 0).clamp(0, len - 1);
+    var start = cur - _queueWindowLookbehind;
+    var end = cur + _queueWindowLookahead;
+    if (start < 0) {
+      end = (end - start).clamp(0, len);
+      start = 0;
+    }
+    if (end > len) {
+      start = (start - (end - len)).clamp(0, len);
+      end = len;
+    }
+    _queueWindowStart = start;
+    final items = [
+      for (var i = start; i < end; i++)
+        if (prebuiltItems != null && i < prebuiltItems.length)
+          prebuiltItems[i]
+        else
+          toMediaItem(sources[i]),
+    ];
     queue.add(items);
   }
 
@@ -539,8 +594,9 @@ class KikiteMobileAudioHandler extends asvc.BaseAudioHandler
 
   @override
   Future<void> skipToQueueItem(int index) async {
-    if (index < 0 || index >= _player.audioSources.length) return;
-    await _player.seek(Duration.zero, index: index);
+    final realIndex = _queueWindowStart + index;
+    if (realIndex < 0 || realIndex >= _player.audioSources.length) return;
+    await _player.seek(Duration.zero, index: realIndex);
   }
 
   @override
@@ -659,6 +715,11 @@ class MobileAudioPlayerService implements PlayerService {
       '[mobile-audio] Player service bound (sharedHandler=${!_ownsHandler})',
     );
     _indexSub = _handler.indexStream.listen((event) {
+      if (_sources.length > KikiteMobileAudioHandler.maxQueueWindowSize &&
+          (event.index < _handler.queueWindowStart + 5 ||
+              event.index >= _handler.queueWindowEnd - 5)) {
+        _handler.syncQueueMediaItems(_sources, currentIndex: event.index);
+      }
       unawaited(
         _applyEffectiveVolume(index: event.index).catchError((Object e) {
           _handler._logWarn(
@@ -892,11 +953,19 @@ class MobileAudioPlayerService implements PlayerService {
         ..clear()
         ..addAll(sources);
       _syncOffsets(activeUid: sources[safeIdx].uid);
-      final audioSources = [
-        for (final s in sources) _handler.toAudioSource(s),
+      final mediaItems = [
+        for (final s in sources) _handler.toMediaItem(s),
       ];
-      _handler.syncQueueMediaItems(sources);
-      _handler.mediaItem.add(_handler.toMediaItem(sources[safeIdx]));
+      final audioSources = [
+        for (var i = 0; i < sources.length; i++)
+          _handler.toAudioSource(sources[i], item: mediaItems[i]),
+      ];
+      _handler.syncQueueMediaItems(
+        sources,
+        currentIndex: safeIdx,
+        prebuiltItems: mediaItems,
+      );
+      _handler.mediaItem.add(mediaItems[safeIdx]);
       await _player
           .setAudioSources(
             audioSources,
@@ -926,7 +995,20 @@ class MobileAudioPlayerService implements PlayerService {
     _sources.add(source);
     _handler.putSourceOffset(source.uid, source.startOffset);
     await _player.addAudioSource(_handler.toAudioSource(source));
-    await _handler.addQueueItem(_handler.toMediaItem(source));
+    _handler.syncQueueMediaItems(_sources, currentIndex: currentIndex);
+  }
+
+  @override
+  Future<void> appendSources(List<PlaybackTrackSource> sources) async {
+    if (sources.isEmpty) return;
+    _sources.addAll(sources);
+    final audioSources = <ja.AudioSource>[];
+    for (final source in sources) {
+      _handler.putSourceOffset(source.uid, source.startOffset);
+      audioSources.add(_handler.toAudioSource(source));
+    }
+    await _player.addAudioSources(audioSources);
+    _handler.syncQueueMediaItems(_sources, currentIndex: currentIndex);
   }
 
   @override
@@ -936,7 +1018,25 @@ class MobileAudioPlayerService implements PlayerService {
     _sources.insert(clamped.clamp(0, _sources.length), source);
     _handler.putSourceOffset(source.uid, source.startOffset);
     await _player.insertAudioSource(clamped, _handler.toAudioSource(source));
-    await _handler.insertQueueItem(clamped, _handler.toMediaItem(source));
+    _handler.syncQueueMediaItems(_sources, currentIndex: currentIndex);
+  }
+
+  @override
+  Future<void> insertSources(
+    int index,
+    List<PlaybackTrackSource> sources,
+  ) async {
+    if (sources.isEmpty) return;
+    final len = _player.audioSources.length;
+    final clamped = index.clamp(0, len);
+    _sources.insertAll(clamped.clamp(0, _sources.length), sources);
+    final audioSources = <ja.AudioSource>[];
+    for (final source in sources) {
+      _handler.putSourceOffset(source.uid, source.startOffset);
+      audioSources.add(_handler.toAudioSource(source));
+    }
+    await _player.insertAudioSources(clamped, audioSources);
+    _handler.syncQueueMediaItems(_sources, currentIndex: currentIndex);
   }
 
   @override
@@ -949,7 +1049,7 @@ class MobileAudioPlayerService implements PlayerService {
         _handler.removeSourceOffset(removed.uid);
       }
       await _player.removeAudioSourceAt(index);
-      await _handler.removeQueueItemAt(index);
+      _handler.syncQueueMediaItems(_sources, currentIndex: currentIndex);
     } finally {
       _handler.suppressOffsetSync = false;
       _handler.resolveActiveOffsetFromPlayer();
@@ -971,7 +1071,7 @@ class MobileAudioPlayerService implements PlayerService {
       _sources.insert(targetIndex, moved);
     }
     await _player.moveAudioSource(oldIndex, targetIndex);
-    _handler.syncQueueMediaItems(_sources);
+    _handler.syncQueueMediaItems(_sources, currentIndex: currentIndex);
     _syncOffsets();
   }
 
@@ -986,7 +1086,7 @@ class MobileAudioPlayerService implements PlayerService {
         _sources.removeRange(index + 1, _sources.length);
       }
       await _player.removeAudioSourceRange(index + 1, len);
-      _handler.syncQueueMediaItems(_sources);
+      _handler.syncQueueMediaItems(_sources, currentIndex: currentIndex);
       _syncOffsets();
     }
   }
@@ -1007,7 +1107,7 @@ class MobileAudioPlayerService implements PlayerService {
     final next = _handler.toAudioSource(source);
     await _player.insertAudioSource(index, next);
     await _player.removeAudioSourceAt(index + 1);
-    _handler.syncQueueMediaItems(_sources);
+    _handler.syncQueueMediaItems(_sources, currentIndex: currentIndex);
     _syncOffsets();
   }
 
@@ -1035,19 +1135,26 @@ class MobileAudioPlayerService implements PlayerService {
       if (oldIdx > 0) {
         await _player.removeAudioSourceRange(0, oldIdx);
       }
+      final mediaItems = [
+        for (final s in nextSources) _handler.toMediaItem(s),
+      ];
       if (safeNextIdx > 0) {
         await _player.insertAudioSources(0, [
-          for (final s in nextSources.sublist(0, safeNextIdx))
-            _handler.toAudioSource(s),
+          for (var i = 0; i < safeNextIdx; i++)
+            _handler.toAudioSource(nextSources[i], item: mediaItems[i]),
         ]);
       }
       if (safeNextIdx + 1 < nextSources.length) {
         await _player.addAudioSources([
-          for (final s in nextSources.sublist(safeNextIdx + 1))
-            _handler.toAudioSource(s),
+          for (var i = safeNextIdx + 1; i < nextSources.length; i++)
+            _handler.toAudioSource(nextSources[i], item: mediaItems[i]),
         ]);
       }
-      _handler.syncQueueMediaItems(nextSources);
+      _handler.syncQueueMediaItems(
+        nextSources,
+        currentIndex: safeNextIdx,
+        prebuiltItems: mediaItems,
+      );
     } finally {
       _handler.suppressOffsetSync = false;
       _syncOffsets(activeUid: nextSources[safeNextIdx].uid);
@@ -1081,8 +1188,12 @@ class MobileAudioPlayerService implements PlayerService {
       if ((_playbackSpeed - 1.0).abs() > 0.001) {
         await standby.setSpeed(_playbackSpeed);
       }
+      final mediaItems = [
+        for (final s in sources) _handler.toMediaItem(s),
+      ];
       final audioSources = [
-        for (final s in sources) _handler.toAudioSource(s),
+        for (var i = 0; i < sources.length; i++)
+          _handler.toAudioSource(sources[i], item: mediaItems[i]),
       ];
       await standby
           .setAudioSources(
@@ -1149,6 +1260,7 @@ class MobileAudioPlayerService implements PlayerService {
         List<PlaybackTrackSource>.unmodifiable(_sources),
         activeIndex: safeIdx,
         shouldPlay: activeStillPlaying,
+        prebuiltItems: mediaItems,
       );
       await _applyEffectiveVolume(index: safeIdx);
       _handler._logInfo(

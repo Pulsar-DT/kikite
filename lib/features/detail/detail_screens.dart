@@ -658,45 +658,6 @@ class _AlbumDetailScreenState extends ConsumerState<AlbumDetailScreen> {
               i,
         ];
 
-        final tracksList = Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            if (showFilter)
-              _DetailTrackFilterBar(
-                controller: _filterCtrl,
-                hintText: 'Filter tracks…',
-                onChanged: (v) => setState(() => _filterQuery = v),
-                onClear: () {
-                  _filterCtrl.clear();
-                  setState(() => _filterQuery = '');
-                },
-                totalCount: alb.songs.length,
-                filteredCount: visibleIndexes.length,
-              ),
-            const TrackTableHeader(),
-            if (visibleIndexes.isEmpty && q.isNotEmpty)
-              Padding(
-                padding: const EdgeInsets.symmetric(vertical: AppTokens.spaceXl),
-                child: Center(
-                  child: Text(
-                    'No tracks match "$_filterQuery"',
-                    style: TextStyle(color: c.dim),
-                  ),
-                ),
-              )
-            else
-              for (final i in visibleIndexes)
-                buildPlayableTrackRow(
-                  context: context,
-                  ref: ref,
-                  track: alb.songs[i],
-                  trackList: alb.songs,
-                  listIndex: i,
-                  displayIndex:
-                      alb.songs[i].track > 0 ? alb.songs[i].track : i + 1,
-                ),
-          ],
-        );
         final ctrl = ref.read(playbackControllerProvider);
         final onPlayAlbum = alb.songs.isNotEmpty
             ? () => ctrl.playTracks(alb.songs, startIndex: 0)
@@ -708,11 +669,14 @@ class _AlbumDetailScreenState extends ConsumerState<AlbumDetailScreen> {
                   pickRandomStart: true,
                 )
             : null;
-        final dlState = ref.watch(downloadsProvider);
-        final isAlbumSaved =
-            dlState.albums.any((a) => a.id == alb.id) ||
-            (alb.songs.isNotEmpty &&
-                alb.songs.every((t) => dlState.isTrackDownloaded(t.id)));
+        final isAlbumSaved = ref.watch(
+          downloadsProvider.select(
+            (dlState) =>
+                dlState.albums.any((a) => a.id == alb.id) ||
+                (alb.songs.isNotEmpty &&
+                    alb.songs.every((t) => dlState.isTrackDownloaded(t.id))),
+          ),
+        );
         final onDownloadAlbum = (DownloadStorage.isSupported && alb.songs.isNotEmpty)
             ? () async {
                 final dm = ref.read(downloadManagerProvider);
@@ -742,6 +706,48 @@ class _AlbumDetailScreenState extends ConsumerState<AlbumDetailScreen> {
                 )
             : null;
 
+        Widget buildTrackHeader() => Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            if (showFilter)
+              _DetailTrackFilterBar(
+                controller: _filterCtrl,
+                hintText: 'Filter tracks…',
+                onChanged: (v) => setState(() => _filterQuery = v),
+                onClear: () {
+                  _filterCtrl.clear();
+                  setState(() => _filterQuery = '');
+                },
+                totalCount: alb.songs.length,
+                filteredCount: visibleIndexes.length,
+              ),
+            const TrackTableHeader(),
+          ],
+        );
+
+        Widget buildAlbumTrackRow(BuildContext context, int idx) {
+          final i = visibleIndexes[idx];
+          return buildPlayableTrackRow(
+            context: context,
+            ref: ref,
+            track: alb.songs[i],
+            trackList: alb.songs,
+            listIndex: i,
+            displayIndex:
+                alb.songs[i].track > 0 ? alb.songs[i].track : i + 1,
+          );
+        }
+
+        final noMatchPlaceholder = Padding(
+          padding: const EdgeInsets.symmetric(vertical: AppTokens.spaceXl),
+          child: Center(
+            child: Text(
+              'No tracks match "$_filterQuery"',
+              style: TextStyle(color: c.dim),
+            ),
+          ),
+        );
+
         return LayoutBuilder(
           builder: (context, constraints) {
             final width = constraints.maxWidth.isFinite
@@ -754,114 +760,155 @@ class _AlbumDetailScreenState extends ConsumerState<AlbumDetailScreen> {
                 width >= AppLayoutClass.mediumMax && width >= height;
 
             if (isWide) {
-              return SingleChildScrollView(
-                padding: const EdgeInsets.all(AppTokens.spaceXl),
+              return Padding(
+                padding: const EdgeInsets.fromLTRB(
+                  AppTokens.spaceXl,
+                  AppTokens.spaceXl,
+                  AppTokens.spaceXl,
+                  0,
+                ),
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
                     if (layout.isDesktopShell) const _DesktopBackStrip(),
-                    Row(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        SizedBox(
-                          width: (width * 0.23).clamp(236.0, 296.0),
-                          child: Column(
-                            children: [
-                              CoverArtView(
-                                coverIdOrUrl: coverId,
-                                size: (width * 0.16).clamp(172.0, 224.0),
-                                radius: AppTokens.radiusLg,
+                    Expanded(
+                      child: Row(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          SizedBox(
+                            width: (width * 0.23).clamp(236.0, 296.0),
+                            child: SingleChildScrollView(
+                              padding: const EdgeInsets.only(
+                                bottom: AppTokens.spaceXl,
                               ),
-                              const SizedBox(height: AppTokens.spaceMd),
-                              Text(
-                                alb.name,
-                                textAlign: TextAlign.center,
-                                style: Theme.of(context).textTheme.titleLarge,
-                              ),
-                              const SizedBox(height: 5),
-                              InkWell(
-                                onTap: alb.navigableArtists.any((a) => a.id.isNotEmpty)
-                                    ? () => navigateToArtistOrPick(
-                                          context,
-                                          alb.navigableArtists,
-                                        )
-                                    : null,
-                                child: Text(
-                                  alb.formattedArtist,
-                                  textAlign: TextAlign.center,
-                                  style: TextStyle(
-                                    color: c.accent,
-                                    fontSize: 14.5,
-                                    fontWeight: FontWeight.w600,
+                              child: Column(
+                                children: [
+                                  CoverArtView(
+                                    coverIdOrUrl: coverId,
+                                    size: (width * 0.16).clamp(172.0, 224.0),
+                                    radius: AppTokens.radiusLg,
                                   ),
-                                ),
-                              ),
-                              if (metaParts.isNotEmpty) ...[
-                                const SizedBox(height: 6),
-                                Text(
-                                  metaParts.join(' · '),
-                                  textAlign: TextAlign.center,
-                                  style: TextStyle(color: c.dim, fontSize: 12.5),
-                                ),
-                              ],
-                              if (alb.recordLabels.isNotEmpty) ...[
-                                const SizedBox(height: 4),
-                                Text(
-                                  alb.recordLabels.join(', '),
-                                  textAlign: TextAlign.center,
-                                  style: TextStyle(color: c.faint, fontSize: 12),
-                                ),
-                              ],
-                              const SizedBox(height: AppTokens.spaceMd),
-                              ActionPills(
-                                centered: true,
-                                onPlay: onPlayAlbum,
-                                onShuffle: onShuffleAlbum,
-                                onDownload: onDownloadAlbum,
-                                isDownloaded: isAlbumSaved,
-                                onRadio: onRadioAlbum,
-                                onShare: onShareAlbum,
-                              ),
-                              if (alb.moods.isNotEmpty) ...[
-                                const SizedBox(height: AppTokens.spaceMd),
-                                Wrap(
-                                  spacing: 6,
-                                  runSpacing: 6,
-                                  alignment: WrapAlignment.center,
-                                  children: [
-                                    for (final mood in alb.moods)
-                                      Chip(
-                                        label: Text(
-                                          mood,
-                                          style: const TextStyle(fontSize: 10.5),
-                                        ),
-                                        backgroundColor: c.elevated,
-                                        side: BorderSide(color: c.line),
-                                        visualDensity: VisualDensity.compact,
+                                  const SizedBox(height: AppTokens.spaceMd),
+                                  Text(
+                                    alb.name,
+                                    textAlign: TextAlign.center,
+                                    style:
+                                        Theme.of(context).textTheme.titleLarge,
+                                  ),
+                                  const SizedBox(height: 5),
+                                  InkWell(
+                                    onTap: alb.navigableArtists
+                                            .any((a) => a.id.isNotEmpty)
+                                        ? () => navigateToArtistOrPick(
+                                              context,
+                                              alb.navigableArtists,
+                                            )
+                                        : null,
+                                    child: Text(
+                                      alb.formattedArtist,
+                                      textAlign: TextAlign.center,
+                                      style: TextStyle(
+                                        color: c.accent,
+                                        fontSize: 14.5,
+                                        fontWeight: FontWeight.w600,
                                       ),
-                                  ],
-                                ),
-                              ],
-                              if (bundle.info.notes.isNotEmpty) ...[
-                                const SizedBox(height: AppTokens.spaceMd),
-                                Text(
-                                  bundle.info.notes,
-                                  maxLines: 5,
-                                  overflow: TextOverflow.ellipsis,
-                                  textAlign: TextAlign.center,
-                                  style: TextStyle(
-                                    color: c.dim,
-                                    fontSize: 11.5,
-                                    height: 1.4,
+                                    ),
                                   ),
+                                  if (metaParts.isNotEmpty) ...[
+                                    const SizedBox(height: 6),
+                                    Text(
+                                      metaParts.join(' · '),
+                                      textAlign: TextAlign.center,
+                                      style: TextStyle(
+                                        color: c.dim,
+                                        fontSize: 12.5,
+                                      ),
+                                    ),
+                                  ],
+                                  if (alb.recordLabels.isNotEmpty) ...[
+                                    const SizedBox(height: 4),
+                                    Text(
+                                      alb.recordLabels.join(', '),
+                                      textAlign: TextAlign.center,
+                                      style: TextStyle(
+                                        color: c.faint,
+                                        fontSize: 12,
+                                      ),
+                                    ),
+                                  ],
+                                  const SizedBox(height: AppTokens.spaceMd),
+                                  ActionPills(
+                                    centered: true,
+                                    onPlay: onPlayAlbum,
+                                    onShuffle: onShuffleAlbum,
+                                    onDownload: onDownloadAlbum,
+                                    isDownloaded: isAlbumSaved,
+                                    onRadio: onRadioAlbum,
+                                    onShare: onShareAlbum,
+                                  ),
+                                  if (alb.moods.isNotEmpty) ...[
+                                    const SizedBox(height: AppTokens.spaceMd),
+                                    Wrap(
+                                      spacing: 6,
+                                      runSpacing: 6,
+                                      alignment: WrapAlignment.center,
+                                      children: [
+                                        for (final mood in alb.moods)
+                                          Chip(
+                                            label: Text(
+                                              mood,
+                                              style: const TextStyle(
+                                                fontSize: 10.5,
+                                              ),
+                                            ),
+                                            backgroundColor: c.elevated,
+                                            side: BorderSide(color: c.line),
+                                            visualDensity:
+                                                VisualDensity.compact,
+                                          ),
+                                      ],
+                                    ),
+                                  ],
+                                  if (bundle.info.notes.isNotEmpty) ...[
+                                    const SizedBox(height: AppTokens.spaceMd),
+                                    Text(
+                                      bundle.info.notes,
+                                      maxLines: 5,
+                                      overflow: TextOverflow.ellipsis,
+                                      textAlign: TextAlign.center,
+                                      style: TextStyle(
+                                        color: c.dim,
+                                        fontSize: 11.5,
+                                        height: 1.4,
+                                      ),
+                                    ),
+                                  ],
+                                ],
+                              ),
+                            ),
+                          ),
+                          const SizedBox(width: AppTokens.spaceXl),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.stretch,
+                              children: [
+                                buildTrackHeader(),
+                                Expanded(
+                                  child: visibleIndexes.isEmpty && q.isNotEmpty
+                                      ? noMatchPlaceholder
+                                      : ListView.builder(
+                                          padding: const EdgeInsets.only(
+                                            bottom: AppTokens.spaceXl,
+                                          ),
+                                          itemCount: visibleIndexes.length,
+                                          itemBuilder: buildAlbumTrackRow,
+                                        ),
                                 ),
                               ],
-                            ],
+                            ),
                           ),
-                        ),
-                        const SizedBox(width: AppTokens.spaceXl),
-                        Expanded(child: tracksList),
-                      ],
+                        ],
+                      ),
                     ),
                   ],
                 ),
@@ -885,86 +932,118 @@ class _AlbumDetailScreenState extends ConsumerState<AlbumDetailScreen> {
               if (alb.version.isNotEmpty) _MetaPill(label: alb.version),
             ];
 
-            return ListView(
-              padding: const EdgeInsets.all(AppTokens.spaceLg),
-              children: [
-                if (layout.isDesktopShell) const _DesktopBackStrip(),
-                _DetailHeroBanner(
-                  artwork: CoverArtView(
-                    coverIdOrUrl: coverId,
-                    size: heroCoverSize,
-                    radius: AppTokens.radiusLg,
+            return CustomScrollView(
+              slivers: [
+                SliverPadding(
+                  padding: const EdgeInsets.fromLTRB(
+                    AppTokens.spaceLg,
+                    AppTokens.spaceLg,
+                    AppTokens.spaceLg,
+                    0,
                   ),
-                  title: alb.name,
-                  subtitle: InkWell(
-                    onTap: alb.navigableArtists.any((a) => a.id.isNotEmpty)
-                        ? () => navigateToArtistOrPick(
-                              context,
-                              alb.navigableArtists,
-                            )
-                        : null,
-                    child: Text(
-                      alb.formattedArtist,
-                      style: TextStyle(
-                        color: c.accent,
-                        fontSize: 14,
-                        fontWeight: FontWeight.w600,
-                      ),
+                  sliver: SliverToBoxAdapter(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        if (layout.isDesktopShell) const _DesktopBackStrip(),
+                        _DetailHeroBanner(
+                          artwork: CoverArtView(
+                            coverIdOrUrl: coverId,
+                            size: heroCoverSize,
+                            radius: AppTokens.radiusLg,
+                          ),
+                          title: alb.name,
+                          subtitle: InkWell(
+                            onTap: alb.navigableArtists
+                                    .any((a) => a.id.isNotEmpty)
+                                ? () => navigateToArtistOrPick(
+                                      context,
+                                      alb.navigableArtists,
+                                    )
+                                : null,
+                            child: Text(
+                              alb.formattedArtist,
+                              style: TextStyle(
+                                color: c.accent,
+                                fontSize: 14,
+                                fontWeight: FontWeight.w600,
+                              ),
+                            ),
+                          ),
+                          metaPills: heroMetaPills,
+                          footer: (alb.recordLabels.isNotEmpty ||
+                                  alb.moods.isNotEmpty ||
+                                  bundle.info.notes.isNotEmpty)
+                              ? Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    if (alb.recordLabels.isNotEmpty)
+                                      Text(
+                                        alb.recordLabels.join(', '),
+                                        style: TextStyle(
+                                          color: c.faint,
+                                          fontSize: 12,
+                                        ),
+                                      ),
+                                    if (alb.moods.isNotEmpty) ...[
+                                      if (alb.recordLabels.isNotEmpty)
+                                        const SizedBox(height: 6),
+                                      Wrap(
+                                        spacing: 6,
+                                        runSpacing: 6,
+                                        children: [
+                                          for (final mood in alb.moods)
+                                            _MetaPill(label: mood),
+                                        ],
+                                      ),
+                                    ],
+                                    if (bundle.info.notes.isNotEmpty) ...[
+                                      if (alb.recordLabels.isNotEmpty ||
+                                          alb.moods.isNotEmpty)
+                                        const SizedBox(height: 8),
+                                      Text(
+                                        bundle.info.notes,
+                                        maxLines: 4,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: TextStyle(
+                                          color: c.dim,
+                                          fontSize: 12,
+                                          height: 1.45,
+                                        ),
+                                      ),
+                                    ],
+                                  ],
+                                )
+                              : null,
+                          actions: ActionPills(
+                            onPlay: onPlayAlbum,
+                            onShuffle: onShuffleAlbum,
+                            onDownload: onDownloadAlbum,
+                            isDownloaded: isAlbumSaved,
+                            onRadio: onRadioAlbum,
+                            onShare: onShareAlbum,
+                          ),
+                        ),
+                        const SizedBox(height: AppTokens.spaceLg),
+                        buildTrackHeader(),
+                      ],
                     ),
                   ),
-                  metaPills: heroMetaPills,
-                  footer: (alb.recordLabels.isNotEmpty ||
-                          alb.moods.isNotEmpty ||
-                          bundle.info.notes.isNotEmpty)
-                      ? Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            if (alb.recordLabels.isNotEmpty)
-                              Text(
-                                alb.recordLabels.join(', '),
-                                style: TextStyle(color: c.faint, fontSize: 12),
-                              ),
-                            if (alb.moods.isNotEmpty) ...[
-                              if (alb.recordLabels.isNotEmpty)
-                                const SizedBox(height: 6),
-                              Wrap(
-                                spacing: 6,
-                                runSpacing: 6,
-                                children: [
-                                  for (final mood in alb.moods)
-                                    _MetaPill(label: mood),
-                                ],
-                              ),
-                            ],
-                            if (bundle.info.notes.isNotEmpty) ...[
-                              if (alb.recordLabels.isNotEmpty ||
-                                  alb.moods.isNotEmpty)
-                                const SizedBox(height: 8),
-                              Text(
-                                bundle.info.notes,
-                                maxLines: 4,
-                                overflow: TextOverflow.ellipsis,
-                                style: TextStyle(
-                                  color: c.dim,
-                                  fontSize: 12,
-                                  height: 1.45,
-                                ),
-                              ),
-                            ],
-                          ],
-                        )
-                      : null,
-                  actions: ActionPills(
-                    onPlay: onPlayAlbum,
-                    onShuffle: onShuffleAlbum,
-                    onDownload: onDownloadAlbum,
-                    isDownloaded: isAlbumSaved,
-                    onRadio: onRadioAlbum,
-                    onShare: onShareAlbum,
-                  ),
                 ),
-                const SizedBox(height: AppTokens.spaceLg),
-                tracksList,
+                SliverPadding(
+                  padding: const EdgeInsets.fromLTRB(
+                    AppTokens.spaceLg,
+                    0,
+                    AppTokens.spaceLg,
+                    AppTokens.spaceLg,
+                  ),
+                  sliver: visibleIndexes.isEmpty && q.isNotEmpty
+                      ? SliverToBoxAdapter(child: noMatchPlaceholder)
+                      : SliverList.builder(
+                          itemCount: visibleIndexes.length,
+                          itemBuilder: buildAlbumTrackRow,
+                        ),
+                ),
               ],
             );
           },
@@ -1549,11 +1628,14 @@ class _PlaylistDetailScreenState extends ConsumerState<PlaylistDetailScreen> {
             : pl.duration;
         final durLabel = formatTotalDuration(totalSecs);
 
-        final dlState = ref.watch(downloadsProvider);
-        final isPlaylistSaved =
-            dlState.playlists.any((p) => p.id == pl.id) ||
-            (entries.isNotEmpty &&
-                entries.every((t) => dlState.isTrackDownloaded(t.id)));
+        final isPlaylistSaved = ref.watch(
+          downloadsProvider.select(
+            (dlState) =>
+                dlState.playlists.any((p) => p.id == pl.id) ||
+                (entries.isNotEmpty &&
+                    entries.every((t) => dlState.isTrackDownloaded(t.id))),
+          ),
+        );
         final onDownloadPlaylist =
             (DownloadStorage.isSupported && entries.isNotEmpty)
             ? () async {
@@ -1638,205 +1720,204 @@ class _PlaylistDetailScreenState extends ConsumerState<PlaylistDetailScreen> {
           },
         );
 
-        Widget buildTracksSection(double availableWidth) {
-          final showDurationOnCompact = availableWidth >= 380;
-          return Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              if (entries.isNotEmpty)
-                _DetailTrackFilterBar(
-                  controller: _filterCtrl,
-                  hintText: 'Filter playlist…',
-                  onChanged: (v) => setState(() => _filterQuery = v),
-                  onClear: () {
-                    _filterCtrl.clear();
-                    setState(() => _filterQuery = '');
-                  },
-                  totalCount: entries.length,
-                  filteredCount: visibleIndexes.length,
+        final seenCounts = <String, int>{};
+        final rowKeys = canReorder
+            ? <Key>[
+                for (final track in entries)
+                  ValueKey(
+                    '${track.id}#${seenCounts.update(track.id, (v) => v + 1, ifAbsent: () => 0)}',
+                  ),
+              ]
+            : const <Key>[];
+
+        Widget buildTracksHeader() => Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            if (entries.isNotEmpty)
+              _DetailTrackFilterBar(
+                controller: _filterCtrl,
+                hintText: 'Filter playlist…',
+                onChanged: (v) => setState(() => _filterQuery = v),
+                onClear: () {
+                  _filterCtrl.clear();
+                  setState(() => _filterQuery = '');
+                },
+                totalCount: entries.length,
+                filteredCount: visibleIndexes.length,
+              ),
+            if (!isTouchLayout) const TrackTableHeader(),
+          ],
+        );
+
+        Widget buildEmptyState() => Padding(
+          padding: const EdgeInsets.symmetric(vertical: AppTokens.spaceXl),
+          child: Center(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text(
+                  'This playlist has no tracks yet.',
+                  style: TextStyle(color: c.dim),
                 ),
-              if (!isTouchLayout) const TrackTableHeader(),
-              if (entries.isEmpty)
-                Padding(
+                const SizedBox(height: AppTokens.spaceMd),
+                FilledButton.icon(
+                  onPressed: () => unawaited(
+                    showAddTracksToPlaylistDialog(context, ref, pl),
+                  ),
+                  icon: const Icon(LucideIcons.plus, size: 16),
+                  label: const Text('Add tracks'),
+                ),
+              ],
+            ),
+          ),
+        );
+
+        Widget buildNoMatchState() => Padding(
+          padding: const EdgeInsets.symmetric(vertical: AppTokens.spaceXl),
+          child: Center(
+            child: Text(
+              'No tracks match "$_filterQuery"',
+              style: TextStyle(color: c.dim),
+            ),
+          ),
+        );
+
+        Widget buildReorderableRow(
+          BuildContext context,
+          int i,
+          bool showDurationOnCompact,
+        ) {
+          final track = entries[i];
+          final rowKey = rowKeys[i];
+          if (isTouchLayout) {
+            return _CompactPlaylistTrackRow(
+              key: rowKey,
+              track: track,
+              trackList: entries,
+              listIndex: i,
+              busy: busy,
+              showDuration: showDurationOnCompact,
+              dragHandle: ReorderableDragStartListener(
+                index: i,
+                enabled: !busy,
+                child: SizedBox(
+                  width: 36,
+                  height: 48,
+                  child: ColoredBox(
+                    color: Colors.transparent,
+                    child: Center(
+                      child: Icon(
+                        LucideIcons.gripVertical,
+                        size: 18,
+                        color: busy
+                            ? c.faint.withValues(alpha: 0.4)
+                            : c.faint,
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+              onRemove: () => unawaited(_removeTrackAt(pl, i)),
+            );
+          }
+          return Row(
+            key: rowKey,
+            children: [
+              ReorderableDragStartListener(
+                index: i,
+                enabled: !busy,
+                child: Padding(
                   padding: const EdgeInsets.symmetric(
-                    vertical: AppTokens.spaceXl,
+                    horizontal: 4,
+                    vertical: 8,
                   ),
-                  child: Center(
-                    child: Column(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Text(
-                          'This playlist has no tracks yet.',
-                          style: TextStyle(color: c.dim),
-                        ),
-                        const SizedBox(height: AppTokens.spaceMd),
-                        FilledButton.icon(
-                          onPressed: () => unawaited(
-                            showAddTracksToPlaylistDialog(context, ref, pl),
-                          ),
-                          icon: const Icon(LucideIcons.plus, size: 16),
-                          label: const Text('Add tracks'),
-                        ),
-                      ],
-                    ),
+                  child: Icon(
+                    LucideIcons.gripVertical,
+                    size: 15,
+                    color: busy
+                        ? c.faint.withValues(alpha: 0.4)
+                        : c.faint,
                   ),
-                )
-              else if (visibleIndexes.isEmpty && q.isNotEmpty)
-                Padding(
-                  padding: const EdgeInsets.symmetric(
-                    vertical: AppTokens.spaceXl,
-                  ),
-                  child: Center(
-                    child: Text(
-                      'No tracks match "$_filterQuery"',
-                      style: TextStyle(color: c.dim),
-                    ),
-                  ),
-                )
-              else if (canReorder)
-                ReorderableListView.builder(
-                  shrinkWrap: true,
-                  physics: const NeverScrollableScrollPhysics(),
-                  buildDefaultDragHandles: false,
-                  itemCount: entries.length,
-                  onReorderStart: (_) => AppHaptics.medium(),
-                  onReorderEnd: (_) => AppHaptics.light(),
-                  onReorderItem: (oldIndex, newIndex) =>
-                      unawaited(_reorderTrack(pl, oldIndex, newIndex)),
-                  itemBuilder: (context, i) {
-                    final track = entries[i];
-                    var occurrence = 0;
-                    for (var j = 0; j < i; j++) {
-                      if (entries[j].id == track.id) occurrence++;
-                    }
-                    final rowKey = ValueKey('${track.id}#$occurrence');
-                    if (isTouchLayout) {
-                      return _CompactPlaylistTrackRow(
-                        key: rowKey,
-                        track: track,
-                        trackList: entries,
-                        listIndex: i,
-                        busy: busy,
-                        showDuration: showDurationOnCompact,
-                        dragHandle: ReorderableDragStartListener(
-                          index: i,
-                          enabled: !busy,
-                          child: SizedBox(
-                            width: 36,
-                            height: 48,
-                            child: ColoredBox(
-                              color: Colors.transparent,
-                              child: Center(
-                                child: Icon(
-                                  LucideIcons.gripVertical,
-                                  size: 18,
-                                  color: busy
-                                      ? c.faint.withValues(alpha: 0.4)
-                                      : c.faint,
-                                ),
-                              ),
-                            ),
-                          ),
-                        ),
-                        onRemove: () => unawaited(_removeTrackAt(pl, i)),
-                      );
-                    }
-                    return Row(
-                      key: rowKey,
-                      children: [
-                        ReorderableDragStartListener(
-                          index: i,
-                          enabled: !busy,
-                          child: Padding(
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 4,
-                              vertical: 8,
-                            ),
-                            child: Icon(
-                              LucideIcons.gripVertical,
-                              size: 15,
-                              color: busy
-                                  ? c.faint.withValues(alpha: 0.4)
-                                  : c.faint,
-                            ),
-                          ),
-                        ),
-                        Expanded(
-                          child: buildPlayableTrackRow(
-                            context: context,
-                            ref: ref,
-                            track: track,
-                            trackList: entries,
-                            listIndex: i,
-                            displayIndex: i + 1,
-                            showCover: true,
-                            includeAlbumAction: true,
-                          ),
-                        ),
-                        IconButton(
-                          tooltip: 'Remove from playlist',
-                          visualDensity: VisualDensity.compact,
-                          constraints: const BoxConstraints(
-                            minWidth: 32,
-                            minHeight: 32,
-                          ),
-                          onPressed: busy
-                              ? null
-                              : () => unawaited(_removeTrackAt(pl, i)),
-                          icon: Icon(
-                            LucideIcons.x,
-                            size: 15,
-                            color: c.faint,
-                          ),
-                        ),
-                      ],
-                    );
-                  },
-                )
-              else
-                for (final i in visibleIndexes)
-                  if (isTouchLayout)
-                    _CompactPlaylistTrackRow(
-                      track: entries[i],
-                      trackList: entries,
-                      listIndex: i,
-                      busy: busy,
-                      showDuration: showDurationOnCompact,
-                      onRemove: () => unawaited(_removeTrackAt(pl, i)),
-                    )
-                  else
-                    Row(
-                      children: [
-                        Expanded(
-                          child: buildPlayableTrackRow(
-                            context: context,
-                            ref: ref,
-                            track: entries[i],
-                            trackList: entries,
-                            listIndex: i,
-                            displayIndex: i + 1,
-                            showCover: true,
-                            includeAlbumAction: true,
-                          ),
-                        ),
-                        IconButton(
-                          tooltip: 'Remove from playlist',
-                          visualDensity: VisualDensity.compact,
-                          constraints: const BoxConstraints(
-                            minWidth: 32,
-                            minHeight: 32,
-                          ),
-                          onPressed: busy
-                              ? null
-                              : () => unawaited(_removeTrackAt(pl, i)),
-                          icon: Icon(
-                            LucideIcons.x,
-                            size: 15,
-                            color: c.faint,
-                          ),
-                        ),
-                      ],
-                    ),
+                ),
+              ),
+              Expanded(
+                child: buildPlayableTrackRow(
+                  context: context,
+                  ref: ref,
+                  track: track,
+                  trackList: entries,
+                  listIndex: i,
+                  displayIndex: i + 1,
+                  showCover: true,
+                  includeAlbumAction: true,
+                ),
+              ),
+              IconButton(
+                tooltip: 'Remove from playlist',
+                visualDensity: VisualDensity.compact,
+                constraints: const BoxConstraints(
+                  minWidth: 32,
+                  minHeight: 32,
+                ),
+                onPressed: busy
+                    ? null
+                    : () => unawaited(_removeTrackAt(pl, i)),
+                icon: Icon(
+                  LucideIcons.x,
+                  size: 15,
+                  color: c.faint,
+                ),
+              ),
+            ],
+          );
+        }
+
+        Widget buildStaticRow(
+          BuildContext context,
+          int visibleIdx,
+          bool showDurationOnCompact,
+        ) {
+          final i = visibleIndexes[visibleIdx];
+          if (isTouchLayout) {
+            return _CompactPlaylistTrackRow(
+              track: entries[i],
+              trackList: entries,
+              listIndex: i,
+              busy: busy,
+              showDuration: showDurationOnCompact,
+              onRemove: () => unawaited(_removeTrackAt(pl, i)),
+            );
+          }
+          return Row(
+            children: [
+              Expanded(
+                child: buildPlayableTrackRow(
+                  context: context,
+                  ref: ref,
+                  track: entries[i],
+                  trackList: entries,
+                  listIndex: i,
+                  displayIndex: i + 1,
+                  showCover: true,
+                  includeAlbumAction: true,
+                ),
+              ),
+              IconButton(
+                tooltip: 'Remove from playlist',
+                visualDensity: VisualDensity.compact,
+                constraints: const BoxConstraints(
+                  minWidth: 32,
+                  minHeight: 32,
+                ),
+                onPressed: busy
+                    ? null
+                    : () => unawaited(_removeTrackAt(pl, i)),
+                icon: Icon(
+                  LucideIcons.x,
+                  size: 15,
+                  color: c.faint,
+                ),
+              ),
             ],
           );
         }
@@ -1851,60 +1932,131 @@ class _PlaylistDetailScreenState extends ConsumerState<PlaylistDetailScreen> {
                 : mediaSize.height;
             final isWide =
                 width >= AppLayoutClass.mediumMax && width >= height;
+            final showDurationOnCompact = width >= 380;
 
             if (isWide) {
-              return SingleChildScrollView(
-                padding: const EdgeInsets.all(AppTokens.spaceXl),
+              return Padding(
+                padding: const EdgeInsets.fromLTRB(
+                  AppTokens.spaceXl,
+                  AppTokens.spaceXl,
+                  AppTokens.spaceXl,
+                  0,
+                ),
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
                     if (layout.isDesktopShell) const _DesktopBackStrip(),
-                    Row(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        SizedBox(
-                          width: (width * 0.23).clamp(236.0, 296.0),
-                          child: Column(
-                            children: [
-                              PlaylistCoverArt(
-                                playlist: pl,
-                                size: (width * 0.16).clamp(172.0, 224.0),
-                                borderRadius: AppTokens.radiusLg,
-                                fallbackCoverIds: fallbackCoverIds,
+                    Expanded(
+                      child: Row(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          SizedBox(
+                            width: (width * 0.23).clamp(236.0, 296.0),
+                            child: SingleChildScrollView(
+                              padding: const EdgeInsets.only(
+                                bottom: AppTokens.spaceXl,
                               ),
-                              const SizedBox(height: AppTokens.spaceMd),
-                              Text(
-                                pl.name,
-                                textAlign: TextAlign.center,
-                                style: Theme.of(context).textTheme.titleLarge,
+                              child: Column(
+                                children: [
+                                  PlaylistCoverArt(
+                                    playlist: pl,
+                                    size: (width * 0.16).clamp(172.0, 224.0),
+                                    borderRadius: AppTokens.radiusLg,
+                                    fallbackCoverIds: fallbackCoverIds,
+                                  ),
+                                  const SizedBox(height: AppTokens.spaceMd),
+                                  Text(
+                                    pl.name,
+                                    textAlign: TextAlign.center,
+                                    style:
+                                        Theme.of(context).textTheme.titleLarge,
+                                  ),
+                                  if (pl.comment.isNotEmpty) ...[
+                                    const SizedBox(height: 5),
+                                    Text(
+                                      pl.comment,
+                                      maxLines: 3,
+                                      overflow: TextOverflow.ellipsis,
+                                      textAlign: TextAlign.center,
+                                      style: TextStyle(
+                                        color: c.dim,
+                                        fontSize: 12.5,
+                                      ),
+                                    ),
+                                  ],
+                                  const SizedBox(height: 6),
+                                  Text(
+                                    [
+                                      '$count ${count == 1 ? 'track' : 'tracks'}',
+                                      if (durLabel.isNotEmpty) durLabel,
+                                    ].join(' · '),
+                                    textAlign: TextAlign.center,
+                                    style: TextStyle(
+                                      color: c.faint,
+                                      fontSize: 12,
+                                    ),
+                                  ),
+                                  const SizedBox(height: AppTokens.spaceMd),
+                                  buildActionPills(centered: true),
+                                ],
                               ),
-                              if (pl.comment.isNotEmpty) ...[
-                                const SizedBox(height: 5),
-                                Text(
-                                  pl.comment,
-                                  maxLines: 3,
-                                  overflow: TextOverflow.ellipsis,
-                                  textAlign: TextAlign.center,
-                                  style: TextStyle(color: c.dim, fontSize: 12.5),
+                            ),
+                          ),
+                          const SizedBox(width: AppTokens.spaceXl),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.stretch,
+                              children: [
+                                buildTracksHeader(),
+                                Expanded(
+                                  child: entries.isEmpty
+                                      ? buildEmptyState()
+                                      : (visibleIndexes.isEmpty && q.isNotEmpty)
+                                      ? buildNoMatchState()
+                                      : canReorder
+                                      ? ReorderableListView.builder(
+                                          buildDefaultDragHandles: false,
+                                          padding: const EdgeInsets.only(
+                                            bottom: AppTokens.spaceXl,
+                                          ),
+                                          itemCount: entries.length,
+                                          onReorderStart: (_) =>
+                                              AppHaptics.medium(),
+                                          onReorderEnd: (_) =>
+                                              AppHaptics.light(),
+                                          onReorderItem: (oldIndex, newIndex) =>
+                                              unawaited(
+                                                _reorderTrack(
+                                                  pl,
+                                                  oldIndex,
+                                                  newIndex,
+                                                ),
+                                              ),
+                                          itemBuilder: (context, i) =>
+                                              buildReorderableRow(
+                                                context,
+                                                i,
+                                                showDurationOnCompact,
+                                              ),
+                                        )
+                                      : ListView.builder(
+                                          padding: const EdgeInsets.only(
+                                            bottom: AppTokens.spaceXl,
+                                          ),
+                                          itemCount: visibleIndexes.length,
+                                          itemBuilder: (context, idx) =>
+                                              buildStaticRow(
+                                                context,
+                                                idx,
+                                                showDurationOnCompact,
+                                              ),
+                                        ),
                                 ),
                               ],
-                              const SizedBox(height: 6),
-                              Text(
-                                [
-                                  '$count ${count == 1 ? 'track' : 'tracks'}',
-                                  if (durLabel.isNotEmpty) durLabel,
-                                ].join(' · '),
-                                textAlign: TextAlign.center,
-                                style: TextStyle(color: c.faint, fontSize: 12),
-                              ),
-                              const SizedBox(height: AppTokens.spaceMd),
-                              buildActionPills(centered: true),
-                            ],
+                            ),
                           ),
-                        ),
-                        const SizedBox(width: AppTokens.spaceXl),
-                        Expanded(child: buildTracksSection(width)),
-                      ],
+                        ],
+                      ),
                     ),
                   ],
                 ),
@@ -1912,6 +2064,8 @@ class _PlaylistDetailScreenState extends ConsumerState<PlaylistDetailScreen> {
             }
 
             final heroCoverSize = width >= 420 ? 116.0 : 96.0;
+            final compactPad =
+                width < 380 ? AppTokens.spaceMd : AppTokens.spaceLg;
             final heroMetaPills = <Widget>[
               _MetaPill(
                 label: '$count ${count == 1 ? 'track' : 'tracks'}',
@@ -1921,33 +2075,78 @@ class _PlaylistDetailScreenState extends ConsumerState<PlaylistDetailScreen> {
                 _MetaPill(label: durLabel, icon: LucideIcons.clock),
             ];
 
-            return ListView(
-              padding: EdgeInsets.all(
-                width < 380 ? AppTokens.spaceMd : AppTokens.spaceLg,
-              ),
-              children: [
-                if (layout.isDesktopShell) const _DesktopBackStrip(),
-                _DetailHeroBanner(
-                  artwork: PlaylistCoverArt(
-                    playlist: pl,
-                    size: heroCoverSize,
-                    borderRadius: AppTokens.radiusLg,
-                    fallbackCoverIds: fallbackCoverIds,
+            return CustomScrollView(
+              slivers: [
+                SliverPadding(
+                  padding: EdgeInsets.fromLTRB(
+                    compactPad,
+                    compactPad,
+                    compactPad,
+                    0,
                   ),
-                  title: pl.name,
-                  subtitle: pl.comment.isNotEmpty
-                      ? Text(
-                          pl.comment,
-                          maxLines: 2,
-                          overflow: TextOverflow.ellipsis,
-                          style: TextStyle(color: c.dim, fontSize: 12.5),
-                        )
-                      : null,
-                  metaPills: heroMetaPills,
-                  actions: buildActionPills(),
+                  sliver: SliverToBoxAdapter(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        if (layout.isDesktopShell) const _DesktopBackStrip(),
+                        _DetailHeroBanner(
+                          artwork: PlaylistCoverArt(
+                            playlist: pl,
+                            size: heroCoverSize,
+                            borderRadius: AppTokens.radiusLg,
+                            fallbackCoverIds: fallbackCoverIds,
+                          ),
+                          title: pl.name,
+                          subtitle: pl.comment.isNotEmpty
+                              ? Text(
+                                  pl.comment,
+                                  maxLines: 2,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(color: c.dim, fontSize: 12.5),
+                                )
+                              : null,
+                          metaPills: heroMetaPills,
+                          actions: buildActionPills(),
+                        ),
+                        const SizedBox(height: AppTokens.spaceLg),
+                        buildTracksHeader(),
+                      ],
+                    ),
+                  ),
                 ),
-                const SizedBox(height: AppTokens.spaceLg),
-                buildTracksSection(width),
+                SliverPadding(
+                  padding: EdgeInsets.fromLTRB(
+                    compactPad,
+                    0,
+                    compactPad,
+                    compactPad,
+                  ),
+                  sliver: entries.isEmpty
+                      ? SliverToBoxAdapter(child: buildEmptyState())
+                      : (visibleIndexes.isEmpty && q.isNotEmpty)
+                      ? SliverToBoxAdapter(child: buildNoMatchState())
+                      : canReorder
+                      ? SliverReorderableList(
+                          itemCount: entries.length,
+                          onReorderStart: (_) => AppHaptics.medium(),
+                          onReorderEnd: (_) => AppHaptics.light(),
+                          onReorderItem: (oldIndex, newIndex) =>
+                              unawaited(_reorderTrack(pl, oldIndex, newIndex)),
+                          itemBuilder: (context, i) => buildReorderableRow(
+                            context,
+                            i,
+                            showDurationOnCompact,
+                          ),
+                        )
+                      : SliverList.builder(
+                          itemCount: visibleIndexes.length,
+                          itemBuilder: (context, idx) => buildStaticRow(
+                            context,
+                            idx,
+                            showDurationOnCompact,
+                          ),
+                        ),
+                ),
               ],
             );
           },

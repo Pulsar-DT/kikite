@@ -61,16 +61,21 @@ class AppLogsNotifier extends Notifier<List<AppLog>> {
   @override
   List<AppLog> build() {
     final logger = ref.watch(appLoggerProvider);
-    void onEntries(List<AppLog> entries) {
+    void onEntry(AppLog entry) {
       if (!ref.mounted) return;
       Future.microtask(() {
         if (!ref.mounted) return;
-        state = entries;
+        final next = <AppLog>[entry, ...state];
+        if (next.length > AppDatabase.maxAppLogEntries) {
+          state = next.sublist(0, AppDatabase.maxAppLogEntries);
+        } else {
+          state = next;
+        }
       });
     }
 
-    logger.addListener(onEntries);
-    ref.onDispose(() => logger.removeListener(onEntries));
+    logger.addEntryListener(onEntry);
+    ref.onDispose(() => logger.removeEntryListener(onEntry));
     unawaited(refresh());
     return const [];
   }
@@ -93,9 +98,10 @@ class AppLogsNotifier extends Notifier<List<AppLog>> {
   }
 }
 
-final appLogsProvider = NotifierProvider<AppLogsNotifier, List<AppLog>>(
-  AppLogsNotifier.new,
-);
+final appLogsProvider =
+    NotifierProvider.autoDispose<AppLogsNotifier, List<AppLog>>(
+      AppLogsNotifier.new,
+    );
 
 final appLoggerProvider = Provider<AppLogger>((ref) {
   final db = ref.watch(appDatabaseProvider);
@@ -925,15 +931,36 @@ class ServersState {
 class ServersNotifier extends Notifier<ServersState> {
   Timer? _pingTimer;
   String? _lastActiveServerId;
+  String? _probedServerId;
+  SubsonicClient? _probeClient;
+  String? _probeClientKey;
   Future<void>? _pendingLoad;
   Future<void>? _pendingRefresh;
   bool _reloadRequested = false;
 
   @override
   ServersState build() {
-    ref.onDispose(() => _pingTimer?.cancel());
+    ref.onDispose(() {
+      _pingTimer?.cancel();
+      _probeClient?.close();
+      _probeClient = null;
+      _probeClientKey = null;
+    });
     unawaited(load());
     return const ServersState();
+  }
+
+  SubsonicClient _clientForProbe(ServerConfig srv, AppLogger logger) {
+    final key =
+        '${srv.id}|${srv.baseUrl}|${srv.authMode.id}|${srv.username}|${srv.credential}';
+    if (_probeClient != null && _probeClientKey == key) {
+      return _probeClient!;
+    }
+    _probeClient?.close();
+    final created = SubsonicClient(srv, logger: logger);
+    _probeClient = created;
+    _probeClientKey = key;
+    return created;
   }
 
   Future<void> load({bool force = false}) {
@@ -1005,7 +1032,7 @@ class ServersNotifier extends Notifier<ServersState> {
       if (!ref.mounted) return;
     }
     if (active != null) {
-      unawaited(refreshActiveStatus());
+      unawaited(refreshActiveStatus(fullProbe: true));
       unawaited(
         ref
             .read(playbackControllerProvider)
@@ -1018,7 +1045,7 @@ class ServersNotifier extends Notifier<ServersState> {
     _pingTimer?.cancel();
     _pingTimer = Timer.periodic(
       const Duration(seconds: 30),
-      (_) => unawaited(refreshActiveStatus()),
+      (_) => unawaited(refreshActiveStatus(fullProbe: false)),
     );
   }
 
@@ -1055,30 +1082,38 @@ class ServersNotifier extends Notifier<ServersState> {
       a.onzokuVersion != b.onzokuVersion ||
       !extensionListsEqual(a.extensions, b.extensions);
 
-  Future<void> refreshActiveStatus() {
+  Future<void> refreshActiveStatus({bool fullProbe = true}) {
     final inflight = _pendingRefresh;
     if (inflight != null) return inflight;
-    final next = _doRefreshActiveStatus().whenComplete(() {
+    final next = _doRefreshActiveStatus(fullProbe: fullProbe).whenComplete(() {
       _pendingRefresh = null;
     });
     _pendingRefresh = next;
     return next;
   }
 
-  Future<void> _doRefreshActiveStatus() async {
+  Future<void> _doRefreshActiveStatus({required bool fullProbe}) async {
     final srv = state.activeServer;
     if (srv == null) return;
     final wasReachable = state.reachable;
-    final extFormPost = ref.read(settingsProvider).extFormPost;
     final logger = ref.read(appLoggerProvider);
-    final client = SubsonicClient(
-      srv,
-      preferFormPost: extFormPost && srv.supportsExtension('formPost'),
-      logger: logger,
-    );
+    final client = _clientForProbe(srv, logger);
+    final needsFullProbe =
+        fullProbe || !wasReachable || _probedServerId != srv.id;
+
     try {
+      if (!needsFullProbe) {
+        await client.ping();
+        if (!ref.mounted || state.activeServer?.id != srv.id) return;
+        if (!state.reachable) {
+          state = state.copyWith(reachable: true);
+        }
+        return;
+      }
+
       final probe = await client.probeServer();
       if (!ref.mounted || state.activeServer?.id != srv.id) return;
+      _probedServerId = srv.id;
       final latestSrv = state.activeServer!;
       final updated = await _applyProbeToServer(latestSrv, probe);
       if (!ref.mounted || state.activeServer?.id != srv.id) return;
@@ -1124,8 +1159,6 @@ class ServersNotifier extends Notifier<ServersState> {
           );
         }
       }
-    } finally {
-      client.close();
     }
   }
 
@@ -1323,6 +1356,35 @@ Future<T> _withRetries<T>(
   throw lastError!;
 }
 
+/// Shared playlists provider so Home and Library reuse the same playlist fetch.
+final playlistsProvider = FutureProvider<List<Playlist>>((ref) async {
+  final srv = ref.watch(activeServerProvider);
+  final client = ref.watch(subsonicClientProvider);
+  if (srv == null || client == null) return const [];
+  final cache = ref.read(serverCacheProvider);
+  final cached = cache.get<List<Playlist>>(srv.id, 'playlists');
+  if (cached != null) return cached;
+
+  final playlists = await _withRetries(() => client.getPlaylists());
+  cache.set(srv.id, 'playlists', playlists);
+  return playlists;
+});
+
+/// Standalone starred items provider so Home and other screens can watch
+/// starred tracks/albums/artists without triggering unpaginated `getArtists()`.
+final starredProvider = FutureProvider<SearchResult>((ref) async {
+  final srv = ref.watch(activeServerProvider);
+  final client = ref.watch(subsonicClientProvider);
+  if (srv == null || client == null) return const SearchResult();
+  final cache = ref.read(serverCacheProvider);
+  final cached = cache.get<SearchResult>(srv.id, 'starred');
+  if (cached != null) return cached;
+
+  final starred = await _withRetries(() => client.getStarred2());
+  cache.set(srv.id, 'starred', starred);
+  return starred;
+});
+
 final homeFeedProvider = FutureProvider<HomeFeedData>((ref) async {
   final srv = ref.watch(activeServerProvider);
   final client = ref.watch(subsonicClientProvider);
@@ -1332,6 +1394,7 @@ final homeFeedProvider = FutureProvider<HomeFeedData>((ref) async {
   if (cached != null) return cached;
 
   try {
+    final playlistsFuture = ref.watch(playlistsProvider.future);
     final results = await _withRetries(() async {
       final fHero = client
           .getRandomSongs(size: 10)
@@ -1340,14 +1403,13 @@ final homeFeedProvider = FutureProvider<HomeFeedData>((ref) async {
       final fFreq = client.getAlbumList2(type: 'frequent', size: 15);
       final fNew = client.getAlbumList2(type: 'newest', size: 15);
       final fRand = client.getAlbumList2(type: 'random', size: 15);
-      final fPl = client.getPlaylists();
       return (
         await fHero,
         await fRecent,
         await fFreq,
         await fNew,
         await fRand,
-        await fPl,
+        await playlistsFuture,
       );
     });
     final data = HomeFeedData(
@@ -1390,12 +1452,14 @@ final libraryOverviewProvider = FutureProvider<LibraryOverviewData>((ref) async 
   if (cached != null) return cached;
 
   try {
+    final playlistsFuture = ref.watch(playlistsProvider.future);
+    final starredFuture = ref.watch(starredProvider.future);
     final data = await _withRetries(() async {
       final (albums, artists, playlists, starred) = await (
         client.getAlbumList2(type: 'alphabeticalByName', size: 80),
         client.getArtists(),
-        client.getPlaylists(),
-        client.getStarred2(),
+        playlistsFuture,
+        starredFuture,
       ).wait;
       return LibraryOverviewData(
         albums: albums,
@@ -1431,13 +1495,15 @@ final albumDetailProvider = FutureProvider.family<AlbumDetailBundle, String>(
     final cached = cache.get<AlbumDetailBundle>(srv.id, key);
     if (cached != null) return cached;
 
-    final album = await _withRetries(() => client.getAlbum(albumId));
-    var info = const AlbumInfo();
-    try {
-      info = await client.getAlbumInfo2(albumId);
-    } on SubsonicException {
-      // Optional metadata endpoint.
-    }
+    final (album, info) = await (
+      _withRetries(() => client.getAlbum(albumId)),
+      client
+          .getAlbumInfo2(albumId)
+          .catchError(
+            (_) => const AlbumInfo(),
+            test: (e) => e is SubsonicException,
+          ),
+    ).wait;
     final bundle = AlbumDetailBundle(album: album, info: info);
     cache.set(srv.id, key, bundle);
     return bundle;
@@ -1483,13 +1549,15 @@ final artistDetailProvider = FutureProvider.family<ArtistDetailBundle, String>(
     final cached = cache.get<ArtistDetailBundle>(srv.id, key);
     if (cached != null) return cached;
 
-    final artist = await _withRetries(() => client.getArtist(artistId));
-    var info = const ArtistInfo();
-    try {
-      info = await client.getArtistInfo2(artistId);
-    } on SubsonicException {
-      // Optional metadata endpoint.
-    }
+    final (artist, info) = await (
+      _withRetries(() => client.getArtist(artistId)),
+      client
+          .getArtistInfo2(artistId)
+          .catchError(
+            (_) => const ArtistInfo(),
+            test: (e) => e is SubsonicException,
+          ),
+    ).wait;
     var top = <Track>[];
     try {
       top = await client.getTopSongs(artist.name, count: 10);

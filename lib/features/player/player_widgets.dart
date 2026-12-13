@@ -999,7 +999,31 @@ class _QueueTrackPagerState extends ConsumerState<QueueTrackPager> {
 
   @override
   Widget build(BuildContext context) {
-    final queue = ref.watch(playbackProvider.select((s) => s.queue));
+    final pagerWindow = ref.watch(
+      playbackProvider.select((s) {
+        final items = s.queue.items;
+        if (items.isEmpty) {
+          return (
+            isEmpty: true,
+            safeIndex: 0,
+            canSwipe: false,
+            prevUid: null as String?,
+            currUid: null as String?,
+            nextUid: null as String?,
+          );
+        }
+        final idx = s.queue.currentIndex.clamp(0, items.length - 1);
+        return (
+          isEmpty: false,
+          safeIndex: idx,
+          canSwipe: items.length > 1,
+          prevUid: idx > 0 ? items[idx - 1].uid : null,
+          currUid: items[idx].uid,
+          nextUid: idx + 1 < items.length ? items[idx + 1].uid : null,
+        );
+      }),
+    );
+    final queue = ref.read(playbackProvider).queue;
     final tickerEnabled = TickerMode.valuesOf(context).enabled;
     ref.listen<QueueState>(playbackProvider.select((s) => s.queue), (
       prev,
@@ -1057,7 +1081,7 @@ class _QueueTrackPagerState extends ConsumerState<QueueTrackPager> {
       }
     });
 
-    if (queue.items.isEmpty) {
+    if (pagerWindow.isEmpty || queue.items.isEmpty) {
       _syncedCount = 0;
       _syncedPage = 0;
       _hasActiveUserDrag = false;
@@ -1065,7 +1089,7 @@ class _QueueTrackPagerState extends ConsumerState<QueueTrackPager> {
       return widget.emptyBuilder?.call(context) ?? const SizedBox.shrink();
     }
 
-    final safeIndex = queue.currentIndex.clamp(0, queue.items.length - 1);
+    final safeIndex = pagerWindow.safeIndex.clamp(0, queue.items.length - 1);
     final needsInitialSnap = _syncedCount == 0 || _syncedPage != safeIndex;
     _syncedCount = queue.items.length;
     final controller = _ensureController(safeIndex);
@@ -1097,7 +1121,7 @@ class _QueueTrackPagerState extends ConsumerState<QueueTrackPager> {
       child: PageView.builder(
         controller: controller,
         clipBehavior: widget.clipBehavior,
-        physics: widget.enableSwipe && queue.items.length > 1
+        physics: widget.enableSwipe && pagerWindow.canSwipe
             ? const PageScrollPhysics()
             : const NeverScrollableScrollPhysics(),
         itemCount: queue.items.length,
@@ -1113,8 +1137,13 @@ class _QueueTrackPagerState extends ConsumerState<QueueTrackPager> {
           AppHaptics.selection();
           unawaited(ref.read(playbackControllerProvider).jumpToQueueIndex(page));
         },
-        itemBuilder: (context, idx) =>
-            widget.itemBuilder(context, queue.items[idx]),
+        itemBuilder: (context, idx) {
+          final items = ref.read(playbackProvider).queue.items;
+          if (idx < 0 || idx >= items.length) {
+            return const SizedBox.shrink();
+          }
+          return widget.itemBuilder(context, items[idx]);
+        },
       ),
     );
   }

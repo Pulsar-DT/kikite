@@ -156,6 +156,10 @@ class _LyricsViewState extends ConsumerState<LyricsView>
   final Map<int, GlobalKey> _lineKeys = {};
   final Map<int, ValueNotifier<LineTickState?>> _lineNotifiers = {};
 
+  List<StructuredLyrics>? _cachedEntries;
+  String? _cachedSelLang;
+  String? _cachedSelKind;
+  String? _cachedSelSource;
   StructuredLyrics? _cachedEntry;
   PreparedLyrics? _cachedPrep;
   DateTime _lastPlayingSyncWall = DateTime.now();
@@ -187,13 +191,49 @@ class _LyricsViewState extends ConsumerState<LyricsView>
     _lineNotifiers.clear();
   }
 
-  PreparedLyrics _getOrPrepare(StructuredLyrics entry) {
-    if (identical(_cachedEntry, entry) && _cachedPrep != null) {
-      return _cachedPrep!;
+  (StructuredLyrics?, PreparedLyrics?) _selectAndPrepare(
+    List<StructuredLyrics> entries, {
+    required String? lang,
+    required String? kind,
+    required String? source,
+  }) {
+    if (identical(_cachedEntries, entries) &&
+        _cachedSelLang == lang &&
+        _cachedSelKind == kind &&
+        _cachedSelSource == source &&
+        _cachedEntry != null &&
+        _cachedPrep != null) {
+      return (_cachedEntry, _cachedPrep);
     }
-    _cachedEntry = entry;
-    _cachedPrep = prepareLyrics(entry);
-    return _cachedPrep!;
+    final entry = selectPreferredLyrics(
+      entries,
+      preferredLang: lang,
+      preferredKind: kind,
+      preferredSource: source,
+    );
+    _cachedEntries = entries;
+    _cachedSelLang = lang;
+    _cachedSelKind = kind;
+    _cachedSelSource = source;
+    if (entry == null) {
+      _cachedEntry = null;
+      _cachedPrep = null;
+      return (null, null);
+    }
+    if (!identical(_cachedEntry, entry) || _cachedPrep == null) {
+      _cachedEntry = entry;
+      _cachedPrep = prepareLyrics(entry);
+    }
+    return (_cachedEntry, _cachedPrep);
+  }
+
+  void _clearLyricsCache() {
+    _cachedEntries = null;
+    _cachedSelLang = null;
+    _cachedSelKind = null;
+    _cachedSelSource = null;
+    _cachedEntry = null;
+    _cachedPrep = null;
   }
 
   ValueNotifier<LineTickState?> _notifierForLine(int idx, LineTickState? init) {
@@ -206,8 +246,7 @@ class _LyricsViewState extends ConsumerState<LyricsView>
   }
 
   void _syncTickerState(bool playing, LyricsMode mode) {
-    final shouldTick =
-        playing && (mode == LyricsMode.word || mode == LyricsMode.line);
+    final shouldTick = playing && mode == LyricsMode.word;
     if (shouldTick && !_ticker.isActive) {
       _lastPlayingSyncWall = DateTime.now();
       _lastPlayingSyncPos = ref.read(playbackProvider).position;
@@ -227,22 +266,12 @@ class _LyricsViewState extends ConsumerState<LyricsView>
   }
 
   void _recomputeSnapshot({bool fromTicker = false}) {
-    final pb = ref.read(playbackProvider);
-    final track = pb.currentTrack;
-    if (track == null) return;
-    final entries = ref.read(trackLyricsProvider(track.id)).asData?.value;
-    if (entries == null || entries.isEmpty) return;
+    final entry = _cachedEntry;
+    final prep = _cachedPrep;
+    if (entry == null || prep == null) return;
 
-    final sel = ref.read(lyricsSelectionProvider);
+    final pb = ref.read(playbackProvider);
     final manualOffsetMs = ref.read(lyricsTimingOffsetProvider);
-    final entry = selectPreferredLyrics(
-      entries,
-      preferredLang: sel.lang,
-      preferredKind: sel.kind,
-      preferredSource: sel.source,
-    );
-    if (entry == null) return;
-    final prep = _getOrPrepare(entry);
     final posMs = fromTicker
         ? _interpolatedPositionMs()
         : pb.position.inMilliseconds;
@@ -345,6 +374,7 @@ class _LyricsViewState extends ConsumerState<LyricsView>
     );
 
     if (track == null) {
+      _clearLyricsCache();
       _syncTickerState(false, LyricsMode.none);
       return const _LyricsEmptyState(
         icon: LucideIcons.micVocal,
@@ -357,8 +387,7 @@ class _LyricsViewState extends ConsumerState<LyricsView>
       final prevTrackId = _trackId;
       _trackId = track.id;
       _lastFocusIndex = -2;
-      _cachedEntry = null;
-      _cachedPrep = null;
+      _clearLyricsCache();
       _lineKeys.clear();
       _clearLineNotifiers();
       _scrollResumeTimer?.cancel();
@@ -387,10 +416,12 @@ class _LyricsViewState extends ConsumerState<LyricsView>
     final lyricsAsync = ref.watch(trackLyricsProvider(track.id));
     return lyricsAsync.when(
       loading: () {
+        _clearLyricsCache();
         _syncTickerState(false, LyricsMode.none);
         return const Center(child: CircularProgressIndicator());
       },
       error: (err, _) {
+        _clearLyricsCache();
         _syncTickerState(false, LyricsMode.none);
         return _LyricsEmptyState(
           icon: LucideIcons.alertCircle,
@@ -401,6 +432,7 @@ class _LyricsViewState extends ConsumerState<LyricsView>
       },
       data: (entries) {
         if (entries.isEmpty) {
+          _clearLyricsCache();
           _syncTickerState(false, LyricsMode.none);
           return const _LyricsEmptyState(
             icon: LucideIcons.micOff,
@@ -409,13 +441,20 @@ class _LyricsViewState extends ConsumerState<LyricsView>
           );
         }
 
-        final entry = selectPreferredLyrics(
+        final (entry, prep) = _selectAndPrepare(
           entries,
-          preferredLang: sel.lang,
-          preferredKind: sel.kind,
-          preferredSource: sel.source,
-        )!;
-        final prep = _getOrPrepare(entry);
+          lang: sel.lang,
+          kind: sel.kind,
+          source: sel.source,
+        );
+        if (entry == null || prep == null) {
+          _syncTickerState(false, LyricsMode.none);
+          return const _LyricsEmptyState(
+            icon: LucideIcons.micOff,
+            title: 'No lyrics found',
+            subtitle: 'Neither local tags nor lyric providers returned text.',
+          );
+        }
         _syncTickerState(playing, prep.mode);
 
         final posMs = _interpolatedPositionMs();
@@ -502,23 +541,7 @@ class _LyricsViewState extends ConsumerState<LyricsView>
           ),
         );
 
-        final contentWithFade = RepaintBoundary(
-          child: ShaderMask(
-            blendMode: BlendMode.dstIn,
-            shaderCallback: (bounds) => const LinearGradient(
-              begin: Alignment.topCenter,
-              end: Alignment.bottomCenter,
-              colors: [
-                Colors.transparent,
-                Colors.white,
-                Colors.white,
-                Colors.transparent,
-              ],
-              stops: [0.0, 0.06, 0.88, 1.0],
-            ).createShader(bounds),
-            child: scrollChild,
-          ),
-        );
+        final fadeBg = c.bg;
 
         return Stack(
           children: [
@@ -530,7 +553,47 @@ class _LyricsViewState extends ConsumerState<LyricsView>
                 }
                 return false;
               },
-              child: contentWithFade,
+              child: RepaintBoundary(child: scrollChild),
+            ),
+            Positioned(
+              top: 0,
+              left: 0,
+              right: 0,
+              height: 40,
+              child: IgnorePointer(
+                child: DecoratedBox(
+                  decoration: BoxDecoration(
+                    gradient: LinearGradient(
+                      begin: Alignment.topCenter,
+                      end: Alignment.bottomCenter,
+                      colors: [
+                        fadeBg.withValues(alpha: 0.92),
+                        fadeBg.withValues(alpha: 0.0),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            ),
+            Positioned(
+              bottom: 0,
+              left: 0,
+              right: 0,
+              height: 72,
+              child: IgnorePointer(
+                child: DecoratedBox(
+                  decoration: BoxDecoration(
+                    gradient: LinearGradient(
+                      begin: Alignment.bottomCenter,
+                      end: Alignment.topCenter,
+                      colors: [
+                        fadeBg.withValues(alpha: 0.92),
+                        fadeBg.withValues(alpha: 0.0),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
             ),
             if (!_autoScroll && prep.mode != LyricsMode.unsynced && !widget.hideToolbar)
               Positioned(

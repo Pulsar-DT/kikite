@@ -127,8 +127,8 @@ class _ExpandedPlayerOverlayState extends ConsumerState<ExpandedPlayerOverlay> {
     final fullscreen = surface == PlayerSurfaceMode.fullscreen;
     final track = ref.watch(playbackProvider.select((s) => s.currentTrack));
     final lastError = ref.watch(playbackProvider.select((s) => s.lastError));
-    final sleepTimer = ref.watch(
-      playbackProvider.select((s) => s.sleepTimer),
+    final sleepTimerActive = ref.watch(
+      playbackProvider.select((s) => s.sleepTimer.isActive),
     );
     final playbackSpeed = ref.watch(
       playbackProvider.select((s) => s.playbackSpeed),
@@ -210,7 +210,7 @@ class _ExpandedPlayerOverlayState extends ConsumerState<ExpandedPlayerOverlay> {
                                     : _compactSection,
                                 showRightPanel: showRightPanel,
                                 showLyricsOptions: showLyricsOptions,
-                                sleepTimer: sleepTimer,
+                                sleepTimerActive: sleepTimerActive,
                                 playbackSpeed: playbackSpeed,
                                 dynamicAccent: dynamicAccent,
                                 onCollapse: () {
@@ -429,7 +429,7 @@ class _PlayerHeader extends ConsumerWidget {
     required this.compactSection,
     required this.showRightPanel,
     required this.showLyricsOptions,
-    required this.sleepTimer,
+    required this.sleepTimerActive,
     required this.playbackSpeed,
     required this.dynamicAccent,
     required this.onCollapse,
@@ -447,7 +447,7 @@ class _PlayerHeader extends ConsumerWidget {
   final int? compactSection;
   final bool showRightPanel;
   final bool showLyricsOptions;
-  final SleepTimerState sleepTimer;
+  final bool sleepTimerActive;
   final double playbackSpeed;
   final Color dynamicAccent;
   final VoidCallback onCollapse;
@@ -644,7 +644,7 @@ class _PlayerHeader extends ConsumerWidget {
                       ),
                       const SizedBox(width: 4),
                       _SleepTimerButton(
-                        sleepTimer: sleepTimer,
+                        isActive: sleepTimerActive,
                         accentColor: dynamicAccent,
                         onTap: onOpenSleepTimer,
                       ),
@@ -1811,19 +1811,58 @@ class QueuePanel extends ConsumerStatefulWidget {
 }
 
 class _QueuePanelState extends ConsumerState<QueuePanel> {
+  static const double _queueItemExtent = 64.0;
+
   bool _filterOpen = false;
   final TextEditingController _filterCtrl = TextEditingController();
   final FocusNode _filterFocus = FocusNode();
+  Timer? _filterDebounce;
   String _query = '';
+
+  List<QueueItem>? _cachedFilterItems;
+  String? _cachedFilterQuery;
+  List<({int index, QueueItem item})> _cachedFilteredEntries = const [];
 
   @override
   void dispose() {
+    _filterDebounce?.cancel();
     _filterCtrl.dispose();
     _filterFocus.dispose();
     super.dispose();
   }
 
+  void _onFilterChanged(String value) {
+    _filterDebounce?.cancel();
+    final normalized = value.trim().toLowerCase();
+    _filterDebounce = Timer(const Duration(milliseconds: 150), () {
+      if (mounted && _query != normalized) {
+        setState(() => _query = normalized);
+      }
+    });
+  }
+
+  List<({int index, QueueItem item})> _getFilteredEntries(
+    List<QueueItem> items,
+  ) {
+    if (_query.isEmpty) return const [];
+    if (identical(_cachedFilterItems, items) && _cachedFilterQuery == _query) {
+      return _cachedFilteredEntries;
+    }
+    final result = <({int index, QueueItem item})>[
+      for (var i = 0; i < items.length; i++)
+        if (items[i].track.title.toLowerCase().contains(_query) ||
+            items[i].track.formattedArtist.toLowerCase().contains(_query) ||
+            items[i].track.album.toLowerCase().contains(_query))
+          (index: i, item: items[i]),
+    ];
+    _cachedFilterItems = items;
+    _cachedFilterQuery = _query;
+    _cachedFilteredEntries = result;
+    return result;
+  }
+
   void _toggleFilter() {
+    _filterDebounce?.cancel();
     setState(() {
       _filterOpen = !_filterOpen;
       if (!_filterOpen) {
@@ -2000,26 +2039,17 @@ class _QueuePanelState extends ConsumerState<QueuePanel> {
           playing: s.playing,
           buildingMix: s.buildingMix,
           autoExtendAdded: s.autoExtendAdded,
-          sleepTimer: s.sleepTimer,
+          sleepTimerActive: s.sleepTimer.isActive,
         ),
       ),
     );
     final queue = pb.queue;
     final ctrl = ref.read(playbackControllerProvider);
     final items = queue.items;
-    final hasUpNext = queue.upNext.isNotEmpty;
+    final hasUpNext =
+        queue.currentIndex >= 0 && queue.currentIndex + 1 < items.length;
     final hasQuery = _query.isNotEmpty;
-    final filteredEntries = hasQuery
-        ? <({int index, QueueItem item})>[
-            for (var i = 0; i < items.length; i++)
-              if (items[i].track.title.toLowerCase().contains(_query) ||
-                  items[i].track.formattedArtist
-                      .toLowerCase()
-                      .contains(_query) ||
-                  items[i].track.album.toLowerCase().contains(_query))
-                (index: i, item: items[i]),
-          ]
-        : const <({int index, QueueItem item})>[];
+    final filteredEntries = _getFilteredEntries(items);
 
     Future<void> pushQueueToServer() async {
       final messenger = ScaffoldMessenger.of(context);
@@ -2120,7 +2150,7 @@ class _QueuePanelState extends ConsumerState<QueuePanel> {
                   spacing: 2,
                   runSpacing: 2,
                   children: [
-                    if (pb.sleepTimer.isActive)
+                    if (pb.sleepTimerActive)
                       Padding(
                         padding: const EdgeInsets.only(right: 4),
                         child: ActionChip(
@@ -2129,15 +2159,24 @@ class _QueuePanelState extends ConsumerState<QueuePanel> {
                             size: 14,
                             color: c.accent,
                           ),
-                          label: Text(
-                            pb.sleepTimer.formattedRemaining,
-                            style: TextStyle(
-                              fontSize: 11,
-                              color: c.accent,
-                              fontFeatures: const [
-                                FontFeature.tabularFigures(),
-                              ],
-                            ),
+                          label: Consumer(
+                            builder: (_, timerRef, _) {
+                              final remaining = timerRef.watch(
+                                playbackProvider.select(
+                                  (s) => s.sleepTimer.formattedRemaining,
+                                ),
+                              );
+                              return Text(
+                                remaining,
+                                style: TextStyle(
+                                  fontSize: 11,
+                                  color: c.accent,
+                                  fontFeatures: const [
+                                    FontFeature.tabularFigures(),
+                                  ],
+                                ),
+                              );
+                            },
                           ),
                           visualDensity: VisualDensity.compact,
                           onPressed: () => showSleepAndSpeedSheet(context, ref),
@@ -2241,7 +2280,7 @@ class _QueuePanelState extends ConsumerState<QueuePanel> {
             child: TextField(
               controller: _filterCtrl,
               focusNode: _filterFocus,
-              onChanged: (v) => setState(() => _query = v.trim().toLowerCase()),
+              onChanged: _onFilterChanged,
               style: TextStyle(fontSize: 13, color: c.text),
               decoration: InputDecoration(
                 isDense: true,
@@ -2257,6 +2296,7 @@ class _QueuePanelState extends ConsumerState<QueuePanel> {
                         visualDensity: VisualDensity.compact,
                         tooltip: 'Clear filter',
                         onPressed: () {
+                          _filterDebounce?.cancel();
                           _filterCtrl.clear();
                           setState(() => _query = '');
                         },
@@ -2322,6 +2362,7 @@ class _QueuePanelState extends ConsumerState<QueuePanel> {
                         padding: const EdgeInsets.symmetric(
                           vertical: AppTokens.spaceXs,
                         ),
+                        itemExtent: _queueItemExtent,
                         itemCount: filteredEntries.length,
                         itemBuilder: (context, idx) {
                           final entry = filteredEntries[idx];
@@ -2340,6 +2381,7 @@ class _QueuePanelState extends ConsumerState<QueuePanel> {
                       ))
               : ReorderableListView.builder(
                   buildDefaultDragHandles: false,
+                  itemExtent: _queueItemExtent,
                   padding: const EdgeInsets.symmetric(
                     vertical: AppTokens.spaceXs,
                   ),
@@ -3119,6 +3161,7 @@ class _AmbientVisualizerPainter extends CustomPainter {
   final Color accentColor;
   final int barCount;
   final List<double>? realBands;
+  final Paint _paint = Paint()..style = PaintingStyle.fill;
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -3131,14 +3174,13 @@ class _AmbientVisualizerPainter extends CustomPainter {
     final startX = (size.width - totalWidth) / 2;
     final phase = animation.value * 2 * math.pi;
 
-    final paint = Paint()..style = PaintingStyle.fill;
     final radius = Radius.circular(barWidth / 2);
     final bands = realBands;
 
     if (bands != null && bands.length == barCount) {
       for (var i = 0; i < barCount; i++) {
         final level = bands[i].clamp(0.0, 1.0);
-        paint.color = accentColor.withValues(
+        _paint.color = accentColor.withValues(
           alpha: (0.28 + level * 0.56).clamp(0.28, 0.84),
         );
         final barHeight = 3.0 + (size.height - 3.0) * level;
@@ -3149,13 +3191,13 @@ class _AmbientVisualizerPainter extends CustomPainter {
             Rect.fromLTWH(left, top, barWidth, barHeight),
             radius,
           ),
-          paint,
+          _paint,
         );
       }
       return;
     }
 
-    paint.color = accentColor.withValues(alpha: playing ? 0.68 : 0.28);
+    _paint.color = accentColor.withValues(alpha: playing ? 0.68 : 0.28);
 
     for (var i = 0; i < barCount; i++) {
       final norm = barCount == 1 ? 0.5 : i / (barCount - 1);
@@ -3179,7 +3221,7 @@ class _AmbientVisualizerPainter extends CustomPainter {
           Rect.fromLTWH(left, top, barWidth, barHeight),
           radius,
         ),
-        paint,
+        _paint,
       );
     }
   }
@@ -4072,19 +4114,19 @@ class _SpeedPillButton extends StatelessWidget {
 
 class _SleepTimerButton extends StatelessWidget {
   const _SleepTimerButton({
-    required this.sleepTimer,
+    required this.isActive,
     required this.accentColor,
     required this.onTap,
   });
 
-  final SleepTimerState sleepTimer;
+  final bool isActive;
   final Color accentColor;
   final VoidCallback onTap;
 
   @override
   Widget build(BuildContext context) {
     final c = context.colors;
-    if (!sleepTimer.isActive) {
+    if (!isActive) {
       return IconButton(
         tooltip: 'Sleep timer & playback speed',
         onPressed: () {
@@ -4099,41 +4141,48 @@ class _SleepTimerButton extends StatelessWidget {
       );
     }
 
-    return Tooltip(
-      message: 'Sleep timer (${sleepTimer.formattedRemaining})',
-      child: Material(
-        color: accentColor.withValues(alpha: 0.18),
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(999),
-          side: BorderSide(color: accentColor.withValues(alpha: 0.55)),
-        ),
-        clipBehavior: Clip.antiAlias,
-        child: InkWell(
-          onTap: () {
-            AppHaptics.selection();
-            onTap();
-          },
-          child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Icon(Icons.bedtime, size: 15, color: accentColor),
-                const SizedBox(width: 4),
-                Text(
-                  sleepTimer.formattedRemaining,
-                  style: TextStyle(
-                    fontSize: 11.5,
-                    fontWeight: FontWeight.w700,
-                    color: accentColor,
-                    fontFeatures: const [FontFeature.tabularFigures()],
-                  ),
+    return Consumer(
+      builder: (_, ref, _) {
+        final remaining = ref.watch(
+          playbackProvider.select((s) => s.sleepTimer.formattedRemaining),
+        );
+        return Tooltip(
+          message: 'Sleep timer ($remaining)',
+          child: Material(
+            color: accentColor.withValues(alpha: 0.18),
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(999),
+              side: BorderSide(color: accentColor.withValues(alpha: 0.55)),
+            ),
+            clipBehavior: Clip.antiAlias,
+            child: InkWell(
+              onTap: () {
+                AppHaptics.selection();
+                onTap();
+              },
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(Icons.bedtime, size: 15, color: accentColor),
+                    const SizedBox(width: 4),
+                    Text(
+                      remaining,
+                      style: TextStyle(
+                        fontSize: 11.5,
+                        fontWeight: FontWeight.w700,
+                        color: accentColor,
+                        fontFeatures: const [FontFeature.tabularFigures()],
+                      ),
+                    ),
+                  ],
                 ),
-              ],
+              ),
             ),
           ),
-        ),
-      ),
+        );
+      },
     );
   }
 }

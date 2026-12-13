@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:flutter/foundation.dart' show Uint8List, compute, kIsWeb;
 import 'package:http/http.dart' as http;
 
 import '../logging/app_logger.dart';
@@ -11,6 +12,9 @@ import 'subsonic_auth.dart';
 import 'subsonic_models.dart';
 
 export 'onzoku_models.dart';
+
+Object? _decodeJsonPayloadBytes(Uint8List bytes) =>
+    jsonDecode(utf8.decode(bytes));
 
 class SubsonicException implements Exception {
   const SubsonicException({
@@ -321,7 +325,9 @@ class SubsonicClient {
 
     Map<String, dynamic> decoded;
     try {
-      final body = jsonDecode(utf8.decode(resp.bodyBytes));
+      final Object? body = (!kIsWeb && resp.bodyBytes.length > 64 * 1024)
+          ? await compute(_decodeJsonPayloadBytes, resp.bodyBytes)
+          : jsonDecode(utf8.decode(resp.bodyBytes));
       if (body is! Map<String, dynamic>) {
         throw const FormatException('Root JSON is not an object');
       }
@@ -1063,7 +1069,9 @@ class SubsonicClient {
 
     Map<String, dynamic> decoded;
     try {
-      final body = jsonDecode(utf8.decode(resp.bodyBytes));
+      final Object? body = (!kIsWeb && resp.bodyBytes.length > 64 * 1024)
+          ? await compute(_decodeJsonPayloadBytes, resp.bodyBytes)
+          : jsonDecode(utf8.decode(resp.bodyBytes));
       if (body is! Map<String, dynamic>) {
         throw const FormatException('Root JSON is not an object');
       }

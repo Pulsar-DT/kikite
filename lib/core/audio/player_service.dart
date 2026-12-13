@@ -114,7 +114,9 @@ abstract class PlayerService {
 
   /// Non-interrupting queue mutations: never restart or re-seek active audio.
   Future<void> appendSource(PlaybackTrackSource source);
+  Future<void> appendSources(List<PlaybackTrackSource> sources);
   Future<void> insertSource(int index, PlaybackTrackSource source);
+  Future<void> insertSources(int index, List<PlaybackTrackSource> sources);
   Future<void> removeSourceAt(int index);
   Future<void> moveSource(int oldIndex, int newIndex);
   Future<void> clearAfter(int index);

@@ -76,10 +76,10 @@ class QueueState {
 
   Track? get currentTrack => currentItem?.track;
 
+  bool get hasUpNext => currentIndex >= 0 && currentIndex + 1 < items.length;
+
   List<QueueItem> get upNext =>
-      currentIndex >= 0 && currentIndex + 1 < items.length
-          ? items.sublist(currentIndex + 1)
-          : const [];
+      hasUpNext ? items.sublist(currentIndex + 1) : const [];
 
   bool get hasNext {
     if (items.isEmpty) return false;

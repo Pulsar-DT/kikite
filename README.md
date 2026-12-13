@@ -36,7 +36,13 @@
     </td>
     <td width="50%">
       <img src="docs/images/mobile-auto.jpg" alt="Kikite Mobile, Android Auto & Apple CarPlay" width="100%" />
-      <p align="center"><sub><strong>Mobile & Automotive</strong> — Native iOS & Android experience with offline downloads, Android Auto, Apple CarPlay, and Siri voice playback.</sub></p>
+      <p align="center"><sub><strong>Mobile & Automotive</strong> — Native iOS & Android experience with offline downloads, Chromecast, Android Auto, Apple CarPlay, and Siri voice playback.</sub></p>
+    </td>
+  </tr>
+  <tr>
+    <td colspan="2">
+      <img src="docs/images/tagger-uploads.jpg" alt="Streaming Folder Uploads & Native Onzoku Beets Tagger" width="100%" />
+      <p align="center"><sub><strong>Streaming Uploads & Native Server Admin</strong> — Stream entire folders & archives with live byte progress and cancel, plus manage Onzoku's Visual Beets MusicBrainz Tagger directly inside Kikite.</sub></p>
     </td>
   </tr>
 </table>
@@ -52,7 +58,9 @@
 - **Crossfade, ReplayGain & Gapless** — Smooth configurable crossfades, track/album ReplayGain loudness normalization, and gapless playback.
 - **Sleep Timer & Playback Speed** — Quick sleep timer presets (`15m`, `30m`, `60m`, end of track) and `0.5x`–`2.0x` playback speed control.
 - **Smart Offline Mode** — Resumable `.part` downloads, configurable storage cap with LRU eviction, Wi-Fi-only gating, auto-download starred tracks, and offline lyrics caching.
-- **Chromecast** — Live streaming and local offline relay casting with bidirectional handoff.
+- **Built for Scale & 60/120fps Smoothness** — Virtualized large playlists/libraries/queues with fixed extents, sliding-window Android MediaSession sync (safe for 10,000+ track queues), O(1) offline cover lookups, off-isolate JSON parsing for large payloads, and zero-jank playback ticks.
+- **Chromecast (Android & iOS)** — Native Google Cast with Cast-safe codec transcoding, local offline HTTP Range relay, bidirectional queue/playback handoff, and persistent mobile casting status bar.
+- **Streaming Uploads** — Stream single files, whole folders (preserving relative paths + `cover.jpg`/`.lrc`), and `.zip`/`.tar.*` archives directly from disk with live byte progress, cancel, and Beets album batching.
 
 ### Design & Desktop Ergonomics
 - **Adaptive Craft** — Dark, Light, and AMOLED themes with 6 accent presets (default Teal `#2DD4BF`), dynamic cover-art ambience (Blur / Gradient / Solid), and customizable Home layout.

@@ -172,95 +172,122 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
                         ),
                       );
                     }
-                    return ListView(
-                      padding: const EdgeInsets.all(AppTokens.spaceLg),
-                      children: [
-                        if (res.artists.isNotEmpty) ...[
-                          const SectionHeader(title: 'Artists'),
-                          SizedBox(
-                            height: 120,
-                            child: ListView.separated(
-                              scrollDirection: Axis.horizontal,
-                              itemCount: res.artists.length,
-                              separatorBuilder: (_, _) =>
-                                  const SizedBox(width: AppTokens.spaceMd),
-                              itemBuilder: (context, idx) {
-                                final a = res.artists[idx];
-                                return SizedBox(
-                                  width: 84,
-                                  child: InkWell(
-                                    borderRadius: BorderRadius.circular(
-                                      AppTokens.radiusMd,
-                                    ),
-                                    onTap: () => context.push('/artist/${a.id}'),
-                                    child: Column(
-                                      children: [
-                                        CoverArtView(
-                                          coverIdOrUrl: a.preferredCoverId,
-                                          size: 72,
-                                          isCircular: true,
-                                          fallbackIcon: LucideIcons.user,
-                                        ),
-                                        const SizedBox(height: 6),
-                                        Text(
-                                          a.name,
-                                          maxLines: 1,
-                                          overflow: TextOverflow.ellipsis,
-                                          textAlign: TextAlign.center,
-                                          style: const TextStyle(
-                                            fontSize: 11.5,
-                                            fontWeight: FontWeight.w600,
+                    return CustomScrollView(
+                      slivers: [
+                        SliverPadding(
+                          padding: EdgeInsets.fromLTRB(
+                            AppTokens.spaceLg,
+                            AppTokens.spaceLg,
+                            AppTokens.spaceLg,
+                            res.songs.isEmpty ? AppTokens.spaceLg : 0,
+                          ),
+                          sliver: SliverToBoxAdapter(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.stretch,
+                              children: [
+                                if (res.artists.isNotEmpty) ...[
+                                  const SectionHeader(title: 'Artists'),
+                                  SizedBox(
+                                    height: 120,
+                                    child: ListView.separated(
+                                      scrollDirection: Axis.horizontal,
+                                      itemCount: res.artists.length,
+                                      separatorBuilder: (_, _) =>
+                                          const SizedBox(width: AppTokens.spaceMd),
+                                      itemBuilder: (context, idx) {
+                                        final a = res.artists[idx];
+                                        return SizedBox(
+                                          width: 84,
+                                          child: InkWell(
+                                            borderRadius: BorderRadius.circular(
+                                              AppTokens.radiusMd,
+                                            ),
+                                            onTap: () =>
+                                                context.push('/artist/${a.id}'),
+                                            child: Column(
+                                              children: [
+                                                CoverArtView(
+                                                  coverIdOrUrl: a.preferredCoverId,
+                                                  size: 72,
+                                                  isCircular: true,
+                                                  fallbackIcon: LucideIcons.user,
+                                                ),
+                                                const SizedBox(height: 6),
+                                                Text(
+                                                  a.name,
+                                                  maxLines: 1,
+                                                  overflow: TextOverflow.ellipsis,
+                                                  textAlign: TextAlign.center,
+                                                  style: const TextStyle(
+                                                    fontSize: 11.5,
+                                                    fontWeight: FontWeight.w600,
+                                                  ),
+                                                ),
+                                              ],
+                                            ),
                                           ),
-                                        ),
-                                      ],
+                                        );
+                                      },
                                     ),
                                   ),
-                                );
-                              },
-                            ),
-                          ),
-                          const SizedBox(height: AppTokens.spaceLg),
-                        ],
-                        if (res.albums.isNotEmpty) ...[
-                          const SectionHeader(title: 'Albums'),
-                          SizedBox(
-                            height: CoverSizes.homeCard + 54,
-                            child: ListView.separated(
-                              scrollDirection: Axis.horizontal,
-                              itemCount: res.albums.length,
-                              separatorBuilder: (_, _) =>
-                                  const SizedBox(width: AppTokens.spaceMd),
-                              itemBuilder: (context, idx) {
-                                final al = res.albums[idx];
-                                return AlbumCard(
-                                  album: al,
-                                  onTap: () => context.push('/album/${al.id}'),
-                                  onPlay: () => unawaited(_playAlbum(al)),
-                                  onContextMenu: (pos) => showAlbumContextMenu(
-                                    context,
-                                    ref,
-                                    al,
-                                    pos,
+                                  const SizedBox(height: AppTokens.spaceLg),
+                                ],
+                                if (res.albums.isNotEmpty) ...[
+                                  const SectionHeader(title: 'Albums'),
+                                  SizedBox(
+                                    height: CoverSizes.homeCard + 54,
+                                    child: ListView.separated(
+                                      scrollDirection: Axis.horizontal,
+                                      itemCount: res.albums.length,
+                                      separatorBuilder: (_, _) =>
+                                          const SizedBox(width: AppTokens.spaceMd),
+                                      itemBuilder: (context, idx) {
+                                        final al = res.albums[idx];
+                                        return AlbumCard(
+                                          album: al,
+                                          onTap: () =>
+                                              context.push('/album/${al.id}'),
+                                          onPlay: () => unawaited(_playAlbum(al)),
+                                          onContextMenu: (pos) =>
+                                              showAlbumContextMenu(
+                                                context,
+                                                ref,
+                                                al,
+                                                pos,
+                                              ),
+                                        );
+                                      },
+                                    ),
                                   ),
-                                );
-                              },
+                                  const SizedBox(height: AppTokens.spaceLg),
+                                ],
+                                if (res.songs.isNotEmpty)
+                                  const SectionHeader(title: 'Songs'),
+                              ],
                             ),
                           ),
-                          const SizedBox(height: AppTokens.spaceLg),
-                        ],
-                        if (res.songs.isNotEmpty) ...[
-                          const SectionHeader(title: 'Songs'),
-                          for (var i = 0; i < res.songs.length; i++)
-                            buildPlayableTrackRow(
-                              context: context,
-                              ref: ref,
-                              track: res.songs[i],
-                              trackList: res.songs,
-                              listIndex: i,
-                              showCover: true,
-                              includeAlbumAction: true,
+                        ),
+                        if (res.songs.isNotEmpty)
+                          SliverPadding(
+                            padding: const EdgeInsets.fromLTRB(
+                              AppTokens.spaceLg,
+                              0,
+                              AppTokens.spaceLg,
+                              AppTokens.spaceLg,
                             ),
-                        ],
+                            sliver: SliverList.builder(
+                              itemCount: res.songs.length,
+                              itemBuilder: (context, i) => buildPlayableTrackRow(
+                                context: context,
+                                ref: ref,
+                                track: res.songs[i],
+                                trackList: res.songs,
+                                listIndex: i,
+                                showCover: true,
+                                includeAlbumAction: true,
+                              ),
+                            ),
+                          ),
                       ],
                     );
                   },

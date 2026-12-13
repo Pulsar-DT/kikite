@@ -156,12 +156,29 @@ class FakePlayerService implements PlayerService {
   }
 
   @override
+  Future<void> appendSources(List<PlaybackTrackSource> nextSources) async {
+    for (final s in nextSources) {
+      await appendSource(s);
+    }
+  }
+
+  @override
   Future<void> insertSource(int index, PlaybackTrackSource source) async {
     opsLog.add('insert($index, ${source.track.id})');
     final target = index.clamp(0, sources.length);
     sources.insert(target, source);
     if (_index >= target && _index >= 0) {
       _index += 1;
+    }
+  }
+
+  @override
+  Future<void> insertSources(
+    int index,
+    List<PlaybackTrackSource> nextSources,
+  ) async {
+    for (var i = 0; i < nextSources.length; i++) {
+      await insertSource(index + i, nextSources[i]);
     }
   }
 

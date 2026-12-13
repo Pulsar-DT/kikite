@@ -53,6 +53,13 @@ class DesktopIntegrationCoordinator {
   Duration _lastPosition = Duration.zero;
   String? _lastTrackId;
   bool _lastPlaying = false;
+  double? _lastVolume;
+  bool? _lastShuffled;
+  Object? _lastRepeatMode;
+  Duration? _lastDuration;
+  String? _cachedArtServerId;
+  String? _cachedArtTrackId;
+  String? _cachedArtUrl;
   bool _disposed = false;
   int _discordSyncSeq = 0;
   DateTime _lastDiscordTick = DateTime.fromMillisecondsSinceEpoch(0);
@@ -145,29 +152,48 @@ class DesktopIntegrationCoordinator {
     final track = state.currentTrack;
     final trackChanged = track?.id != _lastTrackId;
     final playingChanged = state.playing != _lastPlaying;
+    final volumeChanged = state.volume != _lastVolume;
+    final shuffleChanged = state.queue.shuffled != _lastShuffled;
+    final repeatChanged = state.queue.repeatMode != _lastRepeatMode;
+    final durationChanged = state.duration != _lastDuration;
     final jumped = (state.position - _lastPosition).abs() >
         const Duration(seconds: 2);
 
     _lastTrackId = track?.id;
     _lastPlaying = state.playing;
     _lastPosition = state.position;
+    _lastVolume = state.volume;
+    _lastShuffled = state.queue.shuffled;
+    _lastRepeatMode = state.queue.repeatMode;
+    _lastDuration = state.duration;
 
     final artUrl = _resolveArtUrl(track);
-    unawaited(
-      _mpris.updateSnapshot(
-        MprisPlayerSnapshot(
-          track: track,
-          playing: state.playing,
-          position: state.position,
-          duration: state.duration,
-          volume: state.volume,
-          shuffled: state.queue.shuffled,
-          repeatMode: state.queue.repeatMode,
-          artUrl: artUrl,
+    final mprisChanged =
+        forceDiscord ||
+        trackChanged ||
+        playingChanged ||
+        volumeChanged ||
+        shuffleChanged ||
+        repeatChanged ||
+        durationChanged ||
+        jumped;
+    if (mprisChanged) {
+      unawaited(
+        _mpris.updateSnapshot(
+          MprisPlayerSnapshot(
+            track: track,
+            playing: state.playing,
+            position: state.position,
+            duration: state.duration,
+            volume: state.volume,
+            shuffled: state.queue.shuffled,
+            repeatMode: state.queue.repeatMode,
+            artUrl: artUrl,
+          ),
+          seeked: jumped || trackChanged,
         ),
-        seeked: jumped || trackChanged,
-      ),
-    );
+      );
+    }
 
     if (playingChanged || forceDiscord) {
       unawaited(_wakeLock.setActive(_wakeLockEnabled && state.playing));
@@ -216,10 +242,22 @@ class DesktopIntegrationCoordinator {
   }
 
   String? _resolveArtUrl(Track? track) {
-    if (track == null || track.coverArt.isEmpty) return null;
+    if (track == null || track.coverArt.isEmpty) {
+      _cachedArtServerId = null;
+      _cachedArtTrackId = null;
+      _cachedArtUrl = null;
+      return null;
+    }
     final srv = getActiveServer();
     if (srv == null) return null;
-    return buildCoverArtUri(srv, track.coverArt, size: 512)?.toString();
+    if (_cachedArtServerId == srv.id && _cachedArtTrackId == track.id) {
+      return _cachedArtUrl;
+    }
+    final resolved = buildCoverArtUri(srv, track.coverArt, size: 512)?.toString();
+    _cachedArtServerId = srv.id;
+    _cachedArtTrackId = track.id;
+    _cachedArtUrl = resolved;
+    return resolved;
   }
 
   /// Shuts down all desktop integrations cleanly.

@@ -686,6 +686,13 @@ class _CandidateSummaryCard extends StatelessWidget {
                       ? Image.network(
                           candidate.coverUrl,
                           fit: BoxFit.cover,
+                          cacheWidth:
+                              (56 * MediaQuery.devicePixelRatioOf(context))
+                                  .round(),
+                          cacheHeight:
+                              (56 * MediaQuery.devicePixelRatioOf(context))
+                                  .round(),
+                          gaplessPlayback: true,
                           errorBuilder: (_, _, _) => _ArtPlaceholder(),
                         )
                       : const _ArtPlaceholder(),
