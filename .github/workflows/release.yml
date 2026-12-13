@@ -116,6 +116,26 @@ jobs:
           name: dist-ios
           path: dist/*
 
+  build_macos:
+    needs: [meta, analyze_and_test]
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          channel: stable
+      - run: flutter pub get
+      - run: |
+          ver="${{ needs.meta.outputs.version }}"
+          flutter build macos --release --build-name="$ver"
+          mkdir -p dist
+          (cd build/macos/Build/Products/Release && zip -qry "$GITHUB_WORKSPACE/dist/kikite-v${ver}-macos.zip" Kikite.app)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dist-macos
+          path: dist/*
+
   build_linux:
     needs: [meta, analyze_and_test]
     runs-on: ubuntu-latest
@@ -223,7 +243,7 @@ jobs:
           labels: ${{ steps.meta.outputs.labels }}
 
   publish_release:
-    needs: [meta, build_android, build_ios, build_linux, build_windows, build_web]
+    needs: [meta, build_android, build_ios, build_macos, build_linux, build_windows, build_web]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5

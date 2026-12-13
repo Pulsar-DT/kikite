@@ -1,0 +1,75 @@
+import Cocoa
+import FlutterMacOS
+
+class MainFlutterWindow: NSWindow {
+  override func awakeFromNib() {
+    let flutterViewController = FlutterViewController()
+    let windowFrame = self.frame
+    self.contentViewController = flutterViewController
+    self.setFrame(windowFrame, display: true)
+    self.minSize = NSSize(width: 820, height: 560)
+    self.title = "Kikite"
+
+    RegisterGeneratedPlugins(registry: flutterViewController)
+
+    let windowChannel = FlutterMethodChannel(
+      name: "kikite/window",
+      binaryMessenger: flutterViewController.engine.binaryMessenger
+    )
+    windowChannel.setMethodCallHandler { [weak self] call, result in
+      guard let self = self else {
+        result(false)
+        return
+      }
+      switch call.method {
+      case "setFrameless":
+        let enabled = (call.arguments as? Bool) ?? false
+        if enabled {
+          self.styleMask.insert(.fullSizeContentView)
+          self.titleVisibility = .hidden
+          self.titlebarAppearsTransparent = true
+          self.standardWindowButton(.closeButton)?.isHidden = true
+          self.standardWindowButton(.miniaturizeButton)?.isHidden = true
+          self.standardWindowButton(.zoomButton)?.isHidden = true
+        } else {
+          self.styleMask.remove(.fullSizeContentView)
+          self.titleVisibility = .visible
+          self.titlebarAppearsTransparent = false
+          self.standardWindowButton(.closeButton)?.isHidden = false
+          self.standardWindowButton(.miniaturizeButton)?.isHidden = false
+          self.standardWindowButton(.zoomButton)?.isHidden = false
+        }
+        result(true)
+      case "startDrag":
+        if let event = NSApp.currentEvent {
+          self.performDrag(with: event)
+        }
+        result(true)
+      case "minimize":
+        self.miniaturize(nil)
+        result(true)
+      case "toggleMaximize":
+        self.zoom(nil)
+        result(true)
+      case "isMaximized":
+        result(self.isZoomed)
+      case "close":
+        self.performClose(nil)
+        result(true)
+      case "setFullscreen":
+        let enabled = (call.arguments as? Bool) ?? false
+        let isFs = self.styleMask.contains(.fullScreen)
+        if enabled != isFs {
+          self.toggleFullScreen(nil)
+        }
+        result(true)
+      case "isFullscreen":
+        result(self.styleMask.contains(.fullScreen))
+      default:
+        result(FlutterMethodNotImplemented)
+      }
+    }
+
+    super.awakeFromNib()
+  }
+}

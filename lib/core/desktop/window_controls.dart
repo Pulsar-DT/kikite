@@ -5,15 +5,16 @@ import 'package:flutter/services.dart';
 
 /// Native desktop window control bridge (`kikite/window` method channel).
 ///
-/// Supports Linux (`linux/runner/my_application.cc`) and Windows
-/// (`windows/runner/flutter_window.cpp` / `win32_window.cpp`). All methods are
+/// Supports Linux (`linux/runner/my_application.cc`), Windows
+/// (`windows/runner/flutter_window.cpp` / `win32_window.cpp`), and macOS
+/// (`macos/Runner/MainFlutterWindow.swift`). All methods are
 /// safe no-ops on unsupported platforms and in headless widget tests.
 abstract final class DesktopWindow {
   static const MethodChannel _channel = MethodChannel('kikite/window');
 
   /// Whether native frameless/window controls are supported on this platform.
   static bool get isSupported =>
-      !kIsWeb && (Platform.isLinux || Platform.isWindows);
+      !kIsWeb && (Platform.isLinux || Platform.isWindows || Platform.isMacOS);
 
   /// Toggles OS window decorations (frameless mode).
   static Future<void> setFrameless(bool enabled) async {
