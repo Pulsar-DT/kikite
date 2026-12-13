@@ -7,6 +7,8 @@ import 'package:http/http.dart' as http;
 
 import '../logging/app_logger.dart';
 import '../mix/mix_engine.dart';
+import '../sessions/session_sse_client.dart';
+import '../sessions/shared_session_models.dart';
 import 'onzoku_models.dart';
 import 'subsonic_auth.dart';
 import 'subsonic_models.dart';
@@ -2096,6 +2098,209 @@ class SubsonicClient {
   Future<OnzokuSonicStatus> stopSonicAnalysis() async {
     final data = await _callOnzokuJson('POST', 'onzoku/sonic/stop');
     return _parseSonicStatus(data);
+  }
+
+  // ---------------------------------------------------------------------------
+  // Onzoku Shared Listening Sessions
+  // ---------------------------------------------------------------------------
+
+  /// Fetches a single track by ID via `/rest/getSong.view`.
+  Future<Track> getSong(String id) async {
+    final env = await call('getSong', params: {'id': id});
+    final box = env['song'] as Map<String, dynamic>?;
+    if (box == null) {
+      throw const SubsonicException(code: 70, message: 'Song not found');
+    }
+    return Track.fromJson(box);
+  }
+
+  /// Lists active listening sessions owned by or joined by the current user
+  /// (`GET /rest/onzoku/sessions`).
+  Future<SessionListResponse> listSharedSessions() async {
+    final data = await _callOnzokuJson('GET', 'onzoku/sessions');
+    return SessionListResponse.fromJson(data);
+  }
+
+  /// Creates a new shared listening session (or updates an existing session
+  /// owned by this device) via `POST /rest/onzoku/sessions/create`.
+  Future<SessionResponse> createSharedSession({
+    required String deviceId,
+    required String deviceName,
+    required String platform,
+    String? name,
+    List<SessionAudioOutput> audioOutputs = const [],
+    String activeOutputId = '',
+    List<String>? queue,
+    int? currentIndex,
+    bool? playing,
+    int? positionMs,
+    bool? shuffle,
+    String? repeatMode,
+    double? volume,
+    bool? allowOthers,
+  }) async {
+    final data = await _callOnzokuJson(
+      'POST',
+      'onzoku/sessions/create',
+      jsonBody: {
+        if (name != null && name.isNotEmpty) 'name': name,
+        'deviceId': deviceId,
+        'deviceName': deviceName,
+        'platform': platform,
+        'audioOutputs': [for (final o in audioOutputs) o.toJson()],
+        if (activeOutputId.isNotEmpty) 'activeOutputId': activeOutputId,
+        'queue': ?queue,
+        'currentIndex': ?currentIndex,
+        'playing': ?playing,
+        'positionMs': ?positionMs,
+        'shuffle': ?shuffle,
+        if (repeatMode != null && repeatMode.isNotEmpty)
+          'repeatMode': repeatMode,
+        'volume': ?volume,
+        'allowOthers': ?allowOthers,
+      },
+    );
+    return SessionResponse.fromJson(data);
+  }
+
+  /// Joins an existing listening session by [sessionId] or [joinCode] via
+  /// `POST /rest/onzoku/sessions/join`.
+  Future<SessionResponse> joinSharedSession({
+    String? sessionId,
+    String? joinCode,
+    required String deviceId,
+    required String deviceName,
+    required String platform,
+    List<SessionAudioOutput> audioOutputs = const [],
+    String activeOutputId = '',
+    double? volume,
+  }) async {
+    final data = await _callOnzokuJson(
+      'POST',
+      'onzoku/sessions/join',
+      jsonBody: {
+        if (sessionId != null && sessionId.isNotEmpty) 'sessionId': sessionId,
+        if (joinCode != null && joinCode.isNotEmpty) 'joinCode': joinCode,
+        'deviceId': deviceId,
+        'deviceName': deviceName,
+        'platform': platform,
+        'audioOutputs': [for (final o in audioOutputs) o.toJson()],
+        if (activeOutputId.isNotEmpty) 'activeOutputId': activeOutputId,
+        'volume': ?volume,
+      },
+    );
+    return SessionResponse.fromJson(data);
+  }
+
+  /// Leaves a listening session (`POST /rest/onzoku/sessions/leave`).
+  Future<SessionLeaveResponse> leaveSharedSession({
+    required String sessionId,
+    required String deviceId,
+  }) async {
+    final data = await _callOnzokuJson(
+      'POST',
+      'onzoku/sessions/leave',
+      jsonBody: {
+        'sessionId': sessionId,
+        'deviceId': deviceId,
+      },
+    );
+    return SessionLeaveResponse.fromJson(data);
+  }
+
+  /// Sends a playback, queue, output, volume, shareability, or heartbeat
+  /// command to a shared session (`POST /rest/onzoku/sessions/command`).
+  Future<SessionResponse> sendSharedSessionCommand({
+    required String sessionId,
+    required String command,
+    int? positionMs,
+    int? index,
+    int? fromIndex,
+    int? toIndex,
+    List<String>? trackIds,
+    int? currentIndex,
+    bool? playing,
+    String? mode,
+    bool? shuffle,
+    String? repeatMode,
+    String? targetDeviceId,
+    bool? exclusive,
+    bool? active,
+    String? audioOutputId,
+    double? volume,
+    bool? allowOthers,
+    String? deviceId,
+    String? deviceName,
+    List<SessionAudioOutput>? audioOutputs,
+    String? activeOutputId,
+  }) async {
+    final data = await _callOnzokuJson(
+      'POST',
+      'onzoku/sessions/command',
+      jsonBody: {
+        'sessionId': sessionId,
+        'command': command,
+        'positionMs': ?positionMs,
+        'index': ?index,
+        'fromIndex': ?fromIndex,
+        'toIndex': ?toIndex,
+        'trackIds': ?trackIds,
+        'currentIndex': ?currentIndex,
+        'playing': ?playing,
+        if (mode != null && mode.isNotEmpty) 'mode': mode,
+        'shuffle': ?shuffle,
+        if (repeatMode != null && repeatMode.isNotEmpty)
+          'repeatMode': repeatMode,
+        if (targetDeviceId != null && targetDeviceId.isNotEmpty)
+          'targetDeviceId': targetDeviceId,
+        'exclusive': ?exclusive,
+        'active': ?active,
+        if (audioOutputId != null && audioOutputId.isNotEmpty)
+          'audioOutputId': audioOutputId,
+        'volume': ?volume,
+        'allowOthers': ?allowOthers,
+        if (deviceId != null && deviceId.isNotEmpty) 'deviceId': deviceId,
+        if (deviceName != null && deviceName.isNotEmpty)
+          'deviceName': deviceName,
+        if (audioOutputs != null)
+          'audioOutputs': [for (final o in audioOutputs) o.toJson()],
+        if (activeOutputId != null && activeOutputId.isNotEmpty)
+          'activeOutputId': activeOutputId,
+      },
+    );
+    return SessionResponse.fromJson(data);
+  }
+
+  /// Builds the authenticated SSE stream URI for `/rest/onzoku/sessions/events`.
+  Uri buildSharedSessionEventsUri(String sessionId, {String? deviceId}) {
+    final base = normalizeServerUrl(server.baseUrl);
+    if (base.isEmpty) {
+      throw const SubsonicException(
+        code: 0,
+        message: 'Server URL is empty',
+        isNetworkError: true,
+      );
+    }
+    final baseUri = Uri.parse(base);
+    return baseUri.replace(
+      path: '${baseUri.path}/rest/onzoku/sessions/events',
+      queryParameters: buildAuthParams(
+        server,
+        extra: {
+          'sessionId': sessionId,
+          if (deviceId != null && deviceId.isNotEmpty) 'deviceId': deviceId,
+        },
+      ),
+    );
+  }
+
+  /// Opens the cross-platform SSE event stream for [sessionId].
+  Stream<SessionSseEvent> openSharedSessionEvents(
+    String sessionId, {
+    String? deviceId,
+  }) {
+    final uri = buildSharedSessionEventsUri(sessionId, deviceId: deviceId);
+    return openSessionSseStream(uri);
   }
 }
 

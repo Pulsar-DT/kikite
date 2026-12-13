@@ -19,6 +19,7 @@ import '../../core/theme/tokens.dart';
 import '../../core/theme/widgets.dart';
 import '../../core/web/web_platform.dart';
 import '../playlists/playlist_dialogs.dart';
+import '../sessions/sessions_sheet.dart';
 import '../shares/shares_sheet.dart';
 import 'expanded_player_screen.dart';
 
@@ -666,6 +667,37 @@ class MiniPlayerBar extends ConsumerWidget {
                       ),
                     ),
                     const SizedBox(width: 4),
+                    Consumer(
+                      builder: (context, ref, _) {
+                        final sessionInfo = ref.watch(
+                          sharedSessionProvider.select(
+                            (s) => (
+                              supported: s.supported,
+                              highlight: s.isHighlightActive,
+                              isRemote: s.isRemoteControlling,
+                              remoteName: s.primaryRemoteOutputDevice?.name,
+                            ),
+                          ),
+                        );
+                        if (!sessionInfo.supported) {
+                          return const SizedBox.shrink();
+                        }
+                        return IconButton(
+                          tooltip: sessionInfo.isRemote &&
+                                  sessionInfo.remoteName != null
+                              ? 'Controlling ${sessionInfo.remoteName}'
+                              : 'Listening session',
+                          visualDensity: VisualDensity.compact,
+                          onPressed: () =>
+                              unawaited(showSessionsSheet(context, ref)),
+                          icon: Icon(
+                            LucideIcons.monitorSpeaker,
+                            size: 16,
+                            color: sessionInfo.highlight ? c.accent : c.dim,
+                          ),
+                        );
+                      },
+                    ),
                     IconButton(
                       tooltip: isWideDesktop
                           ? (rightPanelOpen

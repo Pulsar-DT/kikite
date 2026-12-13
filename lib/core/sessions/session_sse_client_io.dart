@@ -1,0 +1,70 @@
+import 'dart:async';
+import 'dart:convert';
+
+import 'package:http/http.dart' as http;
+
+import 'shared_session_models.dart';
+
+/// IO implementation of SSE streaming using `http.Client.send`.
+Stream<SessionSseEvent> openSessionSseStream(
+  Uri uri, {
+  http.Client? httpClient,
+}) {
+  late StreamController<SessionSseEvent> controller;
+  http.Client? ownedClient;
+  StreamSubscription<SessionSseEvent>? sub;
+  var cancelled = false;
+
+  void cleanup() {
+    cancelled = true;
+    unawaited(sub?.cancel());
+    sub = null;
+    ownedClient?.close();
+    ownedClient = null;
+  }
+
+  controller = StreamController<SessionSseEvent>(
+    onListen: () {
+      unawaited(() async {
+        final client = httpClient ?? (ownedClient = http.Client());
+        try {
+          final req = http.Request('GET', uri)
+            ..headers['Accept'] = 'text/event-stream'
+            ..headers['Cache-Control'] = 'no-cache';
+          final resp = await client.send(req);
+          if (cancelled) return;
+          if (resp.statusCode != 200) {
+            controller.addError(
+              StateError('SSE HTTP ${resp.statusCode}'),
+            );
+            await controller.close();
+            return;
+          }
+          final lines = resp.stream
+              .transform(utf8.decoder)
+              .transform(const LineSplitter());
+          sub = parseSessionSseLineStream(lines).listen(
+            (event) {
+              if (!controller.isClosed) controller.add(event);
+            },
+            onError: (Object err, StackTrace st) {
+              if (!controller.isClosed) controller.addError(err, st);
+            },
+            onDone: () {
+              if (!controller.isClosed) unawaited(controller.close());
+            },
+            cancelOnError: false,
+          );
+        } catch (err, st) {
+          if (!cancelled && !controller.isClosed) {
+            controller.addError(err, st);
+            await controller.close();
+          }
+        }
+      }());
+    },
+    onCancel: cleanup,
+  );
+
+  return controller.stream;
+}

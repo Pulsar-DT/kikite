@@ -22,6 +22,7 @@ import '../features/player/lyrics_view.dart';
 import '../features/player/player_widgets.dart';
 import '../features/playlists/playlist_dialogs.dart';
 import '../features/search/command_palette.dart';
+import '../features/sessions/sessions_sheet.dart';
 import 'providers.dart';
 import 'router.dart';
 
@@ -392,6 +393,16 @@ class _AppShellState extends ConsumerState<AppShell> {
         ),
       ),
     );
+    final sessionInfo = ref.watch(
+      sharedSessionProvider.select(
+        (s) => (
+          supported: s.supported,
+          highlight: s.isHighlightActive,
+          isRemote: s.isRemoteControlling,
+          remoteName: s.primaryRemoteOutputDevice?.name,
+        ),
+      ),
+    );
     final isDeviceOffline = ref.watch(isDeviceOfflineProvider);
     final availableUpdate = kIsWeb
         ? null
@@ -583,6 +594,7 @@ class _AppShellState extends ConsumerState<AppShell> {
                   ],
                 ),
               ),
+              const SessionStatusStrip(),
               const MiniPlayerBar(),
             ],
           ),
@@ -656,6 +668,18 @@ class _AppShellState extends ConsumerState<AppShell> {
                   size: 19,
                 ),
               ),
+            if (sessionInfo.supported)
+              IconButton(
+                tooltip: sessionInfo.isRemote && sessionInfo.remoteName != null
+                    ? 'Controlling ${sessionInfo.remoteName}'
+                    : 'Listening session',
+                onPressed: () => unawaited(showSessionsSheet(context, ref)),
+                icon: Icon(
+                  LucideIcons.monitorSpeaker,
+                  size: 20,
+                  color: sessionInfo.highlight ? c.accent : null,
+                ),
+              ),
             if (castInfo.supported)
               IconButton(
                 tooltip: castInfo.connected && castInfo.deviceName != null
@@ -685,6 +709,7 @@ class _AppShellState extends ConsumerState<AppShell> {
                 deviceName: castInfo.deviceName ?? 'Chromecast',
                 onTap: () => unawaited(showCastSheet(context, ref)),
               ),
+            const SessionStatusStrip(),
             const MiniPlayerCard(),
           ],
         ),

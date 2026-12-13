@@ -18,6 +18,7 @@ import '../../core/theme/display_topology.dart';
 import '../../core/theme/haptics.dart';
 import '../../core/theme/tokens.dart';
 import '../../core/theme/widgets.dart';
+import '../sessions/sessions_sheet.dart';
 import '../shares/shares_sheet.dart';
 import 'cast_sheet.dart';
 import 'lyrics_view.dart';
@@ -1396,6 +1397,27 @@ class _TabletopSplitBody extends ConsumerWidget {
                                   : c.text.withValues(alpha: 0.8),
                             ),
                           ),
+                          if (ref.watch(
+                            sharedSessionProvider.select((s) => s.supported),
+                          ))
+                            IconButton(
+                              tooltip: 'Listening session',
+                              onPressed: () {
+                                AppHaptics.light();
+                                unawaited(showSessionsSheet(context, ref));
+                              },
+                              icon: Icon(
+                                LucideIcons.monitorSpeaker,
+                                size: 21,
+                                color: ref.watch(
+                                  sharedSessionProvider.select(
+                                    (s) => s.isHighlightActive,
+                                  ),
+                                )
+                                    ? dynamicAccent
+                                    : c.text.withValues(alpha: 0.8),
+                              ),
+                            ),
                           if (castSupported)
                             IconButton(
                               tooltip: 'Cast',
@@ -1558,6 +1580,28 @@ class _CompactCoverBody extends ConsumerWidget {
                       color: c.text.withValues(alpha: 0.8),
                     ),
                   ),
+                  if (ref.watch(
+                    sharedSessionProvider.select((s) => s.supported),
+                  ))
+                    IconButton(
+                      tooltip: 'Listening session',
+                      onPressed: () {
+                        AppHaptics.light();
+                        unawaited(showSessionsSheet(context, ref));
+                      },
+                      icon: Icon(
+                        LucideIcons.monitorSpeaker,
+                        size: 21,
+                        color:
+                            ref.watch(
+                              sharedSessionProvider.select(
+                                (s) => s.isHighlightActive,
+                              ),
+                            )
+                            ? dynamicAccent
+                            : c.text.withValues(alpha: 0.8),
+                      ),
+                    ),
                   if (ref.watch(castProvider.select((s) => s.isSupported)))
                     IconButton(
                       tooltip: 'Cast',
@@ -4588,6 +4632,30 @@ class _DockedBottomTransportBar extends ConsumerWidget {
                       child: Row(
                         mainAxisAlignment: MainAxisAlignment.end,
                         children: [
+                          if (ref.watch(
+                            sharedSessionProvider.select((s) => s.supported),
+                          )) ...[
+                            IconButton(
+                              tooltip: 'Listening session',
+                              visualDensity: VisualDensity.compact,
+                              onPressed: () {
+                                AppHaptics.light();
+                                unawaited(showSessionsSheet(context, ref));
+                              },
+                              icon: Icon(
+                                LucideIcons.monitorSpeaker,
+                                size: 18,
+                                color: ref.watch(
+                                  sharedSessionProvider.select(
+                                    (s) => s.isHighlightActive,
+                                  ),
+                                )
+                                    ? dynamicAccent
+                                    : c.text.withValues(alpha: 0.76),
+                              ),
+                            ),
+                            const SizedBox(width: 4),
+                          ],
                           if (castInfo.supported) ...[
                             IconButton(
                               tooltip: 'Cast',

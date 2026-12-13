@@ -1,0 +1,730 @@
+import 'dart:async';
+
+import 'package:flutter/services.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
+import 'package:material_ui/material_ui.dart';
+
+import '../../app/providers.dart';
+import '../../core/sessions/shared_session_controller.dart';
+import '../../core/sessions/shared_session_models.dart';
+import '../../core/theme/haptics.dart';
+import '../../core/theme/tokens.dart';
+
+/// Opens the Listening Sessions modal dialog (desktop/wide) or bottom sheet (mobile).
+Future<void> showSessionsSheet(BuildContext context, WidgetRef ref) {
+  final isWide = MediaQuery.sizeOf(context).width >= AppLayoutClass.compactMax;
+  if (isWide) {
+    return showDialog<void>(
+      context: context,
+      builder: (ctx) => Dialog(
+        backgroundColor: ctx.colors.elevated,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(AppTokens.radiusXl),
+        ),
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 460, maxHeight: 620),
+          child: const _SessionsSheetBody(isDialog: true),
+        ),
+      ),
+    );
+  }
+  return showModalBottomSheet<void>(
+    context: context,
+    isScrollControlled: true,
+    backgroundColor: context.colors.elevated,
+    shape: const RoundedRectangleBorder(
+      borderRadius: BorderRadius.vertical(
+        top: Radius.circular(AppTokens.radiusXl),
+      ),
+    ),
+    builder: (ctx) => Padding(
+      padding: EdgeInsets.only(bottom: MediaQuery.viewInsetsOf(ctx).bottom),
+      child: const SafeArea(child: _SessionsSheetBody(isDialog: false)),
+    ),
+  );
+}
+
+/// Subtle strip attached above the mini-player / desktop player bar.
+/// Completely hidden during normal solo listening.
+class SessionStatusStrip extends ConsumerWidget {
+  const SessionStatusStrip({super.key});
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final s = ref.watch(sharedSessionProvider);
+    if (!s.supported || !s.shouldShowStatusStrip) {
+      return const SizedBox.shrink();
+    }
+    final c = context.colors;
+    final ctrl = ref.read(sharedSessionControllerProvider);
+    final isRemote = s.isRemoteControlling;
+    final remoteName = s.primaryRemoteOutputDevice?.name ?? s.session?.name ?? 'device';
+    final count = s.session?.devices.length ?? 0;
+
+    return Material(
+      color: c.accent.withValues(alpha: 0.12),
+      child: InkWell(
+        onTap: () => unawaited(showSessionsSheet(context, ref)),
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
+          decoration: BoxDecoration(
+            border: Border(
+              top: BorderSide(color: c.accent.withValues(alpha: 0.28)),
+            ),
+          ),
+          child: Row(
+            children: [
+              Icon(
+                isRemote ? LucideIcons.monitorSpeaker : LucideIcons.users,
+                size: 14,
+                color: c.accent,
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  isRemote
+                      ? 'Controlling "$remoteName"'
+                      : 'Listening together ($count devices)',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: 12,
+                    fontWeight: FontWeight.w600,
+                    color: c.accent,
+                  ),
+                ),
+              ),
+              if (isRemote)
+                TextButton(
+                  style: TextButton.styleFrom(
+                    visualDensity: VisualDensity.compact,
+                    padding: const EdgeInsets.symmetric(horizontal: 8),
+                    minimumSize: const Size(0, 26),
+                    tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                    foregroundColor: c.accent,
+                  ),
+                  onPressed: () {
+                    AppHaptics.light();
+                    unawaited(ctrl.leaveSession());
+                  },
+                  child: const Text(
+                    'Leave',
+                    style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600),
+                  ),
+                )
+              else
+                Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text(
+                      'Session',
+                      style: TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w600,
+                        color: c.accent,
+                      ),
+                    ),
+                    const SizedBox(width: 2),
+                    Icon(LucideIcons.chevronRight, size: 14, color: c.accent),
+                  ],
+                ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _SessionsSheetBody extends ConsumerStatefulWidget {
+  const _SessionsSheetBody({required this.isDialog});
+
+  final bool isDialog;
+
+  @override
+  ConsumerState<_SessionsSheetBody> createState() => _SessionsSheetBodyState();
+}
+
+class _SessionsSheetBodyState extends ConsumerState<_SessionsSheetBody> {
+  final TextEditingController _codeCtrl = TextEditingController();
+  bool _joiningCode = false;
+  bool _copiedCode = false;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      unawaited(ref.read(sharedSessionControllerProvider).refreshSessions());
+    });
+  }
+
+  @override
+  void dispose() {
+    _codeCtrl.dispose();
+    super.dispose();
+  }
+
+  Future<void> _submitJoinCode() async {
+    final code = _codeCtrl.text.trim().toUpperCase();
+    if (code.isEmpty || _joiningCode) return;
+    setState(() => _joiningCode = true);
+    AppHaptics.medium();
+    final ok = await ref
+        .read(sharedSessionControllerProvider)
+        .joinSession(joinCode: code);
+    if (!mounted) return;
+    setState(() => _joiningCode = false);
+    if (ok) {
+      _codeCtrl.clear();
+    }
+  }
+
+  Future<void> _copyJoinCode(String code) async {
+    await Clipboard.setData(ClipboardData(text: code));
+    AppHaptics.light();
+    if (!mounted) return;
+    setState(() => _copiedCode = true);
+    Future.delayed(const Duration(seconds: 2), () {
+      if (mounted) setState(() => _copiedCode = false);
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.colors;
+    final state = ref.watch(sharedSessionProvider);
+    final ctrl = ref.read(sharedSessionControllerProvider);
+    final playbackCtrl = ref.read(playbackControllerProvider);
+    final session = state.session;
+    final myDevice = state.myDevice;
+    final otherSessions = [
+      for (final s in state.availableSessions)
+        if (s.id != session?.id) s,
+    ];
+
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(
+        AppTokens.spaceLg,
+        AppTokens.spaceMd,
+        AppTokens.spaceLg,
+        AppTokens.spaceLg,
+      ),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            children: [
+              Icon(LucideIcons.monitorSpeaker, size: 18, color: c.accent),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  'Listening session',
+                  style: Theme.of(context).textTheme.titleMedium,
+                ),
+              ),
+              if (state.loadingSessions)
+                const SizedBox(
+                  width: 16,
+                  height: 16,
+                  child: CircularProgressIndicator(strokeWidth: 2),
+                )
+              else
+                IconButton(
+                  tooltip: 'Refresh sessions',
+                  visualDensity: VisualDensity.compact,
+                  onPressed: () => unawaited(ctrl.refreshSessions()),
+                  icon: Icon(LucideIcons.refreshCw, size: 15, color: c.dim),
+                ),
+              if (widget.isDialog)
+                IconButton(
+                  tooltip: 'Close',
+                  visualDensity: VisualDensity.compact,
+                  onPressed: () => Navigator.of(context).pop(),
+                  icon: const Icon(LucideIcons.x, size: 16),
+                ),
+            ],
+          ),
+          if (state.lastError != null) ...[
+            const SizedBox(height: AppTokens.spaceSm),
+            Text(
+              state.lastError!,
+              style: TextStyle(color: c.err, fontSize: 12.5),
+            ),
+          ],
+          const SizedBox(height: AppTokens.spaceSm),
+          Divider(height: 1, color: c.line),
+          Flexible(
+            child: SingleChildScrollView(
+              padding: const EdgeInsets.only(top: AppTokens.spaceMd),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  if (session != null) ...[
+                    _SectionLabel('Audio outputs'),
+                    const SizedBox(height: 6),
+                    for (var i = 0; i < session.devices.length; i++) ...[
+                      if (i > 0) Divider(height: 1, color: c.line),
+                      _SessionDeviceRow(
+                        device: session.devices[i],
+                        isSelf: session.devices[i].deviceId == state.deviceId,
+                        myUsername: myDevice?.username ?? '',
+                        onSelectDevice: () {
+                          AppHaptics.medium();
+                          unawaited(
+                            ctrl.selectOutputDevice(session.devices[i].deviceId),
+                          );
+                        },
+                        onSelectAudioOutput: (outputId) {
+                          AppHaptics.light();
+                          unawaited(
+                            ctrl.selectOutputDevice(
+                              session.devices[i].deviceId,
+                              audioOutputId: outputId,
+                            ),
+                          );
+                        },
+                      ),
+                    ],
+                    if (myDevice != null &&
+                        (session.devices.length > 1 || !myDevice.isOutputActive)) ...[
+                      Divider(height: 1, color: c.line),
+                      SwitchListTile(
+                        contentPadding: EdgeInsets.zero,
+                        dense: true,
+                        value: myDevice.isOutputActive,
+                        secondary: Icon(
+                          LucideIcons.headphones,
+                          size: 16,
+                          color: myDevice.isOutputActive ? c.accent : c.dim,
+                        ),
+                        title: const Text(
+                          'Listen here',
+                          style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w500),
+                        ),
+                        subtitle: Text(
+                          'Play synchronized audio on this device too',
+                          style: TextStyle(fontSize: 12, color: c.dim),
+                        ),
+                        onChanged: (_) {
+                          AppHaptics.light();
+                          unawaited(ctrl.toggleListenHere());
+                        },
+                      ),
+                    ],
+                    if (state.isRemoteControlling &&
+                        state.primaryRemoteOutputDevice != null) ...[
+                      Divider(height: 1, color: c.line),
+                      Padding(
+                        padding: const EdgeInsets.symmetric(vertical: 6),
+                        child: Row(
+                          children: [
+                            Icon(LucideIcons.volume2, size: 16, color: c.dim),
+                            const SizedBox(width: 8),
+                            Expanded(
+                              child: Slider(
+                                value: state.remoteVolume.clamp(0.0, 1.0),
+                                onChanged: (v) =>
+                                    unawaited(playbackCtrl.setVolume(v)),
+                              ),
+                            ),
+                            SizedBox(
+                              width: 36,
+                              child: Text(
+                                '${(state.remoteVolume * 100).round()}%',
+                                textAlign: TextAlign.end,
+                                style: TextStyle(fontSize: 12, color: c.dim),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ],
+                    if (state.isOwner) ...[
+                      Divider(height: 1, color: c.line),
+                      SwitchListTile(
+                        contentPadding: EdgeInsets.zero,
+                        dense: true,
+                        value: session.allowOthers,
+                        secondary: Icon(
+                          LucideIcons.share2,
+                          size: 16,
+                          color: session.allowOthers ? c.accent : c.dim,
+                        ),
+                        title: const Text(
+                          'Share session (Listen-Along)',
+                          style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w500),
+                        ),
+                        subtitle: Text(
+                          'Allow other users on this server to join with a code',
+                          style: TextStyle(fontSize: 12, color: c.dim),
+                        ),
+                        onChanged: (v) {
+                          AppHaptics.light();
+                          unawaited(ctrl.setShareable(v));
+                        },
+                      ),
+                      if (session.allowOthers && session.joinCode.isNotEmpty)
+                        Padding(
+                          padding: const EdgeInsets.only(bottom: 10),
+                          child: Row(
+                            children: [
+                              Text(
+                                'Join code',
+                                style: TextStyle(fontSize: 12.5, color: c.dim),
+                              ),
+                              const SizedBox(width: 12),
+                              Text(
+                                session.joinCode,
+                                style: TextStyle(
+                                  fontFamily: 'monospace',
+                                  fontSize: 16,
+                                  fontWeight: FontWeight.w700,
+                                  letterSpacing: 2.5,
+                                  color: c.text,
+                                ),
+                              ),
+                              const Spacer(),
+                              TextButton.icon(
+                                onPressed: () => _copyJoinCode(session.joinCode),
+                                icon: Icon(
+                                  _copiedCode
+                                      ? LucideIcons.check
+                                      : LucideIcons.copy,
+                                  size: 14,
+                                ),
+                                label: Text(_copiedCode ? 'Copied' : 'Copy'),
+                              ),
+                            ],
+                          ),
+                        ),
+                    ],
+                    if (session.devices.length > 1 || state.isRemoteControlling) ...[
+                      Divider(height: 1, color: c.line),
+                      Align(
+                        alignment: Alignment.centerLeft,
+                        child: TextButton.icon(
+                          style: TextButton.styleFrom(
+                            foregroundColor: c.err,
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 4,
+                              vertical: 8,
+                            ),
+                          ),
+                          onPressed: () async {
+                            AppHaptics.medium();
+                            await ctrl.leaveSession();
+                            if (context.mounted) Navigator.of(context).pop();
+                          },
+                          icon: const Icon(LucideIcons.logOut, size: 15),
+                          label: const Text('Leave session'),
+                        ),
+                      ),
+                    ],
+                    const SizedBox(height: AppTokens.spaceMd),
+                    Divider(height: 1, color: c.line),
+                    const SizedBox(height: AppTokens.spaceMd),
+                  ],
+                  if (otherSessions.isNotEmpty) ...[
+                    _SectionLabel('Active sessions'),
+                    const SizedBox(height: 6),
+                    for (var i = 0; i < otherSessions.length; i++) ...[
+                      if (i > 0) Divider(height: 1, color: c.line),
+                      _AvailableSessionRow(
+                        session: otherSessions[i],
+                        ctrl: ctrl,
+                        onJoin: () async {
+                          AppHaptics.medium();
+                          final ok = await ctrl.joinSession(
+                            sessionId: otherSessions[i].id,
+                          );
+                          if (ok && context.mounted) {
+                            Navigator.of(context).pop();
+                          }
+                        },
+                      ),
+                    ],
+                    const SizedBox(height: AppTokens.spaceMd),
+                    Divider(height: 1, color: c.line),
+                    const SizedBox(height: AppTokens.spaceMd),
+                  ] else if (session == null && !state.loadingSessions) ...[
+                    Padding(
+                      padding: const EdgeInsets.only(bottom: AppTokens.spaceMd),
+                      child: Text(
+                        'Start playing on any device to create a live listening session automatically, or join one with a code below.',
+                        style: TextStyle(fontSize: 12.5, color: c.dim),
+                      ),
+                    ),
+                    Divider(height: 1, color: c.line),
+                    const SizedBox(height: AppTokens.spaceMd),
+                  ],
+                  _SectionLabel('Join with code'),
+                  const SizedBox(height: 8),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: TextField(
+                          controller: _codeCtrl,
+                          maxLength: 6,
+                          textCapitalization: TextCapitalization.characters,
+                          inputFormatters: [
+                            FilteringTextInputFormatter.allow(
+                              RegExp(r'[a-zA-Z0-9]'),
+                            ),
+                          ],
+                          decoration: const InputDecoration(
+                            hintText: 'K7M9P2',
+                            counterText: '',
+                            isDense: true,
+                            contentPadding: EdgeInsets.symmetric(
+                              horizontal: 12,
+                              vertical: 10,
+                            ),
+                          ),
+                          style: const TextStyle(
+                            fontFamily: 'monospace',
+                            letterSpacing: 2,
+                            fontWeight: FontWeight.w600,
+                          ),
+                          onSubmitted: (_) => unawaited(_submitJoinCode()),
+                        ),
+                      ),
+                      const SizedBox(width: 10),
+                      FilledButton(
+                        onPressed: _joiningCode
+                            ? null
+                            : () => unawaited(_submitJoinCode()),
+                        child: _joiningCode
+                            ? const SizedBox(
+                                width: 14,
+                                height: 14,
+                                child: CircularProgressIndicator(strokeWidth: 2),
+                              )
+                            : const Text('Join'),
+                      ),
+                    ],
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _SectionLabel extends StatelessWidget {
+  const _SectionLabel(this.text);
+
+  final String text;
+
+  @override
+  Widget build(BuildContext context) {
+    return Text(
+      text.toUpperCase(),
+      style: TextStyle(
+        fontSize: 11,
+        fontWeight: FontWeight.w700,
+        letterSpacing: 0.9,
+        color: context.colors.dim,
+      ),
+    );
+  }
+}
+
+class _SessionDeviceRow extends StatelessWidget {
+  const _SessionDeviceRow({
+    required this.device,
+    required this.isSelf,
+    required this.myUsername,
+    required this.onSelectDevice,
+    required this.onSelectAudioOutput,
+  });
+
+  final SessionDevice device;
+  final bool isSelf;
+  final String myUsername;
+  final VoidCallback onSelectDevice;
+  final ValueChanged<String> onSelectAudioOutput;
+
+  IconData _platformIcon(String platform) => switch (platform.toLowerCase()) {
+    'android' || 'ios' => LucideIcons.smartphone,
+    'web' => LucideIcons.globe,
+    'macos' || 'windows' || 'linux' => LucideIcons.monitor,
+    _ => LucideIcons.speaker,
+  };
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.colors;
+    final showUser =
+        device.username.isNotEmpty &&
+        myUsername.isNotEmpty &&
+        device.username != myUsername;
+    final subtitleParts = <String>[
+      if (isSelf) 'This device',
+      if (showUser) '@${device.username}',
+      if (device.isOutputActive) 'Playing audio' else 'Remote control',
+    ];
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        InkWell(
+          onTap: onSelectDevice,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(vertical: 10),
+            child: Row(
+              children: [
+                Icon(
+                  _platformIcon(device.platform),
+                  size: 18,
+                  color: device.isOutputActive ? c.accent : c.dim,
+                ),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        device.name,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontSize: 14,
+                          fontWeight: device.isOutputActive
+                              ? FontWeight.w700
+                              : FontWeight.w500,
+                          color: device.isOutputActive ? c.accent : c.text,
+                        ),
+                      ),
+                      const SizedBox(height: 1),
+                      Text(
+                        subtitleParts.join(' · '),
+                        style: TextStyle(fontSize: 12, color: c.dim),
+                      ),
+                    ],
+                  ),
+                ),
+                if (device.isOutputActive)
+                  Icon(LucideIcons.volume2, size: 16, color: c.accent),
+              ],
+            ),
+          ),
+        ),
+        if (device.audioOutputs.length > 1)
+          Padding(
+            padding: const EdgeInsets.only(left: 30, bottom: 8),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                for (final output in device.audioOutputs)
+                  InkWell(
+                    onTap: () => onSelectAudioOutput(output.id),
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(vertical: 5),
+                      child: Row(
+                        children: [
+                          Icon(
+                            device.activeOutputId == output.id
+                                ? LucideIcons.check
+                                : LucideIcons.speaker,
+                            size: 13,
+                            color: device.activeOutputId == output.id
+                                ? c.accent
+                                : c.faint,
+                          ),
+                          const SizedBox(width: 8),
+                          Expanded(
+                            child: Text(
+                              output.name,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                fontSize: 12.5,
+                                color: device.activeOutputId == output.id
+                                    ? c.text
+                                    : c.dim,
+                                fontWeight: device.activeOutputId == output.id
+                                    ? FontWeight.w600
+                                    : FontWeight.w400,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+              ],
+            ),
+          ),
+      ],
+    );
+  }
+}
+
+class _AvailableSessionRow extends StatelessWidget {
+  const _AvailableSessionRow({
+    required this.session,
+    required this.ctrl,
+    required this.onJoin,
+  });
+
+  final SharedSession session;
+  final SharedSessionController ctrl;
+  final VoidCallback onJoin;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.colors;
+    final trackId = session.currentTrackId;
+    final cached = trackId == null ? null : ctrl.cachedTrack(trackId);
+    final statusText = cached != null
+        ? '${cached.title}${cached.formattedArtist.isNotEmpty ? ' · ${cached.formattedArtist}' : ''}'
+        : (session.playing ? 'Playing' : 'Paused');
+
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 8),
+      child: Row(
+        children: [
+          Icon(LucideIcons.monitorSpeaker, size: 17, color: c.dim),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  session.name,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                    fontSize: 13.5,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+                Text(
+                  statusText,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(fontSize: 12, color: c.dim),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(width: 8),
+          OutlinedButton(
+            style: OutlinedButton.styleFrom(
+              visualDensity: VisualDensity.compact,
+              padding: const EdgeInsets.symmetric(horizontal: 12),
+            ),
+            onPressed: onJoin,
+            child: const Text('Join'),
+          ),
+        ],
+      ),
+    );
+  }
+}

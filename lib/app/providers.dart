@@ -35,6 +35,7 @@ import '../core/mobile/carplay_service.dart';
 import '../core/mobile/mobile_wake_lock_service.dart';
 import '../core/persistence/app_database.dart';
 import '../core/platform/app_icon_service.dart';
+import '../core/sessions/shared_session_controller.dart';
 import '../core/theme/ambience.dart';
 import '../core/theme/tokens.dart';
 import '../core/updates/update_checker.dart' hide compareSemver;
@@ -179,6 +180,8 @@ class SettingsState {
     this.expandedShowSidePanel = true,
     this.expandedDefaultPanelTab = 'lyrics',
     this.expandedShowVisualizer = false,
+    this.sessionDeviceId = '',
+    this.sessionDeviceName = '',
     this.loaded = false,
   });
 
@@ -236,6 +239,8 @@ class SettingsState {
   final bool expandedShowSidePanel;
   final String expandedDefaultPanelTab;
   final bool expandedShowVisualizer;
+  final String sessionDeviceId;
+  final String sessionDeviceName;
   final bool loaded;
 
   DiscordRpcConfig get discordRpcConfig => DiscordRpcConfig(
@@ -308,6 +313,8 @@ class SettingsState {
     bool? expandedShowSidePanel,
     String? expandedDefaultPanelTab,
     bool? expandedShowVisualizer,
+    String? sessionDeviceId,
+    String? sessionDeviceName,
     bool? loaded,
   }) => SettingsState(
     themeMode: themeMode ?? this.themeMode,
@@ -382,12 +389,16 @@ class SettingsState {
         expandedDefaultPanelTab ?? this.expandedDefaultPanelTab,
     expandedShowVisualizer:
         expandedShowVisualizer ?? this.expandedShowVisualizer,
+    sessionDeviceId: sessionDeviceId ?? this.sessionDeviceId,
+    sessionDeviceName: sessionDeviceName ?? this.sessionDeviceName,
     loaded: loaded ?? this.loaded,
   );
 }
 
 class SettingsNotifier extends Notifier<SettingsState> {
   static const _kTheme = 'appearance.theme';
+  static const _kSessionDeviceId = 'sessions.deviceId';
+  static const _kSessionDeviceName = 'sessions.deviceName';
   static const _kAccent = 'appearance.accent';
   static const _kDynamicAppIcon = 'appearance.dynamicAppIcon';
   static const _kAmbience = 'appearance.ambience';
@@ -501,6 +512,15 @@ class SettingsNotifier extends Notifier<SettingsState> {
     final rawExpandedTab = (map[_kExpandedDefaultPanelTab] ?? '').trim();
     final rawCustomRootUri = (map[_kDownloadsCustomRootUri] ?? '').trim();
     final rawCustomRootLabel = (map[_kDownloadsCustomRootLabel] ?? '').trim();
+    var sessionDeviceId = (map[_kSessionDeviceId] ?? '').trim();
+    if (sessionDeviceId.isEmpty) {
+      sessionDeviceId = generateSessionDeviceId();
+      unawaited(_persistSetting(_kSessionDeviceId, sessionDeviceId));
+    }
+    final rawSessionDeviceName = (map[_kSessionDeviceName] ?? '').trim();
+    final sessionDeviceName = rawSessionDeviceName.isEmpty
+        ? defaultSessionDeviceName()
+        : rawSessionDeviceName;
     state = SettingsState(
       themeMode: AppThemeMode.fromId(map[_kTheme]),
       accent: accent,
@@ -579,6 +599,8 @@ class SettingsNotifier extends Notifier<SettingsState> {
       expandedDefaultPanelTab:
           rawExpandedTab == 'queue' ? 'queue' : 'lyrics',
       expandedShowVisualizer: map[_kExpandedShowVisualizer] == 'true',
+      sessionDeviceId: sessionDeviceId,
+      sessionDeviceName: sessionDeviceName,
       loaded: true,
     );
     unawaited(
@@ -738,6 +760,13 @@ class SettingsNotifier extends Notifier<SettingsState> {
     await _persistSetting(_kAudioDeviceId, normalized);
     if (!ref.mounted) return;
     await ref.read(playbackControllerProvider).setAudioDevice(normalized);
+  }
+
+  Future<void> setSessionDeviceName(String name) async {
+    final trimmed = name.trim();
+    final effective = trimmed.isEmpty ? defaultSessionDeviceName() : trimmed;
+    state = state.copyWith(sessionDeviceName: effective);
+    await _persistSetting(_kSessionDeviceName, trimmed);
   }
 
   Future<void> setEqualizerConfig(EqualizerConfig config) async {
@@ -2241,6 +2270,79 @@ final playbackControllerProvider = Provider<PlaybackController>((ref) {
   });
   return ctrl;
 });
+
+final sharedSessionControllerProvider = Provider<SharedSessionController>((ref) {
+  final playback = ref.watch(playbackControllerProvider);
+  final initialSettings = ref.read(settingsProvider);
+  final initialDeviceId = initialSettings.sessionDeviceId.isNotEmpty
+      ? initialSettings.sessionDeviceId
+      : generateSessionDeviceId();
+  final initialDeviceName = initialSettings.sessionDeviceName.isNotEmpty
+      ? initialSettings.sessionDeviceName
+      : defaultSessionDeviceName();
+
+  final ctrl = SharedSessionController(
+    getServer: () => ref.read(activeServerProvider),
+    getClient: () => ref.read(subsonicClientProvider),
+    isOnline: () {
+      if (ref.read(isDeviceOfflineProvider)) return false;
+      return ref.read(serversProvider).reachable;
+    },
+    getAudioOutputs: () => toSessionAudioOutputs(playback.audioDevices),
+    getActiveOutputId: () => playback.selectedAudioDeviceId,
+    deviceId: initialDeviceId,
+    deviceName: initialDeviceName,
+    logger: ref.read(appLoggerProvider),
+  );
+
+  playback.attachSharedSession(ctrl);
+  ctrl.syncServer(ref.read(activeServerProvider));
+
+  ref.listen<ServerConfig?>(activeServerProvider, (_, next) {
+    ctrl.syncServer(next);
+  });
+
+  ref.listen<SettingsState>(settingsProvider, (prev, next) {
+    if (prev?.sessionDeviceId != next.sessionDeviceId ||
+        prev?.sessionDeviceName != next.sessionDeviceName) {
+      ctrl.updateDeviceIdentity(
+        deviceId: next.sessionDeviceId,
+        deviceName: next.sessionDeviceName,
+      );
+    }
+  });
+
+  final audioDevicesSub = playback.audioDevicesStream.listen((_) {
+    if (ctrl.state.isInSession) {
+      unawaited(ctrl.sendHeartbeat());
+    }
+  });
+
+  ref.onDispose(() {
+    unawaited(audioDevicesSub.cancel());
+    playback.attachSharedSession(null);
+    ctrl.dispose();
+  });
+
+  return ctrl;
+});
+
+class SharedSessionNotifier extends Notifier<SharedSessionState> {
+  @override
+  SharedSessionState build() {
+    final ctrl = ref.watch(sharedSessionControllerProvider);
+    final sub = ctrl.stream.listen((next) {
+      state = next;
+    });
+    ref.onDispose(() => unawaited(sub.cancel()));
+    return ctrl.state;
+  }
+}
+
+final sharedSessionProvider =
+    NotifierProvider<SharedSessionNotifier, SharedSessionState>(
+      SharedSessionNotifier.new,
+    );
 
 String lyricsCacheKey(
   String trackId, {

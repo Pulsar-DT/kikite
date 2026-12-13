@@ -21,6 +21,7 @@ import '../../core/desktop/update_service.dart';
 import '../../core/downloads/download_folder_service.dart';
 import '../../core/downloads/download_storage.dart';
 import '../../core/lyrics/lyrics_engine.dart';
+import '../../core/sessions/shared_session_controller.dart';
 import '../../core/theme/tokens.dart';
 import '../../core/theme/widgets.dart';
 import '../../core/updates/update_checker.dart' hide compareSemver;
@@ -1265,6 +1266,33 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                           .read(settingsProvider.notifier)
                           .setAutoExtendEnabled(v),
                     ),
+                    Divider(height: 1, color: c.line),
+                    ListTile(
+                      leading: Icon(
+                        LucideIcons.monitorSpeaker,
+                        size: 18,
+                        color: c.dim,
+                      ),
+                      title: const Text('Device name'),
+                      subtitle: Text(
+                        settings.sessionDeviceName.isNotEmpty
+                            ? settings.sessionDeviceName
+                            : defaultSessionDeviceName(),
+                        style: TextStyle(color: c.dim, fontSize: 12),
+                      ),
+                      trailing: Icon(
+                        LucideIcons.pencil,
+                        size: 15,
+                        color: c.faint,
+                      ),
+                      onTap: () => _editSessionDeviceName(
+                        context,
+                        ref,
+                        settings.sessionDeviceName.isNotEmpty
+                            ? settings.sessionDeviceName
+                            : defaultSessionDeviceName(),
+                      ),
+                    ),
                     if (isMobilePlatform) ...[
                       SwitchListTile(
                         secondary: Icon(
@@ -2347,5 +2375,43 @@ class _AppUpdatesTile extends ConsumerWidget {
         );
       },
     );
+  }
+}
+
+Future<void> _editSessionDeviceName(
+  BuildContext context,
+  WidgetRef ref,
+  String currentName,
+) async {
+  final ctrl = TextEditingController(text: currentName);
+  final saved = await showDialog<String>(
+    context: context,
+    builder: (ctx) => AlertDialog(
+      title: const Text('Device name'),
+      content: TextField(
+        controller: ctrl,
+        autofocus: true,
+        maxLength: 48,
+        decoration: InputDecoration(
+          hintText: defaultSessionDeviceName(),
+          helperText: 'Shown to other devices in listening sessions',
+        ),
+        onSubmitted: (v) => Navigator.of(ctx).pop(v),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.of(ctx).pop(),
+          child: const Text('Cancel'),
+        ),
+        FilledButton(
+          onPressed: () => Navigator.of(ctx).pop(ctrl.text),
+          child: const Text('Save'),
+        ),
+      ],
+    ),
+  );
+  ctrl.dispose();
+  if (saved != null) {
+    await ref.read(settingsProvider.notifier).setSessionDeviceName(saved);
   }
 }

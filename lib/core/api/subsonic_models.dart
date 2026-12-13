@@ -55,6 +55,11 @@ class ServerConfig {
       }) ||
       serverType.toLowerCase().contains('onzoku');
 
+  ServerCapabilities get capabilities =>
+      ServerCapabilities.fromExtensions(extensions);
+
+  bool get supportsSharedSessions => capabilities.sharedSessions;
+
   bool supportsExtension(String name, {int? minVersion}) {
     for (final ext in extensions) {
       if (ext.name.toLowerCase() == name.toLowerCase()) {
@@ -145,36 +150,91 @@ class ServerConfig {
 
 @immutable
 class OpenSubsonicExtension {
-  const OpenSubsonicExtension({required this.name, required this.versions});
+  const OpenSubsonicExtension({
+    required this.name,
+    required this.versions,
+    this.capabilities = const [],
+  });
 
   final String name;
   final List<int> versions;
+  final List<String> capabilities;
 
   factory OpenSubsonicExtension.fromJson(Map<String, dynamic> json) {
     final raw = json['versions'] as List<dynamic>? ?? const [];
+    final rawCaps = json['capabilities'] as List<dynamic>? ?? const [];
     return OpenSubsonicExtension(
       name: _asString(json['name']),
       versions: raw.map(_asInt).where((v) => v > 0).toList(),
+      capabilities: rawCaps
+          .map(_asString)
+          .where((c) => c.isNotEmpty)
+          .toList(growable: false),
     );
   }
 
-  Map<String, dynamic> toJson() => {'name': name, 'versions': versions};
+  Map<String, dynamic> toJson() => {
+    'name': name,
+    'versions': versions,
+    if (capabilities.isNotEmpty) 'capabilities': capabilities,
+  };
 
   @override
   bool operator ==(Object other) {
     if (identical(this, other)) return true;
     if (other is! OpenSubsonicExtension) return false;
-    if (name != other.name || versions.length != other.versions.length) {
+    if (name != other.name ||
+        versions.length != other.versions.length ||
+        capabilities.length != other.capabilities.length) {
       return false;
     }
     for (var i = 0; i < versions.length; i++) {
       if (versions[i] != other.versions[i]) return false;
     }
+    for (var i = 0; i < capabilities.length; i++) {
+      if (capabilities[i] != other.capabilities[i]) return false;
+    }
     return true;
   }
 
   @override
-  int get hashCode => Object.hash(name, Object.hashAll(versions));
+  int get hashCode =>
+      Object.hash(name, Object.hashAll(versions), Object.hashAll(capabilities));
+}
+
+/// Parsed server capability flags derived from `getOpenSubsonicExtensions`.
+@immutable
+class ServerCapabilities {
+  const ServerCapabilities({this.sharedSessions = false});
+
+  final bool sharedSessions;
+
+  factory ServerCapabilities.fromExtensions(
+    List<OpenSubsonicExtension> extensions,
+  ) {
+    var hasSharedSessions = false;
+    for (final ext in extensions) {
+      final lower = ext.name.toLowerCase();
+      if (lower == 'sharedsessions') {
+        hasSharedSessions = true;
+        break;
+      }
+      if ((lower == 'onzoku' || lower == 'onzoku/v1') &&
+          ext.capabilities.any((c) => c.toLowerCase() == 'sharedsessions')) {
+        hasSharedSessions = true;
+        break;
+      }
+    }
+    return ServerCapabilities(sharedSessions: hasSharedSessions);
+  }
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is ServerCapabilities && other.sharedSessions == sharedSessions;
+
+  @override
+  int get hashCode => sharedSessions.hashCode;
 }
 
 bool extensionListsEqual(

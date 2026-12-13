@@ -1,0 +1,861 @@
+import 'dart:async';
+import 'dart:io';
+import 'dart:math';
+
+import 'package:flutter/foundation.dart';
+
+import '../api/subsonic_client.dart';
+import '../api/subsonic_models.dart';
+import '../audio/player_service.dart';
+import '../logging/app_logger.dart';
+import 'shared_session_models.dart';
+
+/// Generates a random RFC 4122 v4 UUID suitable for a persistent device ID.
+String generateSessionDeviceId([Random? rng]) {
+  final r = rng ?? Random.secure();
+  final bytes = List<int>.generate(16, (_) => r.nextInt(256));
+  bytes[6] = (bytes[6] & 0x0f) | 0x40;
+  bytes[8] = (bytes[8] & 0x3f) | 0x80;
+  String hex(int b) => b.toRadixString(16).padLeft(2, '0');
+  final h = bytes.map(hex).join();
+  return '${h.substring(0, 8)}-${h.substring(8, 12)}-${h.substring(12, 16)}-'
+      '${h.substring(16, 20)}-${h.substring(20, 32)}';
+}
+
+/// Platform identifier sent to Onzoku (`linux`, `macos`, `windows`, `android`, `ios`, `web`).
+String defaultSessionPlatform() {
+  if (kIsWeb) return 'web';
+  if (Platform.isLinux) return 'linux';
+  if (Platform.isMacOS) return 'macos';
+  if (Platform.isWindows) return 'windows';
+  if (Platform.isAndroid) return 'android';
+  if (Platform.isIOS) return 'ios';
+  return 'unknown';
+}
+
+/// Sensible human-readable default device name for the current platform.
+String defaultSessionDeviceName() {
+  if (kIsWeb) return 'Web';
+  if (Platform.isLinux) return 'Linux Desktop';
+  if (Platform.isMacOS) return 'macOS';
+  if (Platform.isWindows) return 'Windows';
+  if (Platform.isAndroid) return 'Android';
+  if (Platform.isIOS) return 'iOS';
+  return 'Kikite';
+}
+
+/// Converts local OS [AudioOutputDevice] descriptors into Onzoku wire models.
+List<SessionAudioOutput> toSessionAudioOutputs(
+  List<AudioOutputDevice> devices,
+) {
+  return [
+    for (final d in devices)
+      SessionAudioOutput(
+        id: d.id,
+        name: d.label,
+        isDefault: d.isAuto,
+      ),
+  ];
+}
+
+/// Reactive state for Kikite Listening Sessions.
+@immutable
+class SharedSessionState {
+  const SharedSessionState({
+    this.supported = false,
+    this.deviceId = '',
+    this.deviceName = '',
+    this.session,
+    this.availableSessions = const [],
+    this.loadingSessions = false,
+    this.sseConnected = false,
+    this.serverClockOffsetMs = 0,
+    this.lastError,
+  });
+
+  final bool supported;
+  final String deviceId;
+  final String deviceName;
+  final SharedSession? session;
+  final List<SharedSession> availableSessions;
+  final bool loadingSessions;
+  final bool sseConnected;
+  final int serverClockOffsetMs;
+  final String? lastError;
+
+  bool get isInSession => session != null;
+
+  SessionDevice? get myDevice =>
+      session == null || deviceId.isEmpty ? null : session!.deviceById(deviceId);
+
+  /// True when this device is actively outputting audio (always true when solo / not in a session).
+  bool get isOutputActive => myDevice?.isOutputActive ?? true;
+
+  /// True when joined to a session and controlling another device without local audio output.
+  bool get isRemoteControlling => isInSession && !isOutputActive;
+
+  /// True when 2 or more devices are participating in the active session.
+  bool get isMultiDevice => (session?.devices.length ?? 0) > 1;
+
+  /// True when this device's user owns the active session.
+  bool get isOwner {
+    final s = session;
+    final me = myDevice;
+    if (s == null || me == null) return false;
+    return s.ownerUsername.isNotEmpty && s.ownerUsername == me.username;
+  }
+
+  /// Primary remote device currently outputting audio (used for volume control and status strip).
+  SessionDevice? get primaryRemoteOutputDevice {
+    final s = session;
+    if (s == null) return null;
+    for (final d in s.devices) {
+      if (d.isOutputActive && d.deviceId != deviceId) return d;
+    }
+    for (final d in s.devices) {
+      if (d.deviceId != deviceId) return d;
+    }
+    return null;
+  }
+
+  double get remoteVolume => primaryRemoteOutputDevice?.volume ?? 1.0;
+
+  /// True when the subtle attached session strip should be visible.
+  bool get shouldShowStatusStrip => isRemoteControlling || isMultiDevice;
+
+  /// True when the player-bar session icon should be accent-tinted.
+  bool get isHighlightActive => isRemoteControlling || isMultiDevice;
+
+  int estimatedServerNowMs([int? localNowMs]) =>
+      (localNowMs ?? DateTime.now().toUtc().millisecondsSinceEpoch) +
+      serverClockOffsetMs;
+
+  Duration livePosition([int? localNowMs]) {
+    final s = session;
+    if (s == null) return Duration.zero;
+    return Duration(milliseconds: s.livePositionMs(estimatedServerNowMs(localNowMs)));
+  }
+
+  SharedSessionState copyWith({
+    bool? supported,
+    String? deviceId,
+    String? deviceName,
+    SharedSession? session,
+    bool clearSession = false,
+    List<SharedSession>? availableSessions,
+    bool? loadingSessions,
+    bool? sseConnected,
+    int? serverClockOffsetMs,
+    String? lastError,
+    bool clearError = false,
+  }) => SharedSessionState(
+    supported: supported ?? this.supported,
+    deviceId: deviceId ?? this.deviceId,
+    deviceName: deviceName ?? this.deviceName,
+    session: clearSession ? null : (session ?? this.session),
+    availableSessions: availableSessions ?? this.availableSessions,
+    loadingSessions: loadingSessions ?? this.loadingSessions,
+    sseConnected: sseConnected ?? this.sseConnected,
+    serverClockOffsetMs: serverClockOffsetMs ?? this.serverClockOffsetMs,
+    lastError: clearError ? null : (lastError ?? this.lastError),
+  );
+}
+
+typedef ApplyRemoteSessionCallback = Future<void> Function(
+  SharedSession session,
+  List<Track> resolvedTracks, {
+  required int estimatedServerNowMs,
+  required bool isOutputActive,
+  SessionDevice? myDevice,
+  SessionDevice? primaryRemoteOutput,
+});
+
+typedef OpenSessionEventsFn = Stream<SessionSseEvent> Function(
+  SubsonicClient client,
+  String sessionId,
+  String deviceId,
+);
+
+/// Manages Onzoku Shared Listening Sessions: auto-start, SSE sync, clock-offset
+/// estimation, heartbeat, track resolution, and bidirectional sync with playback.
+class SharedSessionController {
+  SharedSessionController({
+    required ServerConfig? Function() getServer,
+    required this._getClient,
+    required this._isOnline,
+    required this._getAudioOutputs,
+    required this._getActiveOutputId,
+    required String deviceId,
+    required String deviceName,
+    String? platform,
+    OpenSessionEventsFn? openEvents,
+    int Function()? nowMs,
+    this._heartbeatInterval = const Duration(seconds: 35),
+    this._logger,
+  }) : _getServer = getServer,
+       _platform = platform ?? defaultSessionPlatform(),
+       _openEvents = openEvents ?? _defaultOpenEvents,
+       _nowMs = nowMs ?? _defaultNowMs,
+       _state = SharedSessionState(
+         supported: getServer()?.supportsSharedSessions ?? false,
+         deviceId: deviceId,
+         deviceName: deviceName,
+       );
+
+  static Stream<SessionSseEvent> _defaultOpenEvents(
+    SubsonicClient client,
+    String sessionId,
+    String deviceId,
+  ) => client.openSharedSessionEvents(sessionId, deviceId: deviceId);
+
+  static int _defaultNowMs() => DateTime.now().toUtc().millisecondsSinceEpoch;
+
+  final ServerConfig? Function() _getServer;
+  final SubsonicClient? Function() _getClient;
+  final bool Function() _isOnline;
+  final List<SessionAudioOutput> Function() _getAudioOutputs;
+  final String Function() _getActiveOutputId;
+  final String _platform;
+  final OpenSessionEventsFn _openEvents;
+  final int Function() _nowMs;
+  final Duration _heartbeatInterval;
+  final AppLogger? _logger;
+
+  ApplyRemoteSessionCallback? _onApplyRemoteSession;
+  VoidCallback? _onSessionLeft;
+
+  SharedSessionState _state;
+  SharedSessionState get state => _state;
+
+  final StreamController<SharedSessionState> _stateCtrl =
+      StreamController<SharedSessionState>.broadcast();
+  Stream<SharedSessionState> get stream => _stateCtrl.stream;
+
+  final Map<String, Track> _trackCache = {};
+  StreamSubscription<SessionSseEvent>? _sseSub;
+  Timer? _reconnectTimer;
+  Timer? _heartbeatTimer;
+  int _reconnectAttempts = 0;
+  bool _hasClockSample = false;
+  int _lastAppliedRevision = -1;
+  String? _lastAppliedSessionId;
+  bool? _lastAppliedOutputActive;
+  bool _autoStartInFlight = false;
+  bool _disposed = false;
+  String? _boundServerId;
+
+  /// Binds callbacks used to apply incoming session updates to `PlaybackController`.
+  void bindPlaybackBridge({
+    required ApplyRemoteSessionCallback onApplyRemoteSession,
+    required VoidCallback onSessionLeft,
+  }) {
+    _onApplyRemoteSession = onApplyRemoteSession;
+    _onSessionLeft = onSessionLeft;
+  }
+
+  /// Unbinds playback callbacks (e.g. on dispose).
+  void unbindPlaybackBridge() {
+    _onApplyRemoteSession = null;
+    _onSessionLeft = null;
+  }
+
+  /// Seeds the in-memory track metadata cache from locally known tracks.
+  void cacheTracks(Iterable<Track> tracks) {
+    for (final t in tracks) {
+      if (t.id.isNotEmpty) {
+        _trackCache[t.id] = t;
+      }
+    }
+  }
+
+  /// Looks up a cached track by ID.
+  Track? cachedTrack(String trackId) => _trackCache[trackId];
+
+  /// Called when the active server changes or server capabilities are refreshed.
+  void syncServer(ServerConfig? server) {
+    if (_disposed) return;
+    final nextSupported = server?.supportsSharedSessions ?? false;
+    final nextServerId = server?.id;
+    if (_boundServerId != null && _boundServerId != nextServerId) {
+      _disconnectSse();
+      _stopHeartbeat();
+      _trackCache.clear();
+      _lastAppliedRevision = -1;
+      _lastAppliedSessionId = null;
+      _lastAppliedOutputActive = null;
+      _emit(
+        _state.copyWith(
+          supported: nextSupported,
+          clearSession: true,
+          availableSessions: const [],
+          sseConnected: false,
+          clearError: true,
+        ),
+      );
+      _onSessionLeft?.call();
+    } else if (_state.supported != nextSupported) {
+      _emit(_state.copyWith(supported: nextSupported));
+    }
+    _boundServerId = nextServerId;
+  }
+
+  /// Updates the persisted device identity (name and/or deviceId).
+  void updateDeviceIdentity({String? deviceId, String? deviceName}) {
+    if (_disposed) return;
+    final nextId = (deviceId != null && deviceId.trim().isNotEmpty)
+        ? deviceId.trim()
+        : _state.deviceId;
+    final nextName = (deviceName != null && deviceName.trim().isNotEmpty)
+        ? deviceName.trim()
+        : _state.deviceName;
+    if (nextId == _state.deviceId && nextName == _state.deviceName) return;
+    _emit(_state.copyWith(deviceId: nextId, deviceName: nextName));
+    if (_state.isInSession) {
+      unawaited(sendHeartbeat());
+    }
+  }
+
+  void clearError() {
+    if (_state.lastError != null) {
+      _emit(_state.copyWith(clearError: true));
+    }
+  }
+
+  bool get _canCommunicate =>
+      !_disposed &&
+      (_getServer()?.supportsSharedSessions ?? false) &&
+      _getClient() != null &&
+      _isOnline();
+
+  /// Refreshes the list of active sessions on the user's account.
+  Future<List<SharedSession>> refreshSessions() async {
+    final client = _getClient();
+    if (!_canCommunicate || client == null) {
+      return _state.availableSessions;
+    }
+    _emit(_state.copyWith(loadingSessions: true, clearError: true));
+    try {
+      final resp = await client.listSharedSessions();
+      _recordClockSample(resp.serverNowMs);
+      // Pre-warm track metadata for each session's current track.
+      final currentIds = <String>{
+        for (final s in resp.sessions)
+          if (s.currentTrackId != null) s.currentTrackId!,
+      };
+      if (currentIds.isNotEmpty) {
+        unawaited(_resolveTracks(currentIds.toList(growable: false)));
+      }
+      _emit(
+        _state.copyWith(
+          availableSessions: resp.sessions,
+          loadingSessions: false,
+        ),
+      );
+      return resp.sessions;
+    } catch (e) {
+      _logger?.warn('[sessions] Failed to list sessions: $e');
+      _emit(
+        _state.copyWith(
+          loadingSessions: false,
+          lastError: _friendlyError(e),
+        ),
+      );
+      return _state.availableSessions;
+    }
+  }
+
+  /// Auto-starts a session when the user starts local playback while not in a
+  /// session. Best-effort: swallows errors so local playback is never disrupted.
+  Future<void> ensureAutoSessionStarted({
+    required List<Track> queue,
+    required int currentIndex,
+    required bool playing,
+    required Duration position,
+    required bool shuffle,
+    required String repeatMode,
+    required double volume,
+  }) async {
+    if (_state.isInSession || _autoStartInFlight || !_canCommunicate) return;
+    final client = _getClient();
+    if (client == null || _state.deviceId.isEmpty) return;
+
+    cacheTracks(queue);
+    _autoStartInFlight = true;
+    try {
+      final resp = await client.createSharedSession(
+        deviceId: _state.deviceId,
+        deviceName: _state.deviceName,
+        platform: _platform,
+        audioOutputs: _getAudioOutputs(),
+        activeOutputId: _getActiveOutputId(),
+        queue: [for (final t in queue) t.id],
+        currentIndex: currentIndex.clamp(0, queue.isEmpty ? 0 : queue.length - 1),
+        playing: playing,
+        positionMs: position.inMilliseconds,
+        shuffle: shuffle,
+        repeatMode: repeatMode,
+        volume: volume,
+      );
+      _recordClockSample(resp.serverNowMs);
+      if (_disposed) return;
+      _lastAppliedSessionId = resp.session.id;
+      _lastAppliedRevision = resp.session.revision;
+      _lastAppliedOutputActive = resp.session.deviceById(_state.deviceId)?.isOutputActive;
+      _emit(_state.copyWith(session: resp.session, clearError: true));
+      _connectSse(resp.session.id);
+      _startHeartbeat();
+      _logger?.info(
+        '[sessions] Auto-started session ${resp.session.id} (code=${resp.session.joinCode})',
+      );
+    } catch (e) {
+      _logger?.warn('[sessions] Auto-start session failed (non-fatal): $e');
+    } finally {
+      _autoStartInFlight = false;
+    }
+  }
+
+  /// Joins an existing session by [sessionId] or 6-char [joinCode].
+  Future<bool> joinSession({String? sessionId, String? joinCode}) async {
+    final client = _getClient();
+    if (!_canCommunicate || client == null || _state.deviceId.isEmpty) {
+      _emit(_state.copyWith(lastError: 'Server does not support sessions or is offline.'));
+      return false;
+    }
+    final cleanCode = joinCode?.trim().toUpperCase();
+    final cleanId = sessionId?.trim();
+    if ((cleanId == null || cleanId.isEmpty) &&
+        (cleanCode == null || cleanCode.isEmpty)) {
+      _emit(_state.copyWith(lastError: 'Enter a 6-character session code.'));
+      return false;
+    }
+
+    // Leave previous session first if joining a different one.
+    final prevId = _state.session?.id;
+    if (prevId != null && prevId != cleanId) {
+      await leaveSession();
+    }
+
+    _emit(_state.copyWith(clearError: true));
+    try {
+      final resp = await client.joinSharedSession(
+        sessionId: cleanId,
+        joinCode: cleanCode,
+        deviceId: _state.deviceId,
+        deviceName: _state.deviceName,
+        platform: _platform,
+        audioOutputs: _getAudioOutputs(),
+        activeOutputId: _getActiveOutputId(),
+      );
+      _recordClockSample(resp.serverNowMs);
+      if (_disposed) return false;
+      _emit(_state.copyWith(session: resp.session, clearError: true));
+      await _applyIncomingSession(resp.session, force: true);
+      _connectSse(resp.session.id);
+      _startHeartbeat();
+      _logger?.info('[sessions] Joined session ${resp.session.id}');
+      return true;
+    } catch (e) {
+      _logger?.warn('[sessions] Join failed: $e');
+      _emit(_state.copyWith(lastError: _friendlyError(e)));
+      return false;
+    }
+  }
+
+  /// Leaves the current session cleanly without stopping playback on other devices.
+  Future<void> leaveSession() async {
+    final current = _state.session;
+    _disconnectSse();
+    _stopHeartbeat();
+    _lastAppliedRevision = -1;
+    _lastAppliedSessionId = null;
+    _lastAppliedOutputActive = null;
+
+    if (current != null) {
+      final client = _getClient();
+      if (client != null && _state.deviceId.isNotEmpty) {
+        try {
+          await client.leaveSharedSession(
+            sessionId: current.id,
+            deviceId: _state.deviceId,
+          );
+        } catch (e) {
+          _logger?.warn('[sessions] Leave request failed (ignored): $e');
+        }
+      }
+    }
+
+    if (!_disposed) {
+      _emit(
+        _state.copyWith(
+          clearSession: true,
+          sseConnected: false,
+          clearError: true,
+        ),
+      );
+      _onSessionLeft?.call();
+    }
+  }
+
+  /// Sends a raw command to the active session.
+  Future<SharedSession?> sendCommand(
+    String command, {
+    int? positionMs,
+    int? index,
+    int? fromIndex,
+    int? toIndex,
+    List<String>? trackIds,
+    int? currentIndex,
+    bool? playing,
+    String? mode,
+    bool? shuffle,
+    String? repeatMode,
+    String? targetDeviceId,
+    bool? exclusive,
+    bool? active,
+    String? audioOutputId,
+    double? volume,
+    bool? allowOthers,
+    String? deviceId,
+    String? deviceName,
+    List<SessionAudioOutput>? audioOutputs,
+    String? activeOutputId,
+    bool applyResponse = false,
+  }) async {
+    final sess = _state.session;
+    final client = _getClient();
+    if (sess == null || client == null || _disposed) return null;
+
+    try {
+      final resp = await client.sendSharedSessionCommand(
+        sessionId: sess.id,
+        command: command,
+        positionMs: positionMs,
+        index: index,
+        fromIndex: fromIndex,
+        toIndex: toIndex,
+        trackIds: trackIds,
+        currentIndex: currentIndex,
+        playing: playing,
+        mode: mode,
+        shuffle: shuffle,
+        repeatMode: repeatMode,
+        targetDeviceId: targetDeviceId,
+        exclusive: exclusive,
+        active: active,
+        audioOutputId: audioOutputId,
+        volume: volume,
+        allowOthers: allowOthers,
+        deviceId: deviceId,
+        deviceName: deviceName,
+        audioOutputs: audioOutputs,
+        activeOutputId: activeOutputId,
+      );
+      _recordClockSample(resp.serverNowMs);
+      if (_disposed) return null;
+      _emit(_state.copyWith(session: resp.session, clearError: true));
+      if (applyResponse) {
+        await _applyIncomingSession(resp.session);
+      } else {
+        // Track our own revision so the echoed SSE state does not cause a redundant seek.
+        if (resp.session.revision > _lastAppliedRevision) {
+          _lastAppliedRevision = resp.session.revision;
+        }
+      }
+      return resp.session;
+    } catch (e) {
+      _logger?.warn('[sessions] Command "$command" failed: $e');
+      if (e is SubsonicException && e.code == 404) {
+        // Session no longer exists on server.
+        _handleSessionClosed();
+      }
+      return null;
+    }
+  }
+
+  /// Exclusively switches audio output to [targetDeviceId] (and optionally an
+  /// OS [audioOutputId] on that device).
+  Future<void> selectOutputDevice(
+    String targetDeviceId, {
+    String? audioOutputId,
+  }) async {
+    await sendCommand(
+      'setOutput',
+      targetDeviceId: targetDeviceId,
+      exclusive: true,
+      active: true,
+      audioOutputId: audioOutputId,
+      applyResponse: true,
+    );
+  }
+
+  /// Toggles Listen-Along on this device (`exclusive: false`).
+  Future<void> toggleListenHere() async {
+    final me = _state.myDevice;
+    if (me == null) return;
+    await sendCommand(
+      'setOutput',
+      targetDeviceId: me.deviceId,
+      exclusive: false,
+      active: !me.isOutputActive,
+      applyResponse: true,
+    );
+  }
+
+  /// Sets volume (`0.0`..`1.0`) on a specific device in the session.
+  Future<void> setDeviceVolume(String targetDeviceId, double volume) async {
+    await sendCommand(
+      'setDeviceVolume',
+      targetDeviceId: targetDeviceId,
+      volume: volume.clamp(0.0, 1.0),
+      applyResponse: false,
+    );
+  }
+
+  /// Toggles whether other users on the same server can join via join code (owner only).
+  Future<void> setShareable(bool allowOthers) async {
+    await sendCommand(
+      'setShareable',
+      allowOthers: allowOthers,
+      applyResponse: false,
+    );
+  }
+
+  /// Sends a lightweight heartbeat with current device name and desktop OS audio outputs.
+  Future<void> sendHeartbeat() async {
+    if (!_state.isInSession || _state.deviceId.isEmpty) return;
+    await sendCommand(
+      'heartbeat',
+      deviceId: _state.deviceId,
+      deviceName: _state.deviceName,
+      audioOutputs: _getAudioOutputs(),
+      activeOutputId: _getActiveOutputId(),
+      applyResponse: false,
+    );
+  }
+
+  /// Processes a single incoming SSE event (exposed for unit testing).
+  @visibleForTesting
+  Future<void> handleSseEvent(SessionSseEvent event) async {
+    if (_disposed) return;
+    if (event.serverNowMs > 0) {
+      _recordClockSample(event.serverNowMs);
+    }
+    switch (event.type) {
+      case SessionSseEventType.snapshot:
+        final sess = event.session;
+        if (sess != null) {
+          _emit(_state.copyWith(session: sess, sseConnected: true, clearError: true));
+          await _applyIncomingSession(sess, force: true);
+        }
+      case SessionSseEventType.state:
+        final sess = event.session;
+        if (sess != null) {
+          _emit(_state.copyWith(session: sess, sseConnected: true, clearError: true));
+          await _applyIncomingSession(sess);
+        }
+      case SessionSseEventType.ping:
+        if (!_state.sseConnected) {
+          _emit(_state.copyWith(sseConnected: true));
+        }
+      case SessionSseEventType.closed:
+        _handleSessionClosed();
+    }
+  }
+
+  void _connectSse(String sessionId) {
+    _disconnectSse();
+    final client = _getClient();
+    if (client == null || _disposed) return;
+
+    _reconnectAttempts = 0;
+    _openSseAttempt(client, sessionId);
+  }
+
+  void _openSseAttempt(SubsonicClient client, String sessionId) {
+    if (_disposed || _state.session?.id != sessionId) return;
+    _sseSub?.cancel();
+    _sseSub = _openEvents(client, sessionId, _state.deviceId).listen(
+      (event) {
+        _reconnectAttempts = 0;
+        unawaited(handleSseEvent(event));
+      },
+      onError: (Object err) {
+        _logger?.warn('[sessions] SSE error: $err');
+        _scheduleSseReconnect(sessionId);
+      },
+      onDone: () {
+        if (!_disposed && _state.session?.id == sessionId) {
+          _scheduleSseReconnect(sessionId);
+        }
+      },
+      cancelOnError: true,
+    );
+  }
+
+  void _scheduleSseReconnect(String sessionId) {
+    if (_disposed || _state.session?.id != sessionId) return;
+    _emit(_state.copyWith(sseConnected: false));
+    _reconnectTimer?.cancel();
+    final delaySec = min(10, 1 << min(_reconnectAttempts, 4));
+    _reconnectAttempts++;
+    _reconnectTimer = Timer(Duration(seconds: delaySec), () {
+      if (_disposed || _state.session?.id != sessionId) return;
+      final client = _getClient();
+      if (client != null && _isOnline()) {
+        _openSseAttempt(client, sessionId);
+      } else {
+        _scheduleSseReconnect(sessionId);
+      }
+    });
+  }
+
+  void _disconnectSse() {
+    _reconnectTimer?.cancel();
+    _reconnectTimer = null;
+    unawaited(_sseSub?.cancel());
+    _sseSub = null;
+  }
+
+  void _startHeartbeat() {
+    _stopHeartbeat();
+    _heartbeatTimer = Timer.periodic(_heartbeatInterval, (_) {
+      unawaited(sendHeartbeat());
+    });
+  }
+
+  void _stopHeartbeat() {
+    _heartbeatTimer?.cancel();
+    _heartbeatTimer = null;
+  }
+
+  void _handleSessionClosed() {
+    _disconnectSse();
+    _stopHeartbeat();
+    _lastAppliedRevision = -1;
+    _lastAppliedSessionId = null;
+    _lastAppliedOutputActive = null;
+    if (!_disposed) {
+      _emit(
+        _state.copyWith(
+          clearSession: true,
+          sseConnected: false,
+        ),
+      );
+      _onSessionLeft?.call();
+    }
+  }
+
+  void _recordClockSample(int serverNowMs) {
+    if (serverNowMs <= 0) return;
+    final sampleOffset = serverNowMs - _nowMs();
+    final nextOffset = !_hasClockSample
+        ? sampleOffset
+        : (_state.serverClockOffsetMs * 0.8 + sampleOffset * 0.2).round();
+    _hasClockSample = true;
+    if (nextOffset != _state.serverClockOffsetMs) {
+      _emit(_state.copyWith(serverClockOffsetMs: nextOffset));
+    }
+  }
+
+  Future<void> _applyIncomingSession(
+    SharedSession session, {
+    bool force = false,
+  }) async {
+    if (_disposed) return;
+    final myDev = session.deviceById(_state.deviceId);
+    final isOutputActive = myDev?.isOutputActive ?? true;
+    final outputModeChanged = _lastAppliedOutputActive != null &&
+        _lastAppliedOutputActive != isOutputActive;
+    final sessionChanged = _lastAppliedSessionId != session.id;
+
+    if (!force &&
+        !sessionChanged &&
+        !outputModeChanged &&
+        session.revision <= _lastAppliedRevision) {
+      return;
+    }
+
+    _lastAppliedSessionId = session.id;
+    _lastAppliedRevision = session.revision;
+    _lastAppliedOutputActive = isOutputActive;
+
+    final resolvedTracks = await _resolveTracks(session.queue);
+    if (_disposed || _state.session?.id != session.id) return;
+
+    final cb = _onApplyRemoteSession;
+    if (cb != null) {
+      await cb(
+        session,
+        resolvedTracks,
+        estimatedServerNowMs: _state.estimatedServerNowMs(_nowMs()),
+        isOutputActive: isOutputActive,
+        myDevice: myDev,
+        primaryRemoteOutput: _state.primaryRemoteOutputDevice,
+      );
+    }
+  }
+
+  Future<List<Track>> _resolveTracks(List<String> trackIds) async {
+    if (trackIds.isEmpty) return const [];
+    final missing = <String>[];
+    final seenMissing = <String>{};
+    for (final id in trackIds) {
+      if (!_trackCache.containsKey(id) && seenMissing.add(id)) {
+        missing.add(id);
+      }
+    }
+
+    final client = _getClient();
+    if (missing.isNotEmpty && client != null) {
+      const batchSize = 6;
+      for (var i = 0; i < missing.length; i += batchSize) {
+        final end = min(i + batchSize, missing.length);
+        final batch = missing.sublist(i, end);
+        await Future.wait(
+          batch.map((id) async {
+            try {
+              final track = await client.getSong(id);
+              _trackCache[id] = track;
+            } catch (_) {
+              // Keep placeholder fallback below.
+            }
+          }),
+        );
+      }
+    }
+
+    return [
+      for (final id in trackIds)
+        _trackCache[id] ?? Track(id: id, title: 'Unknown Track'),
+    ];
+  }
+
+  String _friendlyError(Object err) {
+    if (err is SubsonicException) {
+      if (err.code == 404 || err.code == 70) return 'Session not found.';
+      if (err.code == 403 || err.code == 50) {
+        return 'This session is private or cannot be joined.';
+      }
+      return err.message;
+    }
+    return err.toString();
+  }
+
+  void _emit(SharedSessionState next) {
+    if (_disposed) return;
+    _state = next;
+    if (!_stateCtrl.isClosed) {
+      _stateCtrl.add(next);
+    }
+  }
+
+  void dispose() {
+    if (_disposed) return;
+    _disposed = true;
+    _disconnectSse();
+    _stopHeartbeat();
+    _onApplyRemoteSession = null;
+    _onSessionLeft = null;
+    unawaited(_stateCtrl.close());
+  }
+}
