@@ -6,6 +6,7 @@ import 'package:flutter/painting.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:kikite/core/api/subsonic_auth.dart';
 import 'package:kikite/core/api/subsonic_models.dart';
+import 'package:kikite/core/audio/media_kit_player_service.dart';
 import 'package:kikite/core/audio/mobile_audio_player_service.dart';
 import 'package:kikite/core/audio/playback_controller.dart';
 import 'package:kikite/core/audio/playback_quality.dart';
@@ -764,6 +765,263 @@ void main() {
       await ctrl.dispose();
       await cast.dispose();
       await fakePlayer.dispose();
+    });
+  });
+
+  group('Transcode seek reanchoring & shuffle offset preservation', () {
+    test('seek on live transcoded stream always reanchors via timeOffset even when isStreamSeekable is true', () async {
+      final fake = FakePlayerService()..simulateSeekable = true;
+      final ctrl = PlaybackController(
+        player: fake,
+        getServer: () => _testServer,
+        getClient: () => null,
+        getQualityPreset: () => AudioQualityPreset.opus192,
+        getReplayGainMode: () => ReplayGainMode.off,
+        getGaplessEnabled: () => true,
+        getTranscodeOffsetEnabled: () => true,
+      );
+
+      await ctrl.playTracks([_track('t1'), _track('t2')]);
+      expect(fake.openPlaylistCount, 1);
+      expect(fake.isStreamSeekable, isTrue);
+
+      await ctrl.seek(const Duration(seconds: 65));
+
+      expect(fake.openPlaylistCount, 2);
+      expect(fake.seekCount, 0);
+      expect(fake.sources[0].startOffset, const Duration(seconds: 65));
+      expect(
+        Uri.parse(fake.sources[0].uri).queryParameters['timeOffset'],
+        '65',
+      );
+      expect(ctrl.state.position, const Duration(seconds: 65));
+
+      await ctrl.dispose();
+      await fake.dispose();
+    });
+
+    test('seek on downloaded local file uses direct seek instead of transcode reanchor', () async {
+      final fake = FakePlayerService()..simulateSeekable = true;
+      final ctrl = PlaybackController(
+        player: fake,
+        getServer: () => _testServer,
+        getClient: () => null,
+        getQualityPreset: () => AudioQualityPreset.opus192,
+        getReplayGainMode: () => ReplayGainMode.off,
+        getGaplessEnabled: () => true,
+        getTranscodeOffsetEnabled: () => true,
+        getLocalAudioPath: (id) => id == 'dl1' ? '/tmp/dl1.flac' : null,
+      );
+
+      await ctrl.playTracks([_track('dl1')]);
+      expect(fake.openPlaylistCount, 1);
+
+      await ctrl.seek(const Duration(seconds: 40));
+
+      expect(fake.openPlaylistCount, 1);
+      expect(fake.seekCount, 1);
+      expect(ctrl.state.position, const Duration(seconds: 40));
+
+      await ctrl.dispose();
+      await fake.dispose();
+    });
+
+    test('toggleShuffle preserves active startOffset on transcoded track', () async {
+      final fake = FakePlayerService()..simulateSeekable = true;
+      final ctrl = PlaybackController(
+        player: fake,
+        queueEngine: QueueEngine(random: Random(9)),
+        getServer: () => _testServer,
+        getClient: () => null,
+        getQualityPreset: () => AudioQualityPreset.opus192,
+        getReplayGainMode: () => ReplayGainMode.off,
+        getGaplessEnabled: () => true,
+        getTranscodeOffsetEnabled: () => true,
+      );
+
+      await ctrl.playTracks([_track('a'), _track('b'), _track('c')], startIndex: 1);
+      await ctrl.seek(const Duration(seconds: 75));
+      expect(fake.sources[1].startOffset, const Duration(seconds: 75));
+
+      await ctrl.toggleShuffle();
+
+      final curIdx = ctrl.state.queue.currentIndex;
+      expect(ctrl.state.currentTrack?.id, 'b');
+      expect(fake.sources[curIdx].startOffset, const Duration(seconds: 75));
+      expect(
+        Uri.parse(fake.sources[curIdx].uri).queryParameters['timeOffset'],
+        '75',
+      );
+
+      await ctrl.dispose();
+      await fake.dispose();
+    });
+  });
+
+  group('Buffering stall watchdog', () {
+    test('reanchors transcoded stream when buffering stalls without position advance', () async {
+      final fake = FakePlayerService();
+      final ctrl = PlaybackController(
+        player: fake,
+        getServer: () => _testServer,
+        getClient: () => null,
+        getQualityPreset: () => AudioQualityPreset.opus192,
+        getReplayGainMode: () => ReplayGainMode.off,
+        getGaplessEnabled: () => true,
+        getTranscodeOffsetEnabled: () => true,
+        stallWatchdogTimeout: const Duration(milliseconds: 50),
+      );
+
+      await ctrl.playTracks([_track('stall-1'), _track('next-2')]);
+      fake.simulatePosition(const Duration(seconds: 42));
+      await Future<void>.delayed(const Duration(milliseconds: 10));
+      expect(ctrl.state.position, const Duration(seconds: 42));
+      final opensBefore = fake.openPlaylistCount;
+
+      fake.simulateBuffering(true);
+      await Future<void>.delayed(const Duration(milliseconds: 100));
+
+      expect(fake.openPlaylistCount, opensBefore + 1);
+      expect(fake.sources[0].startOffset, const Duration(seconds: 42));
+
+      await ctrl.dispose();
+      await fake.dispose();
+    });
+
+    test('triggers error recovery for raw stream when buffering stalls', () async {
+      final fake = FakePlayerService();
+      final ctrl = PlaybackController(
+        player: fake,
+        getServer: () => _testServer,
+        getClient: () => null,
+        getQualityPreset: () => AudioQualityPreset.max,
+        getReplayGainMode: () => ReplayGainMode.off,
+        getGaplessEnabled: () => true,
+        retryBackoffs: const [Duration(milliseconds: 5)],
+        stallWatchdogTimeout: const Duration(milliseconds: 50),
+      );
+
+      await ctrl.playTracks([_track('raw-stall')]);
+      fake.simulatePosition(const Duration(seconds: 30));
+      await Future<void>.delayed(const Duration(milliseconds: 10));
+      final opensBefore = fake.openPlaylistCount;
+
+      fake.simulateBuffering(true);
+      await Future<void>.delayed(const Duration(milliseconds: 100));
+
+      expect(fake.openPlaylistCount, opensBefore + 1);
+
+      await ctrl.dispose();
+      await fake.dispose();
+    });
+
+    test('cancels watchdog when buffering clears before timeout', () async {
+      final fake = FakePlayerService();
+      final ctrl = PlaybackController(
+        player: fake,
+        getServer: () => _testServer,
+        getClient: () => null,
+        getQualityPreset: () => AudioQualityPreset.opus192,
+        getReplayGainMode: () => ReplayGainMode.off,
+        getGaplessEnabled: () => true,
+        stallWatchdogTimeout: const Duration(milliseconds: 80),
+      );
+
+      await ctrl.playTracks([_track('healthy')]);
+      final opensBefore = fake.openPlaylistCount;
+
+      fake.simulateBuffering(true);
+      await Future<void>.delayed(const Duration(milliseconds: 30));
+      fake.simulateBuffering(false);
+      await Future<void>.delayed(const Duration(milliseconds: 90));
+
+      expect(fake.openPlaylistCount, opensBefore);
+
+      await ctrl.dispose();
+      await fake.dispose();
+    });
+  });
+
+  group('Real audio visualizer', () {
+    test('computeVisualizerBandsFromAstats returns all zeros on silence', () {
+      final silentBands = MediaKitPlayerService.computeVisualizerBandsFromAstats({
+        'lavfi.astats.Overall.RMS_level': '-inf',
+        'lavfi.astats.Overall.Peak_level': '-inf',
+      });
+      expect(silentBands.length, 24);
+      expect(silentBands.every((v) => v == 0.0), isTrue);
+
+      final quietFloor = MediaKitPlayerService.computeVisualizerBandsFromAstats({
+        'lavfi.astats.Overall.RMS_level': '-72.0',
+        'lavfi.astats.Overall.Peak_level': '-65.0',
+      });
+      expect(quietFloor.every((v) => v == 0.0), isTrue);
+    });
+
+    test('computeVisualizerBandsFromAstats scales with loudness and stereo balance', () {
+      final quiet = MediaKitPlayerService.computeVisualizerBandsFromAstats({
+        'lavfi.astats.Overall.RMS_level': '-36.0',
+        'lavfi.astats.Overall.Peak_level': '-30.0',
+        'lavfi.astats.1.RMS_level': '-36.0',
+        'lavfi.astats.2.RMS_level': '-36.0',
+        'lavfi.astats.1.Zero_crossings_rate': '0.03',
+        'lavfi.astats.2.Zero_crossings_rate': '0.03',
+      });
+      final loudLeft = MediaKitPlayerService.computeVisualizerBandsFromAstats({
+        'lavfi.astats.Overall.RMS_level': '-12.0',
+        'lavfi.astats.Overall.Peak_level': '-4.0',
+        'lavfi.astats.1.RMS_level': '-8.0',
+        'lavfi.astats.1.Peak_level': '-2.0',
+        'lavfi.astats.2.RMS_level': '-30.0',
+        'lavfi.astats.2.Peak_level': '-24.0',
+        'lavfi.astats.1.Zero_crossings_rate': '0.12',
+        'lavfi.astats.2.Zero_crossings_rate': '0.04',
+        'lavfi.astats.Overall.Entropy': '0.82',
+      });
+
+      expect(quiet.length, 24);
+      expect(loudLeft.length, 24);
+      expect(loudLeft.every((v) => v >= 0.0 && v <= 1.0), isTrue);
+
+      final quietAvg = quiet.reduce((a, b) => a + b) / quiet.length;
+      final loudAvg = loudLeft.reduce((a, b) => a + b) / loudLeft.length;
+      expect(loudAvg, greaterThan(quietAvg));
+
+      // Left-weighted stereo signal produces higher levels on the left side.
+      final leftAvg = loudLeft.sublist(0, 6).reduce((a, b) => a + b) / 6;
+      final rightAvg = loudLeft.sublist(18, 24).reduce((a, b) => a + b) / 6;
+      expect(leftAvg, greaterThan(rightAvg));
+    });
+
+    test('PlaybackController exposes real visualizer capability and stream', () async {
+      final fake = FakePlayerService()..supportsRealVisualizerValue = true;
+      final ctrl = PlaybackController(
+        player: fake,
+        getServer: () => _testServer,
+        getClient: () => null,
+        getQualityPreset: () => AudioQualityPreset.max,
+        getReplayGainMode: () => ReplayGainMode.off,
+        getGaplessEnabled: () => true,
+      );
+
+      expect(ctrl.supportsRealVisualizer, isTrue);
+      await ctrl.setVisualizerEnabled(true);
+      expect(fake.visualizerEnabled, isTrue);
+
+      final received = <List<double>>[];
+      final sub = ctrl.visualizerBandsStream.listen(received.add);
+      fake.simulateVisualizerBands(List<double>.filled(24, 0.75));
+      await Future<void>.delayed(const Duration(milliseconds: 10));
+
+      expect(received, hasLength(1));
+      expect(received.first.first, 0.75);
+
+      await ctrl.setVisualizerEnabled(false);
+      expect(fake.visualizerEnabled, isFalse);
+
+      await sub.cancel();
+      await ctrl.dispose();
+      await fake.dispose();
     });
   });
 }

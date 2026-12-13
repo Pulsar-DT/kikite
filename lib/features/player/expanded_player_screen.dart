@@ -2911,32 +2911,151 @@ class _AmbientVisualizerBar extends ConsumerStatefulWidget {
 
 class _AmbientVisualizerBarState extends ConsumerState<_AmbientVisualizerBar>
     with SingleTickerProviderStateMixin {
+  static final Map<PlaybackController, int> _activeVisualizerRefs = {};
+
   late final AnimationController _controller;
+  late List<double> _displayBands;
+  late List<double> _targetBands;
+  PlaybackController? _boundController;
+  StreamSubscription<List<double>>? _visualizerSub;
   bool _disableAnimations = false;
+  bool _playing = false;
 
   @override
   void initState() {
     super.initState();
+    _displayBands = List<double>.filled(widget.barCount, 0.0);
+    _targetBands = List<double>.filled(widget.barCount, 0.0);
     _controller = AnimationController(
       vsync: this,
       duration: const Duration(milliseconds: 2400),
-    );
+    )..addListener(_onFrameTick);
+    _bindVisualizer(ref.read(playbackControllerProvider));
   }
 
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
     _disableAnimations = MediaQuery.disableAnimationsOf(context);
+    _bindVisualizer(ref.read(playbackControllerProvider));
     _syncPlayback(ref.read(playbackProvider).playing);
   }
 
+  @override
+  void didUpdateWidget(covariant _AmbientVisualizerBar oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.barCount != widget.barCount) {
+      _displayBands = List<double>.filled(widget.barCount, 0.0);
+      _targetBands = List<double>.filled(widget.barCount, 0.0);
+    }
+    _bindVisualizer(ref.read(playbackControllerProvider));
+  }
+
+  void _bindVisualizer(PlaybackController ctrl) {
+    if (identical(_boundController, ctrl)) return;
+    _unbindVisualizer();
+    _boundController = ctrl;
+    if (!ctrl.supportsRealVisualizer) return;
+
+    final prev = _activeVisualizerRefs[ctrl] ?? 0;
+    _activeVisualizerRefs[ctrl] = prev + 1;
+    if (prev == 0) {
+      unawaited(ctrl.setVisualizerEnabled(true));
+    }
+    _visualizerSub = ctrl.visualizerBandsStream.listen(_onVisualizerBands);
+  }
+
+  void _unbindVisualizer() {
+    unawaited(_visualizerSub?.cancel());
+    _visualizerSub = null;
+    final ctrl = _boundController;
+    _boundController = null;
+    if (ctrl != null && ctrl.supportsRealVisualizer) {
+      final remaining = (_activeVisualizerRefs[ctrl] ?? 1) - 1;
+      if (remaining <= 0) {
+        _activeVisualizerRefs.remove(ctrl);
+        unawaited(ctrl.setVisualizerEnabled(false));
+      } else {
+        _activeVisualizerRefs[ctrl] = remaining;
+      }
+    }
+  }
+
+  void _onVisualizerBands(List<double> incoming) {
+    if (!mounted) return;
+    final count = _targetBands.length;
+    if (count == 0) return;
+    if (incoming.isEmpty) {
+      for (var i = 0; i < count; i++) {
+        _targetBands[i] = 0.0;
+      }
+    } else if (incoming.length == count) {
+      for (var i = 0; i < count; i++) {
+        _targetBands[i] = incoming[i].clamp(0.0, 1.0);
+      }
+    } else {
+      for (var i = 0; i < count; i++) {
+        final pos = (i * (incoming.length - 1)) / math.max(1, count - 1);
+        final lo = pos.floor().clamp(0, incoming.length - 1);
+        final hi = pos.ceil().clamp(0, incoming.length - 1);
+        final frac = pos - lo;
+        final v = incoming[lo] * (1.0 - frac) + incoming[hi] * frac;
+        _targetBands[i] = v.clamp(0.0, 1.0);
+      }
+    }
+    if (_playing && !_disableAnimations && !_controller.isAnimating) {
+      unawaited(_controller.repeat());
+    }
+  }
+
+  bool get _useRealVisualizer => _boundController?.supportsRealVisualizer == true;
+
+  void _onFrameTick() {
+    if (!_useRealVisualizer) return;
+    var anyActive = false;
+    final active = _playing && !_disableAnimations;
+    for (var i = 0; i < _displayBands.length; i++) {
+      final target = active ? _targetBands[i] : 0.0;
+      final current = _displayBands[i];
+      final alpha = target > current ? 0.42 : 0.18;
+      var next = current + (target - current) * alpha;
+      if (next < 0.004) next = 0.0;
+      _displayBands[i] = next;
+      if (next > 0.0) anyActive = true;
+    }
+    if (!active && !anyActive && _controller.isAnimating) {
+      _controller.stop();
+    }
+  }
+
   void _syncPlayback(bool playing) {
-    if (playing && !_disableAnimations) {
+    _playing = playing;
+    if (!playing && _useRealVisualizer) {
+      for (var i = 0; i < _targetBands.length; i++) {
+        _targetBands[i] = 0.0;
+      }
+    }
+    if (_disableAnimations) {
+      if (_controller.isAnimating) {
+        _controller.stop();
+      }
+      for (var i = 0; i < _displayBands.length; i++) {
+        _displayBands[i] = 0.0;
+      }
+      return;
+    }
+    if (playing) {
       if (!_controller.isAnimating) {
         unawaited(_controller.repeat());
       }
-    } else {
+    } else if (!_useRealVisualizer) {
       if (_controller.isAnimating) {
+        _controller.stop();
+      }
+    } else {
+      // Keep animating briefly while real bars smoothly decay to baseline.
+      final hasResidual = _displayBands.any((v) => v > 0.0);
+      if (!hasResidual && _controller.isAnimating) {
         _controller.stop();
       }
     }
@@ -2944,6 +3063,8 @@ class _AmbientVisualizerBarState extends ConsumerState<_AmbientVisualizerBar>
 
   @override
   void dispose() {
+    _unbindVisualizer();
+    _controller.removeListener(_onFrameTick);
     _controller.dispose();
     super.dispose();
   }
@@ -2951,7 +3072,9 @@ class _AmbientVisualizerBarState extends ConsumerState<_AmbientVisualizerBar>
   @override
   Widget build(BuildContext context) {
     final playing = ref.watch(playbackProvider.select((s) => s.playing));
+    final ctrl = ref.read(playbackControllerProvider);
     _disableAnimations = MediaQuery.disableAnimationsOf(context);
+    _bindVisualizer(ctrl);
     _syncPlayback(playing);
 
     return RepaintBoundary(
@@ -2964,6 +3087,7 @@ class _AmbientVisualizerBarState extends ConsumerState<_AmbientVisualizerBar>
             playing: playing && !_disableAnimations,
             accentColor: widget.accentColor,
             barCount: widget.barCount,
+            realBands: _useRealVisualizer ? _displayBands : null,
           ),
         ),
       ),
@@ -2977,12 +3101,14 @@ class _AmbientVisualizerPainter extends CustomPainter {
     required this.playing,
     required this.accentColor,
     required this.barCount,
+    this.realBands,
   }) : super(repaint: animation);
 
   final Animation<double> animation;
   final bool playing;
   final Color accentColor;
   final int barCount;
+  final List<double>? realBands;
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -2995,11 +3121,31 @@ class _AmbientVisualizerPainter extends CustomPainter {
     final startX = (size.width - totalWidth) / 2;
     final phase = animation.value * 2 * math.pi;
 
-    final paint = Paint()
-      ..style = PaintingStyle.fill
-      ..color = accentColor.withValues(alpha: playing ? 0.68 : 0.28);
-
+    final paint = Paint()..style = PaintingStyle.fill;
     final radius = Radius.circular(barWidth / 2);
+    final bands = realBands;
+
+    if (bands != null && bands.length == barCount) {
+      for (var i = 0; i < barCount; i++) {
+        final level = bands[i].clamp(0.0, 1.0);
+        paint.color = accentColor.withValues(
+          alpha: (0.28 + level * 0.56).clamp(0.28, 0.84),
+        );
+        final barHeight = 3.0 + (size.height - 3.0) * level;
+        final left = startX + i * (barWidth + gap);
+        final top = size.height - barHeight;
+        canvas.drawRRect(
+          RRect.fromRectAndRadius(
+            Rect.fromLTWH(left, top, barWidth, barHeight),
+            radius,
+          ),
+          paint,
+        );
+      }
+      return;
+    }
+
+    paint.color = accentColor.withValues(alpha: playing ? 0.68 : 0.28);
 
     for (var i = 0; i < barCount; i++) {
       final norm = barCount == 1 ? 0.5 : i / (barCount - 1);
@@ -3033,7 +3179,8 @@ class _AmbientVisualizerPainter extends CustomPainter {
       oldDelegate.playing != playing ||
       oldDelegate.accentColor != accentColor ||
       oldDelegate.barCount != barCount ||
-      oldDelegate.animation != animation;
+      oldDelegate.animation != animation ||
+      oldDelegate.realBands != realBands;
 }
 
 class _WideDockedSpecsBody extends ConsumerWidget {

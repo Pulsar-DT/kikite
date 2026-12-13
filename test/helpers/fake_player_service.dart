@@ -22,6 +22,8 @@ class FakePlayerService implements PlayerService {
       StreamController<String>.broadcast();
   final StreamController<double?> _bitrateCtrl =
       StreamController<double?>.broadcast();
+  final StreamController<List<double>> _visualizerCtrl =
+      StreamController<List<double>>.broadcast();
 
   final List<PlaybackTrackSource> sources = [];
   final List<String> opsLog = [];
@@ -37,12 +39,14 @@ class FakePlayerService implements PlayerService {
   Duration _position = Duration.zero;
   Duration _duration = Duration.zero;
   Duration _buffer = Duration.zero;
-  final bool _buffering = false;
+  bool _buffering = false;
   int _index = -1;
   double _volume = 1.0;
   RepeatMode repeatMode = RepeatMode.off;
   ReplayGainMode replayGainMode = ReplayGainMode.auto;
   bool gaplessEnabled = true;
+  bool supportsRealVisualizerValue = false;
+  bool visualizerEnabled = false;
 
   @override
   Stream<bool> get playingStream => _playingCtrl.stream;
@@ -62,6 +66,10 @@ class FakePlayerService implements PlayerService {
   Stream<String> get errorStream => _errorCtrl.stream;
   @override
   Stream<double?> get audioBitrateStream => _bitrateCtrl.stream;
+  @override
+  Stream<List<double>> get visualizerBandsStream => _visualizerCtrl.stream;
+  @override
+  bool get supportsRealVisualizer => supportsRealVisualizerValue;
 
   int handoffCount = 0;
   bool failNextHandoff = false;
@@ -304,6 +312,20 @@ class FakePlayerService implements PlayerService {
     gaplessEnabled = enabled;
   }
 
+  @override
+  Future<void> setVisualizerEnabled(bool enabled) async {
+    visualizerEnabled = enabled;
+  }
+
+  void simulateBuffering(bool buffering) {
+    _buffering = buffering;
+    _bufferingCtrl.add(buffering);
+  }
+
+  void simulateVisualizerBands(List<double> bands) {
+    _visualizerCtrl.add(bands);
+  }
+
   void simulatePosition(Duration position) {
     _position = position;
     _positionCtrl.add(position);
@@ -347,5 +369,6 @@ class FakePlayerService implements PlayerService {
     await _completedCtrl.close();
     await _errorCtrl.close();
     await _bitrateCtrl.close();
+    await _visualizerCtrl.close();
   }
 }

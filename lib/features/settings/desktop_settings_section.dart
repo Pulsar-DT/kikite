@@ -167,6 +167,17 @@ class DesktopSettingsSection extends ConsumerWidget {
             onChanged: (v) => unawaited(notifier.setWakeLockEnabled(v)),
           ),
           SwitchListTile(
+            secondary: const Icon(LucideIcons.appWindow, size: 18),
+            title: const Text('Custom window titlebar (frameless)'),
+            subtitle: Text(
+              'Hide the OS window frame and use the top bar to drag, minimize, maximize, and close the window.',
+              style: TextStyle(color: c.dim, fontSize: 12),
+            ),
+            value: settings.desktopCustomTitleBar,
+            onChanged: (v) =>
+                unawaited(notifier.setDesktopCustomTitleBar(v)),
+          ),
+          SwitchListTile(
             secondary: const Icon(LucideIcons.radio, size: 18),
             title: const Text('Discord Rich Presence'),
             subtitle: Text(
@@ -214,8 +225,8 @@ class DesktopSettingsSection extends ConsumerWidget {
                       ),
                       items: const [
                         DropdownMenuItem(value: 0, child: Text('App name')),
-                        DropdownMenuItem(value: 1, child: Text('Song title')),
-                        DropdownMenuItem(value: 2, child: Text('Artist name')),
+                        DropdownMenuItem(value: 2, child: Text('Song title')),
+                        DropdownMenuItem(value: 1, child: Text('Artist name')),
                       ],
                       onChanged: (v) {
                         if (v != null) {

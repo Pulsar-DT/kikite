@@ -51,6 +51,7 @@ abstract class PlayerService {
   Stream<bool> get completedStream;
   Stream<String> get errorStream;
   Stream<double?> get audioBitrateStream;
+  Stream<List<double>> get visualizerBandsStream => const Stream.empty();
 
   bool get playing;
   Duration get position;
@@ -60,6 +61,7 @@ abstract class PlayerService {
   int get currentIndex;
   double get volume;
   bool get isStreamSeekable => true;
+  bool get supportsRealVisualizer => false;
 
   /// Opens a full playlist at [initialIndex].
   Future<void> openPlaylist(
@@ -101,6 +103,7 @@ abstract class PlayerService {
   Future<void> setRepeatMode(RepeatMode mode);
   Future<void> setReplayGain(ReplayGainMode mode);
   Future<void> setGapless(bool enabled);
+  Future<void> setVisualizerEnabled(bool enabled) async {}
 
   /// Optional callback binding used by OS media notification and lock-screen engines.
   void bindMediaControls({

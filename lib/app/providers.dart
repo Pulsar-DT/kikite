@@ -22,6 +22,7 @@ import '../core/cast/cast_controller.dart';
 import '../core/desktop/desktop_coordinator.dart';
 import '../core/desktop/discord_rpc_service.dart';
 import '../core/desktop/update_service.dart';
+import '../core/desktop/window_controls.dart';
 import '../core/downloads/download_manager.dart';
 import '../core/logging/app_logger.dart';
 import '../core/mix/mix_engine.dart';
@@ -114,6 +115,7 @@ class SettingsState {
     this.volume = 1.0,
     this.downloadCapMb = 4096,
     this.wakeLockEnabled = false,
+    this.desktopCustomTitleBar = false,
     this.discordRpcEnabled = false,
     this.discordShowWhenPaused = true,
     this.discordDisplayType = 0,
@@ -155,6 +157,7 @@ class SettingsState {
   final double volume;
   final int downloadCapMb;
   final bool wakeLockEnabled;
+  final bool desktopCustomTitleBar;
   final bool discordRpcEnabled;
   final bool discordShowWhenPaused;
   final int discordDisplayType;
@@ -206,6 +209,7 @@ class SettingsState {
     double? volume,
     int? downloadCapMb,
     bool? wakeLockEnabled,
+    bool? desktopCustomTitleBar,
     bool? discordRpcEnabled,
     bool? discordShowWhenPaused,
     int? discordDisplayType,
@@ -246,6 +250,7 @@ class SettingsState {
     volume: volume ?? this.volume,
     downloadCapMb: downloadCapMb ?? this.downloadCapMb,
     wakeLockEnabled: wakeLockEnabled ?? this.wakeLockEnabled,
+    desktopCustomTitleBar: desktopCustomTitleBar ?? this.desktopCustomTitleBar,
     discordRpcEnabled: discordRpcEnabled ?? this.discordRpcEnabled,
     discordShowWhenPaused: discordShowWhenPaused ?? this.discordShowWhenPaused,
     discordDisplayType: discordDisplayType ?? this.discordDisplayType,
@@ -293,6 +298,7 @@ class SettingsNotifier extends Notifier<SettingsState> {
   static const _kVolume = 'playback.volume';
   static const _kDownloadCapMb = 'downloads.capMb';
   static const _kWakeLock = 'desktop.wakeLock';
+  static const _kDesktopCustomTitleBar = 'desktop_custom_title_bar';
   static const _kDiscordRpc = 'desktop.discordRpc';
   static const _kDiscordPaused = 'desktop.discordShowWhenPaused';
   static const _kDiscordDisplay = 'desktop.discordDisplayType';
@@ -365,6 +371,7 @@ class SettingsNotifier extends Notifier<SettingsState> {
       volume: _hasUserVolume ? state.volume : volRaw.clamp(0.0, 1.0),
       downloadCapMb: capMbRaw < 0 ? 0 : capMbRaw,
       wakeLockEnabled: map[_kWakeLock] == 'true',
+      desktopCustomTitleBar: map[_kDesktopCustomTitleBar] == 'true',
       discordRpcEnabled: map[_kDiscordRpc] == 'true',
       discordShowWhenPaused: map[_kDiscordPaused] != 'false',
       discordDisplayType: displayRaw.clamp(0, 2),
@@ -531,6 +538,12 @@ class SettingsNotifier extends Notifier<SettingsState> {
   Future<void> setWakeLockEnabled(bool enabled) async {
     state = state.copyWith(wakeLockEnabled: enabled);
     await _persistSetting(_kWakeLock, enabled ? 'true' : 'false');
+  }
+
+  Future<void> setDesktopCustomTitleBar(bool enabled) async {
+    state = state.copyWith(desktopCustomTitleBar: enabled);
+    await _persistSetting(_kDesktopCustomTitleBar, enabled ? 'true' : 'false');
+    unawaited(DesktopWindow.setFrameless(enabled));
   }
 
   Future<void> setDiscordRpcEnabled(bool enabled) async {

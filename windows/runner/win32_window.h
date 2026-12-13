@@ -55,6 +55,14 @@ class Win32Window {
   // Return a RECT representing the bounds of the current client area.
   RECT GetClientArea();
 
+  // Toggles frameless custom titlebar mode while preserving snap/resize.
+  void SetFrameless(bool frameless);
+  bool IsFrameless() const;
+
+  // Toggles borderless monitor fullscreen mode.
+  void SetFullscreen(bool fullscreen);
+  bool IsFullscreen() const;
+
  protected:
   // Processes and route salient window messages for mouse handling,
   // size change and DPI. Delegates handling of these to member overloads that
@@ -97,6 +105,12 @@ class Win32Window {
 
   // window handle for hosted content.
   HWND child_content_ = nullptr;
+
+  bool frameless_ = false;
+  bool fullscreen_ = false;
+  LONG saved_style_ = 0;
+  LONG saved_ex_style_ = 0;
+  WINDOWPLACEMENT saved_placement_{sizeof(WINDOWPLACEMENT)};
 };
 
 #endif  // RUNNER_WIN32_WINDOW_H_

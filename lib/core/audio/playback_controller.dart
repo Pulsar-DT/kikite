@@ -132,6 +132,7 @@ class PlaybackController {
       Duration(milliseconds: 800),
       Duration(milliseconds: 1500),
     ],
+    this.stallWatchdogTimeout = const Duration(seconds: 14),
     this._onStateChanged,
   }) : _getMobileQualityPreset = getMobileQualityPreset ?? _defaultMobileQuality,
        _getAdaptiveQuality = getAdaptiveQuality ?? _defaultFalse,
@@ -157,6 +158,8 @@ class PlaybackController {
   static AudioQualityPreset _defaultMobileQuality() => AudioQualityPreset.opus192;
   static NetworkCondition _defaultWifi() => NetworkCondition.wifi;
 
+  static const int _maxRetries = 3;
+
   final PlayerService _player;
   final ServerConfig? Function() _getServer;
   final SubsonicClient? Function() _getClient;
@@ -181,6 +184,7 @@ class PlaybackController {
   final ScrobbleTracker _scrobbleTracker;
   final AppLogger? _logger;
   final List<Duration> retryBackoffs;
+  final Duration stallWatchdogTimeout;
   final void Function(PlaybackState state)? _onStateChanged;
 
   PlaybackState _state = const PlaybackState();
@@ -189,6 +193,12 @@ class PlaybackController {
   final StreamController<PlaybackState> _stateCtrl =
       StreamController<PlaybackState>.broadcast();
   Stream<PlaybackState> get stream => _stateCtrl.stream;
+
+  Stream<List<double>> get visualizerBandsStream =>
+      _player.visualizerBandsStream;
+  bool get supportsRealVisualizer => _player.supportsRealVisualizer;
+  Future<void> setVisualizerEnabled(bool enabled) =>
+      _player.setVisualizerEnabled(enabled);
 
   final List<StreamSubscription<Object?>> _subs = [];
   final Map<String, ResolvedQuality> _resolvedQualityByUid = {};
@@ -219,6 +229,8 @@ class PlaybackController {
   Timer? _sleepTimer;
   Timer? _queueSyncTimer;
   Timer? _periodicSyncTimer;
+  Timer? _stallWatchdogTimer;
+  Duration _stallLastPos = Duration.zero;
 
   bool get _isCasting => _cast?.state.isConnected == true;
 
@@ -258,20 +270,30 @@ class PlaybackController {
           }
           if (_pendingResumePos != null && _state.duration > Duration.zero) {
             final pending = _pendingResumePos!;
-            final canApplyNow = _player.isStreamSeekable ||
-                (pending.inSeconds > 0 &&
-                    _isCurrentTrackTranscoded() &&
-                    _canUseTranscodeOffset());
+            final useReanchor =
+                pending.inSeconds > 0 &&
+                _isCurrentTrackTranscoded() &&
+                _canUseTranscodeOffset();
+            final canApplyNow = useReanchor || _player.isStreamSeekable;
             if (canApplyNow) {
               _pendingResumePos = null;
-              final clamped = pending > _state.duration ? _state.duration : pending;
-              unawaited(_player.seek(clamped));
+              final clamped =
+                  pending > _state.duration ? _state.duration : pending;
+              if (useReanchor) {
+                unawaited(_handleSeekBeforeOffset(clamped));
+              } else {
+                unawaited(_player.seek(clamped));
+              }
             }
           }
           _handleProgressTick(playing: true, position: _state.position);
           _ensurePeriodicQueueSync();
-        } else if (_queueDirtyForServerSync || _state.queue.items.isNotEmpty) {
-          unawaited(syncQueueToServer());
+          _syncStallWatchdog();
+        } else {
+          _cancelStallWatchdog();
+          if (_queueDirtyForServerSync || _state.queue.items.isNotEmpty) {
+            unawaited(syncQueueToServer());
+          }
         }
       }),
     );
@@ -280,6 +302,7 @@ class PlaybackController {
       _player.bufferingStream.listen((buffering) {
         if (_isCasting) return;
         _emit(_state.copyWith(buffering: buffering));
+        _syncStallWatchdog();
       }),
     );
 
@@ -298,17 +321,22 @@ class PlaybackController {
           _scrobbleTracker.updateDuration(effectiveDur);
           final pending = _pendingResumePos;
           if (pending != null) {
-            final canApplyNow = _player.isStreamSeekable ||
-                (pending.inSeconds > 0 &&
-                    _isCurrentTrackTranscoded() &&
-                    _canUseTranscodeOffset());
+            final useReanchor =
+                pending.inSeconds > 0 &&
+                _isCurrentTrackTranscoded() &&
+                _canUseTranscodeOffset();
+            final canApplyNow = useReanchor || _player.isStreamSeekable;
             if (canApplyNow) {
               _pendingResumePos = null;
               final clamped = pending > effectiveDur ? effectiveDur : pending;
               _emit(_state.copyWith(duration: effectiveDur, position: clamped));
               unawaited(() async {
                 try {
-                  await _player.seek(clamped);
+                  if (useReanchor) {
+                    await _handleSeekBeforeOffset(clamped);
+                  } else {
+                    await _player.seek(clamped);
+                  }
                 } catch (e) {
                   _logger?.warn('[player] Pending resume seek failed: $e');
                 }
@@ -332,11 +360,29 @@ class PlaybackController {
       _player.positionStream.listen((pos) {
         if (_isCasting || _reanchoringSeek) return;
         final pending = _pendingResumePos;
-        if (pending != null && !_state.playing && pos < pending) {
+        if (pending != null && pos < pending) {
+          if (_state.playing &&
+              pending.inSeconds > 0 &&
+              _isCurrentTrackTranscoded() &&
+              _canUseTranscodeOffset()) {
+            _pendingResumePos = null;
+            final clamped =
+                _state.duration > Duration.zero && pending > _state.duration
+                    ? _state.duration
+                    : pending;
+            unawaited(_handleSeekBeforeOffset(clamped));
+          }
           return;
         }
         final prevPos = _lastObservedPosition;
         _lastObservedPosition = pos;
+        if (pos != _stallLastPos) {
+          _stallLastPos = pos;
+          if (_stallWatchdogTimer != null) {
+            _cancelStallWatchdog();
+            _syncStallWatchdog();
+          }
+        }
         if (_state.queue.repeatMode == RepeatMode.one &&
             _activeStartOffset > Duration.zero &&
             _state.playing &&
@@ -600,6 +646,7 @@ class PlaybackController {
     ++_qualityHandoffGen;
     _activeStartOffset = Duration.zero;
     _lastObservedPosition = Duration.zero;
+    _cancelStallWatchdog();
     _retryCount = 0;
     _retryTrackUid = null;
     _pendingResumePos = null;
@@ -731,19 +778,10 @@ class PlaybackController {
               ? _state.duration
               : position);
     _scrobbleTracker.onSeek(clamped);
-    final activeItem = _state.queue.currentItem;
-    final curQuality = activeItem == null
-        ? _state.effectiveQuality
-        : (_resolvedQualityByUid[activeItem.uid] ?? _state.effectiveQuality);
-    final isTranscodedStream = curQuality != null &&
-        curQuality.source == PlaybackSource.stream &&
-        (curQuality.requestFormat ?? '').isNotEmpty &&
-        curQuality.requestFormat != 'raw';
+    final isTranscodedStream = _isCurrentTrackTranscoded();
     final needsReanchor = !_isCasting &&
         (_activeStartOffset > Duration.zero ||
-            (_canUseTranscodeOffset() &&
-                isTranscodedStream &&
-                !_player.isStreamSeekable));
+            (_canUseTranscodeOffset() && isTranscodedStream));
     _logger?.info(
       '[player] Seek ${_formatDuration(_state.position)} -> ${_formatDuration(clamped)} '
       '(track=${_state.currentTrack?.id ?? 'none'}, '
@@ -1031,7 +1069,23 @@ class PlaybackController {
       return;
     }
 
-    final built = _buildSourcesForQueue(res.state);
+    PlaybackTrackSource? activeOverride;
+    final activeItem = res.state.currentItem;
+    if (_activeStartOffset > Duration.zero && activeItem != null) {
+      final prevQuality = _resolvedQualityByUid[activeItem.uid];
+      activeOverride = _buildSource(
+        activeItem,
+        timeOffsetSeconds: _activeStartOffset.inSeconds,
+      );
+      if (prevQuality != null) {
+        _resolvedQualityByUid[activeItem.uid] = prevQuality;
+      }
+    }
+    final built = _buildSourcesForQueue(
+      res.state,
+      overrideIndex: activeOverride != null ? res.state.currentIndex : null,
+      overrideSource: activeOverride,
+    );
     if (built.sources.isEmpty) return;
 
     ++_queueMutationSeq;
@@ -1391,6 +1445,7 @@ class PlaybackController {
     _activeStartOffset = Duration.zero;
     _lastObservedPosition = Duration.zero;
     _pendingResumePos = null;
+    _cancelStallWatchdog();
     final item = nextQueue.currentItem;
     if (item != null) {
       if (!_isCasting) {
@@ -1464,6 +1519,7 @@ class PlaybackController {
     _queuedReanchorUid = null;
     _activeStartOffset = Duration.zero;
     _lastObservedPosition = Duration.zero;
+    _cancelStallWatchdog();
     if (_state.sleepTimerMode == SleepTimerMode.endOfTrack) {
       unawaited(_triggerEndOfTrackSleep());
     }
@@ -1627,14 +1683,14 @@ class PlaybackController {
       _retryCount = 0;
     }
 
-    if (_retryCount < 3) {
+    if (_retryCount < _maxRetries) {
       _recoveringError = true;
       var attempt = _retryCount + 1;
       _retryCount = attempt;
       _emit(_state.copyWith(retryAttempt: attempt));
       _logger?.warn(
         '[player] Playback error on "${activeItem.track.title}" '
-        '(attempt $attempt/3): $rawMessage',
+        '(attempt $attempt/$_maxRetries): $rawMessage',
       );
       final backoff = retryBackoffs[min(attempt - 1, retryBackoffs.length - 1)];
       await Future<void>.delayed(backoff);
@@ -2023,6 +2079,7 @@ class PlaybackController {
   Future<void> onServerSwitched() async {
     _queueSyncTimer?.cancel();
     _sleepTimer?.cancel();
+    _cancelStallWatchdog();
     _queueDirtyForServerSync = false;
     _resolvedQualityByUid.clear();
     _preResolvedNextUids.clear();
@@ -2152,12 +2209,17 @@ class PlaybackController {
           play: false,
         );
         if (_disposed || _serverEpoch != epoch) return;
-        if (resumePos > Duration.zero && _player.isStreamSeekable) {
-          _pendingResumePos = null;
-          try {
-            await _player.seek(resumePos);
-          } catch (e) {
-            _logger?.warn('[queue] Initial playQueue resume seek failed: $e');
+        if (resumePos > Duration.zero) {
+          if (_isCurrentTrackTranscoded() && _canUseTranscodeOffset()) {
+            _pendingResumePos = null;
+            await _handleSeekBeforeOffset(resumePos);
+          } else if (_player.isStreamSeekable) {
+            _pendingResumePos = null;
+            try {
+              await _player.seek(resumePos);
+            } catch (e) {
+              _logger?.warn('[queue] Initial playQueue resume seek failed: $e');
+            }
           }
         }
       });
@@ -2349,6 +2411,49 @@ class PlaybackController {
     }
   }
 
+  void _syncStallWatchdog() {
+    if (_disposed || _isCasting || !_state.playing || !_state.buffering) {
+      _cancelStallWatchdog();
+      return;
+    }
+    if (_stallWatchdogTimer != null) return;
+    _stallLastPos = _state.position;
+    _stallWatchdogTimer = Timer(stallWatchdogTimeout, _onStallWatchdogFired);
+  }
+
+  void _cancelStallWatchdog() {
+    _stallWatchdogTimer?.cancel();
+    _stallWatchdogTimer = null;
+  }
+
+  void _onStallWatchdogFired() {
+    _stallWatchdogTimer = null;
+    if (_disposed || _isCasting || !_state.playing || !_state.buffering) {
+      return;
+    }
+    if (_state.position != _stallLastPos) {
+      _syncStallWatchdog();
+      return;
+    }
+    if (_retryCount >= _maxRetries) {
+      return;
+    }
+    final stallPos = _state.position;
+    _logger?.warn(
+      '[player] Buffering stall detected at ${_formatDuration(stallPos)} '
+      '(track=${_state.currentTrack?.id ?? 'none'}, '
+      'retry=$_retryCount/$_maxRetries)',
+    );
+    if (_isCurrentTrackTranscoded() && _canUseTranscodeOffset()) {
+      _retryCount += 1;
+      _retryTrackUid = _state.queue.currentItem?.uid;
+      _emit(_state.copyWith(retryAttempt: _retryCount));
+      unawaited(_handleSeekBeforeOffset(stallPos));
+    } else {
+      unawaited(_handlePlaybackError('Stream stalled while buffering'));
+    }
+  }
+
   Future<void> dispose() async {
     _disposed = true;
     ++_qualityHandoffGen;
@@ -2358,6 +2463,7 @@ class PlaybackController {
     _sleepTimer?.cancel();
     _queueSyncTimer?.cancel();
     _periodicSyncTimer?.cancel();
+    _cancelStallWatchdog();
     for (final s in _subs) {
       await s.cancel();
     }

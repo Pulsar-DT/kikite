@@ -15,6 +15,7 @@ import 'app/splash.dart';
 import 'core/audio/media_kit_player_service.dart';
 import 'core/audio/mobile_audio_player_service.dart';
 import 'core/desktop/desktop_shortcuts.dart';
+import 'core/desktop/window_controls.dart';
 import 'core/logging/global_error_hooks.dart';
 import 'core/routing/deep_link.dart';
 import 'core/theme/app_theme.dart';
@@ -294,6 +295,22 @@ class _KikiteAppState extends ConsumerState<KikiteApp> {
     final theme = buildAppTheme(themePrefs.$1, themePrefs.$2);
 
     ref.listen<PlayerSurfaceMode>(playerSurfaceProvider, _syncPlayerRoute);
+    ref.listen<(bool, bool)>(
+      settingsProvider.select((s) => (s.loaded, s.desktopCustomTitleBar)),
+      (prev, next) {
+        if (!DesktopWindow.isSupported) return;
+        final wasLoaded = prev?.$1 ?? false;
+        final isLoaded = next.$1;
+        final frameless = next.$2;
+        if (!wasLoaded && isLoaded) {
+          if (frameless) {
+            unawaited(DesktopWindow.setFrameless(true));
+          }
+        } else if (wasLoaded && isLoaded && prev?.$2 != frameless) {
+          unawaited(DesktopWindow.setFrameless(frameless));
+        }
+      },
+    );
     ref.listen<ServersState>(serversProvider, (_, next) {
       final pending = _pendingDeepLinkRoute;
       if (pending != null &&

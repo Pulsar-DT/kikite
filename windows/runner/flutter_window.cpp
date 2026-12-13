@@ -1,6 +1,10 @@
 #include "flutter_window.h"
 
+#include <flutter/standard_method_codec.h>
+
 #include <optional>
+#include <string>
+#include <variant>
 
 #include "flutter/generated_plugin_registrant.h"
 
@@ -25,6 +29,63 @@ bool FlutterWindow::OnCreate() {
     return false;
   }
   RegisterPlugins(flutter_controller_->engine());
+
+  window_channel_ =
+      std::make_unique<flutter::MethodChannel<flutter::EncodableValue>>(
+          flutter_controller_->engine()->messenger(), "kikite/window",
+          &flutter::StandardMethodCodec::GetInstance());
+  window_channel_->SetMethodCallHandler(
+      [this](const flutter::MethodCall<flutter::EncodableValue>& call,
+             std::unique_ptr<flutter::MethodResult<flutter::EncodableValue>>
+                 result) {
+        HWND hwnd = GetHandle();
+        if (hwnd == nullptr) {
+          result->Success(flutter::EncodableValue(false));
+          return;
+        }
+        const std::string& method = call.method_name();
+        if (method == "setFrameless") {
+          bool frameless = false;
+          if (call.arguments() != nullptr) {
+            if (const auto* val = std::get_if<bool>(call.arguments())) {
+              frameless = *val;
+            }
+          }
+          SetFrameless(frameless);
+          result->Success(flutter::EncodableValue(frameless));
+        } else if (method == "startDrag") {
+          ReleaseCapture();
+          SendMessage(hwnd, WM_NCLBUTTONDOWN, HTCAPTION, 0);
+          result->Success(flutter::EncodableValue(true));
+        } else if (method == "minimize") {
+          ShowWindow(hwnd, SW_MINIMIZE);
+          result->Success(flutter::EncodableValue(true));
+        } else if (method == "toggleMaximize") {
+          bool maximized = IsZoomed(hwnd) != FALSE;
+          ShowWindow(hwnd, maximized ? SW_RESTORE : SW_MAXIMIZE);
+          result->Success(flutter::EncodableValue(!maximized));
+        } else if (method == "isMaximized") {
+          bool maximized = IsZoomed(hwnd) != FALSE;
+          result->Success(flutter::EncodableValue(maximized));
+        } else if (method == "close") {
+          PostMessage(hwnd, WM_CLOSE, 0, 0);
+          result->Success(flutter::EncodableValue(true));
+        } else if (method == "setFullscreen") {
+          bool fullscreen = false;
+          if (call.arguments() != nullptr) {
+            if (const auto* val = std::get_if<bool>(call.arguments())) {
+              fullscreen = *val;
+            }
+          }
+          SetFullscreen(fullscreen);
+          result->Success(flutter::EncodableValue(fullscreen));
+        } else if (method == "isFullscreen") {
+          result->Success(flutter::EncodableValue(IsFullscreen()));
+        } else {
+          result->NotImplemented();
+        }
+      });
+
   SetChildContent(flutter_controller_->view()->GetNativeWindow());
 
   flutter_controller_->engine()->SetNextFrameCallback([&]() {
@@ -40,6 +101,10 @@ bool FlutterWindow::OnCreate() {
 }
 
 void FlutterWindow::OnDestroy() {
+  if (window_channel_) {
+    window_channel_->SetMethodCallHandler(nullptr);
+    window_channel_ = nullptr;
+  }
   if (flutter_controller_) {
     flutter_controller_ = nullptr;
   }

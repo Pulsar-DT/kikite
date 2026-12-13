@@ -262,6 +262,8 @@ class DiscordRpcService {
               : 'Unknown Artist');
     final albumText = track.album.trim();
 
+    // Discord Activity status_display_type:
+    //   0 = NAME (app name), 1 = STATE (artist), 2 = DETAILS (song title).
     final activity = <String, dynamic>{
       'type': config.activityType,
       'status_display_type': config.displayType,

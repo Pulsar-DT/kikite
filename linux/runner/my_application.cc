@@ -48,6 +48,62 @@ static void window_method_call_cb(FlMethodChannel* channel,
                       GDK_WINDOW_STATE_FULLSCREEN) != 0;
     response = FL_METHOD_RESPONSE(
         fl_method_success_response_new(fl_value_new_bool(is_fs)));
+  } else if (strcmp(method, "setFrameless") == 0) {
+    FlValue* args = fl_method_call_get_args(method_call);
+    gboolean frameless = FALSE;
+    if (args != nullptr && fl_value_get_type(args) == FL_VALUE_TYPE_BOOL) {
+      frameless = fl_value_get_bool(args);
+    }
+    gtk_window_set_decorated(self->main_window, !frameless);
+    response = FL_METHOD_RESPONSE(
+        fl_method_success_response_new(fl_value_new_bool(frameless)));
+  } else if (strcmp(method, "startDrag") == 0) {
+    GdkWindow* gdk_win = gtk_widget_get_window(GTK_WIDGET(self->main_window));
+    gint root_x = 0;
+    gint root_y = 0;
+    if (gdk_win != nullptr) {
+      GdkDisplay* display = gdk_window_get_display(gdk_win);
+      if (display != nullptr) {
+        GdkSeat* seat = gdk_display_get_default_seat(display);
+        if (seat != nullptr) {
+          GdkDevice* pointer = gdk_seat_get_pointer(seat);
+          if (pointer != nullptr) {
+            gdk_device_get_position(pointer, nullptr, &root_x, &root_y);
+          }
+        }
+      }
+    }
+    gtk_window_begin_move_drag(self->main_window, 1, root_x, root_y,
+                               gtk_get_current_event_time());
+    response = FL_METHOD_RESPONSE(
+        fl_method_success_response_new(fl_value_new_bool(TRUE)));
+  } else if (strcmp(method, "minimize") == 0) {
+    gtk_window_iconify(self->main_window);
+    response = FL_METHOD_RESPONSE(
+        fl_method_success_response_new(fl_value_new_bool(TRUE)));
+  } else if (strcmp(method, "toggleMaximize") == 0) {
+    GdkWindow* gdk_win = gtk_widget_get_window(GTK_WIDGET(self->main_window));
+    gboolean is_max = gdk_win != nullptr &&
+                      (gdk_window_get_state(gdk_win) &
+                       GDK_WINDOW_STATE_MAXIMIZED) != 0;
+    if (is_max) {
+      gtk_window_unmaximize(self->main_window);
+    } else {
+      gtk_window_maximize(self->main_window);
+    }
+    response = FL_METHOD_RESPONSE(
+        fl_method_success_response_new(fl_value_new_bool(!is_max)));
+  } else if (strcmp(method, "isMaximized") == 0) {
+    GdkWindow* gdk_win = gtk_widget_get_window(GTK_WIDGET(self->main_window));
+    gboolean is_max = gdk_win != nullptr &&
+                      (gdk_window_get_state(gdk_win) &
+                       GDK_WINDOW_STATE_MAXIMIZED) != 0;
+    response = FL_METHOD_RESPONSE(
+        fl_method_success_response_new(fl_value_new_bool(is_max)));
+  } else if (strcmp(method, "close") == 0) {
+    gtk_window_close(self->main_window);
+    response = FL_METHOD_RESPONSE(
+        fl_method_success_response_new(fl_value_new_bool(TRUE)));
   } else {
     response = FL_METHOD_RESPONSE(fl_method_not_implemented_response_new());
   }

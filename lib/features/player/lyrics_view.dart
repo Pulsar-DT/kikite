@@ -361,13 +361,22 @@ class _LyricsViewState extends ConsumerState<LyricsView>
       _cachedPrep = null;
       _lineKeys.clear();
       _clearLineNotifiers();
-      if (prevTrackId.isNotEmpty) {
-        WidgetsBinding.instance.addPostFrameCallback((_) {
-          if (!mounted) return;
+      _scrollResumeTimer?.cancel();
+      _scrollResumeTimer = null;
+      _autoScroll = true;
+      if (_scrollCtrl.hasClients && _scrollCtrl.offset != 0) {
+        _scrollCtrl.jumpTo(0);
+      }
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) return;
+        if (_scrollCtrl.hasClients && _lastFocusIndex < 0 && _scrollCtrl.offset != 0) {
+          _scrollCtrl.jumpTo(0);
+        }
+        if (prevTrackId.isNotEmpty) {
           ref.read(lyricsTimingOffsetProvider.notifier).reset();
           ref.read(lyricsSelectionProvider.notifier).clear();
-        });
-      }
+        }
+      });
     }
 
     if (playing != _wasPlaying) {

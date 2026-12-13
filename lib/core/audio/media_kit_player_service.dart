@@ -1,5 +1,7 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
+import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart';
 import 'package:media_kit/media_kit.dart';
@@ -16,6 +18,7 @@ class MediaKitPlayerService implements PlayerService {
       _player = _initAndCreatePlayer(player) {
     _logInfo('[media_kit] Player initialized (injected=$_injectedPlayer)');
     _bindPlayer(_player);
+    unawaited(_configureNetworkProperties(_player));
   }
 
   static void ensureInitialized() {
@@ -63,13 +66,25 @@ class MediaKitPlayerService implements PlayerService {
   final AppLogger? _logger;
   Player _player;
   final List<PlaybackTrackSource> _sources = [];
+  final Map<String, Duration> _offsetByUid = {};
   Duration _activeStartOffset = Duration.zero;
   RepeatMode _repeatMode = RepeatMode.off;
   ReplayGainMode _replayGainMode = ReplayGainMode.auto;
   bool _gaplessEnabled = true;
   bool _suppressStreamEvents = false;
+  bool _mutatingQueue = false;
+  bool _visualizerEnabled = false;
+  bool _pollingVisualizer = false;
+  int _visualizerTick = 0;
+  Timer? _visualizerTimer;
   int? _lastLoggedPlaylistIndex;
   Future<void> Function(Duration position)? _onSeekBeforeOffset;
+
+  static const String _astatsFilter =
+      '@astats:lavfi=[astats=metadata=1:reset=1:length=0.04]';
+  static final List<double> _zeroVisualizerBands = List<double>.unmodifiable(
+    List<double>.filled(24, 0.0),
+  );
 
   void _logInfo(String message) {
     final l = _logger;
@@ -117,12 +132,31 @@ class MediaKitPlayerService implements PlayerService {
       StreamController<String>.broadcast();
   final StreamController<double?> _bitrateController =
       StreamController<double?>.broadcast();
+  final StreamController<List<double>> _visualizerController =
+      StreamController<List<double>>.broadcast();
 
-  void _syncActiveOffset({int? index}) {
-    final idx = index ?? _player.state.playlist.index;
-    _activeStartOffset = (idx >= 0 && idx < _sources.length)
-        ? _sources[idx].startOffset
-        : Duration.zero;
+  void _rebuildOffsetMap(List<PlaybackTrackSource> sources) {
+    _offsetByUid
+      ..clear()
+      ..addEntries(sources.map((s) => MapEntry(s.uid, s.startOffset)));
+  }
+
+  void _syncActiveOffset({String? uid, int? index, Playlist? playlist}) {
+    if (_mutatingQueue) return;
+    final pl = playlist ?? _player.state.playlist;
+    final idx = index ?? pl.index;
+    if (idx < 0) return;
+    String? resolvedUid = uid;
+    if (resolvedUid == null && idx < pl.medias.length) {
+      resolvedUid = pl.medias[idx].extras?['uid'] as String?;
+    }
+    if (resolvedUid != null && _offsetByUid.containsKey(resolvedUid)) {
+      _activeStartOffset = _offsetByUid[resolvedUid]!;
+    } else if (idx < _sources.length) {
+      _activeStartOffset = _sources[idx].startOffset;
+    } else {
+      _activeStartOffset = Duration.zero;
+    }
   }
 
   void _bindPlayer(Player target) {
@@ -133,10 +167,12 @@ class MediaKitPlayerService implements PlayerService {
 
     _subs.add(
       target.stream.playlist.listen((playlist) {
-        _syncActiveOffset(index: playlist.index);
         String? uid;
         if (playlist.index >= 0 && playlist.index < playlist.medias.length) {
           uid = playlist.medias[playlist.index].extras?['uid'] as String?;
+        }
+        if (!_mutatingQueue && playlist.index >= 0) {
+          _syncActiveOffset(uid: uid, index: playlist.index, playlist: playlist);
         }
         if (playlist.index != _lastLoggedPlaylistIndex &&
             playlist.medias.isNotEmpty) {
@@ -251,6 +287,12 @@ class MediaKitPlayerService implements PlayerService {
   Stream<double?> get audioBitrateStream => _bitrateController.stream;
 
   @override
+  Stream<List<double>> get visualizerBandsStream => _visualizerController.stream;
+
+  @override
+  bool get supportsRealVisualizer => !kIsWeb;
+
+  @override
   bool get playing => _player.state.playing;
 
   @override
@@ -287,6 +329,7 @@ class MediaKitPlayerService implements PlayerService {
   }) async {
     if (sources.isEmpty) {
       _sources.clear();
+      _offsetByUid.clear();
       _activeStartOffset = Duration.zero;
       await _player.stop();
       return;
@@ -298,6 +341,7 @@ class MediaKitPlayerService implements PlayerService {
     if (switchingOffset) {
       _suppressStreamEvents = true;
     }
+    _mutatingQueue = true;
     try {
       if (switchingOffset) {
         await _player.stop();
@@ -305,13 +349,16 @@ class MediaKitPlayerService implements PlayerService {
       _sources
         ..clear()
         ..addAll(sources);
-      _syncActiveOffset(index: safeIdx);
+      _rebuildOffsetMap(sources);
+      _activeStartOffset = sources[safeIdx].startOffset;
       final playlist = Playlist(
         sources.map(_toMedia).toList(growable: false),
         index: safeIdx,
       );
       await _player.open(playlist, play: play);
     } finally {
+      _mutatingQueue = false;
+      _syncActiveOffset(uid: sources[safeIdx].uid, index: safeIdx);
       if (switchingOffset) {
         _suppressStreamEvents = false;
         if (!_positionController.isClosed) _positionController.add(position);
@@ -323,6 +370,7 @@ class MediaKitPlayerService implements PlayerService {
   @override
   Future<void> appendSource(PlaybackTrackSource source) async {
     _sources.add(source);
+    _offsetByUid[source.uid] = source.startOffset;
     await _player.add(_toMedia(source));
   }
 
@@ -331,6 +379,7 @@ class MediaKitPlayerService implements PlayerService {
     final len = _player.state.playlist.medias.length;
     final clamped = index.clamp(0, _sources.length);
     _sources.insert(clamped, source);
+    _offsetByUid[source.uid] = source.startOffset;
     await _player.add(_toMedia(source));
     if (index >= 0 && index < len) {
       await _player.move(len, index);
@@ -340,11 +389,17 @@ class MediaKitPlayerService implements PlayerService {
   @override
   Future<void> removeSourceAt(int index) async {
     if (index < 0 || index >= _player.state.playlist.medias.length) return;
-    if (index < _sources.length) {
-      _sources.removeAt(index);
+    _mutatingQueue = true;
+    try {
+      if (index < _sources.length) {
+        final removed = _sources.removeAt(index);
+        _offsetByUid.remove(removed.uid);
+      }
+      await _player.remove(index);
+    } finally {
+      _mutatingQueue = false;
+      _syncActiveOffset();
     }
-    _syncActiveOffset();
-    await _player.remove(index);
   }
 
   @override
@@ -365,6 +420,9 @@ class MediaKitPlayerService implements PlayerService {
   Future<void> clearAfter(int index) async {
     final len = _player.state.playlist.medias.length;
     if (index + 1 < _sources.length) {
+      for (var i = index + 1; i < _sources.length; i++) {
+        _offsetByUid.remove(_sources[i].uid);
+      }
       _sources.removeRange(index + 1, _sources.length);
     }
     for (var i = len - 1; i > index; i--) {
@@ -378,8 +436,13 @@ class MediaKitPlayerService implements PlayerService {
     if (index < 0 || index >= len) return;
     if (index == _player.state.playlist.index) return;
     if (index < _sources.length) {
+      final prev = _sources[index];
+      if (prev.uid != source.uid) {
+        _offsetByUid.remove(prev.uid);
+      }
       _sources[index] = source;
     }
+    _offsetByUid[source.uid] = source.startOffset;
     await _player.add(_toMedia(source));
     await _player.move(len, index);
     await _player.remove(index + 1);
@@ -396,23 +459,34 @@ class MediaKitPlayerService implements PlayerService {
       await openPlaylist(nextSources, initialIndex: nextCurrentIndex);
       return;
     }
-    _sources
-      ..clear()
-      ..addAll(nextSources);
-    _syncActiveOffset(index: nextCurrentIndex);
-    for (var i = len - 1; i > oldIdx; i--) {
-      await _player.remove(i);
-    }
-    for (var i = oldIdx - 1; i >= 0; i--) {
-      await _player.remove(i);
-    }
-    for (var i = 0; i < nextCurrentIndex; i++) {
-      final curLen = _player.state.playlist.medias.length;
-      await _player.add(_toMedia(nextSources[i]));
-      await _player.move(curLen, i);
-    }
-    for (var i = nextCurrentIndex + 1; i < nextSources.length; i++) {
-      await _player.add(_toMedia(nextSources[i]));
+    final safeNextIdx = nextCurrentIndex.clamp(0, nextSources.length - 1);
+    _mutatingQueue = true;
+    try {
+      _sources
+        ..clear()
+        ..addAll(nextSources);
+      _rebuildOffsetMap(nextSources);
+      _activeStartOffset = nextSources[safeNextIdx].startOffset;
+      for (var i = len - 1; i > oldIdx; i--) {
+        await _player.remove(i);
+      }
+      for (var i = oldIdx - 1; i >= 0; i--) {
+        await _player.remove(i);
+      }
+      for (var i = 0; i < safeNextIdx; i++) {
+        final curLen = _player.state.playlist.medias.length;
+        await _player.add(_toMedia(nextSources[i]));
+        await _player.move(curLen, i);
+      }
+      for (var i = safeNextIdx + 1; i < nextSources.length; i++) {
+        await _player.add(_toMedia(nextSources[i]));
+      }
+    } finally {
+      _mutatingQueue = false;
+      _syncActiveOffset(
+        uid: nextSources[safeNextIdx].uid,
+        index: safeNextIdx,
+      );
     }
   }
 
@@ -435,6 +509,7 @@ class MediaKitPlayerService implements PlayerService {
     );
     final standby = _initAndCreatePlayer(null);
     try {
+      await _configureNetworkProperties(standby);
       await standby.setVolume(0.0);
       await standby.setPlaylistMode(_toPlaylistMode(_repeatMode));
       await _setPlayerProperty(
@@ -447,6 +522,9 @@ class MediaKitPlayerService implements PlayerService {
         'gapless-audio',
         _gaplessEnabled ? 'yes' : 'no',
       );
+      if (_visualizerEnabled) {
+        await _setPlayerProperty(standby, 'af', _astatsFilter);
+      }
       final playlist = Playlist(
         sources.map(_toMedia).toList(growable: false),
         index: safeIdx,
@@ -501,7 +579,8 @@ class MediaKitPlayerService implements PlayerService {
       _sources
         ..clear()
         ..addAll(sources);
-      _syncActiveOffset(index: safeIdx);
+      _rebuildOffsetMap(sources);
+      _activeStartOffset = sources[safeIdx].startOffset;
 
       await standby.setVolume(volPercent);
       _player = standby;
@@ -583,6 +662,23 @@ class MediaKitPlayerService implements PlayerService {
     return _player.setPlaylistMode(_toPlaylistMode(mode));
   }
 
+  Future<void> _configureNetworkProperties(Player target) async {
+    const props = <String, String>{
+      'network-timeout': '15',
+      'cache': 'yes',
+      'demuxer-readahead-secs': '30',
+      'demuxer-max-bytes': '32MiB',
+      'demuxer-max-back-bytes': '16MiB',
+      'cache-pause-initial': 'yes',
+      'cache-pause-wait': '2',
+      'stream-lavf-o':
+          'reconnect=1,reconnect_streamed=1,reconnect_on_network_error=1,reconnect_delay_max=5,rw_timeout=15000000',
+    };
+    for (final entry in props.entries) {
+      await _setPlayerProperty(target, entry.key, entry.value);
+    }
+  }
+
   Future<void> _setPlayerProperty(
     Player target,
     String key,
@@ -597,6 +693,188 @@ class MediaKitPlayerService implements PlayerService {
         _logWarn('[media_kit] Property "$key"="$value" failed: $e');
       }
     }
+  }
+
+  Future<String> _getPlayerProperty(Player target, String key) async {
+    final platform = target.platform;
+    if (!kIsWeb && platform is NativePlayer) {
+      try {
+        // ignore: avoid_dynamic_calls
+        final val = await (platform as dynamic).getProperty(key);
+        return val is String ? val : '';
+      } catch (_) {
+        return '';
+      }
+    }
+    return '';
+  }
+
+  @override
+  Future<void> setVisualizerEnabled(bool enabled) async {
+    if (kIsWeb) return;
+    if (_visualizerEnabled == enabled) return;
+    _visualizerEnabled = enabled;
+    if (enabled) {
+      await _setPlayerProperty(_player, 'af', _astatsFilter);
+      _startVisualizerTimer();
+    } else {
+      _stopVisualizerTimer();
+      await _setPlayerProperty(_player, 'af', '');
+      if (!_visualizerController.isClosed) {
+        _visualizerController.add(_zeroVisualizerBands);
+      }
+    }
+  }
+
+  void _startVisualizerTimer() {
+    _visualizerTimer?.cancel();
+    _visualizerTimer = Timer.periodic(
+      const Duration(milliseconds: 33),
+      (_) => unawaited(_pollVisualizerSample()),
+    );
+  }
+
+  void _stopVisualizerTimer() {
+    _visualizerTimer?.cancel();
+    _visualizerTimer = null;
+    _pollingVisualizer = false;
+  }
+
+  Future<void> _pollVisualizerSample() async {
+    if (_pollingVisualizer ||
+        !_visualizerEnabled ||
+        _visualizerController.isClosed) {
+      return;
+    }
+    if (!_player.state.playing) {
+      _visualizerController.add(_zeroVisualizerBands);
+      return;
+    }
+    _pollingVisualizer = true;
+    try {
+      final raw = await _getPlayerProperty(_player, 'af-metadata/astats');
+      if (!_visualizerEnabled || _visualizerController.isClosed) return;
+      if (raw.isEmpty) {
+        _visualizerController.add(_zeroVisualizerBands);
+        return;
+      }
+      final decoded = jsonDecode(raw);
+      if (decoded is Map<String, dynamic>) {
+        final bands = computeVisualizerBandsFromAstats(
+          decoded,
+          tick: _visualizerTick++,
+        );
+        if (!_visualizerController.isClosed) {
+          _visualizerController.add(bands);
+        }
+      }
+    } catch (_) {
+      // Malformed/transient metadata during track transitions; ignore.
+    } finally {
+      _pollingVisualizer = false;
+    }
+  }
+
+  static double? _parseNumericStat(Object? raw) {
+    if (raw == null) return null;
+    if (raw is num) {
+      final v = raw.toDouble();
+      return v.isFinite ? v : null;
+    }
+    final str = raw.toString().trim();
+    if (str.isEmpty) return null;
+    final parsed = double.tryParse(str);
+    if (parsed == null || !parsed.isFinite) return null;
+    return parsed;
+  }
+
+  static double _normalizeDbLevel(double? db) {
+    if (db == null || !db.isFinite || db <= -60.0) return 0.0;
+    return ((db + 60.0) / 57.0).clamp(0.0, 1.0);
+  }
+
+  /// Converts libmpv `af-metadata/astats` JSON fields into [bandCount]
+  /// normalized (`0.0..1.0`) visualizer levels.
+  @visibleForTesting
+  static List<double> computeVisualizerBandsFromAstats(
+    Map<String, dynamic> meta, {
+    int bandCount = 24,
+    int tick = 0,
+  }) {
+    if (bandCount <= 0) return const [];
+    final overallRms = _normalizeDbLevel(
+      _parseNumericStat(meta['lavfi.astats.Overall.RMS_level']),
+    );
+    final overallPeak = _normalizeDbLevel(
+      _parseNumericStat(meta['lavfi.astats.Overall.Peak_level']),
+    );
+    if (overallRms < 0.005 && overallPeak < 0.005) {
+      return List<double>.filled(bandCount, 0.0);
+    }
+
+    final leftRmsRaw = _parseNumericStat(meta['lavfi.astats.1.RMS_level']);
+    final rightRmsRaw = _parseNumericStat(meta['lavfi.astats.2.RMS_level']);
+    final leftPeakRaw = _parseNumericStat(meta['lavfi.astats.1.Peak_level']);
+    final rightPeakRaw = _parseNumericStat(meta['lavfi.astats.2.Peak_level']);
+
+    final leftRms =
+        leftRmsRaw != null ? _normalizeDbLevel(leftRmsRaw) : overallRms;
+    final rightRms =
+        rightRmsRaw != null ? _normalizeDbLevel(rightRmsRaw) : overallRms;
+    final leftPeak =
+        leftPeakRaw != null ? _normalizeDbLevel(leftPeakRaw) : overallPeak;
+    final rightPeak =
+        rightPeakRaw != null ? _normalizeDbLevel(rightPeakRaw) : overallPeak;
+
+    final zcr1 =
+        _parseNumericStat(meta['lavfi.astats.1.Zero_crossings_rate']) ?? 0.05;
+    final zcr2 =
+        _parseNumericStat(meta['lavfi.astats.2.Zero_crossings_rate']) ?? zcr1;
+    final avgZcr = ((zcr1 + zcr2) * 0.5).clamp(0.0, 0.5);
+    final brightness = (avgZcr / 0.18).clamp(0.0, 1.0);
+    final entropy =
+        (_parseNumericStat(meta['lavfi.astats.Overall.Entropy']) ?? 0.65)
+            .clamp(0.15, 1.0);
+    final flatFactor =
+        (_parseNumericStat(meta['lavfi.astats.Overall.Flat_factor']) ?? 0.0)
+            .clamp(0.0, 10.0);
+    final transient = (overallPeak - overallRms).clamp(0.0, 1.0);
+    final punch = (transient * 1.6 + (flatFactor > 0 ? 0.06 : 0.0)).clamp(
+      0.0,
+      0.45,
+    );
+
+    final bands = List<double>.filled(bandCount, 0.0);
+    final phase = tick * 0.22;
+    for (var i = 0; i < bandCount; i++) {
+      final norm = bandCount == 1 ? 0.5 : i / (bandCount - 1);
+      final channelRms = leftRms * (1.0 - norm) + rightRms * norm;
+      final channelPeak = leftPeak * (1.0 - norm) + rightPeak * norm;
+      final baseEnergy = channelRms * 0.62 + channelPeak * 0.38;
+
+      final lowWeight =
+          math.max(0.0, 1.0 - norm * 2.2) * (1.0 - brightness * 0.35);
+      final midWeight = math.sin(norm * math.pi);
+      final highWeight =
+          math.max(0.0, (norm - 0.5) * 2.0) * (0.45 + brightness * 0.65);
+      final spectralShape =
+          (0.42 + lowWeight * 0.32 + midWeight * 0.38 + highWeight * 0.34)
+              .clamp(0.35, 1.15);
+
+      final ripple =
+          0.90 +
+          0.10 *
+              entropy *
+              math.sin(phase + i * 0.95 + brightness * 4.0) *
+              math.cos(i * 0.55 - phase * 0.6);
+
+      final level =
+          (baseEnergy * spectralShape * ripple +
+                  punch * (0.35 + 0.65 * midWeight))
+              .clamp(0.0, 1.0);
+      bands[i] = level;
+    }
+    return bands;
   }
 
   @override
@@ -626,6 +904,11 @@ class MediaKitPlayerService implements PlayerService {
 
   @override
   Future<void> dispose() async {
+    _stopVisualizerTimer();
+    if (_visualizerEnabled) {
+      _visualizerEnabled = false;
+      await _setPlayerProperty(_player, 'af', '');
+    }
     for (final s in _subs) {
       await s.cancel();
     }
@@ -639,6 +922,7 @@ class MediaKitPlayerService implements PlayerService {
     await _completedController.close();
     await _errorController.close();
     await _bitrateController.close();
+    await _visualizerController.close();
     await _player.dispose();
   }
 }

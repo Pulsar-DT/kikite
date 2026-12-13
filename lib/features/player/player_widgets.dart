@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
@@ -13,6 +12,7 @@ import '../../app/providers.dart';
 import '../../core/api/subsonic_models.dart';
 import '../../core/audio/playback_quality.dart';
 import '../../core/audio/queue_engine.dart';
+import '../../core/desktop/window_controls.dart';
 import '../../core/downloads/download_storage.dart';
 import '../../core/theme/haptics.dart';
 import '../../core/theme/tokens.dart';
@@ -22,23 +22,14 @@ import '../playlists/playlist_dialogs.dart';
 import '../shares/shares_sheet.dart';
 import 'expanded_player_screen.dart';
 
-/// Native window fullscreen bridge for desktop targets (`kikite/window` channel in `linux/runner/my_application.cc`).
+/// Native window fullscreen bridge for desktop and web targets.
 abstract final class WindowFullscreen {
-  static const MethodChannel _channel = MethodChannel('kikite/window');
-
   static Future<void> setFullscreen(bool fullscreen) async {
     if (kIsWeb) {
       await setWebFullscreen(fullscreen);
       return;
     }
-    if (!Platform.isLinux && !Platform.isWindows && !Platform.isMacOS) {
-      return;
-    }
-    try {
-      await _channel.invokeMethod<bool>('setFullscreen', fullscreen);
-    } on MissingPluginException {
-      // Headless widget tests / platforms without native handler.
-    } catch (_) {}
+    await DesktopWindow.setFullscreen(fullscreen);
   }
 }
 

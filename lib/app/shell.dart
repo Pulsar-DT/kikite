@@ -9,6 +9,7 @@ import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../core/api/subsonic_models.dart';
+import '../core/desktop/window_controls.dart';
 import '../core/theme/ambience.dart';
 import '../core/theme/haptics.dart';
 import '../core/theme/tokens.dart';
@@ -331,6 +332,7 @@ class _AppShellState extends ConsumerState<AppShell> {
           showDesktopTopSearchBar: s.showDesktopTopSearchBar,
           rightPanelOpen: s.rightPanelOpen,
           rightPanelWidth: s.rightPanelWidth,
+          desktopCustomTitleBar: s.desktopCustomTitleBar,
         ),
       ),
     );
@@ -455,6 +457,9 @@ class _AppShellState extends ConsumerState<AppShell> {
                 activeServer: srvInfo.activeServer,
                 reachable: srvInfo.reachable,
                 serverLocked: serverLocked,
+                customTitleBar:
+                    shellSettings.desktopCustomTitleBar &&
+                    DesktopWindow.isSupported,
                 onToggleSidebar: () => setState(
                   () => _sidebarCollapsed = !_sidebarCollapsed,
                 ),
@@ -607,7 +612,7 @@ class _AppShellState extends ConsumerState<AppShell> {
   }
 }
 
-class _DesktopTopBar extends StatelessWidget {
+class _DesktopTopBar extends StatefulWidget {
   const _DesktopTopBar({
     required this.sidebarCollapsed,
     required this.canGoBack,
@@ -618,6 +623,7 @@ class _DesktopTopBar extends StatelessWidget {
     required this.activeServer,
     required this.reachable,
     required this.serverLocked,
+    required this.customTitleBar,
     required this.onToggleSidebar,
     required this.onBack,
     required this.onForward,
@@ -635,6 +641,7 @@ class _DesktopTopBar extends StatelessWidget {
   final ServerConfig? activeServer;
   final bool reachable;
   final bool serverLocked;
+  final bool customTitleBar;
   final VoidCallback onToggleSidebar;
   final VoidCallback onBack;
   final VoidCallback onForward;
@@ -643,15 +650,53 @@ class _DesktopTopBar extends StatelessWidget {
   final VoidCallback onToggleRightPanel;
 
   @override
+  State<_DesktopTopBar> createState() => _DesktopTopBarState();
+}
+
+class _DesktopTopBarState extends State<_DesktopTopBar> {
+  bool _isMaximized = false;
+
+  @override
+  void initState() {
+    super.initState();
+    if (widget.customTitleBar) {
+      unawaited(_refreshMaximized());
+    }
+  }
+
+  @override
+  void didUpdateWidget(covariant _DesktopTopBar oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.customTitleBar && !oldWidget.customTitleBar) {
+      unawaited(_refreshMaximized());
+    }
+  }
+
+  Future<void> _refreshMaximized() async {
+    final maximized = await DesktopWindow.isMaximized();
+    if (mounted && maximized != _isMaximized) {
+      setState(() => _isMaximized = maximized);
+    }
+  }
+
+  Future<void> _handleToggleMaximize() async {
+    await DesktopWindow.toggleMaximize();
+    final maximized = await DesktopWindow.isMaximized();
+    if (mounted) {
+      setState(() => _isMaximized = maximized);
+    }
+  }
+
+  @override
   Widget build(BuildContext context) {
     final c = context.colors;
-    final srv = activeServer;
+    final srv = widget.activeServer;
     final shortcutLabel =
         defaultTargetPlatform == TargetPlatform.macOS ? '⌘K' : 'Ctrl+K';
 
-    return Container(
+    final barContent = Container(
       height: 52,
-      padding: const EdgeInsets.symmetric(horizontal: 12),
+      padding: EdgeInsets.fromLTRB(12, 0, widget.customTitleBar ? 8 : 12, 0),
       decoration: BoxDecoration(
         color: c.shellSurface,
         border: Border(bottom: BorderSide(color: c.line)),
@@ -675,13 +720,13 @@ class _DesktopTopBar extends StatelessWidget {
               ),
               const SizedBox(width: 10),
               IconButton(
-                tooltip: sidebarCollapsed
+                tooltip: widget.sidebarCollapsed
                     ? 'Expand sidebar'
                     : 'Collapse sidebar',
                 visualDensity: VisualDensity.compact,
-                onPressed: onToggleSidebar,
+                onPressed: widget.onToggleSidebar,
                 icon: Icon(
-                  sidebarCollapsed
+                  widget.sidebarCollapsed
                       ? LucideIcons.panelLeftOpen
                       : LucideIcons.panelLeftClose,
                   size: 16,
@@ -691,28 +736,31 @@ class _DesktopTopBar extends StatelessWidget {
               IconButton(
                 tooltip: 'Back',
                 visualDensity: VisualDensity.compact,
-                onPressed: canGoBack ? onBack : null,
+                onPressed: widget.canGoBack ? widget.onBack : null,
                 icon: Icon(
                   LucideIcons.chevronLeft,
                   size: 17,
-                  color: canGoBack ? c.text : c.faint.withValues(alpha: 0.45),
+                  color: widget.canGoBack
+                      ? c.text
+                      : c.faint.withValues(alpha: 0.45),
                 ),
               ),
               IconButton(
                 tooltip: 'Forward',
                 visualDensity: VisualDensity.compact,
-                onPressed: canGoForward ? onForward : null,
+                onPressed: widget.canGoForward ? widget.onForward : null,
                 icon: Icon(
                   LucideIcons.chevronRight,
                   size: 17,
-                  color:
-                      canGoForward ? c.text : c.faint.withValues(alpha: 0.45),
+                  color: widget.canGoForward
+                      ? c.text
+                      : c.faint.withValues(alpha: 0.45),
                 ),
               ),
             ],
           ),
           Expanded(
-            child: showSearchBar
+            child: widget.showSearchBar
                 ? Center(
                     child: ConstrainedBox(
                       constraints: const BoxConstraints(maxWidth: 440),
@@ -726,7 +774,7 @@ class _DesktopTopBar extends StatelessWidget {
                           ),
                           clipBehavior: Clip.antiAlias,
                           child: InkWell(
-                            onTap: onOpenCommandCenter,
+                            onTap: widget.onOpenCommandCenter,
                             child: SizedBox(
                               height: 34,
                               child: Padding(
@@ -787,27 +835,29 @@ class _DesktopTopBar extends StatelessWidget {
             mainAxisSize: MainAxisSize.min,
             children: [
               IconButton(
-                tooltip: castConnected ? 'Casting active' : 'Cast to device',
+                tooltip: widget.castConnected
+                    ? 'Casting active'
+                    : 'Cast to device',
                 visualDensity: VisualDensity.compact,
-                onPressed: onOpenCast,
+                onPressed: widget.onOpenCast,
                 icon: Icon(
                   LucideIcons.cast,
                   size: 16,
-                  color: castConnected ? c.accent : c.dim,
+                  color: widget.castConnected ? c.accent : c.dim,
                 ),
               ),
               IconButton(
-                tooltip: rightPanelOpen
+                tooltip: widget.rightPanelOpen
                     ? 'Hide Queue & Lyrics panel (Q)'
                     : 'Show Queue & Lyrics panel (Q)',
                 visualDensity: VisualDensity.compact,
-                onPressed: onToggleRightPanel,
+                onPressed: widget.onToggleRightPanel,
                 icon: Icon(
-                  rightPanelOpen
+                  widget.rightPanelOpen
                       ? LucideIcons.panelRightClose
                       : LucideIcons.panelRightOpen,
                   size: 16,
-                  color: rightPanelOpen ? c.accent : c.dim,
+                  color: widget.rightPanelOpen ? c.accent : c.dim,
                 ),
               ),
               const SizedBox(width: 4),
@@ -823,7 +873,7 @@ class _DesktopTopBar extends StatelessWidget {
                   );
                   final statusColor = srv == null
                       ? c.faint
-                      : (!reachable
+                      : (!widget.reachable
                             ? c.err
                             : (scanInfo.scanning ? c.warn : c.ok));
                   return Material(
@@ -836,7 +886,9 @@ class _DesktopTopBar extends StatelessWidget {
                     child: InkWell(
                       onTap: srv == null
                           ? () => context.go('/onboarding')
-                          : (serverLocked ? null : () => context.push('/auth')),
+                          : (widget.serverLocked
+                                ? null
+                                : () => context.push('/auth')),
                       child: Padding(
                         padding: const EdgeInsets.symmetric(
                           horizontal: 10,
@@ -878,9 +930,103 @@ class _DesktopTopBar extends StatelessWidget {
                   );
                 },
               ),
+              if (widget.customTitleBar) ...[
+                const SizedBox(width: 8),
+                Container(width: 1, height: 18, color: c.line),
+                const SizedBox(width: 4),
+                _WindowControlButton(
+                  tooltip: 'Minimize',
+                  icon: LucideIcons.minus,
+                  onTap: () => unawaited(DesktopWindow.minimize()),
+                ),
+                _WindowControlButton(
+                  tooltip: _isMaximized ? 'Restore' : 'Maximize',
+                  icon: _isMaximized ? LucideIcons.copy : LucideIcons.square,
+                  iconSize: 13,
+                  onTap: () => unawaited(_handleToggleMaximize()),
+                ),
+                _WindowControlButton(
+                  tooltip: 'Close',
+                  icon: LucideIcons.x,
+                  isClose: true,
+                  onTap: () => unawaited(DesktopWindow.close()),
+                ),
+              ],
             ],
           ),
         ],
+      ),
+    );
+
+    if (!widget.customTitleBar) {
+      return barContent;
+    }
+
+    return GestureDetector(
+      behavior: HitTestBehavior.translucent,
+      onPanStart: (_) => unawaited(DesktopWindow.startDrag()),
+      onDoubleTap: () => unawaited(_handleToggleMaximize()),
+      child: barContent,
+    );
+  }
+}
+
+class _WindowControlButton extends StatefulWidget {
+  const _WindowControlButton({
+    required this.tooltip,
+    required this.icon,
+    required this.onTap,
+    this.iconSize = 14,
+    this.isClose = false,
+  });
+
+  final String tooltip;
+  final IconData icon;
+  final VoidCallback onTap;
+  final double iconSize;
+  final bool isClose;
+
+  @override
+  State<_WindowControlButton> createState() => _WindowControlButtonState();
+}
+
+class _WindowControlButtonState extends State<_WindowControlButton> {
+  bool _hovered = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.colors;
+    final bgColor = _hovered
+        ? (widget.isClose
+              ? c.err.withValues(alpha: 0.85)
+              : c.elevated)
+        : Colors.transparent;
+    final fgColor = _hovered
+        ? (widget.isClose ? Colors.white : c.text)
+        : c.dim;
+
+    return Tooltip(
+      message: widget.tooltip,
+      waitDuration: const Duration(milliseconds: 500),
+      child: MouseRegion(
+        cursor: SystemMouseCursors.click,
+        onEnter: (_) => setState(() => _hovered = true),
+        onExit: (_) => setState(() => _hovered = false),
+        child: GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onTap: widget.onTap,
+          child: AnimatedContainer(
+            duration: const Duration(milliseconds: 120),
+            width: 32,
+            height: 30,
+            decoration: BoxDecoration(
+              color: bgColor,
+              borderRadius: BorderRadius.circular(6),
+            ),
+            alignment: Alignment.center,
+            child: Icon(widget.icon, size: widget.iconSize, color: fgColor),
+          ),
+        ),
       ),
     );
   }
@@ -1940,6 +2086,41 @@ class _DesktopSidebar extends ConsumerWidget {
                         ),
                         const SizedBox(height: 4),
                       ],
+                      if (srv != null || playlists.isNotEmpty) ...[
+                        Padding(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 10,
+                            vertical: 6,
+                          ),
+                          child: Divider(color: c.line, height: 1),
+                        ),
+                        if (srv != null)
+                          Center(
+                            child: IconButton(
+                              tooltip: 'New playlist',
+                              visualDensity: VisualDensity.compact,
+                              padding: EdgeInsets.zero,
+                              constraints: const BoxConstraints(
+                                minWidth: 36,
+                                minHeight: 32,
+                              ),
+                              onPressed: onCreatePlaylist,
+                              icon: Icon(
+                                LucideIcons.plus,
+                                size: 16,
+                                color: c.accent,
+                              ),
+                            ),
+                          ),
+                        const SizedBox(height: 4),
+                        for (final pl in playlists)
+                          _SidebarPlaylistItem(
+                            playlist: pl,
+                            selected: currentPath == '/playlist/${pl.id}',
+                            collapsed: true,
+                            onTap: () => context.push('/playlist/${pl.id}'),
+                          ),
+                      ],
                     ],
                   ),
                 )
@@ -2216,15 +2397,51 @@ class _SidebarPlaylistItem extends StatelessWidget {
     required this.playlist,
     required this.selected,
     required this.onTap,
+    this.collapsed = false,
   });
 
   final Playlist playlist;
   final bool selected;
   final VoidCallback onTap;
+  final bool collapsed;
 
   @override
   Widget build(BuildContext context) {
     final c = context.colors;
+    if (collapsed) {
+      return Padding(
+        padding: const EdgeInsets.only(bottom: 6),
+        child: Tooltip(
+          message: playlist.name,
+          child: Center(
+            child: Material(
+              color: selected ? c.elevated : Colors.transparent,
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(10),
+                side: BorderSide(
+                  color: selected
+                      ? c.accent
+                      : Colors.transparent,
+                  width: 1.5,
+                ),
+              ),
+              clipBehavior: Clip.antiAlias,
+              child: InkWell(
+                onTap: onTap,
+                child: Padding(
+                  padding: const EdgeInsets.all(3),
+                  child: PlaylistCoverArt(
+                    playlist: playlist,
+                    size: 40,
+                    borderRadius: 7,
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+    }
     return Padding(
       padding: const EdgeInsets.only(bottom: 2),
       child: Material(
