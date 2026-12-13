@@ -51,6 +51,73 @@
       });
     }
   </script>
+  <script>
+    (function () {
+      var lastDpr = window.devicePixelRatio || 1;
+      var lastW = window.innerWidth;
+      var lastH = window.innerHeight;
+      var rafId = 0;
+      var dprMql = null;
+
+      function scheduleResizeIfChanged(force) {
+        if (rafId) return;
+        rafId = window.requestAnimationFrame(function () {
+          rafId = 0;
+          var dpr = window.devicePixelRatio || 1;
+          var w = window.innerWidth;
+          var h = window.innerHeight;
+          if (force || dpr !== lastDpr || w !== lastW || h !== lastH) {
+            lastDpr = dpr;
+            lastW = w;
+            lastH = h;
+            window.dispatchEvent(new Event('resize'));
+          }
+        });
+      }
+
+      function watchDpr() {
+        if (dprMql) {
+          if (dprMql.removeEventListener) {
+            dprMql.removeEventListener('change', onDprChange);
+          } else if (dprMql.removeListener) {
+            dprMql.removeListener(onDprChange);
+          }
+        }
+        if (!window.matchMedia) return;
+        dprMql = window.matchMedia('(resolution: ' + (window.devicePixelRatio || 1) + 'dppx)');
+        if (dprMql.addEventListener) {
+          dprMql.addEventListener('change', onDprChange);
+        } else if (dprMql.addListener) {
+          dprMql.addListener(onDprChange);
+        }
+      }
+
+      function onDprChange() {
+        watchDpr();
+        scheduleResizeIfChanged(true);
+      }
+
+      watchDpr();
+
+      window.addEventListener('resize', function () {
+        lastDpr = window.devicePixelRatio || 1;
+        lastW = window.innerWidth;
+        lastH = window.innerHeight;
+      });
+
+      if (window.visualViewport) {
+        window.visualViewport.addEventListener('resize', function () {
+          scheduleResizeIfChanged(false);
+        });
+      }
+
+      if (window.ResizeObserver && document.documentElement) {
+        new ResizeObserver(function () {
+          scheduleResizeIfChanged(false);
+        }).observe(document.documentElement);
+      }
+    })();
+  </script>
   <script src="settings.js"></script>
   <script src="flutter_bootstrap.js" async></script>
 </body>

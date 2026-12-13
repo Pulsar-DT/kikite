@@ -858,12 +858,8 @@ class _LyricColumnWidget extends StatelessWidget {
               shadows: (isActiveLine && glow > 0.02)
                   ? [
                       Shadow(
-                        color: litColor.withValues(alpha: glow * 0.65),
-                        blurRadius: 16,
-                      ),
-                      Shadow(
-                        color: litColor.withValues(alpha: glow * 0.35),
-                        blurRadius: 8,
+                        color: litColor.withValues(alpha: glow * 0.32),
+                        blurRadius: 12,
                       ),
                     ]
                   : null,
@@ -963,6 +959,7 @@ class _WordCueSpan extends StatelessWidget {
     if (isActiveLine && st != null && st.isCurrent) {
       final p = st.fillFraction.clamp(0.0, 1.0);
       final glow = st.glowOpacity;
+      final glowAlpha = isIdleColumn ? 0.0 : glow * p * 0.32;
       final style = TextStyle(
         fontSize: fontSize,
         height: 1.38,
@@ -971,27 +968,26 @@ class _WordCueSpan extends StatelessWidget {
       wordWidget = Stack(
         clipBehavior: Clip.none,
         children: [
-          Text(cue.value, style: style.copyWith(color: dimColor)),
+          Text(
+            cue.value,
+            style: style.copyWith(
+              color: dimColor,
+              shadows: glowAlpha > 0.01
+                  ? [
+                      Shadow(
+                        color: litColor.withValues(alpha: glowAlpha),
+                        blurRadius: 12,
+                      ),
+                    ]
+                  : null,
+            ),
+          ),
           Positioned.fill(
             child: ClipRect(
               clipper: _WidthFractionClipper(p),
               child: Text(
                 cue.value,
-                style: style.copyWith(
-                  color: litColor,
-                  shadows: glow > 0.02
-                      ? [
-                          Shadow(
-                            color: litColor.withValues(alpha: glow * 0.70),
-                            blurRadius: 16,
-                          ),
-                          Shadow(
-                            color: litColor.withValues(alpha: glow * 0.38),
-                            blurRadius: 8,
-                          ),
-                        ]
-                      : null,
-                ),
+                style: style.copyWith(color: litColor),
               ),
             ),
           ),
@@ -1109,12 +1105,7 @@ class _WidthFractionClipper extends CustomClipper<Rect> {
   Rect getClip(Size size) {
     final p = fraction.clamp(0.0, 1.0);
     if (p <= 0.001) return Rect.zero;
-    return Rect.fromLTWH(
-      -12,
-      -14,
-      12 + size.width * p,
-      size.height + 28,
-    );
+    return Rect.fromLTWH(0, -4, size.width * p, size.height + 8);
   }
 
   @override

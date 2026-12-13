@@ -383,6 +383,12 @@ class _AppShellState extends ConsumerState<AppShell> {
       ),
     );
     final palette = ref.watch(ambiencePaletteProvider);
+    // Pre-warm the player ambience palette and blurred backdrop texture when a
+    // track is loaded so opening Now Playing never stalls on GPU->CPU readback.
+    ref.listen<AsyncValue<AmbiencePalette?>>(
+      playerAmbiencePaletteProvider,
+      (_, _) {},
+    );
     final castInfo = ref.watch(
       castProvider.select(
         (s) => (

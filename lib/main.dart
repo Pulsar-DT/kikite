@@ -328,7 +328,8 @@ class _KikiteAppState extends ConsumerState<KikiteApp> {
         opaque: false,
         transitionDuration: const Duration(milliseconds: 280),
         reverseTransitionDuration: const Duration(milliseconds: 240),
-        pageBuilder: (_, _, _) => const ExpandedPlayerOverlay(),
+        pageBuilder: (_, _, _) =>
+            const RepaintBoundary(child: ExpandedPlayerOverlay()),
         transitionsBuilder: (_, anim, _, child) {
           final slideAnim = CurvedAnimation(
             parent: anim,

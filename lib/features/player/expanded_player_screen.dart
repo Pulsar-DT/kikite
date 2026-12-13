@@ -423,14 +423,16 @@ class _ExpandedPlayerOverlayState extends ConsumerState<ExpandedPlayerOverlay> {
             offset: Offset(0, dragY),
             child: overlayChild,
           ),
-          child: Material(
-            color: c.bg,
-            child: AmbienceBackdrop(
-              style: layoutCfg.ambienceStyle,
-              palette: palette,
-              isDesktop: width > AppLayoutClass.mediumMax,
-              fullBleed: true,
-              child: overlayBody,
+          child: RepaintBoundary(
+            child: Material(
+              color: c.bg,
+              child: AmbienceBackdrop(
+                style: layoutCfg.ambienceStyle,
+                palette: palette,
+                isDesktop: width > AppLayoutClass.mediumMax,
+                fullBleed: true,
+                child: overlayBody,
+              ),
             ),
           ),
         ),
