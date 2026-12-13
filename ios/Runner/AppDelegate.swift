@@ -84,6 +84,7 @@ import UniformTypeIdentifiers
         }
       }
       self.storageChannel = storage
+      VisualizerPlugin.shared.register(with: messenger)
     }
   }
 

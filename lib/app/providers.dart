@@ -1840,7 +1840,9 @@ final playerServiceProvider = Provider<PlayerService>((ref) {
       ? MobileAudioPlayerService(
           getActiveServer: () => ref.read(activeServerProvider),
         )
-      : MediaKitPlayerService();
+      : MediaKitPlayerService(
+          getActiveServer: () => ref.read(activeServerProvider),
+        );
   ref.onDispose(() {
     unawaited(service.dispose());
   });

@@ -3625,11 +3625,11 @@ class _AmbientVisualizerBarState extends ConsumerState<_AmbientVisualizerBar>
   bool _disableAnimations = false;
   bool _playing = false;
 
-  // Frame-rate-independent exponential smoothing rates (1/s), calibrated to
-  // match the original 60 Hz envelope (attack 0.72/frame, decay 0.24/frame)
-  // identically across 30, 60, 120, 144, 240, 360, 480 Hz, and VRR displays.
-  static const double _attackRatePerSec = 76.4;
-  static const double _decayRatePerSec = 16.5;
+  // Frame-rate-independent exponential smoothing rates (1/s) tuned for crisp,
+  // punchy reactivity across 30-480 Hz / VRR displays: near-instant attack
+  // snap-up with musical gravity decay.
+  static const double _attackRatePerSec = 180.0;
+  static const double _decayRatePerSec = 18.0;
 
   @override
   void initState() {
@@ -3662,7 +3662,25 @@ class _AmbientVisualizerBarState extends ConsumerState<_AmbientVisualizerBar>
   }
 
   void _bindVisualizer(PlaybackController ctrl) {
-    if (identical(_boundController, ctrl)) return;
+    if (identical(_boundController, ctrl)) {
+      if (ctrl.supportsRealVisualizer && _visualizerSub == null) {
+        final prev = _activeVisualizerRefs[ctrl] ?? 0;
+        _activeVisualizerRefs[ctrl] = prev + 1;
+        if (prev == 0) {
+          unawaited(
+            ctrl.setVisualizerEnabled(true).then((_) {
+              if (mounted && !ctrl.supportsRealVisualizer) {
+                setState(() {});
+              }
+            }),
+          );
+        }
+        _visualizerSub = ctrl.visualizerBandsStream.listen(_onVisualizerBands);
+      } else if (!ctrl.supportsRealVisualizer && _visualizerSub != null) {
+        _unbindVisualizer();
+      }
+      return;
+    }
     _unbindVisualizer();
     _boundController = ctrl;
     if (!ctrl.supportsRealVisualizer) return;
@@ -3670,17 +3688,24 @@ class _AmbientVisualizerBarState extends ConsumerState<_AmbientVisualizerBar>
     final prev = _activeVisualizerRefs[ctrl] ?? 0;
     _activeVisualizerRefs[ctrl] = prev + 1;
     if (prev == 0) {
-      unawaited(ctrl.setVisualizerEnabled(true));
+      unawaited(
+        ctrl.setVisualizerEnabled(true).then((_) {
+          if (mounted && !ctrl.supportsRealVisualizer) {
+            setState(() {});
+          }
+        }),
+      );
     }
     _visualizerSub = ctrl.visualizerBandsStream.listen(_onVisualizerBands);
   }
 
   void _unbindVisualizer() {
+    final hadSub = _visualizerSub != null;
     unawaited(_visualizerSub?.cancel());
     _visualizerSub = null;
     final ctrl = _boundController;
     _boundController = null;
-    if (ctrl != null && ctrl.supportsRealVisualizer) {
+    if (ctrl != null && hadSub) {
       final remaining = (_activeVisualizerRefs[ctrl] ?? 1) - 1;
       if (remaining <= 0) {
         _activeVisualizerRefs.remove(ctrl);
@@ -3693,11 +3718,18 @@ class _AmbientVisualizerBarState extends ConsumerState<_AmbientVisualizerBar>
 
   void _onVisualizerBands(List<double> incoming) {
     if (!mounted) return;
+    if (!_useRealVisualizer) {
+      setState(() {});
+      return;
+    }
     final count = _targetBands.length;
     if (count == 0) return;
     if (incoming.isEmpty) {
       for (var i = 0; i < count; i++) {
         _targetBands[i] = 0.0;
+      }
+      if (!_useRealVisualizer) {
+        setState(() {});
       }
     } else if (incoming.length == count) {
       for (var i = 0; i < count; i++) {
@@ -3749,8 +3781,9 @@ class _AmbientVisualizerBarState extends ConsumerState<_AmbientVisualizerBar>
     for (var i = 0; i < _displayBands.length; i++) {
       final target = active ? _targetBands[i] : 0.0;
       final current = _displayBands[i];
-      final alpha = target > current ? attackAlpha : decayAlpha;
-      var next = current + (target - current) * alpha;
+      var next = target > current
+          ? current + (target - current) * attackAlpha
+          : current + (target - current) * decayAlpha;
       if (next < 0.004) next = 0.0;
       _displayBands[i] = next;
       if (next > 0.0) anyActive = true;
@@ -3814,6 +3847,14 @@ class _AmbientVisualizerBarState extends ConsumerState<_AmbientVisualizerBar>
     _bindVisualizer(ctrl);
     _syncPlayback(playing);
 
+    if (!_useRealVisualizer) {
+      if (_controller.isAnimating) {
+        _stopFrameClock();
+        _controller.stop();
+      }
+      return const SizedBox.shrink();
+    }
+
     return RepaintBoundary(
       child: SizedBox(
         height: widget.height,
@@ -3821,10 +3862,9 @@ class _AmbientVisualizerBarState extends ConsumerState<_AmbientVisualizerBar>
         child: CustomPaint(
           painter: _AmbientVisualizerPainter(
             animation: _controller,
-            playing: playing && !_disableAnimations,
             accentColor: widget.accentColor,
             barCount: widget.barCount,
-            realBands: _useRealVisualizer ? _displayBands : null,
+            realBands: _displayBands,
           ),
         ),
       ),
@@ -3835,70 +3875,35 @@ class _AmbientVisualizerBarState extends ConsumerState<_AmbientVisualizerBar>
 class _AmbientVisualizerPainter extends CustomPainter {
   _AmbientVisualizerPainter({
     required this.animation,
-    required this.playing,
     required this.accentColor,
     required this.barCount,
-    this.realBands,
+    required this.realBands,
   }) : super(repaint: animation);
 
   final Animation<double> animation;
-  final bool playing;
   final Color accentColor;
   final int barCount;
-  final List<double>? realBands;
+  final List<double> realBands;
   final Paint _paint = Paint()..style = PaintingStyle.fill;
 
   @override
   void paint(Canvas canvas, Size size) {
     if (size.width <= 0 || size.height <= 0 || barCount <= 0) return;
+    if (realBands.length != barCount) return;
 
     final gap = 3.0;
     final totalGaps = gap * (barCount - 1);
     final barWidth = ((size.width - totalGaps) / barCount).clamp(2.0, 10.0);
     final totalWidth = barWidth * barCount + totalGaps;
     final startX = (size.width - totalWidth) / 2;
-    final phase = animation.value * 2 * math.pi;
-
     final radius = Radius.circular(barWidth / 2);
-    final bands = realBands;
-
-    if (bands != null && bands.length == barCount) {
-      for (var i = 0; i < barCount; i++) {
-        final level = bands[i].clamp(0.0, 1.0);
-        _paint.color = accentColor.withValues(
-          alpha: (0.28 + level * 0.56).clamp(0.28, 0.84),
-        );
-        final barHeight = 3.0 + (size.height - 3.0) * level;
-        final left = startX + i * (barWidth + gap);
-        final top = size.height - barHeight;
-        canvas.drawRRect(
-          RRect.fromRectAndRadius(
-            Rect.fromLTWH(left, top, barWidth, barHeight),
-            radius,
-          ),
-          _paint,
-        );
-      }
-      return;
-    }
-
-    _paint.color = accentColor.withValues(alpha: playing ? 0.68 : 0.28);
 
     for (var i = 0; i < barCount; i++) {
-      final norm = barCount == 1 ? 0.5 : i / (barCount - 1);
-      final envelope = 0.45 + 0.55 * math.sin(norm * math.pi);
-      final double level;
-      if (playing) {
-        final w1 = math.sin(phase * 2 + i * 0.65);
-        final w2 = math.cos(phase * 3 - i * 0.42);
-        final w3 = math.sin(phase + i * 1.15);
-        final combined = (w1 * 0.45 + w2 * 0.35 + w3 * 0.20 + 1.0) * 0.5;
-        level = (0.18 + combined * 0.82 * envelope).clamp(0.16, 1.0);
-      } else {
-        level = (0.18 + 0.14 * envelope).clamp(0.14, 0.34);
-      }
-
-      final barHeight = math.max(3.0, size.height * level);
+      final level = realBands[i].clamp(0.0, 1.0);
+      _paint.color = accentColor.withValues(
+        alpha: (0.28 + level * 0.56).clamp(0.28, 0.84),
+      );
+      final barHeight = 3.0 + (size.height - 3.0) * level;
       final left = startX + i * (barWidth + gap);
       final top = size.height - barHeight;
       canvas.drawRRect(
@@ -3913,7 +3918,6 @@ class _AmbientVisualizerPainter extends CustomPainter {
 
   @override
   bool shouldRepaint(covariant _AmbientVisualizerPainter oldDelegate) =>
-      oldDelegate.playing != playing ||
       oldDelegate.accentColor != accentColor ||
       oldDelegate.barCount != barCount ||
       oldDelegate.animation != animation ||

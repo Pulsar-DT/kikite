@@ -6,17 +6,31 @@ import 'dart:math' as math;
 import 'package:flutter/foundation.dart';
 import 'package:media_kit/media_kit.dart';
 
+import '../api/subsonic_models.dart' show ServerConfig;
 import '../logging/app_logger.dart';
 import 'equalizer.dart';
 import 'playback_quality.dart';
 import 'player_service.dart';
 import 'queue_engine.dart';
+import 'web_visualizer.dart';
 
-/// Desktop/Linux/Windows playback engine powered by `media_kit` (libmpv).
+/// Desktop/Linux/Windows/Web playback engine powered by `media_kit` (libmpv).
 class MediaKitPlayerService implements PlayerService {
-  MediaKitPlayerService({Player? player, this._logger})
-    : _injectedPlayer = player != null,
-      _player = _initAndCreatePlayer(player) {
+  MediaKitPlayerService({
+    Player? player,
+    this._logger,
+    this._getActiveServer,
+  }) : _injectedPlayer = player != null,
+       _player = _initAndCreatePlayer(player) {
+    _webVisualizer = WebAudioVisualizer(
+      onBands: (bands) {
+        if (!_visualizerController.isClosed) {
+          _visualizerController.add(bands);
+        }
+      },
+      isServerCorsSafe: _isActiveServerCorsSafe,
+      logWarn: _logWarn,
+    );
     _logInfo('[media_kit] Player initialized (injected=$_injectedPlayer)');
     _bindPlayer(_player);
     unawaited(_configureNetworkProperties(_player));
@@ -70,6 +84,8 @@ class MediaKitPlayerService implements PlayerService {
 
   final bool _injectedPlayer;
   final AppLogger? _logger;
+  final ServerConfig? Function()? _getActiveServer;
+  late final WebAudioVisualizer _webVisualizer;
   Player _player;
   final List<PlaybackTrackSource> _sources = [];
   final Map<String, Duration> _offsetByUid = {};
@@ -88,22 +104,50 @@ class MediaKitPlayerService implements PlayerService {
   bool _mutatingQueue = false;
   bool _visualizerEnabled = false;
   bool _pollingVisualizer = false;
-  int _visualizerTick = 0;
   Timer? _visualizerTimer;
   int? _lastLoggedPlaylistIndex;
   Future<void> Function(Duration position)? _onSeekBeforeOffset;
 
+  /// Real 8-band logarithmically spaced frequency split in libmpv `lavfi`:
+  /// sub-bass (60Hz), bass (140Hz), low-mid (320Hz), mid (700Hz),
+  /// upper-mid (1.5kHz), presence (3.2kHz), brilliance (6.5kHz), air (12kHz).
+  ///
+  /// Channels 1 & 2 carry the untouched stereo dry signal (passed through at
+  /// the end by `pan=stereo|c0=c0|c1=c1`), while channels 3..10 carry the 8
+  /// band-filtered mono sidechains measured by `astats` every 25 ms.
+  static const String _multiBandFilter =
+      '@astats:lavfi=[asplit=2[dry][ana];'
+      '[ana]aformat=channel_layouts=mono,asplit=8[s0][s1][s2][s3][s4][s5][s6][s7];'
+      '[s0]lowpass=f=90:p=2[b0];'
+      '[s1]bandpass=f=140:t=o:w=1.0[b1];'
+      '[s2]bandpass=f=320:t=o:w=1.0[b2];'
+      '[s3]bandpass=f=700:t=o:w=1.0[b3];'
+      '[s4]bandpass=f=1500:t=o:w=1.0[b4];'
+      '[s5]bandpass=f=3200:t=o:w=1.0[b5];'
+      '[s6]bandpass=f=6500:t=o:w=1.0[b6];'
+      '[s7]highpass=f=9500:p=2[b7];'
+      '[dry]aformat=channel_layouts=stereo[d2];'
+      '[d2][b0][b1][b2][b3][b4][b5][b6][b7]amerge=inputs=9,'
+      'astats=metadata=1:reset=1:length=0.025:'
+      'measure_perchannel=RMS_level+Peak_level:'
+      'measure_overall=RMS_level+Peak_level,'
+      'pan=stereo|c0=c0|c1=c1]';
   static const String _spectralFilter =
-      '@astats:lavfi=[astats=metadata=1:reset=1:length=0.04,'
+      '@astats:lavfi=[astats=metadata=1:reset=1:length=0.025,'
       'aspectralstats=win_size=1024:measure=centroid+spread+rolloff+flux+flatness]';
   static const String _astatsOnlyFilter =
-      '@astats:lavfi=[astats=metadata=1:reset=1:length=0.04]';
-  String _activeVisualizerFilter = _spectralFilter;
+      '@astats:lavfi=[astats=metadata=1:reset=1:length=0.025]';
+  String _activeVisualizerFilter = _multiBandFilter;
   int _emptyVisualizerPolls = 0;
   final VisualizerEnvelopeState _visualizerEnvelope = VisualizerEnvelopeState();
   static final List<double> _zeroVisualizerBands = List<double>.unmodifiable(
     List<double>.filled(24, 0.0),
   );
+
+  bool _isActiveServerCorsSafe() {
+    final srv = _getActiveServer?.call();
+    return srv?.isOnzoku == true;
+  }
 
   void _logInfo(String message) {
     final l = _logger;
@@ -234,7 +278,9 @@ class MediaKitPlayerService implements PlayerService {
     _subs.add(
       target.stream.playing.listen((v) {
         if (!_playingController.isClosed) _playingController.add(v);
-        if (_visualizerEnabled) {
+        if (kIsWeb) {
+          _webVisualizer.setPlaying(v);
+        } else if (_visualizerEnabled) {
           if (v) {
             if (_visualizerTimer == null) {
               _startVisualizerTimer();
@@ -372,7 +418,8 @@ class MediaKitPlayerService implements PlayerService {
   String get selectedAudioDeviceId => _selectedAudioDeviceId;
 
   @override
-  bool get supportsRealVisualizer => !kIsWeb;
+  bool get supportsRealVisualizer =>
+      kIsWeb ? _webVisualizer.isAvailable : true;
 
   @override
   bool get playing => _player.state.playing;
@@ -911,11 +958,16 @@ class MediaKitPlayerService implements PlayerService {
 
   @override
   Future<void> setVisualizerEnabled(bool enabled) async {
-    if (kIsWeb) return;
+    if (kIsWeb) {
+      if (_visualizerEnabled == enabled) return;
+      _visualizerEnabled = enabled;
+      _webVisualizer.setEnabled(enabled, playing: _player.state.playing);
+      return;
+    }
     if (_visualizerEnabled == enabled) return;
     _visualizerEnabled = enabled;
     if (enabled) {
-      _activeVisualizerFilter = _spectralFilter;
+      _activeVisualizerFilter = _multiBandFilter;
       _emptyVisualizerPolls = 0;
       _visualizerEnvelope.reset();
       await _applyAudioFilters(_player);
@@ -966,12 +1018,24 @@ class MediaKitPlayerService implements PlayerService {
       if (!_visualizerEnabled || _visualizerController.isClosed) return;
       if (raw.isEmpty) {
         _emptyVisualizerPolls++;
-        // If bundled libmpv lacks `aspectralstats`, fall back cleanly to `astats` only.
-        if (_activeVisualizerFilter == _spectralFilter &&
-            _emptyVisualizerPolls >= 8) {
-          _activeVisualizerFilter = _astatsOnlyFilter;
-          _emptyVisualizerPolls = 0;
-          await _applyAudioFilters(_player);
+        // Automatic staged fallback if bundled libmpv rejects the multi-band
+        // filter graph or lacks `aspectralstats`, so playback never breaks.
+        if (_emptyVisualizerPolls >= 8) {
+          if (_activeVisualizerFilter == _multiBandFilter) {
+            _logWarn(
+              '[media_kit] Multi-band lavfi metadata empty; falling back to spectral filter',
+            );
+            _activeVisualizerFilter = _spectralFilter;
+            _emptyVisualizerPolls = 0;
+            await _applyAudioFilters(_player);
+          } else if (_activeVisualizerFilter == _spectralFilter) {
+            _logWarn(
+              '[media_kit] Spectral lavfi metadata empty; falling back to astats-only filter',
+            );
+            _activeVisualizerFilter = _astatsOnlyFilter;
+            _emptyVisualizerPolls = 0;
+            await _applyAudioFilters(_player);
+          }
         }
         _visualizerController.add(_zeroVisualizerBands);
         return;
@@ -981,7 +1045,6 @@ class MediaKitPlayerService implements PlayerService {
       if (decoded is Map<String, dynamic>) {
         final bands = computeVisualizerBandsFromAstats(
           decoded,
-          tick: _visualizerTick++,
           envelope: _visualizerEnvelope,
         );
         if (!_visualizerController.isClosed) {
@@ -1015,9 +1078,27 @@ class MediaKitPlayerService implements PlayerService {
     return (math.log(clamped / minHz) / math.log(maxHz / minHz)).clamp(0.0, 1.0);
   }
 
-  /// Converts libmpv `af-metadata/astats` (+ optional `aspectralstats`) JSON
-  /// fields into [bandCount] normalized (`0.0..1.0`) visualizer levels with
-  /// adaptive auto-gain, beat onset detection, and frequency-domain shaping.
+  // Perceptual pink-noise tilt compensation (dB) across the 8 real frequency
+  // bands (60Hz, 140Hz, 320Hz, 700Hz, 1.5kHz, 3.2kHz, 6.5kHz, 12kHz) so upper
+  // harmonics read crisply alongside strong bass without over-boosting noise.
+  static const List<double> _multiBandTiltDb = <double>[
+    0.0,
+    0.8,
+    1.8,
+    3.0,
+    4.2,
+    5.4,
+    6.6,
+    7.8,
+  ];
+
+  /// Converts libmpv `af-metadata/astats` JSON fields into [bandCount]
+  /// normalized (`0.0..1.0`) visualizer levels.
+  ///
+  /// When real 8-band sidechain channels (`lavfi.astats.3..10`) are present,
+  /// computes frequency-accurate per-band levels directly from the filtered
+  /// sub-bands. Otherwise falls back to crisp, transient-driven shaping from
+  /// `aspectralstats` / `astats` without any synthetic sine-wave drift.
   @visibleForTesting
   static List<double> computeVisualizerBandsFromAstats(
     Map<String, dynamic> meta, {
@@ -1026,12 +1107,41 @@ class MediaKitPlayerService implements PlayerService {
     VisualizerEnvelopeState? envelope,
   }) {
     if (bandCount <= 0) return const [];
+
+    // Detect real 8-band lavfi sidechain channels (channels 3..10).
+    var hasMultiBandKeys = false;
+    for (var ch = 3; ch <= 10; ch++) {
+      if (meta.containsKey('lavfi.astats.$ch.RMS_level') ||
+          meta.containsKey('lavfi.astats.$ch.Peak_level')) {
+        hasMultiBandKeys = true;
+        break;
+      }
+    }
+
     final rmsDb = _parseNumericStat(meta['lavfi.astats.Overall.RMS_level']);
     final peakDb = _parseNumericStat(meta['lavfi.astats.Overall.Peak_level']);
-    if ((rmsDb == null || rmsDb <= -58.0) &&
+    if (!hasMultiBandKeys &&
+        (rmsDb == null || rmsDb <= -58.0) &&
         (peakDb == null || peakDb <= -55.0)) {
       envelope?.decayTowardsSilence();
       return List<double>.filled(bandCount, 0.0);
+    }
+
+    final leftRmsDb = _parseNumericStat(meta['lavfi.astats.1.RMS_level']);
+    final rightRmsDb = _parseNumericStat(meta['lavfi.astats.2.RMS_level']);
+    final stereoTilt = (leftRmsDb != null && rightRmsDb != null)
+        ? ((rightRmsDb - leftRmsDb) / 14.0).clamp(-0.28, 0.28)
+        : 0.0;
+
+    if (hasMultiBandKeys) {
+      return _computeMultiBandLevels(
+        meta,
+        bandCount: bandCount,
+        overallRmsDb: rmsDb,
+        overallPeakDb: peakDb,
+        stereoTilt: stereoTilt,
+        envelope: envelope,
+      );
     }
 
     final effRmsDb = rmsDb ?? (peakDb! - 6.0);
@@ -1061,15 +1171,9 @@ class MediaKitPlayerService implements PlayerService {
 
     // Power curve expands quiet-vs-loud contrast and beat transients.
     final baseDrive = math
-        .pow((normRms * 0.52 + normPeak * 0.48).clamp(0.0, 1.0), 1.55)
+        .pow((normRms * 0.50 + normPeak * 0.50).clamp(0.0, 1.0), 1.5)
         .toDouble();
-    final energy = (baseDrive * 0.88 + onset * 0.48).clamp(0.0, 1.0);
-
-    final leftRmsDb = _parseNumericStat(meta['lavfi.astats.1.RMS_level']);
-    final rightRmsDb = _parseNumericStat(meta['lavfi.astats.2.RMS_level']);
-    final stereoTilt = (leftRmsDb != null && rightRmsDb != null)
-        ? ((rightRmsDb - leftRmsDb) / 12.0).clamp(-0.35, 0.35)
-        : 0.0;
+    final energy = (baseDrive * 0.88 + onset * 0.52).clamp(0.0, 1.0);
 
     // Real FFT frequency statistics from `aspectralstats` when available.
     final centroid1 = _parseNumericStat(meta['lavfi.aspectralstats.1.centroid']);
@@ -1107,51 +1211,135 @@ class MediaKitPlayerService implements PlayerService {
       centroidPos = (0.12 + (avgZcr / 0.22) * 0.72).clamp(0.12, 0.86);
       spreadWidth = 0.24;
       rolloffPos = (centroidPos + 0.30).clamp(0.45, 0.98);
-      fluxBoost = onset * 0.40;
+      fluxBoost = onset * 0.42;
       airLift = (avgZcr * 1.4).clamp(0.0, 0.35);
     }
 
     final bands = List<double>.filled(bandCount, 0.0);
-    final phase = tick * 0.28;
     for (var i = 0; i < bandCount; i++) {
       final norm = bandCount == 1 ? 0.5 : i / (bandCount - 1);
 
-      // Primary frequency-domain bell centered at real spectral centroid.
+      // Primary frequency-domain response centered at real spectral centroid.
       final dist = (norm - centroidPos) / spreadWidth;
       final spectralPeak = math.exp(-0.5 * dist * dist);
 
-      // Roll off high bars smoothly above the real spectral rolloff frequency.
+      // Roll off high bars above the real spectral rolloff frequency.
       final aboveRolloff = norm > rolloffPos
           ? math.exp(-4.5 * (norm - rolloffPos))
           : 1.0;
 
       // Sub-bass kick punch on the lowest bars driven by beat onset & crest.
       final bassMask = math.max(0.0, 1.0 - norm * 3.4);
-      final bassPunch = bassMask * (onset * 0.72 + crest * 0.34);
+      final bassPunch = bassMask * (onset * 0.76 + crest * 0.36);
 
       // Treble / hi-hat sparkle on upper bars driven by spectral flatness & flux.
       final trebleMask = math.max(0.0, (norm - 0.58) / 0.42);
-      final trebleEnergy = trebleMask * (airLift * 0.65 + fluxBoost * 0.45);
+      final trebleEnergy = trebleMask * (airLift * 0.65 + fluxBoost * 0.48);
 
       // Subtle stereo balance across left/right bars.
       final stereoGain = 1.0 + stereoTilt * (norm * 2.0 - 1.0);
 
-      // Fine harmonic micro-variation so adjacent bars separate crisply.
-      final shimmer =
-          0.86 +
-          0.14 *
-              math.sin(phase + i * 1.15 + centroidPos * 6.0) *
-              math.cos(i * 0.65 - phase * 0.5);
-
       final shaped =
-          ((0.08 + spectralPeak * 0.92) * aboveRolloff * energy +
+          ((0.06 + spectralPeak * 0.94) * aboveRolloff * energy +
               bassPunch +
-              spectralPeak * fluxBoost * 0.48 +
+              spectralPeak * fluxBoost * 0.50 +
               trebleEnergy) *
-          stereoGain *
-          shimmer;
+          stereoGain;
 
       bands[i] = shaped.clamp(0.0, 1.0);
+    }
+    return bands;
+  }
+
+  static List<double> _computeMultiBandLevels(
+    Map<String, dynamic> meta, {
+    required int bandCount,
+    required double? overallRmsDb,
+    required double? overallPeakDb,
+    required double stereoTilt,
+    VisualizerEnvelopeState? envelope,
+  }) {
+    const rawBandCount = 8;
+    final rawBandDb = List<double?>.filled(rawBandCount, null);
+    final rawBandCrest = List<double>.filled(rawBandCount, 0.0);
+    var maxBandDb = -120.0;
+    var activeBands = 0;
+
+    for (var b = 0; b < rawBandCount; b++) {
+      final ch = b + 3;
+      final bRms = _parseNumericStat(meta['lavfi.astats.$ch.RMS_level']);
+      final bPeak = _parseNumericStat(meta['lavfi.astats.$ch.Peak_level']);
+      if ((bRms == null || bRms <= -64.0) &&
+          (bPeak == null || bPeak <= -60.0)) {
+        continue;
+      }
+      final effRms = bRms ?? (bPeak! - 5.0);
+      final effPeak = bPeak ?? (effRms + 3.5);
+      final blendedDb = effRms * 0.52 + effPeak * 0.48 + _multiBandTiltDb[b];
+      rawBandDb[b] = blendedDb;
+      rawBandCrest[b] = ((effPeak - effRms - 3.0) / 12.0).clamp(0.0, 1.0);
+      if (blendedDb > maxBandDb) maxBandDb = blendedDb;
+      activeBands++;
+    }
+
+    if (activeBands == 0) {
+      envelope?.decayTowardsSilence();
+      return List<double>.filled(bandCount, 0.0);
+    }
+
+    final refRms = overallRmsDb ?? (maxBandDb - 6.0);
+    final refPeak = overallPeakDb ?? maxBandDb;
+    final double floorDb;
+    final double ceilDb;
+    final double onset;
+    if (envelope != null) {
+      final sample = envelope.update(refRms, math.max(refPeak, maxBandDb));
+      floorDb = math.min(sample.floorDb - 4.0, -44.0);
+      ceilDb = math.max(sample.ceilDb, maxBandDb - 1.5);
+      onset = sample.onset;
+    } else {
+      floorDb = -52.0;
+      ceilDb = -6.0;
+      onset = ((refPeak - refRms - 4.0) / 10.0).clamp(0.0, 1.0);
+    }
+
+    final span = math.max(14.0, ceilDb - floorDb);
+    final rawLevels = List<double>.filled(rawBandCount, 0.0);
+    for (var b = 0; b < rawBandCount; b++) {
+      final db = rawBandDb[b];
+      if (db == null) continue;
+      final norm = ((db - floorDb) / span).clamp(0.0, 1.0);
+      final curved = math.pow(norm, 1.32).toDouble();
+      final transientBoost = rawBandCrest[b] * 0.16 + onset * (b <= 1 ? 0.14 : 0.06);
+      rawLevels[b] = (curved + transientBoost * norm).clamp(0.0, 1.0);
+    }
+
+    if (bandCount == rawBandCount) {
+      return rawLevels;
+    }
+
+    // Smooth Catmull-Rom interpolation across the 8 real frequency bands into
+    // `bandCount` display bars with subtle stereo tilt.
+    final bands = List<double>.filled(bandCount, 0.0);
+    for (var i = 0; i < bandCount; i++) {
+      final norm = bandCount == 1 ? 0.5 : i / (bandCount - 1);
+      final pos = norm * (rawBandCount - 1);
+      final idx = pos.floor().clamp(0, rawBandCount - 1);
+      final t = pos - idx;
+      final p0 = rawLevels[(idx - 1).clamp(0, rawBandCount - 1)];
+      final p1 = rawLevels[idx];
+      final p2 = rawLevels[(idx + 1).clamp(0, rawBandCount - 1)];
+      final p3 = rawLevels[(idx + 2).clamp(0, rawBandCount - 1)];
+      final t2 = t * t;
+      final t3 = t2 * t;
+      final interp =
+          0.5 *
+          ((2.0 * p1) +
+              (-p0 + p2) * t +
+              (2.0 * p0 - 5.0 * p1 + 4.0 * p2 - p3) * t2 +
+              (-p0 + 3.0 * p1 - 3.0 * p2 + p3) * t3);
+      final stereoGain = 1.0 + stereoTilt * (norm * 2.0 - 1.0);
+      bands[i] = (interp * stereoGain).clamp(0.0, 1.0);
     }
     return bands;
   }
@@ -1271,6 +1459,7 @@ class MediaKitPlayerService implements PlayerService {
   @override
   Future<void> dispose() async {
     _stopVisualizerTimer();
+    _webVisualizer.dispose();
     if (_visualizerEnabled || _equalizerConfig.isActive) {
       _visualizerEnabled = false;
       _equalizerConfig = const EqualizerConfig.flat();
