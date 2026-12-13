@@ -2966,12 +2966,20 @@ class _AmbientVisualizerBarState extends ConsumerState<_AmbientVisualizerBar>
   static final Map<PlaybackController, int> _activeVisualizerRefs = {};
 
   late final AnimationController _controller;
+  final Stopwatch _frameClock = Stopwatch();
+  int _lastTickUs = 0;
   late List<double> _displayBands;
   late List<double> _targetBands;
   PlaybackController? _boundController;
   StreamSubscription<List<double>>? _visualizerSub;
   bool _disableAnimations = false;
   bool _playing = false;
+
+  // Frame-rate-independent exponential smoothing rates (1/s), calibrated to
+  // match the original 60 Hz envelope (attack 0.72/frame, decay 0.24/frame)
+  // identically across 30, 60, 120, 144, 240, 360, 480 Hz, and VRR displays.
+  static const double _attackRatePerSec = 76.4;
+  static const double _decayRatePerSec = 16.5;
 
   @override
   void initState() {
@@ -3056,26 +3064,49 @@ class _AmbientVisualizerBarState extends ConsumerState<_AmbientVisualizerBar>
       }
     }
     if (_playing && !_disableAnimations && !_controller.isAnimating) {
+      _startFrameClock();
       unawaited(_controller.repeat());
     }
+  }
+
+  void _startFrameClock() {
+    _frameClock
+      ..reset()
+      ..start();
+    _lastTickUs = 0;
+  }
+
+  void _stopFrameClock() {
+    _frameClock.stop();
+    _lastTickUs = 0;
   }
 
   bool get _useRealVisualizer => _boundController?.supportsRealVisualizer == true;
 
   void _onFrameTick() {
     if (!_useRealVisualizer) return;
+    final nowUs = _frameClock.elapsedMicroseconds;
+    final dtSec = _lastTickUs == 0
+        ? (1.0 / 60.0)
+        : ((nowUs - _lastTickUs) / 1000000.0).clamp(0.0005, 0.1);
+    _lastTickUs = nowUs;
+
+    final attackAlpha = 1.0 - math.exp(-_attackRatePerSec * dtSec);
+    final decayAlpha = 1.0 - math.exp(-_decayRatePerSec * dtSec);
+
     var anyActive = false;
     final active = _playing && !_disableAnimations;
     for (var i = 0; i < _displayBands.length; i++) {
       final target = active ? _targetBands[i] : 0.0;
       final current = _displayBands[i];
-      final alpha = target > current ? 0.72 : 0.24;
+      final alpha = target > current ? attackAlpha : decayAlpha;
       var next = current + (target - current) * alpha;
       if (next < 0.004) next = 0.0;
       _displayBands[i] = next;
       if (next > 0.0) anyActive = true;
     }
     if (!active && !anyActive && _controller.isAnimating) {
+      _stopFrameClock();
       _controller.stop();
     }
   }
@@ -3089,6 +3120,7 @@ class _AmbientVisualizerBarState extends ConsumerState<_AmbientVisualizerBar>
     }
     if (_disableAnimations) {
       if (_controller.isAnimating) {
+        _stopFrameClock();
         _controller.stop();
       }
       for (var i = 0; i < _displayBands.length; i++) {
@@ -3098,16 +3130,19 @@ class _AmbientVisualizerBarState extends ConsumerState<_AmbientVisualizerBar>
     }
     if (playing) {
       if (!_controller.isAnimating) {
+        _startFrameClock();
         unawaited(_controller.repeat());
       }
     } else if (!_useRealVisualizer) {
       if (_controller.isAnimating) {
+        _stopFrameClock();
         _controller.stop();
       }
     } else {
       // Keep animating briefly while real bars smoothly decay to baseline.
       final hasResidual = _displayBands.any((v) => v > 0.0);
       if (!hasResidual && _controller.isAnimating) {
+        _stopFrameClock();
         _controller.stop();
       }
     }

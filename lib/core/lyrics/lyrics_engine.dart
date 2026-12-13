@@ -77,6 +77,8 @@ class PreparedLine {
     required this.columns,
     required this.isBg,
     required this.side,
+    required this.pastState,
+    required this.futureState,
   });
 
   final int index;
@@ -90,6 +92,11 @@ class PreparedLine {
 
   /// Zone side: 0 = left (`main` or shared grid), 1 = center (`v1000`), 2 = right (`v2+`/`v2000+`).
   final int side;
+
+  /// Precomputed immutable states for inactive lines so high-refresh tickers
+  /// (120–480+ Hz) do zero heap allocations for past/future lines.
+  final LineTickState pastState;
+  final LineTickState futureState;
 
   bool get isGrid =>
       columns.where((c) => c.hasCues && c.role != 'bg').length > 1;
@@ -408,6 +415,46 @@ PreparedLyrics prepareLyrics(StructuredLyrics entry) {
         ),
       );
     }
+    final immutableCols = List<PreparedColumn>.unmodifiable(builtCols);
+    final staticIdle = List<bool>.unmodifiable(
+      List<bool>.filled(immutableCols.length, false),
+    );
+    final futureState = LineTickState(
+      phase: LinePhase.future,
+      columnIdle: staticIdle,
+      cueStates: List<List<CueTickState>>.unmodifiable([
+        for (final col in immutableCols)
+          List<CueTickState>.unmodifiable(
+            List<CueTickState>.filled(
+              col.cues.length,
+              const CueTickState(
+                isDone: false,
+                isCurrent: false,
+                fillFraction: 0,
+                glowOpacity: 0,
+              ),
+            ),
+          ),
+      ]),
+    );
+    final pastState = LineTickState(
+      phase: LinePhase.past,
+      columnIdle: staticIdle,
+      cueStates: List<List<CueTickState>>.unmodifiable([
+        for (final col in immutableCols)
+          List<CueTickState>.unmodifiable(
+            List<CueTickState>.filled(
+              col.cues.length,
+              const CueTickState(
+                isDone: true,
+                isCurrent: false,
+                fillFraction: 1,
+                glowOpacity: 0,
+              ),
+            ),
+          ),
+      ]),
+    );
     preparedLines.add(
       PreparedLine(
         index: ln.index,
@@ -416,9 +463,11 @@ PreparedLyrics prepareLyrics(StructuredLyrics entry) {
         windowEnd: windows[i],
         value: ln.value,
         type: ln.type,
-        columns: List<PreparedColumn>.unmodifiable(builtCols),
+        columns: immutableCols,
         isBg: ln.isBg,
         side: ln.side,
+        pastState: pastState,
+        futureState: futureState,
       ),
     );
   }
@@ -450,10 +499,10 @@ PreparedLyrics prepareLyrics(StructuredLyrics entry) {
 LyricsTickSnapshot evaluateLyricsTick(
   PreparedLyrics prep,
   StructuredLyrics entry,
-  int audioMs, {
+  num audioMs, {
   int manualOffsetMs = 0,
 }) {
-  final t = audioMs + entry.offset + manualOffsetMs + kLyricsLeadMs;
+  final t = audioMs.toDouble() + entry.offset + manualOffsetMs + kLyricsLeadMs;
   var focus = -1;
   final lineStates = <LineTickState>[];
 
@@ -461,81 +510,22 @@ LyricsTickSnapshot evaluateLyricsTick(
     final ln = prep.lines[i];
     final start = ln.start;
     if (start == null) {
-      lineStates.add(
-        LineTickState(
-          phase: LinePhase.future,
-          columnIdle: List<bool>.filled(ln.columns.length, false),
-          cueStates: [
-            for (final c in ln.columns)
-              List<CueTickState>.filled(
-                c.cues.length,
-                const CueTickState(
-                  isDone: false,
-                  isCurrent: false,
-                  fillFraction: 0,
-                  glowOpacity: 0,
-                ),
-              ),
-          ],
-        ),
-      );
+      lineStates.add(ln.futureState);
       continue;
     }
 
     if (start <= t) focus = i;
-    final LinePhase phase;
     if (t < start) {
-      phase = LinePhase.future;
-    } else if (t <= ln.windowEnd) {
-      phase = LinePhase.active;
-    } else {
-      phase = LinePhase.past;
+      lineStates.add(ln.futureState);
+      continue;
     }
-
-    if (phase == LinePhase.past) {
+    if (t > ln.windowEnd) {
       // Settle: mark all words done cleanly with zero glow/sweep freeze.
-      lineStates.add(
-        LineTickState(
-          phase: phase,
-          columnIdle: List<bool>.filled(ln.columns.length, false),
-          cueStates: [
-            for (final col in ln.columns)
-              List<CueTickState>.filled(
-                col.cues.length,
-                const CueTickState(
-                  isDone: true,
-                  isCurrent: false,
-                  fillFraction: 1,
-                  glowOpacity: 0,
-                ),
-              ),
-          ],
-        ),
-      );
+      lineStates.add(ln.pastState);
       continue;
     }
 
-    if (phase == LinePhase.future) {
-      lineStates.add(
-        LineTickState(
-          phase: phase,
-          columnIdle: List<bool>.filled(ln.columns.length, false),
-          cueStates: [
-            for (final col in ln.columns)
-              List<CueTickState>.filled(
-                col.cues.length,
-                const CueTickState(
-                  isDone: false,
-                  isCurrent: false,
-                  fillFraction: 0,
-                  glowOpacity: 0,
-                ),
-              ),
-          ],
-        ),
-      );
-      continue;
-    }
+    const phase = LinePhase.active;
 
     final multi = ln.isGrid;
     final hot = List<bool>.filled(ln.columns.length, false);
@@ -592,7 +582,7 @@ LyricsTickSnapshot evaluateLyricsTick(
   }
 
   return LyricsTickSnapshot(
-    lyricsTimeMs: t,
+    lyricsTimeMs: t.round(),
     focusIndex: focus,
     lines: lineStates,
   );

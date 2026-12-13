@@ -162,7 +162,8 @@ class _LyricsViewState extends ConsumerState<LyricsView>
   String? _cachedSelSource;
   StructuredLyrics? _cachedEntry;
   PreparedLyrics? _cachedPrep;
-  DateTime _lastPlayingSyncWall = DateTime.now();
+  final Stopwatch _syncClock = Stopwatch()..start();
+  int _lastPlayingSyncUs = 0;
   Duration _lastPlayingSyncPos = Duration.zero;
   bool _wasPlaying = false;
 
@@ -248,7 +249,7 @@ class _LyricsViewState extends ConsumerState<LyricsView>
   void _syncTickerState(bool playing, LyricsMode mode) {
     final shouldTick = playing && mode == LyricsMode.word;
     if (shouldTick && !_ticker.isActive) {
-      _lastPlayingSyncWall = DateTime.now();
+      _lastPlayingSyncUs = _syncClock.elapsedMicroseconds;
       _lastPlayingSyncPos = ref.read(playbackProvider).position;
       _ticker.start();
     } else if (!shouldTick && _ticker.isActive) {
@@ -257,12 +258,13 @@ class _LyricsViewState extends ConsumerState<LyricsView>
     _wasPlaying = playing;
   }
 
-  int _interpolatedPositionMs() {
+  double _interpolatedPositionMs() {
     final pb = ref.read(playbackProvider);
-    if (!pb.playing) return pb.position.inMilliseconds;
-    final delta = DateTime.now().difference(_lastPlayingSyncWall).inMilliseconds;
-    final clampedDelta = delta.clamp(0, 350);
-    return _lastPlayingSyncPos.inMilliseconds + clampedDelta;
+    if (!pb.playing) return pb.position.inMicroseconds / 1000.0;
+    final deltaMs =
+        (_syncClock.elapsedMicroseconds - _lastPlayingSyncUs) / 1000.0;
+    final clampedDelta = deltaMs.clamp(0.0, 350.0);
+    return _lastPlayingSyncPos.inMicroseconds / 1000.0 + clampedDelta;
   }
 
   void _recomputeSnapshot({bool fromTicker = false}) {
@@ -274,7 +276,7 @@ class _LyricsViewState extends ConsumerState<LyricsView>
     final manualOffsetMs = ref.read(lyricsTimingOffsetProvider);
     final posMs = fromTicker
         ? _interpolatedPositionMs()
-        : pb.position.inMilliseconds;
+        : pb.position.inMicroseconds / 1000.0;
     final snap = evaluateLyricsTick(
       prep,
       entry,
@@ -345,7 +347,7 @@ class _LyricsViewState extends ConsumerState<LyricsView>
     final wasPlaying = ref.read(playbackProvider).playing;
     await ctrl.seek(Duration(milliseconds: ms));
     if (!mounted) return;
-    _lastPlayingSyncWall = DateTime.now();
+    _lastPlayingSyncUs = _syncClock.elapsedMicroseconds;
     _lastPlayingSyncPos = Duration(milliseconds: ms);
     if (!wasPlaying) {
       await ctrl.togglePlayPause();
@@ -365,7 +367,7 @@ class _LyricsViewState extends ConsumerState<LyricsView>
     ref.listen<Duration>(
       playbackProvider.select((s) => s.position),
       (_, nextPos) {
-        _lastPlayingSyncWall = DateTime.now();
+        _lastPlayingSyncUs = _syncClock.elapsedMicroseconds;
         _lastPlayingSyncPos = nextPos;
         if (!playing || !_ticker.isActive) {
           _recomputeSnapshot(fromTicker: false);
@@ -409,7 +411,7 @@ class _LyricsViewState extends ConsumerState<LyricsView>
     }
 
     if (playing != _wasPlaying) {
-      _lastPlayingSyncWall = DateTime.now();
+      _lastPlayingSyncUs = _syncClock.elapsedMicroseconds;
       _lastPlayingSyncPos = ref.read(playbackProvider).position;
     }
 
