@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:math' as math;
 
+import 'package:flutter/gestures.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
@@ -1518,7 +1519,7 @@ class _InlineTransportControls extends ConsumerWidget {
   }
 }
 
-class _TrackArtistAlbumLine extends StatelessWidget {
+class _TrackArtistAlbumLine extends StatefulWidget {
   const _TrackArtistAlbumLine({
     required this.track,
     required this.accentColor,
@@ -1532,39 +1533,67 @@ class _TrackArtistAlbumLine extends StatelessWidget {
   final bool linksEnabled;
 
   @override
+  State<_TrackArtistAlbumLine> createState() => _TrackArtistAlbumLineState();
+}
+
+class _TrackArtistAlbumLineState extends State<_TrackArtistAlbumLine> {
+  final List<TapGestureRecognizer> _recognizers = [];
+
+  void _clearRecognizers() {
+    for (final rec in _recognizers) {
+      rec.dispose();
+    }
+    _recognizers.clear();
+  }
+
+  @override
+  void dispose() {
+    _clearRecognizers();
+    super.dispose();
+  }
+
+  @override
   Widget build(BuildContext context) {
+    _clearRecognizers();
     final c = context.colors;
+    final track = widget.track;
     final sepStyle = TextStyle(
       color: c.text.withValues(alpha: 0.52),
       fontSize: 14.5,
       fontWeight: FontWeight.w500,
     );
-    final segments = <MarqueeSegment>[];
+    final spans = <InlineSpan>[];
     final artists = track.navigableArtists;
     if (artists.isNotEmpty) {
       for (var i = 0; i < artists.length; i++) {
         final a = artists[i];
-        final canTap = linksEnabled && a.id.isNotEmpty;
-        segments.add(
-          MarqueeSegment(
+        final canTap = widget.linksEnabled && a.id.isNotEmpty;
+        TapGestureRecognizer? rec;
+        if (canTap) {
+          rec = TapGestureRecognizer()
+            ..onTap = () {
+              widget.onNavigateAway();
+              unawaited(context.push('/artist/${a.id}'));
+            };
+          _recognizers.add(rec);
+        }
+        spans.add(
+          TextSpan(
             text: a.name.isNotEmpty ? a.name : track.formattedArtist,
             style: TextStyle(
-              color: canTap ? accentColor : c.text.withValues(alpha: 0.80),
+              color: canTap
+                  ? widget.accentColor
+                  : c.text.withValues(alpha: 0.80),
               fontSize: 15,
               fontWeight: FontWeight.w600,
             ),
-            onTap: canTap
-                ? () {
-                    onNavigateAway();
-                    unawaited(context.push('/artist/${a.id}'));
-                  }
-                : null,
+            recognizer: rec,
           ),
         );
         if (i < artists.length - 1) {
           final isSecondToLast = i == artists.length - 2;
-          segments.add(
-            MarqueeSegment(
+          spans.add(
+            TextSpan(
               text: isSecondToLast ? ' & ' : ', ',
               style: sepStyle,
             ),
@@ -1572,8 +1601,8 @@ class _TrackArtistAlbumLine extends StatelessWidget {
         }
       }
     } else if (track.formattedArtist.isNotEmpty) {
-      segments.add(
-        MarqueeSegment(
+      spans.add(
+        TextSpan(
           text: track.formattedArtist,
           style: TextStyle(
             color: c.text.withValues(alpha: 0.80),
@@ -1585,29 +1614,38 @@ class _TrackArtistAlbumLine extends StatelessWidget {
     }
 
     if (track.album.isNotEmpty) {
-      if (segments.isNotEmpty) {
-        segments.add(MarqueeSegment(text: ' · ', style: sepStyle));
+      if (spans.isNotEmpty) {
+        spans.add(TextSpan(text: ' · ', style: sepStyle));
       }
-      final canTapAlbum = linksEnabled && track.albumId.isNotEmpty;
-      segments.add(
-        MarqueeSegment(
+      final canTapAlbum = widget.linksEnabled && track.albumId.isNotEmpty;
+      TapGestureRecognizer? albumRec;
+      if (canTapAlbum) {
+        albumRec = TapGestureRecognizer()
+          ..onTap = () {
+            widget.onNavigateAway();
+            unawaited(context.push('/album/${track.albumId}'));
+          };
+        _recognizers.add(albumRec);
+      }
+      spans.add(
+        TextSpan(
           text: track.album,
           style: TextStyle(
             color: c.text.withValues(alpha: 0.78),
             fontSize: 14.5,
           ),
-          onTap: canTapAlbum
-              ? () {
-                  onNavigateAway();
-                  unawaited(context.push('/album/${track.albumId}'));
-                }
-              : null,
+          recognizer: albumRec,
         ),
       );
     }
 
-    if (segments.isEmpty) return const SizedBox.shrink();
-    return InteractiveMarquee(segments: segments);
+    if (spans.isEmpty) return const SizedBox.shrink();
+    return Text.rich(
+      TextSpan(children: spans),
+      maxLines: 1,
+      overflow: TextOverflow.ellipsis,
+      softWrap: false,
+    );
   }
 }
 
@@ -1711,6 +1749,9 @@ class _ExpandedSeekSectionState extends ConsumerState<_ExpandedSeekSection> {
     final retryAttempt = ref.watch(
       playbackProvider.select((s) => s.retryAttempt),
     );
+    final showAudioSpecs = ref.watch(
+      settingsProvider.select((s) => s.expandedShowAudioSpecs),
+    );
     final ctrl = ref.read(playbackControllerProvider);
 
     final durSecs = dur.inSeconds > 0
@@ -1782,7 +1823,7 @@ class _ExpandedSeekSectionState extends ConsumerState<_ExpandedSeekSection> {
                 'Retrying ($retryAttempt/3)…',
                 style: TextStyle(fontSize: 11, color: c.warn),
               )
-            else
+            else if (!showAudioSpecs)
               QualityChip(dense: true, accentColor: dynAccent),
             Text(
               formatPlayerDuration(Duration(seconds: durSecs.round())),
@@ -3014,42 +3055,35 @@ class _AudioSpecsBar extends ConsumerWidget {
 
     return Align(
       alignment: Alignment.centerLeft,
-      child: Material(
-        color: c.bg.withValues(alpha: 0.42),
-        borderRadius: BorderRadius.circular(999),
-        child: InkWell(
-          borderRadius: BorderRadius.circular(999),
-          onTap: () => unawaited(showQualityPicker(context, ref)),
-          child: Container(
-            padding: EdgeInsets.symmetric(
-              horizontal: compact ? 9 : 11,
-              vertical: compact ? 4 : 5,
-            ),
-            decoration: BoxDecoration(
-              borderRadius: BorderRadius.circular(999),
-              border: Border.all(color: accentColor.withValues(alpha: 0.30)),
-            ),
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Icon(LucideIcons.audioLines, size: 12, color: accentColor),
-                const SizedBox(width: 6),
-                Flexible(
-                  child: Text(
-                    parts.join(' · '),
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(
-                      fontSize: compact ? 11 : 11.5,
-                      fontWeight: FontWeight.w600,
-                      letterSpacing: 0.2,
-                      color: c.text.withValues(alpha: 0.82),
-                      fontFeatures: const [FontFeature.tabularFigures()],
-                    ),
+      child: InkWell(
+        borderRadius: BorderRadius.circular(AppTokens.radiusSm),
+        onTap: () => unawaited(showQualityPicker(context, ref)),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(vertical: 2),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(
+                LucideIcons.audioLines,
+                size: 12,
+                color: c.text.withValues(alpha: 0.56),
+              ),
+              const SizedBox(width: 6),
+              Flexible(
+                child: Text(
+                  parts.join(' · '),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: compact ? 11.5 : 12,
+                    fontWeight: FontWeight.w500,
+                    letterSpacing: 0.15,
+                    color: c.text.withValues(alpha: 0.64),
+                    fontFeatures: const [FontFeature.tabularFigures()],
                   ),
                 ),
-              ],
-            ),
+              ),
+            ],
           ),
         ),
       ),

@@ -195,7 +195,7 @@ void main() {
       expect(
         find.descendant(
           of: find.byType(ExpandedPlayerOverlay),
-          matching: find.byType(QualityChip),
+          matching: find.textContaining('FLAC'),
         ),
         findsOneWidget,
       );

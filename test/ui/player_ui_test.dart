@@ -401,9 +401,12 @@ void main() {
       await _pumpFrames(tester);
       expect(find.byType(ExpandedPlayerOverlay), findsOneWidget);
 
-      final chipFinder = find.byType(QualityChip).last;
-      expect(chipFinder, findsOneWidget);
-      await tester.tap(chipFinder);
+      final specsFinder = find.descendant(
+        of: find.byType(ExpandedPlayerOverlay),
+        matching: find.textContaining('FLAC'),
+      );
+      expect(specsFinder, findsOneWidget);
+      await tester.tap(specsFinder);
       await _pumpFrames(tester);
       expect(find.textContaining('Direct Stream · FLAC · 1024 kbps'), findsOneWidget);
 

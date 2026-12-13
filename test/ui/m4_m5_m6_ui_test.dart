@@ -152,7 +152,8 @@ void main() {
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 50));
 
-    expect(find.text('Downloads'), findsOneWidget);
+    // Mobile/compact width omits the duplicate "Downloads" heading (shown in AppBar).
+    expect(find.text('Downloads'), findsNothing);
     expect(find.textContaining('Cap: 4 GB'), findsOneWidget);
     expect(find.text('Albums (1)'), findsOneWidget);
     expect(find.text('Offline Album'), findsOneWidget);

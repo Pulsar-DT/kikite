@@ -42,6 +42,7 @@ class _DownloadsScreenState extends ConsumerState<DownloadsScreen> {
     final dl = ref.watch(downloadsProvider);
     final settings = ref.watch(settingsProvider);
     final width = MediaQuery.sizeOf(context).width;
+    final isDesktop = AppLayoutClass.fromWidth(width).isDesktopShell;
     final horizontalPad = width >= AppLayoutClass.compactMax
         ? AppTokens.spaceXl
         : AppTokens.spaceMd;
@@ -62,29 +63,34 @@ class _DownloadsScreenState extends ConsumerState<DownloadsScreen> {
         AppTokens.spaceXl,
       ),
       children: [
-        Row(
-          children: [
-            Expanded(
-              child: Text(
-                'Downloads',
-                style: Theme.of(context).textTheme.headlineMedium,
-              ),
-            ),
-            if (dl.completedTracks.isNotEmpty)
-              FilledButton.icon(
-                onPressed: () {
-                  AppHaptics.light();
-                  final list = [for (final e in dl.completedTracks) e.track];
-                  unawaited(
-                    ref.read(playbackControllerProvider).playTracks(list),
-                  );
-                },
-                icon: const Icon(Icons.play_arrow_rounded, size: 18),
-                label: const Text('Play all'),
-              ),
-          ],
-        ),
-        const SizedBox(height: AppTokens.spaceMd),
+        if (isDesktop || dl.completedTracks.isNotEmpty) ...[
+          Row(
+            children: [
+              if (isDesktop)
+                Expanded(
+                  child: Text(
+                    'Downloads',
+                    style: Theme.of(context).textTheme.headlineMedium,
+                  ),
+                )
+              else
+                const Spacer(),
+              if (dl.completedTracks.isNotEmpty)
+                FilledButton.icon(
+                  onPressed: () {
+                    AppHaptics.light();
+                    final list = [for (final e in dl.completedTracks) e.track];
+                    unawaited(
+                      ref.read(playbackControllerProvider).playTracks(list),
+                    );
+                  },
+                  icon: const Icon(Icons.play_arrow_rounded, size: 18),
+                  label: const Text('Play all'),
+                ),
+            ],
+          ),
+          const SizedBox(height: AppTokens.spaceMd),
+        ],
         if (!DownloadStorage.isSupported)
           Container(
             padding: const EdgeInsets.all(AppTokens.spaceMd),

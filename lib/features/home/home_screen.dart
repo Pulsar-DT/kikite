@@ -468,7 +468,7 @@ class _HeroBannerState extends ConsumerState<_HeroBanner> {
     return LayoutBuilder(
       builder: (context, constraints) {
         final isWide = constraints.maxWidth >= AppLayoutClass.compactMax;
-        final bannerHeight = isWide ? 228.0 : 194.0;
+        final bannerHeight = isWide ? 228.0 : 164.0;
 
         return Column(
           mainAxisSize: MainAxisSize.min,
@@ -627,7 +627,8 @@ class _HeroSongSlide extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final c = context.colors;
-    final coverId = track.coverArt.isNotEmpty
+    final hasCoverArt = track.coverArt.isNotEmpty;
+    final coverId = hasCoverArt
         ? track.coverArt
         : (track.albumId.isNotEmpty ? 'al-${track.albumId}' : track.id);
 
@@ -647,6 +648,58 @@ class _HeroSongSlide extends ConsumerWidget {
     return LayoutBuilder(
       builder: (context, constraints) {
         final isWide = constraints.maxWidth >= AppLayoutClass.compactMax;
+        final featuredLabel = Text(
+          'FEATURED PICK',
+          style: TextStyle(
+            fontSize: 10.5,
+            letterSpacing: 1.1,
+            fontWeight: FontWeight.w700,
+            color: c.accent,
+          ),
+        );
+        final titleText = MarqueeText(
+          track.title,
+          style:
+              (isWide
+                      ? Theme.of(context).textTheme.headlineMedium
+                      : Theme.of(context).textTheme.titleLarge)
+                  ?.copyWith(
+                    color: Colors.white,
+                    fontWeight: FontWeight.w800,
+                  ),
+        );
+        final subtitleText = Text(
+          track.album.isNotEmpty
+              ? '${track.formattedArtist} · ${track.album}'
+              : track.formattedArtist,
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+          style: TextStyle(
+            color: Colors.white.withValues(alpha: 0.80),
+            fontSize: 13.5,
+          ),
+        );
+        final playBtn = IconButton(
+          tooltip: 'Play instant mix',
+          onPressed: () => unawaited(startMix(shuffle: false)),
+          style: IconButton.styleFrom(
+            backgroundColor: c.accent,
+            foregroundColor: c.onAccent,
+            minimumSize: Size(isWide ? 48 : 44, isWide ? 48 : 44),
+          ),
+          icon: Icon(Icons.play_arrow_rounded, size: isWide ? 28 : 24),
+        );
+        final shuffleBtn = IconButton(
+          tooltip: 'Shuffle instant mix',
+          onPressed: () => unawaited(startMix(shuffle: true)),
+          style: IconButton.styleFrom(
+            backgroundColor: Colors.white.withValues(alpha: 0.16),
+            foregroundColor: Colors.white,
+            minimumSize: Size(isWide ? 44 : 40, isWide ? 44 : 40),
+          ),
+          icon: Icon(LucideIcons.shuffle, size: isWide ? 19 : 17),
+        );
+
         return GestureDetector(
           onSecondaryTapDown: (d) => showTrackContextMenuAt(
             context: context,
@@ -668,23 +721,44 @@ class _HeroSongSlide extends ConsumerWidget {
               child: Stack(
                 fit: StackFit.expand,
                 children: [
-                  FittedBox(
-                    fit: BoxFit.cover,
-                    clipBehavior: Clip.hardEdge,
-                    child: CoverArtView(
-                      coverIdOrUrl: coverId,
-                      size: constraints.maxWidth,
-                      radius: 0,
+                  if (hasCoverArt)
+                    FittedBox(
+                      fit: BoxFit.cover,
+                      clipBehavior: Clip.hardEdge,
+                      child: CoverArtView(
+                        coverIdOrUrl: coverId,
+                        size: constraints.maxWidth,
+                        radius: 0,
+                      ),
+                    )
+                  else
+                    DecoratedBox(
+                      decoration: BoxDecoration(
+                        gradient: LinearGradient(
+                          begin: Alignment.topLeft,
+                          end: Alignment.bottomRight,
+                          colors: [
+                            Color.alphaBlend(
+                              c.accent.withValues(alpha: 0.22),
+                              c.elevated,
+                            ),
+                            c.card,
+                          ],
+                        ),
+                      ),
                     ),
-                  ),
                   DecoratedBox(
                     decoration: BoxDecoration(
                       gradient: LinearGradient(
                         begin: Alignment.topCenter,
                         end: Alignment.bottomCenter,
                         colors: [
-                          Colors.black.withValues(alpha: 0.25),
-                          Colors.black.withValues(alpha: 0.84),
+                          Colors.black.withValues(
+                            alpha: hasCoverArt ? 0.25 : 0.15,
+                          ),
+                          Colors.black.withValues(
+                            alpha: hasCoverArt ? 0.84 : 0.72,
+                          ),
                         ],
                       ),
                     ),
@@ -696,113 +770,82 @@ class _HeroSongSlide extends ConsumerWidget {
                       isWide ? 48 : AppTokens.spaceLg,
                       AppTokens.spaceLg,
                     ),
-                    child: Row(
-                      crossAxisAlignment: CrossAxisAlignment.end,
-                      children: [
-                        if (isWide) ...[
-                          DecoratedBox(
-                            decoration: BoxDecoration(
-                              borderRadius:
-                                  BorderRadius.circular(AppTokens.radiusMd),
-                              boxShadow: [
-                                BoxShadow(
-                                  color: Colors.black.withValues(alpha: 0.45),
-                                  blurRadius: 18,
-                                  offset: const Offset(0, 6),
-                                ),
-                              ],
-                            ),
-                            child: CoverArtView(
-                              coverIdOrUrl: coverId,
-                              size: 132,
-                              radius: AppTokens.radiusMd,
-                            ),
-                          ),
-                          const SizedBox(width: AppTokens.spaceLg),
-                        ],
-                        Expanded(
-                          child: Column(
-                            mainAxisAlignment: MainAxisAlignment.end,
-                            crossAxisAlignment: CrossAxisAlignment.start,
+                    child: isWide
+                        ? Row(
+                            crossAxisAlignment: CrossAxisAlignment.end,
                             children: [
-                              Container(
-                                padding: const EdgeInsets.symmetric(
-                                  horizontal: 8,
-                                  vertical: 3,
-                                ),
+                              DecoratedBox(
                                 decoration: BoxDecoration(
-                                  color: Colors.white.withValues(alpha: 0.16),
-                                  borderRadius: BorderRadius.circular(999),
-                                  border: Border.all(
-                                    color: Colors.white.withValues(alpha: 0.45),
+                                  borderRadius: BorderRadius.circular(
+                                    AppTokens.radiusMd,
                                   ),
+                                  boxShadow: [
+                                    BoxShadow(
+                                      color: Colors.black.withValues(
+                                        alpha: 0.45,
+                                      ),
+                                      blurRadius: 18,
+                                      offset: const Offset(0, 6),
+                                    ),
+                                  ],
                                 ),
-                                child: const Text(
-                                  'FEATURED PICK',
-                                  style: TextStyle(
-                                    fontSize: 10,
-                                    letterSpacing: 0.9,
-                                    fontWeight: FontWeight.w700,
-                                    color: Colors.white,
-                                  ),
+                                child: CoverArtView(
+                                  coverIdOrUrl: coverId,
+                                  size: 132,
+                                  radius: AppTokens.radiusMd,
                                 ),
                               ),
-                              const SizedBox(height: 8),
-                              MarqueeText(
-                                track.title,
-                                style:
-                                    (isWide
-                                            ? Theme.of(
-                                                context,
-                                              ).textTheme.headlineMedium
-                                            : Theme.of(
-                                                context,
-                                              ).textTheme.titleLarge)
-                                        ?.copyWith(
-                                          color: Colors.white,
-                                          fontWeight: FontWeight.w800,
-                                        ),
-                              ),
-                              const SizedBox(height: 3),
-                              Text(
-                                track.album.isNotEmpty
-                                    ? '${track.formattedArtist} · ${track.album}'
-                                    : track.formattedArtist,
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: TextStyle(
-                                  color: Colors.white.withValues(alpha: 0.80),
-                                  fontSize: 13.5,
+                              const SizedBox(width: AppTokens.spaceLg),
+                              Expanded(
+                                child: Column(
+                                  mainAxisAlignment: MainAxisAlignment.end,
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    featuredLabel,
+                                    const SizedBox(height: 6),
+                                    titleText,
+                                    const SizedBox(height: 3),
+                                    subtitleText,
+                                  ],
                                 ),
+                              ),
+                              const SizedBox(width: AppTokens.spaceMd),
+                              playBtn,
+                              const SizedBox(width: 8),
+                              shuffleBtn,
+                            ],
+                          )
+                        : Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                            children: [
+                              Padding(
+                                padding: const EdgeInsets.only(right: 40),
+                                child: featuredLabel,
+                              ),
+                              Row(
+                                crossAxisAlignment: CrossAxisAlignment.end,
+                                children: [
+                                  Expanded(
+                                    child: Column(
+                                      mainAxisSize: MainAxisSize.min,
+                                      crossAxisAlignment:
+                                          CrossAxisAlignment.start,
+                                      children: [
+                                        titleText,
+                                        const SizedBox(height: 3),
+                                        subtitleText,
+                                      ],
+                                    ),
+                                  ),
+                                  const SizedBox(width: AppTokens.spaceSm),
+                                  playBtn,
+                                  const SizedBox(width: 6),
+                                  shuffleBtn,
+                                ],
                               ),
                             ],
                           ),
-                        ),
-                        const SizedBox(width: AppTokens.spaceMd),
-                        IconButton(
-                          tooltip: 'Play instant mix',
-                          onPressed: () => unawaited(startMix(shuffle: false)),
-                          style: IconButton.styleFrom(
-                            backgroundColor: c.accent,
-                            foregroundColor: c.onAccent,
-                            minimumSize: const Size(48, 48),
-                          ),
-                          icon: const Icon(Icons.play_arrow_rounded, size: 28),
-                        ),
-                        const SizedBox(width: 8),
-                        IconButton(
-                          tooltip: 'Shuffle instant mix',
-                          onPressed: () => unawaited(startMix(shuffle: true)),
-                          style: IconButton.styleFrom(
-                            backgroundColor:
-                                Colors.white.withValues(alpha: 0.16),
-                            foregroundColor: Colors.white,
-                            minimumSize: const Size(44, 44),
-                          ),
-                          icon: const Icon(LucideIcons.shuffle, size: 19),
-                        ),
-                      ],
-                    ),
                   ),
                 ],
               ),
@@ -1660,9 +1703,11 @@ class _MixCompactTile extends StatelessWidget {
     return LayoutBuilder(
       builder: (context, constraints) {
         final isWide = constraints.maxWidth >= 280;
-        final pad = isWide ? 10.0 : 8.0;
-        final artSize = isWide ? 52.0 : 42.0;
-        final gap = isWide ? 12.0 : 8.0;
+        final isCompactTile = constraints.maxWidth < 190;
+        final padH = isCompactTile ? 8.0 : (isWide ? 12.0 : 10.0);
+        final padV = isWide ? 10.0 : 8.0;
+        final artSize = isCompactTile ? 36.0 : (isWide ? 52.0 : 42.0);
+        final gap = isCompactTile ? 6.0 : (isWide ? 12.0 : 8.0);
         final playSize = isWide ? 36.0 : 30.0;
         // Only show the trailing play circle when the tile's actual width
         // leaves comfortable room (>= 148dp) for the title & subtitle.
@@ -1670,7 +1715,7 @@ class _MixCompactTile extends StatelessWidget {
         final canFitPlayCircle =
             showPlayCircle &&
             constraints.maxWidth >=
-                (pad * 2 + artSize + gap + minTextWidth + 6 + playSize);
+                (padH * 2 + artSize + gap + minTextWidth + 6 + playSize);
 
         return Material(
           color: Colors.transparent,
@@ -1695,7 +1740,10 @@ class _MixCompactTile extends StatelessWidget {
                 ),
               ),
               child: Padding(
-                padding: EdgeInsets.all(pad),
+                padding: EdgeInsets.symmetric(
+                  horizontal: padH,
+                  vertical: padV,
+                ),
                 child: Row(
                   children: [
                     CoverArtView(
@@ -1716,7 +1764,8 @@ class _MixCompactTile extends StatelessWidget {
                             overflow: TextOverflow.ellipsis,
                             style: TextStyle(
                               color: c.text,
-                              fontSize: isWide ? 14 : 12.5,
+                              fontSize: isWide ? 14 : (isCompactTile ? 12.5 : 13),
+                              letterSpacing: isCompactTile ? -0.2 : null,
                               fontWeight: FontWeight.w700,
                             ),
                           ),

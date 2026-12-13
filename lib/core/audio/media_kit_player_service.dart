@@ -1215,9 +1215,10 @@ class MediaKitPlayerService implements PlayerService {
         maxScale: 2.0,
       );
       await _setPlayerProperty(player, 'replaygain', 'no');
+      final maxVol = kIsWeb ? 100.0 : 200.0;
       final effectiveVol =
           (_userVolume * _crossfadeMultiplier * 100.0 * rgScale)
-              .clamp(0.0, 200.0);
+              .clamp(0.0, maxVol);
       await player.setVolume(effectiveVol);
       return;
     }

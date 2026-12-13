@@ -397,12 +397,6 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
     );
     final supportsUpload =
         ref.watch(uploadSupportedProvider).asData?.value ?? false;
-    final compactTopActions = MediaQuery.sizeOf(context).width < 600;
-    final topActionConstraints = compactTopActions
-        ? const BoxConstraints.tightFor(width: 34, height: 34)
-        : null;
-    final topActionPadding = compactTopActions ? EdgeInsets.zero : null;
-    final topActionDensity = compactTopActions ? VisualDensity.compact : null;
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -414,143 +408,179 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
             AppTokens.spaceLg,
             AppTokens.spaceSm,
           ),
-          child: Row(
-            children: [
-              Expanded(
-                child: Align(
-                  alignment: Alignment.centerLeft,
-                  child: SingleChildScrollView(
-                    scrollDirection: Axis.horizontal,
-                    child: Container(
-                      padding: const EdgeInsets.all(3),
-                      decoration: BoxDecoration(
-                        color: c.elevated,
-                        borderRadius: BorderRadius.circular(AppTokens.radiusMd),
-                        border: Border.all(color: c.line),
-                      ),
-                      child: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          for (final tab in LibraryTab.values)
-                            Padding(
-                              padding: const EdgeInsets.only(right: 2),
-                              child: InkWell(
+          child: LayoutBuilder(
+            builder: (context, constraints) {
+              final isCompactHeader = constraints.maxWidth < 640;
+              final topActionConstraints = isCompactHeader
+                  ? const BoxConstraints.tightFor(width: 34, height: 34)
+                  : null;
+              final topActionPadding = isCompactHeader ? EdgeInsets.zero : null;
+              final topActionDensity = isCompactHeader
+                  ? VisualDensity.compact
+                  : null;
+
+              final segmentedControl = SingleChildScrollView(
+                scrollDirection: Axis.horizontal,
+                child: Container(
+                  padding: const EdgeInsets.all(3),
+                  decoration: BoxDecoration(
+                    color: c.elevated,
+                    borderRadius: BorderRadius.circular(AppTokens.radiusMd),
+                    border: Border.all(color: c.line),
+                  ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      for (final tab in LibraryTab.values)
+                        Padding(
+                          padding: const EdgeInsets.only(right: 2),
+                          child: InkWell(
+                            borderRadius: BorderRadius.circular(
+                              AppTokens.radiusSm,
+                            ),
+                            onTap: () {
+                              AppHaptics.selection();
+                              _filterDebounce?.cancel();
+                              setState(() {
+                                _tab = tab;
+                                _filterCtrl.clear();
+                                _filterQuery = '';
+                              });
+                              if (tab == LibraryTab.tracks &&
+                                  !_tracksInitialLoaded &&
+                                  !_loadingTracks) {
+                                unawaited(_loadMoreTracks(initial: true));
+                              }
+                            },
+                            child: Container(
+                              padding: EdgeInsets.symmetric(
+                                horizontal: isCompactHeader ? 10 : 14,
+                                vertical: 7,
+                              ),
+                              decoration: BoxDecoration(
+                                color: _tab == tab
+                                    ? c.accentDim
+                                    : Colors.transparent,
                                 borderRadius: BorderRadius.circular(
                                   AppTokens.radiusSm,
                                 ),
-                                onTap: () {
-                                  AppHaptics.selection();
-                                  _filterDebounce?.cancel();
-                                  setState(() {
-                                    _tab = tab;
-                                    _filterCtrl.clear();
-                                    _filterQuery = '';
-                                  });
-                                  if (tab == LibraryTab.tracks &&
-                                      !_tracksInitialLoaded &&
-                                      !_loadingTracks) {
-                                    unawaited(_loadMoreTracks(initial: true));
-                                  }
-                                },
-                                child: Container(
-                                  padding: const EdgeInsets.symmetric(
-                                    horizontal: 14,
-                                    vertical: 7,
-                                  ),
-                                  decoration: BoxDecoration(
-                                    color: _tab == tab
-                                        ? c.accentDim
-                                        : Colors.transparent,
-                                    borderRadius: BorderRadius.circular(
-                                      AppTokens.radiusSm,
-                                    ),
-                                    border: Border.all(
-                                      color: _tab == tab
-                                          ? c.accentLine
-                                          : Colors.transparent,
-                                    ),
-                                  ),
-                                  child: Text(
-                                    tab.label,
-                                    style: TextStyle(
-                                      fontSize: 12,
-                                      fontWeight: _tab == tab
-                                          ? FontWeight.w600
-                                          : FontWeight.w500,
-                                      color: _tab == tab ? c.accent : c.dim,
-                                    ),
-                                  ),
+                                border: Border.all(
+                                  color: _tab == tab
+                                      ? c.accentLine
+                                      : Colors.transparent,
+                                ),
+                              ),
+                              child: Text(
+                                tab.label,
+                                style: TextStyle(
+                                  fontSize: 12,
+                                  fontWeight: _tab == tab
+                                      ? FontWeight.w600
+                                      : FontWeight.w500,
+                                  color: _tab == tab ? c.accent : c.dim,
                                 ),
                               ),
                             ),
-                        ],
-                      ),
-                    ),
+                          ),
+                        ),
+                    ],
                   ),
                 ),
-              ),
-              SizedBox(width: compactTopActions ? 4 : 8),
-              if (supportsUpload)
+              );
+
+              final actionButtons = <Widget>[
+                if (supportsUpload)
+                  IconButton(
+                    tooltip: 'Upload music',
+                    constraints: topActionConstraints,
+                    padding: topActionPadding,
+                    visualDensity: topActionDensity,
+                    onPressed: () => showUploadDialog(context, ref),
+                    icon: Icon(LucideIcons.upload, size: 17, color: c.dim),
+                  ),
                 IconButton(
-                  tooltip: 'Upload music',
+                  tooltip: 'Manage shares',
                   constraints: topActionConstraints,
                   padding: topActionPadding,
                   visualDensity: topActionDensity,
-                  onPressed: () => showUploadDialog(context, ref),
-                  icon: Icon(LucideIcons.upload, size: 17, color: c.dim),
+                  onPressed: () => showSharesManagerDialog(context, ref),
+                  icon: Icon(LucideIcons.share2, size: 17, color: c.dim),
                 ),
-              IconButton(
-                tooltip: 'Manage shares',
-                constraints: topActionConstraints,
-                padding: topActionPadding,
-                visualDensity: topActionDensity,
-                onPressed: () => showSharesManagerDialog(context, ref),
-                icon: Icon(LucideIcons.share2, size: 17, color: c.dim),
-              ),
-              if (srv.isAdmin)
-                IconButton(
-                  tooltip: scanStatus?.scanning == true
-                      ? 'Scanning (${scanStatus?.count ?? 0} tracks)…'
-                      : 'Scan library',
-                  constraints: topActionConstraints,
-                  padding: topActionPadding,
-                  visualDensity: topActionDensity,
-                  onPressed: scanStatus?.scanning == true
-                      ? null
-                      : () async {
-                          try {
-                            final client = ref.read(subsonicClientProvider);
-                            if (client == null) return;
-                            await client.startScan();
-                            await ref
-                                .read(serversProvider.notifier)
-                                .refreshActiveStatus();
-                            if (context.mounted) {
-                              ScaffoldMessenger.of(context).showSnackBar(
-                                const SnackBar(
-                                  content: Text('Library scan started'),
-                                ),
-                              );
+                if (srv.isAdmin)
+                  IconButton(
+                    tooltip: scanStatus?.scanning == true
+                        ? 'Scanning (${scanStatus?.count ?? 0} tracks)…'
+                        : 'Scan library',
+                    constraints: topActionConstraints,
+                    padding: topActionPadding,
+                    visualDensity: topActionDensity,
+                    onPressed: scanStatus?.scanning == true
+                        ? null
+                        : () async {
+                            try {
+                              final client = ref.read(subsonicClientProvider);
+                              if (client == null) return;
+                              await client.startScan();
+                              await ref
+                                  .read(serversProvider.notifier)
+                                  .refreshActiveStatus();
+                              if (context.mounted) {
+                                ScaffoldMessenger.of(context).showSnackBar(
+                                  const SnackBar(
+                                    content: Text('Library scan started'),
+                                  ),
+                                );
+                              }
+                            } on SubsonicException catch (e) {
+                              if (context.mounted) {
+                                ScaffoldMessenger.of(context).showSnackBar(
+                                  SnackBar(
+                                    content: Text('Scan failed: ${e.message}'),
+                                  ),
+                                );
+                              }
                             }
-                          } on SubsonicException catch (e) {
-                            if (context.mounted) {
-                              ScaffoldMessenger.of(context).showSnackBar(
-                                SnackBar(
-                                  content: Text('Scan failed: ${e.message}'),
-                                ),
-                              );
-                            }
-                          }
-                        },
-                  icon: scanStatus?.scanning == true
-                      ? const SizedBox(
-                          width: 15,
-                          height: 15,
-                          child: CircularProgressIndicator(strokeWidth: 2),
-                        )
-                      : Icon(LucideIcons.refreshCw, size: 17, color: c.dim),
-                ),
-            ],
+                          },
+                    icon: scanStatus?.scanning == true
+                        ? const SizedBox(
+                            width: 15,
+                            height: 15,
+                            child: CircularProgressIndicator(strokeWidth: 2),
+                          )
+                        : Icon(LucideIcons.refreshCw, size: 17, color: c.dim),
+                  ),
+              ];
+
+              if (isCompactHeader) {
+                return Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Align(
+                      alignment: Alignment.centerLeft,
+                      child: segmentedControl,
+                    ),
+                    const SizedBox(height: 4),
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.end,
+                      children: actionButtons,
+                    ),
+                  ],
+                );
+              }
+
+              return Row(
+                children: [
+                  Expanded(
+                    child: Align(
+                      alignment: Alignment.centerLeft,
+                      child: segmentedControl,
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  ...actionButtons,
+                ],
+              );
+            },
           ),
         ),
         Expanded(

@@ -8,6 +8,24 @@ import '../../core/api/subsonic_models.dart';
 import '../../core/theme/tokens.dart';
 import 'admin_widgets.dart';
 
+String _formatAdminTimestamp(String raw) {
+  final dt = DateTime.tryParse(raw.trim())?.toLocal();
+  if (dt == null) return raw;
+  String two(int n) => n.toString().padLeft(2, '0');
+  return '${dt.year}-${two(dt.month)}-${two(dt.day)} ${two(dt.hour)}:${two(dt.minute)}';
+}
+
+String _formatFfmpegVersion(String raw) {
+  var cleaned = raw
+      .replaceFirst(RegExp(r'\s+Copyright\b.*', caseSensitive: false), '')
+      .trim();
+  cleaned = cleaned.replaceFirst(
+    RegExp(r'^ffmpeg\s+version\s+', caseSensitive: false),
+    'ffmpeg ',
+  );
+  return cleaned.isEmpty ? raw : cleaned;
+}
+
 class AdminOverviewTab extends StatelessWidget {
   const AdminOverviewTab({
     super.key,
@@ -93,7 +111,7 @@ class AdminOverviewTab extends StatelessWidget {
                     const SizedBox(height: 8),
                     AdminKvRow(
                       label: 'Last completed scan',
-                      value: scan!.lastScan,
+                      value: _formatAdminTimestamp(scan!.lastScan),
                     ),
                   ],
                 ],
@@ -146,7 +164,7 @@ class AdminOverviewTab extends StatelessWidget {
                     label: 'FFmpeg',
                     value: info!.ffmpegPresent
                         ? (info!.ffmpegVersion.isNotEmpty
-                              ? info!.ffmpegVersion
+                              ? _formatFfmpegVersion(info!.ffmpegVersion)
                               : info!.ffmpegPath)
                         : 'Not found (${info!.ffmpegPath})',
                     valueColor: info!.ffmpegPresent ? c.ok : c.err,

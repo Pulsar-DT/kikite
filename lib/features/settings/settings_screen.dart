@@ -370,6 +370,15 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                         ),
                         trailing: srv.isAdmin
                             ? TextButton(
+                                style: TextButton.styleFrom(
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 4,
+                                    vertical: 6,
+                                  ),
+                                  minimumSize: Size.zero,
+                                  tapTargetSize:
+                                      MaterialTapTargetSize.shrinkWrap,
+                                ),
                                 onPressed: srvState.scanStatus?.scanning == true
                                     ? null
                                     : () async {
@@ -699,20 +708,24 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                         ],
                       ),
                     ),
-                    SwitchListTile(
-                      secondary: const Icon(LucideIcons.search, size: 18),
-                      value: settings.showDesktopTopSearchBar,
-                      title: const Text('Desktop top bar search'),
-                      subtitle: Text(
-                        'Show the floating search bar at the top of the desktop shell',
-                        style: TextStyle(color: c.dim, fontSize: 12),
+                    if (kIsWeb ||
+                        defaultTargetPlatform == TargetPlatform.linux ||
+                        defaultTargetPlatform == TargetPlatform.macOS ||
+                        defaultTargetPlatform == TargetPlatform.windows)
+                      SwitchListTile(
+                        secondary: const Icon(LucideIcons.search, size: 18),
+                        value: settings.showDesktopTopSearchBar,
+                        title: const Text('Desktop top bar search'),
+                        subtitle: Text(
+                          'Show the floating search bar at the top of the desktop shell',
+                          style: TextStyle(color: c.dim, fontSize: 12),
+                        ),
+                        onChanged: (v) => unawaited(
+                          ref
+                              .read(settingsProvider.notifier)
+                              .setShowDesktopTopSearchBar(v),
+                        ),
                       ),
-                      onChanged: (v) => unawaited(
-                        ref
-                            .read(settingsProvider.notifier)
-                            .setShowDesktopTopSearchBar(v),
-                      ),
-                    ),
                     if (!kIsWeb &&
                         defaultTargetPlatform == TargetPlatform.android)
                       SwitchListTile(
