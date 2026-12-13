@@ -1,6 +1,9 @@
 import 'dart:async';
+import 'dart:io';
 import 'dart:math' as math;
 
+import 'package:desktop_drop/desktop_drop.dart';
+import 'package:file_selector/file_selector.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
@@ -166,6 +169,41 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
   bool _tracksUsingRandomFallback = false;
   String? _tracksError;
   int _tracksOffset = 0;
+
+  bool _isDraggingFiles = false;
+  bool _uploadDialogOpen = false;
+
+  bool get _isDesktop =>
+      !kIsWeb && (Platform.isLinux || Platform.isMacOS || Platform.isWindows);
+
+  Future<void> _openUploadDialog({List<UploadQueueItem>? initialItems}) async {
+    if (_uploadDialogOpen || !mounted) return;
+    setState(() => _uploadDialogOpen = true);
+    try {
+      await showUploadDialog(context, ref, initialItems: initialItems);
+    } finally {
+      if (mounted) {
+        setState(() => _uploadDialogOpen = false);
+      }
+    }
+  }
+
+  Future<void> _handleDroppedFiles(List<XFile> files) async {
+    if (_uploadDialogOpen || !mounted || files.isEmpty) return;
+    final items = await collectUploadableItemsFromDroppedFiles(files);
+    if (!mounted) return;
+    if (items.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text(
+            'No supported audio files, archives, cover art, or .lrc files found.',
+          ),
+        ),
+      );
+      return;
+    }
+    await _openUploadDialog(initialItems: items);
+  }
 
   @override
   void initState() {
@@ -398,7 +436,7 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
     final supportsUpload =
         ref.watch(uploadSupportedProvider).asData?.value ?? false;
 
-    return Column(
+    final body = Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         Padding(
@@ -495,7 +533,7 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
                     constraints: topActionConstraints,
                     padding: topActionPadding,
                     visualDensity: topActionDensity,
-                    onPressed: () => showUploadDialog(context, ref),
+                    onPressed: () => unawaited(_openUploadDialog()),
                     icon: Icon(LucideIcons.upload, size: 17, color: c.dim),
                   ),
                 IconButton(
@@ -682,6 +720,74 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
           ),
         ),
       ],
+    );
+
+    if (!_isDesktop || !supportsUpload) {
+      return body;
+    }
+
+    final isCurrentRoute = ModalRoute.of(context)?.isCurrent ?? true;
+
+    return DropTarget(
+      enable: !_uploadDialogOpen && isCurrentRoute,
+      onDragEntered: (_) {
+        if (mounted && !_isDraggingFiles) {
+          setState(() => _isDraggingFiles = true);
+        }
+      },
+      onDragExited: (_) {
+        if (mounted && _isDraggingFiles) {
+          setState(() => _isDraggingFiles = false);
+        }
+      },
+      onDragDone: (details) {
+        if (mounted && _isDraggingFiles) {
+          setState(() => _isDraggingFiles = false);
+        }
+        unawaited(_handleDroppedFiles(details.files));
+      },
+      child: Stack(
+        children: [
+          body,
+          if (_isDraggingFiles)
+            Positioned.fill(
+              child: IgnorePointer(
+                child: Padding(
+                  padding: const EdgeInsets.all(AppTokens.spaceMd),
+                  child: Container(
+                    decoration: BoxDecoration(
+                      color: c.bg.withValues(alpha: 0.86),
+                      borderRadius: BorderRadius.circular(AppTokens.radiusLg),
+                      border: Border.all(color: c.accent, width: 1.5),
+                    ),
+                    child: Center(
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Icon(
+                            LucideIcons.uploadCloud,
+                            size: 34,
+                            color: c.accent,
+                          ),
+                          const SizedBox(height: 10),
+                          Text(
+                            'Drop audio files or folders to upload',
+                            style: TextStyle(
+                              color: c.text,
+                              fontSize: 14.5,
+                              fontWeight: FontWeight.w600,
+                              letterSpacing: -0.1,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+        ],
+      ),
     );
   }
 }
