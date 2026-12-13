@@ -149,9 +149,9 @@ class SessionDevice {
 
 /// Permission level granted to other users who join a shared listening session.
 enum SessionGuestAccess {
-  listenOnly('listen_only', 'Listen only'),
+  listenOnly('listen', 'Listen only'),
   control('control', 'Control'),
-  fullQueue('full_queue', 'Full queue');
+  fullQueue('queue', 'Full queue');
 
   const SessionGuestAccess(this.wireValue, this.label);
   final String wireValue;
@@ -161,6 +161,7 @@ enum SessionGuestAccess {
     switch (raw.trim().toLowerCase()) {
       case 'control':
         return SessionGuestAccess.control;
+      case 'queue':
       case 'full':
       case 'full_queue':
       case 'fullqueue':

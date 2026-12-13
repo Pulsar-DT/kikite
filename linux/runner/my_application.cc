@@ -8,6 +8,7 @@ struct _MyApplication {
   GtkApplication parent_instance;
   char** dart_entrypoint_arguments;
   GtkWindow* main_window;
+  FlView* view;
   FlMethodChannel* window_channel;
   FlMethodChannel* deeplink_channel;
 };
@@ -57,30 +58,20 @@ static void window_method_call_cb(FlMethodChannel* channel,
     gboolean was_decorated = gtk_window_get_decorated(self->main_window);
     gboolean want_decorated = !frameless;
     if (was_decorated != want_decorated) {
-      GdkWindow* gdk_win = gtk_widget_get_window(GTK_WIDGET(self->main_window));
-      gboolean is_wayland =
-          gdk_win != nullptr &&
-          g_strcmp0(G_OBJECT_TYPE_NAME(gdk_window_get_display(gdk_win)),
-                    "GdkWaylandDisplay") == 0;
-      gboolean was_visible =
-          gtk_widget_get_visible(GTK_WIDGET(self->main_window));
-
-      // On Wayland compositors (KWin, Mutter), changing server-side decoration
-      // mode after the xdg_toplevel is mapped requires re-mapping the window so
-      // the compositor renegotiates xdg-decoration cleanly.
-      if (is_wayland && was_visible) {
-        gtk_widget_hide(GTK_WIDGET(self->main_window));
-      }
+      // Request the WM/compositor to drop or restore decorations directly
+      // without calling gtk_widget_hide/show: hiding a mapped GtkWindow on
+      // Wayland destroys FlView's underlying wl_surface/EGL surface and leaves
+      // a black screen until a resize/fullscreen forces surface recreation.
       gtk_window_set_decorated(self->main_window, want_decorated);
-      gdk_win = gtk_widget_get_window(GTK_WIDGET(self->main_window));
+      GdkWindow* gdk_win = gtk_widget_get_window(GTK_WIDGET(self->main_window));
       if (gdk_win != nullptr) {
         gdk_window_set_decorations(
             gdk_win, want_decorated ? GDK_DECOR_ALL : (GdkWMDecoration)0);
       }
-      if (is_wayland && was_visible) {
-        gtk_widget_show(GTK_WIDGET(self->main_window));
-      }
       gtk_widget_queue_resize(GTK_WIDGET(self->main_window));
+      if (self->view != nullptr) {
+        gtk_widget_queue_draw(GTK_WIDGET(self->view));
+      }
     }
     response = FL_METHOD_RESPONSE(
         fl_method_success_response_new(fl_value_new_bool(frameless)));
@@ -168,6 +159,7 @@ static void my_application_activate(GApplication* application) {
       project, self->dart_entrypoint_arguments);
 
   FlView* view = fl_view_new(project);
+  self->view = view;
   GdkRGBA background_color;
   // Background defaults to black, override it here if necessary, e.g. #00000000
   // for transparent.
@@ -268,6 +260,7 @@ static void my_application_dispose(GObject* object) {
   g_clear_object(&self->window_channel);
   g_clear_object(&self->deeplink_channel);
   self->main_window = nullptr;
+  self->view = nullptr;
   g_clear_pointer(&self->dart_entrypoint_arguments, g_strfreev);
   G_OBJECT_CLASS(my_application_parent_class)->dispose(object);
 }
