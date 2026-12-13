@@ -1,0 +1,1230 @@
+import 'dart:async';
+
+import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
+import 'package:material_ui/material_ui.dart';
+
+import '../../app/providers.dart';
+import '../../app/router.dart';
+import '../../app/shell.dart';
+import '../../core/api/subsonic_models.dart';
+import '../../core/theme/tokens.dart';
+import '../../core/theme/widgets.dart';
+import '../player/expanded_player_screen.dart';
+import '../player/player_widgets.dart';
+
+VoidCallback? _closeCommandPalette;
+VoidCallback? _closeShortcutsDialog;
+
+/// Returns whether either the Command Palette or Keyboard Shortcuts overlay is
+/// currently visible.
+bool get isCommandOverlayOpen =>
+    _closeCommandPalette != null || _closeShortcutsDialog != null;
+
+/// Computes a fuzzy match score for [query] against [target].
+///
+/// Returns `0` when [query] does not match [target]. Higher positive scores
+/// indicate stronger matches (prefix > word-boundary > substring > ordered
+/// subsequence).
+int fuzzyMatchScore(String query, String target) {
+  final q = query.trim().toLowerCase();
+  if (q.isEmpty) return 1;
+  final t = target.toLowerCase();
+  if (t.isEmpty) return 0;
+
+  if (t == q) return 1000;
+  if (t.startsWith(q)) return 800 - (t.length - q.length).clamp(0, 100);
+
+  final substrIdx = t.indexOf(q);
+  if (substrIdx >= 0) {
+    final isWordStart =
+        substrIdx == 0 ||
+        t[substrIdx - 1] == ' ' ||
+        t[substrIdx - 1] == '/' ||
+        t[substrIdx - 1] == '-';
+    return (isWordStart ? 600 : 400) - substrIdx.clamp(0, 100);
+  }
+
+  // Ordered subsequence fuzzy match.
+  var qi = 0;
+  var score = 100;
+  var lastMatch = -2;
+  for (var ti = 0; ti < t.length && qi < q.length; ti++) {
+    if (t[ti] == q[qi]) {
+      if (ti == lastMatch + 1) {
+        score += 15; // consecutive character bonus
+      } else if (ti == 0 || t[ti - 1] == ' ' || t[ti - 1] == '/') {
+        score += 10; // word boundary bonus
+      } else {
+        score += 2;
+      }
+      lastMatch = ti;
+      qi++;
+    }
+  }
+  return qi == q.length ? score : 0;
+}
+
+/// Opens or toggles the desktop Command Palette modal (`Ctrl+K` / `Cmd+K`).
+Future<void> showCommandPaletteDialog(
+  BuildContext context,
+  WidgetRef ref,
+) async {
+  if (_closeShortcutsDialog != null) {
+    _closeShortcutsDialog!();
+  }
+  if (_closeCommandPalette != null) {
+    _closeCommandPalette!();
+    return;
+  }
+  await showGeneralDialog<void>(
+    context: context,
+    barrierDismissible: true,
+    barrierLabel: 'Close Command Palette',
+    barrierColor: Colors.black54,
+    transitionDuration: const Duration(milliseconds: 160),
+    pageBuilder: (dialogCtx, _, _) {
+      _closeCommandPalette = () {
+        if (dialogCtx.mounted) {
+          Navigator.of(dialogCtx).pop();
+        }
+      };
+      return CommandPaletteDialog(
+        onClose: () {
+          if (dialogCtx.mounted) {
+            Navigator.of(dialogCtx).pop();
+          }
+        },
+      );
+    },
+    transitionBuilder: (_, anim, _, child) => FadeTransition(
+      opacity: anim,
+      child: ScaleTransition(
+        scale: Tween<double>(begin: 0.97, end: 1.0).animate(
+          CurvedAnimation(parent: anim, curve: Curves.easeOutCubic),
+        ),
+        child: child,
+      ),
+    ),
+  ).whenComplete(() {
+    _closeCommandPalette = null;
+  });
+}
+
+/// Opens or toggles the desktop Keyboard Shortcuts overlay (`?`).
+Future<void> showKeyboardShortcutsDialog(BuildContext context) async {
+  if (_closeCommandPalette != null) {
+    _closeCommandPalette!();
+  }
+  if (_closeShortcutsDialog != null) {
+    _closeShortcutsDialog!();
+    return;
+  }
+  await showGeneralDialog<void>(
+    context: context,
+    barrierDismissible: true,
+    barrierLabel: 'Close Keyboard Shortcuts',
+    barrierColor: Colors.black54,
+    transitionDuration: const Duration(milliseconds: 160),
+    pageBuilder: (dialogCtx, _, _) {
+      _closeShortcutsDialog = () {
+        if (dialogCtx.mounted) {
+          Navigator.of(dialogCtx).pop();
+        }
+      };
+      return KeyboardShortcutsDialog(
+        onClose: () {
+          if (dialogCtx.mounted) {
+            Navigator.of(dialogCtx).pop();
+          }
+        },
+      );
+    },
+    transitionBuilder: (_, anim, _, child) => FadeTransition(
+      opacity: anim,
+      child: ScaleTransition(
+        scale: Tween<double>(begin: 0.97, end: 1.0).animate(
+          CurvedAnimation(parent: anim, curve: Curves.easeOutCubic),
+        ),
+        child: child,
+      ),
+    ),
+  ).whenComplete(() {
+    _closeShortcutsDialog = null;
+  });
+}
+
+class _PaletteAction {
+  const _PaletteAction({
+    required this.icon,
+    required this.title,
+    required this.subtitle,
+    required this.onTap,
+    this.shortcutHint,
+    this.keywords = '',
+  });
+
+  final IconData icon;
+  final String title;
+  final String subtitle;
+  final VoidCallback onTap;
+  final String? shortcutHint;
+  final String keywords;
+
+  int matchScore(String query) {
+    final sTitle = fuzzyMatchScore(query, title);
+    final sSub = fuzzyMatchScore(query, subtitle);
+    final sKey = keywords.isEmpty ? 0 : fuzzyMatchScore(query, keywords);
+    final best = sTitle >= sSub ? sTitle : sSub;
+    return best >= sKey ? best : sKey;
+  }
+}
+
+/// Modal Command Palette with fuzzy-filtered quick actions and live Subsonic
+/// `search3` results when typing 2+ characters.
+class CommandPaletteDialog extends ConsumerStatefulWidget {
+  const CommandPaletteDialog({super.key, required this.onClose});
+
+  final VoidCallback onClose;
+
+  @override
+  ConsumerState<CommandPaletteDialog> createState() =>
+      _CommandPaletteDialogState();
+}
+
+class _CommandPaletteDialogState extends ConsumerState<CommandPaletteDialog> {
+  final TextEditingController _ctrl = TextEditingController();
+  late final FocusNode _searchFocusNode;
+  final List<GlobalKey> _itemKeys = <GlobalKey>[];
+  Timer? _debounce;
+  int _requestSeq = 0;
+  bool _loading = false;
+  String? _error;
+  SearchResult? _results;
+  int _highlightedIndex = 0;
+
+  List<VoidCallback> _activeActions = const [];
+  String _activeQuery = '';
+  GoRouter? _activeRouter;
+
+  @override
+  void initState() {
+    super.initState();
+    _searchFocusNode = FocusNode(onKeyEvent: _onKeyEvent);
+  }
+
+  @override
+  void dispose() {
+    _debounce?.cancel();
+    _searchFocusNode.dispose();
+    _ctrl.dispose();
+    super.dispose();
+  }
+
+  GlobalKey _itemKey(int index) {
+    while (_itemKeys.length <= index) {
+      _itemKeys.add(GlobalKey());
+    }
+    return _itemKeys[index];
+  }
+
+  void _scrollToHighlighted({required bool movingDown}) {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      if (_highlightedIndex < 0 || _highlightedIndex >= _itemKeys.length) {
+        return;
+      }
+      final ctx = _itemKeys[_highlightedIndex].currentContext;
+      if (ctx != null) {
+        unawaited(
+          Scrollable.ensureVisible(
+            ctx,
+            duration: const Duration(milliseconds: 100),
+            curve: Curves.easeOutCubic,
+            alignmentPolicy: movingDown
+                ? ScrollPositionAlignmentPolicy.keepVisibleAtEnd
+                : ScrollPositionAlignmentPolicy.keepVisibleAtStart,
+          ),
+        );
+      }
+    });
+  }
+
+  KeyEventResult _onKeyEvent(FocusNode node, KeyEvent event) {
+    if (event is! KeyDownEvent && event is! KeyRepeatEvent) {
+      return KeyEventResult.ignored;
+    }
+    final key = event.logicalKey;
+    if (event is KeyDownEvent &&
+        (HardwareKeyboard.instance.isControlPressed ||
+            HardwareKeyboard.instance.isMetaPressed) &&
+        key == LogicalKeyboardKey.keyK) {
+      widget.onClose();
+      return KeyEventResult.handled;
+    }
+    if (key == LogicalKeyboardKey.escape) {
+      widget.onClose();
+      return KeyEventResult.handled;
+    }
+    if (key == LogicalKeyboardKey.arrowDown) {
+      if (_activeActions.isNotEmpty) {
+        final next = (_highlightedIndex + 1) % _activeActions.length;
+        setState(() => _highlightedIndex = next);
+        _scrollToHighlighted(movingDown: next != 0);
+      }
+      return KeyEventResult.handled;
+    }
+    if (key == LogicalKeyboardKey.arrowUp) {
+      if (_activeActions.isNotEmpty) {
+        final next =
+            (_highlightedIndex - 1 + _activeActions.length) %
+            _activeActions.length;
+        setState(() => _highlightedIndex = next);
+        _scrollToHighlighted(movingDown: next == _activeActions.length - 1);
+      }
+      return KeyEventResult.handled;
+    }
+    if (key == LogicalKeyboardKey.enter ||
+        key == LogicalKeyboardKey.numpadEnter) {
+      if (_activeActions.isNotEmpty) {
+        final idx = _highlightedIndex.clamp(0, _activeActions.length - 1);
+        _activeActions[idx]();
+        return KeyEventResult.handled;
+      }
+      if (_activeQuery.isNotEmpty && _activeRouter != null) {
+        _runAndClose(
+          () => _activeRouter!.go(
+            '/search?q=${Uri.encodeQueryComponent(_activeQuery)}',
+          ),
+        );
+      }
+      return KeyEventResult.handled;
+    }
+    return KeyEventResult.ignored;
+  }
+
+  void _onQueryChanged(String value) {
+    _debounce?.cancel();
+    final q = value.trim();
+    if (q.length < 2) {
+      ++_requestSeq;
+      setState(() {
+        _loading = false;
+        _error = null;
+        _results = null;
+        _highlightedIndex = 0;
+      });
+      return;
+    }
+    setState(() {
+      _loading = true;
+      _error = null;
+      _highlightedIndex = 0;
+    });
+    final seq = ++_requestSeq;
+    _debounce = Timer(const Duration(milliseconds: 220), () async {
+      final client = ref.read(subsonicClientProvider);
+      if (client == null) {
+        if (!mounted || seq != _requestSeq) return;
+        setState(() {
+          _loading = false;
+          _results = null;
+          _error = null;
+        });
+        return;
+      }
+      try {
+        final res = await client.search3(
+          q,
+          artistCount: 5,
+          albumCount: 5,
+          songCount: 6,
+        );
+        if (!mounted || seq != _requestSeq) return;
+        setState(() {
+          _loading = false;
+          _results = res;
+          _highlightedIndex = 0;
+        });
+      } catch (e) {
+        if (!mounted || seq != _requestSeq) return;
+        setState(() {
+          _loading = false;
+          _error = 'Search failed: $e';
+        });
+      }
+    });
+  }
+
+  void _runAndClose(VoidCallback action) {
+    widget.onClose();
+    action();
+  }
+
+  List<_PaletteAction> _buildQuickActions({
+    required BuildContext context,
+    required GoRouter router,
+    required bool rightPanelOpen,
+    required DesktopRightPanelTab rightPanelTab,
+  }) {
+    final pb = ref.watch(
+      playbackProvider.select(
+        (s) => (
+          hasTrack: s.hasTrack,
+          playing: s.playing,
+          shuffled: s.queue.shuffled,
+          repeatMode: s.queue.repeatMode,
+          sleepTimer: s.sleepTimer,
+          playbackSpeed: s.playbackSpeed,
+        ),
+      ),
+    );
+    final ctrl = ref.read(playbackControllerProvider);
+
+    return <_PaletteAction>[
+      _PaletteAction(
+        icon: pb.playing ? Icons.pause_rounded : Icons.play_arrow_rounded,
+        title: 'Play / Pause',
+        subtitle: pb.hasTrack
+            ? (pb.playing ? 'Pause active playback' : 'Resume playback')
+            : 'Toggle playback',
+        shortcutHint: 'Space',
+        keywords: 'toggle playback resume stop',
+        onTap: () => _runAndClose(() => unawaited(ctrl.togglePlayPause())),
+      ),
+      _PaletteAction(
+        icon: LucideIcons.skipForward,
+        title: 'Next Track',
+        subtitle: 'Skip to the next track in queue',
+        shortcutHint: 'Shift+→',
+        keywords: 'skip forward song',
+        onTap: () => _runAndClose(() => unawaited(ctrl.next())),
+      ),
+      _PaletteAction(
+        icon: LucideIcons.skipBack,
+        title: 'Previous Track',
+        subtitle: 'Return to the previous track',
+        shortcutHint: 'Shift+←',
+        keywords: 'back song',
+        onTap: () => _runAndClose(() => unawaited(ctrl.previous())),
+      ),
+      _PaletteAction(
+        icon: LucideIcons.shuffle,
+        title: 'Toggle Shuffle',
+        subtitle: pb.shuffled ? 'Shuffle is currently on' : 'Shuffle the queue',
+        shortcutHint: 'S',
+        keywords: 'random mix order',
+        onTap: () => _runAndClose(() => unawaited(ctrl.toggleShuffle())),
+      ),
+      _PaletteAction(
+        icon: LucideIcons.repeat,
+        title: 'Cycle Repeat Mode',
+        subtitle: 'Current: ${pb.repeatMode.label}',
+        shortcutHint: 'R',
+        keywords: 'loop repeat one all',
+        onTap: () => _runAndClose(() => unawaited(ctrl.cycleRepeatMode())),
+      ),
+      if (pb.sleepTimer.isActive)
+        _PaletteAction(
+          icon: Icons.bedtime_off_outlined,
+          title: 'Cancel Sleep Timer',
+          subtitle: 'Active: ${pb.sleepTimer.formattedRemaining}',
+          keywords: 'sleep timer off stop',
+          onTap: () => _runAndClose(ctrl.cancelSleepTimer),
+        )
+      else
+        _PaletteAction(
+          icon: Icons.bedtime_outlined,
+          title: 'Sleep Timer (30m)',
+          subtitle: 'Fade out and pause playback in 30 minutes',
+          keywords: 'bedtime sleep timer countdown',
+          onTap: () => _runAndClose(
+            () => ctrl.setSleepTimer(const Duration(minutes: 30)),
+          ),
+        ),
+      _PaletteAction(
+        icon: Icons.speed_rounded,
+        title: 'Sleep Timer & Playback Speed',
+        subtitle:
+            'Speed: ${formatPlaybackSpeed(pb.playbackSpeed)} · '
+            'Sleep: ${pb.sleepTimer.isActive ? pb.sleepTimer.formattedRemaining : 'Off'}',
+        keywords: 'rate tempo speed sleep timer bedtime',
+        onTap: () => _runAndClose(() {
+          final navCtx = rootNavigatorKey.currentContext;
+          if (navCtx != null && navCtx.mounted) {
+            unawaited(showSleepAndSpeedSheet(navCtx, ref));
+          }
+        }),
+      ),
+      _PaletteAction(
+        icon: LucideIcons.house,
+        title: 'Go to Home',
+        subtitle: 'Jump to your home feed',
+        keywords: 'home feed dashboard',
+        onTap: () => _runAndClose(() => router.go('/')),
+      ),
+      _PaletteAction(
+        icon: LucideIcons.library,
+        title: 'Go to Library',
+        subtitle: 'Browse albums, tracks, and artists',
+        keywords: 'albums artists tracks music',
+        onTap: () => _runAndClose(() => router.go('/library')),
+      ),
+      _PaletteAction(
+        icon: LucideIcons.listMusic,
+        title: 'Go to Playlists',
+        subtitle: 'View and manage your playlists',
+        keywords: 'playlists collections',
+        onTap: () => _runAndClose(() => router.go('/library?tab=playlists')),
+      ),
+      _PaletteAction(
+        icon: LucideIcons.download,
+        title: 'Go to Downloads',
+        subtitle: 'Offline tracks and cached albums',
+        keywords: 'offline cached downloads',
+        onTap: () => _runAndClose(() => router.go('/downloads')),
+      ),
+      _PaletteAction(
+        icon: LucideIcons.settings,
+        title: 'Go to Settings',
+        subtitle: 'Appearance, playback, equalizer, and desktop preferences',
+        keywords: 'preferences config options',
+        onTap: () => _runAndClose(() => unawaited(router.push('/settings'))),
+      ),
+      _PaletteAction(
+        icon: LucideIcons.listVideo,
+        title: 'Open Queue',
+        subtitle: 'Show the docked play queue panel',
+        shortcutHint: 'Q',
+        keywords: 'up next queue panel',
+        onTap: () => _runAndClose(() {
+          ref
+              .read(desktopRightPanelTabProvider.notifier)
+              .select(DesktopRightPanelTab.queue);
+          unawaited(
+            ref.read(settingsProvider.notifier).setRightPanelOpen(true),
+          );
+        }),
+      ),
+      _PaletteAction(
+        icon: LucideIcons.micVocal,
+        title: 'Toggle Lyrics',
+        subtitle:
+            rightPanelOpen && rightPanelTab == DesktopRightPanelTab.lyrics
+            ? 'Hide the docked lyrics panel'
+            : 'Open live lyrics in the right panel',
+        keywords: 'synced lyrics panel',
+        onTap: () => _runAndClose(() {
+          if (rightPanelOpen && rightPanelTab == DesktopRightPanelTab.lyrics) {
+            unawaited(
+              ref.read(settingsProvider.notifier).setRightPanelOpen(false),
+            );
+          } else {
+            ref
+                .read(desktopRightPanelTabProvider.notifier)
+                .select(DesktopRightPanelTab.lyrics);
+            unawaited(
+              ref.read(settingsProvider.notifier).setRightPanelOpen(true),
+            );
+          }
+        }),
+      ),
+      _PaletteAction(
+        icon: LucideIcons.keyboard,
+        title: 'Keyboard Shortcuts',
+        subtitle: 'View all Kikite desktop shortcuts',
+        shortcutHint: '?',
+        keywords: 'hotkeys keybindings help',
+        onTap: () => _runAndClose(() {
+          final navCtx = rootNavigatorKey.currentContext;
+          if (navCtx != null && navCtx.mounted) {
+            unawaited(showKeyboardShortcutsDialog(navCtx));
+          }
+        }),
+      ),
+    ];
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.colors;
+    final query = _ctrl.text.trim();
+    final router = ref.read(routerProvider);
+    final rightPanelOpen = ref.watch(
+      settingsProvider.select((s) => s.rightPanelOpen),
+    );
+    final rightPanelTab = ref.watch(desktopRightPanelTabProvider);
+
+    final actions = <VoidCallback>[];
+    final body = _buildBody(
+      context: context,
+      query: query,
+      router: router,
+      rightPanelOpen: rightPanelOpen,
+      rightPanelTab: rightPanelTab,
+      actionsOut: actions,
+    );
+    _activeActions = actions;
+    _activeQuery = query;
+    _activeRouter = router;
+
+    return Focus(
+      onKeyEvent: _onKeyEvent,
+      child: Align(
+        alignment: const Alignment(0, -0.35),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 24),
+          child: Material(
+            color: c.elevated,
+            elevation: 24,
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(AppTokens.radiusXl),
+              side: BorderSide(color: c.line),
+            ),
+            clipBehavior: Clip.antiAlias,
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 620, maxHeight: 560),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(16, 12, 10, 12),
+                    child: Row(
+                      children: [
+                        Icon(LucideIcons.search, size: 18, color: c.accent),
+                        const SizedBox(width: 12),
+                        Expanded(
+                          child: TextField(
+                            controller: _ctrl,
+                            focusNode: _searchFocusNode,
+                            autofocus: true,
+                            onChanged: _onQueryChanged,
+                            onSubmitted: (v) {
+                              if (_activeActions.isNotEmpty) {
+                                final idx = _highlightedIndex.clamp(
+                                  0,
+                                  _activeActions.length - 1,
+                                );
+                                _activeActions[idx]();
+                                return;
+                              }
+                              final q = v.trim();
+                              if (q.isEmpty) return;
+                              _runAndClose(
+                                () => router.go(
+                                  '/search?q=${Uri.encodeQueryComponent(q)}',
+                                ),
+                              );
+                            },
+                            style: TextStyle(fontSize: 15, color: c.text),
+                            decoration: InputDecoration(
+                              isDense: true,
+                              border: InputBorder.none,
+                              hintText:
+                                  'Type a command or search tracks, albums, artists...',
+                              hintStyle: TextStyle(
+                                fontSize: 14,
+                                color: c.faint,
+                              ),
+                            ),
+                          ),
+                        ),
+                        if (query.isNotEmpty)
+                          IconButton(
+                            tooltip: 'Clear',
+                            visualDensity: VisualDensity.compact,
+                            onPressed: () {
+                              _ctrl.clear();
+                              _onQueryChanged('');
+                            },
+                            icon: Icon(LucideIcons.x, size: 15, color: c.dim),
+                          ),
+                        _KeycapBadge(
+                          label: 'ESC',
+                          tooltip: 'Close (Esc)',
+                          onTap: widget.onClose,
+                        ),
+                      ],
+                    ),
+                  ),
+                  Divider(color: c.line, height: 1),
+                  Flexible(child: body),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildBody({
+    required BuildContext context,
+    required String query,
+    required GoRouter router,
+    required bool rightPanelOpen,
+    required DesktopRightPanelTab rightPanelTab,
+    required List<VoidCallback> actionsOut,
+  }) {
+    final c = context.colors;
+    final allQuickActions = _buildQuickActions(
+      context: context,
+      router: router,
+      rightPanelOpen: rightPanelOpen,
+      rightPanelTab: rightPanelTab,
+    );
+
+    final matchedActions = query.isEmpty
+        ? allQuickActions
+        : ([
+              for (final a in allQuickActions)
+                (action: a, score: a.matchScore(query)),
+            ]
+                .where((e) => e.score > 0)
+                .toList()
+              ..sort((a, b) => b.score.compareTo(a.score)))
+            .map((e) => e.action)
+            .toList(growable: false);
+
+    final res = query.length >= 2 ? _results : null;
+    final hasSearchResults = res != null && !res.isEmpty;
+    final showViewAll = query.length >= 2;
+
+    final totalCount =
+        matchedActions.length +
+        (res?.songs.length ?? 0) +
+        (res?.albums.length ?? 0) +
+        (res?.artists.length ?? 0) +
+        (showViewAll ? 1 : 0);
+
+    if (query.isNotEmpty &&
+        matchedActions.isEmpty &&
+        !hasSearchResults &&
+        !_loading &&
+        _error == null &&
+        !showViewAll) {
+      return Padding(
+        padding: const EdgeInsets.all(28),
+        child: Text(
+          'No matching actions for "$query"',
+          style: TextStyle(color: c.dim, fontSize: 13),
+        ),
+      );
+    }
+
+    final activeIdx = totalCount > 0
+        ? _highlightedIndex.clamp(0, totalCount - 1)
+        : 0;
+    final children = <Widget>[];
+    var itemIndex = 0;
+
+    if (matchedActions.isNotEmpty) {
+      children.add(const _PaletteSectionLabel('QUICK ACTIONS'));
+      for (final action in matchedActions) {
+        final idx = itemIndex++;
+        actionsOut.add(action.onTap);
+        children.add(
+          _PaletteActionTile(
+            key: _itemKey(idx),
+            icon: action.icon,
+            title: action.title,
+            subtitle: action.subtitle,
+            shortcutHint: action.shortcutHint,
+            highlighted: idx == activeIdx,
+            onTap: action.onTap,
+          ),
+        );
+      }
+    }
+
+    if (query.length >= 2) {
+      if (_loading) {
+        children.add(
+          const Padding(
+            padding: EdgeInsets.symmetric(vertical: 18),
+            child: Center(
+              child: SizedBox(
+                width: 20,
+                height: 20,
+                child: CircularProgressIndicator(strokeWidth: 2.2),
+              ),
+            ),
+          ),
+        );
+      } else if (_error != null) {
+        children.add(
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+            child: Text(
+              _error!,
+              style: TextStyle(color: c.err, fontSize: 12.5),
+            ),
+          ),
+        );
+      } else if (res != null && !res.isEmpty) {
+        if (res.songs.isNotEmpty) {
+          children.add(const _PaletteSectionLabel('TRACKS'));
+          for (final track in res.songs) {
+            final idx = itemIndex++;
+            void onTap() => _runAndClose(
+              () => unawaited(
+                ref.read(playbackControllerProvider).playTrack(track),
+              ),
+            );
+            actionsOut.add(onTap);
+            children.add(
+              ListTile(
+                key: _itemKey(idx),
+                dense: true,
+                selected: idx == activeIdx,
+                selectedTileColor: c.accentDim,
+                leading: CoverArtView(
+                  coverIdOrUrl: trackCoverId(track),
+                  size: 36,
+                  radius: 6,
+                ),
+                title: Text(
+                  track.title,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: 13,
+                    fontWeight: FontWeight.w500,
+                    color: c.text,
+                  ),
+                ),
+                subtitle: Text(
+                  track.formattedArtist,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(fontSize: 11.5, color: c.dim),
+                ),
+                trailing: Icon(LucideIcons.play, size: 14, color: c.accent),
+                onTap: onTap,
+              ),
+            );
+          }
+        }
+
+        if (res.albums.isNotEmpty) {
+          children.add(const _PaletteSectionLabel('ALBUMS'));
+          for (final album in res.albums) {
+            final idx = itemIndex++;
+            void onTap() => _runAndClose(
+              () => unawaited(router.push('/album/${album.id}')),
+            );
+            actionsOut.add(onTap);
+            children.add(
+              ListTile(
+                key: _itemKey(idx),
+                dense: true,
+                selected: idx == activeIdx,
+                selectedTileColor: c.accentDim,
+                leading: CoverArtView(
+                  coverIdOrUrl: album.coverArt,
+                  size: 36,
+                  radius: 6,
+                ),
+                title: Text(
+                  album.name,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: 13,
+                    fontWeight: FontWeight.w500,
+                    color: c.text,
+                  ),
+                ),
+                subtitle: Text(
+                  album.artist,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(fontSize: 11.5, color: c.dim),
+                ),
+                onTap: onTap,
+              ),
+            );
+          }
+        }
+
+        if (res.artists.isNotEmpty) {
+          children.add(const _PaletteSectionLabel('ARTISTS'));
+          for (final artist in res.artists) {
+            final idx = itemIndex++;
+            void onTap() => _runAndClose(
+              () => unawaited(router.push('/artist/${artist.id}')),
+            );
+            actionsOut.add(onTap);
+            children.add(
+              ListTile(
+                key: _itemKey(idx),
+                dense: true,
+                selected: idx == activeIdx,
+                selectedTileColor: c.accentDim,
+                leading: CoverArtView(
+                  coverIdOrUrl: artist.preferredCoverId,
+                  size: 36,
+                  radius: 18,
+                ),
+                title: Text(
+                  artist.name,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: 13,
+                    fontWeight: FontWeight.w500,
+                    color: c.text,
+                  ),
+                ),
+                subtitle: Text(
+                  artist.albumCount > 0
+                      ? '${artist.albumCount} ${artist.albumCount == 1 ? 'album' : 'albums'}'
+                      : 'Artist',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(fontSize: 11.5, color: c.dim),
+                ),
+                onTap: onTap,
+              ),
+            );
+          }
+        }
+      } else if (matchedActions.isEmpty) {
+        children.add(
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 16),
+            child: Text(
+              'No matches for "$query"',
+              style: TextStyle(color: c.dim, fontSize: 13),
+            ),
+          ),
+        );
+      }
+
+      if (showViewAll) {
+        if (children.isNotEmpty) {
+          children.add(Divider(color: c.line, height: 12));
+        }
+        final viewAllIdx = itemIndex++;
+        void onViewAll() => _runAndClose(
+          () => router.go('/search?q=${Uri.encodeQueryComponent(query)}'),
+        );
+        actionsOut.add(onViewAll);
+        children.add(
+          ListTile(
+            key: _itemKey(viewAllIdx),
+            dense: true,
+            selected: viewAllIdx == activeIdx,
+            selectedTileColor: c.accentDim,
+            leading: Icon(LucideIcons.search, size: 16, color: c.accent),
+            title: Text(
+              'View all results for "$query"',
+              style: TextStyle(
+                fontSize: 12.5,
+                fontWeight: FontWeight.w600,
+                color: c.accent,
+              ),
+            ),
+            onTap: onViewAll,
+          ),
+        );
+      }
+    }
+
+    return ListView(
+      shrinkWrap: true,
+      padding: const EdgeInsets.symmetric(vertical: 8),
+      children: children,
+    );
+  }
+}
+
+class _PaletteSectionLabel extends StatelessWidget {
+  const _PaletteSectionLabel(this.text);
+
+  final String text;
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 8, 16, 4),
+      child: Text(text, style: Theme.of(context).textTheme.labelSmall),
+    );
+  }
+}
+
+class _PaletteActionTile extends StatelessWidget {
+  const _PaletteActionTile({
+    super.key,
+    required this.icon,
+    required this.title,
+    required this.subtitle,
+    required this.onTap,
+    this.shortcutHint,
+    this.highlighted = false,
+  });
+
+  final IconData icon;
+  final String title;
+  final String subtitle;
+  final VoidCallback onTap;
+  final String? shortcutHint;
+  final bool highlighted;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.colors;
+    return ListTile(
+      dense: true,
+      selected: highlighted,
+      selectedTileColor: c.accentDim,
+      leading: Container(
+        width: 32,
+        height: 32,
+        decoration: BoxDecoration(
+          color: c.card,
+          borderRadius: BorderRadius.circular(8),
+          border: Border.all(color: highlighted ? c.accentLine : c.line),
+        ),
+        child: Icon(icon, size: 15, color: c.accent),
+      ),
+      title: Text(
+        title,
+        style: TextStyle(
+          fontSize: 13,
+          fontWeight: FontWeight.w600,
+          color: c.text,
+        ),
+      ),
+      subtitle: Text(
+        subtitle,
+        maxLines: 1,
+        overflow: TextOverflow.ellipsis,
+        style: TextStyle(fontSize: 11.5, color: c.dim),
+      ),
+      trailing: shortcutHint == null
+          ? null
+          : _KeycapBadge(label: shortcutHint!),
+      onTap: onTap,
+    );
+  }
+}
+
+class _KeycapBadge extends StatelessWidget {
+  const _KeycapBadge({required this.label, this.tooltip, this.onTap});
+
+  final String label;
+  final String? tooltip;
+  final VoidCallback? onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.colors;
+    final badge = Material(
+      color: c.card,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(5),
+        side: BorderSide(color: c.line),
+      ),
+      clipBehavior: Clip.antiAlias,
+      child: InkWell(
+        onTap: onTap,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+          child: Text(
+            label,
+            style: TextStyle(
+              fontSize: 10.5,
+              fontWeight: FontWeight.w600,
+              color: c.dim,
+              fontFeatures: const [FontFeature.tabularFigures()],
+            ),
+          ),
+        ),
+      ),
+    );
+    if (tooltip == null) return badge;
+    return Tooltip(message: tooltip!, child: badge);
+  }
+}
+
+class _ShortcutRowData {
+  const _ShortcutRowData(this.keys, this.description);
+
+  final String keys;
+  final String description;
+}
+
+/// Modal overlay listing all Kikite desktop keyboard shortcuts (`?`).
+class KeyboardShortcutsDialog extends StatefulWidget {
+  const KeyboardShortcutsDialog({super.key, required this.onClose});
+
+  final VoidCallback onClose;
+
+  @override
+  State<KeyboardShortcutsDialog> createState() =>
+      _KeyboardShortcutsDialogState();
+}
+
+class _KeyboardShortcutsDialogState extends State<KeyboardShortcutsDialog> {
+  final FocusNode _focusNode = FocusNode();
+
+  @override
+  void dispose() {
+    _focusNode.dispose();
+    super.dispose();
+  }
+
+  KeyEventResult _onKeyEvent(FocusNode node, KeyEvent event) {
+    if (event is! KeyDownEvent) return KeyEventResult.ignored;
+    final key = event.logicalKey;
+    if (key == LogicalKeyboardKey.escape ||
+        key == LogicalKeyboardKey.question ||
+        event.character == '?' ||
+        (key == LogicalKeyboardKey.slash &&
+            HardwareKeyboard.instance.isShiftPressed)) {
+      widget.onClose();
+      return KeyEventResult.handled;
+    }
+    return KeyEventResult.ignored;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.colors;
+    final cmdKey = defaultTargetPlatform == TargetPlatform.macOS
+        ? '⌘K'
+        : 'Ctrl + K';
+
+    final playbackShortcuts = const <_ShortcutRowData>[
+      _ShortcutRowData('Space / K', 'Play / Pause'),
+      _ShortcutRowData('← / →', 'Seek -5s / +5s'),
+      _ShortcutRowData('J / L', 'Seek -10s / +10s'),
+      _ShortcutRowData('Shift + ← / →', 'Previous / Next track'),
+      _ShortcutRowData('↑ / ↓', 'Volume +5% / -5%'),
+      _ShortcutRowData('M', 'Mute / Unmute'),
+      _ShortcutRowData('S', 'Toggle shuffle'),
+      _ShortcutRowData('R', 'Cycle repeat mode'),
+    ];
+
+    final navigationShortcuts = <_ShortcutRowData>[
+      _ShortcutRowData(cmdKey, 'Open Command Palette'),
+      const _ShortcutRowData('/', 'Go to Search'),
+      const _ShortcutRowData('Q', 'Toggle Queue & Lyrics panel'),
+      const _ShortcutRowData('F', 'Toggle Expanded / Fullscreen player'),
+      const _ShortcutRowData('Alt + ← / →', 'Navigate back / forward'),
+      const _ShortcutRowData('Esc', 'Close overlay / collapse player'),
+      const _ShortcutRowData('?', 'Show keyboard shortcuts'),
+    ];
+
+    return Focus(
+      focusNode: _focusNode,
+      autofocus: true,
+      onKeyEvent: _onKeyEvent,
+      child: Center(
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 24),
+          child: Material(
+            color: c.elevated,
+            elevation: 24,
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(AppTokens.radiusXl),
+              side: BorderSide(color: c.line),
+            ),
+            clipBehavior: Clip.antiAlias,
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 560, maxHeight: 580),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(20, 16, 12, 14),
+                    child: Row(
+                      children: [
+                        Icon(LucideIcons.keyboard, size: 18, color: c.accent),
+                        const SizedBox(width: 10),
+                        Expanded(
+                          child: Text(
+                            'Keyboard Shortcuts',
+                            style: TextStyle(
+                              fontSize: 16,
+                              fontWeight: FontWeight.w700,
+                              color: c.text,
+                            ),
+                          ),
+                        ),
+                        _KeycapBadge(
+                          label: 'ESC',
+                          tooltip: 'Close (Esc)',
+                          onTap: widget.onClose,
+                        ),
+                      ],
+                    ),
+                  ),
+                  Divider(color: c.line, height: 1),
+                  Flexible(
+                    child: ListView(
+                      shrinkWrap: true,
+                      padding: const EdgeInsets.fromLTRB(20, 12, 20, 18),
+                      children: [
+                        _ShortcutGroup(
+                          title: 'PLAYBACK',
+                          items: playbackShortcuts,
+                        ),
+                        const SizedBox(height: 16),
+                        _ShortcutGroup(
+                          title: 'NAVIGATION & VIEW',
+                          items: navigationShortcuts,
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _ShortcutGroup extends StatelessWidget {
+  const _ShortcutGroup({required this.title, required this.items});
+
+  final String title;
+  final List<_ShortcutRowData> items;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.colors;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Padding(
+          padding: const EdgeInsets.only(bottom: 8),
+          child: Text(title, style: Theme.of(context).textTheme.labelSmall),
+        ),
+        for (final item in items)
+          Padding(
+            padding: const EdgeInsets.symmetric(vertical: 5),
+            child: Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    item.description,
+                    style: TextStyle(fontSize: 13, color: c.text),
+                  ),
+                ),
+                const SizedBox(width: 12),
+                _KeycapBadge(label: item.keys),
+              ],
+            ),
+          ),
+      ],
+    );
+  }
+}

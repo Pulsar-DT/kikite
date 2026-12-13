@@ -13,6 +13,7 @@ import 'admin_integrations_transcode_views.dart';
 import 'admin_logs_view.dart';
 import 'admin_lyrics_view.dart';
 import 'admin_overview_scan_views.dart';
+import 'admin_tagger_view.dart';
 import 'admin_users_keys_views.dart';
 import 'admin_widgets.dart';
 
@@ -23,6 +24,7 @@ enum AdminArea {
   keys('Keys', LucideIcons.keyRound),
   integrations('Integrations', LucideIcons.plug),
   lyrics('Lyrics', LucideIcons.micVocal),
+  tagger('Tagger', LucideIcons.tags),
   transcode('Transcode', LucideIcons.slidersHorizontal),
   logs('Logs', LucideIcons.scrollText);
 
@@ -56,6 +58,8 @@ class _ServerAdminScreenState extends ConsumerState<ServerAdminScreen> {
   List<OnzokuApiKeyItem> _keys = const [];
   OnzokuIntegrationsStatus? _integrations;
   OnzokuLyricProviders _lyricProvidersConfig = const OnzokuLyricProviders();
+  TaggerStatus? _taggerStatus;
+  List<TaggerQueueItem> _taggerQueue = const [];
   OnzokuTranscodeList? _transcode;
   String _integrationsUser = '';
 
@@ -162,6 +166,8 @@ class _ServerAdminScreenState extends ConsumerState<ServerAdminScreen> {
     List<OnzokuApiKeyItem>? keys;
     OnzokuIntegrationsStatus? integrations;
     OnzokuLyricProviders? lyricProvidersConfig;
+    TaggerStatus? taggerStatus;
+    List<TaggerQueueItem>? taggerQueue;
     OnzokuTranscodeList? transcode;
 
     await Future.wait<void>([
@@ -201,6 +207,16 @@ class _ServerAdminScreenState extends ConsumerState<ServerAdminScreen> {
         areaErrors,
       ).then((v) => lyricProvidersConfig = v),
       _guardEndpoint(
+        AdminArea.tagger,
+        client.getTaggerStatus,
+        areaErrors,
+      ).then((v) => taggerStatus = v),
+      _guardEndpoint(
+        AdminArea.tagger,
+        client.getTaggerQueue,
+        areaErrors,
+      ).then((v) => taggerQueue = v),
+      _guardEndpoint(
         AdminArea.transcode,
         client.listOnzokuTranscodeProfiles,
         areaErrors,
@@ -218,6 +234,8 @@ class _ServerAdminScreenState extends ConsumerState<ServerAdminScreen> {
       if (lyricProvidersConfig != null) {
         _lyricProvidersConfig = lyricProvidersConfig!;
       }
+      if (taggerStatus != null) _taggerStatus = taggerStatus;
+      if (taggerQueue != null) _taggerQueue = taggerQueue!;
       if (transcode != null) _transcode = transcode;
       _areaErrors = areaErrors;
       _error = areaErrors[AdminArea.overview];
@@ -279,6 +297,12 @@ class _ServerAdminScreenState extends ConsumerState<ServerAdminScreen> {
         client: client,
         lyricProviders: _lyricProvidersConfig.providers,
         allowByModel: _lyricProvidersConfig.allowByModel,
+        onRefresh: _loadAll,
+      ),
+      AdminArea.tagger => AdminTaggerTab(
+        client: client,
+        status: _taggerStatus,
+        queue: _taggerQueue,
         onRefresh: _loadAll,
       ),
       AdminArea.transcode => AdminTranscodeTab(

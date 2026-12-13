@@ -6,8 +6,11 @@ import 'package:http/http.dart' as http;
 
 import '../logging/app_logger.dart';
 import '../mix/mix_engine.dart';
+import 'onzoku_models.dart';
 import 'subsonic_auth.dart';
 import 'subsonic_models.dart';
+
+export 'onzoku_models.dart';
 
 class SubsonicException implements Exception {
   const SubsonicException({
@@ -1654,6 +1657,327 @@ class SubsonicClient {
       );
     }
     return utf8.decode(resp.bodyBytes);
+  }
+
+  /// Sends a GET, POST, or DELETE request to an Onzoku JSON extension endpoint
+  /// (`/rest/<endpoint>`), supporting both raw JSON and `subsonic-response`
+  /// envelopes cleanly.
+  Future<Map<String, dynamic>> _callOnzokuJson(
+    String method,
+    String endpoint, {
+    Map<String, String> params = const {},
+    Object? jsonBody,
+  }) async {
+    final base = normalizeServerUrl(server.baseUrl);
+    if (base.isEmpty) {
+      throw const SubsonicException(
+        code: 0,
+        message: 'Server URL is empty',
+        isNetworkError: true,
+      );
+    }
+    final cleanEndpoint = endpoint.startsWith('/') ? endpoint.substring(1) : endpoint;
+    final baseUri = Uri.parse(base);
+    final uri = baseUri.replace(
+      path: '${baseUri.path}/rest/$cleanEndpoint',
+      queryParameters: buildAuthParams(server, extra: params),
+    );
+    final sw = Stopwatch()..start();
+    http.Response resp;
+    try {
+      final upper = method.toUpperCase();
+      if (upper == 'POST') {
+        resp = await _http
+            .post(
+              uri,
+              headers: jsonBody != null
+                  ? const {'Content-Type': 'application/json; charset=utf-8'}
+                  : null,
+              body: jsonBody != null ? jsonEncode(jsonBody) : null,
+            )
+            .timeout(timeout);
+      } else if (upper == 'DELETE') {
+        resp = await _http.delete(uri).timeout(timeout);
+      } else {
+        resp = await _http.get(uri).timeout(timeout);
+      }
+    } on TimeoutException {
+      sw.stop();
+      logger?.warn(
+        '[api] $method ${AppLogger.redactUri(uri)} timed out after ${sw.elapsedMilliseconds}ms',
+      );
+      throw const SubsonicException(
+        code: 0,
+        message: 'Request timed out',
+        isNetworkError: true,
+      );
+    } on SocketException catch (e) {
+      sw.stop();
+      logger?.warn(
+        '[api] $method ${AppLogger.redactUri(uri)} network error (${sw.elapsedMilliseconds}ms): ${e.message}',
+      );
+      throw SubsonicException(
+        code: 0,
+        message: 'Server unreachable: ${e.message}',
+        isNetworkError: true,
+      );
+    } on http.ClientException catch (e) {
+      sw.stop();
+      logger?.warn(
+        '[api] $method ${AppLogger.redactUri(uri)} client error (${sw.elapsedMilliseconds}ms): ${e.message}',
+      );
+      throw SubsonicException(
+        code: 0,
+        message: 'Network error: ${e.message}',
+        isNetworkError: true,
+      );
+    }
+    sw.stop();
+    if (sw.elapsedMilliseconds > _slowRequestThresholdMs) {
+      logger?.warn(
+        '[api] Slow $method ${AppLogger.redactUri(uri)} (${sw.elapsedMilliseconds}ms, HTTP ${resp.statusCode})',
+      );
+    }
+
+    if (resp.statusCode == 401 || resp.statusCode == 403) {
+      throw SubsonicException(
+        code: resp.statusCode == 401 ? 40 : 50,
+        message: 'HTTP ${resp.statusCode} authentication failed',
+      );
+    }
+
+    Map<String, dynamic> decoded = const {};
+    final rawText = utf8.decode(resp.bodyBytes).trim();
+    if (rawText.isNotEmpty) {
+      try {
+        final parsed = jsonDecode(rawText);
+        if (parsed is Map<String, dynamic>) {
+          decoded = parsed;
+        }
+      } on FormatException catch (e) {
+        if (resp.statusCode >= 400) {
+          throw SubsonicException(
+            code: resp.statusCode,
+            message: 'HTTP ${resp.statusCode} from server',
+            isNetworkError: resp.statusCode >= 500,
+          );
+        }
+        throw SubsonicException(
+          code: 0,
+          message: 'Invalid server response: ${e.message}',
+        );
+      }
+    }
+
+    final envelope = decoded['subsonic-response'];
+    if (envelope is Map<String, dynamic>) {
+      if (envelope['status'] != 'ok') {
+        final errObj = envelope['error'] as Map<String, dynamic>?;
+        final code = (errObj?['code'] as num?)?.toInt() ?? resp.statusCode;
+        final msg =
+            errObj?['message']?.toString() ?? 'Unknown OpenSubsonic error';
+        throw SubsonicException(code: code, message: msg);
+      }
+      return envelope;
+    }
+
+    if (resp.statusCode >= 400 || decoded['ok'] == false) {
+      final errMsg =
+          decoded['error']?.toString() ??
+          decoded['message']?.toString() ??
+          'HTTP ${resp.statusCode} from server';
+      throw SubsonicException(
+        code: resp.statusCode,
+        message: errMsg,
+        isNetworkError: resp.statusCode >= 500,
+      );
+    }
+
+    return decoded;
+  }
+
+  // ---------------------------------------------------------------------------
+  // Onzoku Listening Stats
+  // ---------------------------------------------------------------------------
+
+  /// Fetches listening recap stats (`/rest/onzoku/stats`).
+  Future<ListeningStats> getStats({
+    String range = '30d',
+    int limit = 10,
+  }) async {
+    final data = await _callOnzokuJson(
+      'GET',
+      'onzoku/stats',
+      params: {'range': range, 'limit': '$limit'},
+    );
+    final box =
+        (data['stats'] ?? data['listeningStats'] ?? data['onzokuStats'])
+            as Map<String, dynamic>? ??
+        data;
+    return ListeningStats.fromJson(box);
+  }
+
+  // ---------------------------------------------------------------------------
+  // Onzoku Smart Playlists
+  // ---------------------------------------------------------------------------
+
+  /// Lists all smart playlists (`/rest/onzoku/smartPlaylist`).
+  Future<List<SmartPlaylist>> getSmartPlaylists() async {
+    final data = await _callOnzokuJson('GET', 'onzoku/smartPlaylist');
+    final raw =
+        (data['smartPlaylists'] ??
+                (data['onzokuSmartPlaylists'] is Map<String, dynamic>
+                    ? (data['onzokuSmartPlaylists']
+                          as Map<String, dynamic>)['smartPlaylist']
+                    : null))
+            as List<dynamic>? ??
+        const [];
+    return raw
+        .whereType<Map<String, dynamic>>()
+        .map(SmartPlaylist.fromJson)
+        .toList(growable: false);
+  }
+
+  /// Creates or updates a smart playlist (`POST /rest/onzoku/smartPlaylist`).
+  Future<SmartPlaylist> saveSmartPlaylist(SmartPlaylist playlist) async {
+    final data = await _callOnzokuJson(
+      'POST',
+      'onzoku/smartPlaylist',
+      jsonBody: playlist.toJson(),
+    );
+    final box =
+        (data['smartPlaylist'] ?? data['playlist']) as Map<String, dynamic>? ??
+        data;
+    if (box['name'] == null && playlist.name.isNotEmpty) {
+      return playlist;
+    }
+    return SmartPlaylist.fromJson(box);
+  }
+
+  /// Deletes a smart playlist (`DELETE /rest/onzoku/smartPlaylist?id=...`).
+  Future<void> deleteSmartPlaylist(String id) async {
+    await _callOnzokuJson(
+      'DELETE',
+      'onzoku/smartPlaylist',
+      params: {'id': id},
+    );
+  }
+
+  // ---------------------------------------------------------------------------
+  // Onzoku Beets Tagger (Admin)
+  // ---------------------------------------------------------------------------
+
+  /// Fetches Beets tagger status, presets, and library list.
+  Future<TaggerStatus> getTaggerStatus() async {
+    final data = await _callOnzokuJson('GET', 'onzoku/tagger/status');
+    return TaggerStatus.fromJson(data);
+  }
+
+  /// Starts installing the Beets tagger environment on the server.
+  Future<TaggerStatus> installTagger() async {
+    final data = await _callOnzokuJson('POST', 'onzoku/tagger/install');
+    return TaggerStatus.fromJson(data);
+  }
+
+  /// Uninstalls the Beets tagger environment on the server.
+  Future<TaggerStatus> uninstallTagger() async {
+    final data = await _callOnzokuJson('POST', 'onzoku/tagger/uninstall');
+    return TaggerStatus.fromJson(data);
+  }
+
+  /// Updates Beets tagger configuration on the server.
+  Future<TaggerStatus> updateTaggerConfig(TaggerConfig config) async {
+    final data = await _callOnzokuJson(
+      'POST',
+      'onzoku/tagger/config',
+      jsonBody: config.toJson(),
+    );
+    return TaggerStatus.fromJson(data);
+  }
+
+  /// Previews sample destination paths for a path [template].
+  Future<TaggerPathPreview> previewTaggerPath(String template) async {
+    final data = await _callOnzokuJson(
+      'POST',
+      'onzoku/tagger/previewPath',
+      jsonBody: {'template': template},
+    );
+    return TaggerPathPreview.fromJson(data);
+  }
+
+  /// Fetches the Beets tagger review queue.
+  Future<List<TaggerQueueItem>> getTaggerQueue() async {
+    final data = await _callOnzokuJson('GET', 'onzoku/tagger/queue');
+    final raw = data['items'] as List<dynamic>? ?? const [];
+    return raw
+        .whereType<Map<String, dynamic>>()
+        .map(TaggerQueueItem.fromJson)
+        .toList(growable: false);
+  }
+
+  /// Runs identification on a directory or set of tracks.
+  Future<TaggerQueueItem> identifyTagger({
+    int? libraryId,
+    String? dir,
+    List<String>? trackIds,
+  }) async {
+    final data = await _callOnzokuJson(
+      'POST',
+      'onzoku/tagger/identify',
+      jsonBody: {
+        if (libraryId != null && libraryId > 0) 'libraryId': libraryId,
+        if (dir != null && dir.isNotEmpty) 'dir': dir,
+        if (trackIds != null && trackIds.isNotEmpty) 'trackIds': trackIds,
+      },
+    );
+    final item = data['item'] as Map<String, dynamic>? ?? data;
+    return TaggerQueueItem.fromJson(item);
+  }
+
+  /// Applies a selected candidate's tags (and optional file organization) to a queue item.
+  Future<TaggerQueueItem> applyTagger({
+    required String queueId,
+    String? candidateId,
+    List<TaggerTrackTags>? overrides,
+    bool? organizeFiles,
+    bool? fetchArt,
+    String? pathTemplate,
+  }) async {
+    final data = await _callOnzokuJson(
+      'POST',
+      'onzoku/tagger/apply',
+      jsonBody: {
+        'queueId': queueId,
+        if (candidateId != null && candidateId.isNotEmpty)
+          'candidateId': candidateId,
+        if (overrides != null && overrides.isNotEmpty)
+          'overrides': [for (final o in overrides) o.toJson()],
+        'organizeFiles': ?organizeFiles,
+        'fetchArt': ?fetchArt,
+        if (pathTemplate != null && pathTemplate.isNotEmpty)
+          'pathTemplate': pathTemplate,
+      },
+    );
+    final item = data['item'] as Map<String, dynamic>? ?? data;
+    return TaggerQueueItem.fromJson(item);
+  }
+
+  /// Marks a tagger queue item as skipped.
+  Future<void> skipTagger(String id) async {
+    await _callOnzokuJson(
+      'POST',
+      'onzoku/tagger/skip',
+      jsonBody: {'id': id},
+    );
+  }
+
+  /// Removes a tagger queue item from the server queue.
+  Future<void> deleteTaggerQueueItem(String id) async {
+    await _callOnzokuJson(
+      'POST',
+      'onzoku/tagger/delete',
+      jsonBody: {'id': id},
+    );
   }
 }
 

@@ -153,6 +153,7 @@ abstract class PlayerService {
   Future<void> setAudioDevice(String deviceId) async {}
   Future<void> setEqualizer(EqualizerConfig config) async {}
   Future<void> setCrossfadeMultiplier(double multiplier) async {}
+  Future<void> setPlaybackSpeed(double speed) async {}
 
   /// Optional callback binding used by OS media notification and lock-screen engines.
   void bindMediaControls({

@@ -1,0 +1,738 @@
+import 'package:flutter/foundation.dart';
+
+String _asStr(Object? value) => value == null ? '' : value.toString();
+
+int _asInt(Object? value, {int fallback = 0}) {
+  if (value is int) return value;
+  if (value is num) return value.toInt();
+  if (value is String) return int.tryParse(value) ?? fallback;
+  return fallback;
+}
+
+double _asDouble(Object? value, {double fallback = 0.0}) {
+  if (value is double) return value;
+  if (value is num) return value.toDouble();
+  if (value is String) return double.tryParse(value) ?? fallback;
+  return fallback;
+}
+
+bool _asBool(Object? value, {bool fallback = false}) {
+  if (value is bool) return value;
+  if (value is num) return value != 0;
+  if (value is String) {
+    final lower = value.trim().toLowerCase();
+    if (lower == 'true' || lower == '1') return true;
+    if (lower == 'false' || lower == '0') return false;
+  }
+  return fallback;
+}
+
+// =============================================================================
+// Listening Stats / Recap Models
+// =============================================================================
+
+@immutable
+class StatsArtist {
+  const StatsArtist({
+    required this.id,
+    required this.name,
+    this.playCount = 0,
+    this.durationSec = 0,
+    this.coverArt = '',
+  });
+
+  final String id;
+  final String name;
+  final int playCount;
+  final int durationSec;
+  final String coverArt;
+
+  factory StatsArtist.fromJson(Map<String, dynamic> json) => StatsArtist(
+    id: _asStr(json['id']),
+    name: _asStr(json['name']),
+    playCount: _asInt(json['playCount']),
+    durationSec: _asInt(json['durationSec']),
+    coverArt: _asStr(json['coverArt']),
+  );
+}
+
+@immutable
+class StatsAlbum {
+  const StatsAlbum({
+    required this.id,
+    required this.name,
+    this.artist = '',
+    this.playCount = 0,
+    this.durationSec = 0,
+    this.coverArt = '',
+  });
+
+  final String id;
+  final String name;
+  final String artist;
+  final int playCount;
+  final int durationSec;
+  final String coverArt;
+
+  factory StatsAlbum.fromJson(Map<String, dynamic> json) => StatsAlbum(
+    id: _asStr(json['id']),
+    name: _asStr(json['name']),
+    artist: _asStr(json['artist']),
+    playCount: _asInt(json['playCount']),
+    durationSec: _asInt(json['durationSec']),
+    coverArt: _asStr(json['coverArt']),
+  );
+}
+
+@immutable
+class StatsTrack {
+  const StatsTrack({
+    required this.id,
+    required this.title,
+    this.artist = '',
+    this.album = '',
+    this.playCount = 0,
+    this.durationSec = 0,
+    this.coverArt = '',
+  });
+
+  final String id;
+  final String title;
+  final String artist;
+  final String album;
+  final int playCount;
+  final int durationSec;
+  final String coverArt;
+
+  factory StatsTrack.fromJson(Map<String, dynamic> json) => StatsTrack(
+    id: _asStr(json['id']),
+    title: _asStr(json['title']),
+    artist: _asStr(json['artist']),
+    album: _asStr(json['album']),
+    playCount: _asInt(json['playCount']),
+    durationSec: _asInt(json['durationSec']),
+    coverArt: _asStr(json['coverArt']),
+  );
+}
+
+@immutable
+class StatsGenre {
+  const StatsGenre({required this.genre, this.playCount = 0});
+
+  final String genre;
+  final int playCount;
+
+  factory StatsGenre.fromJson(Map<String, dynamic> json) => StatsGenre(
+    genre: _asStr(json['genre']),
+    playCount: _asInt(json['playCount']),
+  );
+}
+
+@immutable
+class ListeningStats {
+  const ListeningStats({
+    this.range = '30d',
+    this.totalPlays = 0,
+    this.totalDurationSec = 0,
+    this.uniqueTracks = 0,
+    this.uniqueArtists = 0,
+    this.uniqueAlbums = 0,
+    this.topArtists = const [],
+    this.topAlbums = const [],
+    this.topTracks = const [],
+    this.topGenres = const [],
+  });
+
+  final String range;
+  final int totalPlays;
+  final int totalDurationSec;
+  final int uniqueTracks;
+  final int uniqueArtists;
+  final int uniqueAlbums;
+  final List<StatsArtist> topArtists;
+  final List<StatsAlbum> topAlbums;
+  final List<StatsTrack> topTracks;
+  final List<StatsGenre> topGenres;
+
+  double get totalHours => totalDurationSec / 3600.0;
+
+  factory ListeningStats.fromJson(Map<String, dynamic> json) {
+    final rawArtists = json['topArtists'] as List<dynamic>? ?? const [];
+    final rawAlbums = json['topAlbums'] as List<dynamic>? ?? const [];
+    final rawTracks = json['topTracks'] as List<dynamic>? ?? const [];
+    final rawGenres = json['topGenres'] as List<dynamic>? ?? const [];
+    return ListeningStats(
+      range: _asStr(json['range']).isEmpty ? '30d' : _asStr(json['range']),
+      totalPlays: _asInt(json['totalPlays']),
+      totalDurationSec: _asInt(json['totalDurationSec']),
+      uniqueTracks: _asInt(json['uniqueTracks']),
+      uniqueArtists: _asInt(json['uniqueArtists']),
+      uniqueAlbums: _asInt(json['uniqueAlbums']),
+      topArtists: rawArtists
+          .whereType<Map<String, dynamic>>()
+          .map(StatsArtist.fromJson)
+          .toList(growable: false),
+      topAlbums: rawAlbums
+          .whereType<Map<String, dynamic>>()
+          .map(StatsAlbum.fromJson)
+          .toList(growable: false),
+      topTracks: rawTracks
+          .whereType<Map<String, dynamic>>()
+          .map(StatsTrack.fromJson)
+          .toList(growable: false),
+      topGenres: rawGenres
+          .whereType<Map<String, dynamic>>()
+          .map(StatsGenre.fromJson)
+          .toList(growable: false),
+    );
+  }
+}
+
+// =============================================================================
+// Smart Playlist Models
+// =============================================================================
+
+@immutable
+class SmartPlaylistCondition {
+  const SmartPlaylistCondition({
+    required this.field,
+    required this.op,
+    this.value,
+  });
+
+  final String field;
+  final String op;
+  final Object? value;
+
+  factory SmartPlaylistCondition.fromJson(Map<String, dynamic> json) =>
+      SmartPlaylistCondition(
+        field: _asStr(json['field']),
+        op: _asStr(json['op']),
+        value: json['value'],
+      );
+
+  Map<String, dynamic> toJson() => {
+    'field': field,
+    'op': op,
+    if (value != null) 'value': value,
+  };
+}
+
+@immutable
+class SmartPlaylistRules {
+  const SmartPlaylistRules({
+    this.match = 'all',
+    this.conditions = const [],
+  });
+
+  final String match;
+  final List<SmartPlaylistCondition> conditions;
+
+  factory SmartPlaylistRules.fromJson(Map<String, dynamic> json) {
+    final raw = json['conditions'] as List<dynamic>? ?? const [];
+    final m = _asStr(json['match']);
+    return SmartPlaylistRules(
+      match: m == 'any' ? 'any' : 'all',
+      conditions: raw
+          .whereType<Map<String, dynamic>>()
+          .map(SmartPlaylistCondition.fromJson)
+          .toList(growable: false),
+    );
+  }
+
+  Map<String, dynamic> toJson() => {
+    'match': match,
+    'conditions': [for (final c in conditions) c.toJson()],
+  };
+}
+
+@immutable
+class SmartPlaylist {
+  const SmartPlaylist({
+    this.id = '',
+    required this.name,
+    this.comment = '',
+    this.public = false,
+    this.rules = const SmartPlaylistRules(),
+    this.sortBy = 'random',
+    this.maxItems = 50,
+    this.songCount = 0,
+    this.duration = 0,
+  });
+
+  final String id;
+  final String name;
+  final String comment;
+  final bool public;
+  final SmartPlaylistRules rules;
+  final String sortBy;
+  final int maxItems;
+  final int songCount;
+  final int duration;
+
+  factory SmartPlaylist.fromJson(Map<String, dynamic> json) {
+    final rawRules = json['rules'];
+    return SmartPlaylist(
+      id: _asStr(json['id']),
+      name: _asStr(json['name']),
+      comment: _asStr(json['comment']),
+      public: _asBool(json['public']),
+      rules: rawRules is Map<String, dynamic>
+          ? SmartPlaylistRules.fromJson(rawRules)
+          : const SmartPlaylistRules(),
+      sortBy: _asStr(json['sortBy']).isEmpty ? 'random' : _asStr(json['sortBy']),
+      maxItems: _asInt(json['maxItems'], fallback: 50),
+      songCount: _asInt(json['songCount']),
+      duration: _asInt(json['duration']),
+    );
+  }
+
+  Map<String, dynamic> toJson() => {
+    if (id.isNotEmpty) 'id': id,
+    'name': name,
+    'comment': comment,
+    'public': public,
+    'rules': rules.toJson(),
+    'sortBy': sortBy,
+    'maxItems': maxItems,
+  };
+}
+
+// =============================================================================
+// Beets Tagger Models
+// =============================================================================
+
+@immutable
+class TaggerConfig {
+  const TaggerConfig({
+    this.enabled = false,
+    this.autoApplyThreshold = 0.90,
+    this.reviewAll = false,
+    this.pathTemplate = r'$albumartist/$album ($year)/$track - $title',
+    this.singletonTemplate = r'$artist/$title',
+    this.fetchArt = true,
+    this.useAcoustID = true,
+    this.acoustIDKey = '',
+    this.organizeFiles = true,
+  });
+
+  final bool enabled;
+  final double autoApplyThreshold;
+  final bool reviewAll;
+  final String pathTemplate;
+  final String singletonTemplate;
+  final bool fetchArt;
+  final bool useAcoustID;
+  final String acoustIDKey;
+  final bool organizeFiles;
+
+  TaggerConfig copyWith({
+    bool? enabled,
+    double? autoApplyThreshold,
+    bool? reviewAll,
+    String? pathTemplate,
+    String? singletonTemplate,
+    bool? fetchArt,
+    bool? useAcoustID,
+    String? acoustIDKey,
+    bool? organizeFiles,
+  }) => TaggerConfig(
+    enabled: enabled ?? this.enabled,
+    autoApplyThreshold: autoApplyThreshold ?? this.autoApplyThreshold,
+    reviewAll: reviewAll ?? this.reviewAll,
+    pathTemplate: pathTemplate ?? this.pathTemplate,
+    singletonTemplate: singletonTemplate ?? this.singletonTemplate,
+    fetchArt: fetchArt ?? this.fetchArt,
+    useAcoustID: useAcoustID ?? this.useAcoustID,
+    acoustIDKey: acoustIDKey ?? this.acoustIDKey,
+    organizeFiles: organizeFiles ?? this.organizeFiles,
+  );
+
+  factory TaggerConfig.fromJson(Map<String, dynamic> json) => TaggerConfig(
+    enabled: _asBool(json['enabled']),
+    autoApplyThreshold: _asDouble(json['autoApplyThreshold'], fallback: 0.90),
+    reviewAll: _asBool(json['reviewAll']),
+    pathTemplate: _asStr(json['pathTemplate']).isEmpty
+        ? r'$albumartist/$album ($year)/$track - $title'
+        : _asStr(json['pathTemplate']),
+    singletonTemplate: _asStr(json['singletonTemplate']).isEmpty
+        ? r'$artist/$title'
+        : _asStr(json['singletonTemplate']),
+    fetchArt: _asBool(json['fetchArt'], fallback: true),
+    useAcoustID: _asBool(json['useAcoustID'], fallback: true),
+    acoustIDKey: _asStr(json['acoustIDKey']),
+    organizeFiles: _asBool(json['organizeFiles'], fallback: true),
+  );
+
+  Map<String, dynamic> toJson() => {
+    'enabled': enabled,
+    'autoApplyThreshold': autoApplyThreshold,
+    'reviewAll': reviewAll,
+    'pathTemplate': pathTemplate,
+    'singletonTemplate': singletonTemplate,
+    'fetchArt': fetchArt,
+    'useAcoustID': useAcoustID,
+    if (acoustIDKey.isNotEmpty) 'acoustIDKey': acoustIDKey,
+    'organizeFiles': organizeFiles,
+  };
+}
+
+@immutable
+class TaggerTemplatePreset {
+  const TaggerTemplatePreset({
+    required this.name,
+    required this.template,
+    this.description = '',
+  });
+
+  final String name;
+  final String template;
+  final String description;
+
+  factory TaggerTemplatePreset.fromJson(Map<String, dynamic> json) =>
+      TaggerTemplatePreset(
+        name: _asStr(json['name']),
+        template: _asStr(json['template']),
+        description: _asStr(json['description']),
+      );
+}
+
+@immutable
+class TaggerLibraryInfo {
+  const TaggerLibraryInfo({
+    required this.id,
+    required this.name,
+    this.path = '',
+  });
+
+  final int id;
+  final String name;
+  final String path;
+
+  factory TaggerLibraryInfo.fromJson(Map<String, dynamic> json) =>
+      TaggerLibraryInfo(
+        id: _asInt(json['id']),
+        name: _asStr(json['name']),
+        path: _asStr(json['path']),
+      );
+}
+
+@immutable
+class TaggerStatus {
+  const TaggerStatus({
+    this.installed = false,
+    this.installing = false,
+    this.pythonAvailable = false,
+    this.fpcalcAvailable = false,
+    this.beetsVersion = '',
+    this.venvPath = '',
+    this.installLog = '',
+    this.lastError = '',
+    this.config = const TaggerConfig(),
+    this.pendingCount = 0,
+    this.totalQueueCount = 0,
+    this.presets = const [],
+    this.libraries = const [],
+  });
+
+  final bool installed;
+  final bool installing;
+  final bool pythonAvailable;
+  final bool fpcalcAvailable;
+  final String beetsVersion;
+  final String venvPath;
+  final String installLog;
+  final String lastError;
+  final TaggerConfig config;
+  final int pendingCount;
+  final int totalQueueCount;
+  final List<TaggerTemplatePreset> presets;
+  final List<TaggerLibraryInfo> libraries;
+
+  factory TaggerStatus.fromJson(Map<String, dynamic> json) {
+    final statusMap = json['status'] is Map<String, dynamic>
+        ? json['status'] as Map<String, dynamic>
+        : json;
+    final cfgMap = statusMap['config'] as Map<String, dynamic>?;
+    final rawPresets = json['presets'] as List<dynamic>? ?? const [];
+    final rawLibs = json['libraries'] as List<dynamic>? ?? const [];
+    return TaggerStatus(
+      installed: _asBool(statusMap['installed']),
+      installing: _asBool(statusMap['installing']),
+      pythonAvailable: _asBool(statusMap['pythonAvailable']),
+      fpcalcAvailable: _asBool(statusMap['fpcalcAvailable']),
+      beetsVersion: _asStr(statusMap['beetsVersion']),
+      venvPath: _asStr(statusMap['venvPath']),
+      installLog: _asStr(statusMap['installLog']),
+      lastError: _asStr(statusMap['lastError']),
+      config: cfgMap != null
+          ? TaggerConfig.fromJson(cfgMap)
+          : const TaggerConfig(),
+      pendingCount: _asInt(statusMap['pendingCount']),
+      totalQueueCount: _asInt(statusMap['totalQueueCount']),
+      presets: rawPresets
+          .whereType<Map<String, dynamic>>()
+          .map(TaggerTemplatePreset.fromJson)
+          .toList(growable: false),
+      libraries: rawLibs
+          .whereType<Map<String, dynamic>>()
+          .map(TaggerLibraryInfo.fromJson)
+          .toList(growable: false),
+    );
+  }
+}
+
+@immutable
+class TaggerTrackTags {
+  const TaggerTrackTags({
+    this.path = '',
+    this.filename = '',
+    this.title = '',
+    this.artist = '',
+    this.album = '',
+    this.albumArtist = '',
+    this.genre = '',
+    this.year = 0,
+    this.track = 0,
+    this.trackTotal = 0,
+    this.disc = 0,
+    this.discTotal = 0,
+    this.duration = 0,
+    this.format = '',
+    this.mbRecordingId = '',
+    this.mbReleaseId = '',
+  });
+
+  final String path;
+  final String filename;
+  final String title;
+  final String artist;
+  final String album;
+  final String albumArtist;
+  final String genre;
+  final int year;
+  final int track;
+  final int trackTotal;
+  final int disc;
+  final int discTotal;
+  final int duration;
+  final String format;
+  final String mbRecordingId;
+  final String mbReleaseId;
+
+  factory TaggerTrackTags.fromJson(Map<String, dynamic> json) =>
+      TaggerTrackTags(
+        path: _asStr(json['path']),
+        filename: _asStr(json['filename']),
+        title: _asStr(json['title']),
+        artist: _asStr(json['artist']),
+        album: _asStr(json['album']),
+        albumArtist: _asStr(json['albumArtist']),
+        genre: _asStr(json['genre']),
+        year: _asInt(json['year']),
+        track: _asInt(json['track']),
+        trackTotal: _asInt(json['trackTotal']),
+        disc: _asInt(json['disc']),
+        discTotal: _asInt(json['discTotal']),
+        duration: _asInt(json['duration']),
+        format: _asStr(json['format']),
+        mbRecordingId: _asStr(json['mbRecordingId']),
+        mbReleaseId: _asStr(json['mbReleaseId']),
+      );
+
+  Map<String, dynamic> toJson() => {
+    if (path.isNotEmpty) 'path': path,
+    if (filename.isNotEmpty) 'filename': filename,
+    'title': title,
+    'artist': artist,
+    'album': album,
+    'albumArtist': albumArtist,
+    'genre': genre,
+    'year': year,
+    'track': track,
+    'trackTotal': trackTotal,
+    'disc': disc,
+    'discTotal': discTotal,
+    'duration': duration,
+    if (format.isNotEmpty) 'format': format,
+    if (mbRecordingId.isNotEmpty) 'mbRecordingId': mbRecordingId,
+    if (mbReleaseId.isNotEmpty) 'mbReleaseId': mbReleaseId,
+  };
+}
+
+@immutable
+class TaggerTrackMatch {
+  const TaggerTrackMatch({
+    required this.sourcePath,
+    this.before = const TaggerTrackTags(),
+    this.after = const TaggerTrackTags(),
+    this.destPath = '',
+    this.distance = 0.0,
+  });
+
+  final String sourcePath;
+  final TaggerTrackTags before;
+  final TaggerTrackTags after;
+  final String destPath;
+  final double distance;
+
+  factory TaggerTrackMatch.fromJson(Map<String, dynamic> json) =>
+      TaggerTrackMatch(
+        sourcePath: _asStr(json['sourcePath']),
+        before: json['before'] is Map<String, dynamic>
+            ? TaggerTrackTags.fromJson(json['before'] as Map<String, dynamic>)
+            : const TaggerTrackTags(),
+        after: json['after'] is Map<String, dynamic>
+            ? TaggerTrackTags.fromJson(json['after'] as Map<String, dynamic>)
+            : const TaggerTrackTags(),
+        destPath: _asStr(json['destPath']),
+        distance: _asDouble(json['distance']),
+      );
+}
+
+@immutable
+class TaggerCandidate {
+  const TaggerCandidate({
+    required this.id,
+    this.dataSource = '',
+    this.album = '',
+    this.artist = '',
+    this.year = 0,
+    this.country = '',
+    this.media = '',
+    this.label = '',
+    this.trackCount = 0,
+    this.confidence = 0.0,
+    this.distance = 0.0,
+    this.coverUrl = '',
+    this.tracks = const [],
+  });
+
+  final String id;
+  final String dataSource;
+  final String album;
+  final String artist;
+  final int year;
+  final String country;
+  final String media;
+  final String label;
+  final int trackCount;
+  final double confidence;
+  final double distance;
+  final String coverUrl;
+  final List<TaggerTrackMatch> tracks;
+
+  int get confidencePercent => (confidence * 100).round().clamp(0, 100);
+
+  factory TaggerCandidate.fromJson(Map<String, dynamic> json) {
+    final rawTracks = json['tracks'] as List<dynamic>? ?? const [];
+    return TaggerCandidate(
+      id: _asStr(json['id']),
+      dataSource: _asStr(json['dataSource']),
+      album: _asStr(json['album']),
+      artist: _asStr(json['artist']),
+      year: _asInt(json['year']),
+      country: _asStr(json['country']),
+      media: _asStr(json['media']),
+      label: _asStr(json['label']),
+      trackCount: _asInt(json['trackCount']),
+      confidence: _asDouble(json['confidence']),
+      distance: _asDouble(json['distance']),
+      coverUrl: _asStr(json['coverUrl']),
+      tracks: rawTracks
+          .whereType<Map<String, dynamic>>()
+          .map(TaggerTrackMatch.fromJson)
+          .toList(growable: false),
+    );
+  }
+}
+
+@immutable
+class TaggerQueueItem {
+  const TaggerQueueItem({
+    required this.id,
+    this.createdAt = '',
+    this.updatedAt = '',
+    this.status = 'pending_review',
+    this.libraryId = 0,
+    this.sourceDir = '',
+    this.files = const [],
+    this.currentTags = const [],
+    this.candidates = const [],
+    this.selectedCandidateId = '',
+    this.appliedPaths = const [],
+    this.error = '',
+  });
+
+  final String id;
+  final String createdAt;
+  final String updatedAt;
+  final String status;
+  final int libraryId;
+  final String sourceDir;
+  final List<String> files;
+  final List<TaggerTrackTags> currentTags;
+  final List<TaggerCandidate> candidates;
+  final String selectedCandidateId;
+  final List<String> appliedPaths;
+  final String error;
+
+  TaggerCandidate? get bestCandidate {
+    if (candidates.isEmpty) return null;
+    if (selectedCandidateId.isNotEmpty) {
+      for (final c in candidates) {
+        if (c.id == selectedCandidateId) return c;
+      }
+    }
+    return candidates.first;
+  }
+
+  factory TaggerQueueItem.fromJson(Map<String, dynamic> json) {
+    final rawFiles = json['files'] as List<dynamic>? ?? const [];
+    final rawCurrent = json['currentTags'] as List<dynamic>? ?? const [];
+    final rawCandidates = json['candidates'] as List<dynamic>? ?? const [];
+    final rawApplied = json['appliedPaths'] as List<dynamic>? ?? const [];
+    return TaggerQueueItem(
+      id: _asStr(json['id']),
+      createdAt: _asStr(json['createdAt']),
+      updatedAt: _asStr(json['updatedAt']),
+      status: _asStr(json['status']),
+      libraryId: _asInt(json['libraryId']),
+      sourceDir: _asStr(json['sourceDir']),
+      files: rawFiles.map(_asStr).where((s) => s.isNotEmpty).toList(growable: false),
+      currentTags: rawCurrent
+          .whereType<Map<String, dynamic>>()
+          .map(TaggerTrackTags.fromJson)
+          .toList(growable: false),
+      candidates: rawCandidates
+          .whereType<Map<String, dynamic>>()
+          .map(TaggerCandidate.fromJson)
+          .toList(growable: false),
+      selectedCandidateId: _asStr(json['selectedCandidateId']),
+      appliedPaths: rawApplied
+          .map(_asStr)
+          .where((s) => s.isNotEmpty)
+          .toList(growable: false),
+      error: _asStr(json['error']),
+    );
+  }
+}
+
+@immutable
+class TaggerPathPreview {
+  const TaggerPathPreview({required this.template, this.samples = const []});
+
+  final String template;
+  final List<String> samples;
+
+  factory TaggerPathPreview.fromJson(Map<String, dynamic> json) {
+    final rawSamples = json['samples'] as List<dynamic>? ?? const [];
+    return TaggerPathPreview(
+      template: _asStr(json['template']),
+      samples: rawSamples
+          .map(_asStr)
+          .where((s) => s.isNotEmpty)
+          .toList(growable: false),
+    );
+  }
+}

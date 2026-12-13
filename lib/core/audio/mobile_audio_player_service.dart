@@ -729,6 +729,7 @@ class MobileAudioPlayerService implements PlayerService {
   bool _preferAlbumReplayGain = false;
   double _userVolume = 1.0;
   double _crossfadeMultiplier = 1.0;
+  double _playbackSpeed = 1.0;
   double? _lastLoggedRgScale;
   int? _lastLoggedRgIndex;
   StreamSubscription<EngineIndexEvent>? _indexSub;
@@ -904,6 +905,9 @@ class MobileAudioPlayerService implements PlayerService {
           )
           .timeout(const Duration(seconds: 20));
       await _applyEffectiveVolume(index: safeIdx);
+      if ((_playbackSpeed - 1.0).abs() > 0.001) {
+        await _player.setSpeed(_playbackSpeed);
+      }
       if (play) {
         unawaited(_handler.play());
       }
@@ -1074,6 +1078,9 @@ class MobileAudioPlayerService implements PlayerService {
     try {
       await standby.setLoopMode(_player.loopMode);
       await standby.setVolume(0.0);
+      if ((_playbackSpeed - 1.0).abs() > 0.001) {
+        await standby.setSpeed(_playbackSpeed);
+      }
       final audioSources = [
         for (final s in sources) _handler.toAudioSource(s),
       ];
@@ -1237,6 +1244,16 @@ class MobileAudioPlayerService implements PlayerService {
     }
     _crossfadeMultiplier = next;
     return _applyEffectiveVolume();
+  }
+
+  @override
+  Future<void> setPlaybackSpeed(double speed) {
+    final clamped = speed.isFinite ? speed.clamp(0.5, 2.0) : 1.0;
+    _playbackSpeed = clamped;
+    _handler._logInfo(
+      '[mobile-audio] Playback speed -> ${clamped.toStringAsFixed(2)}x',
+    );
+    return _player.setSpeed(clamped);
   }
 
   @override

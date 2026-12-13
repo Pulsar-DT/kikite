@@ -19,6 +19,7 @@ import '../features/logs/app_logs_screen.dart';
 import '../features/search/search_screen.dart';
 import '../features/settings/settings_screen.dart';
 import '../features/shares/public_share_screen.dart';
+import '../features/stats/stats_screen.dart';
 import 'providers.dart';
 import 'shell.dart';
 
@@ -224,6 +225,10 @@ final routerProvider = Provider<GoRouter>((ref) {
                   ? state.extra as QuickPick
                   : null,
             ),
+          ),
+          GoRoute(
+            path: '/stats',
+            builder: (_, _) => const StatsScreen(),
           ),
           GoRoute(
             path: '/share/:id',

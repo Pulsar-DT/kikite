@@ -17,8 +17,9 @@ import 'playback_quality.dart';
 import 'player_service.dart';
 import 'queue_engine.dart';
 import 'scrobble_tracker.dart';
+import 'sleep_timer.dart';
 
-enum SleepTimerMode { off, timed, endOfTrack }
+export 'sleep_timer.dart';
 
 /// Full reactive snapshot of playback state consumed by UI and unit tests.
 @immutable
@@ -31,14 +32,14 @@ class PlaybackState {
     this.duration = Duration.zero,
     this.buffer = Duration.zero,
     this.volume = 1.0,
+    this.playbackSpeed = 1.0,
     this.effectiveQuality,
     this.measuredAudioBitrate,
     this.lastError,
     this.retryAttempt = 0,
     this.buildingMix = false,
     this.autoExtendAdded = false,
-    this.sleepTimerMode = SleepTimerMode.off,
-    this.sleepRemaining,
+    this.sleepTimer = const SleepTimerState.off(),
   });
 
   final QueueState queue;
@@ -48,14 +49,17 @@ class PlaybackState {
   final Duration duration;
   final Duration buffer;
   final double volume;
+  final double playbackSpeed;
   final ResolvedQuality? effectiveQuality;
   final double? measuredAudioBitrate;
   final String? lastError;
   final int retryAttempt;
   final bool buildingMix;
   final bool autoExtendAdded;
-  final SleepTimerMode sleepTimerMode;
-  final Duration? sleepRemaining;
+  final SleepTimerState sleepTimer;
+
+  SleepTimerMode get sleepTimerMode => sleepTimer.mode;
+  Duration? get sleepRemaining => sleepTimer.remaining;
 
   Track? get currentTrack => queue.currentTrack;
   bool get hasTrack => queue.currentTrack != null;
@@ -70,6 +74,7 @@ class PlaybackState {
     Duration? duration,
     Duration? buffer,
     double? volume,
+    double? playbackSpeed,
     ResolvedQuality? effectiveQuality,
     double? measuredAudioBitrate,
     String? lastError,
@@ -78,9 +83,7 @@ class PlaybackState {
     int? retryAttempt,
     bool? buildingMix,
     bool? autoExtendAdded,
-    SleepTimerMode? sleepTimerMode,
-    Duration? sleepRemaining,
-    bool clearSleepRemaining = false,
+    SleepTimerState? sleepTimer,
   }) => PlaybackState(
     queue: queue ?? this.queue,
     playing: playing ?? this.playing,
@@ -89,6 +92,7 @@ class PlaybackState {
     duration: duration ?? this.duration,
     buffer: buffer ?? this.buffer,
     volume: volume ?? this.volume,
+    playbackSpeed: playbackSpeed ?? this.playbackSpeed,
     effectiveQuality: clearEffectiveQuality
         ? null
         : (effectiveQuality ?? this.effectiveQuality),
@@ -97,10 +101,7 @@ class PlaybackState {
     retryAttempt: retryAttempt ?? this.retryAttempt,
     buildingMix: buildingMix ?? this.buildingMix,
     autoExtendAdded: autoExtendAdded ?? this.autoExtendAdded,
-    sleepTimerMode: sleepTimerMode ?? this.sleepTimerMode,
-    sleepRemaining: clearSleepRemaining
-        ? null
-        : (sleepRemaining ?? this.sleepRemaining),
+    sleepTimer: sleepTimer ?? this.sleepTimer,
   );
 }
 
@@ -221,17 +222,41 @@ class PlaybackController {
   }
 
   final CrossfadeEngine _crossfadeEngine = CrossfadeEngine();
-  double _lastAppliedCrossfadeMultiplier = 1.0;
+  double _crossfadeMultiplier = 1.0;
+  double _sleepFadeMultiplier = 1.0;
+  double _lastAppliedVolumeMultiplier = 1.0;
   int get crossfadeSeconds => _crossfadeEngine.crossfadeSeconds;
   Future<void> setCrossfadeSeconds(int seconds) async {
-    final mult = _crossfadeEngine.setCrossfadeSeconds(seconds);
-    if (mult != _lastAppliedCrossfadeMultiplier) {
-      _lastAppliedCrossfadeMultiplier = mult;
-      if (!_disposed && !_isCasting) {
-        await _player.setCrossfadeMultiplier(mult);
-      }
+    _crossfadeMultiplier = _crossfadeEngine.setCrossfadeSeconds(seconds);
+    await _syncEffectiveVolumeMultiplierAsync();
+  }
+
+  /// Current playback speed (`0.5`..`2.0`, default `1.0`).
+  double get playbackSpeed => _state.playbackSpeed;
+
+  /// Sets playback speed clamped to `0.5x`..`2.0x`.
+  Future<void> setPlaybackSpeed(double speed) async {
+    final clamped = speed.isFinite ? speed.clamp(0.5, 2.0) : 1.0;
+    if ((clamped - _state.playbackSpeed).abs() < 1e-6) return;
+    _logger?.info('[player] Playback speed -> ${clamped.toStringAsFixed(2)}x');
+    _emit(_state.copyWith(playbackSpeed: clamped));
+    if (!_disposed && !_isCasting) {
+      await _player.setPlaybackSpeed(clamped);
     }
   }
+
+  SleepTimerState get sleepTimerState => _state.sleepTimer;
+
+  late final SleepTimer _sleepTimer = SleepTimer(
+    onStateChanged: (next) {
+      _emit(_state.copyWith(sleepTimer: next));
+    },
+    onFadeMultiplierChanged: (mult) {
+      _sleepFadeMultiplier = mult;
+      _syncEffectiveVolumeMultiplier();
+    },
+    onExpired: _onSleepTimerExpired,
+  );
 
   final List<StreamSubscription<Object?>> _subs = [];
   final Map<String, ResolvedQuality> _resolvedQualityByUid = {};
@@ -259,7 +284,6 @@ class PlaybackController {
   bool _extendingQueue = false;
   bool _queueDirtyForServerSync = false;
   Duration? _pendingResumePos;
-  Timer? _sleepTimer;
   Timer? _queueSyncTimer;
   Timer? _periodicSyncTimer;
   Timer? _stallWatchdogTimer;
@@ -1873,6 +1897,9 @@ class PlaybackController {
     await _player.setRepeatMode(_state.queue.repeatMode);
     await _syncReplayGain();
     await _player.setGapless(_getGaplessEnabled());
+    if ((_state.playbackSpeed - 1.0).abs() > 0.001) {
+      await _player.setPlaybackSpeed(_state.playbackSpeed);
+    }
   }
 
   ResolvedQuality? _expectedQualityFor(Track track) {
@@ -2154,7 +2181,7 @@ class PlaybackController {
   /// Clears local playback queue when switching active servers.
   Future<void> onServerSwitched() async {
     _queueSyncTimer?.cancel();
-    _sleepTimer?.cancel();
+    _sleepTimer.cancel();
     _cancelStallWatchdog();
     _queueDirtyForServerSync = false;
     _resolvedQualityByUid.clear();
@@ -2188,6 +2215,7 @@ class PlaybackController {
     _emit(
       PlaybackState(
         volume: _state.volume,
+        playbackSpeed: _state.playbackSpeed,
         queue: const QueueState(),
       ),
     );
@@ -2383,74 +2411,42 @@ class PlaybackController {
     });
   }
 
-  /// Sleep timer: pauses playback after [duration].
+  /// Sleep timer: pauses playback after [duration] with a smooth 5s fade-out.
   void setSleepTimer(Duration duration) {
-    _sleepTimer?.cancel();
     if (duration <= Duration.zero) {
       cancelSleepTimer();
       return;
     }
     _logger?.info('[sleep] Timer set for ${_formatDuration(duration)}');
-    _emit(
-      _state.copyWith(
-        sleepTimerMode: SleepTimerMode.timed,
-        sleepRemaining: duration,
-      ),
-    );
-    _sleepTimer = Timer.periodic(const Duration(seconds: 1), (_) {
-      if (_disposed) return;
-      final rem = (_state.sleepRemaining ?? Duration.zero) -
-          const Duration(seconds: 1);
-      if (rem <= Duration.zero) {
-        _sleepTimer?.cancel();
-        _logger?.info('[sleep] Timer triggered -> pausing playback');
-        _emit(
-          _state.copyWith(
-            sleepTimerMode: SleepTimerMode.off,
-            clearSleepRemaining: true,
-          ),
-        );
-        unawaited(pause());
-      } else {
-        _emit(_state.copyWith(sleepRemaining: rem));
-      }
-    });
+    _sleepTimer.startDuration(duration);
   }
 
   void setSleepEndOfTrack() {
-    _sleepTimer?.cancel();
     _logger?.info('[sleep] Timer set to end of current track');
-    _emit(
-      _state.copyWith(
-        sleepTimerMode: SleepTimerMode.endOfTrack,
-        clearSleepRemaining: true,
-      ),
-    );
+    _sleepTimer.setEndOfTrack();
   }
 
   void cancelSleepTimer() {
-    _sleepTimer?.cancel();
-    if (_state.sleepTimerMode != SleepTimerMode.off) {
+    if (_state.sleepTimer.isActive) {
       _logger?.info('[sleep] Timer cancelled');
     }
-    _emit(
-      _state.copyWith(
-        sleepTimerMode: SleepTimerMode.off,
-        clearSleepRemaining: true,
-      ),
-    );
+    _sleepTimer.cancel();
+  }
+
+  Future<void> _onSleepTimerExpired() async {
+    if (_disposed) return;
+    _logger?.info('[sleep] Timer triggered -> pausing playback');
+    await pause();
+    _sleepFadeMultiplier = 1.0;
+    await _syncEffectiveVolumeMultiplierAsync();
   }
 
   Future<void> _triggerEndOfTrackSleep() async {
-    _sleepTimer?.cancel();
+    _sleepTimer.consumeEndOfTrack();
     _logger?.info('[sleep] End-of-track sleep triggered -> pausing playback');
-    _emit(
-      _state.copyWith(
-        sleepTimerMode: SleepTimerMode.off,
-        clearSleepRemaining: true,
-      ),
-    );
     await pause();
+    _sleepFadeMultiplier = 1.0;
+    await _syncEffectiveVolumeMultiplierAsync();
   }
 
   String _formatTrackMeta(
@@ -2500,16 +2496,38 @@ class PlaybackController {
   }
 
   void _applyCrossfadeMultiplier(double multiplier) {
-    final clamped = multiplier.isFinite ? multiplier.clamp(0.0, 1.0) : 1.0;
-    if (clamped == _lastAppliedCrossfadeMultiplier) return;
-    if ((clamped - _lastAppliedCrossfadeMultiplier).abs() < 0.005 &&
-        clamped != 1.0 &&
-        clamped != 0.0) {
+    _crossfadeMultiplier = multiplier.isFinite
+        ? multiplier.clamp(0.0, 1.0)
+        : 1.0;
+    _syncEffectiveVolumeMultiplier();
+  }
+
+  void _syncEffectiveVolumeMultiplier() {
+    final effective = (_crossfadeMultiplier * _sleepFadeMultiplier).clamp(
+      0.0,
+      1.0,
+    );
+    if (effective == _lastAppliedVolumeMultiplier) return;
+    if ((effective - _lastAppliedVolumeMultiplier).abs() < 0.005 &&
+        effective != 1.0 &&
+        effective != 0.0) {
       return;
     }
-    _lastAppliedCrossfadeMultiplier = clamped;
+    _lastAppliedVolumeMultiplier = effective;
     if (!_disposed && !_isCasting) {
-      unawaited(_player.setCrossfadeMultiplier(clamped));
+      unawaited(_player.setCrossfadeMultiplier(effective));
+    }
+  }
+
+  Future<void> _syncEffectiveVolumeMultiplierAsync() async {
+    final effective = (_crossfadeMultiplier * _sleepFadeMultiplier).clamp(
+      0.0,
+      1.0,
+    );
+    if (effective == _lastAppliedVolumeMultiplier) return;
+    _lastAppliedVolumeMultiplier = effective;
+    if (!_disposed && !_isCasting) {
+      await _player.setCrossfadeMultiplier(effective);
     }
   }
 
@@ -2576,7 +2594,7 @@ class PlaybackController {
     if (kIsWeb) {
       clearWebAudioPreload();
     }
-    _sleepTimer?.cancel();
+    _sleepTimer.dispose();
     _queueSyncTimer?.cancel();
     _periodicSyncTimer?.cancel();
     _cancelStallWatchdog();

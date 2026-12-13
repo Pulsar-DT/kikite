@@ -18,6 +18,7 @@ import '../../core/theme/widgets.dart';
 import '../../core/utils/formatters.dart';
 import '../player/player_widgets.dart';
 import '../playlists/playlist_dialogs.dart';
+import '../playlists/smart_playlist_dialog.dart';
 import '../shares/shares_sheet.dart';
 import '../upload/upload_sheet.dart';
 
@@ -1935,20 +1936,47 @@ class _PlaylistsViewState extends ConsumerState<_PlaylistsView> {
           onClearFilter: widget.onClearFilter,
           isTableView: widget.isTableView,
           onToggleViewMode: widget.onToggleViewMode,
-          trailing: FilledButton.tonalIcon(
-            onPressed: () => showCreatePlaylistDialog(context, ref),
-            icon: const Icon(LucideIcons.plus, size: 15),
-            label: const Text('New playlist'),
+          trailing: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              OutlinedButton.icon(
+                onPressed: () => showSmartPlaylistDialog(context, ref),
+                icon: const Icon(Icons.auto_awesome, size: 15),
+                label: const Text('New smart playlist'),
+              ),
+              const SizedBox(width: 8),
+              FilledButton.tonalIcon(
+                onPressed: () => showCreatePlaylistDialog(context, ref),
+                icon: const Icon(LucideIcons.plus, size: 15),
+                label: const Text('New playlist'),
+              ),
+            ],
           ),
-          compactTrailing: IconButton.filledTonal(
-            tooltip: 'New playlist',
-            visualDensity: VisualDensity.compact,
-            style: IconButton.styleFrom(
-              minimumSize: const Size(34, 34),
-              padding: EdgeInsets.zero,
-            ),
-            onPressed: () => showCreatePlaylistDialog(context, ref),
-            icon: const Icon(LucideIcons.plus, size: 16),
+          compactTrailing: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              IconButton.outlined(
+                tooltip: 'New smart playlist',
+                visualDensity: VisualDensity.compact,
+                style: IconButton.styleFrom(
+                  minimumSize: const Size(34, 34),
+                  padding: EdgeInsets.zero,
+                ),
+                onPressed: () => showSmartPlaylistDialog(context, ref),
+                icon: const Icon(Icons.auto_awesome, size: 15),
+              ),
+              const SizedBox(width: 6),
+              IconButton.filledTonal(
+                tooltip: 'New playlist',
+                visualDensity: VisualDensity.compact,
+                style: IconButton.styleFrom(
+                  minimumSize: const Size(34, 34),
+                  padding: EdgeInsets.zero,
+                ),
+                onPressed: () => showCreatePlaylistDialog(context, ref),
+                icon: const Icon(LucideIcons.plus, size: 16),
+              ),
+            ],
           ),
         ),
         Expanded(
@@ -1967,11 +1995,24 @@ class _PlaylistsViewState extends ConsumerState<_PlaylistsView> {
                               style: TextStyle(color: c.dim),
                             ),
                             const SizedBox(height: AppTokens.spaceMd),
-                            FilledButton.icon(
-                              onPressed: () =>
-                                  showCreatePlaylistDialog(context, ref),
-                              icon: const Icon(LucideIcons.plus, size: 16),
-                              label: const Text('Create playlist'),
+                            Wrap(
+                              spacing: 8,
+                              runSpacing: 8,
+                              alignment: WrapAlignment.center,
+                              children: [
+                                FilledButton.icon(
+                                  onPressed: () =>
+                                      showCreatePlaylistDialog(context, ref),
+                                  icon: const Icon(LucideIcons.plus, size: 16),
+                                  label: const Text('Create playlist'),
+                                ),
+                                OutlinedButton.icon(
+                                  onPressed: () =>
+                                      showSmartPlaylistDialog(context, ref),
+                                  icon: const Icon(Icons.auto_awesome, size: 15),
+                                  label: const Text('New smart playlist'),
+                                ),
+                              ],
                             ),
                           ],
                         ),
@@ -2010,10 +2051,27 @@ class _PlaylistsViewState extends ConsumerState<_PlaylistsView> {
                           size: CoverSizes.list,
                           borderRadius: AppTokens.radiusMd,
                         ),
-                        title: Text(
-                          pl.name,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
+                        title: Row(
+                          children: [
+                            if (pl.id.startsWith('smart:')) ...[
+                              Tooltip(
+                                message: 'Smart playlist',
+                                child: Icon(
+                                  Icons.auto_awesome,
+                                  size: 14,
+                                  color: c.accent,
+                                ),
+                              ),
+                              const SizedBox(width: 6),
+                            ],
+                            Expanded(
+                              child: Text(
+                                pl.name,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                              ),
+                            ),
+                          ],
                         ),
                         subtitle: Text(
                           '${pl.songCount} tracks',
@@ -2674,15 +2732,32 @@ class _PlaylistTableRowState extends State<_PlaylistTableRow> {
               const SizedBox(width: 12),
               Expanded(
                 flex: 3,
-                child: Text(
-                  pl.name,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
-                    color: _hovered ? c.accent : c.text,
-                    fontSize: 13.5,
-                    fontWeight: FontWeight.w600,
-                  ),
+                child: Row(
+                  children: [
+                    if (pl.id.startsWith('smart:')) ...[
+                      Tooltip(
+                        message: 'Smart playlist',
+                        child: Icon(
+                          Icons.auto_awesome,
+                          size: 13.5,
+                          color: c.accent,
+                        ),
+                      ),
+                      const SizedBox(width: 6),
+                    ],
+                    Expanded(
+                      child: Text(
+                        pl.name,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          color: _hovered ? c.accent : c.text,
+                          fontSize: 13.5,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                    ),
+                  ],
                 ),
               ),
               if (widget.showOwner) ...[

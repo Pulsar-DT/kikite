@@ -57,6 +57,8 @@ class FakePlayerService implements PlayerService {
   EqualizerConfig equalizerConfig = const EqualizerConfig.flat();
   double crossfadeMultiplier = 1.0;
   final List<double> crossfadeHistory = [];
+  double playbackSpeed = 1.0;
+  final List<double> playbackSpeedHistory = [];
 
   @override
   Stream<bool> get playingStream => _playingCtrl.stream;
@@ -356,6 +358,14 @@ class FakePlayerService implements PlayerService {
   Future<void> setCrossfadeMultiplier(double multiplier) async {
     crossfadeMultiplier = multiplier.clamp(0.0, 1.0);
     crossfadeHistory.add(crossfadeMultiplier);
+  }
+
+  @override
+  Future<void> setPlaybackSpeed(double speed) async {
+    final clamped = speed.isFinite ? speed.clamp(0.5, 2.0) : 1.0;
+    playbackSpeed = clamped;
+    playbackSpeedHistory.add(clamped);
+    opsLog.add('setPlaybackSpeed(${clamped.toStringAsFixed(2)})');
   }
 
   void simulateAudioDevices(List<AudioOutputDevice> devices) {

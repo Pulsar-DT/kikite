@@ -127,8 +127,11 @@ class _ExpandedPlayerOverlayState extends ConsumerState<ExpandedPlayerOverlay> {
     final fullscreen = surface == PlayerSurfaceMode.fullscreen;
     final track = ref.watch(playbackProvider.select((s) => s.currentTrack));
     final lastError = ref.watch(playbackProvider.select((s) => s.lastError));
-    final sleepMode = ref.watch(
-      playbackProvider.select((s) => s.sleepTimerMode),
+    final sleepTimer = ref.watch(
+      playbackProvider.select((s) => s.sleepTimer),
+    );
+    final playbackSpeed = ref.watch(
+      playbackProvider.select((s) => s.playbackSpeed),
     );
     final paletteAsync = ref.watch(playerAmbiencePaletteProvider);
     final palette =
@@ -207,7 +210,8 @@ class _ExpandedPlayerOverlayState extends ConsumerState<ExpandedPlayerOverlay> {
                                     : _compactSection,
                                 showRightPanel: showRightPanel,
                                 showLyricsOptions: showLyricsOptions,
-                                sleepActive: sleepMode != SleepTimerMode.off,
+                                sleepTimer: sleepTimer,
+                                playbackSpeed: playbackSpeed,
                                 dynamicAccent: dynamicAccent,
                                 onCollapse: () {
                                   if (!isDockedSpecs &&
@@ -239,7 +243,7 @@ class _ExpandedPlayerOverlayState extends ConsumerState<ExpandedPlayerOverlay> {
                                 onOpenQuality: () =>
                                     showQualityPicker(context, ref),
                                 onOpenSleepTimer: () =>
-                                    showSleepTimerDialog(context, ref),
+                                    showSleepAndSpeedSheet(context, ref),
                                 onOpenLayoutCustomizer: () =>
                                     _showLayoutCustomizerSheet(context),
                               ),
@@ -425,7 +429,8 @@ class _PlayerHeader extends ConsumerWidget {
     required this.compactSection,
     required this.showRightPanel,
     required this.showLyricsOptions,
-    required this.sleepActive,
+    required this.sleepTimer,
+    required this.playbackSpeed,
     required this.dynamicAccent,
     required this.onCollapse,
     required this.onToggleRightPanel,
@@ -442,7 +447,8 @@ class _PlayerHeader extends ConsumerWidget {
   final int? compactSection;
   final bool showRightPanel;
   final bool showLyricsOptions;
-  final bool sleepActive;
+  final SleepTimerState sleepTimer;
+  final double playbackSpeed;
   final Color dynamicAccent;
   final VoidCallback onCollapse;
   final VoidCallback onToggleRightPanel;
@@ -631,16 +637,16 @@ class _PlayerHeader extends ConsumerWidget {
                                 : c.text.withValues(alpha: 0.8),
                           ),
                         ),
-                      IconButton(
-                        tooltip: 'Sleep timer',
-                        onPressed: onOpenSleepTimer,
-                        icon: Icon(
-                          LucideIcons.timer,
-                          size: 18,
-                          color: sleepActive
-                              ? dynamicAccent
-                              : c.text.withValues(alpha: 0.8),
-                        ),
+                      _SpeedPillButton(
+                        speed: playbackSpeed,
+                        accentColor: dynamicAccent,
+                        onTap: onOpenSleepTimer,
+                      ),
+                      const SizedBox(width: 4),
+                      _SleepTimerButton(
+                        sleepTimer: sleepTimer,
+                        accentColor: dynamicAccent,
+                        onTap: onOpenSleepTimer,
                       ),
                       IconButton(
                         tooltip: 'Streaming quality',
@@ -1993,8 +1999,7 @@ class _QueuePanelState extends ConsumerState<QueuePanel> {
           playing: s.playing,
           buildingMix: s.buildingMix,
           autoExtendAdded: s.autoExtendAdded,
-          sleepMode: s.sleepTimerMode,
-          sleepRemaining: s.sleepRemaining,
+          sleepTimer: s.sleepTimer,
         ),
       ),
     );
@@ -2114,23 +2119,27 @@ class _QueuePanelState extends ConsumerState<QueuePanel> {
                   spacing: 2,
                   runSpacing: 2,
                   children: [
-                    if (pb.sleepMode != SleepTimerMode.off)
+                    if (pb.sleepTimer.isActive)
                       Padding(
                         padding: const EdgeInsets.only(right: 4),
                         child: ActionChip(
                           avatar: Icon(
-                            LucideIcons.timer,
-                            size: 13,
+                            Icons.bedtime,
+                            size: 14,
                             color: c.accent,
                           ),
                           label: Text(
-                            pb.sleepMode == SleepTimerMode.endOfTrack
-                                ? 'End track'
-                                : '${(pb.sleepRemaining?.inMinutes ?? 0) + 1}m',
-                            style: TextStyle(fontSize: 11, color: c.accent),
+                            pb.sleepTimer.formattedRemaining,
+                            style: TextStyle(
+                              fontSize: 11,
+                              color: c.accent,
+                              fontFeatures: const [
+                                FontFeature.tabularFigures(),
+                              ],
+                            ),
                           ),
                           visualDensity: VisualDensity.compact,
-                          onPressed: () => showSleepTimerDialog(context, ref),
+                          onPressed: () => showSleepAndSpeedSheet(context, ref),
                         ),
                       ),
                     IconButton(
@@ -3967,6 +3976,403 @@ class _DockedBottomTransportBar extends ConsumerWidget {
                   ],
                 ),
             ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Supported playback speed presets (`0.5x`–`2.0x`).
+const List<double> kPlaybackSpeedPresets = [
+  0.5,
+  0.75,
+  1.0,
+  1.25,
+  1.5,
+  1.75,
+  2.0,
+];
+
+/// Formats a playback speed multiplier cleanly (e.g. `1.0x`, `1.25x`, `0.75x`).
+String formatPlaybackSpeed(double speed) {
+  final tenths = speed * 10;
+  if ((tenths - tenths.round()).abs() < 0.01) {
+    return '${speed.toStringAsFixed(1)}x';
+  }
+  return '${speed.toStringAsFixed(2)}x';
+}
+
+class _SpeedPillButton extends StatelessWidget {
+  const _SpeedPillButton({
+    required this.speed,
+    required this.accentColor,
+    required this.onTap,
+  });
+
+  final double speed;
+  final Color accentColor;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.colors;
+    final isCustom = (speed - 1.0).abs() > 0.01;
+    return Tooltip(
+      message: 'Playback speed (${formatPlaybackSpeed(speed)})',
+      child: Material(
+        color: isCustom
+            ? accentColor.withValues(alpha: 0.18)
+            : c.text.withValues(alpha: 0.08),
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(999),
+          side: BorderSide(
+            color: isCustom
+                ? accentColor.withValues(alpha: 0.55)
+                : c.text.withValues(alpha: 0.16),
+          ),
+        ),
+        clipBehavior: Clip.antiAlias,
+        child: InkWell(
+          onTap: () {
+            AppHaptics.selection();
+            onTap();
+          },
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+            child: Text(
+              formatPlaybackSpeed(speed),
+              style: TextStyle(
+                fontSize: 11.5,
+                fontWeight: FontWeight.w700,
+                color: isCustom
+                    ? accentColor
+                    : c.text.withValues(alpha: 0.85),
+                fontFeatures: const [FontFeature.tabularFigures()],
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _SleepTimerButton extends StatelessWidget {
+  const _SleepTimerButton({
+    required this.sleepTimer,
+    required this.accentColor,
+    required this.onTap,
+  });
+
+  final SleepTimerState sleepTimer;
+  final Color accentColor;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.colors;
+    if (!sleepTimer.isActive) {
+      return IconButton(
+        tooltip: 'Sleep timer & playback speed',
+        onPressed: () {
+          AppHaptics.selection();
+          onTap();
+        },
+        icon: Icon(
+          Icons.bedtime_outlined,
+          size: 19,
+          color: c.text.withValues(alpha: 0.8),
+        ),
+      );
+    }
+
+    return Tooltip(
+      message: 'Sleep timer (${sleepTimer.formattedRemaining})',
+      child: Material(
+        color: accentColor.withValues(alpha: 0.18),
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(999),
+          side: BorderSide(color: accentColor.withValues(alpha: 0.55)),
+        ),
+        clipBehavior: Clip.antiAlias,
+        child: InkWell(
+          onTap: () {
+            AppHaptics.selection();
+            onTap();
+          },
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Icon(Icons.bedtime, size: 15, color: accentColor),
+                const SizedBox(width: 4),
+                Text(
+                  sleepTimer.formattedRemaining,
+                  style: TextStyle(
+                    fontSize: 11.5,
+                    fontWeight: FontWeight.w700,
+                    color: accentColor,
+                    fontFeatures: const [FontFeature.tabularFigures()],
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Opens the combined Sleep Timer & Playback Speed bottom sheet.
+Future<void> showSleepAndSpeedSheet(BuildContext context, WidgetRef ref) {
+  return showModalBottomSheet<void>(
+    context: context,
+    isScrollControlled: true,
+    backgroundColor: Colors.transparent,
+    constraints: const BoxConstraints(maxWidth: 480),
+    builder: (sheetCtx) => const _SleepAndSpeedSheet(),
+  );
+}
+
+class _SleepAndSpeedSheet extends ConsumerWidget {
+  const _SleepAndSpeedSheet();
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final c = context.colors;
+    final pb = ref.watch(
+      playbackProvider.select(
+        (s) => (
+          sleepTimer: s.sleepTimer,
+          playbackSpeed: s.playbackSpeed,
+        ),
+      ),
+    );
+    final ctrl = ref.read(playbackControllerProvider);
+    final sleepTimer = pb.sleepTimer;
+    final speed = pb.playbackSpeed;
+    final isCustomSpeed = (speed - 1.0).abs() > 0.01;
+
+    return SafeArea(
+      top: false,
+      child: Container(
+        margin: const EdgeInsets.fromLTRB(12, 0, 12, 12),
+        padding: const EdgeInsets.fromLTRB(20, 12, 20, 20),
+        decoration: BoxDecoration(
+          color: c.elevated,
+          borderRadius: BorderRadius.circular(AppTokens.radiusXl),
+          border: Border.all(color: c.line),
+        ),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Center(
+              child: Container(
+                width: 36,
+                height: 4,
+                margin: const EdgeInsets.only(bottom: 16),
+                decoration: BoxDecoration(
+                  color: c.text.withValues(alpha: 0.24),
+                  borderRadius: BorderRadius.circular(999),
+                ),
+              ),
+            ),
+            Row(
+              children: [
+                Icon(Icons.speed_rounded, size: 18, color: c.accent),
+                const SizedBox(width: 8),
+                Text(
+                  'Playback Speed',
+                  style: TextStyle(
+                    fontSize: 15,
+                    fontWeight: FontWeight.w700,
+                    color: c.text,
+                  ),
+                ),
+                const Spacer(),
+                Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 8,
+                    vertical: 3,
+                  ),
+                  decoration: BoxDecoration(
+                    color: isCustomSpeed ? c.accentDim : c.card,
+                    borderRadius: BorderRadius.circular(999),
+                    border: Border.all(
+                      color: isCustomSpeed ? c.accentLine : c.line,
+                    ),
+                  ),
+                  child: Text(
+                    formatPlaybackSpeed(speed),
+                    style: TextStyle(
+                      fontSize: 12,
+                      fontWeight: FontWeight.w700,
+                      color: isCustomSpeed ? c.accent : c.dim,
+                      fontFeatures: const [FontFeature.tabularFigures()],
+                    ),
+                  ),
+                ),
+                if (isCustomSpeed) ...[
+                  const SizedBox(width: 6),
+                  TextButton(
+                    onPressed: () {
+                      AppHaptics.selection();
+                      unawaited(ctrl.setPlaybackSpeed(1.0));
+                    },
+                    style: TextButton.styleFrom(
+                      padding: const EdgeInsets.symmetric(horizontal: 8),
+                      minimumSize: const Size(0, 28),
+                      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                    ),
+                    child: const Text('Reset', style: TextStyle(fontSize: 12)),
+                  ),
+                ],
+              ],
+            ),
+            const SizedBox(height: 12),
+            Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              children: [
+                for (final preset in kPlaybackSpeedPresets)
+                  _SheetOptionChip(
+                    label: formatPlaybackSpeed(preset),
+                    selected: (speed - preset).abs() < 0.01,
+                    onTap: () {
+                      AppHaptics.selection();
+                      unawaited(ctrl.setPlaybackSpeed(preset));
+                    },
+                  ),
+              ],
+            ),
+            Padding(
+              padding: const EdgeInsets.symmetric(vertical: 16),
+              child: Divider(color: c.line, height: 1),
+            ),
+            Row(
+              children: [
+                Icon(
+                  sleepTimer.isActive
+                      ? Icons.bedtime
+                      : Icons.bedtime_outlined,
+                  size: 18,
+                  color: sleepTimer.isActive ? c.accent : c.dim,
+                ),
+                const SizedBox(width: 8),
+                Text(
+                  'Sleep Timer',
+                  style: TextStyle(
+                    fontSize: 15,
+                    fontWeight: FontWeight.w700,
+                    color: c.text,
+                  ),
+                ),
+                const Spacer(),
+                if (sleepTimer.isActive)
+                  Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 9,
+                      vertical: 3,
+                    ),
+                    decoration: BoxDecoration(
+                      color: c.accentDim,
+                      borderRadius: BorderRadius.circular(999),
+                      border: Border.all(color: c.accentLine),
+                    ),
+                    child: Text(
+                      sleepTimer.formattedRemaining,
+                      style: TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w700,
+                        color: c.accent,
+                        fontFeatures: const [FontFeature.tabularFigures()],
+                      ),
+                    ),
+                  )
+                else
+                  Text(
+                    'Off',
+                    style: TextStyle(fontSize: 12, color: c.dim),
+                  ),
+              ],
+            ),
+            const SizedBox(height: 12),
+            Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              children: [
+                _SheetOptionChip(
+                  label: 'Off',
+                  selected: !sleepTimer.isActive,
+                  onTap: () {
+                    AppHaptics.selection();
+                    ctrl.cancelSleepTimer();
+                  },
+                ),
+                for (final dur in SleepTimer.presets)
+                  _SheetOptionChip(
+                    label: '${dur.inMinutes} min',
+                    selected:
+                        sleepTimer.isTimed && sleepTimer.totalDuration == dur,
+                    onTap: () {
+                      AppHaptics.selection();
+                      ctrl.setSleepTimer(dur);
+                    },
+                  ),
+                _SheetOptionChip(
+                  label: 'End of track',
+                  selected: sleepTimer.endOfTrack,
+                  onTap: () {
+                    AppHaptics.selection();
+                    ctrl.setSleepEndOfTrack();
+                  },
+                ),
+              ],
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _SheetOptionChip extends StatelessWidget {
+  const _SheetOptionChip({
+    required this.label,
+    required this.selected,
+    required this.onTap,
+  });
+
+  final String label;
+  final bool selected;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.colors;
+    return Material(
+      color: selected ? c.accentDim : c.card,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(AppTokens.radiusMd),
+        side: BorderSide(color: selected ? c.accent : c.line),
+      ),
+      clipBehavior: Clip.antiAlias,
+      child: InkWell(
+        onTap: onTap,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 8),
+          child: Text(
+            label,
+            style: TextStyle(
+              fontSize: 12.5,
+              fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
+              color: selected ? c.accent : c.text,
+              fontFeatures: const [FontFeature.tabularFigures()],
+            ),
           ),
         ),
       ),

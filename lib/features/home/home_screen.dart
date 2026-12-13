@@ -143,6 +143,10 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                 feed: feed,
                 quickPicks: quickPicks,
               ),
+              _ListeningStatsEntryCard(
+                onTap: () => context.push('/stats'),
+              ),
+              const SizedBox(height: AppTokens.spaceXl),
               if (quickPicks.isNotEmpty) ...[
                 _QuickPicksSection(
                   picks: quickPicks,
@@ -227,15 +231,29 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                                 borderRadius: AppTokens.radiusMd,
                               ),
                               const SizedBox(height: 8),
-                              Text(
-                                pl.name,
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: TextStyle(
-                                  color: c.text,
-                                  fontSize: 13.5,
-                                  fontWeight: FontWeight.w600,
-                                ),
+                              Row(
+                                children: [
+                                  if (pl.id.startsWith('smart:')) ...[
+                                    Icon(
+                                      Icons.auto_awesome,
+                                      size: 13,
+                                      color: c.accent,
+                                    ),
+                                    const SizedBox(width: 4),
+                                  ],
+                                  Expanded(
+                                    child: Text(
+                                      pl.name,
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: TextStyle(
+                                        color: c.text,
+                                        fontSize: 13.5,
+                                        fontWeight: FontWeight.w600,
+                                      ),
+                                    ),
+                                  ),
+                                ],
                               ),
                               Text(
                                 '${pl.songCount} tracks',
@@ -266,6 +284,76 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
             ],
           );
         },
+      ),
+    );
+  }
+}
+
+class _ListeningStatsEntryCard extends StatelessWidget {
+  const _ListeningStatsEntryCard({required this.onTap});
+
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.colors;
+    return Material(
+      color: c.elevated,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(AppTokens.radiusLg),
+        side: BorderSide(color: c.line),
+      ),
+      clipBehavior: Clip.antiAlias,
+      child: InkWell(
+        onTap: onTap,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(
+            horizontal: AppTokens.spaceLg,
+            vertical: AppTokens.spaceMd,
+          ),
+          child: Row(
+            children: [
+              Container(
+                width: 42,
+                height: 42,
+                decoration: BoxDecoration(
+                  color: c.accentDim,
+                  borderRadius: BorderRadius.circular(AppTokens.radiusMd),
+                ),
+                child: Icon(
+                  LucideIcons.chartColumn,
+                  size: 20,
+                  color: c.accent,
+                ),
+              ),
+              const SizedBox(width: AppTokens.spaceMd),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      'Listening Stats',
+                      style: TextStyle(
+                        color: c.text,
+                        fontSize: 15,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                    const SizedBox(height: 2),
+                    Text(
+                      'Your top artists, albums, tracks & genres',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(color: c.dim, fontSize: 12.5),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(width: AppTokens.spaceSm),
+              Icon(LucideIcons.chevronRight, size: 18, color: c.dim),
+            ],
+          ),
+        ),
       ),
     );
   }

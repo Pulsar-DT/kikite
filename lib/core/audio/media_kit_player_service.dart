@@ -75,6 +75,7 @@ class MediaKitPlayerService implements PlayerService {
   bool _preferAlbumReplayGain = false;
   double _userVolume = 1.0;
   double _crossfadeMultiplier = 1.0;
+  double _playbackSpeed = 1.0;
   EqualizerConfig _equalizerConfig = const EqualizerConfig.flat();
   String _selectedAudioDeviceId = AudioOutputDevice.auto.id;
   bool _gaplessEnabled = true;
@@ -419,6 +420,9 @@ class MediaKitPlayerService implements PlayerService {
         index: safeIdx,
       );
       await _player.open(playlist, play: play);
+      if ((_playbackSpeed - 1.0).abs() > 0.001) {
+        await _player.setRate(_playbackSpeed);
+      }
     } finally {
       _mutatingQueue = false;
       _syncActiveOffset(uid: sources[safeIdx].uid, index: safeIdx);
@@ -576,6 +580,9 @@ class MediaKitPlayerService implements PlayerService {
       await _configureNetworkProperties(standby);
       await standby.setVolume(0.0);
       await standby.setPlaylistMode(_toPlaylistMode(_repeatMode));
+      if ((_playbackSpeed - 1.0).abs() > 0.001) {
+        await standby.setRate(_playbackSpeed);
+      }
       await _applyReplayGainPropertiesOnly(
         standby,
         index: safeIdx,
@@ -834,6 +841,14 @@ class MediaKitPlayerService implements PlayerService {
     }
     _crossfadeMultiplier = next;
     return _applyReplayGainAndVolume();
+  }
+
+  @override
+  Future<void> setPlaybackSpeed(double speed) {
+    final clamped = speed.isFinite ? speed.clamp(0.5, 2.0) : 1.0;
+    _playbackSpeed = clamped;
+    _logInfo('[media_kit] Playback speed -> ${clamped.toStringAsFixed(2)}x');
+    return _player.setRate(clamped);
   }
 
   @override
