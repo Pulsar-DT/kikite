@@ -524,7 +524,13 @@ class _ServerConnectFormState extends ConsumerState<_ServerConnectForm> {
           showSelectedIcon: false,
           segments: const [
             ButtonSegment(value: true, label: Text('API Token')),
-            ButtonSegment(value: false, label: Text('Username & Password')),
+            ButtonSegment(
+              value: false,
+              label: FittedBox(
+                fit: BoxFit.scaleDown,
+                child: Text('Username & Password', maxLines: 1),
+              ),
+            ),
           ],
           selected: {_useApiToken},
           onSelectionChanged: (sel) =>

@@ -47,10 +47,20 @@
 	</dict>
 	<key>NSLocalNetworkUsageDescription</key>
 	<string>Kikite uses the local network to connect to local Subsonic/Onzoku servers and discover Cast/DLNA audio devices.</string>
+	<key>NSSiriUsageDescription</key>
+	<string>Kikite uses Siri to play songs, albums, artists, and playlists from your music library.</string>
+	<key>INIntentsSupported</key>
+	<array>
+		<string>INPlayMediaIntent</string>
+	</array>
+	<key>NSUserActivityTypes</key>
+	<array>
+		<string>INPlayMediaIntent</string>
+	</array>
 	<key>UIApplicationSceneManifest</key>
 	<dict>
 		<key>UIApplicationSupportsMultipleScenes</key>
-		<false/>
+		<true/>
 		<key>UISceneConfigurations</key>
 		<dict>
 			<key>CPTemplateApplicationSceneSessionRoleApplication</key>
