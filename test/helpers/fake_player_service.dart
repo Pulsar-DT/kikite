@@ -44,6 +44,8 @@ class FakePlayerService implements PlayerService {
   double _volume = 1.0;
   RepeatMode repeatMode = RepeatMode.off;
   ReplayGainMode replayGainMode = ReplayGainMode.auto;
+  double replayGainPreAmpDb = 0.0;
+  bool preferAlbumReplayGain = false;
   bool gaplessEnabled = true;
   bool supportsRealVisualizerValue = false;
   bool visualizerEnabled = false;
@@ -303,8 +305,14 @@ class FakePlayerService implements PlayerService {
   }
 
   @override
-  Future<void> setReplayGain(ReplayGainMode mode) async {
+  Future<void> setReplayGain(
+    ReplayGainMode mode, {
+    double preAmpDb = 0.0,
+    bool preferAlbum = false,
+  }) async {
     replayGainMode = mode;
+    replayGainPreAmpDb = preAmpDb;
+    preferAlbumReplayGain = preferAlbum;
   }
 
   @override

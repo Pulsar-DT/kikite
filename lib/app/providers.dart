@@ -26,6 +26,8 @@ import '../core/desktop/window_controls.dart';
 import '../core/downloads/download_manager.dart';
 import '../core/logging/app_logger.dart';
 import '../core/mix/mix_engine.dart';
+import '../core/mobile/android_auto_service.dart';
+import '../core/mobile/carplay_service.dart';
 import '../core/persistence/app_database.dart';
 import '../core/platform/app_icon_service.dart';
 import '../core/theme/ambience.dart';
@@ -108,6 +110,7 @@ class SettingsState {
     this.audioQuality = AudioQualityPreset.max,
     this.mobileAudioQuality = AudioQualityPreset.opus192,
     this.replayGainMode = ReplayGainMode.auto,
+    this.replayGainPreAmpDb = 0.0,
     this.gaplessEnabled = true,
     this.adaptiveQuality = false,
     this.networkCondition = NetworkCondition.wifi,
@@ -150,6 +153,7 @@ class SettingsState {
   final AudioQualityPreset audioQuality;
   final AudioQualityPreset mobileAudioQuality;
   final ReplayGainMode replayGainMode;
+  final double replayGainPreAmpDb;
   final bool gaplessEnabled;
   final bool adaptiveQuality;
   final NetworkCondition networkCondition;
@@ -202,6 +206,7 @@ class SettingsState {
     AudioQualityPreset? audioQuality,
     AudioQualityPreset? mobileAudioQuality,
     ReplayGainMode? replayGainMode,
+    double? replayGainPreAmpDb,
     bool? gaplessEnabled,
     bool? adaptiveQuality,
     NetworkCondition? networkCondition,
@@ -243,6 +248,7 @@ class SettingsState {
     audioQuality: audioQuality ?? this.audioQuality,
     mobileAudioQuality: mobileAudioQuality ?? this.mobileAudioQuality,
     replayGainMode: replayGainMode ?? this.replayGainMode,
+    replayGainPreAmpDb: replayGainPreAmpDb ?? this.replayGainPreAmpDb,
     gaplessEnabled: gaplessEnabled ?? this.gaplessEnabled,
     adaptiveQuality: adaptiveQuality ?? this.adaptiveQuality,
     networkCondition: networkCondition ?? this.networkCondition,
@@ -291,6 +297,7 @@ class SettingsNotifier extends Notifier<SettingsState> {
   static const _kQuality = 'playback.quality';
   static const _kMobileQuality = 'playback.mobileQuality';
   static const _kReplayGain = 'playback.replayGain';
+  static const _kReplayGainPreAmp = 'playback.replayGainPreAmpDb';
   static const _kGapless = 'playback.gapless';
   static const _kAdaptiveQuality = 'playback.adaptiveQuality';
   static const _kNetworkCondition = 'playback.networkCondition';
@@ -343,6 +350,7 @@ class SettingsNotifier extends Notifier<SettingsState> {
     final map = await db.loadAllSettings();
     if (!ref.mounted) return;
     final volRaw = double.tryParse(map[_kVolume] ?? '') ?? 1.0;
+    final rgPreAmpRaw = double.tryParse(map[_kReplayGainPreAmp] ?? '') ?? 0.0;
     final capMbRaw = int.tryParse(map[_kDownloadCapMb] ?? '') ?? 4096;
     final displayRaw = int.tryParse(map[_kDiscordDisplay] ?? '') ?? 0;
     final activityRaw = int.tryParse(map[_kDiscordActivityType] ?? '') ?? 2;
@@ -362,6 +370,9 @@ class SettingsNotifier extends Notifier<SettingsState> {
           ? AudioQualityPreset.fromId(map[_kMobileQuality])
           : AudioQualityPreset.opus192,
       replayGainMode: ReplayGainMode.fromId(map[_kReplayGain]),
+      replayGainPreAmpDb: rgPreAmpRaw.isFinite
+          ? rgPreAmpRaw.clamp(-6.0, 6.0).toDouble()
+          : 0.0,
       gaplessEnabled: map[_kGapless] != 'false',
       adaptiveQuality: map[_kAdaptiveQuality] == 'true',
       networkCondition: _hasLiveNetworkCondition
@@ -468,6 +479,16 @@ class SettingsNotifier extends Notifier<SettingsState> {
   Future<void> setReplayGainMode(ReplayGainMode mode) async {
     state = state.copyWith(replayGainMode: mode);
     await ref.read(appDatabaseProvider).setSetting(_kReplayGain, mode.id);
+    if (!ref.mounted) return;
+    await ref.read(playbackControllerProvider).applyPlaybackPreferences();
+  }
+
+  Future<void> setReplayGainPreAmpDb(double db) async {
+    final clamped = db.isFinite ? db.clamp(-6.0, 6.0).toDouble() : 0.0;
+    state = state.copyWith(replayGainPreAmpDb: clamped);
+    await ref
+        .read(appDatabaseProvider)
+        .setSetting(_kReplayGainPreAmp, clamped.toStringAsFixed(1));
     if (!ref.mounted) return;
     await ref.read(playbackControllerProvider).applyPlaybackPreferences();
   }
@@ -1397,6 +1418,99 @@ final networkMonitorProvider = Provider<void>((ref) {
   });
 });
 
+/// Attaches Kikite's Android Auto browse/search delegate (Android) and Apple
+/// CarPlay + Siri media controller (iOS) on mobile platforms.
+final automotiveCoordinatorProvider = Provider<void>((ref) {
+  if (kIsWeb || Platform.environment.containsKey('FLUTTER_TEST')) return;
+  if (!Platform.isAndroid && !Platform.isIOS) return;
+
+  final logger = ref.read(appLoggerProvider);
+
+  Future<void> playTracks(
+    List<Track> tracks, {
+    int startIndex = 0,
+    bool shuffle = false,
+  }) async {
+    if (!ref.mounted || tracks.isEmpty) return;
+    final ctrl = ref.read(playbackControllerProvider);
+    await ctrl.playTracks(tracks, startIndex: startIndex, shuffle: shuffle);
+  }
+
+  Future<void> toggleFavoriteById(String trackId) async {
+    if (!ref.mounted || trackId.isEmpty) return;
+    final client = ref.read(subsonicClientProvider);
+    if (client == null) return;
+    final current = ref.read(playbackControllerProvider).state.currentTrack;
+    final wasStarred = current?.id == trackId && current!.starred.isNotEmpty;
+    try {
+      if (wasStarred) {
+        await client.unstar(id: trackId);
+      } else {
+        await client.star(id: trackId);
+      }
+    } catch (e) {
+      logger.warn('[automotive] Failed to toggle favorite for $trackId: $e');
+    }
+  }
+
+  Future<void> startSimilarMixById(String trackId) async {
+    if (!ref.mounted || trackId.isEmpty) return;
+    final client = ref.read(subsonicClientProvider);
+    if (client == null) return;
+    try {
+      final similar = await client.getSimilarSongs2(trackId, count: 25);
+      if (similar.isNotEmpty) {
+        await playTracks(similar);
+      }
+    } catch (e) {
+      logger.warn('[automotive] Failed to start similar mix for $trackId: $e');
+    }
+  }
+
+  if (Platform.isAndroid) {
+    final delegate = AndroidAutoBrowseDelegate(
+      getClient: () => ref.mounted ? ref.read(subsonicClientProvider) : null,
+      getServer: () => ref.mounted ? ref.read(activeServerProvider) : null,
+      getDownloads: () =>
+          ref.mounted ? ref.read(downloadManagerProvider) : null,
+      playTracks: playTracks,
+      isOffline: () =>
+          !ref.mounted || ref.read(subsonicClientProvider) == null,
+      onToggleFavorite: toggleFavoriteById,
+      onStartMix: startSimilarMixById,
+      getCurrentTrackId: () => ref.mounted
+          ? ref.read(playbackControllerProvider).state.currentTrack?.id
+          : null,
+      logger: logger,
+    );
+    MobileAudioPlayerService.attachSharedBrowseDelegate(delegate);
+    ref.onDispose(() {
+      MobileAudioPlayerService.attachSharedBrowseDelegate(null);
+    });
+  } else if (Platform.isIOS) {
+    final ctrl = ref.read(playbackControllerProvider);
+    final carplay = CarPlayService(
+      getClient: () => ref.mounted ? ref.read(subsonicClientProvider) : null,
+      getServer: () => ref.mounted ? ref.read(activeServerProvider) : null,
+      getDownloads: () =>
+          ref.mounted ? ref.read(downloadManagerProvider) : null,
+      playTracks: playTracks,
+      onToggleFavorite: (track) => toggleFavoriteById(track.id),
+      onToggleShuffle: () async {
+        if (!ref.mounted) return;
+        await ref.read(playbackControllerProvider).toggleShuffle();
+      },
+      onStartSimilarMix: (track) => startSimilarMixById(track.id),
+      isOffline: () =>
+          !ref.mounted || ref.read(subsonicClientProvider) == null,
+      playbackStateStream: ctrl.stream,
+      logger: logger,
+    );
+    carplay.init();
+    ref.onDispose(carplay.dispose);
+  }
+});
+
 final downloadManagerProvider = Provider<DownloadManager>((ref) {
   var disposed = false;
   final manager = DownloadManager(
@@ -1560,6 +1674,7 @@ final playbackControllerProvider = Provider<PlaybackController>((ref) {
     getQualityPreset: () => ref.read(settingsProvider).audioQuality,
     getMobileQualityPreset: () => ref.read(settingsProvider).mobileAudioQuality,
     getReplayGainMode: () => ref.read(settingsProvider).replayGainMode,
+    getReplayGainPreAmpDb: () => ref.read(settingsProvider).replayGainPreAmpDb,
     getGaplessEnabled: () => ref.read(settingsProvider).gaplessEnabled,
     getAdaptiveQuality: () => ref.read(settingsProvider).adaptiveQuality,
     getNetworkCondition: () => ref.read(settingsProvider).networkCondition,

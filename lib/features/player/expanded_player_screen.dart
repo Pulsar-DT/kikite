@@ -1280,7 +1280,7 @@ class _TrackMetaAndControls extends ConsumerWidget {
           const SizedBox(height: 10),
           _AmbientVisualizerBar(
             accentColor: dynAccent,
-            height: isWide ? 26 : 22,
+            height: isWide ? 34 : 26,
             barCount: isWide ? 28 : 20,
           ),
         ],
@@ -3017,7 +3017,7 @@ class _AmbientVisualizerBarState extends ConsumerState<_AmbientVisualizerBar>
     for (var i = 0; i < _displayBands.length; i++) {
       final target = active ? _targetBands[i] : 0.0;
       final current = _displayBands[i];
-      final alpha = target > current ? 0.42 : 0.18;
+      final alpha = target > current ? 0.72 : 0.24;
       var next = current + (target - current) * alpha;
       if (next < 0.004) next = 0.0;
       _displayBands[i] = next;
@@ -3428,7 +3428,7 @@ class _WideDockedSpecsBody extends ConsumerWidget {
                                 const SizedBox(height: AppTokens.spaceLg),
                                 _AmbientVisualizerBar(
                                   accentColor: dynamicAccent,
-                                  height: 30,
+                                  height: 38,
                                   barCount: 32,
                                 ),
                               ],
@@ -3642,7 +3642,7 @@ class _CompactDockedSpecsBody extends ConsumerWidget {
                 const SizedBox(height: 8),
                 _AmbientVisualizerBar(
                   accentColor: dynamicAccent,
-                  height: 20,
+                  height: 24,
                   barCount: 22,
                 ),
               ],

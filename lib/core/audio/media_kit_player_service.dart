@@ -70,6 +70,9 @@ class MediaKitPlayerService implements PlayerService {
   Duration _activeStartOffset = Duration.zero;
   RepeatMode _repeatMode = RepeatMode.off;
   ReplayGainMode _replayGainMode = ReplayGainMode.auto;
+  double _replayGainPreAmpDb = 0.0;
+  bool _preferAlbumReplayGain = false;
+  double _userVolume = 1.0;
   bool _gaplessEnabled = true;
   bool _suppressStreamEvents = false;
   bool _mutatingQueue = false;
@@ -80,8 +83,14 @@ class MediaKitPlayerService implements PlayerService {
   int? _lastLoggedPlaylistIndex;
   Future<void> Function(Duration position)? _onSeekBeforeOffset;
 
-  static const String _astatsFilter =
+  static const String _spectralFilter =
+      '@astats:lavfi=[astats=metadata=1:reset=1:length=0.04,'
+      'aspectralstats=win_size=1024:measure=centroid+spread+rolloff+flux+flatness]';
+  static const String _astatsOnlyFilter =
       '@astats:lavfi=[astats=metadata=1:reset=1:length=0.04]';
+  String _activeVisualizerFilter = _spectralFilter;
+  int _emptyVisualizerPolls = 0;
+  final VisualizerEnvelopeState _visualizerEnvelope = VisualizerEnvelopeState();
   static final List<double> _zeroVisualizerBands = List<double>.unmodifiable(
     List<double>.filled(24, 0.0),
   );
@@ -182,6 +191,9 @@ class MediaKitPlayerService implements PlayerService {
             '${playlist.index}/${playlist.medias.length}'
             '${uid != null ? ' (uid=$uid)' : ''}',
           );
+          if (!_mutatingQueue && playlist.index >= 0) {
+            unawaited(_applyReplayGainAndVolume(index: playlist.index));
+          }
         }
         if (!_indexController.isClosed) {
           _indexController.add(EngineIndexEvent(index: playlist.index, uid: uid));
@@ -314,7 +326,7 @@ class MediaKitPlayerService implements PlayerService {
   int get currentIndex => _player.state.playlist.index;
 
   @override
-  double get volume => (_player.state.volume / 100.0).clamp(0.0, 1.0);
+  double get volume => _userVolume;
 
   @override
   bool get isStreamSeekable =>
@@ -359,6 +371,7 @@ class MediaKitPlayerService implements PlayerService {
     } finally {
       _mutatingQueue = false;
       _syncActiveOffset(uid: sources[safeIdx].uid, index: safeIdx);
+      await _applyReplayGainAndVolume(index: safeIdx);
       if (switchingOffset) {
         _suppressStreamEvents = false;
         if (!_positionController.isClosed) _positionController.add(position);
@@ -512,10 +525,10 @@ class MediaKitPlayerService implements PlayerService {
       await _configureNetworkProperties(standby);
       await standby.setVolume(0.0);
       await standby.setPlaylistMode(_toPlaylistMode(_repeatMode));
-      await _setPlayerProperty(
+      await _applyReplayGainPropertiesOnly(
         standby,
-        'replaygain',
-        _replayGainMode == ReplayGainMode.auto ? 'track' : 'no',
+        index: safeIdx,
+        sourcesOverride: sources,
       );
       await _setPlayerProperty(
         standby,
@@ -523,7 +536,7 @@ class MediaKitPlayerService implements PlayerService {
         _gaplessEnabled ? 'yes' : 'no',
       );
       if (_visualizerEnabled) {
-        await _setPlayerProperty(standby, 'af', _astatsFilter);
+        await _setPlayerProperty(standby, 'af', _activeVisualizerFilter);
       }
       final playlist = Playlist(
         sources.map(_toMedia).toList(growable: false),
@@ -573,7 +586,6 @@ class MediaKitPlayerService implements PlayerService {
       }
 
       final activeStillPlaying = play && _player.state.playing;
-      final volPercent = _player.state.volume.clamp(0.0, 100.0);
       final oldPlayer = _player;
 
       _sources
@@ -582,7 +594,11 @@ class MediaKitPlayerService implements PlayerService {
       _rebuildOffsetMap(sources);
       _activeStartOffset = sources[safeIdx].startOffset;
 
-      await standby.setVolume(volPercent);
+      await _applyReplayGainAndVolume(
+        target: standby,
+        index: safeIdx,
+        sourcesOverride: sources,
+      );
       _player = standby;
       _bindPlayer(standby);
 
@@ -625,6 +641,7 @@ class MediaKitPlayerService implements PlayerService {
   @override
   Future<void> jumpToIndex(int index) async {
     if (index < 0 || index >= _player.state.playlist.medias.length) return;
+    await _applyReplayGainAndVolume(index: index);
     await _player.jump(index);
   }
 
@@ -653,8 +670,10 @@ class MediaKitPlayerService implements PlayerService {
   }
 
   @override
-  Future<void> setVolume(double volume01) =>
-      _player.setVolume((volume01.clamp(0.0, 1.0)) * 100.0);
+  Future<void> setVolume(double volume01) {
+    _userVolume = volume01.clamp(0.0, 1.0);
+    return _applyReplayGainAndVolume();
+  }
 
   @override
   Future<void> setRepeatMode(RepeatMode mode) {
@@ -664,6 +683,7 @@ class MediaKitPlayerService implements PlayerService {
 
   Future<void> _configureNetworkProperties(Player target) async {
     const props = <String, String>{
+      'volume-max': '200',
       'network-timeout': '15',
       'cache': 'yes',
       'demuxer-readahead-secs': '30',
@@ -715,10 +735,14 @@ class MediaKitPlayerService implements PlayerService {
     if (_visualizerEnabled == enabled) return;
     _visualizerEnabled = enabled;
     if (enabled) {
-      await _setPlayerProperty(_player, 'af', _astatsFilter);
+      _activeVisualizerFilter = _spectralFilter;
+      _emptyVisualizerPolls = 0;
+      _visualizerEnvelope.reset();
+      await _setPlayerProperty(_player, 'af', _activeVisualizerFilter);
       _startVisualizerTimer();
     } else {
       _stopVisualizerTimer();
+      _visualizerEnvelope.reset();
       await _setPlayerProperty(_player, 'af', '');
       if (!_visualizerController.isClosed) {
         _visualizerController.add(_zeroVisualizerBands);
@@ -729,7 +753,7 @@ class MediaKitPlayerService implements PlayerService {
   void _startVisualizerTimer() {
     _visualizerTimer?.cancel();
     _visualizerTimer = Timer.periodic(
-      const Duration(milliseconds: 33),
+      const Duration(milliseconds: 25),
       (_) => unawaited(_pollVisualizerSample()),
     );
   }
@@ -747,6 +771,7 @@ class MediaKitPlayerService implements PlayerService {
       return;
     }
     if (!_player.state.playing) {
+      _visualizerEnvelope.reset();
       _visualizerController.add(_zeroVisualizerBands);
       return;
     }
@@ -755,14 +780,24 @@ class MediaKitPlayerService implements PlayerService {
       final raw = await _getPlayerProperty(_player, 'af-metadata/astats');
       if (!_visualizerEnabled || _visualizerController.isClosed) return;
       if (raw.isEmpty) {
+        _emptyVisualizerPolls++;
+        // If bundled libmpv lacks `aspectralstats`, fall back cleanly to `astats` only.
+        if (_activeVisualizerFilter == _spectralFilter &&
+            _emptyVisualizerPolls >= 8) {
+          _activeVisualizerFilter = _astatsOnlyFilter;
+          _emptyVisualizerPolls = 0;
+          await _setPlayerProperty(_player, 'af', _activeVisualizerFilter);
+        }
         _visualizerController.add(_zeroVisualizerBands);
         return;
       }
+      _emptyVisualizerPolls = 0;
       final decoded = jsonDecode(raw);
       if (decoded is Map<String, dynamic>) {
         final bands = computeVisualizerBandsFromAstats(
           decoded,
           tick: _visualizerTick++,
+          envelope: _visualizerEnvelope,
         );
         if (!_visualizerController.isClosed) {
           _visualizerController.add(bands);
@@ -788,101 +823,240 @@ class MediaKitPlayerService implements PlayerService {
     return parsed;
   }
 
-  static double _normalizeDbLevel(double? db) {
-    if (db == null || !db.isFinite || db <= -60.0) return 0.0;
-    return ((db + 60.0) / 57.0).clamp(0.0, 1.0);
+  static double _logFreqPos(double hz) {
+    const minHz = 55.0;
+    const maxHz = 14000.0;
+    final clamped = hz.clamp(minHz, maxHz);
+    return (math.log(clamped / minHz) / math.log(maxHz / minHz)).clamp(0.0, 1.0);
   }
 
-  /// Converts libmpv `af-metadata/astats` JSON fields into [bandCount]
-  /// normalized (`0.0..1.0`) visualizer levels.
+  /// Converts libmpv `af-metadata/astats` (+ optional `aspectralstats`) JSON
+  /// fields into [bandCount] normalized (`0.0..1.0`) visualizer levels with
+  /// adaptive auto-gain, beat onset detection, and frequency-domain shaping.
   @visibleForTesting
   static List<double> computeVisualizerBandsFromAstats(
     Map<String, dynamic> meta, {
     int bandCount = 24,
     int tick = 0,
+    VisualizerEnvelopeState? envelope,
   }) {
     if (bandCount <= 0) return const [];
-    final overallRms = _normalizeDbLevel(
-      _parseNumericStat(meta['lavfi.astats.Overall.RMS_level']),
-    );
-    final overallPeak = _normalizeDbLevel(
-      _parseNumericStat(meta['lavfi.astats.Overall.Peak_level']),
-    );
-    if (overallRms < 0.005 && overallPeak < 0.005) {
+    final rmsDb = _parseNumericStat(meta['lavfi.astats.Overall.RMS_level']);
+    final peakDb = _parseNumericStat(meta['lavfi.astats.Overall.Peak_level']);
+    if ((rmsDb == null || rmsDb <= -58.0) &&
+        (peakDb == null || peakDb <= -55.0)) {
+      envelope?.decayTowardsSilence();
       return List<double>.filled(bandCount, 0.0);
     }
 
-    final leftRmsRaw = _parseNumericStat(meta['lavfi.astats.1.RMS_level']);
-    final rightRmsRaw = _parseNumericStat(meta['lavfi.astats.2.RMS_level']);
-    final leftPeakRaw = _parseNumericStat(meta['lavfi.astats.1.Peak_level']);
-    final rightPeakRaw = _parseNumericStat(meta['lavfi.astats.2.Peak_level']);
+    final effRmsDb = rmsDb ?? (peakDb! - 6.0);
+    final effPeakDb = peakDb ?? (effRmsDb + 4.0);
 
-    final leftRms =
-        leftRmsRaw != null ? _normalizeDbLevel(leftRmsRaw) : overallRms;
-    final rightRms =
-        rightRmsRaw != null ? _normalizeDbLevel(rightRmsRaw) : overallRms;
-    final leftPeak =
-        leftPeakRaw != null ? _normalizeDbLevel(leftPeakRaw) : overallPeak;
-    final rightPeak =
-        rightPeakRaw != null ? _normalizeDbLevel(rightPeakRaw) : overallPeak;
+    // Adaptive auto-gain so mastered music (-16..-6 dB) uses the full 0..1 range
+    // instead of hovering flat near 0.85.
+    final env = envelope;
+    final double floorDb;
+    final double ceilDb;
+    final double onset;
+    if (env != null) {
+      final sample = env.update(effRmsDb, effPeakDb);
+      floorDb = sample.floorDb;
+      ceilDb = sample.ceilDb;
+      onset = sample.onset;
+    } else {
+      floorDb = -42.0;
+      ceilDb = -2.0;
+      onset = ((effPeakDb - effRmsDb - 4.0) / 10.0).clamp(0.0, 1.0);
+    }
 
-    final zcr1 =
-        _parseNumericStat(meta['lavfi.astats.1.Zero_crossings_rate']) ?? 0.05;
-    final zcr2 =
-        _parseNumericStat(meta['lavfi.astats.2.Zero_crossings_rate']) ?? zcr1;
-    final avgZcr = ((zcr1 + zcr2) * 0.5).clamp(0.0, 0.5);
-    final brightness = (avgZcr / 0.18).clamp(0.0, 1.0);
-    final entropy =
-        (_parseNumericStat(meta['lavfi.astats.Overall.Entropy']) ?? 0.65)
-            .clamp(0.15, 1.0);
-    final flatFactor =
-        (_parseNumericStat(meta['lavfi.astats.Overall.Flat_factor']) ?? 0.0)
-            .clamp(0.0, 10.0);
-    final transient = (overallPeak - overallRms).clamp(0.0, 1.0);
-    final punch = (transient * 1.6 + (flatFactor > 0 ? 0.06 : 0.0)).clamp(
-      0.0,
-      0.45,
-    );
+    final span = math.max(10.0, ceilDb - floorDb);
+    final normRms = ((effRmsDb - floorDb) / span).clamp(0.0, 1.0);
+    final normPeak = ((effPeakDb - floorDb) / span).clamp(0.0, 1.0);
+    final crest = ((effPeakDb - effRmsDb) / 14.0).clamp(0.0, 1.0);
+
+    // Power curve expands quiet-vs-loud contrast and beat transients.
+    final baseDrive = math
+        .pow((normRms * 0.52 + normPeak * 0.48).clamp(0.0, 1.0), 1.55)
+        .toDouble();
+    final energy = (baseDrive * 0.88 + onset * 0.48).clamp(0.0, 1.0);
+
+    final leftRmsDb = _parseNumericStat(meta['lavfi.astats.1.RMS_level']);
+    final rightRmsDb = _parseNumericStat(meta['lavfi.astats.2.RMS_level']);
+    final stereoTilt = (leftRmsDb != null && rightRmsDb != null)
+        ? ((rightRmsDb - leftRmsDb) / 12.0).clamp(-0.35, 0.35)
+        : 0.0;
+
+    // Real FFT frequency statistics from `aspectralstats` when available.
+    final centroid1 = _parseNumericStat(meta['lavfi.aspectralstats.1.centroid']);
+    final centroid2 = _parseNumericStat(meta['lavfi.aspectralstats.2.centroid']);
+    final spread1 = _parseNumericStat(meta['lavfi.aspectralstats.1.spread']);
+    final rolloff1 = _parseNumericStat(meta['lavfi.aspectralstats.1.rolloff']);
+    final flux1 = _parseNumericStat(meta['lavfi.aspectralstats.1.flux']);
+    final flatness1 = _parseNumericStat(meta['lavfi.aspectralstats.1.flatness']);
+
+    final hasSpectral = centroid1 != null || centroid2 != null;
+    final double centroidPos;
+    final double spreadWidth;
+    final double rolloffPos;
+    final double fluxBoost;
+    final double airLift;
+
+    if (hasSpectral) {
+      final centroidHz = (centroid1 != null && centroid2 != null)
+          ? (centroid1 + centroid2) * 0.5
+          : (centroid1 ?? centroid2!);
+      centroidPos = _logFreqPos(centroidHz);
+      final spreadHz = (spread1 ?? 1400.0).clamp(200.0, 8000.0);
+      spreadWidth = (0.14 + (spreadHz / 8000.0) * 0.28).clamp(0.14, 0.42);
+      rolloffPos = rolloff1 != null
+          ? _logFreqPos(rolloff1).clamp(centroidPos + 0.08, 1.0)
+          : 0.92;
+      fluxBoost = ((flux1 ?? 0.0) * 9.0).clamp(0.0, 0.55);
+      airLift = ((flatness1 ?? 0.05) * 2.2).clamp(0.0, 0.45);
+    } else {
+      final zcr1 =
+          _parseNumericStat(meta['lavfi.astats.1.Zero_crossings_rate']) ?? 0.05;
+      final zcr2 =
+          _parseNumericStat(meta['lavfi.astats.2.Zero_crossings_rate']) ?? zcr1;
+      final avgZcr = ((zcr1 + zcr2) * 0.5).clamp(0.0, 0.45);
+      centroidPos = (0.12 + (avgZcr / 0.22) * 0.72).clamp(0.12, 0.86);
+      spreadWidth = 0.24;
+      rolloffPos = (centroidPos + 0.30).clamp(0.45, 0.98);
+      fluxBoost = onset * 0.40;
+      airLift = (avgZcr * 1.4).clamp(0.0, 0.35);
+    }
 
     final bands = List<double>.filled(bandCount, 0.0);
-    final phase = tick * 0.22;
+    final phase = tick * 0.28;
     for (var i = 0; i < bandCount; i++) {
       final norm = bandCount == 1 ? 0.5 : i / (bandCount - 1);
-      final channelRms = leftRms * (1.0 - norm) + rightRms * norm;
-      final channelPeak = leftPeak * (1.0 - norm) + rightPeak * norm;
-      final baseEnergy = channelRms * 0.62 + channelPeak * 0.38;
 
-      final lowWeight =
-          math.max(0.0, 1.0 - norm * 2.2) * (1.0 - brightness * 0.35);
-      final midWeight = math.sin(norm * math.pi);
-      final highWeight =
-          math.max(0.0, (norm - 0.5) * 2.0) * (0.45 + brightness * 0.65);
-      final spectralShape =
-          (0.42 + lowWeight * 0.32 + midWeight * 0.38 + highWeight * 0.34)
-              .clamp(0.35, 1.15);
+      // Primary frequency-domain bell centered at real spectral centroid.
+      final dist = (norm - centroidPos) / spreadWidth;
+      final spectralPeak = math.exp(-0.5 * dist * dist);
 
-      final ripple =
-          0.90 +
-          0.10 *
-              entropy *
-              math.sin(phase + i * 0.95 + brightness * 4.0) *
-              math.cos(i * 0.55 - phase * 0.6);
+      // Roll off high bars smoothly above the real spectral rolloff frequency.
+      final aboveRolloff = norm > rolloffPos
+          ? math.exp(-4.5 * (norm - rolloffPos))
+          : 1.0;
 
-      final level =
-          (baseEnergy * spectralShape * ripple +
-                  punch * (0.35 + 0.65 * midWeight))
-              .clamp(0.0, 1.0);
-      bands[i] = level;
+      // Sub-bass kick punch on the lowest bars driven by beat onset & crest.
+      final bassMask = math.max(0.0, 1.0 - norm * 3.4);
+      final bassPunch = bassMask * (onset * 0.72 + crest * 0.34);
+
+      // Treble / hi-hat sparkle on upper bars driven by spectral flatness & flux.
+      final trebleMask = math.max(0.0, (norm - 0.58) / 0.42);
+      final trebleEnergy = trebleMask * (airLift * 0.65 + fluxBoost * 0.45);
+
+      // Subtle stereo balance across left/right bars.
+      final stereoGain = 1.0 + stereoTilt * (norm * 2.0 - 1.0);
+
+      // Fine harmonic micro-variation so adjacent bars separate crisply.
+      final shimmer =
+          0.86 +
+          0.14 *
+              math.sin(phase + i * 1.15 + centroidPos * 6.0) *
+              math.cos(i * 0.65 - phase * 0.5);
+
+      final shaped =
+          ((0.08 + spectralPeak * 0.92) * aboveRolloff * energy +
+              bassPunch +
+              spectralPeak * fluxBoost * 0.48 +
+              trebleEnergy) *
+          stereoGain *
+          shimmer;
+
+      bands[i] = shaped.clamp(0.0, 1.0);
     }
     return bands;
   }
 
+  String get _nativeReplayGainMode =>
+      (_replayGainMode == ReplayGainMode.album ||
+              (_replayGainMode == ReplayGainMode.auto &&
+                  _preferAlbumReplayGain))
+          ? 'album'
+          : 'track';
+
+  Future<void> _applyReplayGainPropertiesOnly(
+    Player player, {
+    int? index,
+    List<PlaybackTrackSource>? sourcesOverride,
+  }) async {
+    final srcs = sourcesOverride ?? _sources;
+    final idx = index ?? player.state.playlist.index;
+    final track = (idx >= 0 && idx < srcs.length) ? srcs[idx].track : null;
+
+    if (_replayGainMode == ReplayGainMode.off) {
+      await _setPlayerProperty(player, 'replaygain', 'no');
+      return;
+    }
+    if (track != null && track.replayGain.hasAny) {
+      await _setPlayerProperty(player, 'replaygain', 'no');
+      return;
+    }
+    await _setPlayerProperty(player, 'replaygain', _nativeReplayGainMode);
+    await _setPlayerProperty(
+      player,
+      'replaygain-preamp',
+      _replayGainPreAmpDb.toStringAsFixed(1),
+    );
+  }
+
+  Future<void> _applyReplayGainAndVolume({
+    Player? target,
+    int? index,
+    List<PlaybackTrackSource>? sourcesOverride,
+  }) async {
+    final player = target ?? _player;
+    final srcs = sourcesOverride ?? _sources;
+    final idx = index ?? player.state.playlist.index;
+    final track = (idx >= 0 && idx < srcs.length) ? srcs[idx].track : null;
+
+    if (_replayGainMode == ReplayGainMode.off) {
+      await _setPlayerProperty(player, 'replaygain', 'no');
+      await player.setVolume((_userVolume * 100.0).clamp(0.0, 100.0));
+      return;
+    }
+
+    if (track != null && track.replayGain.hasAny) {
+      final rgScale = computeReplayGainScale(
+        track.replayGain,
+        _replayGainMode,
+        preferAlbum: _preferAlbumReplayGain,
+        preAmpDb: _replayGainPreAmpDb,
+        maxScale: 2.0,
+      );
+      await _setPlayerProperty(player, 'replaygain', 'no');
+      final effectiveVol = (_userVolume * 100.0 * rgScale).clamp(0.0, 200.0);
+      await player.setVolume(effectiveVol);
+      return;
+    }
+
+    await _setPlayerProperty(player, 'replaygain', _nativeReplayGainMode);
+    await _setPlayerProperty(
+      player,
+      'replaygain-preamp',
+      _replayGainPreAmpDb.toStringAsFixed(1),
+    );
+    await player.setVolume((_userVolume * 100.0).clamp(0.0, 100.0));
+  }
+
   @override
-  Future<void> setReplayGain(ReplayGainMode mode) {
+  Future<void> setReplayGain(
+    ReplayGainMode mode, {
+    double preAmpDb = 0.0,
+    bool preferAlbum = false,
+  }) {
     _replayGainMode = mode;
-    final val = mode == ReplayGainMode.auto ? 'track' : 'no';
-    _logInfo('[media_kit] ReplayGain property -> $val (mode=${mode.id})');
-    return _setPlayerProperty(_player, 'replaygain', val);
+    _replayGainPreAmpDb = preAmpDb.isFinite ? preAmpDb.clamp(-6.0, 6.0) : 0.0;
+    _preferAlbumReplayGain = preferAlbum;
+    _logInfo(
+      '[media_kit] ReplayGain -> mode=${mode.id}, '
+      'preAmp=${_replayGainPreAmpDb.toStringAsFixed(1)}dB, '
+      'preferAlbum=$_preferAlbumReplayGain',
+    );
+    return _applyReplayGainAndVolume();
   }
 
   @override
@@ -924,5 +1098,71 @@ class MediaKitPlayerService implements PlayerService {
     await _bitrateController.close();
     await _visualizerController.close();
     await _player.dispose();
+  }
+}
+
+/// Adaptive auto-gain + beat onset tracker for real-time audio visualization.
+///
+/// Tracks rolling floor/ceiling dB bounds over the recent ~2.5 seconds so
+/// heavily mastered tracks (-14..-6 dBFS) animate across the full `0..1` bar
+/// range instead of hovering flat near the top.
+@visibleForTesting
+class VisualizerEnvelopeState {
+  double _floorDb = -40.0;
+  double _ceilDb = -4.0;
+  double _emaRmsDb = -24.0;
+  bool _initialized = false;
+
+  void reset() {
+    _floorDb = -40.0;
+    _ceilDb = -4.0;
+    _emaRmsDb = -24.0;
+    _initialized = false;
+  }
+
+  void decayTowardsSilence() {
+    _floorDb = _floorDb * 0.92 + (-45.0) * 0.08;
+    _ceilDb = _ceilDb * 0.92 + (-12.0) * 0.08;
+    _emaRmsDb = _emaRmsDb * 0.85 + (-55.0) * 0.15;
+  }
+
+  ({double floorDb, double ceilDb, double onset}) update(
+    double rmsDb,
+    double peakDb,
+  ) {
+    if (!_initialized) {
+      _initialized = true;
+      _emaRmsDb = rmsDb;
+      _floorDb = math.max(-55.0, rmsDb - 14.0);
+      _ceilDb = math.min(0.0, math.max(peakDb, rmsDb + 6.0));
+    }
+
+    // Beat onset: positive jump above recent ~150ms RMS average.
+    final deltaDb = rmsDb - _emaRmsDb;
+    final onset = (deltaDb / 4.5).clamp(0.0, 1.0);
+    _emaRmsDb += deltaDb * (deltaDb > 0 ? 0.28 : 0.14);
+
+    // Track dynamic floor: drop quickly for quiet passages, drift up slowly
+    // during sustained loud sections so beats stay punchy.
+    final targetFloor = math.max(-55.0, rmsDb - 11.0);
+    if (targetFloor < _floorDb) {
+      _floorDb += (targetFloor - _floorDb) * 0.25;
+    } else {
+      _floorDb += (targetFloor - _floorDb) * 0.035;
+    }
+
+    // Track ceiling: snap up on loud peaks, relax slowly toward active level.
+    final targetCeil = math.min(0.0, math.max(peakDb, rmsDb + 4.0));
+    if (targetCeil > _ceilDb) {
+      _ceilDb += (targetCeil - _ceilDb) * 0.45;
+    } else {
+      _ceilDb += (targetCeil - _ceilDb) * 0.025;
+    }
+
+    if (_ceilDb - _floorDb < 10.0) {
+      _floorDb = math.max(-58.0, _ceilDb - 10.0);
+    }
+
+    return (floorDb: _floorDb, ceilDb: _ceilDb, onset: onset);
   }
 }

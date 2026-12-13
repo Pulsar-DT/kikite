@@ -291,6 +291,7 @@ class _KikiteAppState extends ConsumerState<KikiteApp> {
     final hasTrack = ref.watch(playbackProvider.select((s) => s.hasTrack));
     ref.watch(desktopCoordinatorProvider);
     ref.watch(networkMonitorProvider);
+    ref.watch(automotiveCoordinatorProvider);
     ref.watch(lyricsPreloaderProvider);
     final theme = buildAppTheme(themePrefs.$1, themePrefs.$2);
 

@@ -38,6 +38,12 @@ dependencies:
   audio_service: ^0.18.19
   audio_session: ^0.2.4
   flutter_chrome_cast: ^2.0.0
+  # Maintained Finamp fork of flutter_carplay (fixes URI decoding, SF Symbols,
+  # custom Now Playing buttons, list item reuse, and trailing nav buttons).
+  flutter_carplay:
+    git:
+      url: https://github.com/finamp-app/flutter_carplay.git
+      ref: c1bd562a83791c12b681d2161ce77d8af58b34de
 
 dev_dependencies:
   flutter_test:

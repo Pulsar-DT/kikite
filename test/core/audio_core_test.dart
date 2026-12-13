@@ -7,7 +7,6 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:kikite/core/api/subsonic_auth.dart';
 import 'package:kikite/core/api/subsonic_models.dart';
 import 'package:kikite/core/audio/media_kit_player_service.dart';
-import 'package:kikite/core/audio/mobile_audio_player_service.dart';
 import 'package:kikite/core/audio/playback_controller.dart';
 import 'package:kikite/core/audio/playback_quality.dart';
 import 'package:kikite/core/audio/queue_engine.dart';
@@ -23,11 +22,13 @@ Track _track(
   int duration = 200,
   String suffix = 'flac',
   int bitRate = 1024,
+  String albumId = '',
 }) => Track(
   id: id,
   title: 'Track $id',
   artist: 'Artist',
   album: 'Album',
+  albumId: albumId,
   duration: duration,
   suffix: suffix,
   bitRate: bitRate,
@@ -690,6 +691,156 @@ void main() {
         ),
         closeTo(0.5, 0.0001),
       );
+    });
+
+    test('supports all 4 ReplayGainMode values (off, track, album, auto)', () {
+      expect(ReplayGainMode.fromId('off'), ReplayGainMode.off);
+      expect(ReplayGainMode.fromId('track'), ReplayGainMode.track);
+      expect(ReplayGainMode.fromId('album'), ReplayGainMode.album);
+      expect(ReplayGainMode.fromId('auto'), ReplayGainMode.auto);
+      expect(ReplayGainMode.fromId('unknown'), ReplayGainMode.auto);
+
+      const both = ReplayGainInfo(trackGain: -6.0, albumGain: -12.0);
+      expect(computeReplayGainScale(both, ReplayGainMode.off), 1.0);
+      expect(
+        computeReplayGainScale(both, ReplayGainMode.track, preferAlbum: true),
+        closeTo(0.5012, 0.001),
+      );
+      expect(
+        computeReplayGainScale(both, ReplayGainMode.album, preferAlbum: false),
+        closeTo(0.2512, 0.001),
+      );
+      expect(
+        computeReplayGainScale(both, ReplayGainMode.auto, preferAlbum: false),
+        closeTo(0.5012, 0.001),
+      );
+      expect(
+        computeReplayGainScale(both, ReplayGainMode.auto, preferAlbum: true),
+        closeTo(0.2512, 0.001),
+      );
+
+      // Fallbacks when explicit mode lacks its preferred tag
+      const albumOnly = ReplayGainInfo(albumGain: -6.0);
+      expect(
+        computeReplayGainScale(albumOnly, ReplayGainMode.track),
+        closeTo(0.5012, 0.001),
+      );
+      const trackOnly = ReplayGainInfo(trackGain: -6.0);
+      expect(
+        computeReplayGainScale(trackOnly, ReplayGainMode.album),
+        closeTo(0.5012, 0.001),
+      );
+    });
+
+    test('applies positive/negative preAmpDb, peak guard, and desktop maxScale boost', () {
+      const info = ReplayGainInfo(trackGain: -6.0);
+      // -6 dB + 6 dB pre-amp = 0 dB -> 1.0
+      expect(
+        computeReplayGainScale(info, ReplayGainMode.track, preAmpDb: 6.0),
+        closeTo(1.0, 0.0001),
+      );
+      // -6 dB - 6 dB pre-amp = -12 dB -> ~0.2512
+      expect(
+        computeReplayGainScale(info, ReplayGainMode.track, preAmpDb: -6.0),
+        closeTo(0.2512, 0.001),
+      );
+
+      // Desktop boost with maxScale: 2.0
+      const quiet = ReplayGainInfo(trackGain: 3.0);
+      // +3 dB + 3 dB = +6 dB -> ~1.9953 (under maxScale 2.0)
+      expect(
+        computeReplayGainScale(
+          quiet,
+          ReplayGainMode.track,
+          preAmpDb: 3.0,
+          maxScale: 2.0,
+        ),
+        closeTo(1.9953, 0.001),
+      );
+      // +3 dB + 6 dB = +9 dB -> ~2.818, clamped to maxScale 2.0
+      expect(
+        computeReplayGainScale(
+          quiet,
+          ReplayGainMode.track,
+          preAmpDb: 6.0,
+          maxScale: 2.0,
+        ),
+        2.0,
+      );
+
+      // Anti-clipping peak guard still wins over positive boost
+      const quietWithPeak = ReplayGainInfo(trackGain: 6.0, trackPeak: 0.8);
+      // 10^(6/20) ~= 1.995, but 1.0 / 0.8 = 1.25 prevents clipping
+      expect(
+        computeReplayGainScale(
+          quietWithPeak,
+          ReplayGainMode.track,
+          maxScale: 2.0,
+        ),
+        closeTo(1.25, 0.0001),
+      );
+    });
+
+    test('PlaybackController auto-selects preferAlbum for sequential album playback only', () async {
+      final fake = FakePlayerService();
+      var rgMode = ReplayGainMode.auto;
+      var preAmpDb = 1.5;
+      final ctrl = PlaybackController(
+        player: fake,
+        queueEngine: QueueEngine(random: Random(5)),
+        getServer: () => _testServer,
+        getClient: () => null,
+        getQualityPreset: () => AudioQualityPreset.max,
+        getReplayGainMode: () => rgMode,
+        getReplayGainPreAmpDb: () => preAmpDb,
+        getGaplessEnabled: () => true,
+      );
+
+      // Sequential album queue -> preferAlbum == true
+      await ctrl.playTracks([
+        _track('a1', albumId: 'alb-1'),
+        _track('a2', albumId: 'alb-1'),
+        _track('a3', albumId: 'alb-1'),
+      ]);
+      expect(fake.replayGainMode, ReplayGainMode.auto);
+      expect(fake.replayGainPreAmpDb, 1.5);
+      expect(fake.preferAlbumReplayGain, isTrue);
+
+      // Shuffling disables album ReplayGain preference
+      await ctrl.toggleShuffle();
+      expect(fake.preferAlbumReplayGain, isFalse);
+
+      // Unshuffling restores album ReplayGain preference
+      await ctrl.toggleShuffle();
+      expect(fake.preferAlbumReplayGain, isTrue);
+
+      // Mixed-album queue -> preferAlbum == false
+      await ctrl.playTracks([
+        _track('m1', albumId: 'alb-1'),
+        _track('m2', albumId: 'alb-2'),
+        _track('m3', albumId: 'alb-3'),
+      ]);
+      expect(fake.preferAlbumReplayGain, isFalse);
+
+      // Transitioning from single track into sequential album segment
+      await ctrl.playTracks([
+        _track('x1', albumId: 'alb-solo'),
+        _track('y1', albumId: 'alb-pair'),
+        _track('y2', albumId: 'alb-pair'),
+      ]);
+      expect(fake.preferAlbumReplayGain, isFalse);
+      await ctrl.next();
+      expect(fake.preferAlbumReplayGain, isTrue);
+
+      // Updating pre-amp and mode propagates via applyPlaybackPreferences
+      rgMode = ReplayGainMode.album;
+      preAmpDb = -2.5;
+      await ctrl.applyPlaybackPreferences();
+      expect(fake.replayGainMode, ReplayGainMode.album);
+      expect(fake.replayGainPreAmpDb, -2.5);
+
+      await ctrl.dispose();
+      await fake.dispose();
     });
   });
 

@@ -101,7 +101,11 @@ abstract class PlayerService {
   Future<void> seek(Duration position);
   Future<void> setVolume(double volume01);
   Future<void> setRepeatMode(RepeatMode mode);
-  Future<void> setReplayGain(ReplayGainMode mode);
+  Future<void> setReplayGain(
+    ReplayGainMode mode, {
+    double preAmpDb = 0.0,
+    bool preferAlbum = false,
+  });
   Future<void> setGapless(bool enabled);
   Future<void> setVisualizerEnabled(bool enabled) async {}
 

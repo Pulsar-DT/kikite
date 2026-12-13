@@ -110,6 +110,7 @@ class PlaybackController {
     required this._getQualityPreset,
     AudioQualityPreset Function()? getMobileQualityPreset,
     required this._getReplayGainMode,
+    double Function()? getReplayGainPreAmpDb,
     required this._getGaplessEnabled,
     bool Function()? getAdaptiveQuality,
     NetworkCondition Function()? getNetworkCondition,
@@ -135,6 +136,7 @@ class PlaybackController {
     this.stallWatchdogTimeout = const Duration(seconds: 14),
     this._onStateChanged,
   }) : _getMobileQualityPreset = getMobileQualityPreset ?? _defaultMobileQuality,
+       _getReplayGainPreAmpDb = getReplayGainPreAmpDb ?? _defaultZero,
        _getAdaptiveQuality = getAdaptiveQuality ?? _defaultFalse,
        _getNetworkCondition = getNetworkCondition ?? _defaultWifi,
        _getAutoExtendEnabled = getAutoExtendEnabled ?? _defaultFalse,
@@ -155,6 +157,7 @@ class PlaybackController {
 
   static bool _defaultFalse() => false;
   static bool _defaultTrue() => true;
+  static double _defaultZero() => 0.0;
   static AudioQualityPreset _defaultMobileQuality() => AudioQualityPreset.opus192;
   static NetworkCondition _defaultWifi() => NetworkCondition.wifi;
 
@@ -166,6 +169,7 @@ class PlaybackController {
   final AudioQualityPreset Function() _getQualityPreset;
   final AudioQualityPreset Function() _getMobileQualityPreset;
   final ReplayGainMode Function() _getReplayGainMode;
+  final double Function() _getReplayGainPreAmpDb;
   final bool Function() _getGaplessEnabled;
   final bool Function() _getAdaptiveQuality;
   final NetworkCondition Function() _getNetworkCondition;
@@ -607,6 +611,7 @@ class PlaybackController {
         await _player.play();
       }
     });
+    await _syncReplayGain(nextQueue);
   }
 
   /// Plays a list of tracks replacing the active queue.
@@ -916,6 +921,7 @@ class PlaybackController {
     for (final src in appendedSources) {
       await _player.appendSource(src);
     }
+    await _syncReplayGain();
   }
 
   /// Inserts [tracks] immediately after the current track without interrupting active playback.
@@ -977,6 +983,7 @@ class PlaybackController {
     for (var offset = 0; offset < insertedSources.length; offset++) {
       await _player.insertSource(insertStart + offset, insertedSources[offset]);
     }
+    await _syncReplayGain();
   }
 
   /// Removes item at [index] without disturbing other playing tracks.
@@ -1026,6 +1033,7 @@ class PlaybackController {
         await _player.jumpToIndex(res.state.currentIndex);
       }
     });
+    await _syncReplayGain();
     _maybeAutoExtend();
   }
 
@@ -1040,6 +1048,7 @@ class PlaybackController {
     await _runSuppressedIndexSync(
       () => _player.moveSource(oldIndex, newIndex),
     );
+    await _syncReplayGain();
   }
 
   /// Clears everything after the current track without interrupting playback.
@@ -1054,6 +1063,7 @@ class PlaybackController {
       '[queue] Cleared up-next after index=$curIdx (remaining=${res.state.items.length})',
     );
     await _runSuppressedIndexSync(() => _player.clearAfter(curIdx));
+    await _syncReplayGain();
   }
 
   /// Toggles shuffle while keeping the currently playing track uninterrupted.
@@ -1117,6 +1127,7 @@ class PlaybackController {
         built.queue.currentIndex,
       ),
     );
+    await _syncReplayGain();
   }
 
   Future<void> cycleRepeatMode() async {
@@ -1140,7 +1151,9 @@ class PlaybackController {
     await _applyEngineSettings();
     _logger?.info(
       '[player] Applied preferences '
-      '(replayGain=${_getReplayGainMode().id}, gapless=${_getGaplessEnabled()}, '
+      '(replayGain=${_getReplayGainMode().id}, '
+      'preAmp=${_getReplayGainPreAmpDb().toStringAsFixed(1)}dB, '
+      'gapless=${_getGaplessEnabled()}, '
       'qualityChanged=$qualityChanged)',
     );
     if (qualityChanged && _state.queue.items.isNotEmpty) {
@@ -1492,6 +1505,7 @@ class PlaybackController {
     await _runSuppressedIndexSync(
       () => _player.jumpToIndex(nextQueue.currentIndex),
     );
+    await _syncReplayGain(nextQueue);
   }
 
   void _onEngineIndexChanged(EngineIndexEvent event) {
@@ -1549,6 +1563,7 @@ class PlaybackController {
       ),
     );
     _markQueueDirtyAndScheduleSync();
+    unawaited(_syncReplayGain(nextQueue));
     _maybeAutoExtend();
   }
 
@@ -1793,9 +1808,33 @@ class PlaybackController {
     }
   }
 
+  bool _shouldPreferAlbumReplayGain([QueueState? queue]) {
+    final q = queue ?? _state.queue;
+    if (q.shuffled) return false;
+    final idx = q.currentIndex;
+    if (idx < 0 || idx >= q.items.length) return false;
+    final albumId = q.items[idx].track.albumId.trim();
+    if (albumId.isEmpty) return false;
+    final prevMatch =
+        idx > 0 && q.items[idx - 1].track.albumId.trim() == albumId;
+    final nextMatch =
+        idx + 1 < q.items.length &&
+        q.items[idx + 1].track.albumId.trim() == albumId;
+    return prevMatch || nextMatch;
+  }
+
+  Future<void> _syncReplayGain([QueueState? queue]) {
+    if (_disposed || _isCasting) return Future.value();
+    return _player.setReplayGain(
+      _getReplayGainMode(),
+      preAmpDb: _getReplayGainPreAmpDb(),
+      preferAlbum: _shouldPreferAlbumReplayGain(queue),
+    );
+  }
+
   Future<void> _applyEngineSettings() async {
     await _player.setRepeatMode(_state.queue.repeatMode);
-    await _player.setReplayGain(_getReplayGainMode());
+    await _syncReplayGain();
     await _player.setGapless(_getGaplessEnabled());
   }
 
@@ -2223,6 +2262,7 @@ class PlaybackController {
           }
         }
       });
+      await _syncReplayGain(restored);
       if (_disposed || _serverEpoch != epoch) return false;
       _logger?.info(
         '[queue] Loaded server playQueue (${pq.entries.length} track(s), '

@@ -1,6 +1,5 @@
 import 'dart:async';
 import 'dart:io';
-import 'dart:math' as math;
 import 'dart:ui' show Color;
 
 import 'package:audio_service/audio_service.dart' as asvc;
@@ -11,52 +10,12 @@ import 'package:just_audio/just_audio.dart' as ja;
 import '../api/subsonic_auth.dart';
 import '../api/subsonic_models.dart';
 import '../logging/app_logger.dart';
+import '../mobile/android_auto_service.dart';
 import 'playback_quality.dart';
 import 'player_service.dart';
 import 'queue_engine.dart';
 
-/// Computes a linear volume multiplier from ReplayGain metadata.
-///
-/// Returns `1.0` when [mode] is [ReplayGainMode.off] or when [info] has no
-/// usable gain value. When [preferAlbum] is true, prefers album gain/peak with
-/// fallback to track gain/peak; otherwise prefers track gain/peak with fallback
-/// to album gain/peak. Clamps against peak (`<= 1.0 / peak`) to prevent
-/// clipping and bounds the result to `[0.0, 1.0]` for `just_audio`.
-double computeReplayGainScale(
-  ReplayGainInfo? info,
-  ReplayGainMode mode, {
-  bool preferAlbum = false,
-}) {
-  if (mode == ReplayGainMode.off || info == null) return 1.0;
-
-  final double? gainDb;
-  final double? peak;
-  if (preferAlbum) {
-    gainDb = info.albumGain ?? info.trackGain;
-    peak = info.albumGain != null
-        ? (info.albumPeak ?? info.trackPeak)
-        : (info.trackPeak ?? info.albumPeak);
-  } else {
-    gainDb = info.trackGain ?? info.albumGain;
-    peak = info.trackGain != null
-        ? (info.trackPeak ?? info.albumPeak)
-        : (info.albumPeak ?? info.trackPeak);
-  }
-
-  if (gainDb == null || !gainDb.isFinite) return 1.0;
-
-  var scale = math.pow(10.0, gainDb / 20.0).toDouble();
-  if (!scale.isFinite || scale < 0.0) return 1.0;
-
-  if (peak != null && peak.isFinite && peak > 0.0) {
-    final maxNoClip = 1.0 / peak;
-    if (scale > maxNoClip) {
-      scale = maxNoClip;
-    }
-  }
-
-  return scale.clamp(0.0, 1.0);
-}
+export 'playback_quality.dart' show computeReplayGainScale;
 
 /// Singleton background audio handler registered with Android `audio_service`.
 class KikiteMobileAudioHandler extends asvc.BaseAudioHandler
@@ -99,6 +58,7 @@ class KikiteMobileAudioHandler extends asvc.BaseAudioHandler
   Future<void> Function()? onNextRequested;
   Future<void> Function()? onPreviousRequested;
   Future<void> Function(Duration position)? onSeekBeforeOffset;
+  AndroidAutoBrowseDelegate? browseDelegate;
   AppLogger? logger;
 
   void _logInfo(String message) {
@@ -405,6 +365,18 @@ class KikiteMobileAudioHandler extends asvc.BaseAudioHandler
           asvc.MediaControl.skipToPrevious,
           playing ? asvc.MediaControl.pause : asvc.MediaControl.play,
           asvc.MediaControl.skipToNext,
+          if (browseDelegate != null) ...[
+            asvc.MediaControl.custom(
+              androidIcon: 'drawable/ic_stat_kikite',
+              label: 'Favorite',
+              name: AndroidAutoCustomActions.toggleFavorite,
+            ),
+            asvc.MediaControl.custom(
+              androidIcon: 'drawable/ic_stat_kikite',
+              label: 'Start Mix',
+              name: AndroidAutoCustomActions.startMix,
+            ),
+          ],
         ],
         systemActions: const {
           asvc.MediaAction.seek,
@@ -570,6 +542,82 @@ class KikiteMobileAudioHandler extends asvc.BaseAudioHandler
     await _player.seek(Duration.zero, index: index);
   }
 
+  @override
+  Future<List<asvc.MediaItem>> getChildren(
+    String parentMediaId, [
+    Map<String, dynamic>? options,
+  ]) async {
+    final delegate = browseDelegate;
+    if (delegate == null) {
+      return super.getChildren(parentMediaId, options);
+    }
+    return delegate.getChildren(parentMediaId, options);
+  }
+
+  @override
+  Future<asvc.MediaItem?> getMediaItem(String mediaId) async {
+    final delegate = browseDelegate;
+    if (delegate == null) {
+      return super.getMediaItem(mediaId);
+    }
+    return delegate.getMediaItem(mediaId);
+  }
+
+  @override
+  Future<void> playFromMediaId(
+    String mediaId, [
+    Map<String, dynamic>? extras,
+  ]) async {
+    final delegate = browseDelegate;
+    if (delegate == null) {
+      return super.playFromMediaId(mediaId, extras);
+    }
+    await delegate.playFromMediaId(mediaId, extras);
+  }
+
+  @override
+  Future<List<asvc.MediaItem>> search(
+    String query, [
+    Map<String, dynamic>? extras,
+  ]) async {
+    final delegate = browseDelegate;
+    if (delegate == null) {
+      return super.search(query, extras);
+    }
+    return delegate.search(query, extras);
+  }
+
+  @override
+  Future<void> playFromSearch(
+    String query, [
+    Map<String, dynamic>? extras,
+  ]) async {
+    final delegate = browseDelegate;
+    if (delegate == null) {
+      return super.playFromSearch(query, extras);
+    }
+    await delegate.playFromSearch(query, extras);
+  }
+
+  @override
+  Future<dynamic> customAction(
+    String name, [
+    Map<String, dynamic>? extras,
+  ]) async {
+    final delegate = browseDelegate;
+    if (delegate == null) {
+      return super.customAction(name, extras);
+    }
+    final activeTrackId =
+        (extras?['trackId'] as String?) ?? mediaItem.value?.id;
+    final mergedExtras = <String, dynamic>{
+      ...?extras,
+      if (activeTrackId != null && activeTrackId.isNotEmpty)
+        'trackId': activeTrackId,
+    };
+    await delegate.handleCustomAction(name, mergedExtras);
+  }
+
   Future<void> shutdown() async {
     if (_disposed) return;
     _disposed = true;
@@ -621,9 +669,17 @@ class MobileAudioPlayerService implements PlayerService {
   }
 
   static KikiteMobileAudioHandler? _sharedHandler;
+  static AndroidAutoBrowseDelegate? _pendingBrowseDelegate;
   static bool _initAttempted = false;
 
   static String? lastInitError;
+
+  static void attachSharedBrowseDelegate(AndroidAutoBrowseDelegate? delegate) {
+    _pendingBrowseDelegate = delegate;
+    if (_sharedHandler != null) {
+      _sharedHandler!.browseDelegate = delegate;
+    }
+  }
 
   static Future<void> ensureInitialized() async {
     if (_initAttempted || kIsWeb) return;
@@ -646,6 +702,9 @@ class MobileAudioPlayerService implements PlayerService {
         ),
       );
       _sharedHandler?.bindAudioSession(session);
+      if (_pendingBrowseDelegate != null) {
+        _sharedHandler?.browseDelegate = _pendingBrowseDelegate;
+      }
       debugPrint('[mobile-audio] Initialized AudioSession + AudioService');
     } catch (e, st) {
       lastInitError = '$e\n$st';
@@ -655,6 +714,9 @@ class MobileAudioPlayerService implements PlayerService {
       );
       // Fall back to direct in-process AudioPlayer if running headless/unhosted.
       _sharedHandler ??= KikiteMobileAudioHandler();
+      if (_pendingBrowseDelegate != null) {
+        _sharedHandler?.browseDelegate = _pendingBrowseDelegate;
+      }
     }
   }
 
@@ -662,6 +724,8 @@ class MobileAudioPlayerService implements PlayerService {
   late final bool _ownsHandler;
   final List<PlaybackTrackSource> _sources = [];
   ReplayGainMode _replayGainMode = ReplayGainMode.auto;
+  double _replayGainPreAmpDb = 0.0;
+  bool _preferAlbumReplayGain = false;
   double _userVolume = 1.0;
   double? _lastLoggedRgScale;
   int? _lastLoggedRgIndex;
@@ -674,7 +738,13 @@ class MobileAudioPlayerService implements PlayerService {
     final info = (idx >= 0 && idx < _sources.length)
         ? _sources[idx].track.replayGain
         : null;
-    return computeReplayGainScale(info, _replayGainMode);
+    return computeReplayGainScale(
+      info,
+      _replayGainMode,
+      preferAlbum: _preferAlbumReplayGain,
+      preAmpDb: _replayGainPreAmpDb,
+      maxScale: 1.0,
+    );
   }
 
   Future<void> _applyEffectiveVolume({int? index}) {
@@ -772,6 +842,10 @@ class MobileAudioPlayerService implements PlayerService {
     _handler.onNextRequested = onNext;
     _handler.onPreviousRequested = onPrevious;
     _handler.onSeekBeforeOffset = onSeekBeforeOffset;
+  }
+
+  void setBrowseDelegate(AndroidAutoBrowseDelegate? delegate) {
+    _handler.browseDelegate = delegate;
   }
 
   @override
@@ -1114,9 +1188,19 @@ class MobileAudioPlayerService implements PlayerService {
   );
 
   @override
-  Future<void> setReplayGain(ReplayGainMode mode) {
+  Future<void> setReplayGain(
+    ReplayGainMode mode, {
+    double preAmpDb = 0.0,
+    bool preferAlbum = false,
+  }) {
     _replayGainMode = mode;
-    _handler._logInfo('[mobile-audio] ReplayGain mode -> ${mode.id}');
+    _replayGainPreAmpDb = preAmpDb.isFinite ? preAmpDb.clamp(-6.0, 6.0) : 0.0;
+    _preferAlbumReplayGain = preferAlbum;
+    _handler._logInfo(
+      '[mobile-audio] ReplayGain -> mode=${mode.id}, '
+      'preAmp=${_replayGainPreAmpDb.toStringAsFixed(1)}dB, '
+      'preferAlbum=$_preferAlbumReplayGain',
+    );
     return _applyEffectiveVolume();
   }
 

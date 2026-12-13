@@ -1,0 +1,1247 @@
+import 'package:audio_service/audio_service.dart' as asvc;
+
+import '../api/subsonic_auth.dart';
+import '../api/subsonic_client.dart';
+import '../api/subsonic_models.dart';
+import '../downloads/download_manager.dart';
+import '../logging/app_logger.dart';
+import '../mix/mix_engine.dart';
+
+/// Default Android `ContentProvider` authority registered in `AndroidManifest.xml`
+/// for proxying and caching Android Auto cover art.
+const String defaultAndroidAutoArtAuthority = 'com.kikite.kikite.media';
+
+/// Android Auto media browser content style hint keys and values.
+abstract final class AndroidAutoContentStyle {
+  static const String browsableHint =
+      'android.media.browse.CONTENT_STYLE_BROWSABLE_HINT';
+  static const String playableHint =
+      'android.media.browse.CONTENT_STYLE_PLAYABLE_HINT';
+  static const String groupTitleHint =
+      'android.media.browse.CONTENT_STYLE_GROUP_TITLE_HINT';
+
+  static const int listItemHintValue = 1;
+  static const int gridItemHintValue = 2;
+}
+
+/// Custom Android Auto Now-Playing action names handled by [KikiteMobileAudioHandler].
+abstract final class AndroidAutoCustomActions {
+  static const String toggleFavorite = 'kikite_toggle_favorite';
+  static const String startMix = 'kikite_start_mix';
+}
+
+/// Canonical media IDs and prefixes for Kikite's Android Auto browse tree.
+abstract final class AndroidAutoMediaIds {
+  static const String root = asvc.AudioService.browsableRootId;
+  static const String forYou = 'kikite:for_you';
+  static const String albums = 'kikite:albums';
+  static const String artists = 'kikite:artists';
+  static const String playlists = 'kikite:playlists';
+
+  static const String quickPicks = 'kikite:quick_picks';
+  static const String quickPickPrefix = 'kikite:quick_pick:';
+  static const String starred = 'kikite:starred';
+  static const String starredTrackPrefix = 'kikite:starred_track:';
+  static const String shuffleAll = 'kikite:shuffle_all';
+  static const String downloads = 'kikite:downloads';
+  static const String shuffleDownloads = 'kikite:shuffle_downloads';
+
+  static const String albumPrefix = 'kikite:album:';
+  static const String albumShufflePrefix = 'kikite:album_shuffle:';
+  static const String artistPrefix = 'kikite:artist:';
+  static const String playlistPrefix = 'kikite:playlist:';
+  static const String playlistShufflePrefix = 'kikite:playlist_shuffle:';
+  static const String albumTrackPrefix = 'kikite:album_track:';
+  static const String playlistTrackPrefix = 'kikite:playlist_track:';
+  static const String trackPrefix = 'kikite:track:';
+
+  static String quickPickId(String id) => '$quickPickPrefix$id';
+  static String starredTrackId(int index) => '$starredTrackPrefix$index';
+  static String albumId(String id) => '$albumPrefix$id';
+  static String albumShuffleId(String id) => '$albumShufflePrefix$id';
+  static String artistId(String id) => '$artistPrefix$id';
+  static String playlistId(String id) => '$playlistPrefix$id';
+  static String playlistShuffleId(String id) => '$playlistShufflePrefix$id';
+  static String albumTrackId(String albumId, int index) =>
+      '$albumTrackPrefix$albumId:$index';
+  static String playlistTrackId(String playlistId, int index) =>
+      '$playlistTrackPrefix$playlistId:$index';
+  static String trackId(String id) => '$trackPrefix$id';
+}
+
+/// Converts a remote `http(s)` or local `file://` artwork URI into a `content://`
+/// URI served by `MediaItemContentProvider` so Android Auto can load and cache it.
+Uri? buildAndroidAutoArtUri(
+  Uri? artUri, {
+  String authority = defaultAndroidAutoArtAuthority,
+}) {
+  if (artUri == null) return null;
+  final scheme = artUri.scheme.toLowerCase();
+  if (scheme == 'http' || scheme == 'https') {
+    if (artUri.authority.isEmpty) return null;
+    final path = artUri.path.isEmpty ? '/' : artUri.path;
+    return Uri(
+      scheme: 'content',
+      host: authority,
+      path: path,
+      query: artUri.hasQuery ? artUri.query : null,
+      fragment: '$scheme://${artUri.authority}',
+    );
+  }
+  if (scheme == 'file') {
+    final path = artUri.path;
+    if (path.isEmpty) return null;
+    return Uri(
+      scheme: 'content',
+      host: authority,
+      path: path,
+    );
+  }
+  if (scheme == 'content') {
+    return artUri;
+  }
+  return null;
+}
+
+/// Interface for Android Auto MediaBrowser browse, search, playback, and custom actions.
+abstract interface class AndroidAutoMediaHandler {
+  Future<List<asvc.MediaItem>> getChildren(
+    String parentMediaId, [
+    Map<String, dynamic>? options,
+  ]);
+
+  Future<asvc.MediaItem?> getMediaItem(String mediaId);
+
+  Future<void> playFromMediaId(String mediaId, [Map<String, dynamic>? extras]);
+
+  Future<List<asvc.MediaItem>> search(
+    String query, [
+    Map<String, dynamic>? extras,
+  ]);
+
+  Future<void> playFromSearch(String query, [Map<String, dynamic>? extras]);
+
+  Future<void> handleCustomAction(
+    String name, [
+    Map<String, dynamic>? extras,
+  ]);
+}
+
+/// Kikite + Onzoku Android Auto browse, search, and playback delegate.
+class AndroidAutoBrowseDelegate implements AndroidAutoMediaHandler {
+  AndroidAutoBrowseDelegate({
+    required this.getClient,
+    required this.getServer,
+    this.getDownloads,
+    this.getDownloadsState,
+    required this.playTracks,
+    bool Function()? isOffline,
+    this.onToggleFavorite,
+    this.onStartMix,
+    this.getCurrentTrackId,
+    this.contentProviderAuthority = defaultAndroidAutoArtAuthority,
+    this.logger,
+  }) : isOffline = isOffline ?? _defaultOnline;
+
+  static bool _defaultOnline() => false;
+
+  static const int _maxArtists = 250;
+  static const Map<String, dynamic> _listStyleExtras = {
+    AndroidAutoContentStyle.browsableHint:
+        AndroidAutoContentStyle.listItemHintValue,
+    AndroidAutoContentStyle.playableHint:
+        AndroidAutoContentStyle.listItemHintValue,
+  };
+
+  final SubsonicClient? Function() getClient;
+  final ServerConfig? Function() getServer;
+  final DownloadManager? Function()? getDownloads;
+  final DownloadsState? Function()? getDownloadsState;
+  final Future<void> Function(
+    List<Track> tracks, {
+    int startIndex,
+    bool shuffle,
+  })
+  playTracks;
+  final bool Function() isOffline;
+  final Future<void> Function(String trackId)? onToggleFavorite;
+  final Future<void> Function(String trackId)? onStartMix;
+  final String? Function()? getCurrentTrackId;
+  final String contentProviderAuthority;
+  final AppLogger? logger;
+
+  final Map<String, QuickPick> _cachedQuickPicks = {};
+
+  DownloadsState get _downloadsState =>
+      getDownloadsState?.call() ??
+      getDownloads?.call()?.state ??
+      const DownloadsState();
+
+  bool get _effectiveOffline => isOffline() || getClient() == null;
+
+  @override
+  Future<List<asvc.MediaItem>> getChildren(
+    String parentMediaId, [
+    Map<String, dynamic>? options,
+  ]) async {
+    try {
+      if (parentMediaId == AndroidAutoMediaIds.root) {
+        return _rootCategories();
+      }
+      if (parentMediaId == AndroidAutoMediaIds.forYou) {
+        return await _loadForYou();
+      }
+      if (parentMediaId == AndroidAutoMediaIds.quickPicks) {
+        return await _loadQuickPicks();
+      }
+      if (parentMediaId == AndroidAutoMediaIds.starred) {
+        return await _loadStarredItems();
+      }
+      if (parentMediaId == AndroidAutoMediaIds.downloads) {
+        return _loadDownloadsItems();
+      }
+      if (parentMediaId == AndroidAutoMediaIds.albums) {
+        return await _loadAlbums();
+      }
+      if (parentMediaId == AndroidAutoMediaIds.artists) {
+        return await _loadArtists();
+      }
+      if (parentMediaId == AndroidAutoMediaIds.playlists) {
+        return await _loadPlaylists();
+      }
+      if (parentMediaId.startsWith(AndroidAutoMediaIds.albumPrefix)) {
+        final albumId = parentMediaId.substring(
+          AndroidAutoMediaIds.albumPrefix.length,
+        );
+        return await _loadAlbumTrackItems(albumId);
+      }
+      if (parentMediaId.startsWith(AndroidAutoMediaIds.artistPrefix)) {
+        final artistId = parentMediaId.substring(
+          AndroidAutoMediaIds.artistPrefix.length,
+        );
+        return await _loadArtistAlbums(artistId);
+      }
+      if (parentMediaId.startsWith(AndroidAutoMediaIds.playlistPrefix)) {
+        final playlistId = parentMediaId.substring(
+          AndroidAutoMediaIds.playlistPrefix.length,
+        );
+        return await _loadPlaylistTrackItems(playlistId);
+      }
+      return const [];
+    } catch (e) {
+      logger?.warn('[android-auto] getChildren($parentMediaId) failed: $e');
+      return const [];
+    }
+  }
+
+  @override
+  Future<asvc.MediaItem?> getMediaItem(String mediaId) async {
+    try {
+      for (final rootItem in _rootCategories()) {
+        if (rootItem.id == mediaId) return rootItem;
+      }
+      if (mediaId.startsWith(AndroidAutoMediaIds.trackPrefix)) {
+        final trackId = mediaId.substring(
+          AndroidAutoMediaIds.trackPrefix.length,
+        );
+        final track = await _resolveTrack(trackId);
+        return track == null ? null : _trackToMediaItem(track, id: mediaId);
+      }
+      if (mediaId.startsWith(AndroidAutoMediaIds.albumTrackPrefix)) {
+        final parsed = _splitIdAndIndex(
+          mediaId.substring(AndroidAutoMediaIds.albumTrackPrefix.length),
+        );
+        if (parsed == null) return null;
+        final tracks = await _loadAlbumTracks(parsed.$1);
+        if (parsed.$2 < 0 || parsed.$2 >= tracks.length) return null;
+        return _trackToMediaItem(tracks[parsed.$2], id: mediaId);
+      }
+      if (mediaId.startsWith(AndroidAutoMediaIds.playlistTrackPrefix)) {
+        final parsed = _splitIdAndIndex(
+          mediaId.substring(AndroidAutoMediaIds.playlistTrackPrefix.length),
+        );
+        if (parsed == null) return null;
+        final tracks = await _loadPlaylistTracks(parsed.$1);
+        if (parsed.$2 < 0 || parsed.$2 >= tracks.length) return null;
+        return _trackToMediaItem(tracks[parsed.$2], id: mediaId);
+      }
+      if (mediaId.startsWith(AndroidAutoMediaIds.albumPrefix)) {
+        final albumId = mediaId.substring(
+          AndroidAutoMediaIds.albumPrefix.length,
+        );
+        final client = getClient();
+        if (!_effectiveOffline && client != null) {
+          final album = await client.getAlbum(albumId);
+          return _albumToMediaItem(album);
+        }
+        final offlineAlbums = _offlineAlbums();
+        for (final album in offlineAlbums) {
+          if (album.id == albumId) return _albumToMediaItem(album);
+        }
+      }
+      if (mediaId.startsWith(AndroidAutoMediaIds.playlistPrefix)) {
+        final playlistId = mediaId.substring(
+          AndroidAutoMediaIds.playlistPrefix.length,
+        );
+        final client = getClient();
+        if (!_effectiveOffline && client != null) {
+          final playlist = await client.getPlaylist(playlistId);
+          return _playlistToMediaItem(playlist);
+        }
+      }
+      return null;
+    } catch (e) {
+      logger?.warn('[android-auto] getMediaItem($mediaId) failed: $e');
+      return null;
+    }
+  }
+
+  @override
+  Future<void> playFromMediaId(
+    String mediaId, [
+    Map<String, dynamic>? extras,
+  ]) async {
+    try {
+      if (mediaId == AndroidAutoMediaIds.shuffleAll) {
+        await _playShuffleAll();
+        return;
+      }
+      if (mediaId == AndroidAutoMediaIds.shuffleDownloads) {
+        await _playShuffleDownloads();
+        return;
+      }
+      if (mediaId == AndroidAutoMediaIds.starred) {
+        final tracks = await _loadStarredTracks();
+        if (tracks.isNotEmpty) {
+          await playTracks(tracks, startIndex: 0, shuffle: false);
+        }
+        return;
+      }
+      if (mediaId.startsWith(AndroidAutoMediaIds.starredTrackPrefix)) {
+        final idx = int.tryParse(
+          mediaId.substring(AndroidAutoMediaIds.starredTrackPrefix.length),
+        );
+        final tracks = await _loadStarredTracks();
+        if (tracks.isNotEmpty) {
+          final safeIndex = (idx ?? 0).clamp(0, tracks.length - 1);
+          await playTracks(tracks, startIndex: safeIndex, shuffle: false);
+        }
+        return;
+      }
+      if (mediaId == AndroidAutoMediaIds.quickPicks) {
+        await _playDefaultQuickPick();
+        return;
+      }
+      if (mediaId.startsWith(AndroidAutoMediaIds.quickPickPrefix)) {
+        final pickId = mediaId.substring(
+          AndroidAutoMediaIds.quickPickPrefix.length,
+        );
+        await _playQuickPickById(pickId);
+        return;
+      }
+      if (mediaId.startsWith(AndroidAutoMediaIds.albumTrackPrefix)) {
+        final parsed = _splitIdAndIndex(
+          mediaId.substring(AndroidAutoMediaIds.albumTrackPrefix.length),
+        );
+        if (parsed == null) return;
+        final tracks = await _loadAlbumTracks(parsed.$1);
+        if (tracks.isNotEmpty) {
+          final safeIndex = parsed.$2.clamp(0, tracks.length - 1);
+          await playTracks(tracks, startIndex: safeIndex, shuffle: false);
+        }
+        return;
+      }
+      if (mediaId.startsWith(AndroidAutoMediaIds.albumShufflePrefix)) {
+        final albumId = mediaId.substring(
+          AndroidAutoMediaIds.albumShufflePrefix.length,
+        );
+        final tracks = await _loadAlbumTracks(albumId);
+        if (tracks.isNotEmpty) {
+          await playTracks(tracks, startIndex: 0, shuffle: true);
+        }
+        return;
+      }
+      if (mediaId.startsWith(AndroidAutoMediaIds.albumPrefix)) {
+        final albumId = mediaId.substring(
+          AndroidAutoMediaIds.albumPrefix.length,
+        );
+        final tracks = await _loadAlbumTracks(albumId);
+        if (tracks.isNotEmpty) {
+          await playTracks(tracks, startIndex: 0, shuffle: false);
+        }
+        return;
+      }
+      if (mediaId.startsWith(AndroidAutoMediaIds.playlistTrackPrefix)) {
+        final parsed = _splitIdAndIndex(
+          mediaId.substring(AndroidAutoMediaIds.playlistTrackPrefix.length),
+        );
+        if (parsed == null) return;
+        final tracks = await _loadPlaylistTracks(parsed.$1);
+        if (tracks.isNotEmpty) {
+          final safeIndex = parsed.$2.clamp(0, tracks.length - 1);
+          await playTracks(tracks, startIndex: safeIndex, shuffle: false);
+        }
+        return;
+      }
+      if (mediaId.startsWith(AndroidAutoMediaIds.playlistShufflePrefix)) {
+        final playlistId = mediaId.substring(
+          AndroidAutoMediaIds.playlistShufflePrefix.length,
+        );
+        final tracks = await _loadPlaylistTracks(playlistId);
+        if (tracks.isNotEmpty) {
+          await playTracks(tracks, startIndex: 0, shuffle: true);
+        }
+        return;
+      }
+      if (mediaId.startsWith(AndroidAutoMediaIds.playlistPrefix)) {
+        final playlistId = mediaId.substring(
+          AndroidAutoMediaIds.playlistPrefix.length,
+        );
+        final tracks = await _loadPlaylistTracks(playlistId);
+        if (tracks.isNotEmpty) {
+          await playTracks(tracks, startIndex: 0, shuffle: false);
+        }
+        return;
+      }
+      if (mediaId.startsWith(AndroidAutoMediaIds.trackPrefix)) {
+        final trackId = mediaId.substring(
+          AndroidAutoMediaIds.trackPrefix.length,
+        );
+        final track = await _resolveTrack(trackId);
+        if (track != null) {
+          await playTracks([track], startIndex: 0, shuffle: false);
+        }
+        return;
+      }
+      if (mediaId.startsWith(AndroidAutoMediaIds.artistPrefix)) {
+        final artistId = mediaId.substring(
+          AndroidAutoMediaIds.artistPrefix.length,
+        );
+        await _playArtist(artistId);
+        return;
+      }
+    } catch (e) {
+      logger?.warn('[android-auto] playFromMediaId($mediaId) failed: $e');
+    }
+  }
+
+  @override
+  Future<List<asvc.MediaItem>> search(
+    String query, [
+    Map<String, dynamic>? extras,
+  ]) async {
+    final trimmed = query.trim();
+    if (trimmed.isEmpty) return const [];
+    try {
+      final client = getClient();
+      if (_effectiveOffline || client == null) {
+        return _searchOfflineTracks(trimmed)
+            .map(
+              (t) => _trackToMediaItem(
+                t,
+                id: AndroidAutoMediaIds.trackId(t.id),
+              ),
+            )
+            .toList(growable: false);
+      }
+
+      final result = await client.search3(
+        trimmed,
+        songCount: 25,
+        albumCount: 10,
+        artistCount: 5,
+      );
+      return [
+        for (final track in result.songs)
+          _trackToMediaItem(
+            track,
+            id: AndroidAutoMediaIds.trackId(track.id),
+          ),
+        for (final album in result.albums) _albumToMediaItem(album),
+        for (final artist in result.artists) _artistToMediaItem(artist),
+      ];
+    } catch (e) {
+      logger?.warn('[android-auto] search("$trimmed") failed: $e');
+      return _searchOfflineTracks(trimmed)
+          .map(
+            (t) => _trackToMediaItem(
+              t,
+              id: AndroidAutoMediaIds.trackId(t.id),
+            ),
+          )
+          .toList(growable: false);
+    }
+  }
+
+  @override
+  Future<void> playFromSearch(
+    String query, [
+    Map<String, dynamic>? extras,
+  ]) async {
+    final trimmed = query.trim();
+    try {
+      if (trimmed.isEmpty) {
+        await _playShuffleAll();
+        return;
+      }
+
+      final client = getClient();
+      if (_effectiveOffline || client == null) {
+        final offlineMatches = _searchOfflineTracks(trimmed);
+        if (offlineMatches.isNotEmpty) {
+          await playTracks(offlineMatches, startIndex: 0, shuffle: false);
+        }
+        return;
+      }
+
+      final result = await client.search3(
+        trimmed,
+        songCount: 25,
+        albumCount: 10,
+        artistCount: 5,
+      );
+      final focus = extras?['android.intent.extra.focus'] as String?;
+
+      if (focus == 'vnd.android.cursor.item/artist' &&
+          result.artists.isNotEmpty) {
+        await _playArtist(
+          result.artists.first.id,
+          artistName: result.artists.first.name,
+        );
+        return;
+      }
+      if (focus == 'vnd.android.cursor.item/album' &&
+          result.albums.isNotEmpty) {
+        final tracks = await _loadAlbumTracks(result.albums.first.id);
+        if (tracks.isNotEmpty) {
+          await playTracks(tracks, startIndex: 0, shuffle: false);
+          return;
+        }
+      }
+      if (focus == 'vnd.android.cursor.item/audio' && result.songs.isNotEmpty) {
+        await playTracks(result.songs, startIndex: 0, shuffle: false);
+        return;
+      }
+
+      if (result.songs.isNotEmpty) {
+        await playTracks(result.songs, startIndex: 0, shuffle: false);
+        return;
+      }
+      if (result.albums.isNotEmpty) {
+        final tracks = await _loadAlbumTracks(result.albums.first.id);
+        if (tracks.isNotEmpty) {
+          await playTracks(tracks, startIndex: 0, shuffle: false);
+          return;
+        }
+      }
+      if (result.artists.isNotEmpty) {
+        await _playArtist(
+          result.artists.first.id,
+          artistName: result.artists.first.name,
+        );
+      }
+    } catch (e) {
+      logger?.warn('[android-auto] playFromSearch("$trimmed") failed: $e');
+    }
+  }
+
+  @override
+  Future<void> handleCustomAction(
+    String name, [
+    Map<String, dynamic>? extras,
+  ]) async {
+    try {
+      final trackId =
+          (extras?['trackId'] as String?) ?? getCurrentTrackId?.call();
+      switch (name) {
+        case AndroidAutoCustomActions.toggleFavorite:
+          if (trackId != null && trackId.isNotEmpty) {
+            await onToggleFavorite?.call(trackId);
+          }
+        case AndroidAutoCustomActions.startMix:
+          if (trackId == null || trackId.isEmpty) return;
+          final customMix = onStartMix;
+          if (customMix != null) {
+            await customMix(trackId);
+            return;
+          }
+          final client = getClient();
+          if (!_effectiveOffline && client != null) {
+            final similar = await client.getSimilarSongs2(trackId, count: 30);
+            if (similar.isNotEmpty) {
+              await playTracks(similar, startIndex: 0, shuffle: false);
+            }
+          }
+      }
+    } catch (e) {
+      logger?.warn('[android-auto] customAction($name) failed: $e');
+    }
+  }
+
+  List<asvc.MediaItem> _rootCategories() => const [
+    asvc.MediaItem(
+      id: AndroidAutoMediaIds.forYou,
+      title: 'For You',
+      playable: false,
+      extras: _listStyleExtras,
+    ),
+    asvc.MediaItem(
+      id: AndroidAutoMediaIds.albums,
+      title: 'Albums',
+      playable: false,
+      extras: _listStyleExtras,
+    ),
+    asvc.MediaItem(
+      id: AndroidAutoMediaIds.artists,
+      title: 'Artists',
+      playable: false,
+      extras: _listStyleExtras,
+    ),
+    asvc.MediaItem(
+      id: AndroidAutoMediaIds.playlists,
+      title: 'Playlists',
+      playable: false,
+      extras: _listStyleExtras,
+    ),
+  ];
+
+  Future<List<asvc.MediaItem>> _loadForYou() async {
+    if (_effectiveOffline) {
+      return [
+        const asvc.MediaItem(
+          id: AndroidAutoMediaIds.shuffleDownloads,
+          title: 'Shuffle Downloads',
+          displaySubtitle: 'Play downloaded music in random order',
+          playable: true,
+        ),
+        for (final album in _offlineAlbums())
+          _albumToMediaItem(album, groupTitle: 'Downloaded Albums'),
+      ];
+    }
+
+    final items = <asvc.MediaItem>[
+      const asvc.MediaItem(
+        id: AndroidAutoMediaIds.quickPicks,
+        title: 'Quick Picks',
+        displaySubtitle: 'Daily mixes & recommendations',
+        playable: false,
+        extras: _listStyleExtras,
+      ),
+      const asvc.MediaItem(
+        id: AndroidAutoMediaIds.starred,
+        title: 'Starred Tracks',
+        displaySubtitle: 'Your favorite songs',
+        playable: false,
+        extras: _listStyleExtras,
+      ),
+      const asvc.MediaItem(
+        id: AndroidAutoMediaIds.shuffleAll,
+        title: 'Shuffle All',
+        displaySubtitle: 'Play random songs from your library',
+        playable: true,
+      ),
+      const asvc.MediaItem(
+        id: AndroidAutoMediaIds.downloads,
+        title: 'Downloads',
+        displaySubtitle: 'Available offline',
+        playable: false,
+        extras: _listStyleExtras,
+      ),
+    ];
+
+    final client = getClient();
+    if (client != null) {
+      try {
+        final recentAlbums = await client.getAlbumList2(
+          type: 'recent',
+          size: 25,
+        );
+        for (final album in recentAlbums) {
+          items.add(_albumToMediaItem(album, groupTitle: 'Recently Played'));
+        }
+      } catch (e) {
+        logger?.warn('[android-auto] Recent albums fetch failed: $e');
+      }
+    }
+    return items;
+  }
+
+  Future<List<asvc.MediaItem>> _loadQuickPicks() async {
+    final client = getClient();
+    if (_effectiveOffline || client == null) {
+      return _downloadsState.completedTracks
+          .map(
+            (e) => _trackToMediaItem(
+              e.track,
+              id: AndroidAutoMediaIds.trackId(e.track.id),
+            ),
+          )
+          .toList(growable: false);
+    }
+
+    final server = getServer();
+    if (server != null && server.isOnzoku) {
+      try {
+        final picks = await client.getOnzokuQuickPicks();
+        if (picks.isNotEmpty) {
+          _cachedQuickPicks
+            ..clear()
+            ..addEntries(picks.map((p) => MapEntry(p.id, p)));
+          return [for (final pick in picks) _quickPickToMediaItem(pick)];
+        }
+      } catch (e) {
+        logger?.warn(
+          '[android-auto] Onzoku getOnzokuQuickPicks failed, falling back to random songs: $e',
+        );
+      }
+    }
+
+    final randomSongs = await client.getRandomSongs(size: 25);
+    return [
+      for (final track in randomSongs)
+        _trackToMediaItem(
+          track,
+          id: AndroidAutoMediaIds.trackId(track.id),
+        ),
+    ];
+  }
+
+  Future<List<Track>> _loadStarredTracks() async {
+    final client = getClient();
+    if (_effectiveOffline || client == null) {
+      return [
+        for (final e in _downloadsState.completedTracks)
+          if (e.track.starred.isNotEmpty) e.track,
+      ];
+    }
+    final starred = await client.getStarred2();
+    return starred.songs;
+  }
+
+  Future<List<asvc.MediaItem>> _loadStarredItems() async {
+    final tracks = await _loadStarredTracks();
+    return [
+      for (var i = 0; i < tracks.length; i++)
+        _trackToMediaItem(
+          tracks[i],
+          id: AndroidAutoMediaIds.starredTrackId(i),
+        ),
+    ];
+  }
+
+  List<asvc.MediaItem> _loadDownloadsItems() {
+    final completed = _downloadsState.completedTracks;
+    final albums = _offlineAlbums();
+    final items = <asvc.MediaItem>[];
+    if (completed.isNotEmpty) {
+      items.add(
+        const asvc.MediaItem(
+          id: AndroidAutoMediaIds.shuffleDownloads,
+          title: 'Shuffle Downloads',
+          displaySubtitle: 'Play downloaded music in random order',
+          playable: true,
+        ),
+      );
+    }
+    for (final album in albums) {
+      items.add(_albumToMediaItem(album, groupTitle: 'Albums'));
+    }
+    if (albums.isEmpty) {
+      for (final entry in completed) {
+        items.add(
+          _trackToMediaItem(
+            entry.track,
+            id: AndroidAutoMediaIds.trackId(entry.track.id),
+          ),
+        );
+      }
+    }
+    return items;
+  }
+
+  Future<List<asvc.MediaItem>> _loadAlbums() async {
+    final client = getClient();
+    if (_effectiveOffline || client == null) {
+      final albums = _offlineAlbums()
+        ..sort((a, b) => a.name.toLowerCase().compareTo(b.name.toLowerCase()));
+      return [for (final a in albums) _albumToMediaItem(a)];
+    }
+    final albums = await client.getAlbumList2(
+      type: 'alphabeticalByName',
+      size: 200,
+    );
+    return [for (final a in albums) _albumToMediaItem(a)];
+  }
+
+  Future<List<asvc.MediaItem>> _loadArtists() async {
+    final client = getClient();
+    if (_effectiveOffline || client == null) {
+      final artists = _offlineArtists();
+      return [
+        for (final a in artists.take(_maxArtists)) _artistToMediaItem(a),
+      ];
+    }
+    final artists = await client.getArtists();
+    return [for (final a in artists.take(_maxArtists)) _artistToMediaItem(a)];
+  }
+
+  Future<List<asvc.MediaItem>> _loadPlaylists() async {
+    final client = getClient();
+    if (_effectiveOffline || client == null) {
+      final offlinePlaylists = _downloadsState.playlists;
+      if (offlinePlaylists.isNotEmpty) {
+        return [
+          for (final c in offlinePlaylists)
+            asvc.MediaItem(
+              id: AndroidAutoMediaIds.playlistId(c.id),
+              title: c.title,
+              displaySubtitle: c.subtitle,
+              artUri: _resolveCoverArtUri(c.coverId),
+              playable: false,
+            ),
+        ];
+      }
+      return [
+        for (final entry in _downloadsState.completedTracks)
+          _trackToMediaItem(
+            entry.track,
+            id: AndroidAutoMediaIds.trackId(entry.track.id),
+          ),
+      ];
+    }
+    final playlists = await client.getPlaylists();
+    return [for (final p in playlists) _playlistToMediaItem(p)];
+  }
+
+  Future<List<Track>> _loadAlbumTracks(String albumId) async {
+    final client = getClient();
+    if (!_effectiveOffline && client != null) {
+      try {
+        final album = await client.getAlbum(albumId);
+        if (album.songs.isNotEmpty) return album.songs;
+      } catch (e) {
+        logger?.warn(
+          '[android-auto] getAlbum($albumId) failed, checking offline cache: $e',
+        );
+      }
+    }
+    return _offlineAlbumTracks(albumId);
+  }
+
+  Future<List<asvc.MediaItem>> _loadAlbumTrackItems(String albumId) async {
+    final tracks = await _loadAlbumTracks(albumId);
+    if (tracks.isEmpty) return const [];
+    return [
+      asvc.MediaItem(
+        id: AndroidAutoMediaIds.albumShuffleId(albumId),
+        title: 'Shuffle Album',
+        displaySubtitle: '${tracks.length} tracks',
+        playable: true,
+      ),
+      for (var i = 0; i < tracks.length; i++)
+        _trackToMediaItem(
+          tracks[i],
+          id: AndroidAutoMediaIds.albumTrackId(albumId, i),
+        ),
+    ];
+  }
+
+  Future<List<asvc.MediaItem>> _loadArtistAlbums(String artistId) async {
+    final client = getClient();
+    if (!_effectiveOffline && client != null) {
+      final artist = await client.getArtist(artistId);
+      return [for (final a in artist.albums) _albumToMediaItem(a)];
+    }
+    final matching = _offlineAlbums().where(
+      (a) => a.artistId == artistId || a.formattedArtist == artistId,
+    );
+    return [for (final a in matching) _albumToMediaItem(a)];
+  }
+
+  Future<List<Track>> _loadPlaylistTracks(String playlistId) async {
+    final client = getClient();
+    if (!_effectiveOffline && client != null) {
+      try {
+        final playlist = await client.getPlaylist(playlistId);
+        if (playlist.entries.isNotEmpty) return playlist.entries;
+      } catch (e) {
+        logger?.warn(
+          '[android-auto] getPlaylist($playlistId) failed, checking offline cache: $e',
+        );
+      }
+    }
+    return _offlinePlaylistTracks(playlistId);
+  }
+
+  Future<List<asvc.MediaItem>> _loadPlaylistTrackItems(
+    String playlistId,
+  ) async {
+    final tracks = await _loadPlaylistTracks(playlistId);
+    if (tracks.isEmpty) return const [];
+    return [
+      asvc.MediaItem(
+        id: AndroidAutoMediaIds.playlistShuffleId(playlistId),
+        title: 'Shuffle Playlist',
+        displaySubtitle: '${tracks.length} tracks',
+        playable: true,
+      ),
+      for (var i = 0; i < tracks.length; i++)
+        _trackToMediaItem(
+          tracks[i],
+          id: AndroidAutoMediaIds.playlistTrackId(playlistId, i),
+        ),
+    ];
+  }
+
+  Future<Track?> _resolveTrack(String trackId) async {
+    final offline = _downloadsState.tracks[trackId];
+    if (offline != null) return offline.track;
+    final client = getClient();
+    if (_effectiveOffline || client == null) return null;
+    final env = await client.call('getSong', params: {'id': trackId});
+    final songObj = env['song'];
+    if (songObj is Map<String, dynamic>) {
+      return Track.fromJson(songObj);
+    }
+    return null;
+  }
+
+  Future<void> _playShuffleAll() async {
+    final client = getClient();
+    if (!_effectiveOffline && client != null) {
+      try {
+        final randomSongs = await client.getRandomSongs(size: 50);
+        if (randomSongs.isNotEmpty) {
+          await playTracks(randomSongs, startIndex: 0, shuffle: true);
+          return;
+        }
+      } catch (e) {
+        logger?.warn('[android-auto] getRandomSongs failed: $e');
+      }
+    }
+    await _playShuffleDownloads();
+  }
+
+  Future<void> _playShuffleDownloads() async {
+    final tracks = [
+      for (final e in _downloadsState.completedTracks) e.track,
+    ];
+    if (tracks.isNotEmpty) {
+      await playTracks(tracks, startIndex: 0, shuffle: true);
+    }
+  }
+
+  Future<void> _playDefaultQuickPick() async {
+    final client = getClient();
+    if (_effectiveOffline || client == null) {
+      await _playShuffleDownloads();
+      return;
+    }
+    final server = getServer();
+    if (server != null && server.isOnzoku) {
+      try {
+        final picks = await client.getOnzokuQuickPicks();
+        if (picks.isNotEmpty) {
+          _cachedQuickPicks
+            ..clear()
+            ..addEntries(picks.map((p) => MapEntry(p.id, p)));
+          await _playQuickPick(picks.first);
+          return;
+        }
+      } catch (e) {
+        logger?.warn('[android-auto] Default quick pick fetch failed: $e');
+      }
+    }
+    final randomSongs = await client.getRandomSongs(size: 25);
+    if (randomSongs.isNotEmpty) {
+      await playTracks(randomSongs, startIndex: 0, shuffle: false);
+    }
+  }
+
+  Future<void> _playQuickPickById(String pickId) async {
+    var pick = _cachedQuickPicks[pickId];
+    if (pick == null) {
+      final client = getClient();
+      if (!_effectiveOffline && client != null && getServer()?.isOnzoku == true) {
+        final picks = await client.getOnzokuQuickPicks();
+        _cachedQuickPicks
+          ..clear()
+          ..addEntries(picks.map((p) => MapEntry(p.id, p)));
+        pick = _cachedQuickPicks[pickId];
+      }
+    }
+    if (pick != null) {
+      await _playQuickPick(pick);
+    }
+  }
+
+  Future<void> _playQuickPick(QuickPick pick) async {
+    final tracks = <Track>[];
+    final seen = <String>{};
+    if (pick.seedTrack.id.isNotEmpty && seen.add(pick.seedTrack.id)) {
+      tracks.add(pick.seedTrack);
+    }
+    for (final t in pick.heuristicPool) {
+      if (t.id.isNotEmpty && seen.add(t.id)) {
+        tracks.add(t);
+      }
+    }
+    if (tracks.isNotEmpty) {
+      await playTracks(tracks, startIndex: 0, shuffle: false);
+    }
+  }
+
+  Future<void> _playArtist(String artistId, {String? artistName}) async {
+    final client = getClient();
+    if (!_effectiveOffline && client != null) {
+      if (artistName != null && artistName.isNotEmpty) {
+        try {
+          final topSongs = await client.getTopSongs(artistName, count: 25);
+          if (topSongs.isNotEmpty) {
+            await playTracks(topSongs, startIndex: 0, shuffle: false);
+            return;
+          }
+        } catch (_) {}
+      }
+      final artist = await client.getArtist(artistId);
+      if (artist.albums.isNotEmpty) {
+        final tracks = await _loadAlbumTracks(artist.albums.first.id);
+        if (tracks.isNotEmpty) {
+          await playTracks(tracks, startIndex: 0, shuffle: false);
+          return;
+        }
+      }
+    }
+    final offlineTracks = [
+      for (final e in _downloadsState.completedTracks)
+        if (e.track.artistId == artistId ||
+            e.track.formattedArtist == artistId ||
+            (artistName != null &&
+                e.track.formattedArtist.toLowerCase() ==
+                    artistName.toLowerCase()))
+          e.track,
+    ];
+    if (offlineTracks.isNotEmpty) {
+      await playTracks(offlineTracks, startIndex: 0, shuffle: false);
+    }
+  }
+
+  List<Album> _offlineAlbums() {
+    final state = _downloadsState;
+    final out = <Album>[];
+    final seenIds = <String>{};
+
+    for (final c in state.albums) {
+      if (c.id.isEmpty || !seenIds.add(c.id)) continue;
+      final tracks = _offlineAlbumTracks(c.id);
+      if (tracks.isEmpty) continue;
+      final first = tracks.first;
+      out.add(
+        Album(
+          id: c.id,
+          name: c.title.isNotEmpty ? c.title : first.album,
+          artist: c.subtitle.isNotEmpty ? c.subtitle : first.formattedArtist,
+          artistId: first.artistId,
+          coverArt: c.coverId.isNotEmpty ? c.coverId : first.coverArt,
+          songCount: tracks.length,
+          songs: tracks,
+        ),
+      );
+    }
+
+    final grouped = <String, List<Track>>{};
+    for (final entry in state.completedTracks) {
+      final albumId = entry.track.albumId;
+      if (albumId.isEmpty || seenIds.contains(albumId)) continue;
+      grouped.putIfAbsent(albumId, () => []).add(entry.track);
+    }
+    for (final kv in grouped.entries) {
+      final tracks = kv.value..sort(_compareAlbumTracks);
+      final first = tracks.first;
+      out.add(
+        Album(
+          id: kv.key,
+          name: first.album.isNotEmpty ? first.album : 'Unknown Album',
+          artist: first.formattedArtist,
+          artistId: first.artistId,
+          coverArt: first.coverArt,
+          songCount: tracks.length,
+          songs: tracks,
+        ),
+      );
+    }
+    return out;
+  }
+
+  List<Track> _offlineAlbumTracks(String albumId) {
+    final state = _downloadsState;
+    final container = state.albums.where((c) => c.id == albumId).firstOrNull;
+    if (container != null && container.trackIds.isNotEmpty) {
+      final tracks = <Track>[];
+      for (final tid in container.trackIds) {
+        final entry = state.tracks[tid];
+        if (entry != null && entry.status == DownloadTaskStatus.completed) {
+          tracks.add(entry.track);
+        }
+      }
+      if (tracks.isNotEmpty) return tracks;
+    }
+    final tracks = [
+      for (final e in state.completedTracks)
+        if (e.track.albumId == albumId) e.track,
+    ]..sort(_compareAlbumTracks);
+    return tracks;
+  }
+
+  List<Track> _offlinePlaylistTracks(String playlistId) {
+    final state = _downloadsState;
+    final container = state.playlists
+        .where((c) => c.id == playlistId)
+        .firstOrNull;
+    if (container == null) return const [];
+    return [
+      for (final tid in container.trackIds)
+        if (state.tracks[tid]?.status == DownloadTaskStatus.completed)
+          state.tracks[tid]!.track,
+    ];
+  }
+
+  List<Artist> _offlineArtists() {
+    final byKey = <String, Artist>{};
+    for (final entry in _downloadsState.completedTracks) {
+      final track = entry.track;
+      final name = track.formattedArtist;
+      if (name.isEmpty) continue;
+      final id = track.artistId.isNotEmpty ? track.artistId : name;
+      byKey.putIfAbsent(
+        id,
+        () => Artist(id: id, name: name, coverArt: track.coverArt),
+      );
+    }
+    final list = byKey.values.toList()
+      ..sort((a, b) => a.name.toLowerCase().compareTo(b.name.toLowerCase()));
+    return list;
+  }
+
+  List<Track> _searchOfflineTracks(String query) {
+    final needle = query.toLowerCase();
+    return [
+      for (final e in _downloadsState.completedTracks)
+        if (e.track.title.toLowerCase().contains(needle) ||
+            e.track.formattedArtist.toLowerCase().contains(needle) ||
+            e.track.album.toLowerCase().contains(needle))
+          e.track,
+    ];
+  }
+
+  asvc.MediaItem _quickPickToMediaItem(QuickPick pick) {
+    final coverId = pick.collageCoverIds.isNotEmpty
+        ? pick.collageCoverIds.first
+        : pick.seedTrack.coverArt;
+    return asvc.MediaItem(
+      id: AndroidAutoMediaIds.quickPickId(pick.id),
+      title: pick.title,
+      displaySubtitle: pick.subtitle,
+      artUri: _resolveCoverArtUri(coverId),
+      playable: true,
+    );
+  }
+
+  asvc.MediaItem _albumToMediaItem(Album album, {String? groupTitle}) {
+    final coverId = album.coverArt.isNotEmpty
+        ? album.coverArt
+        : (album.id.isNotEmpty ? 'al-${album.id}' : '');
+    return asvc.MediaItem(
+      id: AndroidAutoMediaIds.albumId(album.id),
+      title: album.name,
+      artist: album.formattedArtist,
+      album: album.name,
+      artUri: _resolveCoverArtUri(coverId),
+      playable: false,
+      extras: groupTitle == null
+          ? null
+          : {AndroidAutoContentStyle.groupTitleHint: groupTitle},
+    );
+  }
+
+  asvc.MediaItem _artistToMediaItem(Artist artist) {
+    return asvc.MediaItem(
+      id: AndroidAutoMediaIds.artistId(artist.id),
+      title: artist.name,
+      artUri: _resolveCoverArtUri(artist.preferredCoverId),
+      playable: false,
+    );
+  }
+
+  asvc.MediaItem _playlistToMediaItem(Playlist playlist) {
+    return asvc.MediaItem(
+      id: AndroidAutoMediaIds.playlistId(playlist.id),
+      title: playlist.name,
+      displaySubtitle: '${playlist.songCount} tracks',
+      artUri: _resolveCoverArtUri(playlist.displayCoverArt),
+      playable: false,
+    );
+  }
+
+  asvc.MediaItem _trackToMediaItem(Track track, {required String id}) {
+    final coverId = track.coverArt.isNotEmpty
+        ? track.coverArt
+        : (track.albumId.isNotEmpty ? 'al-${track.albumId}' : '');
+    return asvc.MediaItem(
+      id: id,
+      title: track.title,
+      artist: track.formattedArtist,
+      album: track.album,
+      duration: track.duration > 0 ? Duration(seconds: track.duration) : null,
+      artUri: _resolveCoverArtUri(coverId, trackId: track.id),
+      playable: true,
+    );
+  }
+
+  Uri? _resolveCoverArtUri(String coverId, {String? trackId}) {
+    final state = _downloadsState;
+    if (trackId != null && trackId.isNotEmpty) {
+      final local = state.localCoverPathFor(trackId);
+      if (local != null && local.isNotEmpty) {
+        return buildAndroidAutoArtUri(
+          Uri.file(local),
+          authority: contentProviderAuthority,
+        );
+      }
+    }
+    if (coverId.isNotEmpty) {
+      final local = state.localCoverPathFor(coverId);
+      if (local != null && local.isNotEmpty) {
+        return buildAndroidAutoArtUri(
+          Uri.file(local),
+          authority: contentProviderAuthority,
+        );
+      }
+      final remote = buildCoverArtUri(getServer(), coverId, size: 512);
+      if (remote != null) {
+        return buildAndroidAutoArtUri(
+          remote,
+          authority: contentProviderAuthority,
+        );
+      }
+    }
+    return null;
+  }
+
+  static (String, int)? _splitIdAndIndex(String tail) {
+    final sep = tail.lastIndexOf(':');
+    if (sep <= 0 || sep >= tail.length - 1) return null;
+    final id = tail.substring(0, sep);
+    final idx = int.tryParse(tail.substring(sep + 1));
+    if (idx == null) return null;
+    return (id, idx);
+  }
+
+  static int _compareAlbumTracks(Track a, Track b) {
+    final discCmp = a.discNumber.compareTo(b.discNumber);
+    if (discCmp != 0) return discCmp;
+    final trackCmp = a.track.compareTo(b.track);
+    if (trackCmp != 0) return trackCmp;
+    return a.title.toLowerCase().compareTo(b.title.toLowerCase());
+  }
+}

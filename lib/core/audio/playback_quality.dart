@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:flutter/foundation.dart';
 
 import '../api/subsonic_models.dart';
@@ -59,6 +61,8 @@ enum AudioQualityPreset {
 /// ReplayGain normalization mode.
 enum ReplayGainMode {
   off(id: 'off', label: 'Off'),
+  track(id: 'track', label: 'Track'),
+  album(id: 'album', label: 'Album'),
   auto(id: 'auto', label: 'Auto');
 
   const ReplayGainMode({required this.id, required this.label});
@@ -72,6 +76,61 @@ enum ReplayGainMode {
     }
     return ReplayGainMode.auto;
   }
+}
+
+/// Computes a linear volume multiplier from ReplayGain metadata.
+///
+/// - [ReplayGainMode.off]: always returns `1.0`.
+/// - [ReplayGainMode.track]: prefers track gain/peak, falling back to album.
+/// - [ReplayGainMode.album]: prefers album gain/peak, falling back to track.
+/// - [ReplayGainMode.auto]: uses album gain/peak when [preferAlbum] is true,
+///   otherwise track gain/peak.
+///
+/// Applies [preAmpDb], enforces an anti-clipping peak guard (`<= 1.0 / peak`),
+/// and clamps the final multiplier to `[0.0, maxScale]`.
+double computeReplayGainScale(
+  ReplayGainInfo? info,
+  ReplayGainMode mode, {
+  bool preferAlbum = false,
+  double preAmpDb = 0.0,
+  double maxScale = 1.0,
+}) {
+  if (mode == ReplayGainMode.off || info == null) return 1.0;
+
+  final useAlbum =
+      mode == ReplayGainMode.album ||
+      (mode == ReplayGainMode.auto && preferAlbum);
+
+  final double? gainDb;
+  final double? peak;
+  if (useAlbum) {
+    gainDb = info.albumGain ?? info.trackGain;
+    peak = info.albumGain != null
+        ? (info.albumPeak ?? info.trackPeak)
+        : (info.trackPeak ?? info.albumPeak);
+  } else {
+    gainDb = info.trackGain ?? info.albumGain;
+    peak = info.trackGain != null
+        ? (info.trackPeak ?? info.albumPeak)
+        : (info.albumPeak ?? info.trackPeak);
+  }
+
+  if (gainDb == null || !gainDb.isFinite) return 1.0;
+
+  final effectivePreAmp = preAmpDb.isFinite ? preAmpDb : 0.0;
+  final effectiveDb = gainDb + effectivePreAmp;
+  var scale = math.pow(10.0, effectiveDb / 20.0).toDouble();
+  if (!scale.isFinite || scale < 0.0) return 1.0;
+
+  if (peak != null && peak.isFinite && peak > 0.0) {
+    final maxNoClip = 1.0 / peak;
+    if (scale > maxNoClip) {
+      scale = maxNoClip;
+    }
+  }
+
+  final upper = maxScale.isFinite && maxScale > 0.0 ? maxScale : 1.0;
+  return scale.clamp(0.0, upper);
 }
 
 /// Audio source type used to compute the quality chip label.

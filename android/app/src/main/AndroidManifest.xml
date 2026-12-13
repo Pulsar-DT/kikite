@@ -52,6 +52,10 @@
                 <data android:host="*"/>
                 <data android:pathPrefix="/share/"/>
             </intent-filter>
+            <intent-filter>
+                <action android:name="android.media.action.MEDIA_PLAY_FROM_SEARCH" />
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
         </activity>
         <activity-alias
             android:name="com.kikite.kikite.LauncherTeal"
@@ -130,6 +134,13 @@
         <meta-data
             android:name="flutterEmbedding"
             android:value="2" />
+        <meta-data
+            android:name="com.google.android.gms.car.application"
+            android:resource="@xml/automotive_app_desc" />
+        <provider
+            android:name=".MediaItemContentProvider"
+            android:authorities="${applicationId}.media"
+            android:exported="true" />
         <service
             android:name="com.ryanheise.audioservice.AudioService"
             android:foregroundServiceType="mediaPlayback"

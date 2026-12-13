@@ -784,7 +784,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                 const SizedBox(height: AppTokens.spaceMd),
               ],
               if (_matches(
-                'playback audio quality max mp3 opus aac replaygain gapless streaming bitrate',
+                'playback audio quality max mp3 opus aac replaygain preamp pre-amp loudness gapless streaming bitrate',
               )) ...[
                 _SettingsSection(
                   title: 'Playback',
@@ -849,6 +849,66 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                                 .read(settingsProvider.notifier)
                                 .setReplayGainMode(sel.first),
                           ),
+                          if (settings.replayGainMode != ReplayGainMode.off) ...[
+                            const SizedBox(height: AppTokens.spaceMd),
+                            Builder(
+                              builder: (context) {
+                                final rawDb = settings.replayGainPreAmpDb.clamp(
+                                  -6.0,
+                                  6.0,
+                                );
+                                final db = rawDb.abs() < 0.05 ? 0.0 : rawDb;
+                                final dbLabel = db > 0
+                                    ? '+${db.toStringAsFixed(1)} dB'
+                                    : '${db.toStringAsFixed(1)} dB';
+                                return Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Row(
+                                      mainAxisAlignment:
+                                          MainAxisAlignment.spaceBetween,
+                                      children: [
+                                        Text(
+                                          'ReplayGain pre-amp',
+                                          style: Theme.of(
+                                            context,
+                                          ).textTheme.bodyMedium,
+                                        ),
+                                        Text(
+                                          dbLabel,
+                                          style: TextStyle(
+                                            color: c.accent,
+                                            fontSize: 12.5,
+                                            fontWeight: FontWeight.w600,
+                                            fontFeatures: const [
+                                              FontFeature.tabularFigures(),
+                                            ],
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                    Slider(
+                                      value: db,
+                                      min: -6.0,
+                                      max: 6.0,
+                                      divisions: 24,
+                                      label: dbLabel,
+                                      onChanged: (v) => ref
+                                          .read(settingsProvider.notifier)
+                                          .setReplayGainPreAmpDb(v),
+                                    ),
+                                    Text(
+                                      'Adjusts loudness target before anti-clipping peak limiting.',
+                                      style: TextStyle(
+                                        color: c.dim,
+                                        fontSize: 12,
+                                      ),
+                                    ),
+                                  ],
+                                );
+                              },
+                            ),
+                          ],
                         ],
                       ),
                     ),
