@@ -1,122 +1,166 @@
 <div align="center">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="assets/icons/kikite-icon-dark.svg">
-    <source media="(prefers-color-scheme: light)" srcset="assets/icons/kikite-icon-light.svg">
-    <img src="assets/icons/kikite-icon-dark.svg" width="112" height="112" alt="Kikite">
-  </picture>
-
+  <img src="assets/icons/kikite.png" alt="Kikite" width="84" height="84" />
   <h1>Kikite</h1>
-
-  <p><strong>Unified Flutter music player for OpenSubsonic &amp; <a href="https://github.com/rapidfuge/onzoku">Onzoku</a> across Android, Linux, Windows, and Web.</strong></p>
+  <p><strong>A unified, cross-platform OpenSubsonic music player built with Flutter — designed for desktop, mobile, web, and the car.</strong></p>
 
   <p>
-    <a href="https://github.com/rapidfuge/kikite/releases">Releases</a> &bull;
-    <a href="#features">Features</a> &bull;
-    <a href="#web-deployment-docker">Docker Web</a> &bull;
-    <a href="CHANGELOG.md">Changelog</a> &bull;
-    <a href="docs/tech-spec.md">Tech Spec</a>
+    <a href="https://github.com/RapidFuge/kikite/releases"><img src="https://img.shields.io/github/v/release/RapidFuge/kikite?include_prereleases&style=flat-square&color=2dd4bf" alt="Release" /></a>
+    <a href="https://github.com/RapidFuge/kikite/actions"><img src="https://img.shields.io/github/actions/workflow/status/RapidFuge/kikite/release.yml?style=flat-square&label=CI" alt="CI" /></a>
+    <img src="https://img.shields.io/badge/platforms-Android%20%7C%20iOS%20%7C%20macOS%20%7C%20Linux%20%7C%20Windows%20%7C%20Web-2dd4bf?style=flat-square" alt="Platforms" />
+    <img src="https://img.shields.io/badge/OpenSubsonic-1.16.1-2dd4bf?style=flat-square" alt="OpenSubsonic" />
+    <a href="LICENSE"><img src="https://img.shields.io/github/license/RapidFuge/kikite?style=flat-square" alt="License" /></a>
+  </p>
+
+  <p>
+    <a href="#showcase">Showcase</a> •
+    <a href="#features">Features</a> •
+    <a href="#downloads">Downloads</a> •
+    <a href="#building-from-source">Build</a> •
+    <a href="https://github.com/RapidFuge/onzoku">Onzoku Server</a>
   </p>
 </div>
 
-<hr>
+<p align="center">
+  <img src="docs/images/desktop-hero.jpg" alt="Kikite Desktop Home & Quick Picks" width="100%" />
+</p>
 
-## Overview
+---
 
-Kikite is a cross-platform OpenSubsonic client designed as the companion player for [**Onzoku**](https://github.com/rapidfuge/onzoku), while remaining compatible with standard Subsonic / OpenSubsonic v1.16.1 servers. One codebase targets **Android**, **Linux**, **Windows**, and **Web**, backed by persistent SQLite / Drift caching and engine-native audio backends.
+## Showcase
+
+<table>
+  <tr>
+    <td width="50%">
+      <img src="docs/images/player-lyrics.jpg" alt="Expanded Now Playing, Real FFT Visualizer & Synced Lyrics" width="100%" />
+      <p align="center"><sub><strong>Expanded Now Playing</strong> — Dynamic cover-art ambience, real-time FFT spectrum visualizer, ReplayGain, sleep timer, playback speed, and word-level synced lyrics.</sub></p>
+    </td>
+    <td width="50%">
+      <img src="docs/images/mobile-auto.jpg" alt="Kikite Mobile, Android Auto & Apple CarPlay" width="100%" />
+      <p align="center"><sub><strong>Mobile & Automotive</strong> — Native iOS & Android experience with offline downloads, Android Auto, Apple CarPlay, and Siri voice playback.</sub></p>
+    </td>
+  </tr>
+</table>
 
 ---
 
 ## Features
 
-- **Adaptive playback engines** — `just_audio` + `audio_service` on Android (media notifications, lock-screen controls, `audio_session` focus handling) and `media_kit` (`libmpv`) on Desktop & Web, with live stream buffer/cache indicators on every seek bar.
-- **Queue, shuffle & scrobbling** — deterministic shuffle with unshuffle restore, Repeat Off / All / One, ReplayGain, gapless playback toggle, auto-extend similar tracks, server play-queue sync, and `nowPlaying` + scrobble tracking.
-- **Library, search & discovery** — Home hub (Quick Picks, Recent, Most Played, Newest), Library browser (Albums, Artists with A–Z scrubber, Playlists, Genres, Tracks), full search, Instant Mix / Radio, Sharing, and media Upload.
-- **Enhanced & word-synced lyrics** — classic, line-synced LRC, and word-level TTML / QRC cues with multi-agent duet formatting, provider tracing, and offline lyrics caching.
-- **Offline downloads (Mobile)** — resumable HTTP Range (`.part`) downloader for tracks, albums, and playlists, LRU storage-cap eviction, cached covers, auto-synced lyrics, and dedicated `DOWNLOADED` playback indicator.
-- **Chromecast support** — device discovery, remote queue/seek/volume control, bidirectional Local ↔ Cast handoff, and offline local-file + cover streaming via an embedded HTTP Range `LocalCastServer`.
-- **Desktop integration** — global keyboard shortcuts (`Space`, `F`, `M`, arrows), Discord Rich Presence (server or MusicBrainz + Cover Art Archive art fallback), MPRIS / SMTC media controls, wake lock, and GitHub Releases update checker.
-- **Theming & personalization** — Dark, Light, and AMOLED themes, 6 accent colors, dynamic cover-art ambience (Blur, Gradient, Solid, None), and an optional Android **Dynamic app icon** toggle matching the active accent.
-- **Onzoku native admin** — built-in management tabs for scans, libraries, users/API keys, lyrics providers, scrobble accounts, transcoding, shares, and server logs.
+### Audio & Playback
+- **Cross-Platform Playback Engines** — `media_kit` on Desktop & Web; `just_audio` + `audio_service` on Android & iOS with background playback and lock-screen controls.
+- **Real-Time FFT Audio Visualizer** — Live frequency spectrum visualization driven by actual audio output.
+- **Desktop 10-Band Equalizer & Output Routing** — Parametric EQ presets/custom bands and live audio output device switching.
+- **Crossfade, ReplayGain & Gapless** — Smooth configurable crossfades, track/album ReplayGain loudness normalization, and gapless playback.
+- **Sleep Timer & Playback Speed** — Quick sleep timer presets (`15m`, `30m`, `60m`, end of track) and `0.5x`–`2.0x` playback speed control.
+- **Smart Offline Mode** — Resumable `.part` downloads, configurable storage cap with LRU eviction, Wi-Fi-only gating, auto-download starred tracks, and offline lyrics caching.
+- **Chromecast** — Live streaming and local offline relay casting with bidirectional handoff.
+
+### Design & Desktop Ergonomics
+- **Adaptive Craft** — Dark, Light, and AMOLED themes with 6 accent presets (default Teal `#2DD4BF`), dynamic cover-art ambience (Blur / Gradient / Solid), and customizable Home layout.
+- **Frameless Custom Desktop Titlebar** — Optional borderless window chrome on Linux, macOS, and Windows.
+- **Command Palette & Keyboard Navigation** — Instant fuzzy search and navigation via `Ctrl+K` / `Cmd+K` and full shortcut reference via `?`.
+- **Compact Sidebar with Persistent Playlists** — Playlists stay accessible even when the desktop sidebar is collapsed.
+- **System Integrations** — Discord Rich Presence, MPRIS (Linux) & SMTC (Windows) media keys, wake lock toggle, and a non-intrusive in-app GitHub Releases update banner.
+
+### Mobile & Automotive
+- **Android Auto & Apple CarPlay** — Glanceable in-car browsing for Now Playing, Quick Picks, Playlists, Offline Downloads, and Library.
+- **Siri Voice Playback** — Native `INPlayMediaIntent` support on iOS.
+- **Mobile Polish** — Swipeable cover-art queue pager, haptics, dynamic app icons matching your accent color, and `kikite://` deep links.
+
+### OpenSubsonic & Onzoku Power Features
+- **Full OpenSubsonic Support** — Works with any OpenSubsonic/Subsonic server (Onzoku, Navidrome, Gonic, Subsonic) with multi-server switching, Instant Mix / Radio, server `playQueue` sync, and scrobbling.
+- **Word-Level Synced Lyrics** — LRC and TTML karaoke-style synced lyrics with automatic scroll-to-top on track change.
+- **Listening Stats & Recap** — Track your listening hours, play counts, top artists/albums/tracks, and daily activity trends.
+- **Smart Playlists** — Create, edit, and play dynamic rule-based Onzoku smart playlists directly from Kikite.
+- **Built-In Onzoku Admin Dashboard** — Manage libraries, users, transcode cache, lyrics providers, and the **Visual Beets MusicBrainz Tagger** right inside Kikite.
 
 ---
 
-## Platforms & Client IDs
+## Downloads
 
-| Platform | Subsonic `c=` client | Audio engine | Deep link / entry |
-| --- | --- | --- | --- |
-| **Android** | `Kikite Mobile` | `just_audio` + `audio_service` | `kikite://...` (`kikitedev://...` debug) |
-| **Linux / Windows** | `Kikite Desktop` | `media_kit` (`libmpv`) | `kikite://...` CLI/OS URI |
-| **Web** | `Kikite Web` | `media_kit` + `<audio>` preload | `https://<host>/?deeplink=...` |
+Pre-built installers and packages are published automatically on [GitHub Releases](https://github.com/RapidFuge/kikite/releases):
 
-Supported deep-link actions: `play/<id>`, `album/<id>`, `artist/<id>`, `playlist/<id>`, `search?q=...`, and `add?url=...`.
+| Platform | Package Format | Notes |
+|---|---|---|
+| **macOS** | `.dmg` | Universal / Apple Silicon native app bundle |
+| **Windows** | `-setup.exe` / `.zip` | Inno Setup installer & portable archive |
+| **Linux** | `.AppImage` / `.tar.gz` | x86_64 AppImage & tarball |
+| **Android** | `.apk` | Includes Android Auto & Chromecast |
+| **iOS** | `.ipa` | Includes Apple CarPlay & Siri support |
+| **Web** | Static SPA / Docker | Also **bundled out of the box** in [`ghcr.io/rapidfuge/onzoku`](https://github.com/RapidFuge/onzoku) |
 
 ---
 
-## Installation
+## Keyboard Shortcuts (Desktop)
 
-### Prebuilt Releases
-
-Download Android APKs, Linux tarballs, Windows zips, and Web bundles from [**GitHub Releases**](https://github.com/rapidfuge/kikite/releases).
-
-### Web Deployment (Docker)
-
-Run the static nginx SPA image from GHCR or build locally:
-
-```sh
-docker run -d --name kikite-web \
-  -p 8080:80 \
-  ghcr.io/rapidfuge/kikite:latest
-```
-
-To lock Kikite Web to a single server or prefill credentials, mount a custom [`settings.js`](web/settings.example.js):
-
-```sh
-docker run -d --name kikite-web \
-  -p 8080:80 \
-  -v "$(pwd)/web/settings.example.js:/usr/share/nginx/html/settings.js:ro" \
-  ghcr.io/rapidfuge/kikite:latest
-```
-
-Local image build:
-
-```sh
-docker build -f web/Dockerfile -t kikite-web .
-```
-
-<details>
-<summary><strong>Web runtime configuration &amp; playback notes</strong></summary>
-
-- [`web/nginx.conf`](web/nginx.conf) disables caching for `/settings.js` and `/index.html`, gzips JS/WASM assets, and routes SPA paths via `try_files $uri $uri/ /index.html`.
-- Browser `<audio>` does not expose cross-origin Web Audio frequency analysis without CORS headers and cannot guarantee decoder-accurate gapless transitions across all codecs; when **Gapless playback** is enabled, Kikite preloads the upcoming stream URL in the last 12 seconds to reduce gaps.
-- Browser autoplay policies on direct link open pause cleanly until user interaction.
-
-</details>
+| Shortcut | Action |
+|---|---|
+| `Ctrl+K` / `Cmd+K` | Open Command Palette |
+| `?` | Show Keyboard Shortcuts Overlay |
+| `Space` | Play / Pause |
+| `←` / `→` | Seek Backward / Forward |
+| `Shift+←` / `Shift+→` | Previous / Next Track |
+| `↑` / `↓` | Volume Up / Down |
+| `M` | Mute / Unmute |
+| `F` | Toggle Expanded Now Playing |
 
 ---
 
 ## Building from Source
 
-Prerequisites: [Flutter SDK](https://flutter.dev) (stable), plus `clang cmake ninja-build pkg-config libgtk-3-dev libsqlite3-dev libmpv-dev mpv` on Linux, Visual Studio C++ toolchain on Windows, or Android SDK + Java 17 for Android.
+Requires **Flutter 3.41+** (Dart SDK `^3.14.0`).
 
-```sh
+```bash
+git clone https://github.com/RapidFuge/kikite.git
+cd kikite
 flutter pub get
-flutter analyze
-flutter test
 ```
 
-Release builds:
+Run or build for your target platform:
 
-```sh
-flutter build apk --release
+```bash
+# Desktop
 flutter build linux --release
+flutter build macos --release
 flutter build windows --release
+
+# Mobile
+flutter build apk --release
+flutter build ios --release --no-codesign
+
+# Web SPA
 flutter build web --release
+```
+
+### Web Deployment (Standalone Docker)
+
+```bash
+cp web/settings.example.js web/settings.js
+# Optionally configure serverLock / serverUrl in web/settings.js
+docker build -f web/Dockerfile -t kikite-web .
+docker run -p 8080:80 kikite-web
 ```
 
 ---
 
-## Documentation
+## Development & Verification
 
-- [`docs/tech-spec.md`](docs/tech-spec.md) — full architecture, milestone plan, and UI/API specification
-- [`CHANGELOG.md`](CHANGELOG.md) — release notes
-- Companion server: [**Onzoku**](https://github.com/rapidfuge/onzoku)
+```bash
+# Static analysis (must be 0 issues)
+flutter analyze
+
+# Unit & widget test suite
+flutter test
+```
+
+- Technical specification: [`docs/tech-spec.md`](docs/tech-spec.md)
+- Changelog: [`CHANGELOG.md`](CHANGELOG.md)
+
+---
+
+## Companion Server
+
+Looking for a fast, self-hosted OpenSubsonic server with real-time watching, smart playlists, EBU R128 ReplayGain, visual Beets tagging, and Kikite Web built in? Check out **[Onzoku](https://github.com/RapidFuge/onzoku)**.
+
+## License
+
+Licensed under the terms in [`LICENSE`](LICENSE).
