@@ -6,6 +6,7 @@ import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../app/providers.dart';
+import '../../core/routing/deep_link.dart';
 import '../../core/sessions/shared_session_controller.dart';
 import '../../core/sessions/shared_session_models.dart';
 import '../../core/theme/haptics.dart';
@@ -150,6 +151,7 @@ class _SessionsSheetBodyState extends ConsumerState<_SessionsSheetBody> {
   final TextEditingController _codeCtrl = TextEditingController();
   bool _joiningCode = false;
   bool _copiedCode = false;
+  bool _copiedLink = false;
 
   @override
   void initState() {
@@ -188,6 +190,17 @@ class _SessionsSheetBodyState extends ConsumerState<_SessionsSheetBody> {
     setState(() => _copiedCode = true);
     Future.delayed(const Duration(seconds: 2), () {
       if (mounted) setState(() => _copiedCode = false);
+    });
+  }
+
+  Future<void> _copyJoinLink(String code) async {
+    final link = buildKikiteSessionDeepLinkUri(code).toString();
+    await Clipboard.setData(ClipboardData(text: link));
+    AppHaptics.light();
+    if (!mounted) return;
+    setState(() => _copiedLink = true);
+    Future.delayed(const Duration(seconds: 2), () {
+      if (mounted) setState(() => _copiedLink = false);
     });
   }
 
@@ -366,7 +379,7 @@ class _SessionsSheetBodyState extends ConsumerState<_SessionsSheetBody> {
                           unawaited(ctrl.setShareable(v));
                         },
                       ),
-                      if (session.allowOthers && session.joinCode.isNotEmpty)
+                      if (session.allowOthers && session.joinCode.isNotEmpty) ...[
                         Padding(
                           padding: const EdgeInsets.only(bottom: 10),
                           child: Row(
@@ -388,6 +401,10 @@ class _SessionsSheetBodyState extends ConsumerState<_SessionsSheetBody> {
                               ),
                               const Spacer(),
                               TextButton.icon(
+                                style: TextButton.styleFrom(
+                                  visualDensity: VisualDensity.compact,
+                                  padding: const EdgeInsets.symmetric(horizontal: 8),
+                                ),
                                 onPressed: () => _copyJoinCode(session.joinCode),
                                 icon: Icon(
                                   _copiedCode
@@ -395,11 +412,72 @@ class _SessionsSheetBodyState extends ConsumerState<_SessionsSheetBody> {
                                       : LucideIcons.copy,
                                   size: 14,
                                 ),
-                                label: Text(_copiedCode ? 'Copied' : 'Copy'),
+                                label: Text(_copiedCode ? 'Copied' : 'Copy code'),
+                              ),
+                              const SizedBox(width: 4),
+                              TextButton.icon(
+                                style: TextButton.styleFrom(
+                                  visualDensity: VisualDensity.compact,
+                                  padding: const EdgeInsets.symmetric(horizontal: 8),
+                                ),
+                                onPressed: () => _copyJoinLink(session.joinCode),
+                                icon: Icon(
+                                  _copiedLink
+                                      ? LucideIcons.check
+                                      : LucideIcons.link,
+                                  size: 14,
+                                ),
+                                label: Text(_copiedLink ? 'Copied' : 'Copy link'),
                               ),
                             ],
                           ),
                         ),
+                        Padding(
+                          padding: const EdgeInsets.only(bottom: 12),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.stretch,
+                            children: [
+                              Text(
+                                'Guest access',
+                                style: TextStyle(fontSize: 12, color: c.dim),
+                              ),
+                              const SizedBox(height: 6),
+                              SegmentedButton<SessionGuestAccess>(
+                                showSelectedIcon: false,
+                                style: SegmentedButton.styleFrom(
+                                  visualDensity: VisualDensity.compact,
+                                  textStyle: const TextStyle(fontSize: 12),
+                                ),
+                                segments: const [
+                                  ButtonSegment(
+                                    value: SessionGuestAccess.listenOnly,
+                                    label: Text('Listen only'),
+                                  ),
+                                  ButtonSegment(
+                                    value: SessionGuestAccess.control,
+                                    label: Text('Control'),
+                                  ),
+                                  ButtonSegment(
+                                    value: SessionGuestAccess.fullQueue,
+                                    label: Text('Full queue'),
+                                  ),
+                                ],
+                                selected: {session.guestAccess},
+                                onSelectionChanged: (sel) {
+                                  if (sel.isEmpty) return;
+                                  AppHaptics.light();
+                                  unawaited(
+                                    ctrl.setShareable(
+                                      true,
+                                      guestAccess: sel.first,
+                                    ),
+                                  );
+                                },
+                              ),
+                            ],
+                          ),
+                        ),
+                      ],
                     ],
                     if (session.devices.length > 1 || state.isRemoteControlling) ...[
                       Divider(height: 1, color: c.line),

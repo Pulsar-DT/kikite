@@ -2229,6 +2229,7 @@ class SubsonicClient {
     String? audioOutputId,
     double? volume,
     bool? allowOthers,
+    String? guestAccess,
     String? deviceId,
     String? deviceName,
     List<SessionAudioOutput>? audioOutputs,
@@ -2259,6 +2260,8 @@ class SubsonicClient {
           'audioOutputId': audioOutputId,
         'volume': ?volume,
         'allowOthers': ?allowOthers,
+        if (guestAccess != null && guestAccess.isNotEmpty)
+          'guestAccess': guestAccess,
         if (deviceId != null && deviceId.isNotEmpty) 'deviceId': deviceId,
         if (deviceName != null && deviceName.isNotEmpty)
           'deviceName': deviceName,

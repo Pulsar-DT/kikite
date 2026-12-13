@@ -12,6 +12,7 @@ import 'app/providers.dart';
 import 'app/router.dart';
 import 'app/shell.dart';
 import 'app/splash.dart';
+import 'core/api/subsonic_auth.dart';
 import 'core/audio/media_kit_player_service.dart';
 import 'core/audio/mobile_audio_player_service.dart';
 import 'core/desktop/desktop_shortcuts.dart';
@@ -20,6 +21,7 @@ import 'core/logging/global_error_hooks.dart';
 import 'core/routing/deep_link.dart';
 import 'core/theme/app_theme.dart';
 import 'core/theme/tokens.dart';
+import 'features/auth/auth_screens.dart';
 import 'features/player/expanded_player_screen.dart';
 import 'features/player/player_widgets.dart';
 
@@ -93,6 +95,8 @@ class _KikiteAppState extends ConsumerState<KikiteApp> {
   }
 
   String? _pendingDeepLinkRoute;
+  JoinSessionDeepLink? _pendingSessionDeepLink;
+  AddServerDeepLink? _pendingApiKeyDeepLink;
 
   void _bindDeepLinks() {
     if (kIsWeb) {
@@ -158,10 +162,83 @@ class _KikiteAppState extends ConsumerState<KikiteApp> {
       case AddServerDeepLink():
         final locked = ref.read(webSettingsProvider).serverLock;
         if (!locked) {
+          if (action.hasApiKey) {
+            final dialogCtx = rootNavigatorKey.currentContext;
+            if (dialogCtx == null || !dialogCtx.mounted) {
+              _pendingApiKeyDeepLink = action;
+              return;
+            }
+            _pendingApiKeyDeepLink = null;
+            unawaited(
+              showConfirmApiKeyServerDialog(
+                dialogCtx,
+                link: action,
+                onConfirmSave: (draft) =>
+                    ref.read(serversProvider.notifier).saveAndConnect(draft),
+                onSuccess: () => router.go('/'),
+              ),
+            );
+            return;
+          }
           unawaited(
             router.push('/auth/add', extra: serverPrefillFromDeepLink(action)),
           );
         }
+      case JoinSessionDeepLink():
+        if (!srvState.loaded) {
+          _pendingSessionDeepLink = action;
+          return;
+        }
+        _pendingSessionDeepLink = null;
+        unawaited(_handleJoinSessionDeepLink(action));
+    }
+  }
+
+  Future<void> _handleJoinSessionDeepLink(JoinSessionDeepLink action) async {
+    if (!mounted) return;
+    final router = ref.read(routerProvider);
+    final srvState = ref.read(serversProvider);
+    if (srvState.servers.isEmpty) {
+      final ctx = rootNavigatorKey.currentContext;
+      if (ctx != null && ctx.mounted) {
+        ScaffoldMessenger.maybeOf(ctx)?.showSnackBar(
+          SnackBar(
+            content: Text(
+              'Sign in to a server first to join session ${action.code}.',
+            ),
+          ),
+        );
+      }
+      return;
+    }
+    if (action.server != null && action.server!.isNotEmpty) {
+      final targetNorm = normalizeServerUrl(action.server!);
+      for (final s in srvState.servers) {
+        if (normalizeServerUrl(s.baseUrl) == targetNorm &&
+            s.id != srvState.activeServer?.id) {
+          await ref.read(serversProvider.notifier).switchServer(s.id);
+          break;
+        }
+      }
+    }
+    if (!mounted) return;
+    router.go('/');
+    final ok = await ref
+        .read(sharedSessionControllerProvider)
+        .joinSession(joinCode: action.code);
+    if (!mounted) return;
+    final ctx = rootNavigatorKey.currentContext;
+    if (ctx != null && ctx.mounted) {
+      final err = ref.read(sharedSessionProvider).lastError;
+      ScaffoldMessenger.maybeOf(ctx)?.showSnackBar(
+        SnackBar(
+          content: Text(
+            ok
+                ? 'Joined listening session ${action.code}'
+                : (err ?? 'Could not join session ${action.code}.'),
+          ),
+        ),
+      );
     }
   }
 
@@ -320,6 +397,24 @@ class _KikiteAppState extends ConsumerState<KikiteApp> {
         WidgetsBinding.instance.addPostFrameCallback((_) {
           if (mounted) {
             ref.read(routerProvider).go(pending);
+          }
+        });
+      }
+      final pendingSession = _pendingSessionDeepLink;
+      if (pendingSession != null && next.loaded) {
+        _pendingSessionDeepLink = null;
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted) {
+            unawaited(_handleJoinSessionDeepLink(pendingSession));
+          }
+        });
+      }
+      final pendingApiKey = _pendingApiKeyDeepLink;
+      if (pendingApiKey != null && next.loaded) {
+        _pendingApiKeyDeepLink = null;
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted) {
+            _applyDeepLinkAction(pendingApiKey);
           }
         });
       }

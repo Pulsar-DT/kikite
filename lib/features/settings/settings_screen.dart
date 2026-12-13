@@ -21,10 +21,12 @@ import '../../core/desktop/update_service.dart';
 import '../../core/downloads/download_folder_service.dart';
 import '../../core/downloads/download_storage.dart';
 import '../../core/lyrics/lyrics_engine.dart';
+import '../../core/routing/deep_link.dart';
 import '../../core/sessions/shared_session_controller.dart';
 import '../../core/theme/tokens.dart';
 import '../../core/theme/widgets.dart';
 import '../../core/updates/update_checker.dart' hide compareSemver;
+import '../../core/web/web_settings.dart';
 import '../downloads/downloads_screen.dart';
 import '../shares/shares_sheet.dart';
 import '../upload/upload_sheet.dart';
@@ -44,6 +46,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
   bool _checkingLyricsConformance = false;
   bool? _lyricsConformanceOk;
   String? _lyricsConformanceSummary;
+  bool _openingInApp = false;
 
   @override
   void dispose() {
@@ -412,6 +415,43 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
     return keywords.toLowerCase().contains(q);
   }
 
+  Future<void> _openInKikiteApp(ServerConfig srv) async {
+    if (_openingInApp) return;
+    setState(() => _openingInApp = true);
+    try {
+      String? apiKey;
+      if (srv.authMode == AuthMode.apiKey && srv.credential.trim().isNotEmpty) {
+        apiKey = srv.credential.trim();
+      } else if (srv.isOnzoku && srv.isAdmin) {
+        final client = ref.read(subsonicClientProvider);
+        if (client != null) {
+          try {
+            final minted = await client.createOnzokuApiKey(
+              name: 'Kikite App (from Web)',
+              user: srv.username,
+            );
+            if (minted.key.trim().isNotEmpty) {
+              apiKey = minted.key.trim();
+            }
+          } catch (_) {
+            // Fall back cleanly to URL + name without an API key.
+          }
+        }
+      }
+      final uri = buildKikiteAddServerDeepLinkUri(
+        url: srv.baseUrl,
+        name: srv.name,
+        apiKey: apiKey,
+        username: srv.username,
+      );
+      openExternalUrl(uri.toString());
+    } finally {
+      if (mounted) {
+        setState(() => _openingInApp = false);
+      }
+    }
+  }
+
   Future<void> _openExternalLink(BuildContext context, String url) async {
     final opened = await DesktopUpdateService.openExternalUrl(url);
     if (!opened && context.mounted) {
@@ -464,7 +504,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                 ),
               ),
               const SizedBox(height: AppTokens.spaceLg),
-              if (_matches('servers account url api token onzoku switch sign out logout shares links')) ...[
+              if (_matches('servers account url api token onzoku switch sign out logout shares links open kikite app native desktop')) ...[
                 _SettingsSection(
                   title: 'Servers',
                   children: [
@@ -572,6 +612,29 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                         ),
                         trailing: const Icon(LucideIcons.chevronRight, size: 16),
                         onTap: () => showSharesManagerDialog(context, ref),
+                      ),
+                    if (kIsWeb && srv != null)
+                      ListTile(
+                        leading: Icon(
+                          LucideIcons.externalLink,
+                          size: 18,
+                          color: c.accent,
+                        ),
+                        title: const Text('Open in Kikite App'),
+                        subtitle: Text(
+                          'Sign in to ${srv.name} in the installed desktop or mobile app',
+                          style: TextStyle(color: c.dim, fontSize: 12),
+                        ),
+                        trailing: _openingInApp
+                            ? const SizedBox(
+                                width: 16,
+                                height: 16,
+                                child: CircularProgressIndicator(strokeWidth: 2),
+                              )
+                            : const Icon(LucideIcons.chevronRight, size: 16),
+                        onTap: _openingInApp
+                            ? null
+                            : () => unawaited(_openInKikiteApp(srv)),
                       ),
                     if (srv != null && srv.canOpenAdmin)
                       ListTile(

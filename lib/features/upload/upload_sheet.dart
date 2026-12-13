@@ -286,7 +286,9 @@ Future<void> showShareUploadDialog(
   );
 }
 
-/// Builds a safe audio filename for uploading a remote shared [track].
+/// Builds a safe audio filename for uploading a remote shared [track],
+/// formatted as `<trackNumber> - <artist> - <title>.<suffix>` when artist and
+/// track number are present.
 String buildShareUploadFilename(
   Track track,
   Map<String, String> responseHeaders,
@@ -317,10 +319,18 @@ String buildShareUploadFilename(
       ext = 'mp3';
     }
   }
+  String sanitize(String input) =>
+      input.replaceAll(RegExp(r'[\\/:*?"<>|]'), '_').trim();
   final rawTitle = track.title.trim().isNotEmpty ? track.title.trim() : track.id;
-  final safeTitle = rawTitle.replaceAll(RegExp(r'[\\/:*?"<>|]'), '_').trim();
-  final prefix = track.track > 0 ? '${track.track.toString().padLeft(2, '0')} - ' : '';
-  return '$prefix$safeTitle.$ext';
+  final safeTitle = sanitize(rawTitle);
+  final rawArtist = track.formattedArtist.trim();
+  final safeArtist = rawArtist.isNotEmpty ? sanitize(rawArtist) : '';
+  final parts = <String>[
+    if (track.track > 0) track.track.toString().padLeft(2, '0'),
+    if (safeArtist.isNotEmpty) safeArtist,
+    safeTitle,
+  ];
+  return '${parts.join(' - ')}.$ext';
 }
 
 /// Opens the Music Upload dialog.
@@ -1802,9 +1812,35 @@ class _ShareUploadDialogState extends ConsumerState<_ShareUploadDialog> {
   String _selectedFolderId = '';
   late bool _createPlaylist = widget.kind == ShareKind.playlist;
   bool _uploading = false;
+  bool _cancelled = false;
   bool _finished = false;
   int _doneCount = 0;
+  http.Client? _activeDownloadClient;
+  bool _ownsDownloadClient = false;
+  http.Client? _activeUploadCancelClient;
   final List<String> _logLines = [];
+
+  @override
+  void dispose() {
+    _cancelled = true;
+    _activeUploadCancelClient?.close();
+    _activeUploadCancelClient = null;
+    if (_ownsDownloadClient) {
+      _activeDownloadClient?.close();
+    }
+    _activeDownloadClient = null;
+    super.dispose();
+  }
+
+  void _cancelTransfer() {
+    if (!_uploading) return;
+    setState(() => _cancelled = true);
+    _activeUploadCancelClient?.close();
+    _activeUploadCancelClient = null;
+    if (_ownsDownloadClient) {
+      _activeDownloadClient?.close();
+    }
+  }
 
   Future<void> _startTransfer() async {
     final client = ref.read(subsonicClientProvider);
@@ -1813,6 +1849,7 @@ class _ShareUploadDialogState extends ConsumerState<_ShareUploadDialog> {
 
     setState(() {
       _uploading = true;
+      _cancelled = false;
       _finished = false;
       _doneCount = 0;
       _logLines.clear();
@@ -1832,9 +1869,13 @@ class _ShareUploadDialogState extends ConsumerState<_ShareUploadDialog> {
 
     final ownedHttp = widget.httpClient == null;
     final downloader = widget.httpClient ?? http.Client();
+    _activeDownloadClient = downloader;
+    _ownsDownloadClient = ownedHttp;
     final uploadedIds = <String>[];
+    var importedTrackCount = 0;
     try {
       for (final track in widget.share.entries) {
+        if (_cancelled || !mounted) break;
         final streamUri = buildPublicShareStreamUri(
           widget.shareBaseUrl,
           widget.share.id,
@@ -1846,10 +1887,13 @@ class _ShareUploadDialogState extends ConsumerState<_ShareUploadDialog> {
           if (mounted) setState(() => _doneCount++);
           continue;
         }
+        final uploadCancelClient = ownedHttp ? http.Client() : null;
+        _activeUploadCancelClient = uploadCancelClient;
         try {
           final dlResp = await downloader
               .get(streamUri)
               .timeout(const Duration(minutes: 5));
+          if (_cancelled || !mounted) break;
           if (dlResp.statusCode < 200 || dlResp.statusCode >= 300) {
             _logLines.add(
               'FAIL ${track.title}: download HTTP ${dlResp.statusCode}',
@@ -1861,9 +1905,12 @@ class _ShareUploadDialogState extends ConsumerState<_ShareUploadDialog> {
             filename: filename,
             bytes: dlResp.bodyBytes,
             folderId: effectiveFolderId.isEmpty ? null : effectiveFolderId,
+            cancelClient: uploadCancelClient,
           );
+          if (_cancelled || !mounted) break;
           for (final up in res.uploads) {
             if (up.id.isNotEmpty) uploadedIds.add(up.id);
+            importedTrackCount++;
             _logLines.add(
               'OK ${up.title.isNotEmpty ? up.title : filename}',
             );
@@ -1872,20 +1919,30 @@ class _ShareUploadDialogState extends ConsumerState<_ShareUploadDialog> {
             _logLines.add('SKIP ${sk.name}: ${sk.reason}');
           }
           if (res.uploads.isEmpty && res.skipped.isEmpty) {
+            importedTrackCount++;
             _logLines.add('OK $filename uploaded');
           }
         } on SubsonicException catch (e) {
+          if (_cancelled) break;
           _logLines.add('FAIL ${track.title}: ${e.message}');
         } catch (e) {
+          if (_cancelled) break;
           _logLines.add('FAIL ${track.title}: $e');
         } finally {
-          if (mounted) {
+          uploadCancelClient?.close();
+          if (uploadCancelClient != null &&
+              identical(_activeUploadCancelClient, uploadCancelClient)) {
+            _activeUploadCancelClient = null;
+          }
+          if (mounted && !_cancelled) {
             setState(() => _doneCount++);
           }
         }
       }
 
-      if (_createPlaylist && uploadedIds.isNotEmpty) {
+      if (_cancelled) {
+        _logLines.add('SKIP Import cancelled');
+      } else if (_createPlaylist && uploadedIds.isNotEmpty) {
         final plName = widget.share.description.trim().isNotEmpty
             ? widget.share.description.trim()
             : 'Shared Playlist';
@@ -1899,9 +1956,24 @@ class _ShareUploadDialogState extends ConsumerState<_ShareUploadDialog> {
         }
       }
       if (!mounted) return;
-      _invalidateLibraryCaches(ref, srv.id);
+      if (importedTrackCount > 0) {
+        _invalidateLibraryCaches(ref, srv.id);
+        if (!_cancelled) {
+          ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+            SnackBar(
+              content: Text(
+                'Imported $importedTrackCount ${importedTrackCount == 1 ? 'track' : 'tracks'} to ${srv.name}',
+              ),
+            ),
+          );
+        }
+      }
     } finally {
       if (ownedHttp) downloader.close();
+      if (identical(_activeDownloadClient, downloader)) {
+        _activeDownloadClient = null;
+        _ownsDownloadClient = false;
+      }
       if (mounted) {
         setState(() {
           _uploading = false;
@@ -2015,6 +2087,15 @@ class _ShareUploadDialogState extends ConsumerState<_ShareUploadDialog> {
                 ),
               const SizedBox(height: AppTokens.spaceSm),
               if (_uploading && total > 0) ...[
+                Text(
+                  'Importing ${_doneCount < total ? _doneCount + 1 : total} / $total…',
+                  style: TextStyle(
+                    color: c.accent,
+                    fontSize: 12,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+                const SizedBox(height: 6),
                 LinearProgressIndicator(value: _doneCount / total),
                 const SizedBox(height: AppTokens.spaceSm),
               ],
@@ -2026,9 +2107,10 @@ class _ShareUploadDialogState extends ConsumerState<_ShareUploadDialog> {
                 mainAxisAlignment: MainAxisAlignment.end,
                 children: [
                   TextButton(
-                    onPressed:
-                        _uploading ? null : () => Navigator.of(context).pop(),
-                    child: Text(_finished ? 'Done' : 'Cancel'),
+                    onPressed: _uploading
+                        ? _cancelTransfer
+                        : () => Navigator.of(context).pop(),
+                    child: Text(_uploading ? 'Cancel' : (_finished ? 'Done' : 'Cancel')),
                   ),
                   const SizedBox(width: 8),
                   FilledButton.icon(
@@ -2036,7 +2118,7 @@ class _ShareUploadDialogState extends ConsumerState<_ShareUploadDialog> {
                     icon: const Icon(LucideIcons.uploadCloud, size: 16),
                     label: Text(
                       _uploading
-                          ? 'Uploading $_doneCount/$total…'
+                          ? 'Importing ${_doneCount < total ? _doneCount + 1 : total} / $total…'
                           : (_finished ? 'Upload again' : 'Start upload'),
                     ),
                   ),

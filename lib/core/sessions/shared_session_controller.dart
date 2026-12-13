@@ -515,6 +515,7 @@ class SharedSessionController {
     String? audioOutputId,
     double? volume,
     bool? allowOthers,
+    String? guestAccess,
     String? deviceId,
     String? deviceName,
     List<SessionAudioOutput>? audioOutputs,
@@ -545,6 +546,7 @@ class SharedSessionController {
         audioOutputId: audioOutputId,
         volume: volume,
         allowOthers: allowOthers,
+        guestAccess: guestAccess,
         deviceId: deviceId,
         deviceName: deviceName,
         audioOutputs: audioOutputs,
@@ -611,11 +613,16 @@ class SharedSessionController {
     );
   }
 
-  /// Toggles whether other users on the same server can join via join code (owner only).
-  Future<void> setShareable(bool allowOthers) async {
+  /// Toggles whether other users on the same server can join via join code (owner only),
+  /// optionally configuring [guestAccess] permissions (`listen_only`, `control`, `full_queue`).
+  Future<void> setShareable(
+    bool allowOthers, {
+    SessionGuestAccess? guestAccess,
+  }) async {
     await sendCommand(
       'setShareable',
       allowOthers: allowOthers,
+      guestAccess: guestAccess?.wireValue,
       applyResponse: false,
     );
   }

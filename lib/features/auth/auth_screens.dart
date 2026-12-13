@@ -8,8 +8,161 @@ import 'package:lucide_icons_flutter/lucide_icons.dart';
 import '../../app/providers.dart';
 import '../../core/api/subsonic_client.dart';
 import '../../core/api/subsonic_models.dart';
+import '../../core/routing/deep_link.dart';
 import '../../core/theme/tokens.dart';
 import '../../core/theme/widgets.dart';
+
+/// Shows an explicit confirmation dialog before saving an incoming
+/// `kikite://add-server?...&apiKey=...` deep link. Never silently saves a
+/// server without user confirmation.
+Future<bool> showConfirmApiKeyServerDialog(
+  BuildContext context, {
+  required AddServerDeepLink link,
+  required Future<void> Function(ServerConfig draft) onConfirmSave,
+  VoidCallback? onSuccess,
+}) async {
+  if (!link.hasApiKey) return false;
+  final parsed = Uri.tryParse(link.url);
+  final displayName =
+      (link.name != null && link.name!.trim().isNotEmpty)
+          ? link.name!.trim()
+          : ((parsed?.host.isNotEmpty == true) ? parsed!.host : link.url);
+  final username = link.username?.trim() ?? '';
+
+  final confirmed = await showDialog<bool>(
+    context: context,
+    barrierDismissible: false,
+    builder: (ctx) {
+      final c = ctx.colors;
+      return AlertDialog(
+        backgroundColor: c.elevated,
+        title: Row(
+          children: [
+            Icon(LucideIcons.keyRound, size: 18, color: c.accent),
+            const SizedBox(width: 8),
+            Expanded(
+              child: Text(
+                'Sign into $displayName?',
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+              ),
+            ),
+          ],
+        ),
+        content: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 420),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                'An external link wants to sign you into this server using an API key:',
+                style: TextStyle(color: c.dim, fontSize: 13),
+              ),
+              const SizedBox(height: AppTokens.spaceMd),
+              Container(
+                width: double.infinity,
+                padding: const EdgeInsets.all(AppTokens.spaceSm),
+                decoration: BoxDecoration(
+                  color: c.card,
+                  borderRadius: BorderRadius.circular(AppTokens.radiusMd),
+                  border: Border.all(color: c.line),
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      'SERVER URL',
+                      style: Theme.of(ctx).textTheme.labelSmall,
+                    ),
+                    const SizedBox(height: 2),
+                    SelectableText(
+                      link.url,
+                      style: TextStyle(
+                        color: c.text,
+                        fontSize: 13,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                    if (username.isNotEmpty) ...[
+                      const SizedBox(height: AppTokens.spaceSm),
+                      Text(
+                        'USERNAME',
+                        style: Theme.of(ctx).textTheme.labelSmall,
+                      ),
+                      const SizedBox(height: 2),
+                      Text(
+                        username,
+                        style: TextStyle(
+                          color: c.text,
+                          fontSize: 13,
+                          fontWeight: FontWeight.w500,
+                        ),
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+              const SizedBox(height: AppTokens.spaceSm),
+              Text(
+                'Only continue if you opened this link yourself and trust this server.',
+                style: TextStyle(color: c.faint, fontSize: 11.5),
+              ),
+            ],
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(ctx).pop(true),
+            child: const Text('Sign in'),
+          ),
+        ],
+      );
+    },
+  );
+
+  if (confirmed != true) return false;
+
+  final rng = Random.secure();
+  final id = List.generate(12, (_) => rng.nextInt(36).toRadixString(36)).join();
+  final draft = ServerConfig(
+    id: id,
+    name: displayName,
+    baseUrl: link.url,
+    authMode: AuthMode.apiKey,
+    username: username,
+    credential: link.apiKey!,
+  );
+
+  try {
+    await onConfirmSave(draft);
+    onSuccess?.call();
+    if (context.mounted) {
+      ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+        SnackBar(content: Text('Signed into $displayName')),
+      );
+    }
+    return true;
+  } on SubsonicException catch (e) {
+    if (context.mounted) {
+      ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+        SnackBar(content: Text('Sign in failed: ${e.message}')),
+      );
+    }
+    return false;
+  } catch (e) {
+    if (context.mounted) {
+      ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+        SnackBar(content: Text('Sign in failed: $e')),
+      );
+    }
+    return false;
+  }
+}
 
 /// Multi-server selector & manager screen.
 class ServerListScreen extends ConsumerWidget {

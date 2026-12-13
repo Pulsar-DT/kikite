@@ -5,6 +5,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../core/api/subsonic_auth.dart';
 import '../core/api/subsonic_models.dart';
 import '../core/logging/app_logger.dart';
 import '../core/mix/mix_engine.dart';
@@ -132,12 +133,72 @@ final routerProvider = Provider<GoRouter>((ref) {
         case AddServerDeepLink():
           final locked = ref.read(webSettingsProvider).serverLock;
           if (!locked) {
+            if (action.hasApiKey) {
+              logNav('Deep link add-server (apiKey confirm)');
+              final dialogCtx = rootNavigatorKey.currentContext ?? context;
+              unawaited(
+                showConfirmApiKeyServerDialog(
+                  dialogCtx,
+                  link: action,
+                  onConfirmSave: (draft) =>
+                      ref.read(serversProvider.notifier).saveAndConnect(draft),
+                  onSuccess: () => router.go('/'),
+                ),
+              );
+              return;
+            }
             logNav('Deep link add-server -> /auth/add');
             unawaited(
               router.push('/auth/add', extra: serverPrefillFromDeepLink(action)),
             );
             return;
           }
+        case JoinSessionDeepLink():
+          logNav('Deep link join-session -> ${action.code}');
+          router.go('/');
+          unawaited(() async {
+            final srvState = ref.read(serversProvider);
+            final snackCtx = rootNavigatorKey.currentContext ?? context;
+            if (srvState.servers.isEmpty) {
+              if (snackCtx.mounted) {
+                ScaffoldMessenger.maybeOf(snackCtx)?.showSnackBar(
+                  SnackBar(
+                    content: Text(
+                      'Sign in to a server first to join session ${action.code}.',
+                    ),
+                  ),
+                );
+              }
+              return;
+            }
+            if (action.server != null && action.server!.isNotEmpty) {
+              final targetNorm = normalizeServerUrl(action.server!);
+              for (final s in srvState.servers) {
+                if (normalizeServerUrl(s.baseUrl) == targetNorm &&
+                    s.id != srvState.activeServer?.id) {
+                  await ref.read(serversProvider.notifier).switchServer(s.id);
+                  break;
+                }
+              }
+            }
+            final ok = await ref
+                .read(sharedSessionControllerProvider)
+                .joinSession(joinCode: action.code);
+            final postCtx = rootNavigatorKey.currentContext;
+            if (postCtx != null && postCtx.mounted) {
+              final err = ref.read(sharedSessionProvider).lastError;
+              ScaffoldMessenger.maybeOf(postCtx)?.showSnackBar(
+                SnackBar(
+                  content: Text(
+                    ok
+                        ? 'Joined listening session ${action.code}'
+                        : (err ?? 'Could not join session ${action.code}.'),
+                  ),
+                ),
+              );
+            }
+          }());
+          return;
         case null:
           break;
       }

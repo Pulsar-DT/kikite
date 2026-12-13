@@ -147,6 +147,33 @@ class SessionDevice {
   );
 }
 
+/// Permission level granted to other users who join a shared listening session.
+enum SessionGuestAccess {
+  listenOnly('listen_only', 'Listen only'),
+  control('control', 'Control'),
+  fullQueue('full_queue', 'Full queue');
+
+  const SessionGuestAccess(this.wireValue, this.label);
+  final String wireValue;
+  final String label;
+
+  static SessionGuestAccess fromWire(String raw) {
+    switch (raw.trim().toLowerCase()) {
+      case 'control':
+        return SessionGuestAccess.control;
+      case 'full':
+      case 'full_queue':
+      case 'fullqueue':
+        return SessionGuestAccess.fullQueue;
+      case 'listen':
+      case 'listen_only':
+      case 'listenonly':
+      default:
+        return SessionGuestAccess.listenOnly;
+    }
+  }
+}
+
 /// Synchronized playback, queue, and device state for an Onzoku listening session.
 @immutable
 class SharedSession {
@@ -156,6 +183,7 @@ class SharedSession {
     required this.ownerUsername,
     required this.joinCode,
     this.allowOthers = false,
+    this.guestAccess = SessionGuestAccess.listenOnly,
     this.revision = 0,
     this.queue = const [],
     this.currentIndex = 0,
@@ -174,6 +202,7 @@ class SharedSession {
   final String ownerUsername;
   final String joinCode;
   final bool allowOthers;
+  final SessionGuestAccess guestAccess;
   final int revision;
   final List<String> queue;
   final int currentIndex;
@@ -222,6 +251,7 @@ class SharedSession {
       ownerUsername: _asString(json['ownerUsername']),
       joinCode: _asString(json['joinCode']),
       allowOthers: json['allowOthers'] == true,
+      guestAccess: SessionGuestAccess.fromWire(_asString(json['guestAccess'])),
       revision: _asInt(json['revision']),
       queue: rawQueue
           .map(_asString)
@@ -250,6 +280,7 @@ class SharedSession {
     String? ownerUsername,
     String? joinCode,
     bool? allowOthers,
+    SessionGuestAccess? guestAccess,
     int? revision,
     List<String>? queue,
     int? currentIndex,
@@ -267,6 +298,7 @@ class SharedSession {
     ownerUsername: ownerUsername ?? this.ownerUsername,
     joinCode: joinCode ?? this.joinCode,
     allowOthers: allowOthers ?? this.allowOthers,
+    guestAccess: guestAccess ?? this.guestAccess,
     revision: revision ?? this.revision,
     queue: queue ?? this.queue,
     currentIndex: currentIndex ?? this.currentIndex,
@@ -289,6 +321,7 @@ class SharedSession {
         other.ownerUsername == ownerUsername &&
         other.joinCode == joinCode &&
         other.allowOthers == allowOthers &&
+        other.guestAccess == guestAccess &&
         other.revision == revision &&
         other.currentIndex == currentIndex &&
         other.playing == playing &&
@@ -309,6 +342,7 @@ class SharedSession {
     ownerUsername,
     joinCode,
     allowOthers,
+    guestAccess,
     revision,
     Object.hashAll(queue),
     currentIndex,
