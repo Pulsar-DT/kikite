@@ -1223,6 +1223,55 @@ void main() {
       expect(silentMulti.every((v) => v == 0.0), isTrue);
     });
 
+    test(
+      'computeVisualizerBandsFromAstats preserves wide spectral range on mastered music',
+      () {
+        final envelope = VisualizerEnvelopeState();
+        final masteredMeta = <String, dynamic>{
+          'lavfi.astats.Overall.RMS_level': '-12.0',
+          'lavfi.astats.Overall.Peak_level': '-3.0',
+          'lavfi.astats.1.RMS_level': '-12.0',
+          'lavfi.astats.2.RMS_level': '-12.0',
+          'lavfi.astats.3.RMS_level': '-13.0',
+          'lavfi.astats.3.Peak_level': '-6.0',
+          'lavfi.astats.4.RMS_level': '-11.0',
+          'lavfi.astats.4.Peak_level': '-5.0',
+          'lavfi.astats.5.RMS_level': '-16.0',
+          'lavfi.astats.5.Peak_level': '-10.0',
+          'lavfi.astats.6.RMS_level': '-18.0',
+          'lavfi.astats.6.Peak_level': '-12.0',
+          'lavfi.astats.7.RMS_level': '-14.0',
+          'lavfi.astats.7.Peak_level': '-8.0',
+          'lavfi.astats.8.RMS_level': '-20.0',
+          'lavfi.astats.8.Peak_level': '-14.0',
+          'lavfi.astats.9.RMS_level': '-24.0',
+          'lavfi.astats.9.Peak_level': '-17.0',
+          'lavfi.astats.10.RMS_level': '-29.0',
+          'lavfi.astats.10.Peak_level': '-22.0',
+        };
+
+        late List<double> bands;
+        for (var i = 0; i < 12; i++) {
+          bands = MediaKitPlayerService.computeVisualizerBandsFromAstats(
+            masteredMeta,
+            bandCount: 24,
+            envelope: envelope,
+          );
+        }
+
+        final minBand = bands.reduce((a, b) => a < b ? a : b);
+        final maxBand = bands.reduce((a, b) => a > b ? a : b);
+        final avgBand = bands.reduce((a, b) => a + b) / bands.length;
+
+        // Spectrum must show real dynamic separation rather than sitting pinned
+        // in the top 25% of the bar height.
+        expect(minBand, lessThan(0.25));
+        expect(maxBand, greaterThan(0.60));
+        expect(maxBand - minBand, greaterThan(0.45));
+        expect(avgBand, lessThan(0.65));
+      },
+    );
+
     test('PlaybackController exposes real visualizer capability and stream', () async {
       final fake = FakePlayerService()..supportsRealVisualizerValue = true;
       final ctrl = PlaybackController(

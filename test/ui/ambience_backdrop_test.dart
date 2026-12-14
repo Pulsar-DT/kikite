@@ -299,4 +299,81 @@ void main() {
       }
     }
   });
+
+  testWidgets('desktop AMOLED cosine scrim fades monotonically without hard cutoff', (
+    tester,
+  ) async {
+    final blurImg = await tester.runAsync(
+      () => _solidImage(const Color(0xFF4050C0), size: 32),
+    );
+    final blurPalette = AmbiencePalette(
+      const Color(0xFF4050C0),
+      const Color(0xFF503090),
+      imageUrl: 'mock://amoled-fade',
+      blurredImage: blurImg,
+    );
+
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: buildAppTheme(AppThemeMode.amoled, AppAccent.teal),
+        home: ColoredBox(
+          color: const Color(0xFF000000),
+          child: SizedBox(
+            width: 400,
+            height: 400,
+            child: AmbienceBackdrop(
+              style: AmbienceStyle.blur,
+              palette: blurPalette,
+              isDesktop: true,
+              child: const SizedBox.expand(),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    final painter = tester.widget<CustomPaint>(_backdropCustomPaint()).painter!;
+    final recorder = ui.PictureRecorder();
+    final canvas = Canvas(recorder);
+    canvas.drawRect(
+      const Rect.fromLTWH(0, 0, 400, 400),
+      Paint()..color = const Color(0xFF000000),
+    );
+    painter.paint(canvas, const Size(400, 400));
+    final picture = recorder.endRecording();
+    final image = await tester.runAsync(() => picture.toImage(400, 400));
+    final byteData = await tester.runAsync(
+      () => image!.toByteData(format: ui.ImageByteFormat.rawRgba),
+    );
+    image!.dispose();
+    picture.dispose();
+    blurImg!.dispose();
+
+    final rgba = byteData!.buffer.asUint8List();
+    int blueAt(int y) => rgba[(y * 400 + 200) * 4 + 2];
+
+    // Top should show visible blue ambience; bottom should reach pure black bg.
+    expect(blueAt(4), greaterThan(100));
+    expect(blueAt(395), equals(0));
+    // Mid-height (~40%) should still be visibly non-zero (no early ~22% cutoff).
+    expect(blueAt(160), greaterThan(40));
+
+    // Verify smooth monotonic decay with no large single-row cliff.
+    var prev = blueAt(0);
+    for (var y = 1; y < 400; y++) {
+      final cur = blueAt(y);
+      expect(
+        prev - cur,
+        lessThanOrEqualTo(4),
+        reason: 'Unexpected sudden drop between y=${y - 1} ($prev) and y=$y ($cur)',
+      );
+      expect(
+        cur - prev,
+        lessThanOrEqualTo(1),
+        reason: 'Unexpected brightness increase between y=${y - 1} ($prev) and y=$y ($cur)',
+      );
+      prev = cur;
+    }
+  });
 }

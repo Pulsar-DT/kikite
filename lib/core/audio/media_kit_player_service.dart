@@ -1746,18 +1746,18 @@ class MediaKitPlayerService implements PlayerService {
     return (math.log(clamped / minHz) / math.log(maxHz / minHz)).clamp(0.0, 1.0);
   }
 
-  // Perceptual pink-noise tilt compensation (dB) across the 8 real frequency
+  // Moderate perceptual tilt compensation (dB) across the 8 real frequency
   // bands (60Hz, 140Hz, 320Hz, 700Hz, 1.5kHz, 3.2kHz, 6.5kHz, 12kHz) so upper
-  // harmonics read crisply alongside strong bass without over-boosting noise.
+  // harmonics stay visible without flattening the natural spectrum rolloff.
   static const List<double> _multiBandTiltDb = <double>[
     0.0,
-    0.8,
-    1.8,
-    3.0,
-    4.2,
-    5.4,
-    6.6,
-    7.8,
+    0.4,
+    1.0,
+    1.6,
+    2.2,
+    2.8,
+    3.4,
+    4.0,
   ];
 
   /// Converts libmpv `af-metadata/astats` JSON fields into [bandCount]
@@ -1943,9 +1943,9 @@ class MediaKitPlayerService implements PlayerService {
       }
       final effRms = bRms ?? (bPeak! - 5.0);
       final effPeak = bPeak ?? (effRms + 3.5);
-      final blendedDb = effRms * 0.52 + effPeak * 0.48 + _multiBandTiltDb[b];
+      final blendedDb = effRms * 0.78 + effPeak * 0.22 + _multiBandTiltDb[b];
       rawBandDb[b] = blendedDb;
-      rawBandCrest[b] = ((effPeak - effRms - 3.0) / 12.0).clamp(0.0, 1.0);
+      rawBandCrest[b] = ((effPeak - effRms - 3.0) / 14.0).clamp(0.0, 1.0);
       if (blendedDb > maxBandDb) maxBandDb = blendedDb;
       activeBands++;
     }
@@ -1955,30 +1955,34 @@ class MediaKitPlayerService implements PlayerService {
       return List<double>.filled(bandCount, 0.0);
     }
 
-    final refRms = overallRmsDb ?? (maxBandDb - 6.0);
+    final refRms = overallRmsDb ?? (maxBandDb - 4.0);
     final refPeak = overallPeakDb ?? maxBandDb;
     final double floorDb;
     final double ceilDb;
     final double onset;
     if (envelope != null) {
       final sample = envelope.update(refRms, math.max(refPeak, maxBandDb));
-      floorDb = math.min(sample.floorDb - 4.0, -44.0);
-      ceilDb = math.max(sample.ceilDb, maxBandDb - 1.5);
+      // Anchor the active 24 dB display window to the tracked ceiling (with
+      // headroom above maxBandDb) so mastered music spans ~0.08..0.92 across
+      // bands instead of compressing every band into the top 25%.
+      ceilDb = math.max(-16.0, math.max(sample.ceilDb - 1.5, maxBandDb + 1.5));
+      floorDb = (ceilDb - 24.0).clamp(-54.0, -24.0);
       onset = sample.onset;
     } else {
-      floorDb = -52.0;
-      ceilDb = -6.0;
-      onset = ((refPeak - refRms - 4.0) / 10.0).clamp(0.0, 1.0);
+      ceilDb = math.max(-6.0, maxBandDb + 1.5);
+      floorDb = (ceilDb - 28.0).clamp(-48.0, -26.0);
+      onset = ((refPeak - refRms - 4.0) / 12.0).clamp(0.0, 1.0);
     }
 
-    final span = math.max(14.0, ceilDb - floorDb);
+    final span = math.max(16.0, ceilDb - floorDb);
     final rawLevels = List<double>.filled(rawBandCount, 0.0);
     for (var b = 0; b < rawBandCount; b++) {
       final db = rawBandDb[b];
       if (db == null) continue;
       final norm = ((db - floorDb) / span).clamp(0.0, 1.0);
-      final curved = math.pow(norm, 1.32).toDouble();
-      final transientBoost = rawBandCrest[b] * 0.16 + onset * (b <= 1 ? 0.14 : 0.06);
+      final curved = math.pow(norm, 1.75).toDouble();
+      final transientBoost =
+          rawBandCrest[b] * 0.08 + onset * (b <= 1 ? 0.08 : 0.03);
       rawLevels[b] = (curved + transientBoost * norm).clamp(0.0, 1.0);
     }
 

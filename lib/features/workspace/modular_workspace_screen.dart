@@ -3400,8 +3400,8 @@ class _VisualizerModule extends ConsumerStatefulWidget {
 
 class _VisualizerModuleState extends ConsumerState<_VisualizerModule>
     with SingleTickerProviderStateMixin {
-  static const double _attackRatePerSec = 42.0;
-  static const double _decayRatePerSec = 10.0;
+  static const double _attackRatePerSec = 28.0;
+  static const double _decayRatePerSec = 9.0;
   static const int _bandCount = 32;
 
   late final AnimationController _ticker;

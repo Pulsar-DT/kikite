@@ -662,26 +662,47 @@ class _BackdropCrossfadePainter extends CustomPainter {
         : (isDesktop ? 0.22 : 0.16);
     final fadeEnd = isDesktop ? 0.78 : 0.86;
 
-    const curveStops = 24;
+    // Keep stop count <= 8 so Skia's OpenGL backend uses the inline analytic
+    // shader instead of the 1D texture-backed gradient LUT (which can hard-clip
+    // to opaque bg mid-frame on Linux/Wayland Mesa drivers).
+    const curveStops = 8;
     final stops = <double>[];
     final colors = <Color>[];
     for (var i = 0; i < curveStops; i++) {
       final t = i / (curveStops - 1);
       final eased = 0.5 - 0.5 * math.cos(math.pi * t);
       final alpha = minAlpha + (1.0 - minAlpha) * eased;
-      stops.add(t * fadeEnd);
+      stops.add(t);
       colors.add(bg.withValues(alpha: alpha));
     }
-    stops.add(1.0);
-    colors.add(bg);
 
-    final gradient = LinearGradient(
-      begin: Alignment.topCenter,
-      end: Alignment.bottomCenter,
-      stops: stops,
-      colors: colors,
-    );
-    canvas.drawRect(rect, Paint()..shader = gradient.createShader(rect));
+    final fadeHeight = (rect.height * fadeEnd).clamp(0.0, rect.height);
+    if (fadeHeight > 0.0) {
+      final fadeRect = Rect.fromLTWH(
+        rect.left,
+        rect.top,
+        rect.width,
+        fadeHeight,
+      );
+      final gradient = LinearGradient(
+        begin: Alignment.topCenter,
+        end: Alignment.bottomCenter,
+        stops: stops,
+        colors: colors,
+      );
+      canvas.drawRect(
+        fadeRect,
+        Paint()..shader = gradient.createShader(fadeRect),
+      );
+    }
+
+    if (fadeHeight < rect.height) {
+      final solidTop = math.max(rect.top, rect.top + fadeHeight - 1.0);
+      canvas.drawRect(
+        Rect.fromLTRB(rect.left, solidTop, rect.right, rect.bottom),
+        Paint()..color = bg,
+      );
+    }
   }
 
   void _paintPalette(

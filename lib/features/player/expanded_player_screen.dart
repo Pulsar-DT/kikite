@@ -3631,11 +3631,10 @@ class _AmbientVisualizerBarState extends ConsumerState<_AmbientVisualizerBar>
   bool _disableAnimations = false;
   bool _playing = false;
 
-  // Frame-rate-independent exponential smoothing rates (1/s) tuned for crisp,
-  // punchy reactivity across 30-480 Hz / VRR displays: near-instant attack
-  // snap-up with musical gravity decay.
-  static const double _attackRatePerSec = 180.0;
-  static const double _decayRatePerSec = 18.0;
+  // Frame-rate-independent exponential smoothing rates (1/s) tuned for fluid,
+  // musical reactivity across 30-480 Hz / VRR displays without harsh spiking.
+  static const double _attackRatePerSec = 28.0;
+  static const double _decayRatePerSec = 10.0;
 
   @override
   void initState() {
