@@ -1034,7 +1034,7 @@ class _LyricsEmptyState extends StatelessWidget {
   Widget build(BuildContext context) {
     final c = context.colors;
     return Center(
-      child: Padding(
+      child: SingleChildScrollView(
         padding: const EdgeInsets.all(AppTokens.spaceXl),
         child: Column(
           mainAxisSize: MainAxisSize.min,

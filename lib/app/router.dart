@@ -21,6 +21,7 @@ import '../features/search/search_screen.dart';
 import '../features/settings/settings_screen.dart';
 import '../features/shares/public_share_screen.dart';
 import '../features/stats/stats_screen.dart';
+import '../features/workspace/modular_workspace_screen.dart';
 import 'providers.dart';
 import 'shell.dart';
 
@@ -300,6 +301,11 @@ final routerProvider = Provider<GoRouter>((ref) {
           GoRoute(
             path: '/stats',
             builder: (_, _) => const StatsScreen(),
+          ),
+          GoRoute(
+            path: '/workspace',
+            pageBuilder: (_, _) =>
+                const NoTransitionPage(child: ModularWorkspaceScreen()),
           ),
           GoRoute(
             path: '/share/:id',
