@@ -149,7 +149,19 @@ class MediaKitPlayerService implements PlayerService {
 
   bool _isActiveServerCorsSafe() {
     final srv = _getActiveServer?.call();
-    return srv?.isOnzoku == true;
+    if (srv == null) return true;
+    if (srv.isOnzoku) return true;
+    if (kIsWeb) {
+      final srvUri = Uri.tryParse(srv.baseUrl);
+      final pageUri = Uri.base;
+      if (srvUri != null &&
+          srvUri.scheme == pageUri.scheme &&
+          srvUri.host == pageUri.host &&
+          srvUri.port == pageUri.port) {
+        return true;
+      }
+    }
+    return false;
   }
 
   Future<void> _prepareWebMediaElements(Player target) async {

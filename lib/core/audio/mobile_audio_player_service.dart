@@ -413,12 +413,12 @@ class KikiteMobileAudioHandler extends asvc.BaseAudioHandler
           asvc.MediaControl.skipToNext,
           if (browseDelegate != null) ...[
             asvc.MediaControl.custom(
-              androidIcon: 'drawable/ic_stat_kikite',
+              androidIcon: 'drawable/ic_media_favorite',
               label: 'Favorite',
               name: AndroidAutoCustomActions.toggleFavorite,
             ),
             asvc.MediaControl.custom(
-              androidIcon: 'drawable/ic_stat_kikite',
+              androidIcon: 'drawable/ic_media_mix',
               label: 'Start Mix',
               name: AndroidAutoCustomActions.startMix,
             ),
@@ -1423,12 +1423,7 @@ class MobileAudioPlayerService implements PlayerService {
     if (_visualizerEnabled == enabled) return;
     _visualizerEnabled = enabled;
     if (enabled) {
-      if (_visualizerUnavailable) {
-        if (!_visualizerController.isClosed) {
-          _visualizerController.add(const <double>[]);
-        }
-        return;
-      }
+      _visualizerUnavailable = false;
       _startNativeVisualizerEventStream();
       if (Platform.isAndroid) {
         _bindAndroidSessionForVisualizer();
@@ -1451,10 +1446,8 @@ class MobileAudioPlayerService implements PlayerService {
     if (!playing) {
       _visualizerController.add(_zeroVisualizerBands);
     } else if (!kIsWeb && Platform.isAndroid && _activeVisualizerSessionId == null) {
-      final sid = _player.androidAudioSessionId;
-      if (sid != null && sid > 0) {
-        unawaited(_invokeStartNativeVisualizer(sessionId: sid));
-      }
+      final sid = _player.androidAudioSessionId ?? 0;
+      unawaited(_invokeStartNativeVisualizer(sessionId: sid));
     }
   }
 
@@ -1512,12 +1505,19 @@ class MobileAudioPlayerService implements PlayerService {
     if (_visualizerUnavailable || !_visualizerEnabled) return;
     try {
       final args = sessionId != null ? <String, Object>{'sessionId': sessionId} : null;
-      final started = await _visualizerCtrlChannel.invokeMethod<bool>('start', args);
+      final raw = await _visualizerCtrlChannel.invokeMethod<dynamic>('start', args);
       if (!_visualizerEnabled) {
         await _stopNativeVisualizer();
         return;
       }
-      if (started == false) {
+      if (raw == 'needs_permission') {
+        // Native plugin requested RECORD_AUDIO permission and will auto-start
+        // via onRequestPermissionsResult once granted. Keep event stream open.
+        _activeVisualizerSessionId = null;
+        return;
+      }
+      final started = raw == true || raw == 'ok';
+      if (!started) {
         _visualizerUnavailable = true;
         await _stopNativeVisualizer();
         if (!_visualizerController.isClosed) {

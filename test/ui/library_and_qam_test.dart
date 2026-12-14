@@ -1249,7 +1249,7 @@ void main() {
     await tester.enterText(find.byType(TextField).first, 'tr-1');
     await tester.tap(find.text('Trace resolution'));
     await tester.pumpAndSettle();
-    expect(find.textContaining('Winner: lrclib'), findsOneWidget);
+    expect(find.textContaining('Winner: LRCLIB'), findsOneWidget);
     expect(find.textContaining('matched track'), findsOneWidget);
   });
 

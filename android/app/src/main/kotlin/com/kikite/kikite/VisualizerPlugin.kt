@@ -1,9 +1,15 @@
 package com.kikite.kikite
 
+import android.Manifest
+import android.app.Activity
+import android.content.pm.PackageManager
 import android.media.audiofx.Visualizer
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
+import android.util.Log
+import androidx.core.app.ActivityCompat
+import androidx.core.content.ContextCompat
 import io.flutter.plugin.common.BinaryMessenger
 import io.flutter.plugin.common.EventChannel
 import io.flutter.plugin.common.MethodCall
@@ -20,24 +26,30 @@ import kotlin.math.pow
  * Native Android real-time FFT audio visualizer backed by [Visualizer].
  *
  * Exposes:
- * - `MethodChannel("kikite/visualizer_ctrl")` with `start(sessionId)` / `stop()`
+ * - `MethodChannel("kikite/visualizer_ctrl")` with `start(sessionId)` / `stop()` /
+ *   `hasPermission()` / `requestPermission()`
  * - `EventChannel("kikite/visualizer")` streaming 24 log-spaced bands (`0.0..1.0`)
  *
- * All [Visualizer] operations are wrapped in `try/catch` so missing `RECORD_AUDIO`
- * permission or OEM audio HAL rejections degrade silently without ever crashing
- * or interrupting playback.
+ * Android's [Visualizer] API requires [Manifest.permission.RECORD_AUDIO] at runtime
+ * on API 23+. When not yet granted, `start()` requests the permission once and
+ * returns `"needs_permission"` so playback is never interrupted and the visualizer
+ * automatically attaches the moment the user grants permission.
  */
-class VisualizerPlugin(messenger: BinaryMessenger) :
-    MethodChannel.MethodCallHandler,
+class VisualizerPlugin(
+    private val activity: Activity,
+    messenger: BinaryMessenger,
+) : MethodChannel.MethodCallHandler,
     EventChannel.StreamHandler {
 
     companion object {
+        private const val TAG = "KikiteVisualizer"
         private const val CTRL_CHANNEL = "kikite/visualizer_ctrl"
         private const val EVENT_CHANNEL = "kikite/visualizer"
         private const val BAND_COUNT = 24
         private const val MIN_HZ = 40.0
         private const val MAX_HZ = 16000.0
         private const val MIN_EMIT_INTERVAL_MS = 16L
+        const val REQ_RECORD_AUDIO = 4103
     }
 
     private val methodChannel = MethodChannel(messenger, CTRL_CHANNEL)
@@ -48,6 +60,9 @@ class VisualizerPlugin(messenger: BinaryMessenger) :
     private var eventSink: EventChannel.EventSink? = null
     private var visualizer: Visualizer? = null
     private var activeSessionId: Int = -1
+    private var pendingSessionId: Int = -1
+    private var permissionRequestedOnce: Boolean = false
+    private var pendingPermissionResult: MethodChannel.Result? = null
     private var lastEmitMs: Long = 0L
 
     init {
@@ -55,14 +70,70 @@ class VisualizerPlugin(messenger: BinaryMessenger) :
         eventChannel.setStreamHandler(this)
     }
 
+    private fun hasAudioPermission(): Boolean {
+        return ContextCompat.checkSelfPermission(
+            activity,
+            Manifest.permission.RECORD_AUDIO,
+        ) == PackageManager.PERMISSION_GRANTED
+    }
+
+    fun onRequestPermissionsResult(requestCode: Int, grantResults: IntArray) {
+        if (requestCode != REQ_RECORD_AUDIO) return
+        val granted = grantResults.isNotEmpty() &&
+            grantResults[0] == PackageManager.PERMISSION_GRANTED
+        val pending = pendingPermissionResult
+        pendingPermissionResult = null
+        pending?.success(granted)
+
+        if (granted && pendingSessionId >= 0) {
+            val sid = pendingSessionId
+            pendingSessionId = -1
+            startVisualizer(sid)
+        }
+    }
+
     override fun onMethodCall(call: MethodCall, result: MethodChannel.Result) {
         when (call.method) {
+            "hasPermission" -> result.success(hasAudioPermission())
+            "requestPermission" -> {
+                if (hasAudioPermission()) {
+                    result.success(true)
+                    return
+                }
+                pendingPermissionResult?.success(false)
+                pendingPermissionResult = result
+                permissionRequestedOnce = true
+                ActivityCompat.requestPermissions(
+                    activity,
+                    arrayOf(Manifest.permission.RECORD_AUDIO),
+                    REQ_RECORD_AUDIO,
+                )
+            }
             "start" -> {
                 val sessionId = call.argument<Int>("sessionId") ?: 0
+                if (!hasAudioPermission()) {
+                    pendingSessionId = sessionId
+                    if (!permissionRequestedOnce) {
+                        permissionRequestedOnce = true
+                        try {
+                            ActivityCompat.requestPermissions(
+                                activity,
+                                arrayOf(Manifest.permission.RECORD_AUDIO),
+                                REQ_RECORD_AUDIO,
+                            )
+                        } catch (e: Throwable) {
+                            Log.w(TAG, "Failed to request RECORD_AUDIO permission: ${e.message}")
+                        }
+                    }
+                    result.success("needs_permission")
+                    return
+                }
+                pendingSessionId = -1
                 val ok = startVisualizer(sessionId)
-                result.success(ok)
+                result.success(if (ok) "ok" else "error")
             }
             "stop" -> {
+                pendingSessionId = -1
                 stopVisualizer()
                 result.success(null)
             }
@@ -78,6 +149,55 @@ class VisualizerPlugin(messenger: BinaryMessenger) :
         eventSink = null
     }
 
+    private fun attachVisualizerForSession(sessionId: Int): Visualizer {
+        val v = Visualizer(sessionId)
+        v.enabled = false
+        val range = Visualizer.getCaptureSizeRange()
+        val minSize = if (range.isNotEmpty()) range[0] else 128
+        val maxSize = if (range.size >= 2) range[1] else 1024
+        val captureSize = maxSize.coerceAtMost(512).coerceAtLeast(minSize)
+        v.captureSize = captureSize
+
+        val rate = Visualizer.getMaxCaptureRate()
+        v.setDataCaptureListener(
+            object : Visualizer.OnDataCaptureListener {
+                override fun onWaveFormDataCapture(
+                    visualizer: Visualizer?,
+                    waveform: ByteArray?,
+                    samplingRate: Int,
+                ) {
+                    // FFT-only capture.
+                }
+
+                override fun onFftDataCapture(
+                    visualizer: Visualizer?,
+                    fft: ByteArray?,
+                    samplingRate: Int,
+                ) {
+                    if (fft == null || fft.size < 4) return
+                    val sink = eventSink ?: return
+                    val now = SystemClock.elapsedRealtime()
+                    if (now - lastEmitMs < MIN_EMIT_INTERVAL_MS) return
+                    lastEmitMs = now
+
+                    val bands = computeBandsFromAndroidFft(fft, samplingRate)
+                    mainHandler.post {
+                        eventSink?.let { currentSink ->
+                            if (currentSink === sink) {
+                                currentSink.success(bands)
+                            }
+                        }
+                    }
+                }
+            },
+            rate,
+            false,
+            true,
+        )
+        v.enabled = true
+        return v
+    }
+
     private fun startVisualizer(sessionId: Int): Boolean {
         if (visualizer != null && activeSessionId == sessionId) {
             return try {
@@ -85,10 +205,8 @@ class VisualizerPlugin(messenger: BinaryMessenger) :
                     visualizer?.enabled = true
                 }
                 true
-            } catch (_: SecurityException) {
-                stopVisualizer()
-                false
-            } catch (_: RuntimeException) {
+            } catch (e: Throwable) {
+                Log.w(TAG, "Failed to re-enable Visualizer($sessionId): ${e.message}")
                 stopVisualizer()
                 false
             }
@@ -96,61 +214,23 @@ class VisualizerPlugin(messenger: BinaryMessenger) :
 
         stopVisualizer()
 
-        return try {
-            val v = Visualizer(sessionId)
-            v.enabled = false
-            val range = Visualizer.getCaptureSizeRange()
-            val maxSize = if (range.size >= 2) range[1] else 1024
-            val captureSize = maxSize.coerceAtMost(512).coerceAtLeast(128)
-            v.captureSize = captureSize
-
-            val rate = Visualizer.getMaxCaptureRate()
-            v.setDataCaptureListener(
-                object : Visualizer.OnDataCaptureListener {
-                    override fun onWaveFormDataCapture(
-                        visualizer: Visualizer?,
-                        waveform: ByteArray?,
-                        samplingRate: Int,
-                    ) {
-                        // FFT-only capture.
-                    }
-
-                    override fun onFftDataCapture(
-                        visualizer: Visualizer?,
-                        fft: ByteArray?,
-                        samplingRate: Int,
-                    ) {
-                        if (fft == null || fft.size < 4) return
-                        val sink = eventSink ?: return
-                        val now = SystemClock.elapsedRealtime()
-                        if (now - lastEmitMs < MIN_EMIT_INTERVAL_MS) return
-                        lastEmitMs = now
-
-                        val bands = computeBandsFromAndroidFft(fft, samplingRate)
-                        mainHandler.post {
-                            eventSink?.let { currentSink ->
-                                if (currentSink === sink) {
-                                    currentSink.success(bands)
-                                }
-                            }
-                        }
-                    }
-                },
-                rate,
-                false,
-                true,
-            )
-            v.enabled = true
-            visualizer = v
-            activeSessionId = sessionId
-            true
-        } catch (_: SecurityException) {
-            stopVisualizer()
-            false
-        } catch (_: RuntimeException) {
-            stopVisualizer()
-            false
+        val candidates = if (sessionId > 0) listOf(sessionId, 0) else listOf(0)
+        for (candidate in candidates) {
+            try {
+                val v = attachVisualizerForSession(candidate)
+                visualizer = v
+                activeSessionId = candidate
+                return true
+            } catch (e: SecurityException) {
+                Log.w(TAG, "Visualizer($candidate) SecurityException: ${e.message}")
+                stopVisualizer()
+                return false
+            } catch (e: RuntimeException) {
+                Log.w(TAG, "Visualizer($candidate) failed: ${e.message}")
+                stopVisualizer()
+            }
         }
+        return false
     }
 
     private fun stopVisualizer() {
@@ -240,6 +320,8 @@ class VisualizerPlugin(messenger: BinaryMessenger) :
 
     fun dispose() {
         stopVisualizer()
+        pendingSessionId = -1
+        pendingPermissionResult = null
         eventSink = null
         methodChannel.setMethodCallHandler(null)
         eventChannel.setStreamHandler(null)

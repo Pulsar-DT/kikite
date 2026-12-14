@@ -134,7 +134,7 @@ class MainActivity : AudioServiceActivity() {
         storageFolderPlugin?.dispose()
         storageFolderPlugin = StorageFolderPlugin(this, flutterEngine.dartExecutor.binaryMessenger)
         visualizerPlugin?.dispose()
-        visualizerPlugin = VisualizerPlugin(flutterEngine.dartExecutor.binaryMessenger)
+        visualizerPlugin = VisualizerPlugin(this, flutterEngine.dartExecutor.binaryMessenger)
         androidUpdaterPlugin?.dispose()
         androidUpdaterPlugin = AndroidUpdaterPlugin(this, flutterEngine.dartExecutor.binaryMessenger)
     }
@@ -207,7 +207,9 @@ class MainActivity : AudioServiceActivity() {
                 grantResults[0] == PackageManager.PERMISSION_GRANTED
             pendingNearbyWifiResult?.success(granted)
             pendingNearbyWifiResult = null
+            return
         }
+        visualizerPlugin?.onRequestPermissionsResult(requestCode, grantResults)
     }
 
     private fun setAccentLauncherIcon(accentId: String) {

@@ -1143,9 +1143,18 @@ String _prettyLyricsSource(String raw) {
   if (s.isEmpty) return '';
   if (s == 'lrc.red') return 'LRC.Red';
   if (s == 'lrclib') return 'LRCLIB';
+  if (s == 'netease') return 'NetEase';
   if (s == 'qq') return 'QQ Music';
-  if (s == 'stored:embedded') return 'Embedded tags';
-  if (s.startsWith('stored:sidecar:')) return 'Local lyrics file';
+  if (s == 'sidecar' ||
+      s == 'stored:sidecar' ||
+      s.startsWith('stored:sidecar:')) {
+    return 'Saved lyrics file';
+  }
+  if (s == 'embedded' ||
+      s == 'stored:embedded' ||
+      s.startsWith('stored:')) {
+    return 'Embedded tags';
+  }
   return s;
 }
 

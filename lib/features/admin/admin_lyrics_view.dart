@@ -598,6 +598,25 @@ class _LyricTierBadge extends StatelessWidget {
   }
 }
 
+String _prettyTraceWinner(String raw) {
+  final s = raw.trim();
+  if (s.isEmpty || s == 'none') return 'none';
+  if (s == 'lrc.red') return 'LRC.Red';
+  if (s == 'lrclib') return 'LRCLIB';
+  if (s == 'netease') return 'NetEase';
+  if (s == 'sidecar' ||
+      s == 'stored:sidecar' ||
+      s.startsWith('stored:sidecar:')) {
+    return 'Saved lyrics file';
+  }
+  if (s == 'embedded' ||
+      s == 'stored:embedded' ||
+      s.startsWith('stored:')) {
+    return 'Embedded tags';
+  }
+  return s;
+}
+
 class _TraceResultView extends StatelessWidget {
   const _TraceResultView({required this.trace, required this.onOpenRef});
 
@@ -626,7 +645,7 @@ class _TraceResultView extends StatelessWidget {
           crossAxisAlignment: WrapCrossAlignment.center,
           children: [
             Text(
-              'Winner: ${trace.winner.isEmpty ? 'none' : trace.winner}',
+              'Winner: ${_prettyTraceWinner(trace.winner)}',
               style: TextStyle(
                 color: trace.winner.isEmpty || trace.winner == 'none'
                     ? c.dim

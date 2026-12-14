@@ -857,9 +857,17 @@ class _LyricsEditorScreenState extends ConsumerState<LyricsEditorScreen>
 
   String _prettySource(String raw) {
     final s = raw.trim();
-    if (s.isEmpty) return 'Empty';
-    if (s == 'sidecar' || s.startsWith('stored:sidecar')) return 'Sidecar .lrc';
-    if (s == 'embedded' || s == 'stored:embedded') return 'Embedded';
+    if (s.isEmpty || s == 'none') return 'Empty';
+    if (s == 'sidecar' ||
+        s == 'stored:sidecar' ||
+        s.startsWith('stored:sidecar:')) {
+      return 'Saved lyrics file';
+    }
+    if (s == 'embedded' ||
+        s == 'stored:embedded' ||
+        s.startsWith('stored:')) {
+      return 'Embedded tags';
+    }
     if (s == 'lrclib') return 'LRCLIB';
     if (s == 'lrc.red') return 'LRC.Red';
     if (s == 'netease') return 'NetEase';
