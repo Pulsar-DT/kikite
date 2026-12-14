@@ -379,7 +379,7 @@ class _ColorBucket {
   }
 }
 
-class AmbienceBackdrop extends StatelessWidget {
+class AmbienceBackdrop extends StatefulWidget {
   const AmbienceBackdrop({
     super.key,
     required this.style,
@@ -396,56 +396,107 @@ class AmbienceBackdrop extends StatelessWidget {
   final bool fullBleed;
 
   @override
+  State<AmbienceBackdrop> createState() => _AmbienceBackdropState();
+}
+
+class _AmbienceBackdropState extends State<AmbienceBackdrop>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _fadeCtrl;
+  AmbiencePalette? _fromPalette;
+  AmbiencePalette? _toPalette;
+
+  @override
+  void initState() {
+    super.initState();
+    _toPalette = widget.palette;
+    _fadeCtrl = AnimationController(
+      vsync: this,
+      duration: AppTokens.ambienceFade,
+      value: 1.0,
+    );
+  }
+
+  @override
+  void didUpdateWidget(covariant AmbienceBackdrop oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (!_samePalette(oldWidget.palette, widget.palette) ||
+        oldWidget.style != widget.style) {
+      _fromPalette = _toPalette;
+      _toPalette = widget.palette;
+      if (_fromPalette == null || _toPalette == null) {
+        _fadeCtrl.value = 1.0;
+      } else {
+        _fadeCtrl.forward(from: 0.0);
+      }
+    }
+  }
+
+  static bool _samePalette(AmbiencePalette? a, AmbiencePalette? b) {
+    if (identical(a, b)) return true;
+    if (a == null || b == null) return false;
+    return a.primary == b.primary &&
+        a.secondary == b.secondary &&
+        a.imageUrl == b.imageUrl &&
+        identical(a.blurredImage, b.blurredImage);
+  }
+
+  @override
+  void dispose() {
+    _fadeCtrl.dispose();
+    super.dispose();
+  }
+
+  @override
   Widget build(BuildContext context) {
     final c = context.colors;
-    if (style == AmbienceStyle.none || palette == null) {
-      return child;
+    final p = _toPalette;
+    if (widget.style == AmbienceStyle.none || p == null) {
+      return widget.child;
     }
-    final p = palette!;
-    final layerKey = ValueKey<int>(
-      Object.hash(
-        style,
-        p.primary.toARGB32(),
-        p.secondary.toARGB32(),
-        p.imageUrl,
-        p.blurredImage != null,
-        fullBleed,
-      ),
-    );
 
     return Stack(
       children: [
         Positioned.fill(
           child: IgnorePointer(
             child: RepaintBoundary(
-              child: AnimatedSwitcher(
-                duration: AppTokens.ambienceFade,
-                switchInCurve: Curves.easeOutCubic,
-                switchOutCurve: Curves.easeInCubic,
-                child: _BackdropLayer(
-                  key: layerKey,
-                  style: style,
-                  palette: p,
-                  bg: c.bg,
-                  isLight: c.isLight,
-                  isDesktop: isDesktop,
-                  fullBleed: fullBleed,
-                ),
+              child: AnimatedBuilder(
+                animation: _fadeCtrl,
+                builder: (context, _) {
+                  final t = Curves.easeOutCubic.transform(_fadeCtrl.value);
+                  final from = _fadeCtrl.isCompleted ? null : _fromPalette;
+                  return CustomPaint(
+                    painter: _BackdropCrossfadePainter(
+                      style: widget.style,
+                      from: from,
+                      to: p,
+                      progress: t,
+                      bg: c.bg,
+                      isLight: c.isLight,
+                      isDesktop: widget.isDesktop,
+                      fullBleed: widget.fullBleed,
+                    ),
+                    child: const SizedBox.expand(),
+                  );
+                },
               ),
             ),
           ),
         ),
-        child,
+        widget.child,
       ],
     );
   }
 }
 
-class _BackdropLayer extends StatelessWidget {
-  const _BackdropLayer({
-    super.key,
+/// Zero-saveLayer backdrop renderer: paints the blurred artwork texture (or
+/// gradient/solid fill) and its smooth crossfade directly onto the canvas
+/// without `Opacity` / `AnimatedSwitcher` offscreen 4K buffer allocations.
+class _BackdropCrossfadePainter extends CustomPainter {
+  const _BackdropCrossfadePainter({
     required this.style,
-    required this.palette,
+    required this.from,
+    required this.to,
+    required this.progress,
     required this.bg,
     required this.isLight,
     required this.isDesktop,
@@ -453,223 +504,129 @@ class _BackdropLayer extends StatelessWidget {
   });
 
   final AmbienceStyle style;
-  final AmbiencePalette palette;
+  final AmbiencePalette? from;
+  final AmbiencePalette to;
+  final double progress;
   final Color bg;
   final bool isLight;
   final bool isDesktop;
   final bool fullBleed;
 
   @override
-  Widget build(BuildContext context) {
-    final p = palette;
+  void paint(Canvas canvas, Size size) {
+    if (size.isEmpty) return;
+    final rect = Offset.zero & size;
     final washStrength = isLight ? 0.36 : (fullBleed ? 0.88 : 0.70);
 
-    Widget underlayer;
+    if (from != null && progress < 1.0) {
+      _paintPalette(canvas, rect, from!, 1.0 - progress, washStrength);
+      _paintPalette(canvas, rect, to, progress, washStrength);
+    } else {
+      _paintPalette(canvas, rect, to, 1.0, washStrength);
+    }
+
+    // Scrim overlay
+    if (fullBleed) {
+      canvas.drawRect(
+        rect,
+        Paint()..color = bg.withValues(alpha: isLight ? 0.60 : 0.48),
+      );
+    } else {
+      // Smooth cosine-eased scrim matching _SmoothCosineScrim
+      final topFade = isLight ? 0.48 : 0.14;
+      final midFade = isLight ? 0.84 : 0.64;
+      final gradient = LinearGradient(
+        begin: Alignment.topCenter,
+        end: Alignment.bottomCenter,
+        stops: const [0.0, 0.35, 0.72, 1.0],
+        colors: [
+          bg.withValues(alpha: topFade),
+          bg.withValues(alpha: midFade),
+          bg.withValues(alpha: isLight ? 0.96 : 0.92),
+          bg,
+        ],
+      );
+      canvas.drawRect(rect, Paint()..shader = gradient.createShader(rect));
+    }
+  }
+
+  void _paintPalette(
+    Canvas canvas,
+    Rect rect,
+    AmbiencePalette p,
+    double alpha,
+    double washStrength,
+  ) {
+    if (alpha <= 0.001) return;
     switch (style) {
       case AmbienceStyle.blur:
-        if (p.blurredImage != null) {
-          underlayer = RawImage(
-            image: p.blurredImage,
-            fit: BoxFit.cover,
-            filterQuality: FilterQuality.low,
-            color: Colors.white.withValues(alpha: isLight ? 0.48 : 0.92),
-            colorBlendMode: BlendMode.modulate,
+        final img = p.blurredImage;
+        if (img != null) {
+          final src = _coverSrcRect(
+            Size(img.width.toDouble(), img.height.toDouble()),
+            rect.size,
           );
+          final tintAlpha = (isLight ? 0.48 : 0.92) * alpha;
+          final paint = Paint()
+            ..filterQuality = FilterQuality.low
+            ..color = Color.fromRGBO(255, 255, 255, tintAlpha.clamp(0.0, 1.0));
+          canvas.drawImageRect(img, src, rect, paint);
         } else {
-          underlayer = DecoratedBox(
-            decoration: BoxDecoration(
-              gradient: LinearGradient(
-                begin: Alignment.topLeft,
-                end: Alignment.bottomRight,
-                colors: [
-                  p.primary.withValues(alpha: washStrength),
-                  p.secondary.withValues(alpha: washStrength),
-                ],
-              ),
-            ),
-          );
+          _paintGradient(canvas, rect, p, alpha, washStrength);
         }
       case AmbienceStyle.gradient:
-        underlayer = DecoratedBox(
-          decoration: BoxDecoration(
-            gradient: LinearGradient(
-              begin: Alignment.topLeft,
-              end: fullBleed ? Alignment.bottomRight : Alignment.centerRight,
-              colors: [
-                p.primary.withValues(alpha: washStrength),
-                p.secondary.withValues(alpha: washStrength),
-              ],
-            ),
-          ),
-        );
+        _paintGradient(canvas, rect, p, alpha, washStrength);
       case AmbienceStyle.solid:
-        underlayer = DecoratedBox(
-          decoration: BoxDecoration(
-            color: p.primary.withValues(alpha: washStrength * 0.92),
-          ),
+        canvas.drawRect(
+          rect,
+          Paint()
+            ..color = p.primary.withValues(alpha: washStrength * 0.92 * alpha),
         );
       case AmbienceStyle.none:
-        underlayer = const SizedBox.shrink();
+        break;
     }
+  }
 
-    return SizedBox.expand(
-      child: Stack(
-        fit: StackFit.expand,
-        children: [
-          underlayer,
-          if (fullBleed)
-            ColoredBox(
-              color: bg.withValues(alpha: isLight ? 0.60 : 0.48),
-            )
-          else
-            _SmoothCosineScrim(
-              bg: bg,
-              isLight: isLight,
-              isDesktop: isDesktop,
-              fullBleed: false,
-            ),
-        ],
-      ),
+  void _paintGradient(
+    Canvas canvas,
+    Rect rect,
+    AmbiencePalette p,
+    double alpha,
+    double washStrength,
+  ) {
+    final gradient = LinearGradient(
+      begin: Alignment.topLeft,
+      end: fullBleed ? Alignment.bottomRight : Alignment.centerRight,
+      colors: [
+        p.primary.withValues(alpha: washStrength * alpha),
+        p.secondary.withValues(alpha: washStrength * alpha),
+      ],
     );
+    canvas.drawRect(rect, Paint()..shader = gradient.createShader(rect));
   }
-}
 
-class _SmoothCosineScrim extends StatefulWidget {
-  const _SmoothCosineScrim({
-    required this.bg,
-    required this.isLight,
-    required this.isDesktop,
-    required this.fullBleed,
-  });
-
-  final Color bg;
-  final bool isLight;
-  final bool isDesktop;
-  final bool fullBleed;
-
-  @override
-  State<_SmoothCosineScrim> createState() => _SmoothCosineScrimState();
-}
-
-class _SmoothCosineScrimState extends State<_SmoothCosineScrim> {
-  static final Map<int, ui.Image> _texCache = {};
-  static final Map<int, Future<ui.Image>> _inFlight = {};
-  ui.Image? _tex;
-
-  int get _cacheKey => Object.hash(
-    widget.bg.toARGB32(),
-    widget.isLight,
-    widget.isDesktop,
-    widget.fullBleed,
-  );
-
-  @override
-  void initState() {
-    super.initState();
-    _resolveTexture();
+  static Rect _coverSrcRect(Size imageSize, Size outputSize) {
+    final imgAspect = imageSize.width / imageSize.height;
+    final outAspect = outputSize.width / outputSize.height;
+    if (imgAspect > outAspect) {
+      final w = imageSize.height * outAspect;
+      final dx = (imageSize.width - w) * 0.5;
+      return Rect.fromLTWH(dx, 0, w, imageSize.height);
+    } else {
+      final h = imageSize.width / outAspect;
+      final dy = (imageSize.height - h) * 0.5;
+      return Rect.fromLTWH(0, dy, imageSize.width, h);
+    }
   }
 
   @override
-  void didUpdateWidget(covariant _SmoothCosineScrim oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    if (oldWidget.bg != widget.bg ||
-        oldWidget.isLight != widget.isLight ||
-        oldWidget.isDesktop != widget.isDesktop ||
-        oldWidget.fullBleed != widget.fullBleed) {
-      _resolveTexture();
-    }
-  }
-
-  void _resolveTexture() {
-    final key = _cacheKey;
-    final hit = _texCache[key];
-    if (hit != null) {
-      _tex = hit;
-      return;
-    }
-
-    final existing = _inFlight[key];
-    if (existing != null) {
-      unawaited(
-        existing.then((img) {
-          if (mounted && _cacheKey == key) {
-            setState(() => _tex = img);
-          }
-        }),
-      );
-      return;
-    }
-
-    const h = 64;
-    final bytes = Uint8List(h * 4);
-    final minAlpha = widget.isLight
-        ? 0.55
-        : (widget.fullBleed ? 0.14 : (widget.isDesktop ? 0.22 : 0.18));
-    final maxAlpha = widget.fullBleed ? 0.88 : 1.0;
-    final fadeEnd = widget.fullBleed ? 1.0 : 0.88;
-
-    final r = (widget.bg.r * 255).round().clamp(0, 255);
-    final g = (widget.bg.g * 255).round().clamp(0, 255);
-    final b = (widget.bg.b * 255).round().clamp(0, 255);
-
-    for (var y = 0; y < h; y++) {
-      final t = y / (h - 1);
-      final u = (t / fadeEnd).clamp(0.0, 1.0);
-      final eased = 0.5 - 0.5 * math.cos(math.pi * u);
-      final a = (minAlpha + (maxAlpha - minAlpha) * eased).clamp(0.0, 1.0);
-      final idx = y * 4;
-      bytes[idx] = r;
-      bytes[idx + 1] = g;
-      bytes[idx + 2] = b;
-      bytes[idx + 3] = (a * 255).round().clamp(0, 255);
-    }
-
-    final completer = Completer<ui.Image>();
-    _inFlight[key] = completer.future;
-    ui.decodeImageFromPixels(bytes, 1, h, ui.PixelFormat.rgba8888, (img) {
-      final cached = _texCache[key];
-      final ui.Image result;
-      if (cached != null) {
-        img.dispose();
-        result = cached;
-      } else {
-        _texCache[key] = img;
-        result = img;
-      }
-      _inFlight.remove(key);
-      completer.complete(result);
-      if (mounted && _cacheKey == key) {
-        setState(() => _tex = result);
-      }
-    });
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final tex = _tex;
-    if (tex != null) {
-      return RawImage(
-        image: tex,
-        fit: BoxFit.fill,
-        filterQuality: FilterQuality.low,
-      );
-    }
-    // 2-stop fallback only for the single frame while 1x64 texture decodes.
-    final minAlpha = widget.isLight
-        ? 0.55
-        : (widget.fullBleed ? 0.14 : (widget.isDesktop ? 0.22 : 0.18));
-    final maxAlpha = widget.fullBleed ? 0.88 : 1.0;
-    return DecoratedBox(
-      decoration: BoxDecoration(
-        gradient: LinearGradient(
-          begin: Alignment.topCenter,
-          end: Alignment.bottomCenter,
-          colors: [
-            widget.bg.withValues(alpha: minAlpha),
-            widget.bg.withValues(alpha: maxAlpha),
-          ],
-        ),
-      ),
-    );
+  bool shouldRepaint(covariant _BackdropCrossfadePainter oldDelegate) {
+    return oldDelegate.style != style ||
+        oldDelegate.progress != progress ||
+        oldDelegate.bg != bg ||
+        oldDelegate.isLight != isLight ||
+        oldDelegate.fullBleed != fullBleed ||
+        !_AmbienceBackdropState._samePalette(oldDelegate.from, from) ||
+        !_AmbienceBackdropState._samePalette(oldDelegate.to, to);
   }
 }

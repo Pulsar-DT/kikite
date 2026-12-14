@@ -500,8 +500,9 @@ class PlaybackController {
         _handleProgressTick(playing: _state.playing, position: pos);
         if (kIsWeb &&
             _state.playing &&
-            _state.duration > Duration.zero &&
-            (_state.duration - pos).inSeconds <= 12) {
+            (pos.inSeconds >= 3 ||
+                (_state.duration > Duration.zero &&
+                    (_state.duration - pos).inSeconds <= 15))) {
           _preloadNextWebTrack();
         }
         _maybePreResolveNext(pos);

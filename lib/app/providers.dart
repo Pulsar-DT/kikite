@@ -2872,12 +2872,7 @@ final playbackProvider = NotifierProvider<PlaybackNotifier, PlaybackState>(
   PlaybackNotifier.new,
 );
 
-/// Dynamic artwork palette extracted for the active playing track.
-final playerAmbiencePaletteProvider = FutureProvider<AmbiencePalette?>((
-  ref,
-) async {
-  final track = ref.watch(playbackProvider.select((s) => s.currentTrack));
-  if (track == null) return null;
+Future<AmbiencePalette?> _extractTrackAmbience(Ref ref, Track track) {
   final srv = ref.watch(activeServerProvider);
   final coverId = track.coverArt.isNotEmpty
       ? track.coverArt
@@ -2892,16 +2887,47 @@ final playerAmbiencePaletteProvider = FutureProvider<AmbiencePalette?>((
         .read(ambienceExtractorProvider)
         .extract(localKey, FileImage(File(localPath)), imageUrl: localPath);
   }
-  if (coverId.isEmpty) return null;
+  if (coverId.isEmpty) return Future<AmbiencePalette?>.value(null);
   final isAbsoluteUrl =
       coverId.startsWith('http://') || coverId.startsWith('https://');
-  if (srv == null && !isAbsoluteUrl) return null;
+  if (srv == null && !isAbsoluteUrl) {
+    return Future<AmbiencePalette?>.value(null);
+  }
   final uri = buildCoverArtUri(srv, coverId, size: 128);
-  if (uri == null) return null;
+  if (uri == null) return Future<AmbiencePalette?>.value(null);
   final url = uri.toString();
   return ref
       .read(ambienceExtractorProvider)
       .extract(url, NetworkImage(url), imageUrl: url);
+}
+
+/// Dynamic artwork palette extracted for the active playing track.
+final playerAmbiencePaletteProvider = FutureProvider<AmbiencePalette?>((
+  ref,
+) async {
+  final track = ref.watch(playbackProvider.select((s) => s.currentTrack));
+  if (track == null) return null;
+  return _extractTrackAmbience(ref, track);
+});
+
+/// Pre-extracts the next queued track's artwork palette + blurred backdrop
+/// texture ahead of time so switching tracks is an instant cache hit.
+final nextTrackAmbiencePreloaderProvider = FutureProvider<AmbiencePalette?>((
+  ref,
+) async {
+  final nextTrack = ref.watch(
+    playbackProvider.select((s) {
+      final q = s.queue;
+      if (q.items.isEmpty || q.repeatMode == RepeatMode.one) return null;
+      final nextIdx = q.currentIndex + 1 < q.items.length
+          ? q.currentIndex + 1
+          : (q.repeatMode == RepeatMode.all ? 0 : -1);
+      if (nextIdx < 0 || nextIdx >= q.items.length) return null;
+      return q.items[nextIdx].track;
+    }),
+  );
+  if (nextTrack == null) return null;
+  return _extractTrackAmbience(ref, nextTrack);
 });
 
 /// Overrideable gate so headless tests do not touch host D-Bus/sockets/processes.
