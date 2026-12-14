@@ -77,6 +77,7 @@ flutter test
 
 ## Release & Verification Rules
 
+- **Release order (Kikite before Onzoku):** When releasing both repos, always tag and release **Kikite first** and wait for its `docker_web` job to finish publishing `ghcr.io/rapidfuge/kikite:latest` before tagging Onzoku (Onzoku's release embeds the web UI from that image).
 - **Never force-update git tags** — always increment `vX.Y.Z` for a new release.
 - Before tagging or merging:
   1. Verify `flutter analyze` passes with 0 issues.
