@@ -11,6 +11,10 @@ class WebAudioVisualizer {
 
   bool canAttachForCurrentOrigin() => false;
 
+  void prepareMediaElements() {}
+
+  void detach() {}
+
   void setEnabled(bool enabled, {required bool playing}) {}
 
   void setPlaying(bool playing) {}

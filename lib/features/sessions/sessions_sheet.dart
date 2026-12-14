@@ -508,7 +508,9 @@ class _SessionsSheetBodyState extends ConsumerState<_SessionsSheetBody> {
                         ),
                       ],
                     ],
-                    if (session.devices.length > 1 || state.isRemoteControlling) ...[
+                    if (session.devices.length > 1 ||
+                        state.isRemoteControlling ||
+                        session.isFederated) ...[
                       Divider(height: 1, color: c.line),
                       Align(
                         alignment: Alignment.centerLeft,

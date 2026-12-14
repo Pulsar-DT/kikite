@@ -497,6 +497,7 @@ class DownloadManager {
   Stream<DownloadsState> get stream => _stateCtrl.stream;
 
   final Map<String, DownloadTransferCancelToken> _activeTokens = {};
+  final Map<String, Future<void>> _activeFutures = {};
   final List<String> _pendingQueue = [];
   String? _boundServerId;
   int _bindEpoch = 0;
@@ -809,11 +810,17 @@ class DownloadManager {
     final entry = _state.tracks[trackId];
     final wasQueued = _pendingQueue.remove(trackId);
     final activeToken = _activeTokens.remove(trackId);
+    final activeFuture = _activeFutures.remove(trackId);
     if (activeToken != null) {
       activeToken.cancel();
       _logger?.info(
         '[downloads] Cancelled active download "${entry?.track.title ?? trackId}" ($trackId)',
       );
+      if (activeFuture != null) {
+        try {
+          await activeFuture.timeout(const Duration(seconds: 5));
+        } catch (_) {}
+      }
     } else if (wasQueued) {
       _logger?.info(
         '[downloads] Cancelled queued download "${entry?.track.title ?? trackId}" ($trackId)',
@@ -847,14 +854,19 @@ class DownloadManager {
     final trackIdsToDelete = <String>[];
     final localPathsToDelete = <String>[];
     final coverPathsToCheck = <String>{};
+    final cancelledFutures = <Future<void>>[];
     for (final tid in container.trackIds) {
       if (referencedElsewhere.contains(tid)) continue;
       trackIdsToDelete.add(tid);
       final entry = _state.tracks[tid];
       final wasQueued = _pendingQueue.remove(tid);
       final activeToken = _activeTokens.remove(tid);
+      final activeFuture = _activeFutures.remove(tid);
       if (activeToken != null) {
         activeToken.cancel();
+        if (activeFuture != null) {
+          cancelledFutures.add(activeFuture);
+        }
         _logger?.info(
           '[downloads] Cancelled active download "${entry?.track.title ?? tid}" ($tid)',
         );
@@ -873,6 +885,13 @@ class DownloadManager {
         }
       }
     }
+    if (cancelledFutures.isNotEmpty) {
+      try {
+        await Future.wait(
+          cancelledFutures.map((f) => f.catchError((_) {})),
+        ).timeout(const Duration(seconds: 5));
+      } catch (_) {}
+    }
     if (trackIdsToDelete.isNotEmpty) {
       await _db.deleteDownloadedTracks(srv.id, trackIdsToDelete);
       for (final localPath in localPathsToDelete) {
@@ -888,9 +907,17 @@ class DownloadManager {
   Future<void> clearAllDownloads() async {
     final srv = _getServer();
     if (srv == null) return;
+    final activeFutures = List<Future<void>>.of(_activeFutures.values);
     _cancelAllActive();
     _pendingQueue.clear();
     _setWaitingForWifi(false);
+    if (activeFutures.isNotEmpty) {
+      try {
+        await Future.wait(
+          activeFutures.map((f) => f.catchError((_) {})),
+        ).timeout(const Duration(seconds: 5));
+      } catch (_) {}
+    }
     final entries = List.of(_state.tracks.values);
     await _db.clearAllDownloadsForServer(srv.id);
     for (final e in entries) {
@@ -1120,14 +1147,18 @@ class DownloadManager {
       if (entry == null || entry.isCompleted) continue;
       final token = DownloadTransferCancelToken();
       _activeTokens[trackId] = token;
-      unawaited(
-        _runDownload(entry, token).whenComplete(() {
-          if (identical(_activeTokens[trackId], token)) {
-            _activeTokens.remove(trackId);
-          }
-          _schedulePump();
-        }),
-      );
+      late final Future<void> runFuture;
+      runFuture = _runDownload(entry, token).whenComplete(() {
+        if (identical(_activeTokens[trackId], token)) {
+          _activeTokens.remove(trackId);
+        }
+        if (identical(_activeFutures[trackId], runFuture)) {
+          _activeFutures.remove(trackId);
+        }
+        _schedulePump();
+      });
+      _activeFutures[trackId] = runFuture;
+      unawaited(runFuture);
     }
   }
 
@@ -1222,6 +1253,7 @@ class DownloadManager {
     if (isStale()) return;
 
     final httpClient = _createHttpClient();
+    token.onCancel(httpClient.close);
     var lastUiProgressEmit = DateTime.fromMillisecondsSinceEpoch(0);
     var lastDbProgressWrite = DateTime.fromMillisecondsSinceEpoch(0);
     Future<void>? inFlightProgressWrite;
@@ -1257,13 +1289,19 @@ class DownloadManager {
               } catch (_) {}
             }
             if (isStale()) return;
-            await _db.updateDownloadProgress(
-              serverId,
-              track.id,
-              status: 'downloading',
-              bytesReceived: received,
-              totalBytes: total,
-            );
+            try {
+              await _db.updateDownloadProgress(
+                serverId,
+                track.id,
+                status: 'downloading',
+                bytesReceived: received,
+                totalBytes: total,
+              );
+            } catch (e) {
+              _logger?.warn(
+                '[downloads] Ignoring progress DB write error for "${track.title}" (${track.id}): $e',
+              );
+            }
           }();
           inFlightProgressWrite = writeFuture;
           unawaited(writeFuture);
@@ -1304,7 +1342,9 @@ class DownloadManager {
           final coverUri = buildCoverArtUri(srv, coverId, size: 512);
           if (coverUri != null) {
             try {
-              final resp = await httpClient.get(coverUri);
+              final resp = await httpClient
+                  .get(coverUri)
+                  .timeout(const Duration(seconds: 30));
               if (isStale()) return;
               if (resp.statusCode == 200 && resp.bodyBytes.isNotEmpty) {
                 await DownloadStorage.writeBytesAtomic(
@@ -1406,6 +1446,7 @@ class DownloadManager {
       token.cancel();
     }
     _activeTokens.clear();
+    _activeFutures.clear();
   }
 
   void _emit(DownloadsState next) {

@@ -408,7 +408,7 @@ class _AmbienceBackdropState extends State<AmbienceBackdrop>
   @override
   void initState() {
     super.initState();
-    _toPalette = widget.palette;
+    _toPalette = _ownPalette(widget.palette);
     _fadeCtrl = AnimationController(
       vsync: this,
       duration: AppTokens.ambienceFade,
@@ -421,13 +421,38 @@ class _AmbienceBackdropState extends State<AmbienceBackdrop>
     super.didUpdateWidget(oldWidget);
     if (!_samePalette(oldWidget.palette, widget.palette) ||
         oldWidget.style != widget.style) {
+      _disposePaletteImage(_fromPalette);
       _fromPalette = _toPalette;
-      _toPalette = widget.palette;
+      _toPalette = _ownPalette(widget.palette);
       if (_fromPalette == null || _toPalette == null) {
+        _disposePaletteImage(_fromPalette);
+        _fromPalette = null;
         _fadeCtrl.value = 1.0;
       } else {
         _fadeCtrl.forward(from: 0.0);
       }
+    }
+  }
+
+  static AmbiencePalette? _ownPalette(AmbiencePalette? source) {
+    if (source == null) return null;
+    final img = source.blurredImage;
+    ui.Image? cloned;
+    if (img != null && !img.debugDisposed) {
+      cloned = img.clone();
+    }
+    return AmbiencePalette(
+      source.primary,
+      source.secondary,
+      imageUrl: source.imageUrl,
+      blurredImage: cloned,
+    );
+  }
+
+  static void _disposePaletteImage(AmbiencePalette? palette) {
+    final img = palette?.blurredImage;
+    if (img != null && !img.debugDisposed) {
+      img.dispose();
     }
   }
 
@@ -442,6 +467,10 @@ class _AmbienceBackdropState extends State<AmbienceBackdrop>
 
   @override
   void dispose() {
+    _disposePaletteImage(_fromPalette);
+    _fromPalette = null;
+    _disposePaletteImage(_toPalette);
+    _toPalette = null;
     _fadeCtrl.dispose();
     super.dispose();
   }
@@ -561,7 +590,7 @@ class _BackdropCrossfadePainter extends CustomPainter {
     switch (style) {
       case AmbienceStyle.blur:
         final img = p.blurredImage;
-        if (img != null) {
+        if (img != null && !img.debugDisposed) {
           final src = _coverSrcRect(
             Size(img.width.toDouble(), img.height.toDouble()),
             rect.size,

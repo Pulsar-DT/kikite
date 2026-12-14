@@ -164,6 +164,8 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
       router.pop();
     } else if (Navigator.of(context).canPop()) {
       Navigator.of(context).pop();
+    } else {
+      router?.go('/');
     }
   }
 
@@ -1654,9 +1656,6 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
       for (final cat in categories)
         if (_matchesCategory(cat)) cat,
     ];
-    final canPop =
-        (GoRouter.maybeOf(context)?.canPop() ?? false) ||
-        Navigator.of(context).canPop();
     final contentHPad = width >= 1280 ? 48.0 : 36.0;
 
     return SettingsLayoutScope(
@@ -1682,19 +1681,16 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                       padding: const EdgeInsets.fromLTRB(12, 16, 14, 10),
                       child: Row(
                         children: [
-                          if (canPop) ...[
-                            IconButton(
-                              tooltip: 'Back',
-                              onPressed: _exitSettings,
-                              icon: const Icon(
-                                LucideIcons.chevronLeft,
-                                size: 18,
-                              ),
-                              visualDensity: VisualDensity.compact,
+                          IconButton(
+                            tooltip: 'Back',
+                            onPressed: _exitSettings,
+                            icon: const Icon(
+                              LucideIcons.chevronLeft,
+                              size: 18,
                             ),
-                            const SizedBox(width: 2),
-                          ] else
-                            const SizedBox(width: 6),
+                            visualDensity: VisualDensity.compact,
+                          ),
+                          const SizedBox(width: 2),
                           Expanded(
                             child: Text(
                               'Settings',
@@ -1835,6 +1831,11 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
         appBar: AppBar(
           backgroundColor: c.bg,
           surfaceTintColor: Colors.transparent,
+          leading: IconButton(
+            tooltip: 'Back',
+            onPressed: _exitSettings,
+            icon: const Icon(LucideIcons.chevronLeft, size: 20),
+          ),
           title: const Text('Settings'),
         ),
         body: ListView(
@@ -2358,7 +2359,7 @@ class _OfflineDownloadsSettingsBody extends ConsumerWidget {
           title: 'Offline storage & downloads',
           subtitle:
               '${formatDownloadBytes(dl.totalCompletedBytes)} used · ${dl.completedTracks.length} tracks',
-          onTap: () => context.push('/downloads'),
+          onTap: () => context.go('/downloads'),
         ),
         if (DownloadFolderService.isSupported)
           _DownloadsFolderTile(settings: settings),

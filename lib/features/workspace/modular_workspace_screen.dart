@@ -38,6 +38,7 @@ class _ModularWorkspaceScreenState
   WorkspaceTile? _previewTile;
   Offset _dragAccum = Offset.zero;
   WorkspaceTile? _dragOriginTile;
+  WorkspaceAspectBucket? _interactionBucket;
   bool _isResizing = false;
 
   void _toggleEditMode() {
@@ -53,6 +54,7 @@ class _ModularWorkspaceScreenState
     _previewTile = null;
     _dragAccum = Offset.zero;
     _dragOriginTile = null;
+    _interactionBucket = null;
     _isResizing = false;
   }
 
@@ -185,6 +187,24 @@ class _ModularWorkspaceScreenState
           );
           final bucketLayout = layoutState.layoutFor(bucket);
 
+          // Clear stale drag/resize preview state if the aspect bucket,
+          // edit mode, or active tile layout changed mid-interaction.
+          if (_activeTileId != null || _previewTile != null) {
+            final bucketChanged =
+                _interactionBucket != null && _interactionBucket != bucket;
+            final matchingTile = _activeTileId == null
+                ? null
+                : bucketLayout.tiles
+                      .where((t) => t.id == _activeTileId)
+                      .firstOrNull;
+            final tileChanged =
+                matchingTile == null ||
+                (_dragOriginTile != null && matchingTile != _dragOriginTile);
+            if (!_editMode || bucketChanged || tileChanged) {
+              _clearInteraction();
+            }
+          }
+
           return Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
@@ -194,6 +214,9 @@ class _ModularWorkspaceScreenState
                 editMode: _editMode,
                 onSelectPreset: (preset) {
                   AppHaptics.selection();
+                  if (_activeTileId != null || _previewTile != null) {
+                    setState(_clearInteraction);
+                  }
                   ref
                       .read(workspaceLayoutProvider.notifier)
                       .selectPreset(bucket, preset);
@@ -201,6 +224,9 @@ class _ModularWorkspaceScreenState
                 onToggleEditMode: _toggleEditMode,
                 onAddModule: (type) {
                   AppHaptics.light();
+                  if (_activeTileId != null || _previewTile != null) {
+                    setState(_clearInteraction);
+                  }
                   ref
                       .read(workspaceLayoutProvider.notifier)
                       .addModule(bucket, type);
@@ -209,6 +235,9 @@ class _ModularWorkspaceScreenState
                     unawaited(_showJsonDialog(context, bucket, bucketLayout)),
                 onResetPreset: () {
                   AppHaptics.light();
+                  if (_activeTileId != null || _previewTile != null) {
+                    setState(_clearInteraction);
+                  }
                   ref
                       .read(workspaceLayoutProvider.notifier)
                       .resetPreset(bucket);
@@ -380,6 +409,7 @@ class _ModularWorkspaceScreenState
                         _dragOriginTile = tile;
                         _previewTile = tile;
                         _dragAccum = Offset.zero;
+                        _interactionBucket = bucket;
                         _isResizing = false;
                       });
                     },
@@ -485,6 +515,7 @@ class _ModularWorkspaceScreenState
                       _dragOriginTile = tile;
                       _previewTile = tile;
                       _dragAccum = Offset.zero;
+                      _interactionBucket = bucket;
                       _isResizing = true;
                     });
                   },
@@ -1553,6 +1584,7 @@ class _VisualizerModuleState extends ConsumerState<_VisualizerModule>
 
   PlaybackController? _boundController;
   StreamSubscription<List<double>>? _sub;
+  bool _acquiredVisualizer = false;
   final List<double> _targetBands = List<double>.filled(_bandCount, 0.0);
   final List<double> _displayBands = List<double>.filled(_bandCount, 0.0);
   bool _playing = false;
@@ -1576,21 +1608,33 @@ class _VisualizerModuleState extends ConsumerState<_VisualizerModule>
   }
 
   void _bind(PlaybackController ctrl) {
-    if (identical(_boundController, ctrl)) return;
+    if (identical(_boundController, ctrl)) {
+      if (ctrl.supportsRealVisualizer && !_acquiredVisualizer) {
+        _acquiredVisualizer = true;
+        unawaited(ctrl.acquireVisualizer());
+        _sub = ctrl.visualizerBandsStream.listen(_onBands);
+      } else if (!ctrl.supportsRealVisualizer && _acquiredVisualizer) {
+        _unbind();
+      }
+      return;
+    }
     _unbind();
     _boundController = ctrl;
     if (!ctrl.supportsRealVisualizer) return;
-    unawaited(ctrl.setVisualizerEnabled(true));
+    _acquiredVisualizer = true;
+    unawaited(ctrl.acquireVisualizer());
     _sub = ctrl.visualizerBandsStream.listen(_onBands);
   }
 
   void _unbind() {
+    final hadAcquired = _acquiredVisualizer;
+    _acquiredVisualizer = false;
     unawaited(_sub?.cancel());
     _sub = null;
     final ctrl = _boundController;
     _boundController = null;
-    if (ctrl != null && ctrl.supportsRealVisualizer) {
-      unawaited(ctrl.setVisualizerEnabled(false));
+    if (ctrl != null && hadAcquired) {
+      unawaited(ctrl.releaseVisualizer());
     }
   }
 

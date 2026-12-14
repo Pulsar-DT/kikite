@@ -101,7 +101,7 @@ class SharedSessionState {
   bool get isOwner {
     final s = session;
     final me = myDevice;
-    if (s == null || me == null) return false;
+    if (s == null || me == null || s.isFederated) return false;
     return s.ownerUsername.isNotEmpty && s.ownerUsername == me.username;
   }
 
@@ -121,10 +121,12 @@ class SharedSessionState {
   double get remoteVolume => primaryRemoteOutputDevice?.volume ?? 1.0;
 
   /// True when the subtle attached session strip should be visible.
-  bool get shouldShowStatusStrip => isRemoteControlling || isMultiDevice;
+  bool get shouldShowStatusStrip =>
+      isRemoteControlling || isMultiDevice || (session?.isFederated ?? false);
 
   /// True when the player-bar session icon should be accent-tinted.
-  bool get isHighlightActive => isRemoteControlling || isMultiDevice;
+  bool get isHighlightActive =>
+      isRemoteControlling || isMultiDevice || (session?.isFederated ?? false);
 
   int estimatedServerNowMs([int? localNowMs]) =>
       (localNowMs ?? DateTime.now().toUtc().millisecondsSinceEpoch) +
@@ -434,25 +436,35 @@ class SharedSessionController {
     final cleanCode = joinCode?.trim().toUpperCase();
     final cleanId = sessionId?.trim();
     final cleanRemote = remoteServer?.trim();
+    final isFederatedJoin = cleanRemote != null && cleanRemote.isNotEmpty;
     if ((cleanId == null || cleanId.isEmpty) &&
         (cleanCode == null || cleanCode.isEmpty)) {
       _emit(_state.copyWith(lastError: 'Enter a 6-character session code.'));
       return false;
     }
 
-    // Leave previous session first if joining a different one.
-    final prevId = _state.session?.id;
-    if (prevId != null && prevId != cleanId) {
-      await leaveSession();
-    }
+    final prevSession = _state.session;
+    final prevId = prevSession?.id;
+    final isSameByCode =
+        !isFederatedJoin &&
+        prevSession != null &&
+        !prevSession.isFederated &&
+        cleanCode != null &&
+        cleanCode.isNotEmpty &&
+        cleanCode == prevSession.joinCode;
+    final isSameById =
+        !isFederatedJoin &&
+        prevId != null &&
+        cleanId != null &&
+        cleanId.isNotEmpty &&
+        prevId == cleanId;
 
     _emit(_state.copyWith(clearError: true));
     try {
       final resp = await client.joinSharedSession(
         sessionId: cleanId,
         joinCode: cleanCode,
-        remoteServer:
-            (cleanRemote != null && cleanRemote.isNotEmpty) ? cleanRemote : null,
+        remoteServer: isFederatedJoin ? cleanRemote : null,
         deviceId: _state.deviceId,
         deviceName: _state.deviceName,
         platform: _platform,
@@ -461,6 +473,28 @@ class SharedSessionController {
       );
       _recordClockSample(resp.serverNowMs);
       if (_disposed) return false;
+
+      // Leave previous session only after the new join succeeds and targets a different session.
+      if (prevId != null &&
+          !isSameById &&
+          !isSameByCode &&
+          prevId != resp.session.id) {
+        _disconnectSse();
+        _stopHeartbeat();
+        _lastAppliedRevision = -1;
+        _lastAppliedSessionId = null;
+        _lastAppliedOutputActive = null;
+        try {
+          await client.leaveSharedSession(
+            sessionId: prevId,
+            deviceId: _state.deviceId,
+          );
+        } catch (e) {
+          _logger?.warn('[sessions] Leave previous session failed (ignored): $e');
+        }
+        if (_disposed) return false;
+      }
+
       _emit(_state.copyWith(session: resp.session, clearError: true));
       await _applyIncomingSession(resp.session, force: true);
       _connectSse(resp.session.id);
@@ -801,6 +835,7 @@ class SharedSessionController {
 
     final resolvedTracks = await _resolveTracks(session.queue);
     if (_disposed || _state.session?.id != session.id) return;
+    if (session.revision < _lastAppliedRevision) return;
 
     final cb = _onApplyRemoteSession;
     if (cb != null) {

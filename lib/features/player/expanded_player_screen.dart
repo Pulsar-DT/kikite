@@ -626,9 +626,12 @@ class _PlayerHeader extends ConsumerWidget {
                   ),
                 ],
               )
-            : Row(
-                children: [
-                  IconButton(
+            : ConstrainedBox(
+                constraints: const BoxConstraints(minHeight: 40),
+                child: NavigationToolbar(
+                  centerMiddle: true,
+                  middleSpacing: 8,
+                  leading: IconButton(
                     tooltip: 'Collapse player (Esc)',
                     constraints: compactIconConstraints,
                     padding: compactIconPadding,
@@ -640,39 +643,35 @@ class _PlayerHeader extends ConsumerWidget {
                       color: c.text,
                     ),
                   ),
-                  Expanded(
-                    child: Center(
-                      child: InkWell(
-                        onTap: isCastConnected
-                            ? () => showCastSheet(context, ref)
-                            : null,
-                        borderRadius: BorderRadius.circular(8),
-                        child: Padding(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 8,
-                            vertical: 2,
-                          ),
-                          child: Text(
-                            isCastConnected && castDeviceName != null
-                                ? 'CASTING · ${castDeviceName.toUpperCase()}'
-                                : 'NOW PLAYING',
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            textAlign: TextAlign.center,
-                            style: TextStyle(
-                              fontSize: 10.5,
-                              fontWeight: FontWeight.w700,
-                              letterSpacing: 1.4,
-                              color: isCastConnected
-                                  ? dynamicAccent
-                                  : c.text.withValues(alpha: 0.78),
-                            ),
-                          ),
+                  middle: InkWell(
+                    onTap: isCastConnected
+                        ? () => showCastSheet(context, ref)
+                        : null,
+                    borderRadius: BorderRadius.circular(8),
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 8,
+                        vertical: 2,
+                      ),
+                      child: Text(
+                        isCastConnected && castDeviceName != null
+                            ? 'CASTING · ${castDeviceName.toUpperCase()}'
+                            : 'NOW PLAYING',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        textAlign: TextAlign.center,
+                        style: TextStyle(
+                          fontSize: 10.5,
+                          fontWeight: FontWeight.w700,
+                          letterSpacing: 1.4,
+                          color: isCastConnected
+                              ? dynamicAccent
+                              : c.text.withValues(alpha: 0.78),
                         ),
                       ),
                     ),
                   ),
-                  Row(
+                  trailing: Row(
                     mainAxisSize: MainAxisSize.min,
                     children: [
                       if (showLyricsOptions)
@@ -758,7 +757,7 @@ class _PlayerHeader extends ConsumerWidget {
                       ],
                     ],
                   ),
-                ],
+                ),
               ),
       ),
     );
@@ -3615,8 +3614,6 @@ class _AmbientVisualizerBar extends ConsumerStatefulWidget {
 
 class _AmbientVisualizerBarState extends ConsumerState<_AmbientVisualizerBar>
     with SingleTickerProviderStateMixin {
-  static final Map<PlaybackController, int> _activeVisualizerRefs = {};
-
   late final AnimationController _controller;
   final Stopwatch _frameClock = Stopwatch();
   int _lastTickUs = 0;
@@ -3624,6 +3621,7 @@ class _AmbientVisualizerBarState extends ConsumerState<_AmbientVisualizerBar>
   late List<double> _targetBands;
   PlaybackController? _boundController;
   StreamSubscription<List<double>>? _visualizerSub;
+  bool _acquiredVisualizer = false;
   bool _disableAnimations = false;
   bool _playing = false;
 
@@ -3665,20 +3663,17 @@ class _AmbientVisualizerBarState extends ConsumerState<_AmbientVisualizerBar>
 
   void _bindVisualizer(PlaybackController ctrl) {
     if (identical(_boundController, ctrl)) {
-      if (ctrl.supportsRealVisualizer && _visualizerSub == null) {
-        final prev = _activeVisualizerRefs[ctrl] ?? 0;
-        _activeVisualizerRefs[ctrl] = prev + 1;
-        if (prev == 0) {
-          unawaited(
-            ctrl.setVisualizerEnabled(true).then((_) {
-              if (mounted && !ctrl.supportsRealVisualizer) {
-                setState(() {});
-              }
-            }),
-          );
-        }
+      if (ctrl.supportsRealVisualizer && !_acquiredVisualizer) {
+        _acquiredVisualizer = true;
+        unawaited(
+          ctrl.acquireVisualizer().then((_) {
+            if (mounted && !ctrl.supportsRealVisualizer) {
+              setState(() {});
+            }
+          }),
+        );
         _visualizerSub = ctrl.visualizerBandsStream.listen(_onVisualizerBands);
-      } else if (!ctrl.supportsRealVisualizer && _visualizerSub != null) {
+      } else if (!ctrl.supportsRealVisualizer && _acquiredVisualizer) {
         _unbindVisualizer();
       }
       return;
@@ -3687,34 +3682,26 @@ class _AmbientVisualizerBarState extends ConsumerState<_AmbientVisualizerBar>
     _boundController = ctrl;
     if (!ctrl.supportsRealVisualizer) return;
 
-    final prev = _activeVisualizerRefs[ctrl] ?? 0;
-    _activeVisualizerRefs[ctrl] = prev + 1;
-    if (prev == 0) {
-      unawaited(
-        ctrl.setVisualizerEnabled(true).then((_) {
-          if (mounted && !ctrl.supportsRealVisualizer) {
-            setState(() {});
-          }
-        }),
-      );
-    }
+    _acquiredVisualizer = true;
+    unawaited(
+      ctrl.acquireVisualizer().then((_) {
+        if (mounted && !ctrl.supportsRealVisualizer) {
+          setState(() {});
+        }
+      }),
+    );
     _visualizerSub = ctrl.visualizerBandsStream.listen(_onVisualizerBands);
   }
 
   void _unbindVisualizer() {
-    final hadSub = _visualizerSub != null;
+    final hadAcquired = _acquiredVisualizer;
+    _acquiredVisualizer = false;
     unawaited(_visualizerSub?.cancel());
     _visualizerSub = null;
     final ctrl = _boundController;
     _boundController = null;
-    if (ctrl != null && hadSub) {
-      final remaining = (_activeVisualizerRefs[ctrl] ?? 1) - 1;
-      if (remaining <= 0) {
-        _activeVisualizerRefs.remove(ctrl);
-        unawaited(ctrl.setVisualizerEnabled(false));
-      } else {
-        _activeVisualizerRefs[ctrl] = remaining;
-      }
+    if (ctrl != null && hadAcquired) {
+      unawaited(ctrl.releaseVisualizer());
     }
   }
 

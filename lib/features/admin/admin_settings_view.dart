@@ -85,15 +85,20 @@ class _AdminSettingsTabState extends State<AdminSettingsTab> {
     super.dispose();
   }
 
+  static const int _minFederationCacheMB = 10;
+  static const int _maxFederationCacheMB = 10240;
+  static const int _minWatchDebounceSeconds = 1;
+  static const int _maxWatchDebounceSeconds = 300;
+
   OnzokuRuntimeSettings _collectFromFields(OnzokuRuntimeSettings base) {
     final cacheMb = int.tryParse(_fedCacheCtrl.text.trim());
     final debounce = int.tryParse(_debounceCtrl.text.trim());
     return base.copyWith(
-      federationCacheMB: cacheMb != null && cacheMb >= 0
-          ? cacheMb
+      federationCacheMB: cacheMb != null
+          ? cacheMb.clamp(_minFederationCacheMB, _maxFederationCacheMB)
           : base.federationCacheMB,
-      watchDebounceSeconds: debounce != null && debounce >= 0
-          ? debounce
+      watchDebounceSeconds: debounce != null
+          ? debounce.clamp(_minWatchDebounceSeconds, _maxWatchDebounceSeconds)
           : base.watchDebounceSeconds,
       scanInterval: _scanIntervalCtrl.text.trim(),
       uploadFolder: _uploadFolderCtrl.text.trim(),
@@ -109,17 +114,27 @@ class _AdminSettingsTabState extends State<AdminSettingsTab> {
     OnzokuRuntimeSettings next, {
     String? feedbackLabel,
   }) async {
+    final sanitized = next.copyWith(
+      federationCacheMB: next.federationCacheMB.clamp(
+        _minFederationCacheMB,
+        _maxFederationCacheMB,
+      ),
+      watchDebounceSeconds: next.watchDebounceSeconds.clamp(
+        _minWatchDebounceSeconds,
+        _maxWatchDebounceSeconds,
+      ),
+    );
     final previous = _saved;
     final federationChanged =
-        next.federationEnabled != previous.federationEnabled;
+        sanitized.federationEnabled != previous.federationEnabled;
     setState(() {
-      _draft = next;
+      _draft = sanitized;
       _saving = true;
       _error = null;
       _savedBanner = null;
     });
     try {
-      final updated = await widget.client.updateOnzokuSettings(next);
+      final updated = await widget.client.updateOnzokuSettings(sanitized);
       if (!mounted) return;
       setState(() {
         _saved = updated;
@@ -161,44 +176,77 @@ class _AdminSettingsTabState extends State<AdminSettingsTab> {
         padding: const EdgeInsets.all(AppTokens.spaceLg),
         children: [
           // Live-apply notice + save bar
-          Row(
-            children: [
-              Icon(LucideIcons.zap, size: 15, color: c.accent),
-              const SizedBox(width: 8),
-              Expanded(
-                child: Text(
-                  'Changes apply live immediately without restarting Onzoku.',
-                  style: TextStyle(color: c.dim, fontSize: 12.5),
-                ),
-              ),
-              if (_saving) ...[
-                const SizedBox(width: 10),
-                const SizedBox(
-                  width: 14,
-                  height: 14,
-                  child: CircularProgressIndicator(strokeWidth: 2),
-                ),
-              ] else if (_savedBanner != null) ...[
-                const SizedBox(width: 10),
-                Icon(LucideIcons.circleCheck, size: 14, color: c.ok),
-                const SizedBox(width: 5),
-                Text(
-                  _savedBanner!,
-                  style: TextStyle(
-                    color: c.ok,
-                    fontSize: 12,
-                    fontWeight: FontWeight.w600,
+          LayoutBuilder(
+            builder: (context, constraints) {
+              final narrow = constraints.maxWidth < 480;
+              final noticeRow = Row(
+                children: [
+                  Icon(LucideIcons.zap, size: 15, color: c.accent),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      'Changes apply live immediately without restarting Onzoku.',
+                      style: TextStyle(color: c.dim, fontSize: 12.5),
+                    ),
                   ),
-                ),
-              ],
-              const SizedBox(width: 10),
-              FilledButton(
-                onPressed: _saving || !_hasUnsavedTextChanges
-                    ? null
-                    : () => unawaited(_saveFormFields()),
-                child: const Text('Save changes'),
-              ),
-            ],
+                ],
+              );
+              final actions = Wrap(
+                spacing: 10,
+                runSpacing: 8,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                alignment: WrapAlignment.end,
+                children: [
+                  if (_saving)
+                    const SizedBox(
+                      width: 14,
+                      height: 14,
+                      child: CircularProgressIndicator(strokeWidth: 2),
+                    )
+                  else if (_savedBanner != null)
+                    Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Icon(LucideIcons.circleCheck, size: 14, color: c.ok),
+                        const SizedBox(width: 5),
+                        Flexible(
+                          child: Text(
+                            _savedBanner!,
+                            style: TextStyle(
+                              color: c.ok,
+                              fontSize: 12,
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  FilledButton(
+                    onPressed: _saving || !_hasUnsavedTextChanges
+                        ? null
+                        : () => unawaited(_saveFormFields()),
+                    child: const Text('Save changes'),
+                  ),
+                ],
+              );
+              if (narrow) {
+                return Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    noticeRow,
+                    const SizedBox(height: 10),
+                    Align(alignment: Alignment.centerRight, child: actions),
+                  ],
+                );
+              }
+              return Row(
+                children: [
+                  Expanded(child: noticeRow),
+                  const SizedBox(width: 10),
+                  actions,
+                ],
+              );
+            },
           ),
           const SizedBox(height: AppTokens.spaceMd),
           if (_error != null) ...[
@@ -247,7 +295,7 @@ class _AdminSettingsTabState extends State<AdminSettingsTab> {
                 _EditorialFieldRow(
                   title: 'Federation cache size (MB)',
                   subtitle:
-                      'Disk cache budget for proxied remote tracks and cover art (0 disables caching)',
+                      'Disk cache budget for proxied remote tracks and cover art (10–10240 MB)',
                   controlWidth: 140,
                   child: TextField(
                     controller: _fedCacheCtrl,
@@ -296,7 +344,7 @@ class _AdminSettingsTabState extends State<AdminSettingsTab> {
                 _EditorialFieldRow(
                   title: 'Watch debounce (seconds)',
                   subtitle:
-                      'Wait time after filesystem events settle before triggering an incremental scan',
+                      'Wait time after filesystem events settle before triggering an incremental scan (1–300 s)',
                   controlWidth: 140,
                   child: TextField(
                     controller: _debounceCtrl,

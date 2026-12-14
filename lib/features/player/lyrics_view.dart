@@ -308,6 +308,8 @@ class _LyricsViewState extends ConsumerState<LyricsView>
   Duration _lastPlayingSyncPos = Duration.zero;
   bool _wasPlaying = false;
 
+  final List<ValueNotifier<LineTickState?>> _pendingDisposeNotifiers = [];
+
   @override
   void initState() {
     super.initState();
@@ -323,14 +325,28 @@ class _LyricsViewState extends ConsumerState<LyricsView>
       n.dispose();
     }
     _lineNotifiers.clear();
+    _drainPendingNotifiers();
     super.dispose();
   }
 
-  void _clearLineNotifiers() {
-    for (final n in _lineNotifiers.values) {
+  void _drainPendingNotifiers() {
+    if (_pendingDisposeNotifiers.isEmpty) return;
+    for (final n in _pendingDisposeNotifiers) {
       n.dispose();
     }
+    _pendingDisposeNotifiers.clear();
+  }
+
+  void _clearLineNotifiers() {
+    if (_lineNotifiers.isEmpty) return;
+    final wasEmpty = _pendingDisposeNotifiers.isEmpty;
+    _pendingDisposeNotifiers.addAll(_lineNotifiers.values);
     _lineNotifiers.clear();
+    if (wasEmpty) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        _drainPendingNotifiers();
+      });
+    }
   }
 
   (StructuredLyrics?, PreparedLyrics?) _selectAndPrepare(
@@ -536,9 +552,6 @@ class _LyricsViewState extends ConsumerState<LyricsView>
       _scrollResumeTimer?.cancel();
       _scrollResumeTimer = null;
       _autoScroll = true;
-      if (_scrollCtrl.hasClients && _scrollCtrl.offset != 0) {
-        _scrollCtrl.jumpTo(0);
-      }
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (!mounted) return;
         if (_scrollCtrl.hasClients && _lastFocusIndex < 0 && _scrollCtrl.offset != 0) {
@@ -1093,10 +1106,9 @@ class _WordCueSpan extends StatelessWidget {
     if (isActiveLine && st != null && st.isCurrent) {
       final p = st.fillFraction.clamp(0.0, 1.0);
       final glow = st.glowOpacity;
-      // Quantize subtle glow alpha into 16 discrete steps so Skia's glyph blur
-      // cache hits across frames instead of re-rasterizing on every tick.
-      final rawGlow = isIdleColumn ? 0.0 : glow * p * 0.28;
-      final glowAlpha = (rawGlow * 16).round() / 16.0;
+      // Keep blurRadius constant so Skia/Impeller reuses the cached blurred glyph
+      // mask while fading alpha continuously at native refresh rate.
+      final glowAlpha = isIdleColumn ? 0.0 : (glow * p * 0.28).clamp(0.0, 0.28);
       final style = TextStyle(
         fontSize: fontSize,
         height: 1.38,

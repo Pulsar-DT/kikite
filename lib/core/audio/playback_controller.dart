@@ -215,6 +215,28 @@ class PlaybackController {
   Future<void> setVisualizerEnabled(bool enabled) =>
       _player.setVisualizerEnabled(enabled);
 
+  int _visualizerRefCount = 0;
+
+  Future<void> acquireVisualizer() {
+    _visualizerRefCount++;
+    if (_visualizerRefCount == 1) {
+      return _player.setVisualizerEnabled(true);
+    }
+    return Future<void>.value();
+  }
+
+  Future<void> releaseVisualizer() {
+    if (_visualizerRefCount <= 0) {
+      _visualizerRefCount = 0;
+      return Future<void>.value();
+    }
+    _visualizerRefCount--;
+    if (_visualizerRefCount == 0) {
+      return _player.setVisualizerEnabled(false);
+    }
+    return Future<void>.value();
+  }
+
   List<AudioOutputDevice> get audioDevices => _player.audioDevices;
   Stream<List<AudioOutputDevice>> get audioDevicesStream =>
       _player.audioDevicesStream;

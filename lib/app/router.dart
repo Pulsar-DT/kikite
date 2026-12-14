@@ -80,6 +80,9 @@ final routerProvider = Provider<GoRouter>((ref) {
           logNav('Deep link -> ${redactRoute(action.route)}');
           return action.route;
         }
+        if (action is AddServerDeepLink) {
+          return null;
+        }
       }
       final loc = state.uri.path;
       final fullUri = state.uri.toString();
@@ -97,7 +100,7 @@ final routerProvider = Provider<GoRouter>((ref) {
           loc == '/logs';
 
       if (srvState.servers.isEmpty && !isAuthRoute && !isShareRoute) {
-        if (loc != '/') {
+        if (loc != '/' && !state.uri.hasScheme) {
           pendingAuthRoute = fullUri;
         }
         logNav('Redirect -> /onboarding (no server configured)');
@@ -356,7 +359,7 @@ final routerProvider = Provider<GoRouter>((ref) {
         parentNavigatorKey: rootNavigatorKey,
         path: '/lyrics-editor/:trackId',
         builder: (_, state) => LyricsEditorScreen(
-          trackId: Uri.decodeComponent(state.pathParameters['trackId']!),
+          trackId: state.pathParameters['trackId']!,
         ),
       ),
     ],

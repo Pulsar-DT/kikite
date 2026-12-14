@@ -90,6 +90,26 @@ class WebAudioVisualizer {
     }
   }
 
+  void prepareMediaElements() {
+    if (_disposed || !_isServerCorsSafe()) return;
+    for (final el in _mediaKitElements()) {
+      final existingCors = (el['crossOrigin'] as JSString?)?.toDart ?? '';
+      if (existingCors.isEmpty) {
+        el['crossOrigin'] = 'anonymous'.toJS;
+      }
+    }
+  }
+
+  void detach() {
+    _attachedElement = null;
+    _analyser = null;
+    _audioCtx = null;
+    _freqBuffer = null;
+    if (!_enabled || !_playing) {
+      _stopTimer();
+    }
+  }
+
   void _ensureAttachedAndStart() {
     if (_disposed || !_enabled || !_playing) return;
     if (!isAttached) {
@@ -105,28 +125,80 @@ class WebAudioVisualizer {
     _timer = null;
   }
 
-  JSObject? _findActiveMediaElement() {
+  List<JSObject> _mediaKitElements() {
+    final instances =
+        globalContext[r'$com.alexmercerind.media_kit.instances'] as JSObject?;
+    if (instances == null) return const [];
+    final objectCtor = globalContext['Object'] as JSObject?;
+    if (objectCtor == null) return const [];
+    final values = objectCtor.callMethod<JSObject?>('values'.toJS, instances);
+    if (values == null) return const [];
+    final length = (values['length'] as JSNumber?)?.toDartInt ?? 0;
+    if (length == 0) return const [];
+    final result = <JSObject>[];
+    for (var i = 0; i < length; i++) {
+      final el = values[i.toString()] as JSObject?;
+      if (el != null) result.add(el);
+    }
+    return result;
+  }
+
+  List<JSObject> _domMediaElements() {
     final doc = globalContext['document'] as JSObject?;
-    if (doc == null) return null;
+    if (doc == null) return const [];
     final nodeList =
         doc.callMethod<JSObject?>('querySelectorAll'.toJS, 'video, audio'.toJS);
-    if (nodeList == null) return null;
+    if (nodeList == null) return const [];
     final length = (nodeList['length'] as JSNumber?)?.toDartInt ?? 0;
-    JSObject? fallback;
+    if (length == 0) return const [];
+    final result = <JSObject>[];
     for (var i = 0; i < length; i++) {
       final el = nodeList[i.toString()] as JSObject?;
-      if (el == null) continue;
-      // Skip our hidden muted preloader element.
+      if (el != null) result.add(el);
+    }
+    return result;
+  }
+
+  ({JSObject? playing, JSObject? fallback}) _pickFromElements(
+    List<JSObject> elements,
+  ) {
+    JSObject? fallback;
+    for (final el in elements) {
+      // Skip hidden muted preloader elements.
       final muted = (el['muted'] as JSBoolean?)?.toDart ?? false;
       if (muted) continue;
       final currentSrc = (el['currentSrc'] as JSString?)?.toDart ?? '';
       final src = (el['src'] as JSString?)?.toDart ?? '';
       final hasSrc = currentSrc.trim().isNotEmpty || src.trim().isNotEmpty;
       final paused = (el['paused'] as JSBoolean?)?.toDart ?? true;
-      if (hasSrc && !paused) return el;
-      if (hasSrc && fallback == null) fallback = el;
+      if (hasSrc && !paused) {
+        return (playing: el, fallback: fallback ?? el);
+      }
+      if (hasSrc && fallback == null) {
+        fallback = el;
+      }
     }
-    return fallback;
+    return (playing: null, fallback: fallback);
+  }
+
+  JSObject? _findActiveMediaElement() {
+    // media_kit's WebPlayer keeps its HTMLVideoElement instances in
+    // globalContext['$com.alexmercerind.media_kit.instances'] without
+    // appending them to `document`, so inspect those first.
+    final mkPick = _pickFromElements(_mediaKitElements());
+    if (mkPick.playing != null) return mkPick.playing;
+
+    final domPick = _pickFromElements(_domMediaElements());
+    if (domPick.playing != null) return domPick.playing;
+
+    return mkPick.fallback ?? domPick.fallback;
+  }
+
+  bool _isElementStillActive(JSObject attached) {
+    for (final el in _mediaKitElements()) {
+      if (el == attached) return true;
+    }
+    return (attached['isConnected'] as JSBoolean?)?.toDart ?? false;
   }
 
   bool _isElementCorsSafe(JSObject el) {
@@ -247,10 +319,22 @@ class WebAudioVisualizer {
       _stopTimer();
       return;
     }
+    final attached = _attachedElement;
+    if (attached != null) {
+      final stillActive = _isElementStillActive(attached);
+      final latest = _findActiveMediaElement();
+      final replacedByPlaying = latest != null &&
+          latest != attached &&
+          !((latest['paused'] as JSBoolean?)?.toDart ?? true);
+      if (!stillActive || replacedByPlaying) {
+        detach();
+      }
+    }
     if (!isAttached) {
       _tryAttach();
       if (!isAttached) return;
     }
+    _resumeContextIfNeeded();
     final analyser = _analyser;
     final buffer = _freqBuffer;
     final ctx = _audioCtx;

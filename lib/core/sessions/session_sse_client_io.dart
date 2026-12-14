@@ -32,8 +32,16 @@ Stream<SessionSseEvent> openSessionSseStream(
             ..headers['Accept'] = 'text/event-stream'
             ..headers['Cache-Control'] = 'no-cache';
           final resp = await client.send(req);
-          if (cancelled) return;
+          if (cancelled) {
+            unawaited(
+              resp.stream.listen((_) {}, onError: (Object _) {}).cancel(),
+            );
+            return;
+          }
           if (resp.statusCode != 200) {
+            unawaited(
+              resp.stream.listen((_) {}, onError: (Object _) {}).cancel(),
+            );
             controller.addError(
               StateError('SSE HTTP ${resp.statusCode}'),
             );

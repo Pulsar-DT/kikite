@@ -32,6 +32,9 @@ class MediaKitPlayerService implements PlayerService {
       logWarn: _logWarn,
     );
     _logInfo('[media_kit] Player initialized (injected=$_injectedPlayer)');
+    if (kIsWeb && _isActiveServerCorsSafe()) {
+      _webVisualizer.prepareMediaElements();
+    }
     _bindPlayer(_player);
     unawaited(_configureNetworkProperties(_player));
   }
@@ -484,6 +487,9 @@ class MediaKitPlayerService implements PlayerService {
         sources.map(_toMedia).toList(growable: false),
         index: safeIdx,
       );
+      if (kIsWeb && _isActiveServerCorsSafe()) {
+        _webVisualizer.prepareMediaElements();
+      }
       await _player.open(playlist, play: play);
       if ((_playbackSpeed - 1.0).abs() > 0.001) {
         await _player.setRate(_playbackSpeed);
@@ -709,6 +715,9 @@ class MediaKitPlayerService implements PlayerService {
         sources.map(_toMedia).toList(growable: false),
         index: safeIdx,
       );
+      if (kIsWeb && _isActiveServerCorsSafe()) {
+        _webVisualizer.prepareMediaElements();
+      }
       await standby.open(playlist, play: false).timeout(const Duration(seconds: 15));
 
       if (streamPosition > Duration.zero) {
@@ -768,9 +777,15 @@ class MediaKitPlayerService implements PlayerService {
       );
       _player = standby;
       _bindPlayer(standby);
+      if (kIsWeb) {
+        _webVisualizer.detach();
+      }
 
       if (activeStillPlaying) {
         await standby.play();
+        if (kIsWeb && _visualizerEnabled) {
+          _webVisualizer.setPlaying(true);
+        }
       }
       if (!_positionController.isClosed) {
         _positionController.add(position);

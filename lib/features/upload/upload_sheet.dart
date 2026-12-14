@@ -153,38 +153,59 @@ Future<List<UploadQueueItem>> collectUploadableFilesFromDirectory(
   final rootName = p.basename(rootDir.path);
   final rootAbs = rootDir.absolute.path;
   final collected = <UploadQueueItem>[];
+  final dirsToVisit = <Directory>[rootDir];
 
-  await for (final entity in rootDir.list(recursive: true, followLinks: false)) {
-    if (entity is! File) continue;
-    final relNative = p.relative(entity.absolute.path, from: rootAbs);
-    final segments = p.split(relNative);
-    if (segments.any((seg) => seg.startsWith('.'))) continue;
-
-    final ext = p.extension(entity.path).replaceFirst('.', '').toLowerCase();
-    if (!_kAudioExts.contains(ext) && !_kCompanionExts.contains(ext)) {
+  while (dirsToVisit.isNotEmpty) {
+    final current = dirsToVisit.removeLast();
+    final List<FileSystemEntity> entries;
+    try {
+      entries = await current
+          .list(recursive: false, followLinks: false)
+          .toList();
+    } on FileSystemException {
       continue;
     }
 
-    int? size;
-    try {
-      size = await entity.length();
-    } catch (_) {
-      size = null;
+    for (final entity in entries) {
+      final baseName = p.basename(entity.path);
+      if (baseName.startsWith('.')) continue;
+
+      if (entity is Directory) {
+        dirsToVisit.add(entity);
+        continue;
+      }
+      if (entity is! File) continue;
+
+      final relNative = p.relative(entity.absolute.path, from: rootAbs);
+      final segments = p.split(relNative);
+      if (segments.any((seg) => seg.startsWith('.'))) continue;
+
+      final ext = p.extension(entity.path).replaceFirst('.', '').toLowerCase();
+      if (!_kAudioExts.contains(ext) && !_kCompanionExts.contains(ext)) {
+        continue;
+      }
+
+      int? size;
+      try {
+        size = await entity.length();
+      } catch (_) {
+        size = null;
+      }
+
+      final relPosix = rootName.isNotEmpty
+          ? p.posix.joinAll([rootName, ...segments])
+          : p.posix.joinAll(segments);
+
+      collected.add(
+        UploadQueueItem(
+          id: '${entity.absolute.path}::$relPosix',
+          filename: baseName,
+          relativePath: relPosix,
+          sizeBytes: size,
+          filePath: entity.absolute.path,
+        ),
+      );
     }
-
-    final relPosix = rootName.isNotEmpty
-        ? p.posix.joinAll([rootName, ...segments])
-        : p.posix.joinAll(segments);
-
-    collected.add(
-      UploadQueueItem(
-        id: '${entity.absolute.path}::$relPosix',
-        filename: p.basename(entity.path),
-        relativePath: relPosix,
-        sizeBytes: size,
-        filePath: entity.absolute.path,
-      ),
-    );
   }
 
   collected.sort(
@@ -453,7 +474,16 @@ class _UploadDialogState extends ConsumerState<_UploadDialog> {
 
   Future<void> _handleDroppedFiles(List<XFile> files) async {
     if (_uploading || !mounted || files.isEmpty) return;
-    final items = await collectUploadableItemsFromDroppedFiles(files);
+    final List<UploadQueueItem> items;
+    try {
+      items = await collectUploadableItemsFromDroppedFiles(files);
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Failed to read dropped files: $e')),
+      );
+      return;
+    }
     if (!mounted) return;
     if (items.isEmpty) {
       ScaffoldMessenger.of(context).showSnackBar(
@@ -604,10 +634,20 @@ class _UploadDialogState extends ConsumerState<_UploadDialog> {
     }
 
     if (dirPath == null || dirPath.isEmpty || !mounted) return;
-    final dir = Directory(dirPath);
-    if (!await dir.exists()) return;
-
-    final collected = await collectUploadableFilesFromDirectory(dir);
+    final List<UploadQueueItem> collected;
+    try {
+      final dir = Directory(dirPath);
+      if (!await dir.exists()) return;
+      collected = await collectUploadableFilesFromDirectory(dir);
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('Failed to read folder "${p.basename(dirPath)}": $e'),
+        ),
+      );
+      return;
+    }
     if (!mounted) return;
     if (collected.isEmpty) {
       ScaffoldMessenger.of(context).showSnackBar(
@@ -691,6 +731,7 @@ class _UploadDialogState extends ConsumerState<_UploadDialog> {
     var skippedCount = 0;
     var failedCount = 0;
     var anyBeetsQueued = false;
+    var batchFinalized = false;
 
     for (var i = 0; i < targets.length; i++) {
       if (_cancelled || !mounted) break;
@@ -759,6 +800,9 @@ class _UploadDialogState extends ConsumerState<_UploadDialog> {
             }
           },
         );
+        if (batchId != null && isLast) {
+          batchFinalized = true;
+        }
 
         if (!mounted) break;
         if (res.taggerStatus == 'queued') {
@@ -830,6 +874,20 @@ class _UploadDialogState extends ConsumerState<_UploadDialog> {
         if (mounted) {
           setState(() => _doneCount++);
         }
+      }
+    }
+
+    if (batchId != null && succeededCount > 0 && !batchFinalized) {
+      try {
+        final finRes = await client.finalizeUploadBatch(
+          batchId: batchId,
+          folderId: effectiveFolderId.isEmpty ? null : effectiveFolderId,
+        );
+        if (finRes.taggerStatus == 'queued') {
+          anyBeetsQueued = true;
+        }
+      } catch (_) {
+        // Best-effort finalization; server may not have tagger batching active.
       }
     }
 

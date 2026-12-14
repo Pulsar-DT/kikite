@@ -195,25 +195,29 @@ class _LyricsEditorScreenState extends ConsumerState<LyricsEditorScreen>
     });
   }
 
+  LrcDocument _parseRawPreservingWords(String rawText) {
+    final parsed = parseLrcDocument(rawText);
+    // Preserve word timestamps on lines whose text hasn't changed.
+    final mergedLines = <LrcEditableLine>[];
+    for (var i = 0; i < parsed.lines.length; i++) {
+      final pl = parsed.lines[i];
+      if (i < _doc.lines.length &&
+          _doc.lines[i].text == pl.text &&
+          _doc.lines[i].words.isNotEmpty) {
+        mergedLines.add(pl.copyWith(words: _doc.lines[i].words));
+      } else {
+        mergedLines.add(pl);
+      }
+    }
+    return parsed.copyWith(lines: mergedLines, language: _doc.language);
+  }
+
   void _switchMode(LyricsEditorMode next) {
     if (next == _mode) return;
     _commitInlineEdit();
     if (_mode == LyricsEditorMode.raw) {
       // Parse edited raw text back into structured document.
-      final parsed = parseLrcDocument(_rawCtrl.text);
-      // Preserve word timestamps on lines whose text hasn't changed.
-      final mergedLines = <LrcEditableLine>[];
-      for (var i = 0; i < parsed.lines.length; i++) {
-        final pl = parsed.lines[i];
-        if (i < _doc.lines.length &&
-            _doc.lines[i].text == pl.text &&
-            _doc.lines[i].words.isNotEmpty) {
-          mergedLines.add(pl.copyWith(words: _doc.lines[i].words));
-        } else {
-          mergedLines.add(pl);
-        }
-      }
-      _doc = parsed.copyWith(lines: mergedLines, language: _doc.language);
+      _doc = _parseRawPreservingWords(_rawCtrl.text);
     } else if (next == LyricsEditorMode.raw) {
       _rawCtrl.text = serializeLrcDocument(_doc);
     }
@@ -252,7 +256,7 @@ class _LyricsEditorScreenState extends ConsumerState<LyricsEditorScreen>
     if (deltaMs == 0) return;
     _commitInlineEdit();
     var target = _mode == LyricsEditorMode.raw
-        ? parseLrcDocument(_rawCtrl.text).copyWith(language: _doc.language)
+        ? _parseRawPreservingWords(_rawCtrl.text)
         : _doc;
     target = target.shiftAllTimestamps(deltaMs);
     setState(() {
@@ -624,7 +628,7 @@ class _LyricsEditorScreenState extends ConsumerState<LyricsEditorScreen>
     final String lrcPayload;
     if (_mode == LyricsEditorMode.raw) {
       lrcPayload = _rawCtrl.text;
-      docToSave = parseLrcDocument(lrcPayload).copyWith(language: _doc.language);
+      docToSave = _parseRawPreservingWords(lrcPayload);
     } else {
       docToSave = _doc;
       lrcPayload = serializeLrcDocument(docToSave);
@@ -1453,193 +1457,235 @@ class _LyricsEditorScreenState extends ConsumerState<LyricsEditorScreen>
       );
     }
 
-    return ListView.builder(
-      controller: _listScrollCtrl,
-      padding: const EdgeInsets.only(bottom: 80),
-      itemCount: _doc.lines.length,
-      itemBuilder: (context, idx) {
-        final line = _doc.lines[idx];
-        final isActive = idx == _activeLineIndex;
-        final isEditing = _editingLineId == line.id;
-        final key = _rowKeys.putIfAbsent(idx, GlobalKey.new);
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final compact = constraints.maxWidth < 600;
+        return ListView.builder(
+          controller: _listScrollCtrl,
+          padding: const EdgeInsets.only(bottom: 80),
+          itemCount: _doc.lines.length,
+          itemBuilder: (context, idx) {
+            final line = _doc.lines[idx];
+            final isActive = idx == _activeLineIndex;
+            final isEditing = _editingLineId == line.id;
+            final key = _rowKeys.putIfAbsent(idx, GlobalKey.new);
 
-        return InkWell(
-          key: key,
-          onTap: () {
-            if (!isEditing) {
-              _commitInlineEdit();
-              setState(() => _activeLineIndex = idx);
-              _editorFocus.requestFocus();
-            }
-          },
-          onDoubleTap: () => _startInlineEdit(idx),
-          child: Container(
-            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
-            decoration: BoxDecoration(
-              color: isActive ? c.accentDim.withValues(alpha: 0.45) : c.bg,
-              border: Border(
-                left: BorderSide(
-                  width: 3,
-                  color: isActive ? c.accent : Colors.transparent,
+            final lineNumber = SizedBox(
+              width: 28,
+              child: Text(
+                '${idx + 1}',
+                textAlign: TextAlign.right,
+                style: TextStyle(
+                  fontSize: 11,
+                  color: isActive ? c.accent : c.faint,
+                  fontFeatures: const [FontFeature.tabularFigures()],
                 ),
-                bottom: BorderSide(color: c.line),
               ),
-            ),
-            child: Row(
-              children: [
-                SizedBox(
-                  width: 28,
-                  child: Text(
-                    '${idx + 1}',
-                    textAlign: TextAlign.right,
-                    style: TextStyle(
-                      fontSize: 11,
-                      color: isActive ? c.accent : c.faint,
-                      fontFeatures: const [FontFeature.tabularFigures()],
-                    ),
-                  ),
+            );
+            final timestampChip = InkWell(
+              onTap: () => unawaited(_editTimestampDialog(idx)),
+              borderRadius: BorderRadius.circular(AppTokens.radiusSm),
+              child: Container(
+                width: 84,
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 6,
+                  vertical: 4,
                 ),
-                const SizedBox(width: 10),
-                InkWell(
-                  onTap: () => unawaited(_editTimestampDialog(idx)),
+                decoration: BoxDecoration(
+                  color: c.card,
                   borderRadius: BorderRadius.circular(AppTokens.radiusSm),
-                  child: Container(
-                    width: 84,
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 6,
-                      vertical: 4,
-                    ),
-                    decoration: BoxDecoration(
-                      color: c.card,
-                      borderRadius: BorderRadius.circular(AppTokens.radiusSm),
-                      border: Border.all(
-                        color: line.timeMs != null
-                            ? (isActive ? c.accentLine : c.line)
-                            : c.line,
-                      ),
-                    ),
-                    child: Text(
-                      line.timeMs != null
-                          ? formatLrcTimestamp(line.timeMs!)
-                          : '--:--.--',
-                      textAlign: TextAlign.center,
-                      style: TextStyle(
-                        fontFamily: 'monospace',
-                        fontSize: 12,
-                        fontWeight: FontWeight.w600,
-                        color: line.timeMs != null
-                            ? (isActive ? c.accent : c.text)
-                            : c.faint,
-                        fontFeatures: const [FontFeature.tabularFigures()],
-                      ),
-                    ),
+                  border: Border.all(
+                    color: line.timeMs != null
+                        ? (isActive ? c.accentLine : c.line)
+                        : c.line,
                   ),
                 ),
-                const SizedBox(width: 4),
-                IconButton(
-                  tooltip: 'Play from here',
-                  visualDensity: VisualDensity.compact,
-                  onPressed: line.timeMs == null
-                      ? null
-                      : () => unawaited(
-                          _seekToMs(line.timeMs!, startPlaying: true),
-                        ),
-                  icon: Icon(
-                    LucideIcons.play,
-                    size: 14,
-                    color: line.timeMs != null ? c.text : c.faint,
+                child: Text(
+                  line.timeMs != null
+                      ? formatLrcTimestamp(line.timeMs!)
+                      : '--:--.--',
+                  textAlign: TextAlign.center,
+                  style: TextStyle(
+                    fontFamily: 'monospace',
+                    fontSize: 12,
+                    fontWeight: FontWeight.w600,
+                    color: line.timeMs != null
+                        ? (isActive ? c.accent : c.text)
+                        : c.faint,
+                    fontFeatures: const [FontFeature.tabularFigures()],
                   ),
                 ),
-                _MiniButton(
-                  label: '-100ms',
-                  onPressed: line.timeMs == null
-                      ? null
-                      : () => _nudgeLine(idx, -100),
-                ),
-                const SizedBox(width: 4),
-                _MiniButton(
-                  label: '+100ms',
-                  onPressed: line.timeMs == null
-                      ? null
-                      : () => _nudgeLine(idx, 100),
-                ),
-                const SizedBox(width: 12),
-                Expanded(
-                  child: isEditing
-                      ? TextField(
-                          controller: _inlineLineCtrl,
-                          focusNode: _inlineLineFocus,
-                          style: TextStyle(fontSize: 14, color: c.text),
-                          decoration: const InputDecoration(
-                            isDense: true,
-                            contentPadding: EdgeInsets.symmetric(
-                              horizontal: 8,
-                              vertical: 6,
-                            ),
-                            border: OutlineInputBorder(),
-                          ),
-                          onSubmitted: (_) {
-                            setState(_commitInlineEdit);
-                            _editorFocus.requestFocus();
-                          },
-                          onTapOutside: (_) {
-                            setState(_commitInlineEdit);
-                          },
-                        )
-                      : Text(
-                          line.text.isEmpty ? '(empty line)' : line.text,
-                          style: TextStyle(
-                            fontSize: 14,
-                            fontWeight: isActive
-                                ? FontWeight.w600
-                                : FontWeight.w400,
-                            color: line.text.isEmpty ? c.faint : c.text,
-                          ),
-                        ),
-                ),
-                IconButton(
-                  tooltip: 'Edit text',
-                  visualDensity: VisualDensity.compact,
-                  onPressed: () {
-                    if (isEditing) {
+              ),
+            );
+            final playBtn = IconButton(
+              tooltip: 'Play from here',
+              visualDensity: VisualDensity.compact,
+              onPressed: line.timeMs == null
+                  ? null
+                  : () => unawaited(
+                      _seekToMs(line.timeMs!, startPlaying: true),
+                    ),
+              icon: Icon(
+                LucideIcons.play,
+                size: 14,
+                color: line.timeMs != null ? c.text : c.faint,
+              ),
+            );
+            final nudgeMinus = _MiniButton(
+              label: '-100ms',
+              onPressed: line.timeMs == null
+                  ? null
+                  : () => _nudgeLine(idx, -100),
+            );
+            final nudgePlus = _MiniButton(
+              label: '+100ms',
+              onPressed: line.timeMs == null
+                  ? null
+                  : () => _nudgeLine(idx, 100),
+            );
+            final lineContent = isEditing
+                ? TextField(
+                    controller: _inlineLineCtrl,
+                    focusNode: _inlineLineFocus,
+                    style: TextStyle(fontSize: 14, color: c.text),
+                    decoration: const InputDecoration(
+                      isDense: true,
+                      contentPadding: EdgeInsets.symmetric(
+                        horizontal: 8,
+                        vertical: 6,
+                      ),
+                      border: OutlineInputBorder(),
+                    ),
+                    onSubmitted: (_) {
                       setState(_commitInlineEdit);
-                    } else {
-                      _startInlineEdit(idx);
-                    }
-                  },
-                  icon: Icon(
-                    isEditing ? LucideIcons.check : LucideIcons.pencil,
-                    size: 14,
-                    color: c.dim,
+                      _editorFocus.requestFocus();
+                    },
+                    onTapOutside: (_) {
+                      setState(_commitInlineEdit);
+                    },
+                  )
+                : Text(
+                    line.text.isEmpty ? '(empty line)' : line.text,
+                    style: TextStyle(
+                      fontSize: 14,
+                      fontWeight: isActive
+                          ? FontWeight.w600
+                          : FontWeight.w400,
+                      color: line.text.isEmpty ? c.faint : c.text,
+                    ),
+                  );
+            final actionButtons = <Widget>[
+              IconButton(
+                tooltip: 'Edit text',
+                visualDensity: VisualDensity.compact,
+                onPressed: () {
+                  if (isEditing) {
+                    setState(_commitInlineEdit);
+                  } else {
+                    _startInlineEdit(idx);
+                  }
+                },
+                icon: Icon(
+                  isEditing ? LucideIcons.check : LucideIcons.pencil,
+                  size: 14,
+                  color: c.dim,
+                ),
+              ),
+              IconButton(
+                tooltip: 'Clear timestamp',
+                visualDensity: VisualDensity.compact,
+                onPressed: line.timeMs == null
+                    ? null
+                    : () => _clearLineTimestamp(idx),
+                icon: Icon(
+                  LucideIcons.clock,
+                  size: 14,
+                  color: line.timeMs != null ? c.dim : c.faint,
+                ),
+              ),
+              IconButton(
+                tooltip: 'Insert line below',
+                visualDensity: VisualDensity.compact,
+                onPressed: () => _insertLineBelow(idx),
+                icon: Icon(LucideIcons.plus, size: 14, color: c.dim),
+              ),
+              IconButton(
+                tooltip: 'Delete line',
+                visualDensity: VisualDensity.compact,
+                onPressed: () => _deleteLine(idx),
+                icon: Icon(LucideIcons.trash2, size: 14, color: c.dim),
+              ),
+            ];
+
+            return InkWell(
+              key: key,
+              onTap: () {
+                if (!isEditing) {
+                  _commitInlineEdit();
+                  setState(() => _activeLineIndex = idx);
+                  _editorFocus.requestFocus();
+                }
+              },
+              onDoubleTap: () => _startInlineEdit(idx),
+              child: Container(
+                padding: EdgeInsets.symmetric(
+                  horizontal: compact ? 10 : 14,
+                  vertical: 8,
+                ),
+                decoration: BoxDecoration(
+                  color: isActive ? c.accentDim.withValues(alpha: 0.45) : c.bg,
+                  border: Border(
+                    left: BorderSide(
+                      width: 3,
+                      color: isActive ? c.accent : Colors.transparent,
+                    ),
+                    bottom: BorderSide(color: c.line),
                   ),
                 ),
-                IconButton(
-                  tooltip: 'Clear timestamp',
-                  visualDensity: VisualDensity.compact,
-                  onPressed: line.timeMs == null
-                      ? null
-                      : () => _clearLineTimestamp(idx),
-                  icon: Icon(
-                    LucideIcons.clock,
-                    size: 14,
-                    color: line.timeMs != null ? c.dim : c.faint,
-                  ),
-                ),
-                IconButton(
-                  tooltip: 'Insert line below',
-                  visualDensity: VisualDensity.compact,
-                  onPressed: () => _insertLineBelow(idx),
-                  icon: Icon(LucideIcons.plus, size: 14, color: c.dim),
-                ),
-                IconButton(
-                  tooltip: 'Delete line',
-                  visualDensity: VisualDensity.compact,
-                  onPressed: () => _deleteLine(idx),
-                  icon: Icon(LucideIcons.trash2, size: 14, color: c.dim),
-                ),
-              ],
-            ),
-          ),
+                child: compact
+                    ? Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          Row(
+                            children: [
+                              lineNumber,
+                              const SizedBox(width: 8),
+                              timestampChip,
+                              const SizedBox(width: 4),
+                              playBtn,
+                              nudgeMinus,
+                              const SizedBox(width: 4),
+                              nudgePlus,
+                            ],
+                          ),
+                          const SizedBox(height: 4),
+                          Row(
+                            children: [
+                              const SizedBox(width: 36),
+                              Expanded(child: lineContent),
+                              ...actionButtons,
+                            ],
+                          ),
+                        ],
+                      )
+                    : Row(
+                        children: [
+                          lineNumber,
+                          const SizedBox(width: 10),
+                          timestampChip,
+                          const SizedBox(width: 4),
+                          playBtn,
+                          nudgeMinus,
+                          const SizedBox(width: 4),
+                          nudgePlus,
+                          const SizedBox(width: 12),
+                          Expanded(child: lineContent),
+                          ...actionButtons,
+                        ],
+                      ),
+              ),
+            );
+          },
         );
       },
     );

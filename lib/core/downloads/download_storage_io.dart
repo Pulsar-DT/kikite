@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:io';
+import 'dart:math';
 
 import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
@@ -78,16 +79,40 @@ Future<void> deleteFileQuietly(String? path) async {
   }
 }
 
+Future<void> _cancelStreamQuietly(Stream<List<int>> stream) async {
+  try {
+    await stream.listen((_) {}, onError: (Object _) {}).cancel();
+  } catch (_) {}
+}
+
 Future<void> writeBytesAtomic(String path, List<int> bytes) async {
   final file = File(path);
   await file.parent.create(recursive: true);
-  final tmp = File('$path.tmp');
-  await tmp.writeAsBytes(bytes, flush: true);
-  if (await file.exists()) {
-    await file.delete();
+  final unique =
+      '${DateTime.now().microsecondsSinceEpoch}.${Random().nextInt(1 << 30)}';
+  final tmp = File('$path.$unique.tmp');
+  try {
+    await tmp.writeAsBytes(bytes, flush: true);
+    if (await file.exists()) {
+      try {
+        await file.delete();
+      } on PathNotFoundException {
+        // Another concurrent writer may have already deleted or replaced it.
+      }
+    }
+    await tmp.rename(path);
+  } catch (_) {
+    try {
+      if (await tmp.exists()) {
+        await tmp.delete();
+      }
+    } catch (_) {}
+    rethrow;
   }
-  await tmp.rename(path);
 }
+
+const Duration _downloadResponseTimeout = Duration(seconds: 30);
+const Duration _downloadChunkTimeout = Duration(seconds: 60);
 
 Future<DownloadFileResult> downloadToFile({
   required http.Client client,
@@ -114,23 +139,44 @@ Future<DownloadFileResult> downloadToFile({
     throw const DownloadCancelledException();
   }
 
-  final req = http.Request('GET', uri);
-  if (existingBytes > 0) {
-    req.headers['Range'] = 'bytes=$existingBytes-';
-  }
-  final streamed = await client.send(req);
-  if (cancelToken.cancelled) {
-    unawaited(streamed.stream.listen((_) {}, onError: (Object _) {}).cancel());
-    throw const DownloadCancelledException();
-  }
+  late http.StreamedResponse streamed;
+  var resuming = false;
+  for (var attempt = 0; attempt < 2; attempt++) {
+    final req = http.Request('GET', uri);
+    if (existingBytes > 0) {
+      req.headers['Range'] = 'bytes=$existingBytes-';
+    }
+    streamed = await client.send(req).timeout(_downloadResponseTimeout);
+    if (cancelToken.cancelled) {
+      await _cancelStreamQuietly(streamed.stream);
+      throw const DownloadCancelledException();
+    }
 
-  final resuming = streamed.statusCode == 206 && existingBytes > 0;
-  if (!resuming && streamed.statusCode != 200) {
-    final safeUri =
-        (uri.scheme == 'http' || uri.scheme == 'https') && uri.host.isNotEmpty
-        ? '${uri.origin}${uri.path}'
-        : uri.path;
-    throw HttpException('HTTP ${streamed.statusCode} downloading $safeUri');
+    if (streamed.statusCode == 416 && existingBytes > 0 && attempt == 0) {
+      await _cancelStreamQuietly(streamed.stream);
+      try {
+        if (await partFile.exists()) {
+          await partFile.delete();
+        }
+      } catch (e) {
+        _logDownloadStorageDebug(
+          'Ignoring error deleting stale part file after HTTP 416: $e',
+        );
+      }
+      existingBytes = 0;
+      continue;
+    }
+
+    resuming = streamed.statusCode == 206 && existingBytes > 0;
+    if (!resuming && streamed.statusCode != 200) {
+      await _cancelStreamQuietly(streamed.stream);
+      final safeUri =
+          (uri.scheme == 'http' || uri.scheme == 'https') && uri.host.isNotEmpty
+          ? '${uri.origin}${uri.path}'
+          : uri.path;
+      throw HttpException('HTTP ${streamed.statusCode} downloading $safeUri');
+    }
+    break;
   }
   if (!resuming && existingBytes > 0) {
     // Server ignored Range header and sent full 200 stream; reset .part file.
@@ -159,11 +205,18 @@ Future<DownloadFileResult> downloadToFile({
 
   cancelToken.onCancel(() {
     if (!completer.isCompleted) {
-      final activeSub = sub;
-      if (activeSub != null) {
-        unawaited(activeSub.cancel());
-      }
       unawaited(() async {
+        try {
+          final activeSub = sub;
+          sub = null;
+          if (activeSub != null) {
+            await activeSub.cancel();
+          }
+        } catch (e) {
+          _logDownloadStorageDebug(
+            'Ignoring error cancelling download stream: $e',
+          );
+        }
         try {
           await closeSink();
         } catch (e) {
@@ -171,17 +224,19 @@ Future<DownloadFileResult> downloadToFile({
             'Ignoring error closing download sink after cancel: $e',
           );
         }
+        if (!completer.isCompleted) {
+          completer.completeError(const DownloadCancelledException());
+        }
       }());
-      completer.completeError(const DownloadCancelledException());
     }
   });
 
   if (cancelToken.cancelled) {
-    unawaited(streamed.stream.listen((_) {}, onError: (Object _) {}).cancel());
+    unawaited(_cancelStreamQuietly(streamed.stream));
     return completer.future;
   }
 
-  sub = streamed.stream.listen(
+  sub = streamed.stream.timeout(_downloadChunkTimeout).listen(
     (chunk) {
       if (cancelToken.cancelled) return;
       sink.add(chunk);

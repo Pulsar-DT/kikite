@@ -995,11 +995,17 @@ class SubsonicClient {
         ),
       );
     final activeHttp = cancelClient ?? _http;
+    http.StreamedResponse? streamed;
     http.Response resp;
     try {
-      final streamed = await activeHttp.send(req).timeout(sendTimeout);
+      streamed = await activeHttp.send(req).timeout(sendTimeout);
       resp = await http.Response.fromStream(streamed).timeout(responseTimeout);
     } on TimeoutException {
+      if (streamed != null) {
+        unawaited(
+          streamed.stream.listen((_) {}, onError: (Object _) {}).cancel(),
+        );
+      }
       logger?.error(
         '[api] Upload timed out for "$filename" (${AppLogger.redactUri(uri)})',
       );
@@ -1119,6 +1125,103 @@ class SubsonicClient {
         code: 0,
         message: 'Upload failed (HTTP ${resp.statusCode})',
       );
+    }
+    final rawUpload = env['upload'];
+    final resBox = rawUpload is Map<String, dynamic> ? rawUpload : env;
+    return UploadResult.fromJson(resBox);
+  }
+
+  /// Finalizes a staged multi-file upload batch (e.g. when the last file failed
+  /// or the user cancelled mid-batch) so previously uploaded files in [batchId]
+  /// are not left stranded on the server.
+  Future<UploadResult> finalizeUploadBatch({
+    required String batchId,
+    String? folderId,
+    Duration requestTimeout = const Duration(seconds: 30),
+  }) async {
+    final base = normalizeServerUrl(server.baseUrl);
+    if (base.isEmpty) {
+      throw const SubsonicException(
+        code: 0,
+        message: 'Server URL is empty',
+        isNetworkError: true,
+      );
+    }
+    final baseUri = Uri.parse(base);
+    final params = buildAuthParams(
+      server,
+      extra: {
+        if (folderId != null && folderId.isNotEmpty) 'sid': folderId,
+        'batchId': batchId,
+        'batchComplete': 'true',
+      },
+    );
+    final uri = baseUri.replace(
+      path: '${baseUri.path}/rest/upload.view',
+      queryParameters: params,
+    );
+    final req = http.MultipartRequest('POST', uri)
+      ..fields['batchId'] = batchId
+      ..fields['batchComplete'] = 'true';
+    if (folderId != null && folderId.isNotEmpty) {
+      req.fields['sid'] = folderId;
+    }
+
+    http.StreamedResponse? streamed;
+    http.Response resp;
+    try {
+      streamed = await _http.send(req).timeout(requestTimeout);
+      resp = await http.Response.fromStream(streamed).timeout(requestTimeout);
+    } on TimeoutException {
+      if (streamed != null) {
+        unawaited(
+          streamed.stream.listen((_) {}, onError: (Object _) {}).cancel(),
+        );
+      }
+      throw const SubsonicException(
+        code: 0,
+        message: 'Upload batch finalize timed out',
+        isNetworkError: true,
+      );
+    } on SocketException catch (e) {
+      throw SubsonicException(
+        code: 0,
+        message: 'Upload batch finalize network error: ${e.message}',
+        isNetworkError: true,
+      );
+    } on http.ClientException catch (e) {
+      throw SubsonicException(
+        code: 0,
+        message: 'Upload batch finalize error: ${e.message}',
+        isNetworkError: true,
+      );
+    }
+
+    Map<String, dynamic> decoded;
+    try {
+      final Object? body = jsonDecode(utf8.decode(resp.bodyBytes));
+      if (body is! Map<String, dynamic>) {
+        throw const FormatException('Root JSON is not an object');
+      }
+      decoded = body;
+    } on FormatException catch (e) {
+      throw SubsonicException(
+        code: resp.statusCode >= 400 ? resp.statusCode : 0,
+        message: resp.statusCode >= 400
+            ? 'Upload batch finalize failed (HTTP ${resp.statusCode})'
+            : 'Invalid upload batch finalize response: ${e.message}',
+      );
+    }
+
+    final env = decoded['subsonic-response'];
+    if (env is! Map<String, dynamic> || env['status'] != 'ok') {
+      final errObj = env is Map<String, dynamic>
+          ? env['error'] as Map<String, dynamic>?
+          : null;
+      final code = (errObj?['code'] as num?)?.toInt() ?? 0;
+      final msg =
+          errObj?['message']?.toString() ?? 'Upload batch finalize failed';
+      throw SubsonicException(code: code, message: msg);
     }
     final rawUpload = env['upload'];
     final resBox = rawUpload is Map<String, dynamic> ? rawUpload : env;
@@ -1742,7 +1845,7 @@ class SubsonicClient {
         message: 'Log download failed (HTTP ${resp.statusCode})',
       );
     }
-    return utf8.decode(resp.bodyBytes);
+    return utf8.decode(resp.bodyBytes, allowMalformed: true);
   }
 
   /// Sends a GET, POST, or DELETE request to an Onzoku JSON extension endpoint
@@ -1833,12 +1936,14 @@ class SubsonicClient {
     }
 
     Map<String, dynamic> decoded = const {};
-    final rawText = utf8.decode(resp.bodyBytes).trim();
-    if (rawText.isNotEmpty) {
+    if (resp.bodyBytes.isNotEmpty) {
       try {
-        final parsed = jsonDecode(rawText);
-        if (parsed is Map<String, dynamic>) {
-          decoded = parsed;
+        final rawText = utf8.decode(resp.bodyBytes).trim();
+        if (rawText.isNotEmpty) {
+          final parsed = jsonDecode(rawText);
+          if (parsed is Map<String, dynamic>) {
+            decoded = parsed;
+          }
         }
       } on FormatException catch (e) {
         if (resp.statusCode >= 400) {
