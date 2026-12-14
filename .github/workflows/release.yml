@@ -357,13 +357,13 @@ jobs:
           labels: ${{ steps.meta.outputs.labels }}
       - name: Trigger Onzoku Web UI rebuild
         env:
-          TOKEN: ${{ secrets.ORG_DISPATCH_TOKEN || secrets.ACTIONS_TOKEN }}
+          TOKEN: ${{ secrets.ONZOKU_DISPATCH_TOKEN || secrets.ORG_DISPATCH_TOKEN || secrets.ACTIONS_TOKEN }}
           KIKITE_TAG: ${{ needs.meta.outputs.tag }}
           REPO_LC: ${{ steps.string.outputs.repo_lc }}
           IMAGE_DIGEST: ${{ steps.push.outputs.digest }}
         run: |
           if [ -z "$TOKEN" ]; then
-            echo "::notice::ORG_DISPATCH_TOKEN not set; skipping automatic Pulsar-DT/onzoku web UI rebuild dispatch"
+            echo "::notice::ONZOKU_DISPATCH_TOKEN / ORG_DISPATCH_TOKEN / ACTIONS_TOKEN not set; skipping automatic Pulsar-DT/onzoku web UI rebuild dispatch"
             exit 0
           fi
 

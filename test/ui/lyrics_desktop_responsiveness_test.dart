@@ -48,6 +48,7 @@ class _FakePlayerStream implements PlayerStream {
   final audioDeviceCtrl = StreamController<AudioDevice>.broadcast();
   final audioDevicesCtrl = StreamController<List<AudioDevice>>.broadcast();
   final errorCtrl = StreamController<String>.broadcast();
+  final logCtrl = StreamController<PlayerLog>.broadcast();
 
   @override
   Stream<Playlist> get playlist => playlistCtrl.stream;
@@ -79,6 +80,8 @@ class _FakePlayerStream implements PlayerStream {
   Stream<List<AudioDevice>> get audioDevices => audioDevicesCtrl.stream;
   @override
   Stream<String> get error => errorCtrl.stream;
+  @override
+  Stream<PlayerLog> get log => logCtrl.stream;
 
   Future<void> close() async {
     await playlistCtrl.close();
@@ -96,6 +99,7 @@ class _FakePlayerStream implements PlayerStream {
     await audioDeviceCtrl.close();
     await audioDevicesCtrl.close();
     await errorCtrl.close();
+    await logCtrl.close();
   }
 
   @override

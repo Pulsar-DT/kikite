@@ -36,7 +36,7 @@ class MediaKitPlayerService implements PlayerService {
       unawaited(_prepareWebMediaElements(_player));
     }
     _bindPlayer(_player);
-    unawaited(_configureNetworkProperties(_player));
+    _networkConfigFuture = _configureNetworkProperties(_player);
   }
 
   static bool _initialized = false;
@@ -104,6 +104,7 @@ class MediaKitPlayerService implements PlayerService {
   String _selectedAudioDeviceId = AudioOutputDevice.auto.id;
   bool _gaplessEnabled = true;
   bool _suppressStreamEvents = false;
+  Future<void>? _networkConfigFuture;
   int _mutatingQueueDepth = 0;
   Future<void> _mutationTail = Future<void>.value();
   bool _visualizerEnabled = false;
@@ -614,6 +615,21 @@ class MediaKitPlayerService implements PlayerService {
       }),
     );
     _subs.add(
+      target.stream.log.listen((entry) {
+        final level = entry.level.trim().toLowerCase();
+        if (level == 'error' || level == 'fatal') {
+          final prefix = entry.prefix.trim();
+          final text = entry.text.trim();
+          if (text.isNotEmpty) {
+            _logError(
+              '[media_kit] mpv[$level]'
+              '${prefix.isNotEmpty ? '($prefix)' : ''}: $text',
+            );
+          }
+        }
+      }),
+    );
+    _subs.add(
       target.stream.audioBitrate.listen((bps) {
         final kbps = (bps != null && bps > 0) ? bps / 1000.0 : null;
         if (!_bitrateController.isClosed) _bitrateController.add(kbps);
@@ -786,6 +802,7 @@ class MediaKitPlayerService implements PlayerService {
       if (kIsWeb) {
         await _prepareWebMediaElements(_player);
       }
+      await _networkConfigFuture;
       await _player.open(playlist, play: play);
       if ((_playbackSpeed - 1.0).abs() > 0.001) {
         await _player.setRate(_playbackSpeed);
@@ -1080,6 +1097,7 @@ class MediaKitPlayerService implements PlayerService {
       );
       final standby = _initAndCreatePlayer(null);
       try {
+        await _networkConfigFuture;
         await _configureNetworkProperties(standby);
         await standby.setVolume(0.0);
         await standby.setPlaylistMode(_toPlaylistMode(_repeatMode));
@@ -1118,11 +1136,33 @@ class MediaKitPlayerService implements PlayerService {
             .timeout(const Duration(seconds: 15));
 
         if (streamPosition > Duration.zero) {
+          if (standby.state.duration <= Duration.zero) {
+            await standby.stream.duration
+                .firstWhere(
+                  (d) => d > Duration.zero || isCancelled?.call() == true,
+                )
+                .timeout(
+                  const Duration(seconds: 15),
+                  onTimeout: () => standby.state.duration,
+                );
+          }
+          if (standby.state.buffering && isCancelled?.call() != true) {
+            await standby.stream.buffering
+                .firstWhere((b) => !b || isCancelled?.call() == true)
+                .timeout(const Duration(seconds: 15), onTimeout: () => false);
+          }
+          if (isCancelled?.call() == true) {
+            _logWarn(
+              '[media_kit] Handoff cancelled before seek (index=$safeIdx)',
+            );
+            await standby.dispose();
+            return false;
+          }
           await standby
               .seek(streamPosition)
               .timeout(const Duration(seconds: 10));
         }
-        if (standby.state.buffering) {
+        if (standby.state.buffering && isCancelled?.call() != true) {
           await standby.stream.buffering
               .firstWhere((b) => !b || isCancelled?.call() == true)
               .timeout(const Duration(seconds: 15), onTimeout: () => false);
@@ -1293,23 +1333,34 @@ class MediaKitPlayerService implements PlayerService {
   @override
   void setShuffleModeEnabled(bool enabled) {}
 
+  @visibleForTesting
+  static Map<String, String> buildNetworkProperties({
+    required bool gaplessEnabled,
+    required bool isLinux,
+  }) => <String, String>{
+    'volume-max': '200',
+    'network-timeout': '15',
+    'cache': 'yes',
+    'cache-on-disk': 'no',
+    'demuxer-readahead-secs': '30',
+    'demuxer-max-bytes': '32MiB',
+    'demuxer-max-back-bytes': '16MiB',
+    'cache-pause-initial': 'no',
+    'cache-pause-wait': '0.5',
+    'audio-display': 'no',
+    'prefetch-playlist': resolvePrefetchPlaylistValue(
+      gaplessEnabled: gaplessEnabled,
+      isLinux: isLinux,
+    ),
+    'stream-lavf-o':
+        'reconnect=1,reconnect_streamed=1,reconnect_on_network_error=1,reconnect_delay_max=3,reconnect_max_retries=3,rw_timeout=10000000',
+  };
+
   Future<void> _configureNetworkProperties(Player target) async {
-    final props = <String, String>{
-      'volume-max': '200',
-      'network-timeout': '15',
-      'cache': 'yes',
-      'demuxer-readahead-secs': '30',
-      'demuxer-max-bytes': '32MiB',
-      'demuxer-max-back-bytes': '16MiB',
-      'cache-pause-initial': 'yes',
-      'cache-pause-wait': '2',
-      'prefetch-playlist': resolvePrefetchPlaylistValue(
-        gaplessEnabled: _gaplessEnabled,
-        isLinux: !kIsWeb && Platform.isLinux,
-      ),
-      'stream-lavf-o':
-          'reconnect=1,reconnect_streamed=1,reconnect_on_network_error=1,reconnect_delay_max=5,rw_timeout=15000000',
-    };
+    final props = buildNetworkProperties(
+      gaplessEnabled: _gaplessEnabled,
+      isLinux: !kIsWeb && Platform.isLinux,
+    );
     for (final entry in props.entries) {
       await _setPlayerProperty(target, entry.key, entry.value);
     }
@@ -1467,6 +1518,9 @@ class MediaKitPlayerService implements PlayerService {
       _stopVisualizerTimer();
       _visualizerEnvelope.reset();
       _visualizerController.add(_zeroVisualizerBands);
+      return;
+    }
+    if (_buffering || _player.state.duration <= Duration.zero) {
       return;
     }
     _pollingVisualizer = true;
