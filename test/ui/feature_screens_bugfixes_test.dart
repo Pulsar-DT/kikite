@@ -19,6 +19,8 @@ import 'package:kikite/features/search/command_palette.dart';
 import 'package:kikite/features/settings/player_layouts_settings_screen.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../helpers/fake_player_service.dart';
+
 const _testServer = ServerConfig(
   id: 'srv-1',
   name: 'Onzoku',
@@ -134,6 +136,7 @@ void main() {
           retry: (_, _) => null,
           overrides: [
             appDatabaseProvider.overrideWithValue(db),
+            playerServiceProvider.overrideWithValue(FakePlayerService()),
           ],
           child: MaterialApp(
             theme: buildAppTheme(AppThemeMode.values.first, AppAccent.values.first),
@@ -248,6 +251,7 @@ void main() {
           retry: (_, _) => null,
           overrides: [
             appDatabaseProvider.overrideWithValue(db),
+            playerServiceProvider.overrideWithValue(FakePlayerService()),
           ],
           child: MaterialApp(
             theme: buildAppTheme(AppThemeMode.values.first, AppAccent.values.first),
