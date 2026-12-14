@@ -41,6 +41,7 @@ struct _MyApplication {
   char** dart_entrypoint_arguments;
   GtkWindow* main_window;
   FlView* view;
+  GtkGesture* capture_press_gesture;
   FlMethodChannel* window_channel;
   FlMethodChannel* deeplink_channel;
   gboolean is_frameless;
@@ -91,16 +92,30 @@ static gboolean wayland_nudge_resize_cb(gpointer user_data) {
   return G_SOURCE_REMOVE;
 }
 
-static gboolean view_button_press_cb(GtkWidget* widget,
-                                     GdkEventButton* event,
-                                     gpointer user_data) {
+// Capture-phase press handler attached to the top-level GtkWindow so we see
+// pointer presses BEFORE FlView's internal children consume them. On Wayland,
+// this ensures we always record a valid recent input timestamp/serial for
+// startDrag and initiate frameless edge-resizing immediately with a live serial.
+static void window_capture_press_cb(GtkGestureMultiPress* gesture,
+                                    gint n_press,
+                                    gdouble x,
+                                    gdouble y,
+                                    gpointer user_data) {
   MyApplication* self = MY_APPLICATION(user_data);
+  GdkEventSequence* seq =
+      gtk_gesture_single_get_current_sequence(GTK_GESTURE_SINGLE(gesture));
+  const GdkEvent* raw =
+      gtk_gesture_get_last_event(GTK_GESTURE(gesture), seq);
+  if (raw == nullptr || raw->type != GDK_BUTTON_PRESS) {
+    return;
+  }
+  const GdkEventButton* event = &raw->button;
   self->last_button_press_time = event->time;
   self->last_button_press_root_x = static_cast<gint>(event->x_root);
   self->last_button_press_root_y = static_cast<gint>(event->y_root);
   self->last_button_press_button = event->button;
 
-  if (event->button == 1 && event->type == GDK_BUTTON_PRESS &&
+  if (event->button == 1 && n_press == 1 &&
       self->main_window != nullptr && self->is_frameless) {
     GdkWindow* gdk_win = gtk_widget_get_window(GTK_WIDGET(self->main_window));
     gboolean is_max_or_fs =
@@ -109,12 +124,12 @@ static gboolean view_button_press_cb(GtkWidget* widget,
          (GDK_WINDOW_STATE_MAXIMIZED | GDK_WINDOW_STATE_FULLSCREEN)) != 0;
     if (!is_max_or_fs) {
       GtkAllocation alloc;
-      gtk_widget_get_allocation(widget, &alloc);
+      gtk_widget_get_allocation(GTK_WIDGET(self->main_window), &alloc);
       constexpr gdouble kResizeBorder = 8.0;
-      const gboolean left = event->x < kResizeBorder;
-      const gboolean right = event->x >= alloc.width - kResizeBorder;
-      const gboolean top = event->y < kResizeBorder;
-      const gboolean bottom = event->y >= alloc.height - kResizeBorder;
+      const gboolean left = x < kResizeBorder;
+      const gboolean right = x >= alloc.width - kResizeBorder;
+      const gboolean top = y < kResizeBorder;
+      const gboolean bottom = y >= alloc.height - kResizeBorder;
 
       if (left || right || top || bottom) {
         GdkWindowEdge edge;
@@ -135,15 +150,31 @@ static gboolean view_button_press_cb(GtkWidget* widget,
         } else {
           edge = GDK_WINDOW_EDGE_SOUTH;
         }
+        gtk_gesture_set_state(GTK_GESTURE(gesture), GTK_EVENT_SEQUENCE_CLAIMED);
         gtk_window_begin_resize_drag(
             self->main_window, edge, static_cast<gint>(event->button),
             static_cast<gint>(event->x_root), static_cast<gint>(event->y_root),
             event->time);
-        return TRUE;
       }
     }
   }
-  return FALSE;
+}
+
+static void apply_frameless_titlebar(GtkWindow* window, gboolean frameless) {
+  if (frameless) {
+    // Setting a 0px empty titlebar widget before realize/map forces GTK3's
+    // Wayland backend to request CLIENT_SIDE mode via zxdg_toplevel_decoration_v1
+    // (so KDE KWin drops its server-side titlebar), while set_decorated(FALSE)
+    // suppresses GTK's own CSD chrome.
+    GtkWidget* empty_bar = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0);
+    gtk_widget_set_size_request(empty_bar, 0, 0);
+    gtk_widget_show(empty_bar);
+    gtk_window_set_titlebar(window, empty_bar);
+    gtk_window_set_decorated(window, FALSE);
+  } else {
+    gtk_window_set_titlebar(window, nullptr);
+    gtk_window_set_decorated(window, TRUE);
+  }
 }
 
 static gboolean window_state_event_cb(GtkWidget* widget,
@@ -164,6 +195,7 @@ static gboolean window_state_event_cb(GtkWidget* widget,
 static void window_destroy_cb(GtkWidget* widget, gpointer user_data) {
   MyApplication* self = MY_APPLICATION(user_data);
   if (GTK_WIDGET(self->main_window) == widget) {
+    g_clear_object(&self->capture_press_gesture);
     self->main_window = nullptr;
     self->view = nullptr;
   }
@@ -228,7 +260,7 @@ static void window_method_call_cb(FlMethodChannel* channel,
         gint height = 0;
         gtk_window_get_size(self->main_window, &width, &height);
         gtk_widget_hide(GTK_WIDGET(self->main_window));
-        gtk_window_set_decorated(self->main_window, want_decorated);
+        apply_frameless_titlebar(self->main_window, frameless);
         gtk_widget_show(GTK_WIDGET(self->main_window));
         WaylandRestoreSizeData* data = g_new0(WaylandRestoreSizeData, 1);
         data->app = MY_APPLICATION(g_object_ref(self));
@@ -237,7 +269,7 @@ static void window_method_call_cb(FlMethodChannel* channel,
         data->restored = FALSE;
         g_timeout_add(30, wayland_nudge_resize_cb, data);
       } else {
-        gtk_window_set_decorated(self->main_window, want_decorated);
+        apply_frameless_titlebar(self->main_window, frameless);
         GdkWindow* gdk_win =
             gtk_widget_get_window(GTK_WIDGET(self->main_window));
         if (gdk_win != nullptr) {
@@ -351,7 +383,7 @@ static void my_application_activate(GApplication* application) {
   gtk_window_set_title(window, "kikite");
   self->is_frameless = read_frameless_pref();
   if (self->is_frameless) {
-    gtk_window_set_decorated(window, FALSE);
+    apply_frameless_titlebar(window, TRUE);
   }
 
   g_autoptr(FlDartProject) project = fl_dart_project_new();
@@ -370,8 +402,13 @@ static void my_application_activate(GApplication* application) {
 
   // Show the window when Flutter renders.
   // Requires the view to be realized so we can start rendering.
-  g_signal_connect(view, "button-press-event", G_CALLBACK(view_button_press_cb),
-                   self);
+  self->capture_press_gesture = gtk_gesture_multi_press_new(GTK_WIDGET(window));
+  gtk_gesture_single_set_button(
+      GTK_GESTURE_SINGLE(self->capture_press_gesture), 0);
+  gtk_event_controller_set_propagation_phase(
+      GTK_EVENT_CONTROLLER(self->capture_press_gesture), GTK_PHASE_CAPTURE);
+  g_signal_connect(self->capture_press_gesture, "pressed",
+                   G_CALLBACK(window_capture_press_cb), self);
   g_signal_connect_swapped(view, "first-frame", G_CALLBACK(first_frame_cb),
                            self);
   gtk_widget_realize(GTK_WIDGET(view));
