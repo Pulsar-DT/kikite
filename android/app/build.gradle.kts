@@ -83,6 +83,10 @@ android {
         }
         release {
             manifestPlaceholders["deepLinkScheme"] = "kikite"
+            proguardFiles(
+                getDefaultProguardFile("proguard-android-optimize.txt"),
+                "proguard-rules.pro",
+            )
             if (hasReleaseSigning) {
                 signingConfig = signingConfigs.getByName("release")
             } else if (allowDebugReleaseSigning) {

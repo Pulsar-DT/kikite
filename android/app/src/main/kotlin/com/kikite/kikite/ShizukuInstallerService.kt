@@ -14,11 +14,13 @@ import kotlin.system.exitProcess
  * cache directory on Android 11+.
  */
 @Keep
-class ShizukuInstallerService : IShizukuInstallerService.Stub() {
+class ShizukuInstallerService @Keep constructor() : IShizukuInstallerService.Stub() {
+    @Keep
     override fun destroy() {
         exitProcess(0)
     }
 
+    @Keep
     override fun installFromFd(pfd: ParcelFileDescriptor?, sizeBytes: Long): String {
         if (pfd == null || sizeBytes <= 0L) {
             return "ERR:Invalid APK descriptor or size"

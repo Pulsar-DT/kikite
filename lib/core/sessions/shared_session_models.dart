@@ -227,6 +227,7 @@ class SharedSession {
     this.remoteServer = '',
     this.isFederated = false,
     this.remoteDeviceCount = 0,
+    this.lastCommandDeviceId = '',
   });
 
   final String id;
@@ -250,6 +251,7 @@ class SharedSession {
   final String remoteServer;
   final bool isFederated;
   final int remoteDeviceCount;
+  final String lastCommandDeviceId;
 
   /// Total active listeners across local devices and (when federated) remote host devices.
   int get totalListenerCount =>
@@ -343,6 +345,7 @@ class SharedSession {
       remoteServer: _asString(json['remoteServer']),
       isFederated: json['isFederated'] == true,
       remoteDeviceCount: _asInt(json['remoteDeviceCount']),
+      lastCommandDeviceId: _asString(json['lastCommandDeviceId']),
     );
   }
 
@@ -368,6 +371,7 @@ class SharedSession {
     'remoteServer': remoteServer,
     'isFederated': isFederated,
     'remoteDeviceCount': remoteDeviceCount,
+    'lastCommandDeviceId': lastCommandDeviceId,
   };
 
   SharedSession copyWith({
@@ -392,6 +396,7 @@ class SharedSession {
     String? remoteServer,
     bool? isFederated,
     int? remoteDeviceCount,
+    String? lastCommandDeviceId,
   }) => SharedSession(
     id: id ?? this.id,
     name: name ?? this.name,
@@ -414,6 +419,7 @@ class SharedSession {
     remoteServer: remoteServer ?? this.remoteServer,
     isFederated: isFederated ?? this.isFederated,
     remoteDeviceCount: remoteDeviceCount ?? this.remoteDeviceCount,
+    lastCommandDeviceId: lastCommandDeviceId ?? this.lastCommandDeviceId,
   );
 
   @override
@@ -439,6 +445,7 @@ class SharedSession {
         other.remoteServer == remoteServer &&
         other.isFederated == isFederated &&
         other.remoteDeviceCount == remoteDeviceCount &&
+        other.lastCommandDeviceId == lastCommandDeviceId &&
         listEquals(other.queue, queue) &&
         listEquals(other.devices, devices);
   }
@@ -466,6 +473,7 @@ class SharedSession {
     remoteServer,
     isFederated,
     remoteDeviceCount,
+    lastCommandDeviceId,
   ]);
 }
 

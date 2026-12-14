@@ -544,13 +544,19 @@ class MediaKitPlayerService implements PlayerService {
 
   @override
   Future<void> insertSource(int index, PlaybackTrackSource source) async {
-    final len = _player.state.playlist.medias.length;
-    final clamped = index.clamp(0, _sources.length);
-    _sources.insert(clamped, source);
-    _offsetByUid[source.uid] = source.startOffset;
-    await _player.add(_toMedia(source));
-    if (index >= 0 && index < len) {
-      await _player.move(len, index);
+    _mutatingQueue = true;
+    try {
+      final len = _player.state.playlist.medias.length;
+      final clamped = index.clamp(0, _sources.length);
+      _sources.insert(clamped, source);
+      _offsetByUid[source.uid] = source.startOffset;
+      await _player.add(_toMedia(source));
+      if (index >= 0 && index < len) {
+        await _player.move(len, index);
+      }
+    } finally {
+      _mutatingQueue = false;
+      _syncActiveOffset();
     }
   }
 
@@ -600,15 +606,21 @@ class MediaKitPlayerService implements PlayerService {
   @override
   Future<void> moveSource(int oldIndex, int targetIndex) async {
     if (oldIndex == targetIndex) return;
-    if (oldIndex >= 0 &&
-        oldIndex < _sources.length &&
-        targetIndex >= 0 &&
-        targetIndex < _sources.length) {
-      final moved = _sources.removeAt(oldIndex);
-      _sources.insert(targetIndex, moved);
+    _mutatingQueue = true;
+    try {
+      if (oldIndex >= 0 &&
+          oldIndex < _sources.length &&
+          targetIndex >= 0 &&
+          targetIndex < _sources.length) {
+        final moved = _sources.removeAt(oldIndex);
+        _sources.insert(targetIndex, moved);
+      }
+      final mpvTo = targetIndex > oldIndex ? targetIndex + 1 : targetIndex;
+      await _player.move(oldIndex, mpvTo);
+    } finally {
+      _mutatingQueue = false;
+      _syncActiveOffset();
     }
-    final mpvTo = targetIndex > oldIndex ? targetIndex + 1 : targetIndex;
-    await _player.move(oldIndex, mpvTo);
   }
 
   @override
@@ -677,11 +689,26 @@ class MediaKitPlayerService implements PlayerService {
         ..addAll(nextSources);
       _rebuildOffsetMap(nextSources);
       _activeStartOffset = nextSources[safeNextIdx].startOffset;
-      for (var i = len - 1; i > oldIdx; i--) {
-        await _player.remove(i);
+      var clearedOthers = len <= 1;
+      if (!clearedOthers) {
+        final platform = _player.platform;
+        if (!kIsWeb && platform is NativePlayer) {
+          try {
+            // ignore: avoid_dynamic_calls
+            await (platform as dynamic).command(const ['playlist-clear']);
+            clearedOthers = true;
+          } catch (_) {
+            // Fall back to per-index removal below.
+          }
+        }
       }
-      for (var i = oldIdx - 1; i >= 0; i--) {
-        await _player.remove(i);
+      if (!clearedOthers) {
+        for (var i = len - 1; i > oldIdx; i--) {
+          await _player.remove(i);
+        }
+        for (var i = oldIdx - 1; i >= 0; i--) {
+          await _player.remove(i);
+        }
       }
       var curLen = 1;
       for (var i = 0; i < safeNextIdx; i++) {

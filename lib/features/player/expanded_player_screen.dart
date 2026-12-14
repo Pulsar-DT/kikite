@@ -478,7 +478,7 @@ class _ExpandedPlayerOverlayState extends ConsumerState<ExpandedPlayerOverlay> {
             ),
           );
 
-    return PopScope(
+    final Widget popHandledBody = PopScope(
       canPop: _swappedLayoutStack.isEmpty,
       onPopInvokedWithResult: (didPop, _) {
         if (!didPop && _swappedLayoutStack.isNotEmpty) {
@@ -517,6 +517,21 @@ class _ExpandedPlayerOverlayState extends ConsumerState<ExpandedPlayerOverlay> {
         ),
       ),
     );
+
+    if (Router.maybeOf(context)?.backButtonDispatcher != null) {
+      return BackButtonListener(
+        onBackButtonPressed: () async {
+          if (_swappedLayoutStack.isNotEmpty) {
+            AppHaptics.selection();
+            setState(() => _swappedLayoutStack.removeLast());
+            return true;
+          }
+          return false;
+        },
+        child: popHandledBody,
+      );
+    }
+    return popHandledBody;
   }
 }
 

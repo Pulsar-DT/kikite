@@ -14,10 +14,12 @@ import android.os.IBinder
 import android.os.Looper
 import android.os.ParcelFileDescriptor
 import android.provider.Settings
+import android.util.Log
 import io.flutter.plugin.common.BinaryMessenger
 import io.flutter.plugin.common.MethodCall
 import io.flutter.plugin.common.MethodChannel
 import rikka.shizuku.Shizuku
+import rikka.shizuku.ShizukuProvider
 import java.io.File
 import java.io.FileInputStream
 import java.util.concurrent.CountDownLatch
@@ -52,11 +54,21 @@ class AndroidUpdaterPlugin(
             }
         }
 
+    private val shizukuBinderReceivedListener =
+        Shizuku.OnBinderReceivedListener {
+            Log.i(TAG, "Shizuku binder received")
+        }
+
     init {
         channel.setMethodCallHandler(this)
         try {
             Shizuku.addRequestPermissionResultListener(shizukuPermListener)
-        } catch (_: Throwable) {
+            Shizuku.addBinderReceivedListenerSticky(shizukuBinderReceivedListener)
+            if (!Shizuku.pingBinder()) {
+                ShizukuProvider.requestBinderForNonProviderProcess(activity.applicationContext)
+            }
+        } catch (e: Throwable) {
+            Log.w(TAG, "Shizuku init warning: ${e.message}")
         }
     }
 
@@ -64,6 +76,7 @@ class AndroidUpdaterPlugin(
         channel.setMethodCallHandler(null)
         try {
             Shizuku.removeRequestPermissionResultListener(shizukuPermListener)
+            Shizuku.removeBinderReceivedListener(shizukuBinderReceivedListener)
         } catch (_: Throwable) {
         }
         pendingPermResult = null
@@ -125,6 +138,12 @@ class AndroidUpdaterPlugin(
 
     private fun isShizukuAvailable(): Boolean {
         return try {
+            if (!Shizuku.pingBinder()) {
+                try {
+                    ShizukuProvider.requestBinderForNonProviderProcess(activity.applicationContext)
+                } catch (_: Throwable) {
+                }
+            }
             Shizuku.pingBinder() && !Shizuku.isPreV11()
         } catch (_: Throwable) {
             false
@@ -184,6 +203,39 @@ class AndroidUpdaterPlugin(
         }
     }
 
+    private fun requestShizukuPermissionBlocking(): Boolean {
+        if (!isShizukuAvailable()) return false
+        if (isShizukuAuthorized()) return true
+        val latch = CountDownLatch(1)
+        val granted = AtomicReference(false)
+        val listener = Shizuku.OnRequestPermissionResultListener { requestCode, grantResult ->
+            if (requestCode == REQ_SHIZUKU_PERMISSION_INLINE) {
+                granted.set(grantResult == PackageManager.PERMISSION_GRANTED)
+                latch.countDown()
+            }
+        }
+        return try {
+            Shizuku.addRequestPermissionResultListener(listener)
+            mainHandler.post {
+                try {
+                    Shizuku.requestPermission(REQ_SHIZUKU_PERMISSION_INLINE)
+                } catch (e: Throwable) {
+                    Log.w(TAG, "Shizuku inline permission request failed: ${e.message}")
+                    latch.countDown()
+                }
+            }
+            latch.await(30, TimeUnit.SECONDS)
+            granted.get() || isShizukuAuthorized()
+        } catch (_: Throwable) {
+            false
+        } finally {
+            try {
+                Shizuku.removeRequestPermissionResultListener(listener)
+            } catch (_: Throwable) {
+            }
+        }
+    }
+
     private fun installApkBlocking(apkPath: String, preferShizuku: Boolean): Map<String, Any> {
         val apkFile = File(apkPath)
         if (!apkFile.isFile || !apkFile.canRead() || !isAllowedApkLocation(apkFile)) {
@@ -194,16 +246,20 @@ class AndroidUpdaterPlugin(
             )
         }
 
-        if (preferShizuku && isShizukuAvailable() && isShizukuAuthorized()) {
-            val shizukuErr = installViaShizukuBlocking(apkFile)
-            if (shizukuErr == null) {
-                return mapOf(
-                    "ok" to true,
-                    "method" to "shizuku",
-                    "message" to "Update installed via Shizuku.",
-                )
+        if (preferShizuku && isShizukuAvailable()) {
+            val authorized = isShizukuAuthorized() || requestShizukuPermissionBlocking()
+            if (authorized) {
+                val shizukuErr = installViaShizukuBlocking(apkFile)
+                if (shizukuErr == null) {
+                    return mapOf(
+                        "ok" to true,
+                        "method" to "shizuku",
+                        "message" to "Update installed via Shizuku.",
+                    )
+                }
+                Log.w(TAG, "Shizuku install failed, falling back to PackageInstaller: $shizukuErr")
+                // Fall through to standard PackageInstaller if Shizuku fails.
             }
-            // Fall through to standard PackageInstaller if Shizuku fails.
         }
 
         return installViaPackageInstallerBlocking(apkFile)
@@ -345,8 +401,10 @@ class AndroidUpdaterPlugin(
     }
 
     companion object {
+        private const val TAG = "KikiteUpdater"
         const val CHANNEL_NAME = "kikite/android_updater"
         private const val ACTION_INSTALL_STATUS = "com.kikite.kikite.ACTION_APK_INSTALL_STATUS"
         private const val REQ_SHIZUKU_PERMISSION = 4109
+        private const val REQ_SHIZUKU_PERMISSION_INLINE = 4110
     }
 }

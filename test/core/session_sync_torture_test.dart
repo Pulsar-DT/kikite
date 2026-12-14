@@ -45,6 +45,8 @@ SharedSession _makeSession({
   required bool shuffle,
   required String repeatMode,
   bool isOutputActive = true,
+  bool multiDevice = false,
+  String lastCommandDeviceId = '',
 }) => SharedSession(
   id: 'sess-torture',
   name: 'Linux Desktop',
@@ -60,6 +62,7 @@ SharedSession _makeSession({
   startAtMs: startAtMs,
   shuffle: shuffle,
   repeatMode: repeatMode,
+  lastCommandDeviceId: lastCommandDeviceId,
   devices: [
     SessionDevice(
       deviceId: 'dev-local',
@@ -71,6 +74,17 @@ SharedSession _makeSession({
       volume: 1.0,
       lastSeenMs: positionUpdatedAtMs,
     ),
+    if (multiDevice)
+      SessionDevice(
+        deviceId: 'dev-peer',
+        name: 'Phone',
+        platform: 'android',
+        username: 'bob',
+        activeOutputId: 'auto',
+        isOutputActive: true,
+        volume: 1.0,
+        lastSeenMs: positionUpdatedAtMs,
+      ),
   ],
   createdAtMs: 900000,
   updatedAtMs: positionUpdatedAtMs,
@@ -840,6 +854,7 @@ void main() {
           positionUpdatedAtMs: now0,
           shuffle: false,
           repeatMode: 'off',
+          multiDevice: true,
         );
 
         final mockHttp = MockClient((req) async {
@@ -908,6 +923,7 @@ void main() {
           startAtMs: now + 200,
           shuffle: false,
           repeatMode: 'off',
+          multiDevice: true,
         );
         await sessionCtrl.handleSseEvent(
           SessionSseEvent(
@@ -952,6 +968,7 @@ void main() {
           positionUpdatedAtMs: now0,
           shuffle: false,
           repeatMode: 'off',
+          multiDevice: true,
         );
 
         final mockHttp = MockClient((req) async {
@@ -1008,6 +1025,7 @@ void main() {
           startAtMs: now + 250,
           shuffle: false,
           repeatMode: 'off',
+          multiDevice: true,
         );
         await sessionCtrl.handleSseEvent(
           SessionSseEvent(
@@ -1068,6 +1086,7 @@ void main() {
           positionUpdatedAtMs: now0,
           shuffle: false,
           repeatMode: 'off',
+          multiDevice: true,
         );
 
         final mockHttp = MockClient((req) async {

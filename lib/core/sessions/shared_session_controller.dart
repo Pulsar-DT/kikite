@@ -425,6 +425,7 @@ class SharedSessionController {
   bool _autoStartInFlight = false;
   bool _disposed = false;
   String? _boundServerId;
+  Future<void> _commandTail = Future<void>.value();
 
   /// Binds callbacks used to apply incoming session updates to `PlaybackController`.
   void bindPlaybackBridge({
@@ -762,6 +763,9 @@ class SharedSessionController {
   }
 
   /// Sends a raw command to the active session.
+  ///
+  /// Outgoing HTTP POSTs are serialized via [_commandTail] so rapid commands
+  /// (e.g. `setQueue` followed by `pause`) always arrive on Onzoku in causal order.
   Future<SharedSession?> sendCommand(
     String command, {
     int? positionMs,
@@ -787,15 +791,91 @@ class SharedSessionController {
     String? activeOutputId,
     int? rttMs,
     bool applyResponse = false,
-  }) async {
+  }) {
     final sess = _state.session;
+    if (sess == null || _getClient() == null || _disposed) {
+      return Future<SharedSession?>.value(null);
+    }
+    final sessionId = sess.id;
+    final completer = Completer<SharedSession?>();
+    final prev = _commandTail;
+    _commandTail = prev.catchError((Object _) {}).then((_) async {
+      try {
+        final result = await _sendCommandNow(
+          sessionId,
+          command,
+          positionMs: positionMs,
+          index: index,
+          fromIndex: fromIndex,
+          toIndex: toIndex,
+          trackIds: trackIds,
+          currentIndex: currentIndex,
+          playing: playing,
+          mode: mode,
+          shuffle: shuffle,
+          repeatMode: repeatMode,
+          targetDeviceId: targetDeviceId,
+          exclusive: exclusive,
+          active: active,
+          audioOutputId: audioOutputId,
+          volume: volume,
+          allowOthers: allowOthers,
+          guestAccess: guestAccess,
+          deviceId: deviceId,
+          deviceName: deviceName,
+          audioOutputs: audioOutputs,
+          activeOutputId: activeOutputId,
+          rttMs: rttMs,
+          applyResponse: applyResponse,
+        );
+        if (!completer.isCompleted) completer.complete(result);
+      } catch (e, st) {
+        if (!completer.isCompleted) completer.completeError(e, st);
+      }
+    });
+    return completer.future;
+  }
+
+  Future<SharedSession?> _sendCommandNow(
+    String sessionId,
+    String command, {
+    int? positionMs,
+    int? index,
+    int? fromIndex,
+    int? toIndex,
+    List<String>? trackIds,
+    int? currentIndex,
+    bool? playing,
+    String? mode,
+    bool? shuffle,
+    String? repeatMode,
+    String? targetDeviceId,
+    bool? exclusive,
+    bool? active,
+    String? audioOutputId,
+    double? volume,
+    bool? allowOthers,
+    String? guestAccess,
+    String? deviceId,
+    String? deviceName,
+    List<SessionAudioOutput>? audioOutputs,
+    String? activeOutputId,
+    int? rttMs,
+    bool applyResponse = false,
+  }) async {
     final client = _getClient();
-    if (sess == null || client == null || _disposed) return null;
+    if (_disposed || _state.session?.id != sessionId || client == null) {
+      return null;
+    }
+    final effectiveDeviceId =
+        (deviceId != null && deviceId.isNotEmpty)
+            ? deviceId
+            : (_state.deviceId.isNotEmpty ? _state.deviceId : null);
 
     try {
       final reqStartMs = _nowMs();
       final resp = await client.sendSharedSessionCommand(
-        sessionId: sess.id,
+        sessionId: sessionId,
         command: command,
         positionMs: positionMs,
         index: index,
@@ -814,7 +894,7 @@ class SharedSessionController {
         volume: volume,
         allowOthers: allowOthers,
         guestAccess: guestAccess,
-        deviceId: deviceId,
+        deviceId: effectiveDeviceId,
         deviceName: deviceName,
         audioOutputs: audioOutputs,
         activeOutputId: activeOutputId,
@@ -825,7 +905,7 @@ class SharedSessionController {
         requestStartMs: reqStartMs,
         requestEndMs: _nowMs(),
       );
-      if (_disposed || _state.session?.id != sess.id) return null;
+      if (_disposed || _state.session?.id != sessionId) return null;
       final current = _state.session;
       if (current != null &&
           resp.session.id == current.id &&
@@ -834,7 +914,7 @@ class SharedSessionController {
       }
       _emit(_state.copyWith(session: resp.session, clearError: true));
       if (applyResponse) {
-        await _applyIncomingSession(resp.session);
+        await _applyIncomingSession(resp.session, force: true);
       } else {
         // Track our own revision so the echoed SSE state does not cause a redundant seek.
         if (resp.session.revision > _lastAppliedRevision) {
@@ -944,7 +1024,10 @@ class SharedSessionController {
           }
           _needsForceReconcile = false;
           _emit(_state.copyWith(session: sess, sseConnected: true, clearError: true));
-          await _applyIncomingSession(sess, force: true);
+          final alreadyApplied =
+              sess.id == _lastAppliedSessionId &&
+              sess.revision <= _lastAppliedRevision;
+          await _applyIncomingSession(sess, force: !alreadyApplied);
         }
       case SessionSseEventType.state:
         final sess = event.session;
@@ -1190,6 +1273,17 @@ class SharedSessionController {
         !sessionChanged &&
         !outputModeChanged &&
         session.revision <= _lastAppliedRevision) {
+      return;
+    }
+
+    if (!force &&
+        !sessionChanged &&
+        !outputModeChanged &&
+        session.lastCommandDeviceId.isNotEmpty &&
+        session.lastCommandDeviceId == _state.deviceId) {
+      if (session.revision > _lastAppliedRevision) {
+        _lastAppliedRevision = session.revision;
+      }
       return;
     }
 

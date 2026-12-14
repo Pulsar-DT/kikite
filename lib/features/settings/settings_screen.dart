@@ -2626,29 +2626,33 @@ class _AndroidShizukuStatusRowState extends State<_AndroidShizukuStatusRow> {
       color = c.dim;
     }
 
-    return Row(
-      children: [
-        const SizedBox(width: 32),
-        Expanded(
-          child: Text(
+    return Padding(
+      padding: const EdgeInsets.only(left: 32),
+      child: Wrap(
+        spacing: 8,
+        runSpacing: 6,
+        crossAxisAlignment: WrapCrossAlignment.center,
+        children: [
+          Text(
             label,
             style: TextStyle(color: color, fontSize: 12),
           ),
-        ),
-        if (s != null && s.available && !s.authorized) ...[
-          const SizedBox(width: 8),
-          OutlinedButton(
-            onPressed: _requesting ? null : () => unawaited(_authorize()),
-            child: Text(_requesting ? 'Requesting…' : 'Authorize Shizuku'),
+          if (s != null && s.available && !s.authorized)
+            FilledButton.tonal(
+              onPressed: _requesting ? null : () => unawaited(_authorize()),
+              style: FilledButton.styleFrom(
+                visualDensity: VisualDensity.compact,
+              ),
+              child: Text(_requesting ? 'Requesting…' : 'Authorize Shizuku'),
+            ),
+          IconButton(
+            tooltip: 'Re-check Shizuku status',
+            icon: Icon(LucideIcons.refreshCw, size: 14, color: c.dim),
+            onPressed: _requesting ? null : () => unawaited(_refresh()),
+            visualDensity: VisualDensity.compact,
           ),
         ],
-        IconButton(
-          tooltip: 'Re-check Shizuku status',
-          icon: Icon(LucideIcons.refreshCw, size: 14, color: c.dim),
-          onPressed: _requesting ? null : () => unawaited(_refresh()),
-          visualDensity: VisualDensity.compact,
-        ),
-      ],
+      ),
     );
   }
 }

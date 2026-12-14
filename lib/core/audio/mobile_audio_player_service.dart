@@ -760,6 +760,7 @@ class MobileAudioPlayerService implements PlayerService {
       '[mobile-audio] Player service bound (sharedHandler=${!_ownsHandler})',
     );
     _indexSub = _handler.indexStream.listen((event) {
+      if (_mutatingQueue) return;
       if (_sources.length > KikiteMobileAudioHandler.maxQueueWindowSize &&
           (event.index < _handler.queueWindowStart + 5 ||
               event.index >= _handler.queueWindowEnd - 5)) {
@@ -859,6 +860,7 @@ class MobileAudioPlayerService implements PlayerService {
   bool _visualizerEnabled = false;
   bool _visualizerUnavailable = false;
   int? _activeVisualizerSessionId;
+  bool _mutatingQueue = false;
 
   ja.AudioPlayer get _player => _handler.player;
 
@@ -1198,6 +1200,7 @@ class MobileAudioPlayerService implements PlayerService {
       return;
     }
     final safeNextIdx = nextCurrentIndex.clamp(0, nextSources.length - 1);
+    _mutatingQueue = true;
     _handler.suppressOffsetSync = true;
     try {
       _sources
@@ -1231,8 +1234,10 @@ class MobileAudioPlayerService implements PlayerService {
         prebuiltItems: mediaItems,
       );
     } finally {
+      _mutatingQueue = false;
       _handler.suppressOffsetSync = false;
       _syncOffsets(activeUid: nextSources[safeNextIdx].uid);
+      await _applyEffectiveVolume(index: safeNextIdx);
     }
   }
 
