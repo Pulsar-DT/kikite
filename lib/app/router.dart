@@ -473,7 +473,10 @@ final routerProvider = Provider<GoRouter>((ref) {
       GoRoute(
         parentNavigatorKey: rootNavigatorKey,
         path: '/player-layout',
-        builder: (_, _) => const ModularWorkspaceScreen(initialEditMode: true),
+        builder: (_, state) => ModularWorkspaceScreen(
+          initialEditMode: true,
+          editingPresetId: state.uri.queryParameters['id'],
+        ),
       ),
       GoRoute(
         parentNavigatorKey: rootNavigatorKey,

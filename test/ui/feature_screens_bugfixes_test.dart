@@ -17,6 +17,7 @@ import 'package:kikite/features/playlists/playlist_dialogs.dart';
 import 'package:kikite/features/playlists/smart_playlist_dialog.dart';
 import 'package:kikite/features/search/command_palette.dart';
 import 'package:kikite/features/settings/player_layouts_settings_screen.dart';
+import 'package:kikite/features/workspace/layout_wireframe_preview.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../helpers/fake_player_service.dart';
@@ -241,7 +242,7 @@ void main() {
   );
 
   testWidgets(
-    'PlayerLayoutsSettingsScreen keys active layout DropdownButtonFormField with dropdownValue',
+    'PlayerLayoutsSettingsScreen renders visual card gallery without dropdown errors',
     (tester) async {
       final db = await _seedDb();
       addTearDown(db.close);
@@ -261,10 +262,10 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      final dropdown = tester.widget<DropdownButtonFormField<String>>(
-        find.byType(DropdownButtonFormField<String>),
-      );
-      expect(dropdown.key, isA<ValueKey<String>>());
+      expect(find.byType(DropdownButtonFormField<String>), findsNothing);
+      expect(find.byType(LayoutWireframePreview), findsWidgets);
+      expect(find.text('Layouts'), findsOneWidget);
+      expect(find.text('Sub-layouts (_)'), findsOneWidget);
       expect(tester.takeException(), isNull);
     },
   );

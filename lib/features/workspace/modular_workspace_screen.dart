@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:math' as math;
+import 'dart:ui' show ImageFilter;
 
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -18,6 +19,7 @@ import '../../core/theme/widgets.dart';
 import '../player/lyrics_view.dart';
 import '../player/player_widgets.dart';
 import '../sessions/sessions_sheet.dart';
+import 'layout_editor_inspector.dart';
 import 'workspace_layout.dart';
 
 /// Player Layout Editor & embedded modular player renderer — aspect-ratio-aware
@@ -29,6 +31,7 @@ class ModularWorkspaceScreen extends ConsumerStatefulWidget {
     this.embeddedInPlayer = false,
     this.initialEditMode = false,
     this.layoutIdOverride,
+    this.editingPresetId,
     this.onSwitchLayout,
   });
 
@@ -44,6 +47,10 @@ class ModularWorkspaceScreen extends ConsumerStatefulWidget {
   /// when a Layout Button swapped to another preset).
   final String? layoutIdOverride;
 
+  /// Optional saved preset ID to edit directly in the layout editor (e.g. from
+  /// `/player-layout?id=saved:...`).
+  final String? editingPresetId;
+
   /// Invoked when a [WorkspaceModuleType.layoutSwitch] tile is tapped in the
   /// player.
   final void Function(String targetLayoutId, {int backSteps})? onSwitchLayout;
@@ -55,424 +62,470 @@ class ModularWorkspaceScreen extends ConsumerStatefulWidget {
 
 class _ModularWorkspaceScreenState
     extends ConsumerState<ModularWorkspaceScreen> {
+  static const int _maxUndoEntries = 50;
+
   late bool _editMode = widget.initialEditMode && !widget.embeddedInPlayer;
-  WorkspaceAspectBucket? _previewBucketOverride;
+  bool _livePreview = false;
+  WorkspaceAspectBucket? _selectedBucket;
+
+  // Local draft & undo/redo state for direct layout editing (non-embedded).
+  String? _editingPresetId;
+  String _editingPresetName = 'Layout';
+  bool _draftInitialized = false;
+  bool _draftLoadedFromDb = false;
+  Map<WorkspaceAspectBucket, WorkspaceBucketLayout> _draftBuckets =
+      <WorkspaceAspectBucket, WorkspaceBucketLayout>{};
+  String _savedHash = '';
+  final List<Map<WorkspaceAspectBucket, WorkspaceBucketLayout>> _undoStack =
+      <Map<WorkspaceAspectBucket, WorkspaceBucketLayout>>[];
+  final List<Map<WorkspaceAspectBucket, WorkspaceBucketLayout>> _redoStack =
+      <Map<WorkspaceAspectBucket, WorkspaceBucketLayout>>[];
+  bool _isDirty = false;
+
+  // Selection & inspector panel state.
+  String? _selectedTileId;
+  final ValueNotifier<WorkspaceTile?> _selectedTileNotifier =
+      ValueNotifier<WorkspaceTile?>(null);
+  bool _desktopPanelOpen = true;
+  LayoutEditorPanelTab _desktopPanelTab = LayoutEditorPanelTab.modules;
 
   // Active drag or resize preview state.
   String? _activeTileId;
   WorkspaceTile? _previewTile;
+  List<WorkspaceTile>? _previewDragTiles;
   Offset _dragAccum = Offset.zero;
   WorkspaceTile? _dragOriginTile;
   WorkspaceAspectBucket? _interactionBucket;
   bool _isResizing = false;
 
-  void _toggleEditMode() {
-    AppHaptics.selection();
-    setState(() {
-      _editMode = !_editMode;
-      _clearInteraction();
-    });
+  @override
+  void dispose() {
+    _selectedTileNotifier.dispose();
+    super.dispose();
   }
 
   void _clearInteraction() {
     _activeTileId = null;
     _previewTile = null;
+    _previewDragTiles = null;
     _dragAccum = Offset.zero;
     _dragOriginTile = null;
     _interactionBucket = null;
     _isResizing = false;
   }
 
-  Future<void> _showSavePresetDialog(BuildContext context) async {
-    final saved = await showSavePlayerLayoutPresetDialog(context, ref);
-    if (saved != null && context.mounted) {
-      ScaffoldMessenger.maybeOf(context)?.showSnackBar(
-        SnackBar(content: Text('Saved preset "${saved.name}"')),
-      );
+  void _syncDraftFromState(
+    WorkspaceLayoutState layoutState,
+    String activePlayerLayoutId,
+  ) {
+    if (widget.embeddedInPlayer) return;
+    final shouldInit =
+        !_draftInitialized ||
+        (!_draftLoadedFromDb && layoutState.loaded && !_isDirty);
+    if (!shouldInit) return;
+
+    SavedPlayerLayoutPreset? resolved;
+    if (widget.editingPresetId != null) {
+      resolved = layoutState.savedPresetById(widget.editingPresetId);
+    }
+    resolved ??= isSavedPlayerLayoutId(activePlayerLayoutId)
+        ? layoutState.savedPresetById(activePlayerLayoutId)
+        : null;
+    if (resolved == null && layoutState.savedPresets.isNotEmpty) {
+      resolved = layoutState.savedPresets.first;
+    }
+
+    final sourceBuckets = resolved != null
+        ? resolved.layoutsByBucket
+        : layoutState.layoutsByBucket;
+    _draftBuckets = <WorkspaceAspectBucket, WorkspaceBucketLayout>{
+      for (final b in WorkspaceAspectBucket.values)
+        b:
+            sourceBuckets[b] ??
+            WorkspaceBucketLayout.preset(WorkspacePreset.foobarStudio, b),
+    };
+    _editingPresetId = resolved?.id;
+    _editingPresetName =
+        resolved?.name ??
+        playerLayoutLabel(
+          activePlayerLayoutId,
+          savedPresets: layoutState.savedPresets,
+        );
+    _savedHash = layoutBucketsContentHash(_draftBuckets);
+    _undoStack.clear();
+    _redoStack.clear();
+    _isDirty = false;
+    _draftInitialized = true;
+    _draftLoadedFromDb = layoutState.loaded;
+  }
+
+  WorkspaceBucketLayout _draftLayoutFor(WorkspaceAspectBucket bucket) =>
+      _draftBuckets[bucket] ??
+      WorkspaceBucketLayout.preset(WorkspacePreset.foobarStudio, bucket);
+
+  void _syncSelectedNotifier(WorkspaceAspectBucket bucket) {
+    if (_selectedTileId == null) {
+      if (_selectedTileNotifier.value != null) {
+        _selectedTileNotifier.value = null;
+      }
+      return;
+    }
+    final tiles = _draftLayoutFor(bucket).tiles;
+    final found = tiles.where((t) => t.id == _selectedTileId).firstOrNull;
+    if (_selectedTileNotifier.value != found) {
+      _selectedTileNotifier.value = found;
     }
   }
 
-  Future<void> _showShareImportDialog(BuildContext context) async {
-    await showImportExportPlayerLayoutDialog(context, ref);
+  void _selectTile(WorkspaceAspectBucket bucket, String? tileId) {
+    if (_selectedTileId == tileId) return;
+    setState(() {
+      _selectedTileId = tileId;
+      if (tileId != null) {
+        _desktopPanelTab = LayoutEditorPanelTab.inspector;
+      } else {
+        _desktopPanelTab = LayoutEditorPanelTab.modules;
+      }
+    });
+    _syncSelectedNotifier(bucket);
   }
 
-  static Color? _parseHexColor(String? raw) {
-    if (raw == null) return null;
-    final cleaned = raw.trim().replaceFirst('#', '');
-    if (cleaned.length == 6) {
-      final v = int.tryParse('FF$cleaned', radix: 16);
-      return v == null ? null : Color(v);
+  void _commitDraftTiles(
+    WorkspaceAspectBucket bucket,
+    List<WorkspaceTile> nextTiles, {
+    String? selectTileId,
+    bool clearSelection = false,
+  }) {
+    final current = _draftLayoutFor(bucket);
+    final snapshot = Map<WorkspaceAspectBucket, WorkspaceBucketLayout>.of(
+      _draftBuckets,
+    );
+    _undoStack.add(snapshot);
+    if (_undoStack.length > _maxUndoEntries) {
+      _undoStack.removeAt(0);
     }
-    if (cleaned.length == 8) {
-      final v = int.tryParse(cleaned, radix: 16);
-      return v == null ? null : Color(v);
-    }
-    return null;
+    _redoStack.clear();
+
+    final nextMap = Map<WorkspaceAspectBucket, WorkspaceBucketLayout>.of(
+      _draftBuckets,
+    );
+    nextMap[bucket] = current.copyWith(
+      tiles: List<WorkspaceTile>.unmodifiable(nextTiles),
+    );
+
+    setState(() {
+      _draftBuckets = nextMap;
+      _isDirty = layoutBucketsContentHash(_draftBuckets) != _savedHash;
+      if (clearSelection) {
+        _selectedTileId = null;
+        _desktopPanelTab = LayoutEditorPanelTab.modules;
+      } else if (selectTileId != null) {
+        _selectedTileId = selectTileId;
+        _desktopPanelTab = LayoutEditorPanelTab.inspector;
+      }
+    });
+    _syncSelectedNotifier(bucket);
   }
 
-  Color _resolveTileBackground(WorkspaceTile tile, AppColors c) {
-    switch (tile.backgroundStyle) {
-      case 'transparent':
-        return Colors.transparent;
-      case 'translucent':
-        return c.elevated.withValues(alpha: 0.52);
-      case 'solid':
-        return c.elevated;
-      case 'accent':
-        return c.accent.withValues(alpha: 0.14);
-      case 'custom':
-        return _parseHexColor(tile.customBgHex) ??
-            (widget.embeddedInPlayer ? c.bg.withValues(alpha: 0.42) : c.bg);
-      default:
-        return widget.embeddedInPlayer ? c.bg.withValues(alpha: 0.42) : c.bg;
-    }
+  void _undo(WorkspaceAspectBucket bucket) {
+    if (_undoStack.isEmpty) return;
+    AppHaptics.selection();
+    final current = Map<WorkspaceAspectBucket, WorkspaceBucketLayout>.of(
+      _draftBuckets,
+    );
+    final previous = _undoStack.removeLast();
+    _redoStack.add(current);
+    setState(() {
+      _clearInteraction();
+      _draftBuckets = previous;
+      _isDirty = layoutBucketsContentHash(_draftBuckets) != _savedHash;
+      if (_selectedTileId != null &&
+          !_draftLayoutFor(bucket).tiles.any((t) => t.id == _selectedTileId)) {
+        _selectedTileId = null;
+        _desktopPanelTab = LayoutEditorPanelTab.modules;
+      }
+    });
+    _syncSelectedNotifier(bucket);
   }
 
-  Future<void> _showTileSettingsDialog(
+  void _redo(WorkspaceAspectBucket bucket) {
+    if (_redoStack.isEmpty) return;
+    AppHaptics.selection();
+    final current = Map<WorkspaceAspectBucket, WorkspaceBucketLayout>.of(
+      _draftBuckets,
+    );
+    final next = _redoStack.removeLast();
+    _undoStack.add(current);
+    setState(() {
+      _clearInteraction();
+      _draftBuckets = next;
+      _isDirty = layoutBucketsContentHash(_draftBuckets) != _savedHash;
+      if (_selectedTileId != null &&
+          !_draftLayoutFor(bucket).tiles.any((t) => t.id == _selectedTileId)) {
+        _selectedTileId = null;
+        _desktopPanelTab = LayoutEditorPanelTab.modules;
+      }
+    });
+    _syncSelectedNotifier(bucket);
+  }
+
+  void _addModule(
+    BuildContext context,
+    WorkspaceAspectBucket bucket,
+    WorkspaceModuleType type,
+  ) {
+    AppHaptics.light();
+    final currentTiles = _draftLayoutFor(bucket).tiles;
+    final prevIds = currentTiles.map((t) => t.id).toSet();
+    final nextTiles = addModuleMakingRoom(
+      currentTiles,
+      type,
+      bucket,
+      replaceTileId: null,
+    );
+    if (nextTiles == null) {
+      if (context.mounted) {
+        ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+          const SnackBar(
+            content: Text('No room to add module on this grid.'),
+          ),
+        );
+      }
+      return;
+    }
+    final added = nextTiles.where((t) => !prevIds.contains(t.id)).lastOrNull;
+    _commitDraftTiles(bucket, nextTiles, selectTileId: added?.id);
+  }
+
+  void _duplicateTile(
     BuildContext context,
     WorkspaceAspectBucket bucket,
     WorkspaceTile tile,
-  ) async {
-    var bgStyle = tile.backgroundStyle;
-    var showBorder = tile.showBorder;
-    var titleStyle = tile.titleStyle;
-    var lyricsOnly = tile.lyricsOnly;
-    var targetLayout = tile.targetLayoutId;
-    var backSteps = tile.backSteps;
-    var buttonIcon = tile.buttonIcon;
-    final buttonLabelController = TextEditingController(text: tile.buttonLabel);
-    final hexController = TextEditingController(
-      text: tile.customBgHex ?? '#1A1C22',
+  ) {
+    AppHaptics.light();
+    final currentTiles = _draftLayoutFor(bucket).tiles;
+    final prevIds = currentTiles.map((t) => t.id).toSet();
+    final addedTiles = addModuleMakingRoom(
+      currentTiles,
+      tile.type,
+      bucket,
+      replaceTileId: null,
     );
-    final savedPresets = sortSavedPlayerLayoutPresets(
-      ref.read(workspaceLayoutProvider).savedPresets,
-    );
-    final validTargetIds = <String>[
-      kLayoutSwitchBackTarget,
-      ...kAllPlayerLayoutIds,
-      for (final p in savedPresets) p.id,
-    ];
-    if (!validTargetIds.contains(targetLayout)) {
-      targetLayout = 'lyrics_focus';
+    if (addedTiles == null) {
+      if (context.mounted) {
+        ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+          const SnackBar(
+            content: Text('No room to duplicate tile on this grid.'),
+          ),
+        );
+      }
+      return;
     }
-    const swatchHexes = <String>[
-      '#121418',
-      '#1E2230',
-      '#24182B',
-      '#122624',
-      '#2B1C14',
-      '#000000',
-    ];
+    String? newId;
+    final nextTiles = addedTiles.map((t) {
+      if (!prevIds.contains(t.id)) {
+        newId = t.id;
+        return t.copyWith(config: Map<String, dynamic>.unmodifiable(tile.config));
+      }
+      return t;
+    }).toList(growable: false);
+    _commitDraftTiles(bucket, nextTiles, selectTileId: newId);
+  }
+
+  void _deleteTile(WorkspaceAspectBucket bucket, String tileId) {
+    AppHaptics.light();
+    final currentTiles = _draftLayoutFor(bucket).tiles;
+    final nextTiles = currentTiles.where((t) => t.id != tileId).toList();
+    if (nextTiles.length == currentTiles.length) return;
+    _commitDraftTiles(
+      bucket,
+      nextTiles,
+      clearSelection: _selectedTileId == tileId,
+    );
+  }
+
+  void _updateTileGeometry(
+    WorkspaceAspectBucket bucket,
+    String tileId, {
+    int? col,
+    int? row,
+    int? colSpan,
+    int? rowSpan,
+  }) {
+    final tiles = _draftLayoutFor(bucket).tiles;
+    final idx = tiles.indexWhere((t) => t.id == tileId);
+    if (idx < 0) return;
+    final tile = tiles[idx];
+
+    if (col != null || row != null) {
+      final moved = swapOrMoveTile(
+        tiles,
+        tileId,
+        col ?? tile.col,
+        row ?? tile.row,
+        bucket,
+      );
+      if (!_tileListsEqual(moved, tiles)) {
+        _commitDraftTiles(bucket, moved, selectTileId: tileId);
+      }
+      return;
+    }
+
+    if (colSpan != null || rowSpan != null) {
+      final resized = snapTileResize(
+        tile,
+        tiles,
+        targetColSpan: colSpan ?? tile.colSpan,
+        targetRowSpan: rowSpan ?? tile.rowSpan,
+        cols: bucket.cols,
+        rows: bucket.rows,
+      );
+      if (resized != tile) {
+        final next = List<WorkspaceTile>.of(tiles);
+        next[idx] = resized;
+        _commitDraftTiles(bucket, next, selectTileId: tileId);
+      }
+    }
+  }
+
+  void _updateTileConfig(
+    WorkspaceAspectBucket bucket,
+    String tileId,
+    Map<String, dynamic> nextConfig,
+  ) {
+    final tiles = _draftLayoutFor(bucket).tiles;
+    final idx = tiles.indexWhere((t) => t.id == tileId);
+    if (idx < 0) return;
+    final cleaned = <String, dynamic>{};
+    for (final entry in nextConfig.entries) {
+      if (entry.value != null) cleaned[entry.key] = entry.value;
+    }
+    final updated = tiles[idx].copyWith(
+      config: Map<String, dynamic>.unmodifiable(cleaned),
+    );
+    if (updated == tiles[idx]) return;
+    final next = List<WorkspaceTile>.of(tiles);
+    next[idx] = updated;
+    _commitDraftTiles(bucket, next, selectTileId: tileId);
+  }
+
+  static bool _tileListsEqual(List<WorkspaceTile> a, List<WorkspaceTile> b) {
+    if (a.length != b.length) return false;
+    for (var i = 0; i < a.length; i++) {
+      if (a[i] != b[i]) return false;
+    }
+    return true;
+  }
+
+  bool _isTextInputFocused() {
+    final focus = FocusManager.instance.primaryFocus;
+    return focus?.context?.widget is EditableText;
+  }
+
+  Future<bool> _saveInPlace(BuildContext context) async {
+    if (_editingPresetId != null) {
+      final ok = ref
+          .read(workspaceLayoutProvider.notifier)
+          .updateSavedPreset(_editingPresetId!, buckets: _draftBuckets);
+      if (ok) {
+        AppHaptics.selection();
+        setState(() {
+          _savedHash = layoutBucketsContentHash(_draftBuckets);
+          _isDirty = false;
+        });
+        if (context.mounted) {
+          ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+            SnackBar(content: Text('Saved "$_editingPresetName"')),
+          );
+        }
+        return true;
+      }
+    }
+    return _showSaveAsDialog(context);
+  }
+
+  Future<bool> _showSaveAsDialog(BuildContext context) async {
+    final controller = TextEditingController(
+      text: _editingPresetName.isEmpty ? 'My Layout' : '$_editingPresetName Copy',
+    );
+    var isSubLayout = isSubLayoutName(_editingPresetName);
+    String? errorText;
+    SavedPlayerLayoutPreset? created;
 
     await showDialog<void>(
       context: context,
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, setDialogState) {
           final c = ctx.colors;
+          void submit() {
+            final name = controller.text.trim();
+            if (name.isEmpty) {
+              setDialogState(() => errorText = 'Enter a layout name.');
+              return;
+            }
+            created = ref
+                .read(workspaceLayoutProvider.notifier)
+                .createLayoutPreset(
+                  name: name,
+                  buckets: _draftBuckets,
+                  isSubLayout: isSubLayout,
+                );
+            Navigator.of(ctx).pop();
+          }
+
           return AlertDialog(
             backgroundColor: c.elevated,
             title: Row(
               children: [
-                Icon(tile.type.icon, size: 18, color: c.accent),
+                Icon(LucideIcons.bookmarkPlus, size: 18, color: c.accent),
                 const SizedBox(width: 8),
-                Expanded(
-                  child: Text(
-                    '${tile.type.label} Options',
-                    style: const TextStyle(fontSize: 16),
-                  ),
-                ),
+                const Text('Save Layout As', style: TextStyle(fontSize: 16)),
               ],
             ),
             content: SizedBox(
-              width: 400,
-              child: SingleChildScrollView(
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    Text(
-                      'Background',
-                      style: TextStyle(
-                        fontSize: 12,
-                        fontWeight: FontWeight.w600,
-                        color: c.dim,
+              width: 380,
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Text(
+                    'Create a new saved layout from this draft without changing the original.',
+                    style: TextStyle(fontSize: 12, color: c.dim),
+                  ),
+                  const SizedBox(height: 12),
+                  TextField(
+                    controller: controller,
+                    autofocus: true,
+                    decoration: InputDecoration(
+                      labelText: 'Layout name',
+                      hintText: isSubLayout
+                          ? 'e.g. _Lyrics Drawer'
+                          : 'e.g. Desk Studio',
+                      filled: true,
+                      fillColor: c.bg,
+                      border: OutlineInputBorder(
+                        borderSide: BorderSide(color: c.line),
                       ),
+                      errorText: errorText,
                     ),
-                    const SizedBox(height: 8),
-                    Wrap(
-                      spacing: 6,
-                      runSpacing: 6,
-                      children: [
-                        for (final opt in const [
-                          ('default', 'Default'),
-                          ('transparent', 'Transparent'),
-                          ('translucent', 'Frosted'),
-                          ('solid', 'Solid'),
-                          ('accent', 'Accent'),
-                          ('custom', 'Custom Color'),
-                        ])
-                          ChoiceChip(
-                            label: Text(
-                              opt.$2,
-                              style: const TextStyle(fontSize: 12),
-                            ),
-                            selected: bgStyle == opt.$1,
-                            onSelected: (_) =>
-                                setDialogState(() => bgStyle = opt.$1),
-                          ),
-                      ],
+                    onSubmitted: (_) => submit(),
+                  ),
+                  const SizedBox(height: 10),
+                  SwitchListTile(
+                    contentPadding: EdgeInsets.zero,
+                    dense: true,
+                    title: const Text(
+                      'Sub-layout (_)',
+                      style: TextStyle(fontSize: 13),
                     ),
-                    if (bgStyle == 'custom') ...[
-                      const SizedBox(height: 10),
-                      Wrap(
-                        spacing: 8,
-                        runSpacing: 8,
-                        children: [
-                          for (final hex in swatchHexes)
-                            InkWell(
-                              borderRadius: BorderRadius.circular(16),
-                              onTap: () => setDialogState(
-                                () => hexController.text = hex,
-                              ),
-                              child: Container(
-                                width: 26,
-                                height: 26,
-                                decoration: BoxDecoration(
-                                  color: _parseHexColor(hex),
-                                  shape: BoxShape.circle,
-                                  border: Border.all(
-                                    color:
-                                        hexController.text.toUpperCase() == hex
-                                        ? c.accent
-                                        : c.line,
-                                    width:
-                                        hexController.text.toUpperCase() == hex
-                                        ? 2
-                                        : 1,
-                                  ),
-                                ),
-                              ),
-                            ),
-                        ],
-                      ),
-                      const SizedBox(height: 8),
-                      TextField(
-                        controller: hexController,
-                        decoration: InputDecoration(
-                          labelText: 'Hex color (#RRGGBB or #AARRGGBB)',
-                          isDense: true,
-                          filled: true,
-                          fillColor: c.bg,
-                          border: OutlineInputBorder(
-                            borderSide: BorderSide(color: c.line),
-                          ),
-                        ),
-                      ),
-                    ],
-                    const SizedBox(height: 12),
-                    SwitchListTile(
-                      contentPadding: EdgeInsets.zero,
-                      dense: true,
-                      title: const Text(
-                        'Show tile border',
-                        style: TextStyle(fontSize: 13),
-                      ),
-                      value: showBorder,
-                      onChanged: (v) => setDialogState(() => showBorder = v),
+                    subtitle: Text(
+                      'Prefix with "_" to group as a helper layout for Layout Buttons',
+                      style: TextStyle(fontSize: 11, color: c.dim),
                     ),
-                    if (tile.type == WorkspaceModuleType.artwork) ...[
-                      const SizedBox(height: 10),
-                      Text(
-                        'Title & cover display',
-                        style: TextStyle(
-                          fontSize: 12,
-                          fontWeight: FontWeight.w600,
-                          color: c.dim,
-                        ),
-                      ),
-                      const SizedBox(height: 8),
-                      Wrap(
-                        spacing: 6,
-                        runSpacing: 6,
-                        children: [
-                          for (final opt in const [
-                            ('below', 'Cover + Title'),
-                            ('overlay', 'Title Overlay'),
-                            ('hidden', 'Cover Only'),
-                            ('title_only', 'Title Only'),
-                          ])
-                            ChoiceChip(
-                              label: Text(
-                                opt.$2,
-                                style: const TextStyle(fontSize: 12),
-                              ),
-                              selected: titleStyle == opt.$1,
-                              onSelected: (_) =>
-                                  setDialogState(() => titleStyle = opt.$1),
-                            ),
-                        ],
-                      ),
-                    ],
-                    if (tile.type == WorkspaceModuleType.lyrics) ...[
-                      const SizedBox(height: 6),
-                      SwitchListTile(
-                        contentPadding: EdgeInsets.zero,
-                        dense: true,
-                        title: const Text(
-                          'Lyrics-only mode',
-                          style: TextStyle(fontSize: 13),
-                        ),
-                        subtitle: Text(
-                          'Hide provider header & controls for pure lyrics',
-                          style: TextStyle(fontSize: 11, color: c.dim),
-                        ),
-                        value: lyricsOnly,
-                        onChanged: (v) => setDialogState(() => lyricsOnly = v),
-                      ),
-                    ],
-                    if (tile.type == WorkspaceModuleType.layoutSwitch) ...[
-                      const SizedBox(height: 10),
-                      Text(
-                        'Target layout preset',
-                        style: TextStyle(
-                          fontSize: 12,
-                          fontWeight: FontWeight.w600,
-                          color: c.dim,
-                        ),
-                      ),
-                      const SizedBox(height: 6),
-                      DropdownButtonFormField<String>(
-                        initialValue: targetLayout,
-                        isExpanded: true,
-                        decoration: InputDecoration(
-                          isDense: true,
-                          filled: true,
-                          fillColor: c.bg,
-                          border: OutlineInputBorder(
-                            borderSide: BorderSide(color: c.line),
-                          ),
-                        ),
-                        items: [
-                          const DropdownMenuItem<String>(
-                            value: kLayoutSwitchBackTarget,
-                            child: Text('Go Back (pop layouts)'),
-                          ),
-                          for (final id in kAllPlayerLayoutIds)
-                            DropdownMenuItem<String>(
-                              value: id,
-                              child: Text(playerLayoutLabel(id)),
-                            ),
-                          for (final saved in savedPresets)
-                            DropdownMenuItem<String>(
-                              value: saved.id,
-                              child: Text(
-                                saved.name,
-                                style: isSubLayoutName(saved.name)
-                                    ? TextStyle(color: c.dim)
-                                    : null,
-                              ),
-                            ),
-                        ],
-                        onChanged: (v) {
-                          if (v != null) {
-                            setDialogState(() {
-                              targetLayout = v;
-                              if (v == kLayoutSwitchBackTarget &&
-                                  buttonIcon == 'layers') {
-                                buttonIcon = 'back';
-                              }
-                            });
-                          }
-                        },
-                      ),
-                      if (targetLayout == kLayoutSwitchBackTarget) ...[
-                        const SizedBox(height: 10),
-                        Text(
-                          'Back steps',
-                          style: TextStyle(
-                            fontSize: 12,
-                            fontWeight: FontWeight.w600,
-                            color: c.dim,
-                          ),
-                        ),
-                        const SizedBox(height: 6),
-                        Wrap(
-                          spacing: 6,
-                          runSpacing: 6,
-                          children: [
-                            for (final opt in const [
-                              (1, 'Back 1'),
-                              (2, 'Back 2'),
-                              (3, 'Back 3'),
-                              (0, 'Primary (All)'),
-                            ])
-                              ChoiceChip(
-                                label: Text(
-                                  opt.$2,
-                                  style: const TextStyle(fontSize: 12),
-                                ),
-                                selected: backSteps == opt.$1,
-                                onSelected: (_) =>
-                                    setDialogState(() => backSteps = opt.$1),
-                              ),
-                          ],
-                        ),
-                      ],
-                      const SizedBox(height: 10),
-                      Text(
-                        'Button icon',
-                        style: TextStyle(
-                          fontSize: 12,
-                          fontWeight: FontWeight.w600,
-                          color: c.dim,
-                        ),
-                      ),
-                      const SizedBox(height: 6),
-                      Wrap(
-                        spacing: 6,
-                        runSpacing: 6,
-                        children: [
-                          for (final iconKey in _layoutButtonIcons.keys)
-                            ChoiceChip(
-                              label: Icon(
-                                _layoutButtonIcons[iconKey],
-                                size: 15,
-                                color: buttonIcon == iconKey
-                                    ? c.onAccent
-                                    : c.text,
-                              ),
-                              selected: buttonIcon == iconKey,
-                              onSelected: (_) =>
-                                  setDialogState(() => buttonIcon = iconKey),
-                            ),
-                        ],
-                      ),
-                      const SizedBox(height: 10),
-                      TextField(
-                        controller: buttonLabelController,
-                        decoration: InputDecoration(
-                          labelText: 'Custom label (optional)',
-                          hintText: targetLayout == kLayoutSwitchBackTarget
-                              ? (backSteps <= 0
-                                    ? 'Home'
-                                    : backSteps == 1
-                                    ? 'Back'
-                                    : 'Back $backSteps')
-                              : playerLayoutLabel(
-                                  targetLayout,
-                                  savedPresets: savedPresets,
-                                ),
-                          isDense: true,
-                          filled: true,
-                          fillColor: c.bg,
-                          border: OutlineInputBorder(
-                            borderSide: BorderSide(color: c.line),
-                          ),
-                        ),
-                      ),
-                    ],
-                  ],
-                ),
+                    value: isSubLayout,
+                    onChanged: (v) => setDialogState(() => isSubLayout = v),
+                  ),
+                ],
               ),
             ),
             actions: [
@@ -481,47 +534,160 @@ class _ModularWorkspaceScreenState
                 child: const Text('Cancel'),
               ),
               FilledButton(
-                onPressed: () {
-                  final nextConfig = <String, dynamic>{
-                    if (bgStyle != 'default') 'bgStyle': bgStyle,
-                    if (bgStyle == 'custom' &&
-                        _parseHexColor(hexController.text) != null)
-                      'bgColor': hexController.text.trim(),
-                    if (!showBorder) 'showBorder': false,
-                    if (tile.type == WorkspaceModuleType.artwork &&
-                        titleStyle != 'below')
-                      'titleStyle': titleStyle,
-                    if (tile.type == WorkspaceModuleType.lyrics && lyricsOnly)
-                      'lyricsOnly': true,
-                    if (tile.type == WorkspaceModuleType.layoutSwitch) ...{
-                      'targetLayout': targetLayout,
-                      if (targetLayout == kLayoutSwitchBackTarget &&
-                          backSteps != 1)
-                        'backSteps': backSteps,
-                      if (buttonIcon != 'layers') 'buttonIcon': buttonIcon,
-                      if (buttonLabelController.text.trim().isNotEmpty)
-                        'buttonLabel': buttonLabelController.text.trim(),
-                    },
-                  };
-                  ref
-                      .read(workspaceLayoutProvider.notifier)
-                      .updateTileConfig(bucket, tile.id, nextConfig);
-                  unawaited(
-                    ref
-                        .read(settingsProvider.notifier)
-                        .setExpandedPlayerLayout(WorkspacePreset.custom.id),
-                  );
-                  Navigator.of(ctx).pop();
-                },
-                child: const Text('Apply'),
+                onPressed: submit,
+                child: const Text('Save As'),
               ),
             ],
           );
         },
       ),
     );
-    hexController.dispose();
-    buttonLabelController.dispose();
+    controller.dispose();
+
+    if (created != null) {
+      setState(() {
+        _editingPresetId = created!.id;
+        _editingPresetName = created!.name;
+        _savedHash = layoutBucketsContentHash(_draftBuckets);
+        _isDirty = false;
+      });
+      if (context.mounted) {
+        ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+          SnackBar(content: Text('Saved "${created!.name}"')),
+        );
+      }
+      return true;
+    }
+    return false;
+  }
+
+  Future<void> _switchEditingPreset(
+    BuildContext context,
+    SavedPlayerLayoutPreset target,
+  ) async {
+    if (target.id == _editingPresetId) return;
+    if (_isDirty) {
+      final decision = await _promptUnsavedChanges(context);
+      if (decision == null || !context.mounted) return;
+      if (decision == true) {
+        final saved = await _saveInPlace(context);
+        if (!saved) return;
+      }
+    }
+    AppHaptics.selection();
+    setState(() {
+      _clearInteraction();
+      _selectedTileId = null;
+      _desktopPanelTab = LayoutEditorPanelTab.modules;
+      _editingPresetId = target.id;
+      _editingPresetName = target.name;
+      _draftBuckets = Map<WorkspaceAspectBucket, WorkspaceBucketLayout>.of(
+        target.layoutsByBucket,
+      );
+      _savedHash = layoutBucketsContentHash(_draftBuckets);
+      _undoStack.clear();
+      _redoStack.clear();
+      _isDirty = false;
+    });
+    _selectedTileNotifier.value = null;
+  }
+
+  /// Returns `true` to save first, `false` to discard, `null` to cancel.
+  Future<bool?> _promptUnsavedChanges(BuildContext context) {
+    return showDialog<bool>(
+      context: context,
+      builder: (ctx) {
+        final c = ctx.colors;
+        return AlertDialog(
+          backgroundColor: c.elevated,
+          title: const Text(
+            'Unsaved changes',
+            style: TextStyle(fontSize: 16),
+          ),
+          content: Text(
+            'Save your edits to "$_editingPresetName" before leaving?',
+            style: TextStyle(fontSize: 13, color: c.dim),
+          ),
+          actions: [
+            TextButton(
+              style: TextButton.styleFrom(foregroundColor: c.err),
+              onPressed: () => Navigator.of(ctx).pop(false),
+              child: const Text('Discard'),
+            ),
+            TextButton(
+              onPressed: () => Navigator.of(ctx).pop(null),
+              child: const Text('Cancel'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.of(ctx).pop(true),
+              child: const Text('Save'),
+            ),
+          ],
+        );
+      },
+    );
+  }
+
+  Future<void> _handleBack(BuildContext context) async {
+    if (_isDirty) {
+      final decision = await _promptUnsavedChanges(context);
+      if (decision == null || !context.mounted) return;
+      if (decision == true) {
+        final saved = await _saveInPlace(context);
+        if (!saved || !context.mounted) return;
+      }
+    }
+    if (!context.mounted) return;
+    if (Navigator.of(context).canPop()) {
+      Navigator.of(context).pop();
+    } else {
+      context.go('/settings');
+    }
+  }
+
+  Future<void> _openImportExport(BuildContext context) async {
+    final imported = await showImportExportPlayerLayoutDialog(
+      context,
+      ref,
+      savedPresetId: _editingPresetId,
+      exportName: _editingPresetName,
+      draftBuckets: _draftBuckets,
+    );
+    if (imported != null && context.mounted) {
+      setState(() {
+        _clearInteraction();
+        _selectedTileId = null;
+        _editingPresetId = imported.id;
+        _editingPresetName = imported.name;
+        _draftBuckets = Map<WorkspaceAspectBucket, WorkspaceBucketLayout>.of(
+          imported.layoutsByBucket,
+        );
+        _savedHash = layoutBucketsContentHash(_draftBuckets);
+        _undoStack.clear();
+        _redoStack.clear();
+        _isDirty = false;
+      });
+      _selectedTileNotifier.value = null;
+    }
+  }
+
+  Color _resolveTileBackground(WorkspaceTile tile, AppColors c) {
+    switch (tile.backgroundStyle) {
+      case 'transparent':
+        return Colors.transparent;
+      case 'blur':
+      case 'translucent':
+        return c.elevated.withValues(alpha: 0.46);
+      case 'solid':
+        return c.elevated;
+      case 'accent':
+        return c.accent.withValues(alpha: 0.14);
+      case 'custom':
+        return parseTileHexColor(tile.customBgHex) ??
+            (widget.embeddedInPlayer ? c.bg.withValues(alpha: 0.42) : c.bg);
+      default:
+        return widget.embeddedInPlayer ? c.bg.withValues(alpha: 0.42) : c.bg;
+    }
   }
 
   @override
@@ -534,58 +700,79 @@ class _ModularWorkspaceScreenState
     final activePlayerLayoutId =
         widget.layoutIdOverride ?? watchedPlayerLayoutId;
 
-    final content = LayoutBuilder(
-      builder: (context, outerConstraints) {
-        final toolbarHeight = widget.embeddedInPlayer ? 0.0 : 46.0;
-        final availHeight = math.max(
-          1.0,
-          outerConstraints.maxHeight - toolbarHeight,
-        );
-        final availWidth = math.max(1.0, outerConstraints.maxWidth);
-        final autoBucket = WorkspaceAspectBucket.fromSize(
-          availWidth,
-          availHeight,
-        );
-        final bucket = (!widget.embeddedInPlayer && _previewBucketOverride != null)
-            ? _previewBucketOverride!
-            : autoBucket;
-        final double canvasWidth;
-        final double canvasHeight;
-        if (!widget.embeddedInPlayer && _previewBucketOverride != null) {
-          // Use canonical logical-dp reference viewports so phone/tablet
-          // previews match real high-DPI device proportions on desktop.
-          final refSize = switch (_previewBucketOverride!) {
-            WorkspaceAspectBucket.portrait => const Size(390, 694),
-            WorkspaceAspectBucket.square => const Size(760, 760),
-            WorkspaceAspectBucket.landscape => const Size(1280, 720),
-            WorkspaceAspectBucket.ultrawide => const Size(1680, 720),
-          };
-          canvasWidth = refSize.width;
-          canvasHeight = refSize.height;
-        } else {
-          canvasWidth = availWidth;
-          canvasHeight = availHeight;
-        }
-        final activeSavedPreset = isSavedPlayerLayoutId(activePlayerLayoutId)
-            ? layoutState.savedPresetById(activePlayerLayoutId)
-            : null;
-        final activePreset = WorkspacePreset.tryFromId(activePlayerLayoutId);
-        final WorkspaceBucketLayout bucketLayout;
-        if (widget.embeddedInPlayer && activeSavedPreset != null) {
-          bucketLayout = activeSavedPreset.layoutFor(bucket);
-        } else if (widget.embeddedInPlayer &&
-            activePreset != null &&
-            activePreset != WorkspacePreset.custom) {
-          bucketLayout = WorkspaceBucketLayout(
-            preset: activePreset,
-            tiles: presetTilesFor(activePreset, bucket),
+    // Fast path for embedded player mode.
+    if (widget.embeddedInPlayer) {
+      return LayoutBuilder(
+        builder: (context, constraints) {
+          final w = math.max(1.0, constraints.maxWidth);
+          final h = math.max(1.0, constraints.maxHeight);
+          final bucket = WorkspaceAspectBucket.fromSize(w, h);
+          final activeSavedPreset = isSavedPlayerLayoutId(activePlayerLayoutId)
+              ? layoutState.savedPresetById(activePlayerLayoutId)
+              : null;
+          final activePreset = WorkspacePreset.tryFromId(activePlayerLayoutId);
+          final WorkspaceBucketLayout bucketLayout;
+          if (activeSavedPreset != null) {
+            bucketLayout = activeSavedPreset.layoutFor(bucket);
+          } else if (activePreset != null &&
+              activePreset != WorkspacePreset.custom) {
+            bucketLayout = WorkspaceBucketLayout(
+              preset: activePreset,
+              tiles: presetTilesFor(activePreset, bucket),
+            );
+          } else {
+            bucketLayout = layoutState.layoutFor(bucket);
+          }
+          return _buildGridCanvas(
+            context: context,
+            bucket: bucket,
+            layout: bucketLayout,
+            width: w,
+            height: h,
+            isEditingCanvas: false,
+            isDesktopLayout: w >= 900,
+            savedPresets: layoutState.savedPresets,
           );
-        } else {
-          bucketLayout = layoutState.layoutFor(bucket);
+        },
+      );
+    }
+
+    _syncDraftFromState(layoutState, activePlayerLayoutId);
+
+    final editorBody = LayoutBuilder(
+      builder: (context, outerConstraints) {
+        final isDesktop = outerConstraints.maxWidth >= 900;
+        final isEditingCanvas = _editMode && !_livePreview;
+        final topBarH = _livePreview ? 0.0 : 48.0;
+        final bottomBarH = (!isDesktop && isEditingCanvas) ? 52.0 : 0.0;
+        final sidePanelW =
+            (isDesktop && isEditingCanvas && _desktopPanelOpen) ? 300.0 : 0.0;
+
+        final availW = math.max(1.0, outerConstraints.maxWidth - sidePanelW);
+        final availH = math.max(
+          1.0,
+          outerConstraints.maxHeight - topBarH - bottomBarH,
+        );
+        final autoBucket = WorkspaceAspectBucket.fromSize(availW, availH);
+        final bucket = _selectedBucket ?? autoBucket;
+        final useScaledFrame = bucket != autoBucket;
+        final refSize = editorBucketReferenceSize(bucket);
+        final canvasW = useScaledFrame ? refSize.width : availW;
+        final canvasH = useScaledFrame ? refSize.height : availH;
+
+        final bucketLayout = _draftLayoutFor(bucket);
+        final selectedTile = _selectedTileId == null
+            ? null
+            : bucketLayout.tiles
+                  .where((t) => t.id == _selectedTileId)
+                  .firstOrNull;
+        if (_selectedTileNotifier.value != selectedTile) {
+          WidgetsBinding.instance.addPostFrameCallback((_) {
+            if (mounted) _selectedTileNotifier.value = selectedTile;
+          });
         }
 
-        // Clear stale drag/resize preview state if the aspect bucket,
-        // edit mode, or active tile layout changed mid-interaction.
+        // Clear stale drag/resize preview if bucket or edit mode changed.
         if (_activeTileId != null || _previewTile != null) {
           final bucketChanged =
               _interactionBucket != null && _interactionBucket != bucket;
@@ -594,157 +781,363 @@ class _ModularWorkspaceScreenState
               : bucketLayout.tiles
                     .where((t) => t.id == _activeTileId)
                     .firstOrNull;
-          final tileChanged =
-              matchingTile == null ||
-              (_dragOriginTile != null && matchingTile != _dragOriginTile);
-          if (!_editMode || bucketChanged || tileChanged) {
+          if (!isEditingCanvas || bucketChanged || matchingTile == null) {
             _clearInteraction();
           }
         }
 
-        return Column(
+        Widget canvasWidget = _buildGridCanvas(
+          context: context,
+          bucket: bucket,
+          layout: bucketLayout,
+          width: canvasW,
+          height: canvasH,
+          isEditingCanvas: isEditingCanvas,
+          isDesktopLayout: isDesktop,
+          savedPresets: layoutState.savedPresets,
+        );
+
+        if (useScaledFrame) {
+          canvasWidget = ColoredBox(
+            color: c.shellSurface,
+            child: Padding(
+              padding: const EdgeInsets.all(14),
+              child: Column(
+                children: [
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 8),
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 10,
+                        vertical: 3,
+                      ),
+                      decoration: BoxDecoration(
+                        color: c.elevated,
+                        borderRadius: BorderRadius.circular(12),
+                        border: Border.all(color: c.line),
+                      ),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Icon(
+                            editorBucketIcon(bucket),
+                            size: 12,
+                            color: c.accent,
+                          ),
+                          const SizedBox(width: 6),
+                          Text(
+                            '${editorBucketShortLabel(bucket)} · ${bucket.gridBadge} (${refSize.width.round()}×${refSize.height.round()})',
+                            style: TextStyle(
+                              fontSize: 11,
+                              fontWeight: FontWeight.w500,
+                              color: c.dim,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                  Expanded(
+                    child: Center(
+                      child: FittedBox(
+                        fit: BoxFit.contain,
+                        child: Container(
+                          width: canvasW,
+                          height: canvasH,
+                          decoration: BoxDecoration(
+                            color: c.bg,
+                            border: Border.all(
+                              color: _livePreview ? c.line : c.accentLine,
+                              width: _livePreview ? 1 : 2,
+                            ),
+                            borderRadius: BorderRadius.circular(12),
+                          ),
+                          clipBehavior: Clip.antiAlias,
+                          child: canvasWidget,
+                        ),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          );
+        }
+
+        final mainWorkspace = Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            if (!widget.embeddedInPlayer)
-              _WorkspaceToolbar(
+            if (!_livePreview)
+              _EditorTopBar(
+                isDesktop: isDesktop,
+                editMode: _editMode,
+                presetName: _editingPresetName,
+                editingPresetId: _editingPresetId,
+                savedPresets: layoutState.savedPresets,
+                isDirty: _isDirty,
                 bucket: bucket,
-                previewBucketOverride: _previewBucketOverride,
-                onSelectPreviewBucket: (next) {
+                canUndo: _undoStack.isNotEmpty,
+                canRedo: _redoStack.isNotEmpty,
+                desktopPanelOpen: _desktopPanelOpen,
+                onBack: () => unawaited(_handleBack(context)),
+                onSelectPreset: (preset) =>
+                    unawaited(_switchEditingPreset(context, preset)),
+                onSelectBucket: (next) {
                   AppHaptics.selection();
                   setState(() {
-                    _previewBucketOverride = next;
+                    _selectedBucket = next;
+                    _clearInteraction();
+                    _selectedTileId = null;
+                  });
+                  _selectedTileNotifier.value = null;
+                },
+                onUndo: () => _undo(bucket),
+                onRedo: () => _redo(bucket),
+                onTogglePreview: () {
+                  AppHaptics.selection();
+                  setState(() {
+                    _livePreview = !_livePreview;
                     _clearInteraction();
                   });
                 },
-                layout: bucketLayout,
-                activeLayoutId: activePlayerLayoutId,
-                savedPresets: layoutState.savedPresets,
-                editMode: _editMode,
-                onBack: () {
-                  if (Navigator.of(context).canPop()) {
-                    Navigator.of(context).pop();
-                  } else {
-                    context.go('/settings');
-                  }
-                },
-                onSelectPresetId: (id) {
+                onEnterEditMode: () {
                   AppHaptics.selection();
-                  if (_activeTileId != null || _previewTile != null) {
-                    setState(_clearInteraction);
-                  }
-                  if (isSavedPlayerLayoutId(id)) {
-                    ref
-                        .read(workspaceLayoutProvider.notifier)
-                        .applySavedPreset(id);
-                    unawaited(
-                      ref
-                          .read(settingsProvider.notifier)
-                          .setExpandedPlayerLayout(id),
-                    );
-                    return;
-                  }
-                  final preset = WorkspacePreset.tryFromId(id);
-                  if (preset != null && preset != WorkspacePreset.custom) {
-                    ref
-                        .read(workspaceLayoutProvider.notifier)
-                        .selectPreset(bucket, preset);
-                    unawaited(
-                      ref
-                          .read(settingsProvider.notifier)
-                          .setExpandedPlayerLayout(preset.id),
-                    );
-                  }
+                  setState(() => _editMode = true);
                 },
-                onToggleEditMode: _toggleEditMode,
-                onAddModule: (type) {
-                  AppHaptics.light();
-                  if (_activeTileId != null || _previewTile != null) {
-                    setState(_clearInteraction);
-                  }
-                  final added = ref
-                      .read(workspaceLayoutProvider.notifier)
-                      .addModule(bucket, type, requireFreeSlot: true);
-                  if (added) {
-                    unawaited(
-                      ref
-                          .read(settingsProvider.notifier)
-                          .setExpandedPlayerLayout(WorkspacePreset.custom.id),
-                    );
-                  } else if (context.mounted) {
-                    ScaffoldMessenger.maybeOf(context)?.showSnackBar(
-                      const SnackBar(
-                        content: Text(
-                          'No free space on this grid. Remove or resize a module first.',
-                        ),
-                      ),
-                    );
-                  }
-                },
-                onSavePreset: () => unawaited(_showSavePresetDialog(context)),
-                onOpenShareImportDialog: () =>
-                    unawaited(_showShareImportDialog(context)),
-                onResetPreset: () {
-                  AppHaptics.light();
-                  if (_activeTileId != null || _previewTile != null) {
-                    setState(_clearInteraction);
-                  }
-                  ref
-                      .read(workspaceLayoutProvider.notifier)
-                      .resetPreset(bucket);
+                onSave: () => unawaited(_saveInPlace(context)),
+                onSaveAs: () => unawaited(_showSaveAsDialog(context)),
+                onImportExport: () => unawaited(_openImportExport(context)),
+                onToggleDesktopPanel: () {
+                  AppHaptics.selection();
+                  setState(() => _desktopPanelOpen = !_desktopPanelOpen);
                 },
               ),
             Expanded(
-              child: (!widget.embeddedInPlayer && _previewBucketOverride != null)
-                  ? ColoredBox(
-                      color: c.shellSurface,
-                      child: Padding(
-                        padding: const EdgeInsets.all(12),
-                        child: Center(
-                          child: FittedBox(
-                            fit: BoxFit.contain,
-                            child: Container(
-                              width: canvasWidth,
-                              height: canvasHeight,
-                              decoration: BoxDecoration(
-                                color: c.bg,
-                                border: Border.all(
-                                  color: c.accentLine,
-                                  width: 2,
+              child: Stack(
+                children: [
+                  Row(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      Expanded(child: canvasWidget),
+                      if (isDesktop && isEditingCanvas && _desktopPanelOpen)
+                        LayoutEditorSidePanel(
+                          activeTab: _desktopPanelTab,
+                          onSelectTab: (tab) =>
+                              setState(() => _desktopPanelTab = tab),
+                          onCollapse: () =>
+                              setState(() => _desktopPanelOpen = false),
+                          bucket: bucket,
+                          selectedTile: selectedTile,
+                          savedPresets: layoutState.savedPresets,
+                          onUpdateGeometry: ({col, row, colSpan, rowSpan}) {
+                            if (selectedTile != null) {
+                              _updateTileGeometry(
+                                bucket,
+                                selectedTile.id,
+                                col: col,
+                                row: row,
+                                colSpan: colSpan,
+                                rowSpan: rowSpan,
+                              );
+                            }
+                          },
+                          onUpdateConfig: (cfg) {
+                            if (selectedTile != null) {
+                              _updateTileConfig(bucket, selectedTile.id, cfg);
+                            }
+                          },
+                          onAddModule: (type) =>
+                              _addModule(context, bucket, type),
+                          onDuplicateTile: () {
+                            if (selectedTile != null) {
+                              _duplicateTile(context, bucket, selectedTile);
+                            }
+                          },
+                          onDeleteTile: () {
+                            if (selectedTile != null) {
+                              _deleteTile(bucket, selectedTile.id);
+                            }
+                          },
+                        ),
+                    ],
+                  ),
+                  if (_livePreview)
+                    Positioned(
+                      top: 12,
+                      right: 12,
+                      child: Material(
+                        color: c.elevated.withValues(alpha: 0.92),
+                        elevation: 4,
+                        borderRadius: BorderRadius.circular(20),
+                        child: InkWell(
+                          borderRadius: BorderRadius.circular(20),
+                          onTap: () {
+                            AppHaptics.selection();
+                            setState(() => _livePreview = false);
+                          },
+                          child: Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 12,
+                              vertical: 7,
+                            ),
+                            decoration: BoxDecoration(
+                              borderRadius: BorderRadius.circular(20),
+                              border: Border.all(color: c.accentLine),
+                            ),
+                            child: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Icon(
+                                  LucideIcons.eyeOff,
+                                  size: 14,
+                                  color: c.accent,
                                 ),
-                                borderRadius: BorderRadius.circular(12),
-                              ),
-                              clipBehavior: Clip.antiAlias,
-                              child: _buildGridCanvas(
-                                context: context,
-                                bucket: bucket,
-                                layout: bucketLayout,
-                                width: canvasWidth,
-                                height: canvasHeight,
-                              ),
+                                const SizedBox(width: 6),
+                                Text(
+                                  'Exit Preview',
+                                  style: TextStyle(
+                                    fontSize: 12,
+                                    fontWeight: FontWeight.w600,
+                                    color: c.text,
+                                  ),
+                                ),
+                              ],
                             ),
                           ),
                         ),
                       ),
-                    )
-                  : _buildGridCanvas(
-                      context: context,
-                      bucket: bucket,
-                      layout: bucketLayout,
-                      width: canvasWidth,
-                      height: canvasHeight,
                     ),
+                ],
+              ),
             ),
+            if (!isDesktop && isEditingCanvas)
+              _MobileEditorBottomBar(
+                selectedTile: selectedTile,
+                onAddModule: () => unawaited(
+                  showMobileModulePaletteSheet(
+                    context: context,
+                    onAddModule: (type) => _addModule(context, bucket, type),
+                  ),
+                ),
+                onInspectSelected: selectedTile == null
+                    ? null
+                    : () => unawaited(
+                        _openMobileInspector(
+                          context,
+                          bucket,
+                          layoutState.savedPresets,
+                        ),
+                      ),
+                onDeleteSelected: selectedTile == null
+                    ? null
+                    : () => _deleteTile(bucket, selectedTile.id),
+              ),
           ],
+        );
+
+        return CallbackShortcuts(
+          bindings: <ShortcutActivator, VoidCallback>{
+            const SingleActivator(LogicalKeyboardKey.keyZ, control: true): () {
+              if (!_isTextInputFocused()) _undo(bucket);
+            },
+            const SingleActivator(LogicalKeyboardKey.keyZ, meta: true): () {
+              if (!_isTextInputFocused()) _undo(bucket);
+            },
+            const SingleActivator(
+              LogicalKeyboardKey.keyZ,
+              control: true,
+              shift: true,
+            ): () {
+              if (!_isTextInputFocused()) _redo(bucket);
+            },
+            const SingleActivator(
+              LogicalKeyboardKey.keyZ,
+              meta: true,
+              shift: true,
+            ): () {
+              if (!_isTextInputFocused()) _redo(bucket);
+            },
+            const SingleActivator(LogicalKeyboardKey.keyY, control: true): () {
+              if (!_isTextInputFocused()) _redo(bucket);
+            },
+            const SingleActivator(LogicalKeyboardKey.delete): () {
+              if (!_isTextInputFocused() &&
+                  isEditingCanvas &&
+                  _selectedTileId != null) {
+                _deleteTile(bucket, _selectedTileId!);
+              }
+            },
+            const SingleActivator(LogicalKeyboardKey.backspace): () {
+              if (!_isTextInputFocused() &&
+                  isEditingCanvas &&
+                  _selectedTileId != null) {
+                _deleteTile(bucket, _selectedTileId!);
+              }
+            },
+            const SingleActivator(LogicalKeyboardKey.escape): () {
+              if (_livePreview) {
+                setState(() => _livePreview = false);
+              } else if (_selectedTileId != null) {
+                _selectTile(bucket, null);
+              }
+            },
+          },
+          child: Focus(autofocus: true, child: mainWorkspace),
         );
       },
     );
 
-    if (widget.embeddedInPlayer) {
-      return content;
-    }
-    return Scaffold(
-      backgroundColor: c.bg,
-      body: SafeArea(child: content),
+    return PopScope(
+      canPop: !_isDirty,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop) {
+          unawaited(_handleBack(context));
+        }
+      },
+      child: Scaffold(
+        backgroundColor: c.bg,
+        body: SafeArea(child: editorBody),
+      ),
+    );
+  }
+
+  Future<void> _openMobileInspector(
+    BuildContext context,
+    WorkspaceAspectBucket bucket,
+    List<SavedPlayerLayoutPreset> savedPresets,
+  ) async {
+    _syncSelectedNotifier(bucket);
+    if (_selectedTileNotifier.value == null) return;
+    await showMobileTileInspectorSheet(
+      context: context,
+      tileNotifier: _selectedTileNotifier,
+      bucket: bucket,
+      savedPresets: savedPresets,
+      onUpdateGeometry: ({col, row, colSpan, rowSpan}) {
+        final id = _selectedTileId;
+        if (id != null) {
+          _updateTileGeometry(
+            bucket,
+            id,
+            col: col,
+            row: row,
+            colSpan: colSpan,
+            rowSpan: rowSpan,
+          );
+        }
+      },
+      onUpdateConfig: (cfg) {
+        final id = _selectedTileId;
+        if (id != null) _updateTileConfig(bucket, id, cfg);
+      },
+      onDuplicateTile: () {
+        final tile = _selectedTileNotifier.value;
+        if (tile != null) _duplicateTile(context, bucket, tile);
+      },
+      onDeleteTile: () {
+        final id = _selectedTileId;
+        if (id != null) _deleteTile(bucket, id);
+      },
     );
   }
 
@@ -754,76 +1147,121 @@ class _ModularWorkspaceScreenState
     required WorkspaceBucketLayout layout,
     required double width,
     required double height,
+    required bool isEditingCanvas,
+    required bool isDesktopLayout,
+    required List<SavedPlayerLayoutPreset> savedPresets,
   }) {
     final c = context.colors;
     final cellW = width / bucket.cols;
     final cellH = height / bucket.rows;
+    final displayTiles =
+        (isEditingCanvas && !_isResizing && _previewDragTiles != null)
+        ? _previewDragTiles!
+        : layout.tiles;
 
-    return ClipRect(
-      child: Stack(
-        fit: StackFit.expand,
-        children: [
-          if (_editMode)
-            IgnorePointer(
-              child: CustomPaint(
-                painter: _SnapGridPainter(
-                  cols: bucket.cols,
-                  rows: bucket.rows,
-                  lineColor: c.line.withValues(alpha: 0.45),
+    // Sort selected/interacting tile last so its floating pill & handle stay on top.
+    final orderedTiles = List<WorkspaceTile>.of(displayTiles);
+    orderedTiles.sort((a, b) {
+      final aTop = a.id == _activeTileId
+          ? 2
+          : a.id == _selectedTileId
+          ? 1
+          : 0;
+      final bTop = b.id == _activeTileId
+          ? 2
+          : b.id == _selectedTileId
+          ? 1
+          : 0;
+      return aTop.compareTo(bTop);
+    });
+
+    return GestureDetector(
+      behavior: HitTestBehavior.translucent,
+      onTap: isEditingCanvas ? () => _selectTile(bucket, null) : null,
+      child: ClipRect(
+        child: Stack(
+          fit: StackFit.expand,
+          children: [
+            if (isEditingCanvas)
+              IgnorePointer(
+                child: CustomPaint(
+                  painter: _SnapGridPainter(
+                    cols: bucket.cols,
+                    rows: bucket.rows,
+                    lineColor: c.line.withValues(alpha: 0.42),
+                  ),
                 ),
               ),
-            ),
-          if (layout.tiles.isEmpty)
-            Center(
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Icon(LucideIcons.layoutGrid, size: 32, color: c.faint),
-                  const SizedBox(height: 10),
-                  Text(
-                    'Empty player layout',
-                    style: TextStyle(
-                      fontSize: 14,
-                      fontWeight: FontWeight.w600,
-                      color: c.dim,
+            if (layout.tiles.isEmpty)
+              Center(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(LucideIcons.layoutGrid, size: 32, color: c.faint),
+                    const SizedBox(height: 10),
+                    Text(
+                      'Empty player layout',
+                      style: TextStyle(
+                        fontSize: 14,
+                        fontWeight: FontWeight.w600,
+                        color: c.dim,
+                      ),
+                    ),
+                    const SizedBox(height: 8),
+                    if (!widget.embeddedInPlayer)
+                      TextButton.icon(
+                        onPressed: () {
+                          setState(() {
+                            _editMode = true;
+                            _livePreview = false;
+                            _desktopPanelOpen = true;
+                            _desktopPanelTab = LayoutEditorPanelTab.modules;
+                          });
+                          if (!isDesktopLayout) {
+                            unawaited(
+                              showMobileModulePaletteSheet(
+                                context: context,
+                                onAddModule: (type) =>
+                                    _addModule(context, bucket, type),
+                              ),
+                            );
+                          }
+                        },
+                        icon: const Icon(LucideIcons.plus, size: 15),
+                        label: const Text('Add modules'),
+                      ),
+                  ],
+                ),
+              ),
+            for (final tile in orderedTiles)
+              _buildPositionedTile(
+                context: context,
+                bucket: bucket,
+                layout: layout,
+                tile: tile,
+                cellW: cellW,
+                cellH: cellH,
+                isEditingCanvas: isEditingCanvas,
+                isDesktopLayout: isDesktopLayout,
+                savedPresets: savedPresets,
+              ),
+            if (isEditingCanvas && _isResizing && _previewTile != null)
+              Positioned(
+                left: _previewTile!.col * cellW,
+                top: _previewTile!.row * cellH,
+                width: _previewTile!.colSpan * cellW,
+                height: _previewTile!.rowSpan * cellH,
+                child: IgnorePointer(
+                  child: Container(
+                    decoration: BoxDecoration(
+                      color: c.accentDim.withValues(alpha: 0.28),
+                      border: Border.all(color: c.accent, width: 2),
                     ),
                   ),
-                  const SizedBox(height: 8),
-                  TextButton.icon(
-                    onPressed: () {
-                      setState(() => _editMode = true);
-                    },
-                    icon: const Icon(LucideIcons.plus, size: 15),
-                    label: const Text('Add modules'),
-                  ),
-                ],
-              ),
-            ),
-          for (final tile in layout.tiles)
-            _buildPositionedTile(
-              context: context,
-              bucket: bucket,
-              layout: layout,
-              tile: tile,
-              cellW: cellW,
-              cellH: cellH,
-            ),
-          if (_editMode && _previewTile != null)
-            Positioned(
-              left: _previewTile!.col * cellW,
-              top: _previewTile!.row * cellH,
-              width: _previewTile!.colSpan * cellW,
-              height: _previewTile!.rowSpan * cellH,
-              child: IgnorePointer(
-                child: Container(
-                  decoration: BoxDecoration(
-                    color: c.accentDim.withValues(alpha: 0.35),
-                    border: Border.all(color: c.accent, width: 1.5),
-                  ),
                 ),
               ),
-            ),
-        ],
+          ],
+        ),
       ),
     );
   }
@@ -835,10 +1273,14 @@ class _ModularWorkspaceScreenState
     required WorkspaceTile tile,
     required double cellW,
     required double cellH,
+    required bool isEditingCanvas,
+    required bool isDesktopLayout,
+    required List<SavedPlayerLayoutPreset> savedPresets,
   }) {
     final c = context.colors;
     final isInteracting = _activeTileId == tile.id;
-    final displayTile = (isInteracting && _previewTile != null)
+    final isSelected = isEditingCanvas && _selectedTileId == tile.id;
+    final displayTile = (isInteracting && _isResizing && _previewTile != null)
         ? _previewTile!
         : tile;
 
@@ -853,197 +1295,237 @@ class _ModularWorkspaceScreenState
       onSwitchLayout: widget.onSwitchLayout,
     );
     final tileBg = _resolveTileBackground(tile, c);
+    final isBlurBg = tile.backgroundStyle == 'blur';
     final borderColor = widget.embeddedInPlayer
         ? c.line.withValues(alpha: 0.35)
         : c.line;
 
-    return Positioned(
-      key: ValueKey('tile_${tile.id}'),
-      left: left,
-      top: top,
-      width: tileW,
-      height: tileH,
-      child: Padding(
-        padding: _editMode ? const EdgeInsets.all(2) : EdgeInsets.zero,
-        child: Container(
-          decoration: _editMode
-              ? BoxDecoration(
-                  color: tileBg == Colors.transparent ? c.bg : tileBg,
-                  border: Border.all(
-                    color: isInteracting ? c.accent : c.accentLine,
-                    width: isInteracting ? 1.5 : 1,
-                  ),
-                )
-              : BoxDecoration(
-                  color: tileBg,
-                  border: tile.showBorder
-                      ? Border(
-                          right: BorderSide(color: borderColor, width: 1),
-                          bottom: BorderSide(color: borderColor, width: 1),
-                        )
-                      : null,
-                ),
+    // Exact live module surface (WYSIWYG: no 26px header bar!).
+    Widget tileSurface = Container(
+      decoration: BoxDecoration(
+        color: isBlurBg ? Colors.transparent : tileBg,
+        border: tile.showBorder
+            ? Border(
+                right: BorderSide(color: borderColor, width: 1),
+                bottom: BorderSide(color: borderColor, width: 1),
+              )
+            : null,
+      ),
+      child: Stack(
+        fit: StackFit.expand,
+        children: [
+          if (isBlurBg)
+            ClipRect(
+              child: BackdropFilter(
+                filter: ImageFilter.blur(sigmaX: 14, sigmaY: 14),
+                child: ColoredBox(color: tileBg),
+              ),
+            ),
+          IgnorePointer(
+            ignoring: isEditingCanvas,
+            child: ClipRect(child: moduleBody),
+          ),
+        ],
+      ),
+    );
+
+    if (isEditingCanvas) {
+      final showBorderOutline = isSelected || isInteracting;
+      tileSurface = GestureDetector(
+        key: ValueKey('drag_${tile.id}'),
+        behavior: HitTestBehavior.opaque,
+        onTap: () {
+          AppHaptics.selection();
+          _selectTile(bucket, tile.id);
+        },
+        onPanStart: (_) {
+          AppHaptics.selection();
+          final origin = layout.tiles
+              .where((t) => t.id == tile.id)
+              .firstOrNull;
+          if (origin == null) return;
+          setState(() {
+            _selectedTileId = tile.id;
+            _desktopPanelTab = LayoutEditorPanelTab.inspector;
+            _activeTileId = tile.id;
+            _dragOriginTile = origin;
+            _previewTile = origin;
+            _previewDragTiles = layout.tiles;
+            _dragAccum = Offset.zero;
+            _interactionBucket = bucket;
+            _isResizing = false;
+          });
+          _syncSelectedNotifier(bucket);
+        },
+        onPanUpdate: (details) {
+          if (_dragOriginTile == null || _isResizing) return;
+          _dragAccum += details.delta;
+          final dCol = (_dragAccum.dx / cellW).round();
+          final dRow = (_dragAccum.dy / cellH).round();
+          final nextTiles = swapOrMoveTile(
+            layout.tiles,
+            _dragOriginTile!.id,
+            _dragOriginTile!.col + dCol,
+            _dragOriginTile!.row + dRow,
+            bucket,
+          );
+          final movedSelf = nextTiles
+              .where((t) => t.id == _dragOriginTile!.id)
+              .firstOrNull;
+          if (movedSelf != null &&
+              (_previewDragTiles == null ||
+                  !_tileListsEqual(nextTiles, _previewDragTiles!))) {
+            setState(() {
+              _previewTile = movedSelf;
+              _previewDragTiles = nextTiles;
+            });
+          }
+        },
+        onPanEnd: (_) {
+          final committed = _previewDragTiles;
+          final tileId = tile.id;
+          setState(_clearInteraction);
+          if (committed != null && !_tileListsEqual(committed, layout.tiles)) {
+            _commitDraftTiles(bucket, committed, selectTileId: tileId);
+          }
+        },
+        onPanCancel: () => setState(_clearInteraction),
+        child: MouseRegion(
+          cursor: isInteracting
+              ? SystemMouseCursors.grabbing
+              : SystemMouseCursors.grab,
           child: Stack(
+            fit: StackFit.expand,
             children: [
-              Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  if (_editMode)
-                    GestureDetector(
-                      key: ValueKey('drag_${tile.id}'),
-                      behavior: HitTestBehavior.opaque,
-                      onPanStart: (_) {
-                        setState(() {
-                          _activeTileId = tile.id;
-                          _dragOriginTile = tile;
-                          _previewTile = tile;
-                          _dragAccum = Offset.zero;
-                          _interactionBucket = bucket;
-                          _isResizing = false;
-                        });
-                      },
-                      onPanUpdate: (details) {
-                        if (_dragOriginTile == null || _isResizing) return;
-                        _dragAccum += details.delta;
-                        final dCol = (_dragAccum.dx / cellW).round();
-                        final dRow = (_dragAccum.dy / cellH).round();
-                        final snapped = snapTilePosition(
-                          _dragOriginTile!,
-                          layout.tiles,
-                          targetCol: _dragOriginTile!.col + dCol,
-                          targetRow: _dragOriginTile!.row + dRow,
-                          cols: bucket.cols,
-                          rows: bucket.rows,
-                        );
-                        if (snapped != _previewTile) {
-                          setState(() => _previewTile = snapped);
-                        }
-                      },
-                      onPanEnd: (_) {
-                        final target = _previewTile;
-                        final id = tile.id;
-                        setState(_clearInteraction);
-                        if (target != null && target != tile) {
-                          ref
-                              .read(workspaceLayoutProvider.notifier)
-                              .moveTile(bucket, id, target.col, target.row);
-                          unawaited(
-                            ref
-                                .read(settingsProvider.notifier)
-                                .setExpandedPlayerLayout(
-                                  WorkspacePreset.custom.id,
-                                ),
-                          );
-                        }
-                      },
-                      onPanCancel: () => setState(_clearInteraction),
-                      child: MouseRegion(
-                        cursor: SystemMouseCursors.grab,
+              tileSurface,
+              // Subtle scrim + crisp 2px accent border when selected.
+              IgnorePointer(
+                child: DecoratedBox(
+                  decoration: BoxDecoration(
+                    color: showBorderOutline
+                        ? c.accent.withValues(alpha: 0.06)
+                        : Colors.transparent,
+                    border: Border.all(
+                      color: showBorderOutline
+                          ? c.accent
+                          : c.line.withValues(alpha: 0.55),
+                      width: showBorderOutline ? 2 : 1,
+                    ),
+                  ),
+                ),
+              ),
+              // Floating compact action pill on selected tile (when not actively dragging).
+              if (isSelected && !isInteracting)
+                Positioned(
+                  top: 6,
+                  right: 6,
+                  child: ConstrainedBox(
+                    constraints: BoxConstraints(
+                      maxWidth: math.max(40.0, tileW - 12),
+                    ),
+                    child: FittedBox(
+                      fit: BoxFit.scaleDown,
+                      alignment: Alignment.topRight,
+                      child: Material(
+                        color: c.elevated.withValues(alpha: 0.94),
+                        elevation: 3,
+                        borderRadius: BorderRadius.circular(16),
                         child: Container(
-                          height: 26,
-                          padding: const EdgeInsets.symmetric(horizontal: 6),
+                          height: 28,
+                          padding: const EdgeInsets.symmetric(horizontal: 4),
                           decoration: BoxDecoration(
-                            color: c.elevated,
-                            border: Border(bottom: BorderSide(color: c.line)),
+                            borderRadius: BorderRadius.circular(16),
+                            border: Border.all(color: c.accentLine),
                           ),
                           child: Row(
+                            mainAxisSize: MainAxisSize.min,
                             children: [
-                              Icon(
-                                LucideIcons.gripVertical,
-                                size: 13,
-                                color: c.dim,
-                              ),
-                              const SizedBox(width: 4),
-                              Icon(tile.type.icon, size: 12, color: c.accent),
-                              const SizedBox(width: 5),
-                              Expanded(
-                                child: Text(
-                                  tile.type.label,
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: TextStyle(
-                                    fontSize: 11,
-                                    fontWeight: FontWeight.w600,
-                                    color: c.text,
-                                  ),
-                                ),
-                              ),
-                              InkWell(
+                              _TilePillAction(
                                 key: ValueKey('config_${tile.id}'),
+                                icon: LucideIcons.slidersHorizontal,
+                                tooltip: 'Inspect',
+                                color: c.accent,
                                 onTap: () {
                                   AppHaptics.selection();
-                                  unawaited(
-                                    _showTileSettingsDialog(
-                                      context,
-                                      bucket,
-                                      tile,
-                                    ),
-                                  );
+                                  if (isDesktopLayout) {
+                                    setState(() {
+                                      _desktopPanelOpen = true;
+                                      _desktopPanelTab =
+                                          LayoutEditorPanelTab.inspector;
+                                    });
+                                  } else {
+                                    unawaited(
+                                      _openMobileInspector(
+                                        context,
+                                        bucket,
+                                        savedPresets,
+                                      ),
+                                    );
+                                  }
                                 },
-                                child: Padding(
-                                  padding: const EdgeInsets.all(2),
-                                  child: Icon(
-                                    LucideIcons.settings2,
-                                    size: 13,
-                                    color: tile.config.isNotEmpty
-                                        ? c.accent
-                                        : c.dim,
-                                  ),
-                                ),
                               ),
-                              const SizedBox(width: 2),
-                              InkWell(
+                              _TilePillAction(
+                                icon: LucideIcons.copy,
+                                tooltip: 'Duplicate',
+                                color: c.text,
+                                onTap: () =>
+                                    _duplicateTile(context, bucket, tile),
+                              ),
+                              _TilePillAction(
                                 key: ValueKey('remove_${tile.id}'),
-                                onTap: () {
-                                  AppHaptics.light();
-                                  ref
-                                      .read(workspaceLayoutProvider.notifier)
-                                      .removeTile(bucket, tile.id);
-                                  unawaited(
-                                    ref
-                                        .read(settingsProvider.notifier)
-                                        .setExpandedPlayerLayout(
-                                          WorkspacePreset.custom.id,
-                                        ),
-                                  );
-                                },
-                                child: Padding(
-                                  padding: const EdgeInsets.all(2),
-                                  child: Icon(
-                                    LucideIcons.x,
-                                    size: 13,
-                                    color: c.dim,
-                                  ),
-                                ),
+                                icon: LucideIcons.trash2,
+                                tooltip: 'Delete',
+                                color: c.err,
+                                onTap: () => _deleteTile(bucket, tile.id),
                               ),
                             ],
                           ),
                         ),
                       ),
                     ),
-                  Expanded(
-                    key: ValueKey('body_slot_${tile.id}'),
-                    child: IgnorePointer(
-                      ignoring: _editMode,
-                      child: Opacity(
-                        opacity: _editMode ? 0.72 : 1.0,
-                        child: ClipRect(child: moduleBody),
+                  ),
+                ),
+              // Live colSpan×rowSpan readout badge while dragging or resizing.
+              if (isInteracting)
+                Positioned(
+                  top: 6,
+                  left: 6,
+                  child: IgnorePointer(
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 7,
+                        vertical: 3,
+                      ),
+                      decoration: BoxDecoration(
+                        color: c.accent,
+                        borderRadius: BorderRadius.circular(10),
+                      ),
+                      child: Text(
+                        '${displayTile.colSpan}×${displayTile.rowSpan}',
+                        style: TextStyle(
+                          fontSize: 11,
+                          fontWeight: FontWeight.w700,
+                          fontFeatures: const [FontFeature.tabularFigures()],
+                          color: c.onAccent,
+                        ),
                       ),
                     ),
                   ),
-                ],
-              ),
-              if (_editMode)
+                ),
+              // Touch-friendly bottom-right corner resize handle (28x28 visual, 40x40 hit target).
+              if (isSelected)
                 Positioned(
                   right: 0,
                   bottom: 0,
                   child: GestureDetector(
                     behavior: HitTestBehavior.opaque,
                     onPanStart: (_) {
+                      AppHaptics.selection();
                       setState(() {
                         _activeTileId = tile.id;
                         _dragOriginTile = tile;
                         _previewTile = tile;
+                        _previewDragTiles = null;
                         _dragAccum = Offset.zero;
                         _interactionBucket = bucket;
                         _isResizing = true;
@@ -1071,42 +1553,38 @@ class _ModularWorkspaceScreenState
                       final id = tile.id;
                       setState(_clearInteraction);
                       if (target != null && target != tile) {
-                        ref
-                            .read(workspaceLayoutProvider.notifier)
-                            .resizeTile(
-                              bucket,
-                              id,
-                              target.colSpan,
-                              target.rowSpan,
-                            );
-                        unawaited(
-                          ref
-                              .read(settingsProvider.notifier)
-                              .setExpandedPlayerLayout(
-                                WorkspacePreset.custom.id,
-                              ),
+                        _updateTileGeometry(
+                          bucket,
+                          id,
+                          colSpan: target.colSpan,
+                          rowSpan: target.rowSpan,
                         );
                       }
                     },
                     onPanCancel: () => setState(_clearInteraction),
                     child: MouseRegion(
                       cursor: SystemMouseCursors.resizeDownRight,
-                      child: Container(
-                        width: 22,
-                        height: 22,
-                        alignment: Alignment.bottomRight,
-                        padding: const EdgeInsets.all(3),
-                        decoration: BoxDecoration(
-                          color: c.elevated.withValues(alpha: 0.9),
-                          border: Border(
-                            top: BorderSide(color: c.accentLine),
-                            left: BorderSide(color: c.accentLine),
+                      child: SizedBox(
+                        width: 40,
+                        height: 40,
+                        child: Align(
+                          alignment: Alignment.bottomRight,
+                          child: Container(
+                            width: 28,
+                            height: 28,
+                            alignment: Alignment.center,
+                            decoration: BoxDecoration(
+                              color: c.accent,
+                              borderRadius: const BorderRadius.only(
+                                topLeft: Radius.circular(8),
+                              ),
+                            ),
+                            child: Icon(
+                              LucideIcons.moveDiagonal2,
+                              size: 14,
+                              color: c.onAccent,
+                            ),
                           ),
-                        ),
-                        child: Icon(
-                          LucideIcons.moveDiagonal2,
-                          size: 12,
-                          color: c.accent,
                         ),
                       ),
                     ),
@@ -1115,429 +1593,574 @@ class _ModularWorkspaceScreenState
             ],
           ),
         ),
+      );
+    }
+
+    return Positioned(
+      key: ValueKey('tile_${tile.id}'),
+      left: left,
+      top: top,
+      width: tileW,
+      height: tileH,
+      child: tileSurface,
+    );
+  }
+}
+
+class _TilePillAction extends StatelessWidget {
+  const _TilePillAction({
+    super.key,
+    required this.icon,
+    required this.tooltip,
+    required this.color,
+    required this.onTap,
+  });
+
+  final IconData icon;
+  final String tooltip;
+  final Color color;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return Tooltip(
+      message: tooltip,
+      child: InkWell(
+        borderRadius: BorderRadius.circular(12),
+        onTap: onTap,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
+          child: Icon(icon, size: 13, color: color),
+        ),
       ),
     );
   }
 }
 
-class _WorkspaceToolbar extends StatelessWidget {
-  const _WorkspaceToolbar({
-    required this.bucket,
-    required this.previewBucketOverride,
-    required this.onSelectPreviewBucket,
-    required this.layout,
-    required this.activeLayoutId,
-    required this.savedPresets,
+class _EditorTopBar extends StatelessWidget {
+  const _EditorTopBar({
+    required this.isDesktop,
     required this.editMode,
+    required this.presetName,
+    required this.editingPresetId,
+    required this.savedPresets,
+    required this.isDirty,
+    required this.bucket,
+    required this.canUndo,
+    required this.canRedo,
+    required this.desktopPanelOpen,
     required this.onBack,
-    required this.onSelectPresetId,
-    required this.onToggleEditMode,
-    required this.onAddModule,
-    required this.onSavePreset,
-    required this.onOpenShareImportDialog,
-    required this.onResetPreset,
+    required this.onSelectPreset,
+    required this.onSelectBucket,
+    required this.onUndo,
+    required this.onRedo,
+    required this.onTogglePreview,
+    required this.onEnterEditMode,
+    required this.onSave,
+    required this.onSaveAs,
+    required this.onImportExport,
+    required this.onToggleDesktopPanel,
   });
 
-  final WorkspaceAspectBucket bucket;
-  final WorkspaceAspectBucket? previewBucketOverride;
-  final ValueChanged<WorkspaceAspectBucket?> onSelectPreviewBucket;
-  final WorkspaceBucketLayout layout;
-  final String activeLayoutId;
-  final List<SavedPlayerLayoutPreset> savedPresets;
+  final bool isDesktop;
   final bool editMode;
-  final VoidCallback? onBack;
-  final ValueChanged<String> onSelectPresetId;
-  final VoidCallback onToggleEditMode;
-  final ValueChanged<WorkspaceModuleType> onAddModule;
-  final VoidCallback onSavePreset;
-  final VoidCallback onOpenShareImportDialog;
-  final VoidCallback onResetPreset;
+  final String presetName;
+  final String? editingPresetId;
+  final List<SavedPlayerLayoutPreset> savedPresets;
+  final bool isDirty;
+  final WorkspaceAspectBucket bucket;
+  final bool canUndo;
+  final bool canRedo;
+  final bool desktopPanelOpen;
+  final VoidCallback onBack;
+  final ValueChanged<SavedPlayerLayoutPreset> onSelectPreset;
+  final ValueChanged<WorkspaceAspectBucket> onSelectBucket;
+  final VoidCallback onUndo;
+  final VoidCallback onRedo;
+  final VoidCallback onTogglePreview;
+  final VoidCallback onEnterEditMode;
+  final VoidCallback onSave;
+  final VoidCallback onSaveAs;
+  final VoidCallback onImportExport;
+  final VoidCallback onToggleDesktopPanel;
 
   @override
   Widget build(BuildContext context) {
     final c = context.colors;
-    final sortedSavedPresets = sortSavedPlayerLayoutPresets(savedPresets);
-    final dropdownIds = <String>[
-      for (final preset in WorkspacePreset.builtInPresets) preset.id,
-      for (final saved in sortedSavedPresets) saved.id,
-      if (layout.preset == WorkspacePreset.custom ||
-          !WorkspacePreset.builtInPresets.any((p) => p.id == activeLayoutId) &&
-              !sortedSavedPresets.any((p) => p.id == activeLayoutId))
-        WorkspacePreset.custom.id,
-    ];
-    final selectedId = dropdownIds.contains(activeLayoutId)
-        ? activeLayoutId
-        : (dropdownIds.contains(layout.preset.id)
-              ? layout.preset.id
-              : WorkspacePreset.foobarStudio.id);
+    final sortedPresets = sortSavedPlayerLayoutPresets(savedPresets);
+
+    Widget titleChip = Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Flexible(
+          child: Text(
+            presetName,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: TextStyle(
+              fontSize: 13,
+              fontWeight: FontWeight.w600,
+              color: c.text,
+            ),
+          ),
+        ),
+        if (isDirty) ...[
+          const SizedBox(width: 5),
+          Container(
+            width: 7,
+            height: 7,
+            decoration: BoxDecoration(
+              color: c.accent,
+              shape: BoxShape.circle,
+            ),
+          ),
+        ],
+        if (sortedPresets.length > 1) ...[
+          const SizedBox(width: 3),
+          Icon(LucideIcons.chevronDown, size: 12, color: c.dim),
+        ],
+      ],
+    );
+
+    if (sortedPresets.length > 1) {
+      titleChip = PopupMenuButton<String>(
+        tooltip: 'Switch layout being edited',
+        color: c.elevated,
+        onSelected: (id) {
+          final target = sortedPresets.where((p) => p.id == id).firstOrNull;
+          if (target != null) onSelectPreset(target);
+        },
+        itemBuilder: (_) => [
+          for (final p in sortedPresets)
+            PopupMenuItem<String>(
+              value: p.id,
+              child: Row(
+                children: [
+                  Icon(
+                    p.id == editingPresetId
+                        ? LucideIcons.check
+                        : LucideIcons.layoutGrid,
+                    size: 13,
+                    color: p.id == editingPresetId ? c.accent : c.dim,
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      p.name,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: isSubLayoutName(p.name)
+                          ? TextStyle(fontSize: 12, color: c.dim)
+                          : TextStyle(fontSize: 12, color: c.text),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+        ],
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 6),
+          child: titleChip,
+        ),
+      );
+    }
 
     return Container(
-      height: 46,
+      height: 48,
+      padding: EdgeInsets.symmetric(horizontal: isDesktop ? 10 : 6),
       decoration: BoxDecoration(
         color: c.shellSurface,
         border: Border(bottom: BorderSide(color: c.line)),
       ),
-      padding: const EdgeInsets.symmetric(horizontal: 12),
-      child: LayoutBuilder(
-        builder: (context, constraints) {
-          final compact = constraints.maxWidth < 900;
-          return Row(
-            children: [
-              if (onBack != null) ...[
-                IconButton(
-                  tooltip: 'Back to Settings',
+      child: Row(
+        children: [
+          IconButton(
+            tooltip: 'Back',
+            visualDensity: VisualDensity.compact,
+            style: IconButton.styleFrom(
+              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+            ),
+            constraints: const BoxConstraints(minWidth: 30, minHeight: 30),
+            padding: EdgeInsets.zero,
+            onPressed: onBack,
+            icon: Icon(LucideIcons.arrowLeft, size: 17, color: c.text),
+          ),
+          const SizedBox(width: 4),
+          if (isDesktop)
+            Flexible(flex: 0, child: titleChip)
+          else
+            Expanded(child: titleChip),
+          const SizedBox(width: 6),
+          if (isDesktop) ...[
+            const Spacer(),
+            _DesktopBucketSegmented(
+              selected: bucket,
+              onSelect: onSelectBucket,
+            ),
+            const Spacer(),
+          ] else ...[
+            _MobileBucketPill(selected: bucket, onSelect: onSelectBucket),
+            const SizedBox(width: 2),
+          ],
+          if (!editMode)
+            FilledButton.tonalIcon(
+              key: const ValueKey('workspace_edit_button'),
+              style: FilledButton.styleFrom(
+                visualDensity: VisualDensity.compact,
+                padding: const EdgeInsets.symmetric(horizontal: 10),
+              ),
+              onPressed: onEnterEditMode,
+              icon: const Icon(LucideIcons.slidersHorizontal, size: 14),
+              label: const Text('Edit layout', style: TextStyle(fontSize: 12)),
+            )
+          else ...[
+            IconButton(
+              tooltip: 'Undo (Ctrl+Z)',
+              visualDensity: VisualDensity.compact,
+              style: IconButton.styleFrom(
+                tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+              ),
+              constraints: const BoxConstraints(minWidth: 28, minHeight: 28),
+              padding: EdgeInsets.zero,
+              onPressed: canUndo ? onUndo : null,
+              icon: Icon(
+                LucideIcons.undo2,
+                size: 15,
+                color: canUndo ? c.text : c.faint,
+              ),
+            ),
+            IconButton(
+              tooltip: 'Redo (Ctrl+Shift+Z)',
+              visualDensity: VisualDensity.compact,
+              style: IconButton.styleFrom(
+                tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+              ),
+              constraints: const BoxConstraints(minWidth: 28, minHeight: 28),
+              padding: EdgeInsets.zero,
+              onPressed: canRedo ? onRedo : null,
+              icon: Icon(
+                LucideIcons.redo2,
+                size: 15,
+                color: canRedo ? c.text : c.faint,
+              ),
+            ),
+            if (isDesktop) ...[
+              const SizedBox(width: 4),
+              OutlinedButton.icon(
+                style: OutlinedButton.styleFrom(
                   visualDensity: VisualDensity.compact,
-                  onPressed: onBack,
-                  icon: Icon(LucideIcons.arrowLeft, size: 16, color: c.text),
+                  padding: const EdgeInsets.symmetric(horizontal: 10),
+                  side: BorderSide(color: c.line),
+                  foregroundColor: c.text,
                 ),
-                const SizedBox(width: 4),
-              ],
-              if (!compact) ...[
-                Icon(LucideIcons.layoutGrid, size: 15, color: c.accent),
-                const SizedBox(width: 8),
-                Text(
-                  'Player Layout',
-                  style: TextStyle(
-                    fontSize: 13,
-                    fontWeight: FontWeight.w600,
-                    color: c.text,
-                  ),
+                onPressed: onTogglePreview,
+                icon: const Icon(LucideIcons.eye, size: 13),
+                label: const Text('Preview', style: TextStyle(fontSize: 12)),
+              ),
+              const SizedBox(width: 6),
+              FilledButton(
+                style: FilledButton.styleFrom(
+                  visualDensity: VisualDensity.compact,
+                  padding: const EdgeInsets.symmetric(horizontal: 12),
+                  backgroundColor: isDirty ? c.accent : c.elevated,
+                  foregroundColor: isDirty ? c.onAccent : c.text,
                 ),
-                const SizedBox(width: 10),
-                PopupMenuButton<String>(
-                  tooltip: 'Switch screen shape to edit (e.g. Phone on Desktop)',
-                  color: c.elevated,
-                  onSelected: (val) {
-                    if (val == 'auto') {
-                      onSelectPreviewBucket(null);
-                    } else {
-                      final target = WorkspaceAspectBucket.values.firstWhere(
-                        (b) => b.id == val,
-                        orElse: () => bucket,
-                      );
-                      onSelectPreviewBucket(target);
-                    }
-                  },
-                  itemBuilder: (_) => [
-                    PopupMenuItem<String>(
-                      value: 'auto',
-                      child: Row(
-                        children: [
-                          Icon(
-                            LucideIcons.monitorSmartphone,
-                            size: 14,
-                            color: previewBucketOverride == null
-                                ? c.accent
-                                : c.dim,
-                          ),
-                          const SizedBox(width: 8),
-                          const Text('Auto (This Window)'),
-                        ],
-                      ),
-                    ),
-                    const PopupMenuDivider(),
-                    for (final b in WorkspaceAspectBucket.values)
-                      PopupMenuItem<String>(
-                        value: b.id,
-                        child: Row(
-                          children: [
-                            Icon(
-                              switch (b) {
-                                WorkspaceAspectBucket.portrait =>
-                                  LucideIcons.smartphone,
-                                WorkspaceAspectBucket.square =>
-                                  LucideIcons.tablet,
-                                WorkspaceAspectBucket.landscape =>
-                                  LucideIcons.monitor,
-                                WorkspaceAspectBucket.ultrawide =>
-                                  LucideIcons.tv,
-                              },
-                              size: 14,
-                              color: previewBucketOverride == b
-                                  ? c.accent
-                                  : c.dim,
-                            ),
-                            const SizedBox(width: 8),
-                            Text('${b.label} (${b.gridBadge})'),
-                          ],
-                        ),
-                      ),
-                  ],
-                  child: Container(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 7,
-                      vertical: 3,
-                    ),
-                    decoration: BoxDecoration(
-                      border: Border.all(
-                        color: previewBucketOverride != null
-                            ? c.accent
-                            : c.line,
-                      ),
-                      borderRadius: BorderRadius.circular(4),
-                    ),
-                    child: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Text(
-                          previewBucketOverride == null
-                              ? '${bucket.label} ${bucket.gridBadge}'
-                              : 'Preview: ${bucket.label} ${bucket.gridBadge}',
-                          style: TextStyle(
-                            fontSize: 10,
-                            fontWeight: FontWeight.w500,
-                            color: previewBucketOverride != null
-                                ? c.accent
-                                : c.dim,
-                          ),
-                        ),
-                        const SizedBox(width: 3),
-                        Icon(LucideIcons.chevronDown, size: 11, color: c.dim),
-                      ],
-                    ),
-                  ),
-                ),
-                const SizedBox(width: 10),
-              ],
-              DropdownButtonHideUnderline(
-                child: DropdownButton<String>(
-                  key: const ValueKey('workspace_preset_dropdown'),
-                  value: selectedId,
-                  isDense: true,
-                  dropdownColor: c.elevated,
-                  style: TextStyle(
-                    fontSize: 12,
-                    fontWeight: FontWeight.w500,
-                    color: c.text,
-                  ),
-                  items: [
-                    for (final preset in WorkspacePreset.builtInPresets)
-                      DropdownMenuItem<String>(
-                        value: preset.id,
-                        child: Text(preset.label),
-                      ),
-                    for (final saved in sortedSavedPresets)
-                      DropdownMenuItem<String>(
-                        value: saved.id,
-                        child: Text(
-                          saved.name,
-                          style: isSubLayoutName(saved.name)
-                              ? TextStyle(color: c.dim)
-                              : null,
-                        ),
-                      ),
-                    if (dropdownIds.contains(WorkspacePreset.custom.id))
-                      const DropdownMenuItem<String>(
-                        value: 'custom',
-                        child: Text('Custom'),
-                      ),
-                  ],
-                  onChanged: (value) {
-                    if (value != null && value != WorkspacePreset.custom.id) {
-                      onSelectPresetId(value);
-                    }
-                  },
+                onPressed: onSave,
+                child: const Text(
+                  'Save',
+                  style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600),
                 ),
               ),
-              const SizedBox(width: 8),
-              Expanded(
-                child: Align(
-                  alignment: Alignment.centerRight,
-                  child: SingleChildScrollView(
-                    scrollDirection: Axis.horizontal,
-                    child: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        if (!editMode)
-                          OutlinedButton.icon(
-                            key: const ValueKey('workspace_edit_button'),
-                            style: OutlinedButton.styleFrom(
-                              visualDensity: VisualDensity.compact,
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 10,
-                                vertical: 6,
-                              ),
-                              side: BorderSide(color: c.line),
-                              foregroundColor: c.text,
-                            ),
-                            onPressed: onToggleEditMode,
-                            icon: const Icon(
-                              LucideIcons.slidersHorizontal,
-                              size: 14,
-                            ),
-                            label: const Text(
-                              'Edit layout',
-                              style: TextStyle(fontSize: 12),
-                            ),
-                          )
-                        else ...[
-                          PopupMenuButton<WorkspaceModuleType>(
-                            key: const ValueKey('workspace_add_module_button'),
-                            tooltip: 'Add module',
-                            color: c.elevated,
-                            onSelected: onAddModule,
-                            itemBuilder: (_) => [
-                              for (final type in WorkspaceModuleType.values)
-                                PopupMenuItem<WorkspaceModuleType>(
-                                  value: type,
-                                  child: Row(
-                                    children: [
-                                      Icon(
-                                        type.icon,
-                                        size: 15,
-                                        color: c.accent,
-                                      ),
-                                      const SizedBox(width: 8),
-                                      Flexible(
-                                        child: Text(
-                                          type.label,
-                                          maxLines: 1,
-                                          overflow: TextOverflow.ellipsis,
-                                          style: TextStyle(
-                                            fontSize: 12,
-                                            color: c.text,
-                                          ),
-                                        ),
-                                      ),
-                                    ],
-                                  ),
-                                ),
-                            ],
-                          child: Container(
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 9,
-                              vertical: 6,
-                            ),
-                            decoration: BoxDecoration(
-                              border: Border.all(color: c.line),
-                              borderRadius: BorderRadius.circular(6),
-                            ),
-                            child: Row(
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                Icon(LucideIcons.plus, size: 13, color: c.text),
-                                const SizedBox(width: 4),
-                                Text(
-                                  compact ? 'Add' : 'Add module',
-                                  style: TextStyle(
-                                    fontSize: 12,
-                                    fontWeight: FontWeight.w500,
-                                    color: c.text,
-                                  ),
-                                ),
-                              ],
-                            ),
-                          ),
-                        ),
-                        const SizedBox(width: 6),
-                        if (!compact) ...[
-                          TextButton.icon(
-                            style: TextButton.styleFrom(
-                              visualDensity: VisualDensity.compact,
-                              foregroundColor: c.dim,
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 8,
-                              ),
-                            ),
-                            onPressed: onSavePreset,
-                            icon: const Icon(LucideIcons.bookmarkPlus, size: 13),
-                            label: const Text(
-                              'Save',
-                              style: TextStyle(fontSize: 12),
-                            ),
-                          ),
-                          TextButton.icon(
-                            style: TextButton.styleFrom(
-                              visualDensity: VisualDensity.compact,
-                              foregroundColor: c.dim,
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 8,
-                              ),
-                            ),
-                            onPressed: onOpenShareImportDialog,
-                            icon: const Icon(LucideIcons.clipboardCopy, size: 13),
-                            label: const Text(
-                              'Share',
-                              style: TextStyle(fontSize: 12),
-                            ),
-                          ),
-                          TextButton.icon(
-                            style: TextButton.styleFrom(
-                              visualDensity: VisualDensity.compact,
-                              foregroundColor: c.dim,
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 8,
-                              ),
-                            ),
-                            onPressed: onResetPreset,
-                            icon: const Icon(LucideIcons.rotateCcw, size: 13),
-                            label: const Text(
-                              'Reset',
-                              style: TextStyle(fontSize: 12),
-                            ),
-                          ),
-                        ] else ...[
-                          IconButton(
-                            tooltip: 'Save preset',
-                            visualDensity: VisualDensity.compact,
-                            onPressed: onSavePreset,
-                            icon: Icon(
-                              LucideIcons.bookmarkPlus,
-                              size: 15,
-                              color: c.dim,
-                            ),
-                          ),
-                          IconButton(
-                            tooltip: 'Export / Import Base64',
-                            visualDensity: VisualDensity.compact,
-                            onPressed: onOpenShareImportDialog,
-                            icon: Icon(
-                              LucideIcons.clipboardCopy,
-                              size: 15,
-                              color: c.dim,
-                            ),
-                          ),
-                          IconButton(
-                            tooltip: 'Reset preset',
-                            visualDensity: VisualDensity.compact,
-                            onPressed: onResetPreset,
-                            icon: Icon(
-                              LucideIcons.rotateCcw,
-                              size: 15,
-                              color: c.dim,
-                            ),
-                          ),
-                        ],
-                        const SizedBox(width: 6),
-                        FilledButton(
-                          key: const ValueKey('workspace_done_button'),
-                          style: FilledButton.styleFrom(
-                            visualDensity: VisualDensity.compact,
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 12,
-                              vertical: 6,
-                            ),
-                            backgroundColor: c.accent,
-                            foregroundColor: c.onAccent,
-                          ),
-                          onPressed: onToggleEditMode,
-                          child: const Text(
-                            'Done',
-                            style: TextStyle(
-                              fontSize: 12,
-                              fontWeight: FontWeight.w600,
-                            ),
-                          ),
-                        ),
-                        ],
-                      ],
-                    ),
-                  ),
+            ] else ...[
+              IconButton(
+                tooltip: 'Live Preview',
+                visualDensity: VisualDensity.compact,
+                style: IconButton.styleFrom(
+                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                ),
+                constraints: const BoxConstraints(minWidth: 28, minHeight: 28),
+                padding: EdgeInsets.zero,
+                onPressed: onTogglePreview,
+                icon: Icon(LucideIcons.eye, size: 15, color: c.text),
+              ),
+              const SizedBox(width: 2),
+              FilledButton(
+                style: FilledButton.styleFrom(
+                  visualDensity: VisualDensity.compact,
+                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                  padding: const EdgeInsets.symmetric(horizontal: 9),
+                  minimumSize: const Size(0, 28),
+                  backgroundColor: isDirty ? c.accent : c.elevated,
+                  foregroundColor: isDirty ? c.onAccent : c.text,
+                ),
+                onPressed: onSave,
+                child: const Text(
+                  'Save',
+                  style: TextStyle(fontSize: 11, fontWeight: FontWeight.w600),
                 ),
               ),
             ],
-          );
-        },
+            PopupMenuButton<String>(
+              tooltip: 'More options',
+              color: c.elevated,
+              padding: EdgeInsets.zero,
+              constraints: const BoxConstraints(minWidth: 160),
+              onSelected: (val) {
+                switch (val) {
+                  case 'save_as':
+                    onSaveAs();
+                  case 'import_export':
+                    onImportExport();
+                }
+              },
+              itemBuilder: (_) => const [
+                PopupMenuItem<String>(
+                  value: 'save_as',
+                  child: Row(
+                    children: [
+                      Icon(LucideIcons.bookmarkPlus, size: 14),
+                      SizedBox(width: 8),
+                      Text('Save As…', style: TextStyle(fontSize: 12)),
+                    ],
+                  ),
+                ),
+                PopupMenuItem<String>(
+                  value: 'import_export',
+                  child: Row(
+                    children: [
+                      Icon(LucideIcons.arrowLeftRight, size: 14),
+                      SizedBox(width: 8),
+                      Text('Export / Import', style: TextStyle(fontSize: 12)),
+                    ],
+                  ),
+                ),
+              ],
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 6),
+                child: Icon(LucideIcons.ellipsisVertical, size: 16, color: c.dim),
+              ),
+            ),
+            if (isDesktop && !desktopPanelOpen)
+              IconButton(
+                tooltip: 'Show inspector panel',
+                visualDensity: VisualDensity.compact,
+                constraints: const BoxConstraints(minWidth: 30, minHeight: 30),
+                padding: EdgeInsets.zero,
+                onPressed: onToggleDesktopPanel,
+                icon: Icon(LucideIcons.panelRightOpen, size: 15, color: c.dim),
+              ),
+          ],
+        ],
+      ),
+    );
+  }
+}
+
+class _DesktopBucketSegmented extends StatelessWidget {
+  const _DesktopBucketSegmented({
+    required this.selected,
+    required this.onSelect,
+  });
+
+  final WorkspaceAspectBucket selected;
+  final ValueChanged<WorkspaceAspectBucket> onSelect;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.colors;
+    return Container(
+      height: 32,
+      padding: const EdgeInsets.all(2),
+      decoration: BoxDecoration(
+        color: c.bg,
+        borderRadius: BorderRadius.circular(AppTokens.radiusSm),
+        border: Border.all(color: c.line),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          for (final b in WorkspaceAspectBucket.values)
+            InkWell(
+              borderRadius: BorderRadius.circular(AppTokens.radiusSm - 2),
+              onTap: () => onSelect(b),
+              child: Container(
+                padding: const EdgeInsets.symmetric(horizontal: 9),
+                alignment: Alignment.center,
+                decoration: BoxDecoration(
+                  color: selected == b ? c.elevated : Colors.transparent,
+                  borderRadius: BorderRadius.circular(AppTokens.radiusSm - 2),
+                ),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(
+                      editorBucketIcon(b),
+                      size: 13,
+                      color: selected == b ? c.accent : c.dim,
+                    ),
+                    const SizedBox(width: 5),
+                    Text(
+                      editorBucketShortLabel(b),
+                      style: TextStyle(
+                        fontSize: 11,
+                        fontWeight: selected == b
+                            ? FontWeight.w600
+                            : FontWeight.w500,
+                        color: selected == b ? c.text : c.dim,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+}
+
+class _MobileBucketPill extends StatelessWidget {
+  const _MobileBucketPill({
+    required this.selected,
+    required this.onSelect,
+  });
+
+  final WorkspaceAspectBucket selected;
+  final ValueChanged<WorkspaceAspectBucket> onSelect;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.colors;
+    return PopupMenuButton<WorkspaceAspectBucket>(
+      tooltip: 'Switch screen size bucket',
+      color: c.elevated,
+      onSelected: onSelect,
+      itemBuilder: (_) => [
+        for (final b in WorkspaceAspectBucket.values)
+          PopupMenuItem<WorkspaceAspectBucket>(
+            value: b,
+            child: Row(
+              children: [
+                Icon(
+                  editorBucketIcon(b),
+                  size: 14,
+                  color: selected == b ? c.accent : c.dim,
+                ),
+                const SizedBox(width: 8),
+                Text(
+                  '${editorBucketShortLabel(b)} (${b.gridBadge})',
+                  style: TextStyle(
+                    fontSize: 12,
+                    fontWeight: selected == b
+                        ? FontWeight.w600
+                        : FontWeight.w400,
+                    color: selected == b ? c.accent : c.text,
+                  ),
+                ),
+              ],
+            ),
+          ),
+      ],
+      child: Container(
+        height: 28,
+        padding: const EdgeInsets.symmetric(horizontal: 7),
+        decoration: BoxDecoration(
+          color: c.bg,
+          borderRadius: BorderRadius.circular(14),
+          border: Border.all(color: c.line),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(editorBucketIcon(selected), size: 12, color: c.accent),
+            const SizedBox(width: 4),
+            Text(
+              editorBucketShortLabel(selected),
+              style: TextStyle(
+                fontSize: 11,
+                fontWeight: FontWeight.w600,
+                color: c.text,
+              ),
+            ),
+            const SizedBox(width: 2),
+            Icon(LucideIcons.chevronDown, size: 11, color: c.dim),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _MobileEditorBottomBar extends StatelessWidget {
+  const _MobileEditorBottomBar({
+    required this.selectedTile,
+    required this.onAddModule,
+    required this.onInspectSelected,
+    required this.onDeleteSelected,
+  });
+
+  final WorkspaceTile? selectedTile;
+  final VoidCallback onAddModule;
+  final VoidCallback? onInspectSelected;
+  final VoidCallback? onDeleteSelected;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.colors;
+    return Container(
+      height: 52,
+      padding: const EdgeInsets.symmetric(horizontal: 10),
+      decoration: BoxDecoration(
+        color: c.shellSurface,
+        border: Border(top: BorderSide(color: c.line)),
+      ),
+      child: Row(
+        children: [
+          FilledButton.tonalIcon(
+            style: FilledButton.styleFrom(
+              visualDensity: VisualDensity.compact,
+              padding: const EdgeInsets.symmetric(horizontal: 12),
+            ),
+            onPressed: onAddModule,
+            icon: const Icon(LucideIcons.plus, size: 14),
+            label: const Text('Add module', style: TextStyle(fontSize: 12)),
+          ),
+          const SizedBox(width: 8),
+          Expanded(
+            child: OutlinedButton.icon(
+              style: OutlinedButton.styleFrom(
+                visualDensity: VisualDensity.compact,
+                side: BorderSide(
+                  color: selectedTile != null ? c.accentLine : c.line,
+                ),
+                foregroundColor: selectedTile != null ? c.text : c.faint,
+              ),
+              onPressed: onInspectSelected,
+              icon: Icon(
+                selectedTile?.type.icon ?? LucideIcons.slidersHorizontal,
+                size: 14,
+                color: selectedTile != null ? c.accent : c.faint,
+              ),
+              label: Text(
+                selectedTile != null
+                    ? 'Inspect ${selectedTile!.type.label}'
+                    : 'Tap a tile to inspect',
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(fontSize: 12),
+              ),
+            ),
+          ),
+          if (onDeleteSelected != null) ...[
+            const SizedBox(width: 4),
+            IconButton(
+              tooltip: 'Delete selected tile',
+              visualDensity: VisualDensity.compact,
+              onPressed: onDeleteSelected,
+              icon: Icon(LucideIcons.trash2, size: 16, color: c.err),
+            ),
+          ],
+        ],
       ),
     );
   }
@@ -1590,25 +2213,40 @@ class _WorkspaceModuleBody extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final artFit = tile.config['artFit'] is String
+        ? tile.config['artFit'] as String
+        : 'contain';
     switch (tile.type) {
       case WorkspaceModuleType.artwork:
-        return _ArtworkModule(titleStyle: tile.titleStyle);
+        return _ArtworkModule(
+          titleStyle: tile.titleStyle,
+          artFit: artFit,
+        );
       case WorkspaceModuleType.transport:
-        return const _TransportModule();
+        return _TransportModule(compactControls: tile.compactControls);
       case WorkspaceModuleType.queue:
-        return const _QueueModule();
+        return _QueueModule(
+          showHeader: tile.showHeader,
+          compactRows: tile.compactRows,
+        );
       case WorkspaceModuleType.lyrics:
         return _LyricsModule(lyricsOnly: tile.lyricsOnly);
       case WorkspaceModuleType.visualizer:
-        return const _VisualizerModule();
+        return _VisualizerModule(showHeader: tile.showHeader);
       case WorkspaceModuleType.equalizer:
-        return const _EqualizerModule();
+        return _EqualizerModule(
+          showHeader: tile.showHeader,
+          compactControls: tile.compactControls,
+        );
       case WorkspaceModuleType.audioSpecs:
-        return const _AudioSpecsModule();
+        return _AudioSpecsModule(
+          showHeader: tile.showHeader,
+          compactRows: tile.compactRows,
+        );
       case WorkspaceModuleType.sessions:
-        return const _SessionsModule();
+        return _SessionsModule(showHeader: tile.showHeader);
       case WorkspaceModuleType.library:
-        return const _LibraryModule();
+        return _LibraryModule(compactRows: tile.compactRows);
       case WorkspaceModuleType.layoutSwitch:
         return _LayoutSwitchModule(
           tile: tile,
@@ -1617,17 +2255,6 @@ class _WorkspaceModuleBody extends StatelessWidget {
     }
   }
 }
-
-const Map<String, IconData> _layoutButtonIcons = <String, IconData>{
-  'layers': LucideIcons.layers,
-  'back': LucideIcons.undo2,
-  'mic': LucideIcons.micVocal,
-  'sliders': LucideIcons.slidersVertical,
-  'disc': LucideIcons.disc3,
-  'list': LucideIcons.listMusic,
-  'wave': LucideIcons.audioWaveform,
-  'grid': LucideIcons.layoutGrid,
-};
 
 class _LayoutSwitchModule extends ConsumerWidget {
   const _LayoutSwitchModule({
@@ -1653,7 +2280,7 @@ class _LayoutSwitchModule extends ConsumerWidget {
               : 'Back ${tile.backSteps}')
         : playerLayoutLabel(targetId, savedPresets: savedPresets);
     final label = tile.buttonLabel.isNotEmpty ? tile.buttonLabel : defaultLabel;
-    final icon = _layoutButtonIcons[tile.buttonIcon] ?? LucideIcons.layers;
+    final icon = kLayoutButtonIcons[tile.buttonIcon] ?? LucideIcons.layers;
 
     return LayoutBuilder(
       builder: (context, constraints) {
@@ -1752,9 +2379,13 @@ class _PanelHeader extends StatelessWidget {
 // ---------------------------------------------------------------------------
 
 class _ArtworkModule extends ConsumerWidget {
-  const _ArtworkModule({this.titleStyle = 'below'});
+  const _ArtworkModule({
+    this.titleStyle = 'below',
+    this.artFit = 'contain',
+  });
 
   final String titleStyle;
+  final String artFit;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -1796,6 +2427,19 @@ class _ArtworkModule extends ConsumerWidget {
 
         // Cover-only mode (either configured or tiny tile).
         if (titleStyle == 'hidden' || h < 76 || w < 110) {
+          if (artFit == 'cover') {
+            final artSize = math.max(w, h);
+            return ClipRect(
+              child: FittedBox(
+                fit: BoxFit.cover,
+                child: CoverArtView(
+                  coverIdOrUrl: track.coverArt,
+                  size: artSize,
+                  radius: 0,
+                ),
+              ),
+            );
+          }
           final artSize = math.max(24.0, math.min(w, h) - 12);
           return Center(
             child: CoverArtView(
@@ -2074,7 +2718,9 @@ class _ArtworkModule extends ConsumerWidget {
 // ---------------------------------------------------------------------------
 
 class _TransportModule extends ConsumerStatefulWidget {
-  const _TransportModule();
+  const _TransportModule({this.compactControls = false});
+
+  final bool compactControls;
 
   @override
   ConsumerState<_TransportModule> createState() => _TransportModuleState();
@@ -2105,9 +2751,9 @@ class _TransportModuleState extends ConsumerState<_TransportModule> {
       builder: (context, constraints) {
         final w = constraints.maxWidth;
         final h = constraints.maxHeight;
-        final showShuffleRepeat = w >= 220;
+        final showShuffleRepeat = !widget.compactControls && w >= 220;
         final showScrubber = h >= 100;
-        final showVolume = h >= 175 && w >= 180;
+        final showVolume = !widget.compactControls && h >= 175 && w >= 180;
 
         Widget playButton({double size = 36}) => InkWell(
           borderRadius: BorderRadius.circular(size),
@@ -2309,7 +2955,13 @@ class _TransportModuleState extends ConsumerState<_TransportModule> {
 // ---------------------------------------------------------------------------
 
 class _QueueModule extends ConsumerWidget {
-  const _QueueModule();
+  const _QueueModule({
+    this.showHeader = true,
+    this.compactRows = false,
+  });
+
+  final bool showHeader;
+  final bool compactRows;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -2319,13 +2971,13 @@ class _QueueModule extends ConsumerWidget {
 
     return LayoutBuilder(
       builder: (context, constraints) {
-        final showHeader = constraints.maxHeight >= 76;
-        final compactRow = constraints.maxWidth < 210;
+        final effectiveShowHeader = showHeader && constraints.maxHeight >= 76;
+        final compactRow = compactRows || constraints.maxWidth < 210;
 
         return Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            if (showHeader)
+            if (effectiveShowHeader)
               _PanelHeader(
                 title: 'QUEUE (${queue.items.length})',
                 icon: LucideIcons.listMusic,
@@ -2477,7 +3129,9 @@ class _LyricsModule extends StatelessWidget {
 // ---------------------------------------------------------------------------
 
 class _VisualizerModule extends ConsumerStatefulWidget {
-  const _VisualizerModule();
+  const _VisualizerModule({this.showHeader = true});
+
+  final bool showHeader;
 
   @override
   ConsumerState<_VisualizerModule> createState() => _VisualizerModuleState();
@@ -2649,7 +3303,7 @@ class _VisualizerModuleState extends ConsumerState<_VisualizerModule>
 
     return LayoutBuilder(
       builder: (context, constraints) {
-        final showHeader = constraints.maxHeight >= 80;
+        final showHeader = widget.showHeader && constraints.maxHeight >= 80;
         final barsToDraw = (constraints.maxWidth / 10).floor().clamp(8, 32);
 
         return Column(
@@ -2751,7 +3405,13 @@ class _SpectrumPainter extends CustomPainter {
 // ---------------------------------------------------------------------------
 
 class _EqualizerModule extends ConsumerWidget {
-  const _EqualizerModule();
+  const _EqualizerModule({
+    this.showHeader = true,
+    this.compactControls = false,
+  });
+
+  final bool showHeader;
+  final bool compactControls;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -2763,9 +3423,9 @@ class _EqualizerModule extends ConsumerWidget {
       builder: (context, constraints) {
         final w = constraints.maxWidth;
         final h = constraints.maxHeight;
-        final showPresetBar = h >= 115;
-        final showFreqLabels = h >= 135;
-        final showGainLabels = h >= 185 && w >= 280;
+        final showPresetBar = showHeader && h >= 115;
+        final showFreqLabels = !compactControls && h >= 135;
+        final showGainLabels = !compactControls && h >= 185 && w >= 280;
 
         return Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -2908,7 +3568,13 @@ class _EqualizerModule extends ConsumerWidget {
 // ---------------------------------------------------------------------------
 
 class _AudioSpecsModule extends ConsumerWidget {
-  const _AudioSpecsModule();
+  const _AudioSpecsModule({
+    this.showHeader = true,
+    this.compactRows = false,
+  });
+
+  final bool showHeader;
+  final bool compactRows;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -2958,7 +3624,7 @@ class _AudioSpecsModule extends ConsumerWidget {
       builder: (context, constraints) {
         final h = constraints.maxHeight;
 
-        if (h < 105) {
+        if (compactRows || h < 105) {
           return Center(
             child: SingleChildScrollView(
               scrollDirection: Axis.horizontal,
@@ -3000,10 +3666,11 @@ class _AudioSpecsModule extends ConsumerWidget {
         return Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            const _PanelHeader(
-              title: 'AUDIO SPECS',
-              icon: LucideIcons.activity,
-            ),
+            if (showHeader)
+              const _PanelHeader(
+                title: 'AUDIO SPECS',
+                icon: LucideIcons.activity,
+              ),
             Expanded(
               child: ListView.separated(
                 padding: const EdgeInsets.symmetric(
@@ -3084,7 +3751,9 @@ class _SpecPill extends StatelessWidget {
 // ---------------------------------------------------------------------------
 
 class _SessionsModule extends ConsumerWidget {
-  const _SessionsModule();
+  const _SessionsModule({this.showHeader = true});
+
+  final bool showHeader;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -3146,10 +3815,11 @@ class _SessionsModule extends ConsumerWidget {
         return Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            const _PanelHeader(
-              title: 'SESSIONS & OUTPUTS',
-              icon: LucideIcons.monitorSpeaker,
-            ),
+            if (showHeader)
+              const _PanelHeader(
+                title: 'SESSIONS & OUTPUTS',
+                icon: LucideIcons.monitorSpeaker,
+              ),
             Expanded(
               child: SingleChildScrollView(
                 padding: const EdgeInsets.all(10),
@@ -3245,7 +3915,9 @@ class _SessionsModule extends ConsumerWidget {
 enum _LibraryTab { albums, artists, tracks }
 
 class _LibraryModule extends ConsumerStatefulWidget {
-  const _LibraryModule();
+  const _LibraryModule({this.compactRows = false});
+
+  final bool compactRows;
 
   @override
   ConsumerState<_LibraryModule> createState() => _LibraryModuleState();
@@ -3298,7 +3970,7 @@ class _LibraryModuleState extends ConsumerState<_LibraryModule> {
     return LayoutBuilder(
       builder: (context, constraints) {
         final showTabs = constraints.maxHeight >= 115;
-        final compactRow = constraints.maxWidth < 210;
+        final compactRow = widget.compactRows || constraints.maxWidth < 210;
 
         return Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -3762,32 +4434,49 @@ Future<SavedPlayerLayoutPreset?> showSavePlayerLayoutPresetDialog(
   return result;
 }
 
-/// Dialog to export the active (or specified) player layout as a clipboard-safe
-/// base64 string, or import a base64 / JSON preset from the clipboard.
+/// 2-tab dialog to export the active (or specified) player layout as a
+/// clipboard-safe base64 bundle, or import a base64 / JSON layout with live
+/// decoded preview.
 Future<SavedPlayerLayoutPreset?> showImportExportPlayerLayoutDialog(
   BuildContext context,
   WidgetRef ref, {
   String? savedPresetId,
   String? exportName,
+  Map<WorkspaceAspectBucket, WorkspaceBucketLayout>? draftBuckets,
 }) async {
+  final layoutState = ref.read(workspaceLayoutProvider);
   final notifier = ref.read(workspaceLayoutProvider.notifier);
   final activeId = ref.read(settingsProvider).expandedPlayerLayout;
   final effectiveSavedId =
       savedPresetId ?? (isSavedPlayerLayoutId(activeId) ? activeId : null);
-  final effectiveName = exportName ??
+  final effectiveName =
+      exportName ??
       (effectiveSavedId != null
-          ? ref
-                .read(workspaceLayoutProvider)
-                .savedPresetById(effectiveSavedId)
-                ?.name
-          : playerLayoutLabel(activeId));
-  final exportedBase64 = notifier.exportPresetBase64(
-    savedPresetId: effectiveSavedId,
-    name: effectiveName,
-  );
+          ? layoutState.savedPresetById(effectiveSavedId)?.name
+          : playerLayoutLabel(activeId)) ??
+      'Custom Layout';
 
-  final controller = TextEditingController(text: exportedBase64);
-  String? errorText;
+  final String exportedBase64;
+  if (draftBuckets != null && draftBuckets.isNotEmpty) {
+    exportedBase64 = encodePlayerLayoutPresetBase64(
+      name: effectiveName,
+      layoutsByBucket: draftBuckets,
+      rootPresetId: effectiveSavedId,
+      allSavedPresets: layoutState.savedPresets,
+    );
+  } else {
+    exportedBase64 = notifier.exportPresetBase64(
+      savedPresetId: effectiveSavedId,
+      name: effectiveName,
+    );
+  }
+  final exportBundle = decodePlayerLayoutPresetBundleBase64(exportedBase64);
+
+  final importController = TextEditingController();
+  var activeTab = 0; // 0 = Export, 1 = Import
+  var copied = false;
+  String? importError;
+  DecodedPlayerLayoutBundle? decodedPreview;
   SavedPlayerLayoutPreset? imported;
 
   await showDialog<void>(
@@ -3795,119 +4484,397 @@ Future<SavedPlayerLayoutPreset?> showImportExportPlayerLayoutDialog(
     builder: (ctx) => StatefulBuilder(
       builder: (ctx, setDialogState) {
         final c = ctx.colors;
+
+        void updateImportText(String raw) {
+          final trimmed = raw.trim();
+          if (trimmed.isEmpty) {
+            setDialogState(() {
+              decodedPreview = null;
+              importError = null;
+            });
+            return;
+          }
+          final bundle = decodePlayerLayoutPresetBundleBase64(trimmed);
+          setDialogState(() {
+            decodedPreview = bundle;
+            importError = bundle == null
+                ? 'Invalid layout code — paste a valid base64 or JSON layout.'
+                : null;
+          });
+        }
+
+        Widget bucketSummaryRow(SavedPlayerLayoutPreset preset) {
+          return Wrap(
+            spacing: 6,
+            runSpacing: 4,
+            children: [
+              for (final b in WorkspaceAspectBucket.values)
+                Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 7,
+                    vertical: 3,
+                  ),
+                  decoration: BoxDecoration(
+                    color: c.bg,
+                    borderRadius: BorderRadius.circular(4),
+                    border: Border.all(color: c.line),
+                  ),
+                  child: Text(
+                    '${editorBucketShortLabel(b)}: ${preset.layoutFor(b).tiles.length}',
+                    style: TextStyle(fontSize: 10, color: c.dim),
+                  ),
+                ),
+            ],
+          );
+        }
+
         return AlertDialog(
           backgroundColor: c.elevated,
           title: Row(
             children: [
-              Icon(LucideIcons.clipboardCopy, size: 18, color: c.accent),
+              Icon(LucideIcons.arrowLeftRight, size: 18, color: c.accent),
               const SizedBox(width: 8),
               const Expanded(
                 child: Text(
-                  'Export / Import Player Layout',
+                  'Export / Import Layout',
                   style: TextStyle(fontSize: 16),
                 ),
               ),
             ],
           ),
           content: SizedBox(
-            width: 500,
+            width: 480,
             child: Column(
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                Text(
-                  'Copy the base64 code below to share or back up this layout, or paste a base64 layout code from your clipboard to import it as a preset.',
-                  style: TextStyle(fontSize: 12, color: c.dim),
-                ),
-                const SizedBox(height: 10),
-                TextField(
-                  controller: controller,
-                  maxLines: 6,
-                  minLines: 4,
-                  style: TextStyle(
-                    fontFamily: 'monospace',
-                    fontSize: 11,
-                    color: c.text,
+                // 2-tab segmented switcher
+                Container(
+                  height: 34,
+                  padding: const EdgeInsets.all(2),
+                  decoration: BoxDecoration(
+                    color: c.bg,
+                    borderRadius: BorderRadius.circular(AppTokens.radiusSm),
+                    border: Border.all(color: c.line),
                   ),
-                  decoration: InputDecoration(
-                    filled: true,
-                    fillColor: c.bg,
-                    border: OutlineInputBorder(
-                      borderSide: BorderSide(color: c.line),
-                    ),
-                    enabledBorder: OutlineInputBorder(
-                      borderSide: BorderSide(color: c.line),
-                    ),
-                    errorText: errorText,
+                  child: Row(
+                    children: [
+                      for (final tab in const [
+                        (0, 'Export', LucideIcons.upload),
+                        (1, 'Import', LucideIcons.download),
+                      ])
+                        Expanded(
+                          child: InkWell(
+                            borderRadius: BorderRadius.circular(
+                              AppTokens.radiusSm - 2,
+                            ),
+                            onTap: () =>
+                                setDialogState(() => activeTab = tab.$1),
+                            child: Container(
+                              alignment: Alignment.center,
+                              decoration: BoxDecoration(
+                                color: activeTab == tab.$1
+                                    ? c.elevated
+                                    : Colors.transparent,
+                                borderRadius: BorderRadius.circular(
+                                  AppTokens.radiusSm - 2,
+                                ),
+                              ),
+                              child: Row(
+                                mainAxisAlignment: MainAxisAlignment.center,
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  Icon(
+                                    tab.$3,
+                                    size: 13,
+                                    color: activeTab == tab.$1
+                                        ? c.accent
+                                        : c.dim,
+                                  ),
+                                  const SizedBox(width: 6),
+                                  Text(
+                                    tab.$2,
+                                    style: TextStyle(
+                                      fontSize: 12,
+                                      fontWeight: activeTab == tab.$1
+                                          ? FontWeight.w600
+                                          : FontWeight.w500,
+                                      color: activeTab == tab.$1
+                                          ? c.text
+                                          : c.dim,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ),
+                        ),
+                    ],
                   ),
                 ),
+                const SizedBox(height: 12),
+
+                if (activeTab == 0) ...[
+                  // Export tab
+                  Container(
+                    padding: const EdgeInsets.all(10),
+                    decoration: BoxDecoration(
+                      color: c.bg,
+                      borderRadius: BorderRadius.circular(AppTokens.radiusSm),
+                      border: Border.all(color: c.line),
+                    ),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Row(
+                          children: [
+                            Icon(
+                              LucideIcons.layoutGrid,
+                              size: 14,
+                              color: c.accent,
+                            ),
+                            const SizedBox(width: 6),
+                            Expanded(
+                              child: Text(
+                                effectiveName,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                  fontSize: 13,
+                                  fontWeight: FontWeight.w600,
+                                  color: c.text,
+                                ),
+                              ),
+                            ),
+                            if ((exportBundle?.dependencies.length ?? 0) > 0)
+                              Container(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 6,
+                                  vertical: 2,
+                                ),
+                                decoration: BoxDecoration(
+                                  color: c.accentDim.withValues(alpha: 0.45),
+                                  borderRadius: BorderRadius.circular(10),
+                                ),
+                                child: Text(
+                                  '+${exportBundle!.dependencies.length} sub-layout${exportBundle.dependencies.length == 1 ? '' : 's'}',
+                                  style: TextStyle(
+                                    fontSize: 10,
+                                    fontWeight: FontWeight.w600,
+                                    color: c.accent,
+                                  ),
+                                ),
+                              ),
+                          ],
+                        ),
+                        if (exportBundle != null) ...[
+                          const SizedBox(height: 8),
+                          bucketSummaryRow(exportBundle.primary),
+                        ],
+                      ],
+                    ),
+                  ),
+                  const SizedBox(height: 10),
+                  Container(
+                    padding: const EdgeInsets.all(10),
+                    constraints: const BoxConstraints(maxHeight: 110),
+                    decoration: BoxDecoration(
+                      color: c.bg,
+                      borderRadius: BorderRadius.circular(AppTokens.radiusSm),
+                      border: Border.all(color: c.line),
+                    ),
+                    child: SingleChildScrollView(
+                      child: SelectableText(
+                        exportedBase64,
+                        style: TextStyle(
+                          fontFamily: 'monospace',
+                          fontSize: 10,
+                          color: c.dim,
+                        ),
+                      ),
+                    ),
+                  ),
+                ] else ...[
+                  // Import tab
+                  Row(
+                    children: [
+                      Expanded(
+                        child: Text(
+                          'Paste a Kikite base64 or JSON layout code below.',
+                          style: TextStyle(fontSize: 12, color: c.dim),
+                        ),
+                      ),
+                      TextButton.icon(
+                        style: TextButton.styleFrom(
+                          visualDensity: VisualDensity.compact,
+                        ),
+                        onPressed: () async {
+                          final data = await Clipboard.getData(
+                            Clipboard.kTextPlain,
+                          );
+                          if (!ctx.mounted) return;
+                          final text = data?.text?.trim() ?? '';
+                          if (text.isEmpty) {
+                            setDialogState(
+                              () => importError = 'Clipboard is empty.',
+                            );
+                            return;
+                          }
+                          importController.text = text;
+                          updateImportText(text);
+                        },
+                        icon: const Icon(LucideIcons.clipboardPaste, size: 14),
+                        label: const Text(
+                          'Paste',
+                          style: TextStyle(fontSize: 12),
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 6),
+                  TextField(
+                    controller: importController,
+                    maxLines: 4,
+                    minLines: 3,
+                    onChanged: updateImportText,
+                    style: TextStyle(
+                      fontFamily: 'monospace',
+                      fontSize: 11,
+                      color: c.text,
+                    ),
+                    decoration: InputDecoration(
+                      hintText: '$kPlayerLayoutBase64Prefix...',
+                      filled: true,
+                      fillColor: c.bg,
+                      border: OutlineInputBorder(
+                        borderSide: BorderSide(color: c.line),
+                      ),
+                      enabledBorder: OutlineInputBorder(
+                        borderSide: BorderSide(color: c.line),
+                      ),
+                      errorText: importError,
+                    ),
+                  ),
+                  if (decodedPreview != null) ...[
+                    const SizedBox(height: 10),
+                    Container(
+                      padding: const EdgeInsets.all(10),
+                      decoration: BoxDecoration(
+                        color: c.accentDim.withValues(alpha: 0.2),
+                        borderRadius: BorderRadius.circular(AppTokens.radiusSm),
+                        border: Border.all(color: c.accentLine),
+                      ),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Row(
+                            children: [
+                              Icon(
+                                LucideIcons.circleCheck,
+                                size: 15,
+                                color: c.accent,
+                              ),
+                              const SizedBox(width: 6),
+                              Expanded(
+                                child: Text(
+                                  decodedPreview!.primary.name,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(
+                                    fontSize: 13,
+                                    fontWeight: FontWeight.w600,
+                                    color: c.text,
+                                  ),
+                                ),
+                              ),
+                              if (decodedPreview!.dependencies.isNotEmpty)
+                                Container(
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 6,
+                                    vertical: 2,
+                                  ),
+                                  decoration: BoxDecoration(
+                                    color: c.elevated,
+                                    borderRadius: BorderRadius.circular(10),
+                                    border: Border.all(color: c.accentLine),
+                                  ),
+                                  child: Text(
+                                    '+${decodedPreview!.dependencies.length} bundled sub-layout${decodedPreview!.dependencies.length == 1 ? '' : 's'}',
+                                    style: TextStyle(
+                                      fontSize: 10,
+                                      fontWeight: FontWeight.w600,
+                                      color: c.accent,
+                                    ),
+                                  ),
+                                ),
+                            ],
+                          ),
+                          const SizedBox(height: 8),
+                          bucketSummaryRow(decodedPreview!.primary),
+                        ],
+                      ),
+                    ),
+                  ],
+                ],
               ],
             ),
           ),
           actions: [
-            TextButton.icon(
-              onPressed: () {
-                unawaited(
-                  Clipboard.setData(ClipboardData(text: exportedBase64)),
-                );
-                ScaffoldMessenger.maybeOf(context)?.showSnackBar(
-                  const SnackBar(
-                    content: Text('Layout base64 copied to clipboard'),
-                  ),
-                );
-              },
-              icon: const Icon(LucideIcons.copy, size: 15),
-              label: const Text('Copy Base64'),
-            ),
-            TextButton.icon(
-              onPressed: () async {
-                final data = await Clipboard.getData(Clipboard.kTextPlain);
-                if (!ctx.mounted) return;
-                final text = data?.text?.trim() ?? '';
-                if (text.isEmpty) {
-                  setDialogState(() => errorText = 'Clipboard is empty.');
-                  return;
-                }
-                controller.text = text;
-                setDialogState(() => errorText = null);
-              },
-              icon: const Icon(LucideIcons.clipboardPaste, size: 15),
-              label: const Text('Paste'),
-            ),
             TextButton(
               onPressed: () => Navigator.of(ctx).pop(),
-              child: const Text('Cancel'),
+              child: const Text('Close'),
             ),
-            FilledButton(
-              onPressed: () {
-                final saved = ref
-                    .read(workspaceLayoutProvider.notifier)
-                    .importPresetBase64(controller.text);
-                if (saved != null) {
-                  imported = saved;
+            if (activeTab == 0)
+              FilledButton.icon(
+                onPressed: () {
+                  AppHaptics.selection();
                   unawaited(
-                    ref
-                        .read(settingsProvider.notifier)
-                        .setExpandedPlayerLayout(saved.id),
+                    Clipboard.setData(ClipboardData(text: exportedBase64)),
                   );
-                  Navigator.of(ctx).pop();
+                  setDialogState(() => copied = true);
                   ScaffoldMessenger.maybeOf(context)?.showSnackBar(
-                    SnackBar(content: Text('Imported preset "${saved.name}"')),
+                    const SnackBar(
+                      content: Text('Layout base64 copied to clipboard'),
+                    ),
                   );
-                } else {
-                  setDialogState(() {
-                    errorText =
-                        'Invalid layout code — paste a valid base64 or JSON layout.';
-                  });
-                }
-              },
-              child: const Text('Import'),
-            ),
+                },
+                icon: Icon(
+                  copied ? LucideIcons.check : LucideIcons.copy,
+                  size: 15,
+                ),
+                label: Text(copied ? 'Copied' : 'Copy Base64'),
+              )
+            else
+              FilledButton.icon(
+                onPressed: decodedPreview == null
+                    ? null
+                    : () {
+                        final saved = ref
+                            .read(workspaceLayoutProvider.notifier)
+                            .importPresetBase64(importController.text);
+                        if (saved != null) {
+                          imported = saved;
+                          Navigator.of(ctx).pop();
+                          ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+                            SnackBar(
+                              content: Text('Imported "${saved.name}"'),
+                            ),
+                          );
+                        } else {
+                          setDialogState(() {
+                            importError =
+                                'Failed to import layout. Check the code and try again.';
+                          });
+                        }
+                      },
+                icon: const Icon(LucideIcons.download, size: 15),
+                label: const Text('Confirm Import'),
+              ),
           ],
         );
       },
     ),
   );
-  controller.dispose();
+  importController.dispose();
   return imported;
 }

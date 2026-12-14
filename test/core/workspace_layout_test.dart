@@ -255,6 +255,7 @@ void main() {
     Widget buildHarness({
       required AppDatabase db,
       required FakePlayerService fakePlayer,
+      String? editingPresetId,
     }) {
       return ProviderScope(
         overrides: [
@@ -263,7 +264,9 @@ void main() {
         ],
         child: MaterialApp(
           theme: buildAppTheme(AppThemeMode.dark, AppAccent.teal),
-          home: const Scaffold(body: ModularWorkspaceScreen()),
+          home: Scaffold(
+            body: ModularWorkspaceScreen(editingPresetId: editingPresetId),
+          ),
         ),
       );
     }
@@ -276,11 +279,17 @@ void main() {
         final fakePlayer = FakePlayerService();
         addTearDown(fakePlayer.dispose);
 
-        tester.view.physicalSize = const Size(1280, 800);
+        tester.view.physicalSize = const Size(1440, 800);
         tester.view.devicePixelRatio = 1.0;
         addTearDown(tester.view.resetPhysicalSize);
 
-        await tester.pumpWidget(buildHarness(db: db, fakePlayer: fakePlayer));
+        await tester.pumpWidget(
+          buildHarness(
+            db: db,
+            fakePlayer: fakePlayer,
+            editingPresetId: 'saved:preset_foobar_studio',
+          ),
+        );
         await tester.pumpAndSettle();
 
         expect(find.byType(ModularWorkspaceScreen), findsOneWidget);
@@ -289,37 +298,41 @@ void main() {
         // Enter Edit mode.
         await tester.tap(find.byKey(const ValueKey('workspace_edit_button')));
         await tester.pumpAndSettle();
-        expect(find.text('Done'), findsOneWidget);
+        expect(find.text('Preview'), findsOneWidget);
+        expect(find.text('Save'), findsOneWidget);
 
-        // Remove one tile (foobar_library on landscape).
+        // Select one tile (foobar_library on landscape) to reveal its floating action pill, then remove it.
+        await tester.tap(find.byKey(const ValueKey('tile_l_foobar_library')));
+        await tester.pumpAndSettle();
         final removeLib = find.byKey(const ValueKey('remove_l_foobar_library'));
         expect(removeLib, findsOneWidget);
         await tester.tap(removeLib);
         await tester.pumpAndSettle();
         expect(find.byKey(const ValueKey('tile_l_foobar_library')), findsNothing);
 
-        // Add Equalizer module via "+ Add module" menu.
-        await tester.tap(
-          find.byKey(const ValueKey('workspace_add_module_button')),
-        );
+        // Undo restores the removed tile.
+        await tester.tap(find.byTooltip('Undo (Ctrl+Z)'));
         await tester.pumpAndSettle();
-        await tester.tap(find.text('10-Band Equalizer').last);
-        await tester.pumpAndSettle();
-        expect(find.text('10-Band Equalizer'), findsOneWidget);
+        expect(find.byKey(const ValueKey('tile_l_foobar_library')), findsOneWidget);
 
-        // Switch preset to Minimal.
-        await tester.tap(
-          find.byKey(const ValueKey('workspace_preset_dropdown')),
-        );
+        // Redo removes it again.
+        await tester.tap(find.byTooltip('Redo (Ctrl+Shift+Z)'));
         await tester.pumpAndSettle();
-        await tester.tap(find.text('Minimal').last);
-        await tester.pumpAndSettle();
-        expect(find.byKey(const ValueKey('tile_l_min_artwork')), findsOneWidget);
+        expect(find.byKey(const ValueKey('tile_l_foobar_library')), findsNothing);
 
-        // Exit Edit mode.
-        await tester.tap(find.byKey(const ValueKey('workspace_done_button')));
+        // Add Equalizer module from the desktop Modules palette.
+        await tester.tap(find.text('Modules'));
         await tester.pumpAndSettle();
-        expect(find.text('Edit layout'), findsOneWidget);
+        await tester.tap(find.text('10-Band Equalizer').first);
+        await tester.pumpAndSettle();
+
+        // Toggle live Preview mode.
+        await tester.tap(find.text('Preview'));
+        await tester.pumpAndSettle();
+        expect(find.text('Exit Preview'), findsOneWidget);
+        await tester.tap(find.text('Exit Preview'));
+        await tester.pumpAndSettle();
+        expect(find.text('Save'), findsOneWidget);
       },
     );
 
@@ -652,5 +665,374 @@ void main() {
       expect(isSubLayoutName('_Lyrics'), isTrue);
       expect(isSubLayoutName('Main'), isFalse);
     });
+  });
+
+  group('Unified seeded defaults, CRUD, and smart grid helpers', () {
+    test(
+      'defaultSeededPlayerLayoutPresets contains all 8 starter presets with valid non-overlapping tiles across all buckets',
+      () {
+        final seeded = defaultSeededPlayerLayoutPresets();
+        expect(
+          seeded.map((p) => (p.id, p.name)).toList(),
+          equals([
+            ('saved:preset_foobar_studio', 'Studio'),
+            ('saved:preset_streamline', 'Streamline'),
+            ('saved:preset_pocket', 'Pocket'),
+            ('saved:preset_deck', 'Deck'),
+            ('saved:preset_minimal', 'Minimal'),
+            ('saved:preset_audio_engineer', 'Audio Engineer'),
+            ('saved:preset_lyrics_focus', '_Lyrics'),
+            ('saved:preset_queue_view', '_Queue'),
+          ]),
+        );
+
+        for (final preset in seeded) {
+          for (final bucket in WorkspaceAspectBucket.values) {
+            final layout = preset.layoutsByBucket[bucket];
+            expect(
+              layout,
+              isNotNull,
+              reason: '${preset.id} missing ${bucket.id}',
+            );
+            final tiles = layout!.tiles;
+            expect(tiles, isNotEmpty);
+            for (var i = 0; i < tiles.length; i++) {
+              final a = tiles[i];
+              expect(
+                a.isWithinBounds(cols: bucket.cols, rows: bucket.rows),
+                isTrue,
+                reason: '${preset.id}/${bucket.id} tile ${a.id} out of bounds',
+              );
+              for (var j = i + 1; j < tiles.length; j++) {
+                expect(
+                  a.overlaps(tiles[j]),
+                  isFalse,
+                  reason:
+                      '${preset.id}/${bucket.id} tiles ${a.id} and ${tiles[j].id} overlap',
+                );
+              }
+            }
+          }
+        }
+      },
+    );
+
+    test(
+      'seeds defaults once on legacy unseeded state and never re-adds deleted defaults',
+      () async {
+        final db = AppDatabase(NativeDatabase.memory());
+        addTearDown(db.close);
+
+        // Simulate legacy stored JSON without seededDefaults flag and with 1 custom preset.
+        final customPreset = SavedPlayerLayoutPreset(
+          id: 'saved:my_custom',
+          name: 'My Custom',
+          layoutsByBucket: WorkspaceLayoutState.defaults(
+            loaded: true,
+          ).layoutsByBucket,
+        );
+        final legacyState = WorkspaceLayoutState(
+          layoutsByBucket: WorkspaceLayoutState.defaults(
+            loaded: true,
+          ).layoutsByBucket,
+          savedPresets: [customPreset],
+          loaded: true,
+          seededDefaults: false,
+        );
+        await db.setSetting(
+          kWorkspaceLayoutsByAspectKey,
+          encodeLayoutsByAspectJson(legacyState),
+        );
+
+        final container = ProviderContainer(
+          overrides: [appDatabaseProvider.overrideWithValue(db)],
+        );
+        addTearDown(container.dispose);
+
+        container.listen(workspaceLayoutProvider, (_, _) {});
+        await Future<void>.delayed(const Duration(milliseconds: 30));
+
+        final afterSeed = container.read(workspaceLayoutProvider);
+        expect(afterSeed.seededDefaults, isTrue);
+        expect(afterSeed.savedPresets.any((p) => p.id == 'saved:my_custom'), isTrue);
+        expect(
+          afterSeed.savedPresets.any((p) => p.id == 'saved:preset_foobar_studio'),
+          isTrue,
+        );
+        expect(
+          afterSeed.savedPresets.any((p) => p.id == 'saved:preset_queue_view'),
+          isTrue,
+        );
+
+        // Delete a seeded preset and verify it stays deleted after reload.
+        final deleted = container
+            .read(workspaceLayoutProvider.notifier)
+            .deleteSavedPreset('saved:preset_foobar_studio');
+        expect(deleted, isTrue);
+        await Future<void>.delayed(const Duration(milliseconds: 30));
+
+        final container2 = ProviderContainer(
+          overrides: [appDatabaseProvider.overrideWithValue(db)],
+        );
+        addTearDown(container2.dispose);
+        container2.listen(workspaceLayoutProvider, (_, _) {});
+        await Future<void>.delayed(const Duration(milliseconds: 30));
+
+        final reloaded = container2.read(workspaceLayoutProvider);
+        expect(reloaded.seededDefaults, isTrue);
+        expect(
+          reloaded.savedPresets.any((p) => p.id == 'saved:preset_foobar_studio'),
+          isFalse,
+        );
+      },
+    );
+
+    test(
+      'restoreDefaultPresets restores only missing defaults without overwriting edited ones',
+      () async {
+        final db = AppDatabase(NativeDatabase.memory());
+        addTearDown(db.close);
+        final container = ProviderContainer(
+          overrides: [appDatabaseProvider.overrideWithValue(db)],
+        );
+        addTearDown(container.dispose);
+
+        container.listen(workspaceLayoutProvider, (_, _) {});
+        await Future<void>.delayed(const Duration(milliseconds: 20));
+
+        final notifier = container.read(workspaceLayoutProvider.notifier);
+
+        // Edit Studio in place with custom single-tile landscape layout.
+        final editedLandscape = const WorkspaceBucketLayout(
+          preset: WorkspacePreset.custom,
+          tiles: <WorkspaceTile>[
+            WorkspaceTile(
+              id: 'custom_art_only',
+              type: WorkspaceModuleType.artwork,
+              col: 0,
+              row: 0,
+              colSpan: 12,
+              rowSpan: 8,
+            ),
+          ],
+        );
+        expect(
+          notifier.updateSavedPreset(
+            'saved:preset_foobar_studio',
+            buckets: {WorkspaceAspectBucket.landscape: editedLandscape},
+          ),
+          isTrue,
+        );
+
+        // Delete two defaults.
+        expect(notifier.deleteSavedPreset('saved:preset_minimal'), isTrue);
+        expect(notifier.deleteSavedPreset('saved:preset_queue_view'), isTrue);
+
+        // Restore defaults -> only the 2 missing ones should be restored.
+        final count = notifier.restoreDefaultPresets();
+        expect(count, 2);
+
+        final state = container.read(workspaceLayoutProvider);
+        expect(state.savedPresetById('saved:preset_minimal'), isNotNull);
+        expect(state.savedPresetById('saved:preset_queue_view'), isNotNull);
+        // Studio must keep our user edit intact!
+        final studio = state.savedPresetById('saved:preset_foobar_studio')!;
+        expect(
+          studio.layoutFor(WorkspaceAspectBucket.landscape).tiles.single.id,
+          'custom_art_only',
+        );
+      },
+    );
+
+    test(
+      'createLayoutPreset (regular & _ sub-layout) and updateSavedPreset persist cleanly',
+      () async {
+        final db = AppDatabase(NativeDatabase.memory());
+        addTearDown(db.close);
+        final container = ProviderContainer(
+          overrides: [appDatabaseProvider.overrideWithValue(db)],
+        );
+        addTearDown(container.dispose);
+
+        container.listen(workspaceLayoutProvider, (_, _) {});
+        await Future<void>.delayed(const Duration(milliseconds: 20));
+
+        final notifier = container.read(workspaceLayoutProvider.notifier);
+
+        // Regular blank starter layout.
+        final regular = notifier.createLayoutPreset(name: 'Night Desk');
+        expect(regular.name, 'Night Desk');
+        expect(isSubLayoutName(regular.name), isFalse);
+        for (final bucket in WorkspaceAspectBucket.values) {
+          final tiles = regular.layoutFor(bucket).tiles;
+          expect(tiles.length, 2);
+          expect(
+            tiles.map((t) => t.type).toSet(),
+            equals({WorkspaceModuleType.artwork, WorkspaceModuleType.transport}),
+          );
+        }
+
+        // Sub-layout automatically gets _ prefix when omitted.
+        final sub = notifier.createLayoutPreset(
+          name: 'Mini Queue',
+          isSubLayout: true,
+        );
+        expect(sub.name, '_Mini Queue');
+        expect(isSubLayoutName(sub.name), isTrue);
+
+        // Update in-place name and landscape bucket.
+        const updatedLandscape = WorkspaceBucketLayout(
+          preset: WorkspacePreset.custom,
+          tiles: <WorkspaceTile>[
+            WorkspaceTile(
+              id: 'updated_queue',
+              type: WorkspaceModuleType.queue,
+              col: 0,
+              row: 0,
+              colSpan: 12,
+              rowSpan: 8,
+            ),
+          ],
+        );
+        expect(
+          notifier.updateSavedPreset(
+            sub.id,
+            name: '_Big Queue',
+            buckets: {WorkspaceAspectBucket.landscape: updatedLandscape},
+          ),
+          isTrue,
+        );
+        await Future<void>.delayed(const Duration(milliseconds: 30));
+
+        // Verify persistence in a fresh container.
+        final container2 = ProviderContainer(
+          overrides: [appDatabaseProvider.overrideWithValue(db)],
+        );
+        addTearDown(container2.dispose);
+        container2.listen(workspaceLayoutProvider, (_, _) {});
+        await Future<void>.delayed(const Duration(milliseconds: 30));
+
+        final reloadedSub = container2
+            .read(workspaceLayoutProvider)
+            .savedPresetById(sub.id);
+        expect(reloadedSub, isNotNull);
+        expect(reloadedSub!.name, '_Big Queue');
+        expect(
+          reloadedSub.layoutFor(WorkspaceAspectBucket.landscape).tiles.single.id,
+          'updated_queue',
+        );
+      },
+    );
+
+    test('swapOrMoveTile swaps two tiles cleanly and avoids overlaps', () {
+      const bucket = WorkspaceAspectBucket.landscape; // 12x8
+      const left = WorkspaceTile(
+        id: 'left',
+        type: WorkspaceModuleType.artwork,
+        col: 0,
+        row: 0,
+        colSpan: 4,
+        rowSpan: 4,
+      );
+      const right = WorkspaceTile(
+        id: 'right',
+        type: WorkspaceModuleType.queue,
+        col: 4,
+        row: 0,
+        colSpan: 4,
+        rowSpan: 4,
+      );
+
+      // Same-size swap.
+      final swapped = swapOrMoveTile(
+        const [left, right],
+        'left',
+        4,
+        0,
+        bucket,
+      );
+      final newLeft = swapped.firstWhere((t) => t.id == 'left');
+      final newRight = swapped.firstWhere((t) => t.id == 'right');
+      expect(newLeft.col, 4);
+      expect(newLeft.row, 0);
+      expect(newRight.col, 0);
+      expect(newRight.row, 0);
+      expect(newLeft.overlaps(newRight), isFalse);
+
+      // Different-size rectangle swap on a full 12x8 grid.
+      const narrow = WorkspaceTile(
+        id: 'narrow',
+        type: WorkspaceModuleType.artwork,
+        col: 0,
+        row: 0,
+        colSpan: 4,
+        rowSpan: 8,
+      );
+      const wide = WorkspaceTile(
+        id: 'wide',
+        type: WorkspaceModuleType.lyrics,
+        col: 4,
+        row: 0,
+        colSpan: 8,
+        rowSpan: 8,
+      );
+      final rectSwapped = swapOrMoveTile(
+        const [narrow, wide],
+        'narrow',
+        6,
+        0,
+        bucket,
+      );
+      final newNarrow = rectSwapped.firstWhere((t) => t.id == 'narrow');
+      final newWide = rectSwapped.firstWhere((t) => t.id == 'wide');
+      expect(newNarrow.overlaps(newWide), isFalse);
+      expect(newNarrow.col, 4);
+      expect(newNarrow.colSpan, 8);
+      expect(newWide.col, 0);
+      expect(newWide.colSpan, 4);
+    });
+
+    test(
+      'addModuleMakingRoom splits largest non-layoutSwitch tile on a full grid and supports replaceTileId',
+      () {
+        const bucket = WorkspaceAspectBucket.landscape; // 12x8
+        final fullTiles = presetTilesFor(WorkspacePreset.minimal, bucket);
+        // Minimal landscape is 100% full: artwork 7x5, transport 7x3, queue 5x8 (area 40).
+        final afterSplit = addModuleMakingRoom(
+          fullTiles,
+          WorkspaceModuleType.visualizer,
+          bucket,
+        );
+        expect(afterSplit, isNotNull);
+        expect(afterSplit!.length, fullTiles.length + 1);
+        expect(
+          afterSplit.any((t) => t.type == WorkspaceModuleType.visualizer),
+          isTrue,
+        );
+        // Every tile must be in-bounds and non-overlapping.
+        for (var i = 0; i < afterSplit.length; i++) {
+          final a = afterSplit[i];
+          expect(a.isWithinBounds(cols: bucket.cols, rows: bucket.rows), isTrue);
+          for (var j = i + 1; j < afterSplit.length; j++) {
+            expect(a.overlaps(afterSplit[j]), isFalse);
+          }
+        }
+
+        // Replacing a specific tile on a full grid.
+        final afterReplace = addModuleMakingRoom(
+          fullTiles,
+          WorkspaceModuleType.equalizer,
+          bucket,
+          replaceTileId: 'l_min_queue',
+        );
+        expect(afterReplace, isNotNull);
+        expect(afterReplace!.length, fullTiles.length);
+        expect(afterReplace.any((t) => t.id == 'l_min_queue'), isFalse);
+        expect(
+          afterReplace.any((t) => t.type == WorkspaceModuleType.equalizer),
+          isTrue,
+        );
+      },
+    );
   });
 }
