@@ -218,6 +218,7 @@ class SharedSession {
     this.playing = false,
     this.positionMs = 0,
     this.positionUpdatedAtMs = 0,
+    this.startAtMs = 0,
     this.shuffle = false,
     this.repeatMode = 'off',
     this.devices = const [],
@@ -240,6 +241,7 @@ class SharedSession {
   final bool playing;
   final int positionMs;
   final int positionUpdatedAtMs;
+  final int startAtMs;
   final bool shuffle;
   final String repeatMode;
   final List<SessionDevice> devices;
@@ -291,11 +293,22 @@ class SharedSession {
     if (!playing) {
       return positionMs < 0 ? 0 : positionMs;
     }
-    final elapsed = estimatedServerNowMs - positionUpdatedAtMs;
+    if (startAtMs > 0 && estimatedServerNowMs < startAtMs) {
+      return positionMs < 0 ? 0 : positionMs;
+    }
+    final anchor = startAtMs > 0 ? startAtMs : positionUpdatedAtMs;
+    if (anchor <= 0) {
+      return positionMs < 0 ? 0 : positionMs;
+    }
+    final elapsed = estimatedServerNowMs - anchor;
     final clampedElapsed = elapsed < 0 ? 0 : elapsed;
     final pos = positionMs + clampedElapsed;
     return pos < 0 ? 0 : pos;
   }
+
+  /// Computes the projected playback position at [nowMs] (UTC unix ms, defaults to now).
+  int projectedPositionMs({int? nowMs}) =>
+      livePositionMs(nowMs ?? DateTime.now().toUtc().millisecondsSinceEpoch);
 
   factory SharedSession.fromJson(Map<String, dynamic> json) {
     final rawQueue = json['queue'] as List<dynamic>? ?? const [];
@@ -316,6 +329,7 @@ class SharedSession {
       playing: json['playing'] == true,
       positionMs: _asInt(json['positionMs']),
       positionUpdatedAtMs: _asInt(json['positionUpdatedAtMs']),
+      startAtMs: _asInt(json['startAtMs']),
       shuffle: json['shuffle'] == true,
       repeatMode: _asString(json['repeatMode']).isEmpty
           ? 'off'
@@ -345,6 +359,7 @@ class SharedSession {
     'playing': playing,
     'positionMs': positionMs,
     'positionUpdatedAtMs': positionUpdatedAtMs,
+    'startAtMs': startAtMs,
     'shuffle': shuffle,
     'repeatMode': repeatMode,
     'devices': [for (final d in devices) d.toJson()],
@@ -368,6 +383,7 @@ class SharedSession {
     bool? playing,
     int? positionMs,
     int? positionUpdatedAtMs,
+    int? startAtMs,
     bool? shuffle,
     String? repeatMode,
     List<SessionDevice>? devices,
@@ -389,6 +405,7 @@ class SharedSession {
     playing: playing ?? this.playing,
     positionMs: positionMs ?? this.positionMs,
     positionUpdatedAtMs: positionUpdatedAtMs ?? this.positionUpdatedAtMs,
+    startAtMs: startAtMs ?? this.startAtMs,
     shuffle: shuffle ?? this.shuffle,
     repeatMode: repeatMode ?? this.repeatMode,
     devices: devices ?? this.devices,
@@ -414,6 +431,7 @@ class SharedSession {
         other.playing == playing &&
         other.positionMs == positionMs &&
         other.positionUpdatedAtMs == positionUpdatedAtMs &&
+        other.startAtMs == startAtMs &&
         other.shuffle == shuffle &&
         other.repeatMode == repeatMode &&
         other.createdAtMs == createdAtMs &&
@@ -426,7 +444,7 @@ class SharedSession {
   }
 
   @override
-  int get hashCode => Object.hash(
+  int get hashCode => Object.hashAll([
     id,
     name,
     ownerUsername,
@@ -439,6 +457,7 @@ class SharedSession {
     playing,
     positionMs,
     positionUpdatedAtMs,
+    startAtMs,
     shuffle,
     repeatMode,
     Object.hashAll(devices),
@@ -447,7 +466,7 @@ class SharedSession {
     remoteServer,
     isFederated,
     remoteDeviceCount,
-  );
+  ]);
 }
 
 /// Response from `GET /rest/onzoku/sessions`.

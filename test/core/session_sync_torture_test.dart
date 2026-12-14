@@ -41,6 +41,7 @@ SharedSession _makeSession({
   required bool playing,
   required int positionMs,
   required int positionUpdatedAtMs,
+  int startAtMs = 0,
   required bool shuffle,
   required String repeatMode,
   bool isOutputActive = true,
@@ -56,6 +57,7 @@ SharedSession _makeSession({
   playing: playing,
   positionMs: positionMs,
   positionUpdatedAtMs: positionUpdatedAtMs,
+  startAtMs: startAtMs,
   shuffle: shuffle,
   repeatMode: repeatMode,
   devices: [
@@ -86,6 +88,7 @@ Map<String, dynamic> _sessionToJson(SharedSession s) => {
   'playing': s.playing,
   'positionMs': s.positionMs,
   'positionUpdatedAtMs': s.positionUpdatedAtMs,
+  'startAtMs': s.startAtMs,
   'shuffle': s.shuffle,
   'repeatMode': s.repeatMode,
   'devices': [
@@ -770,6 +773,467 @@ void main() {
         await ctrl.sendHeartbeat();
         expect(ctrl.state.isInSession, isFalse);
         expect(leftCalled, isTrue);
+
+        ctrl.dispose();
+        await sseController.close();
+        client.close();
+      },
+    );
+
+    test(
+      'SharedSession.projectedPositionMs holds positionMs during startAtMs pre-roll and advances once startAtMs is reached',
+      () {
+        final json = _sessionToJson(
+          _makeSession(
+            revision: 3,
+            queue: const ['t1'],
+            currentIndex: 0,
+            playing: true,
+            positionMs: 12000,
+            positionUpdatedAtMs: 1000000,
+            startAtMs: 1000500,
+            shuffle: false,
+            repeatMode: 'off',
+          ),
+        );
+        final parsed = SharedSession.fromJson(json);
+        expect(parsed.startAtMs, 1000500);
+
+        // Before startAtMs (pre-roll window): holds positionMs steady.
+        expect(parsed.projectedPositionMs(nowMs: 1000100), 12000);
+        expect(parsed.projectedPositionMs(nowMs: 1000499), 12000);
+
+        // At and after startAtMs: advances from startAtMs anchor.
+        expect(parsed.projectedPositionMs(nowMs: 1000500), 12000);
+        expect(parsed.projectedPositionMs(nowMs: 1000850), 12350);
+
+        // Paused session ignores startAtMs elapsed time.
+        final paused = parsed.copyWith(playing: false);
+        expect(paused.projectedPositionMs(nowMs: 1005000), 12000);
+
+        // Fallback to positionUpdatedAtMs when startAtMs == 0.
+        final legacy = parsed.copyWith(startAtMs: 0);
+        expect(legacy.projectedPositionMs(nowMs: 1000400), 12400);
+      },
+    );
+
+    test(
+      'Scheduled start primes paused at positionMs and only plays once startAtMs is reached',
+      () async {
+        final sseController = StreamController<SessionSseEvent>.broadcast();
+        final server = _onzokuServer();
+        final player = _FakePlayerService();
+        final sentCommands = <String>[];
+
+        final now0 = DateTime.now().toUtc().millisecondsSinceEpoch;
+        final initialSession = _makeSession(
+          revision: 1,
+          queue: const ['t1', 't2'],
+          currentIndex: 0,
+          playing: false,
+          positionMs: 5000,
+          positionUpdatedAtMs: now0,
+          shuffle: false,
+          repeatMode: 'off',
+        );
+
+        final mockHttp = MockClient((req) async {
+          if (req.url.path.endsWith('/rest/onzoku/sessions/join')) {
+            return http.Response(
+              jsonEncode({
+                'session': _sessionToJson(initialSession),
+                'serverNowMs': DateTime.now().toUtc().millisecondsSinceEpoch,
+              }),
+              200,
+            );
+          }
+          if (req.url.path.endsWith('/rest/onzoku/sessions/command')) {
+            final body = jsonDecode(req.body) as Map<String, dynamic>;
+            sentCommands.add(body['command']?.toString() ?? '');
+            return http.Response(
+              jsonEncode({
+                'session': _sessionToJson(initialSession),
+                'serverNowMs': DateTime.now().toUtc().millisecondsSinceEpoch,
+              }),
+              200,
+            );
+          }
+          return http.Response('{}', 404);
+        });
+
+        final client = SubsonicClient(server, httpClient: mockHttp);
+        final sessionCtrl = SharedSessionController(
+          getServer: () => server,
+          getClient: () => client,
+          isOnline: () => true,
+          getAudioOutputs: () => const [],
+          getActiveOutputId: () => 'auto',
+          deviceId: 'dev-local',
+          deviceName: 'Linux Desktop',
+          platform: 'linux',
+          openEvents: (_, _, _) => sseController.stream,
+        );
+        sessionCtrl.cacheTracks(const [
+          Track(id: 't1', title: 'Track 1', duration: 240),
+          Track(id: 't2', title: 'Track 2', duration: 240),
+        ]);
+
+        final playback = PlaybackController(
+          player: player,
+          getServer: () => server,
+          getClient: () => client,
+          getQualityPreset: () => AudioQualityPreset.max,
+          getReplayGainMode: () => ReplayGainMode.off,
+          getGaplessEnabled: () => true,
+        );
+        playback.attachSharedSession(sessionCtrl);
+
+        await sessionCtrl.joinSession(joinCode: 'TRT123');
+        expect(player.playing, isFalse);
+
+        // Snapshot arrives with playing: true and startAtMs = now + 200ms.
+        final now = DateTime.now().toUtc().millisecondsSinceEpoch;
+        final scheduled = _makeSession(
+          revision: 2,
+          queue: const ['t1', 't2'],
+          currentIndex: 1,
+          playing: true,
+          positionMs: 30000,
+          positionUpdatedAtMs: now,
+          startAtMs: now + 200,
+          shuffle: false,
+          repeatMode: 'off',
+        );
+        await sessionCtrl.handleSseEvent(
+          SessionSseEvent(
+            type: SessionSseEventType.state,
+            session: scheduled,
+            serverNowMs: now,
+          ),
+        );
+
+        // Immediately after apply: primed paused at track 1, 30s!
+        expect(player.playing, isFalse);
+        expect(player.currentIndex, 1);
+        expect(player.position, const Duration(seconds: 30));
+
+        // Wait past startAtMs -> player should now be playing without echoing commands.
+        await Future<void>.delayed(const Duration(milliseconds: 260));
+        expect(player.playing, isTrue);
+        expect(sentCommands, isEmpty);
+
+        await playback.dispose();
+        await player.dispose();
+        sessionCtrl.dispose();
+        await sseController.close();
+        client.close();
+      },
+    );
+
+    test(
+      'Superseded scheduled start cancels pending timer and does NOT fire play',
+      () async {
+        final sseController = StreamController<SessionSseEvent>.broadcast();
+        final server = _onzokuServer();
+        final player = _FakePlayerService();
+
+        final now0 = DateTime.now().toUtc().millisecondsSinceEpoch;
+        final initialSession = _makeSession(
+          revision: 1,
+          queue: const ['t1', 't2'],
+          currentIndex: 0,
+          playing: false,
+          positionMs: 0,
+          positionUpdatedAtMs: now0,
+          shuffle: false,
+          repeatMode: 'off',
+        );
+
+        final mockHttp = MockClient((req) async {
+          if (req.url.path.endsWith('/rest/onzoku/sessions/join')) {
+            return http.Response(
+              jsonEncode({
+                'session': _sessionToJson(initialSession),
+                'serverNowMs': DateTime.now().toUtc().millisecondsSinceEpoch,
+              }),
+              200,
+            );
+          }
+          return http.Response('{}', 404);
+        });
+
+        final client = SubsonicClient(server, httpClient: mockHttp);
+        final sessionCtrl = SharedSessionController(
+          getServer: () => server,
+          getClient: () => client,
+          isOnline: () => true,
+          getAudioOutputs: () => const [],
+          getActiveOutputId: () => 'auto',
+          deviceId: 'dev-local',
+          deviceName: 'Linux Desktop',
+          platform: 'linux',
+          openEvents: (_, _, _) => sseController.stream,
+        );
+        sessionCtrl.cacheTracks(const [
+          Track(id: 't1', title: 'Track 1', duration: 240),
+          Track(id: 't2', title: 'Track 2', duration: 240),
+        ]);
+
+        final playback = PlaybackController(
+          player: player,
+          getServer: () => server,
+          getClient: () => client,
+          getQualityPreset: () => AudioQualityPreset.max,
+          getReplayGainMode: () => ReplayGainMode.off,
+          getGaplessEnabled: () => true,
+        );
+        playback.attachSharedSession(sessionCtrl);
+
+        await sessionCtrl.joinSession(joinCode: 'TRT123');
+
+        // Rev 2: scheduled play 250ms in the future.
+        final now = DateTime.now().toUtc().millisecondsSinceEpoch;
+        final scheduled = _makeSession(
+          revision: 2,
+          queue: const ['t1', 't2'],
+          currentIndex: 0,
+          playing: true,
+          positionMs: 15000,
+          positionUpdatedAtMs: now,
+          startAtMs: now + 250,
+          shuffle: false,
+          repeatMode: 'off',
+        );
+        await sessionCtrl.handleSseEvent(
+          SessionSseEvent(
+            type: SessionSseEventType.state,
+            session: scheduled,
+            serverNowMs: now,
+          ),
+        );
+        expect(player.playing, isFalse);
+
+        // Rev 3 arrives 50ms later with playing: false (pause) -> must cancel Rev 2 timer.
+        await Future<void>.delayed(const Duration(milliseconds: 50));
+        final pausedRev = _makeSession(
+          revision: 3,
+          queue: const ['t1', 't2'],
+          currentIndex: 0,
+          playing: false,
+          positionMs: 15000,
+          positionUpdatedAtMs: now + 50,
+          startAtMs: 0,
+          shuffle: false,
+          repeatMode: 'off',
+        );
+        await sessionCtrl.handleSseEvent(
+          SessionSseEvent(
+            type: SessionSseEventType.state,
+            session: pausedRev,
+            serverNowMs: now + 50,
+          ),
+        );
+
+        // Wait well past Rev 2's original startAtMs -> player must STILL be paused.
+        await Future<void>.delayed(const Duration(milliseconds: 300));
+        expect(player.playing, isFalse);
+
+        await playback.dispose();
+        await player.dispose();
+        sessionCtrl.dispose();
+        await sseController.close();
+        client.close();
+      },
+    );
+
+    test(
+      'Late arrival fallback starts immediately at projected position when startAtMs is in the past',
+      () async {
+        final sseController = StreamController<SessionSseEvent>.broadcast();
+        final server = _onzokuServer();
+        final player = _FakePlayerService();
+
+        final now0 = DateTime.now().toUtc().millisecondsSinceEpoch;
+        final initialSession = _makeSession(
+          revision: 1,
+          queue: const ['t1', 't2'],
+          currentIndex: 0,
+          playing: false,
+          positionMs: 0,
+          positionUpdatedAtMs: now0,
+          shuffle: false,
+          repeatMode: 'off',
+        );
+
+        final mockHttp = MockClient((req) async {
+          if (req.url.path.endsWith('/rest/onzoku/sessions/join')) {
+            return http.Response(
+              jsonEncode({
+                'session': _sessionToJson(initialSession),
+                'serverNowMs': DateTime.now().toUtc().millisecondsSinceEpoch,
+              }),
+              200,
+            );
+          }
+          return http.Response('{}', 404);
+        });
+
+        final client = SubsonicClient(server, httpClient: mockHttp);
+        final sessionCtrl = SharedSessionController(
+          getServer: () => server,
+          getClient: () => client,
+          isOnline: () => true,
+          getAudioOutputs: () => const [],
+          getActiveOutputId: () => 'auto',
+          deviceId: 'dev-local',
+          deviceName: 'Linux Desktop',
+          platform: 'linux',
+          openEvents: (_, _, _) => sseController.stream,
+        );
+        sessionCtrl.cacheTracks(const [
+          Track(id: 't1', title: 'Track 1', duration: 240),
+          Track(id: 't2', title: 'Track 2', duration: 240),
+        ]);
+
+        final playback = PlaybackController(
+          player: player,
+          getServer: () => server,
+          getClient: () => client,
+          getQualityPreset: () => AudioQualityPreset.max,
+          getReplayGainMode: () => ReplayGainMode.off,
+          getGaplessEnabled: () => true,
+        );
+        playback.attachSharedSession(sessionCtrl);
+
+        await sessionCtrl.joinSession(joinCode: 'TRT123');
+        expect(player.playing, isFalse);
+
+        // Rev 2 arrives late: startAtMs was 1500ms ago.
+        final now = DateTime.now().toUtc().millisecondsSinceEpoch;
+        final lateSession = _makeSession(
+          revision: 2,
+          queue: const ['t1', 't2'],
+          currentIndex: 0,
+          playing: true,
+          positionMs: 20000,
+          positionUpdatedAtMs: now - 1800,
+          startAtMs: now - 1500,
+          shuffle: false,
+          repeatMode: 'off',
+        );
+        await sessionCtrl.handleSseEvent(
+          SessionSseEvent(
+            type: SessionSseEventType.state,
+            session: lateSession,
+            serverNowMs: now,
+          ),
+        );
+
+        // Should start immediately and seek to ~21500ms (20000 + 1500).
+        expect(player.playing, isTrue);
+        expect(
+          player.position.inMilliseconds,
+          closeTo(21500, 150),
+        );
+
+        await playback.dispose();
+        await player.dispose();
+        sessionCtrl.dispose();
+        await sseController.close();
+        client.close();
+      },
+    );
+
+    test(
+      'Heartbeat reports measured min-RTT (rttMs) to server for adaptive pre-roll',
+      () async {
+        final sseController = StreamController<SessionSseEvent>.broadcast();
+        final server = _onzokuServer();
+        var fakeLocalNowMs = 2000000;
+        Map<String, dynamic>? lastHeartbeatBody;
+
+        final mockHttp = MockClient((req) async {
+          if (req.url.path.endsWith('/rest/onzoku/sessions/create')) {
+            final serverNow = fakeLocalNowMs + 22;
+            fakeLocalNowMs += 44; // 44ms RTT
+            return http.Response(
+              jsonEncode({
+                'session': _sessionToJson(
+                  _makeSession(
+                    revision: 1,
+                    queue: const ['t1'],
+                    currentIndex: 0,
+                    playing: true,
+                    positionMs: 0,
+                    positionUpdatedAtMs: serverNow,
+                    shuffle: false,
+                    repeatMode: 'off',
+                  ),
+                ),
+                'serverNowMs': serverNow,
+              }),
+              200,
+            );
+          }
+          if (req.url.path.endsWith('/rest/onzoku/sessions/command')) {
+            final body = jsonDecode(req.body) as Map<String, dynamic>;
+            if (body['command'] == 'heartbeat') {
+              lastHeartbeatBody = body;
+            }
+            final serverNow = fakeLocalNowMs + 20;
+            fakeLocalNowMs += 40;
+            return http.Response(
+              jsonEncode({
+                'session': _sessionToJson(
+                  _makeSession(
+                    revision: 1,
+                    queue: const ['t1'],
+                    currentIndex: 0,
+                    playing: true,
+                    positionMs: 0,
+                    positionUpdatedAtMs: serverNow,
+                    shuffle: false,
+                    repeatMode: 'off',
+                  ),
+                ),
+                'serverNowMs': serverNow,
+              }),
+              200,
+            );
+          }
+          return http.Response('{}', 404);
+        });
+
+        final client = SubsonicClient(server, httpClient: mockHttp);
+        final ctrl = SharedSessionController(
+          getServer: () => server,
+          getClient: () => client,
+          isOnline: () => true,
+          getAudioOutputs: () => const [],
+          getActiveOutputId: () => 'auto',
+          deviceId: 'dev-local',
+          deviceName: 'Linux Desktop',
+          platform: 'linux',
+          nowMs: () => fakeLocalNowMs,
+          openEvents: (_, _, _) => sseController.stream,
+        );
+
+        await ctrl.ensureAutoSessionStarted(
+          queue: const [Track(id: 't1', title: 'Track 1', duration: 240)],
+          currentIndex: 0,
+          playing: true,
+          position: Duration.zero,
+          shuffle: false,
+          repeatMode: 'off',
+          volume: 1.0,
+        );
+        expect(ctrl.lastMeasuredRttMs, 44);
+
+        await ctrl.sendHeartbeat();
+        expect(lastHeartbeatBody, isNotNull);
+        expect(lastHeartbeatBody!['rttMs'], 44);
+        // After heartbeat with 40ms RTT, min-RTT updates to 40ms.
+        expect(ctrl.lastMeasuredRttMs, 40);
 
         ctrl.dispose();
         await sseController.close();

@@ -1724,6 +1724,7 @@ class ServerBrandIcon extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final effectiveColor = color ?? IconTheme.of(context).color;
     if (isOnzoku) {
       return Image.asset(
         'assets/icons/onzoku.png',
@@ -1731,10 +1732,12 @@ class ServerBrandIcon extends StatelessWidget {
         height: size,
         fit: BoxFit.contain,
         filterQuality: FilterQuality.medium,
+        color: effectiveColor,
+        colorBlendMode: BlendMode.srcIn,
         errorBuilder: (_, _, _) =>
-            Icon(LucideIcons.server, size: size, color: color),
+            Icon(LucideIcons.server, size: size, color: effectiveColor),
       );
     }
-    return Icon(LucideIcons.server, size: size, color: color);
+    return Icon(LucideIcons.server, size: size, color: effectiveColor);
   }
 }

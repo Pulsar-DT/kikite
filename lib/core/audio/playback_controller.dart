@@ -325,6 +325,10 @@ class PlaybackController {
   Timer? _remoteSessionPosTimer;
   Timer? _sharedSessionDriftTimer;
   Timer? _postStartDriftTimer;
+  Timer? _scheduledPlayTimer;
+  int _scheduledPlayRev = 0;
+  int _latestAppliedSessionRev = -1;
+  String? _latestAppliedSessionId;
   DateTime? _lastDriftSeekAt;
 
   bool get _isCasting => _cast?.state.isConnected == true;
@@ -936,6 +940,9 @@ class PlaybackController {
       }
       return;
     }
+    if (!_applyingSharedSession) {
+      _cancelScheduledPlay();
+    }
     if (_state.playing) {
       await _player.pause();
       if (_inSharedSession && !_applyingSharedSession) {
@@ -967,6 +974,9 @@ class PlaybackController {
       );
       await _cast!.pause();
       return;
+    }
+    if (!_applyingSharedSession) {
+      _cancelScheduledPlay();
     }
     await _player.pause();
     if (_inSharedSession && !_applyingSharedSession) {
@@ -3117,11 +3127,25 @@ class PlaybackController {
     );
   }
 
+  void _cancelScheduledPlay() {
+    _scheduledPlayTimer?.cancel();
+    _scheduledPlayTimer = null;
+    _scheduledPlayRev = 0;
+  }
+
   void _cancelSharedSessionDriftTimers() {
+    _cancelScheduledPlay();
     _sharedSessionDriftTimer?.cancel();
     _sharedSessionDriftTimer = null;
     _postStartDriftTimer?.cancel();
     _postStartDriftTimer = null;
+  }
+
+  Duration _clampToDuration(Duration raw, Duration trackDuration) {
+    if (raw < Duration.zero) return Duration.zero;
+    return trackDuration > Duration.zero && raw > trackDuration
+        ? trackDuration
+        : raw;
   }
 
   Duration _freshSessionPosition(
@@ -3130,14 +3154,91 @@ class PlaybackController {
     int fallbackServerNowMs,
   ) {
     final serverNowMs =
-        _sharedSession?.state.estimatedServerNowMs(
-          DateTime.now().toUtc().millisecondsSinceEpoch,
-        ) ??
-        fallbackServerNowMs;
+        _sharedSession?.currentEstimatedServerNowMs() ?? fallbackServerNowMs;
     final raw = Duration(milliseconds: session.livePositionMs(serverNowMs));
-    return trackDuration > Duration.zero && raw > trackDuration
-        ? trackDuration
-        : raw;
+    return _clampToDuration(raw, trackDuration);
+  }
+
+  Future<void> _finishScheduledStart(
+    SharedSession session,
+    Duration trackDuration,
+    int fallbackServerNowMs,
+  ) async {
+    if (_disposed ||
+        !_inSharedSession ||
+        _sharedSession?.state.session?.id != session.id ||
+        _latestAppliedSessionId != session.id ||
+        _latestAppliedSessionRev > session.revision ||
+        _sharedSession?.hasNewerPendingRevision(session.id, session.revision) ==
+            true) {
+      return;
+    }
+
+    final serverNow =
+        _sharedSession?.currentEstimatedServerNowMs() ?? fallbackServerNowMs;
+    final remainingMs = session.startAtMs - serverNow;
+
+    if (remainingMs > 15) {
+      _scheduledPlayRev = session.revision;
+      _scheduledPlayTimer = Timer(Duration(milliseconds: remainingMs), () {
+        _scheduledPlayTimer = null;
+        unawaited(_fireScheduledPlay(session));
+      });
+      return;
+    }
+
+    // Pre-roll window already elapsed during priming: fall back cleanly.
+    await _playScheduledFallback(session, trackDuration, fallbackServerNowMs);
+  }
+
+  Future<void> _fireScheduledPlay(SharedSession session) async {
+    if (_disposed ||
+        _scheduledPlayRev != session.revision ||
+        !_inSharedSession) {
+      return;
+    }
+    final currentSession = _sharedSession?.state.session;
+    if (currentSession == null ||
+        currentSession.id != session.id ||
+        !currentSession.playing ||
+        !(_sharedSession?.state.isOutputActive ?? false)) {
+      return;
+    }
+    _scheduledPlayRev = 0;
+    _applyingSharedSession = true;
+    try {
+      await _player.play();
+      _schedulePostStartDriftCheck();
+      if (kIsWeb && (_sharedSession?.state.shouldShowStatusStrip == true)) {
+        _preloadNextWebTrack();
+      }
+      _syncSharedSessionDriftTimer(playing: true, isOutputActive: true);
+    } finally {
+      _applyingSharedSession = false;
+    }
+  }
+
+  Future<void> _playScheduledFallback(
+    SharedSession session,
+    Duration trackDuration,
+    int fallbackServerNowMs,
+  ) async {
+    final projected = _freshSessionPosition(
+      session,
+      trackDuration,
+      fallbackServerNowMs,
+    );
+    if ((_player.position - projected).abs() >
+        const Duration(milliseconds: 120)) {
+      await _player.seek(projected);
+      _emit(_state.copyWith(position: projected));
+    }
+    await _player.play();
+    _schedulePostStartDriftCheck();
+    if (kIsWeb && (_sharedSession?.state.shouldShowStatusStrip == true)) {
+      _preloadNextWebTrack();
+    }
+    _syncSharedSessionDriftTimer(playing: true, isOutputActive: true);
   }
 
   void _schedulePostStartDriftCheck() {
@@ -3172,7 +3273,11 @@ class PlaybackController {
   }
 
   Future<void> _checkSharedSessionDrift({bool ignoreCooldown = false}) async {
-    if (_disposed || _applyingSharedSession) return;
+    if (_disposed ||
+        _applyingSharedSession ||
+        _scheduledPlayTimer?.isActive == true) {
+      return;
+    }
     final sessCtrl = _sharedSession;
     if (sessCtrl == null) return;
     final sessState = sessCtrl.state;
@@ -3183,9 +3288,7 @@ class PlaybackController {
         !_player.playing) {
       return;
     }
-    final serverNowMs = sessState.estimatedServerNowMs(
-      DateTime.now().toUtc().millisecondsSinceEpoch,
-    );
+    final serverNowMs = sessCtrl.currentEstimatedServerNowMs();
     final rawTarget = Duration(
       milliseconds: session.livePositionMs(serverNowMs),
     );
@@ -3220,11 +3323,22 @@ class PlaybackController {
     SessionDevice? primaryRemoteOutput,
   }) async {
     if (_disposed) return;
+    _cancelScheduledPlay();
+    _latestAppliedSessionId = session.id;
+    _latestAppliedSessionRev = session.revision;
     _applyingSharedSession = true;
     try {
+      final serverNow =
+          _sharedSession?.currentEstimatedServerNowMs() ?? estimatedServerNowMs;
+      final waitMs = session.startAtMs > 0 ? (session.startAtMs - serverNow) : 0;
+      final isScheduledStart =
+          isOutputActive &&
+          session.playing &&
+          waitMs > 15 &&
+          waitMs <= 2500;
       final repeatMode = _repeatModeFromWire(session.repeatMode);
       final rawPos = Duration(
-        milliseconds: session.livePositionMs(estimatedServerNowMs),
+        milliseconds: session.livePositionMs(serverNow),
       );
       final clampedIdx = resolvedTracks.isEmpty
           ? -1
@@ -3234,7 +3348,10 @@ class PlaybackController {
         // Remote-control mode: pause local audio and mirror remote state in UI.
         _cancelSharedSessionDriftTimers();
         if (_player.playing) {
-          await _player.pause();
+          if (!_applyingSharedSession) {
+      _cancelScheduledPlay();
+    }
+    await _player.pause();
         }
         final nextQueue = resolvedTracks.isEmpty
             ? QueueState(
@@ -3333,7 +3450,7 @@ class PlaybackController {
         _emit(
           _state.copyWith(
             queue: nextQueue,
-            playing: session.playing,
+            playing: isScheduledStart ? false : session.playing,
             position: initialPos,
             duration: dur,
             effectiveQuality: curItem == null
@@ -3351,20 +3468,37 @@ class PlaybackController {
           );
           _localPlayerHasQueue = true;
           await _player.setRepeatMode(repeatMode);
-          final freshPos = _freshSessionPosition(
-            session,
-            dur,
-            estimatedServerNowMs,
-          );
-          if (freshPos > Duration.zero) {
-            await _player.seek(freshPos);
-          }
-          if (session.playing) {
-            await _player.play();
-            _schedulePostStartDriftCheck();
+          if (isScheduledStart) {
+            final targetPos = _clampToDuration(
+              Duration(milliseconds: session.positionMs),
+              dur,
+            );
+            if ((_player.position - targetPos).abs() >
+                    const Duration(milliseconds: 20) ||
+                (targetPos > Duration.zero &&
+                    _player.position == Duration.zero)) {
+              await _player.seek(targetPos);
+            }
+          } else {
+            final freshPos = _freshSessionPosition(
+              session,
+              dur,
+              estimatedServerNowMs,
+            );
+            if (freshPos > Duration.zero) {
+              await _player.seek(freshPos);
+            }
+            if (session.playing) {
+              await _player.play();
+              _schedulePostStartDriftCheck();
+            }
           }
         });
         await _syncReplayGain(nextQueue);
+        if (isScheduledStart) {
+          await _finishScheduledStart(session, dur, estimatedServerNowMs);
+          return;
+        }
         if (kIsWeb &&
             session.playing &&
             (_sharedSession?.state.shouldShowStatusStrip == true)) {
@@ -3411,6 +3545,9 @@ class PlaybackController {
           ),
         );
         await _runSuppressedIndexSync(() async {
+          if (isScheduledStart && _player.playing) {
+            await _player.pause();
+          }
           await _player.jumpToIndex(clampedIdx);
           final freshPos = _freshSessionPosition(
             session,
@@ -3425,6 +3562,23 @@ class PlaybackController {
 
       final curTrack = nextQueue.currentTrack;
       final dur = curTrack == null ? Duration.zero : _trackDuration(curTrack);
+      if (isScheduledStart) {
+        if (_player.playing) {
+          await _player.pause();
+        }
+        final targetPos = _clampToDuration(
+          Duration(milliseconds: session.positionMs),
+          dur,
+        );
+        if ((_player.position - targetPos).abs() >
+            const Duration(milliseconds: 20)) {
+          await _player.seek(targetPos);
+          _emit(_state.copyWith(position: targetPos));
+        }
+        await _finishScheduledStart(session, dur, estimatedServerNowMs);
+        return;
+      }
+
       final clampedPos = _freshSessionPosition(
         session,
         dur,
@@ -3433,13 +3587,17 @@ class PlaybackController {
 
       if (session.playing && !_player.playing) {
         if ((_player.position - clampedPos).abs() >
-            const Duration(milliseconds: 250)) {
+            const Duration(milliseconds: 120)) {
           await _player.seek(clampedPos);
+          _emit(_state.copyWith(position: clampedPos));
         }
         await _player.play();
         _schedulePostStartDriftCheck();
       } else if (!session.playing && _player.playing) {
-        await _player.pause();
+        if (!_applyingSharedSession) {
+      _cancelScheduledPlay();
+    }
+    await _player.pause();
         if ((_player.position - clampedPos).abs() >
             const Duration(milliseconds: 250)) {
           await _player.seek(clampedPos);

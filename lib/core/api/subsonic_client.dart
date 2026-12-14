@@ -2399,6 +2399,7 @@ class SubsonicClient {
     List<SessionAudioOutput> audioOutputs = const [],
     String activeOutputId = '',
     double? volume,
+    int? rttMs,
   }) async {
     final data = await _callOnzokuJson(
       'POST',
@@ -2414,6 +2415,7 @@ class SubsonicClient {
         'audioOutputs': [for (final o in audioOutputs) o.toJson()],
         if (activeOutputId.isNotEmpty) 'activeOutputId': activeOutputId,
         'volume': ?volume,
+        if (rttMs != null && rttMs > 0) 'rttMs': rttMs,
       },
     );
     return SessionResponse.fromJson(data);
@@ -2461,6 +2463,7 @@ class SubsonicClient {
     String? deviceName,
     List<SessionAudioOutput>? audioOutputs,
     String? activeOutputId,
+    int? rttMs,
   }) async {
     final data = await _callOnzokuJson(
       'POST',
@@ -2496,6 +2499,7 @@ class SubsonicClient {
           'audioOutputs': [for (final o in audioOutputs) o.toJson()],
         if (activeOutputId != null && activeOutputId.isNotEmpty)
           'activeOutputId': activeOutputId,
+        if (rttMs != null && rttMs > 0) 'rttMs': rttMs,
       },
     );
     return SessionResponse.fromJson(data);

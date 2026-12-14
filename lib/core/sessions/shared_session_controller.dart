@@ -239,7 +239,31 @@ class SharedSessionController {
   Timer? _heartbeatTimer;
   int _reconnectAttempts = 0;
   final List<({int rttMs, int offsetMs})> _httpClockSamples = [];
+  int _lastMeasuredRttMs = 0;
   bool _hasClockSample = false;
+
+  /// Latest minimum measured HTTP RTT (ms) used for adaptive server pre-roll.
+  int get lastMeasuredRttMs => _lastMeasuredRttMs;
+
+  /// Current estimated server UTC wall-clock time (ms) using the controller's clock.
+  int currentEstimatedServerNowMs() => _state.estimatedServerNowMs(_nowMs());
+
+  /// True if a newer revision for [sessionId] is already pending or active.
+  bool hasNewerPendingRevision(String sessionId, int revision) {
+    final pending = _pendingApplySession;
+    if (pending != null &&
+        pending.id == sessionId &&
+        pending.revision > revision) {
+      return true;
+    }
+    final current = _state.session;
+    if (current != null &&
+        current.id == sessionId &&
+        current.revision > revision) {
+      return true;
+    }
+    return false;
+  }
   int _lastAppliedRevision = -1;
   String? _lastAppliedSessionId;
   bool? _lastAppliedOutputActive;
@@ -288,6 +312,7 @@ class SharedSessionController {
       _stopHeartbeat();
       _trackCache.clear();
       _httpClockSamples.clear();
+      _lastMeasuredRttMs = 0;
       _hasClockSample = false;
       _lastAppliedRevision = -1;
       _lastAppliedSessionId = null;
@@ -491,6 +516,7 @@ class SharedSessionController {
         platform: _platform,
         audioOutputs: _getAudioOutputs(),
         activeOutputId: _getActiveOutputId(),
+        rttMs: _lastMeasuredRttMs > 0 ? _lastMeasuredRttMs : null,
       );
       _recordClockSample(
         resp.serverNowMs,
@@ -595,6 +621,7 @@ class SharedSessionController {
     String? deviceName,
     List<SessionAudioOutput>? audioOutputs,
     String? activeOutputId,
+    int? rttMs,
     bool applyResponse = false,
   }) async {
     final sess = _state.session;
@@ -627,6 +654,7 @@ class SharedSessionController {
         deviceName: deviceName,
         audioOutputs: audioOutputs,
         activeOutputId: activeOutputId,
+        rttMs: rttMs,
       );
       _recordClockSample(
         resp.serverNowMs,
@@ -716,6 +744,7 @@ class SharedSessionController {
       deviceName: _state.deviceName,
       audioOutputs: _getAudioOutputs(),
       activeOutputId: _getActiveOutputId(),
+      rttMs: _lastMeasuredRttMs > 0 ? _lastMeasuredRttMs : null,
       applyResponse: false,
     );
   }
@@ -859,6 +888,11 @@ class SharedSessionController {
         if (sample.rttMs < best.rttMs) {
           best = sample;
         }
+      }
+      if (best.rttMs > 0) {
+        _lastMeasuredRttMs = best.rttMs;
+      } else if (rttMs > 0) {
+        _lastMeasuredRttMs = rttMs;
       }
       _hasClockSample = true;
       if (best.offsetMs != _state.serverClockOffsetMs) {
