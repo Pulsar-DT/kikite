@@ -969,6 +969,23 @@ class SharedSessionController {
     }
   }
 
+  /// Immediately reconnects the SSE stream and reconciles session state if
+  /// disconnected, or unconditionally when [forceReconnect] is true (e.g., on
+  /// mobile network interface change or app foreground resume where a TCP
+  /// socket may be silently half-open).
+  void ensureConnected({bool forceReconnect = false}) {
+    final sessionId = _state.session?.id;
+    if (_disposed || sessionId == null) return;
+    if (!forceReconnect && _state.sseConnected && _sseSub != null) return;
+    final client = _getClient();
+    if (client == null || !_isOnline()) return;
+    _disconnectSse();
+    _reconnectAttempts = 0;
+    _needsForceReconcile = true;
+    _openSseAttempt(client, sessionId);
+    unawaited(sendHeartbeat());
+  }
+
   void _connectSse(String sessionId) {
     _disconnectSse();
     final client = _getClient();
@@ -1013,11 +1030,16 @@ class SharedSessionController {
   void _scheduleSseReconnect(String sessionId) {
     if (_disposed || _state.session?.id != sessionId) return;
     _needsForceReconcile = true;
-    _emit(_state.copyWith(sseConnected: false));
-    _reconnectTimer?.cancel();
-    final delaySec = min(10, 1 << min(_reconnectAttempts, 4));
+    final attempt = _reconnectAttempts;
     _reconnectAttempts++;
-    _reconnectTimer = Timer(Duration(seconds: delaySec), () {
+    // Only surface a disconnected state after an actual reconnect attempt has
+    // failed, so transient proxy/mobile SSE drops heal invisibly.
+    if (attempt >= 1 && _state.sseConnected) {
+      _emit(_state.copyWith(sseConnected: false));
+    }
+    _reconnectTimer?.cancel();
+    final delayMs = attempt == 0 ? 400 : min(10, 1 << min(attempt, 4)) * 1000;
+    _reconnectTimer = Timer(Duration(milliseconds: delayMs), () {
       if (_disposed || _state.session?.id != sessionId) return;
       final client = _getClient();
       if (client != null && _isOnline()) {

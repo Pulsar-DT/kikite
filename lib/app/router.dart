@@ -20,6 +20,7 @@ import '../features/library/library_screen.dart';
 import '../features/logs/app_logs_screen.dart';
 import '../features/lyrics/lyrics_editor_screen.dart';
 import '../features/search/search_screen.dart';
+import '../features/settings/player_layouts_settings_screen.dart';
 import '../features/settings/settings_screen.dart';
 import '../features/shares/public_share_screen.dart';
 import '../features/stats/stats_screen.dart';
@@ -487,6 +488,11 @@ final routerProvider = Provider<GoRouter>((ref) {
         parentNavigatorKey: rootNavigatorKey,
         path: '/admin',
         builder: (_, _) => const ServerAdminScreen(),
+      ),
+      GoRoute(
+        parentNavigatorKey: rootNavigatorKey,
+        path: '/player-layouts',
+        builder: (_, _) => const PlayerLayoutsSettingsScreen(),
       ),
       GoRoute(
         parentNavigatorKey: rootNavigatorKey,

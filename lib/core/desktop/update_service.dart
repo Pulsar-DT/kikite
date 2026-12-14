@@ -7,6 +7,7 @@ import 'package:flutter/services.dart';
 import 'package:http/http.dart' as http;
 import 'package:kikite/core/logging/app_logger.dart';
 import 'package:path/path.dart' as p;
+import 'package:path_provider/path_provider.dart';
 
 import '../version.dart';
 import '../web/web_platform.dart';
@@ -633,8 +634,16 @@ class DesktopUpdateService {
         targetDir.createSync(recursive: true);
       }
     } else {
-      targetDir = await Directory.systemTemp.createTemp('kikite_update_');
-      if (!kIsWeb && !Platform.isWindows) {
+      Directory baseTempDir = Directory.systemTemp;
+      if (!kIsWeb && Platform.isAndroid) {
+        try {
+          baseTempDir = await getTemporaryDirectory();
+        } catch (_) {
+          baseTempDir = Directory.systemTemp;
+        }
+      }
+      targetDir = await baseTempDir.createTemp('kikite_update_');
+      if (!kIsWeb && !Platform.isWindows && !Platform.isAndroid) {
         try {
           final chmod = await Process.run('chmod', ['0700', targetDir.path]);
           if (chmod.exitCode != 0) {

@@ -1961,6 +1961,21 @@ class ServersNotifier extends Notifier<ServersState> {
     } on SubsonicException catch (e) {
       if (e.isNetworkError && ref.mounted) {
         if (state.activeServer?.id != srv.id) return;
+        // Before declaring a previously reachable server offline/unreachable,
+        // perform one quiet retry so transient mobile handoffs don't flash
+        // "not connected".
+        if (wasReachable) {
+          await Future<void>.delayed(const Duration(milliseconds: 1200));
+          if (!ref.mounted || state.activeServer?.id != srv.id) return;
+          try {
+            await client.ping();
+            if (!ref.mounted || state.activeServer?.id != srv.id) return;
+            return;
+          } on SubsonicException catch (retryErr) {
+            if (!retryErr.isNetworkError) return;
+          }
+        }
+        if (!ref.mounted || state.activeServer?.id != srv.id) return;
         state = state.copyWith(reachable: false);
         if (wasReachable) {
           logger.warn(
@@ -2733,8 +2748,23 @@ final networkMonitorProvider = Provider<void>((ref) {
   void apply(List<ConnectivityResult> results) {
     if (!ref.mounted) return;
     final next = classifyConnectivityResults(results);
-    if (ref.read(settingsProvider).networkCondition != next) {
+    final prev = ref.read(settingsProvider).networkCondition;
+    if (prev != next) {
       unawaited(ref.read(settingsProvider.notifier).setNetworkCondition(next));
+      if (next != NetworkCondition.offline) {
+        unawaited(
+          ref
+              .read(serversProvider.notifier)
+              .refreshActiveStatus()
+              .then((_) {
+                if (!ref.mounted) return;
+                ref
+                    .read(sharedSessionControllerProvider)
+                    .ensureConnected(forceReconnect: true);
+              })
+              .catchError((_) {}),
+        );
+      }
     }
     if (next == NetworkCondition.wifi) {
       final dm = ref.read(downloadManagerProvider);
@@ -3204,6 +3234,12 @@ final sharedSessionControllerProvider = Provider<SharedSessionController>((ref) 
 
   ref.listen<ServerConfig?>(activeServerProvider, (_, next) {
     ctrl.syncServer(next);
+  });
+
+  ref.listen<bool>(serversProvider.select((s) => s.reachable), (prev, next) {
+    if (prev == false && next) {
+      ctrl.ensureConnected(forceReconnect: true);
+    }
   });
 
   ref.listen<SettingsState>(settingsProvider, (prev, next) {

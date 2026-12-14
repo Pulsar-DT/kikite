@@ -164,11 +164,15 @@ class AndroidUpdaterPlugin(
         } catch (_: Throwable) {
             return false
         }
-        val roots = listOfNotNull(
-            activity.cacheDir,
-            activity.filesDir,
-            activity.externalCacheDir,
-        )
+        val roots = buildList<File> {
+            add(activity.cacheDir)
+            add(activity.codeCacheDir)
+            add(activity.filesDir)
+            activity.externalCacheDir?.let { add(it) }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+                add(activity.dataDir)
+            }
+        }
         return roots.any { root ->
             val rootCanonical = try {
                 root.canonicalFile

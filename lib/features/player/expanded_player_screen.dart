@@ -478,30 +478,39 @@ class _ExpandedPlayerOverlayState extends ConsumerState<ExpandedPlayerOverlay> {
             ),
           );
 
-    return MouseRegion(
-      cursor: (fullscreen && !chromeVisible)
-          ? SystemMouseCursors.none
-          : SystemMouseCursors.basic,
-      onEnter: (_) => _onUserActivity(fullscreen: fullscreen),
-      onHover: (_) => _onUserActivity(fullscreen: fullscreen),
-      child: Listener(
-        behavior: HitTestBehavior.translucent,
-        onPointerDown: (_) => _onUserActivity(fullscreen: fullscreen),
-        child: ValueListenableBuilder<double>(
-          valueListenable: _dragOffsetY,
-          builder: (context, dragY, overlayChild) => Transform.translate(
-            offset: Offset(0, dragY),
-            child: overlayChild,
-          ),
-          child: RepaintBoundary(
-            child: Material(
-              color: c.bg,
-              child: AmbienceBackdrop(
-                style: layoutCfg.ambienceStyle,
-                palette: palette,
-                isDesktop: width > AppLayoutClass.mediumMax,
-                fullBleed: true,
-                child: overlayBody,
+    return PopScope(
+      canPop: _swappedLayoutStack.isEmpty,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop && _swappedLayoutStack.isNotEmpty) {
+          AppHaptics.selection();
+          setState(() => _swappedLayoutStack.removeLast());
+        }
+      },
+      child: MouseRegion(
+        cursor: (fullscreen && !chromeVisible)
+            ? SystemMouseCursors.none
+            : SystemMouseCursors.basic,
+        onEnter: (_) => _onUserActivity(fullscreen: fullscreen),
+        onHover: (_) => _onUserActivity(fullscreen: fullscreen),
+        child: Listener(
+          behavior: HitTestBehavior.translucent,
+          onPointerDown: (_) => _onUserActivity(fullscreen: fullscreen),
+          child: ValueListenableBuilder<double>(
+            valueListenable: _dragOffsetY,
+            builder: (context, dragY, overlayChild) => Transform.translate(
+              offset: Offset(0, dragY),
+              child: overlayChild,
+            ),
+            child: RepaintBoundary(
+              child: Material(
+                color: c.bg,
+                child: AmbienceBackdrop(
+                  style: layoutCfg.ambienceStyle,
+                  palette: palette,
+                  isDesktop: width > AppLayoutClass.mediumMax,
+                  fullBleed: true,
+                  child: overlayBody,
+                ),
               ),
             ),
           ),

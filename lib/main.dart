@@ -121,6 +121,21 @@ class _KikiteAppState extends ConsumerState<KikiteApp> {
   void initState() {
     super.initState();
     _lifecycle = AppLifecycleListener(
+      onResume: () {
+        if (!mounted) return;
+        unawaited(
+          ref
+              .read(serversProvider.notifier)
+              .refreshActiveStatus()
+              .then((_) {
+                if (!mounted) return;
+                ref
+                    .read(sharedSessionControllerProvider)
+                    .ensureConnected(forceReconnect: true);
+              })
+              .catchError((_) {}),
+        );
+      },
       onPause: _flushQueueOnLifecycle,
       onInactive: _flushQueueOnLifecycle,
       onHide: _flushQueueOnLifecycle,
