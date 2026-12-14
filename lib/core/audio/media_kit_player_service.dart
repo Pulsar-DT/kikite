@@ -550,8 +550,18 @@ class MediaKitPlayerService implements PlayerService {
     if (sources.isEmpty) return;
     _mutatingQueue = true;
     try {
+      var curLen = _player.state.playlist.medias.length;
       for (var i = 0; i < sources.length; i++) {
-        await insertSource(index + i, sources[i]);
+        final targetIdx = index + i;
+        final clamped = targetIdx.clamp(0, _sources.length);
+        final source = sources[i];
+        _sources.insert(clamped, source);
+        _offsetByUid[source.uid] = source.startOffset;
+        await _player.add(_toMedia(source));
+        if (targetIdx >= 0 && targetIdx < curLen) {
+          await _player.move(curLen, targetIdx);
+        }
+        curLen++;
       }
     } finally {
       _mutatingQueue = false;
@@ -661,10 +671,11 @@ class MediaKitPlayerService implements PlayerService {
       for (var i = oldIdx - 1; i >= 0; i--) {
         await _player.remove(i);
       }
+      var curLen = 1;
       for (var i = 0; i < safeNextIdx; i++) {
-        final curLen = _player.state.playlist.medias.length;
         await _player.add(_toMedia(nextSources[i]));
         await _player.move(curLen, i);
+        curLen++;
       }
       for (var i = safeNextIdx + 1; i < nextSources.length; i++) {
         await _player.add(_toMedia(nextSources[i]));
@@ -716,6 +727,9 @@ class MediaKitPlayerService implements PlayerService {
       if (_selectedAudioDeviceId != AudioOutputDevice.auto.id) {
         final device = _findAudioDevice(_selectedAudioDeviceId, standby);
         await standby.setAudioDevice(device);
+      }
+      if (_visualizerEnabled) {
+        await _setPlayerProperty(standby, 'audio-buffer', '0.045');
       }
       if (_visualizerEnabled || _equalizerConfig.isActive) {
         await _applyAudioFilters(standby);
@@ -873,7 +887,7 @@ class MediaKitPlayerService implements PlayerService {
   }
 
   Future<void> _configureNetworkProperties(Player target) async {
-    const props = <String, String>{
+    final props = <String, String>{
       'volume-max': '200',
       'network-timeout': '15',
       'cache': 'yes',
@@ -882,6 +896,7 @@ class MediaKitPlayerService implements PlayerService {
       'demuxer-max-back-bytes': '16MiB',
       'cache-pause-initial': 'yes',
       'cache-pause-wait': '2',
+      'prefetch-playlist': _gaplessEnabled ? 'yes' : 'no',
       'stream-lavf-o':
           'reconnect=1,reconnect_streamed=1,reconnect_on_network_error=1,reconnect_delay_max=5,rw_timeout=15000000',
     };
@@ -992,11 +1007,13 @@ class MediaKitPlayerService implements PlayerService {
     if (_visualizerEnabled == enabled) return;
     _visualizerEnabled = enabled;
     await _setPlayerProperty(_player, 'audio-buffer', enabled ? '0.045' : '0.2');
+    if (_visualizerEnabled != enabled) return;
     if (enabled) {
       _activeVisualizerFilter = _multiBandFilter;
       _emptyVisualizerPolls = 0;
       _visualizerEnvelope.reset();
       await _applyAudioFilters(_player);
+      if (!_visualizerEnabled) return;
       if (_player.state.playing) {
         _startVisualizerTimer();
       } else if (!_visualizerController.isClosed) {
@@ -1466,11 +1483,12 @@ class MediaKitPlayerService implements PlayerService {
   }
 
   @override
-  Future<void> setGapless(bool enabled) {
+  Future<void> setGapless(bool enabled) async {
     _gaplessEnabled = enabled;
     final val = enabled ? 'yes' : 'no';
     _logInfo('[media_kit] Gapless property -> $val');
-    return _setPlayerProperty(_player, 'gapless-audio', val);
+    await _setPlayerProperty(_player, 'gapless-audio', val);
+    await _setPlayerProperty(_player, 'prefetch-playlist', val);
   }
 
   @override

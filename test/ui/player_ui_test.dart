@@ -85,8 +85,8 @@ void main() {
           overrides: [
             appDatabaseProvider.overrideWithValue(db),
             playerServiceProvider.overrideWithValue(fake),
-            homeFeedProvider.overrideWith(
-              (_) async => const HomeFeedData(recent: [_sampleAlbum]),
+            homeFeedProvider.overrideWithBuild(
+              (_, _) => const HomeFeedData(recent: [_sampleAlbum]),
             ),
             albumDetailProvider('alb-1').overrideWith(
               (_) async => const AlbumDetailBundle(
@@ -173,8 +173,8 @@ void main() {
           overrides: [
             appDatabaseProvider.overrideWithValue(db),
             playerServiceProvider.overrideWithValue(fake),
-            homeFeedProvider.overrideWith(
-              (_) async => const HomeFeedData(recent: [_sampleAlbum]),
+            homeFeedProvider.overrideWithBuild(
+              (_, _) => const HomeFeedData(recent: [_sampleAlbum]),
             ),
             albumDetailProvider('alb-1').overrideWith(
               (_) async => const AlbumDetailBundle(
@@ -355,8 +355,8 @@ void main() {
           overrides: [
             appDatabaseProvider.overrideWithValue(db),
             playerServiceProvider.overrideWithValue(fake),
-            homeFeedProvider.overrideWith(
-              (_) async => const HomeFeedData(
+            homeFeedProvider.overrideWithBuild(
+              (_, _) => const HomeFeedData(
                 recent: [album],
               ),
             ),

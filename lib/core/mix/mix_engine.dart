@@ -25,6 +25,36 @@ class QuickPick {
 
   /// Local offline fallback mix pool tied to this recipe.
   final List<Track> heuristicPool;
+
+  Map<String, dynamic> toJson() => {
+    'id': id,
+    'title': title,
+    'subtitle': subtitle,
+    'seedTrack': seedTrack.toJson(),
+    'collageCoverIds': collageCoverIds,
+    'heuristicPool': [for (final t in heuristicPool) t.toJson()],
+  };
+
+  factory QuickPick.fromJson(Map<String, dynamic> json) {
+    final coversRaw = json['collageCoverIds'] as List<dynamic>? ?? const [];
+    final poolRaw = json['heuristicPool'] as List<dynamic>? ?? const [];
+    return QuickPick(
+      id: (json['id'] ?? '').toString(),
+      title: (json['title'] ?? '').toString(),
+      subtitle: (json['subtitle'] ?? '').toString(),
+      seedTrack: Track.fromJson(
+        (json['seedTrack'] as Map<String, dynamic>?) ?? const {},
+      ),
+      collageCoverIds: [
+        for (final c in coversRaw)
+          if (c != null && c.toString().isNotEmpty) c.toString(),
+      ],
+      heuristicPool: poolRaw
+          .whereType<Map<String, dynamic>>()
+          .map(Track.fromJson)
+          .toList(),
+    );
+  }
 }
 
 /// Computes a deterministic integer seed for the calendar day + account so Quick Pick cards remain stable until midnight.

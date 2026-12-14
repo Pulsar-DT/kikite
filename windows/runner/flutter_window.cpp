@@ -54,9 +54,9 @@ bool FlutterWindow::OnCreate() {
           SetFrameless(frameless);
           result->Success(flutter::EncodableValue(frameless));
         } else if (method == "startDrag") {
+          result->Success(flutter::EncodableValue(true));
           ReleaseCapture();
           SendMessage(hwnd, WM_NCLBUTTONDOWN, HTCAPTION, 0);
-          result->Success(flutter::EncodableValue(true));
         } else if (method == "minimize") {
           ShowWindow(hwnd, SW_MINIMIZE);
           result->Success(flutter::EncodableValue(true));
@@ -86,10 +86,36 @@ bool FlutterWindow::OnCreate() {
         }
       });
 
+  if (HWND hwnd = GetHandle(); hwnd != nullptr) {
+    ::ChangeWindowMessageFilterEx(hwnd, WM_COPYDATA, MSGFLT_ALLOW, nullptr);
+  }
+
   deeplink_channel_ =
       std::make_unique<flutter::MethodChannel<flutter::EncodableValue>>(
           flutter_controller_->engine()->messenger(), "kikite/deeplink",
           &flutter::StandardMethodCodec::GetInstance());
+  deeplink_channel_->SetMethodCallHandler(
+      [this](const flutter::MethodCall<flutter::EncodableValue>& call,
+             std::unique_ptr<flutter::MethodResult<flutter::EncodableValue>>
+                 result) {
+        if (call.method_name() == "getInitialLink") {
+          dart_ready_ = true;
+          if (!pending_deep_links_.empty()) {
+            std::string first = std::move(pending_deep_links_.front());
+            pending_deep_links_.erase(pending_deep_links_.begin());
+            result->Success(flutter::EncodableValue(first));
+            for (const auto& extra : pending_deep_links_) {
+              deeplink_channel_->InvokeMethod(
+                  "onLink", std::make_unique<flutter::EncodableValue>(extra));
+            }
+            pending_deep_links_.clear();
+          } else {
+            result->Success();
+          }
+        } else {
+          result->NotImplemented();
+        }
+      });
 
   media_controls_ = std::make_unique<WindowsMediaControls>(
       GetHandle(), flutter_controller_->engine()->messenger());
@@ -117,6 +143,8 @@ void FlutterWindow::OnDestroy() {
     deeplink_channel_->SetMethodCallHandler(nullptr);
     deeplink_channel_ = nullptr;
   }
+  dart_ready_ = false;
+  pending_deep_links_.clear();
   if (window_channel_) {
     window_channel_->SetMethodCallHandler(nullptr);
     window_channel_ = nullptr;
@@ -157,9 +185,11 @@ FlutterWindow::MessageHandler(HWND hwnd, UINT const message,
           cds->lpData != nullptr && cds->cbData > 0 && cds->cbData <= 4096) {
         std::string link(reinterpret_cast<const char*>(cds->lpData),
                          cds->cbData);
-        if (deeplink_channel_) {
+        if (dart_ready_ && deeplink_channel_) {
           deeplink_channel_->InvokeMethod(
               "onLink", std::make_unique<flutter::EncodableValue>(link));
+        } else {
+          pending_deep_links_.push_back(std::move(link));
         }
         return TRUE;
       }

@@ -8,11 +8,15 @@ import UniformTypeIdentifiers
 @objc class AppDelegate: FlutterAppDelegate, FlutterImplicitEngineDelegate, INPlayMediaIntentHandling, UIDocumentPickerDelegate {
   static weak var shared: AppDelegate?
 
+  private var sharedEngine: FlutterEngine?
+  private var pluginsRegistered = false
   private var deepLinkChannel: FlutterMethodChannel?
   private var siriChannel: FlutterMethodChannel?
   private var storageChannel: FlutterMethodChannel?
   private var pendingInitialLink: String?
+  private var dartReady = false
   private var pendingSiriArgs: [String: Any]?
+  private var siriReady = false
   private var pendingFolderPickResult: FlutterResult?
   private var activeSecurityScopedURL: URL?
   private let savedFolderBookmarkKey = "kikite.downloads.customFolderBookmark"
@@ -31,10 +35,28 @@ import UniformTypeIdentifiers
     return super.application(application, didFinishLaunchingWithOptions: launchOptions)
   }
 
-  func didInitializeImplicitFlutterEngine(_ engineBridge: FlutterImplicitEngineBridge) {
-    GeneratedPluginRegistrant.register(with: engineBridge.pluginRegistry)
+  func ensureFlutterEngine() -> FlutterEngine {
+    if let existing = sharedEngine {
+      return existing
+    }
+    let engine = FlutterEngine(name: "kikite_shared_engine", project: nil)
+    engine.run()
+    registerPluginsAndChannels(with: engine)
+    sharedEngine = engine
+    return engine
+  }
 
-    if let registrar = engineBridge.pluginRegistry.registrar(forPlugin: "KikiteChannels") {
+  func didInitializeImplicitFlutterEngine(_ engineBridge: FlutterImplicitEngineBridge) {
+    registerPluginsAndChannels(with: engineBridge.pluginRegistry)
+  }
+
+  private func registerPluginsAndChannels(with registry: FlutterPluginRegistry) {
+    guard !pluginsRegistered else { return }
+    pluginsRegistered = true
+
+    GeneratedPluginRegistrant.register(with: registry)
+
+    if let registrar = registry.registrar(forPlugin: "KikiteChannels") {
       let messenger = registrar.messenger()
 
       let linkChannel = FlutterMethodChannel(
@@ -42,9 +64,15 @@ import UniformTypeIdentifiers
         binaryMessenger: messenger
       )
       linkChannel.setMethodCallHandler { [weak self] call, result in
+        guard let self = self else {
+          result(nil)
+          return
+        }
         if call.method == "getInitialLink" {
-          result(self?.pendingInitialLink)
-          self?.pendingInitialLink = nil
+          self.dartReady = true
+          let link = self.pendingInitialLink
+          self.pendingInitialLink = nil
+          result(link)
         } else {
           result(FlutterMethodNotImplemented)
         }
@@ -55,12 +83,21 @@ import UniformTypeIdentifiers
         name: "kikite/siri",
         binaryMessenger: messenger
       )
-      self.siriChannel = siri
-
-      if let queued = pendingSiriArgs {
-        pendingSiriArgs = nil
-        siri.invokeMethod("playFromSearch", arguments: queued)
+      siri.setMethodCallHandler { [weak self] call, result in
+        guard let self = self else {
+          result(nil)
+          return
+        }
+        if call.method == "getPendingSiriSearch" {
+          self.siriReady = true
+          let queued = self.pendingSiriArgs
+          self.pendingSiriArgs = nil
+          result(queued)
+        } else {
+          result(FlutterMethodNotImplemented)
+        }
       }
+      self.siriChannel = siri
 
       let storage = FlutterMethodChannel(
         name: "kikite/storage",
@@ -88,16 +125,34 @@ import UniformTypeIdentifiers
     }
   }
 
+  override func application(
+    _ application: UIApplication,
+    configurationForConnecting connectingSceneSession: UISceneSession,
+    options: UIScene.ConnectionOptions
+  ) -> UISceneConfiguration {
+    if connectingSceneSession.role.rawValue == "CPTemplateApplicationSceneSessionRoleApplication" {
+      _ = ensureFlutterEngine()
+      return UISceneConfiguration(
+        name: "CarPlay Configuration",
+        sessionRole: connectingSceneSession.role
+      )
+    }
+    return UISceneConfiguration(
+      name: "Default Configuration",
+      sessionRole: connectingSceneSession.role
+    )
+  }
+
   func handleIncomingDeepLink(_ urlString: String, isInitial: Bool) {
     guard !urlString.isEmpty else { return }
-    if let channel = deepLinkChannel, !isInitial {
+    if !dartReady {
+      pendingInitialLink = urlString
+      return
+    }
+    if let channel = deepLinkChannel {
       channel.invokeMethod("onLink", arguments: urlString)
     } else {
       pendingInitialLink = urlString
-      if let channel = deepLinkChannel {
-        channel.invokeMethod("onLink", arguments: urlString)
-        pendingInitialLink = nil
-      }
     }
   }
 
@@ -144,7 +199,8 @@ import UniformTypeIdentifiers
         completion(INPlayMediaIntentResponse(code: .failure, userActivity: nil))
         return
       }
-      if let channel = self.siriChannel {
+      _ = self.ensureFlutterEngine()
+      if self.siriReady, let channel = self.siriChannel {
         channel.invokeMethod("playFromSearch", arguments: args)
       } else {
         self.pendingSiriArgs = args

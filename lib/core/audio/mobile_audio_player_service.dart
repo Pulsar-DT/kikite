@@ -81,6 +81,9 @@ class KikiteMobileAudioHandler extends asvc.BaseAudioHandler
       StreamController<double?>.broadcast();
 
   ServerConfig? Function()? getActiveServer;
+  Future<void> Function()? onPlayRequested;
+  Future<void> Function()? onPauseRequested;
+  Future<void> Function(Duration position)? onSeekRequested;
   Future<void> Function()? onNextRequested;
   Future<void> Function()? onPreviousRequested;
   Future<void> Function(Duration position)? onSeekBeforeOffset;
@@ -509,6 +512,9 @@ class KikiteMobileAudioHandler extends asvc.BaseAudioHandler
         artUri = buildCoverArtUri(srv, coverId, size: 512);
       }
     }
+    if (!kIsWeb && Platform.isAndroid && artUri != null) {
+      artUri = buildAndroidAutoArtUri(artUri) ?? artUri;
+    }
     return asvc.MediaItem(
       id: track.id,
       title: track.title,
@@ -562,10 +568,24 @@ class KikiteMobileAudioHandler extends asvc.BaseAudioHandler
   }
 
   @override
-  Future<void> play() => _player.play();
+  Future<void> play() async {
+    final hook = onPlayRequested;
+    if (hook != null) {
+      await hook();
+      return;
+    }
+    await _player.play();
+  }
 
   @override
-  Future<void> pause() => _player.pause();
+  Future<void> pause() async {
+    final hook = onPauseRequested;
+    if (hook != null) {
+      await hook();
+      return;
+    }
+    await _player.pause();
+  }
 
   @override
   Future<void> stop() async {
@@ -573,8 +593,7 @@ class KikiteMobileAudioHandler extends asvc.BaseAudioHandler
     await super.stop();
   }
 
-  @override
-  Future<void> seek(Duration position) async {
+  Future<void> seekLocal(Duration position) async {
     final hasKnownDur = (_player.duration ?? Duration.zero) > Duration.zero;
     if (_activeStartOffset > Duration.zero || !hasKnownDur) {
       final hook = onSeekBeforeOffset;
@@ -586,6 +605,16 @@ class KikiteMobileAudioHandler extends asvc.BaseAudioHandler
       return;
     }
     await _player.seek(position.isNegative ? Duration.zero : position);
+  }
+
+  @override
+  Future<void> seek(Duration position) async {
+    final hook = onSeekRequested;
+    if (hook != null) {
+      await hook(position);
+      return;
+    }
+    await seekLocal(position);
   }
 
   @override
@@ -752,6 +781,9 @@ class MobileAudioPlayerService implements PlayerService {
   static bool _initAttempted = false;
 
   static String? lastInitError;
+
+  static AndroidAutoBrowseDelegate? get sharedBrowseDelegate =>
+      _sharedHandler?.browseDelegate ?? _pendingBrowseDelegate;
 
   static void attachSharedBrowseDelegate(AndroidAutoBrowseDelegate? delegate) {
     _pendingBrowseDelegate = delegate;
@@ -947,10 +979,16 @@ class MobileAudioPlayerService implements PlayerService {
 
   @override
   void bindMediaControls({
+    Future<void> Function()? onPlay,
+    Future<void> Function()? onPause,
+    Future<void> Function(Duration position)? onSeek,
     Future<void> Function()? onNext,
     Future<void> Function()? onPrevious,
     Future<void> Function(Duration position)? onSeekBeforeOffset,
   }) {
+    _handler.onPlayRequested = onPlay;
+    _handler.onPauseRequested = onPause;
+    _handler.onSeekRequested = onSeek;
     _handler.onNextRequested = onNext;
     _handler.onPreviousRequested = onPrevious;
     _handler.onSeekBeforeOffset = onSeekBeforeOffset;
@@ -1015,7 +1053,7 @@ class MobileAudioPlayerService implements PlayerService {
         await _player.setSpeed(_playbackSpeed);
       }
       if (play) {
-        unawaited(_handler.play());
+        unawaited(_player.play());
       }
     } finally {
       _handler.suppressOffsetSync = false;
@@ -1323,12 +1361,12 @@ class MobileAudioPlayerService implements PlayerService {
   }
 
   @override
-  Future<void> jumpToIndex(int index) async {
+  Future<void> jumpToIndex(int index, {bool play = true}) async {
     if (index < 0 || index >= _player.audioSources.length) return;
     await _applyEffectiveVolume(index: index);
     await _player.seek(Duration.zero, index: index);
-    if (!_player.playing) {
-      unawaited(_handler.play());
+    if (play && !_player.playing) {
+      unawaited(_player.play());
     }
   }
 
@@ -1342,7 +1380,7 @@ class MobileAudioPlayerService implements PlayerService {
   Future<void> stop() => _player.stop();
 
   @override
-  Future<void> seek(Duration position) => _handler.seek(position);
+  Future<void> seek(Duration position) => _handler.seekLocal(position);
 
   @override
   Future<void> setVolume(double volume01) {
@@ -1475,6 +1513,10 @@ class MobileAudioPlayerService implements PlayerService {
     try {
       final args = sessionId != null ? <String, Object>{'sessionId': sessionId} : null;
       final started = await _visualizerCtrlChannel.invokeMethod<bool>('start', args);
+      if (!_visualizerEnabled) {
+        await _stopNativeVisualizer();
+        return;
+      }
       if (started == false) {
         _visualizerUnavailable = true;
         await _stopNativeVisualizer();
@@ -1489,7 +1531,18 @@ class MobileAudioPlayerService implements PlayerService {
       await _stopNativeVisualizer();
     } on PlatformException catch (e) {
       _handler._logWarn('[mobile-audio] Native visualizer start failed: $e');
-      _visualizerUnavailable = true;
+      final code = e.code.toLowerCase();
+      final msg = (e.message ?? '').toLowerCase();
+      final isPermanent =
+          code.contains('permission') ||
+          code.contains('denied') ||
+          code.contains('unsupported') ||
+          code.contains('unavailable') ||
+          msg.contains('permission') ||
+          msg.contains('denied');
+      if (isPermanent) {
+        _visualizerUnavailable = true;
+      }
       await _stopNativeVisualizer();
     } catch (e) {
       _handler._logWarn('[mobile-audio] Native visualizer start error: $e');
@@ -1544,6 +1597,9 @@ class MobileAudioPlayerService implements PlayerService {
     _visualizerEnabled = false;
     await _stopNativeVisualizer();
     await _visualizerController.close();
+    _handler.onPlayRequested = null;
+    _handler.onPauseRequested = null;
+    _handler.onSeekRequested = null;
     _handler.onNextRequested = null;
     _handler.onPreviousRequested = null;
     _handler.onSeekBeforeOffset = null;

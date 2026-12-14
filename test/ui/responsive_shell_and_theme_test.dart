@@ -77,7 +77,7 @@ void main() {
         overrides: [
           appDatabaseProvider.overrideWithValue(db),
           playerServiceProvider.overrideWithValue(fakePlayer),
-          homeFeedProvider.overrideWith((_) async => const HomeFeedData()),
+          homeFeedProvider.overrideWithBuild((_, _) => const HomeFeedData()),
         ],
         child: const KikiteApp(enableSplash: false),
       ),
@@ -132,8 +132,8 @@ void main() {
         overrides: [
           appDatabaseProvider.overrideWithValue(db),
           playerServiceProvider.overrideWithValue(fakePlayer),
-          homeFeedProvider.overrideWith(
-            (_) async => const HomeFeedData(recent: [mockAlbum]),
+          homeFeedProvider.overrideWithBuild(
+            (_, _) => const HomeFeedData(recent: [mockAlbum]),
           ),
           albumDetailProvider('alb-1').overrideWith(
             (_) async => const AlbumDetailBundle(
@@ -172,7 +172,7 @@ void main() {
         overrides: [
           appDatabaseProvider.overrideWithValue(db),
           playerServiceProvider.overrideWithValue(fakePlayer),
-          homeFeedProvider.overrideWith((_) async => const HomeFeedData()),
+          homeFeedProvider.overrideWithBuild((_, _) => const HomeFeedData()),
         ],
         child: const KikiteApp(enableSplash: false),
       ),

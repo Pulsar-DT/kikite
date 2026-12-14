@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/foundation.dart';
@@ -11,10 +12,42 @@ import 'package:flutter/services.dart';
 /// safe no-ops on unsupported platforms and in headless widget tests.
 abstract final class DesktopWindow {
   static const MethodChannel _channel = MethodChannel('kikite/window');
+  static final StreamController<bool> _maximizedController =
+      StreamController<bool>.broadcast();
+  static bool _handlerRegistered = false;
+
+  static void _ensureHandlerRegistered() {
+    if (_handlerRegistered || !isSupported) return;
+    _handlerRegistered = true;
+    _channel.setMethodCallHandler((call) async {
+      if (call.method == 'onMaximizedChanged' && call.arguments is bool) {
+        _maximizedController.add(call.arguments as bool);
+      }
+    });
+  }
+
+  /// Broadcast stream of native window maximized state changes
+  /// (e.g. GTK `window-state-event` on Linux).
+  static Stream<bool> get onMaximizedChanged {
+    _ensureHandlerRegistered();
+    return _maximizedController.stream;
+  }
 
   /// Whether native frameless/window controls are supported on this platform.
   static bool get isSupported =>
       !kIsWeb && (Platform.isLinux || Platform.isWindows || Platform.isMacOS);
+
+  /// Raises and focuses the main application window.
+  static Future<void> raise() async {
+    if (!isSupported) return;
+    try {
+      await _channel.invokeMethod<bool>('raise');
+    } on MissingPluginException {
+      // Ignore in tests.
+    } on PlatformException {
+      // Ignore native errors gracefully.
+    }
+  }
 
   /// Toggles OS window decorations (frameless mode).
   static Future<void> setFrameless(bool enabled) async {
@@ -52,15 +85,16 @@ abstract final class DesktopWindow {
     }
   }
 
-  /// Toggles between maximized and restored window states.
-  static Future<void> toggleMaximize() async {
-    if (!isSupported) return;
+  /// Toggles between maximized and restored window states and returns the
+  /// resulting maximized state.
+  static Future<bool> toggleMaximize() async {
+    if (!isSupported) return false;
     try {
-      await _channel.invokeMethod<bool>('toggleMaximize');
+      return await _channel.invokeMethod<bool>('toggleMaximize') ?? false;
     } on MissingPluginException {
-      // Ignore in tests.
+      return false;
     } on PlatformException {
-      // Ignore native errors gracefully.
+      return false;
     }
   }
 

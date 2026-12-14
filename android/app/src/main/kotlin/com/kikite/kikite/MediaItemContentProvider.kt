@@ -13,7 +13,9 @@ import java.io.FileNotFoundException
 import java.io.FileOutputStream
 import java.io.IOException
 import java.net.HttpURLConnection
+import java.net.InetAddress
 import java.net.URL
+import java.util.concurrent.ConcurrentHashMap
 
 /**
  * Proxies and caches remote album/track cover art and safely exposes local
@@ -71,12 +73,27 @@ class MediaItemContentProvider : ContentProvider() {
         if (authority.isNullOrEmpty()) {
             throw FileNotFoundException("Missing remote art authority")
         }
+        val host = origin.host?.lowercase()
+        if (host.isNullOrEmpty()) {
+            throw FileNotFoundException("Missing remote art host")
+        }
+
+        val normalizedOrigin = "$scheme://${authority.lowercase()}"
+        val hasRegisteredOrigins = allowedOrigins.isNotEmpty()
+        val isRegisteredOrigin = allowedOrigins.contains(normalizedOrigin)
+        if (hasRegisteredOrigins && !isRegisteredOrigin) {
+            throw SecurityException("Remote art origin not allowed: $normalizedOrigin")
+        }
 
         val remoteUri = uri.buildUpon()
             .scheme(scheme)
             .encodedAuthority(authority)
             .fragment(null)
             .build()
+        val path = remoteUri.path ?: ""
+        if (!isAllowedRemoteArtPath(path, isRegisteredOrigin)) {
+            throw SecurityException("Disallowed remote art path")
+        }
         val cacheKey = remoteUri.toString()
 
         val bytes = memoryCache.get(cacheKey) ?: fetchRemoteBytes(cacheKey).also { fetched ->
@@ -88,52 +105,160 @@ class MediaItemContentProvider : ContentProvider() {
         return openPipeHelper(uri, MIME_IMAGE_ANY, Bundle.EMPTY, bytes, byteArrayPipeWriter)
     }
 
-    private fun fetchRemoteBytes(urlString: String): ByteArray {
-        var connection: HttpURLConnection? = null
-        try {
-            val url = URL(urlString)
-            val protocol = url.protocol.lowercase()
-            if (protocol != "http" && protocol != "https") {
-                throw FileNotFoundException("Disallowed URL scheme: $protocol")
-            }
-            connection = (url.openConnection() as? HttpURLConnection)
-                ?: throw FileNotFoundException("Failed to open HTTP connection")
-            connection.connectTimeout = CONNECT_TIMEOUT_MS
-            connection.readTimeout = READ_TIMEOUT_MS
-            connection.instanceFollowRedirects = true
-            connection.requestMethod = "GET"
-
-            val responseCode = connection.responseCode
-            if (responseCode !in 200..299) {
-                throw FileNotFoundException("Remote art returned HTTP $responseCode")
-            }
-
-            connection.inputStream.use { input ->
-                val out = ByteArrayOutputStream()
-                val buffer = ByteArray(8192)
-                var total = 0
-                while (true) {
-                    val read = input.read(buffer)
-                    if (read == -1) break
-                    total += read
-                    if (total > MAX_DOWNLOAD_BYTES) {
-                        throw FileNotFoundException("Remote art exceeds maximum allowed size")
-                    }
-                    out.write(buffer, 0, read)
-                }
-                val result = out.toByteArray()
-                if (result.isEmpty()) {
-                    throw FileNotFoundException("Remote art response was empty")
-                }
-                return result
-            }
-        } catch (e: FileNotFoundException) {
-            throw e
-        } catch (e: Exception) {
-            throw FileNotFoundException("Failed to fetch remote art: ${e.message}")
-        } finally {
-            connection?.disconnect()
+    private fun isAllowedRemoteArtPath(path: String, isRegisteredOrigin: Boolean): Boolean {
+        if (path.isEmpty() || path.contains("..")) return false
+        val lower = path.lowercase()
+        if (lower.contains("/rest/getcoverart") ||
+            lower.contains("/rest/publiccover") ||
+            lower.contains("/share/")
+        ) {
+            return true
         }
+        if (isRegisteredOrigin) {
+            val dotIdx = lower.lastIndexOf('.')
+            if (dotIdx > 0 && dotIdx < lower.length - 1) {
+                val ext = lower.substring(dotIdx + 1)
+                if (ext in ALLOWED_ART_EXTENSIONS) return true
+            }
+        }
+        return false
+    }
+
+    private fun validateRemoteHost(host: String) {
+        if (host.isEmpty()) {
+            throw SecurityException("Empty remote art host")
+        }
+        val addresses = try {
+            InetAddress.getAllByName(host)
+        } catch (e: Exception) {
+            throw FileNotFoundException("Failed to resolve remote art host: ${e.message}")
+        }
+        if (addresses.isEmpty()) {
+            throw FileNotFoundException("No addresses resolved for remote art host")
+        }
+        for (addr in addresses) {
+            if (addr.isLinkLocalAddress || addr.isAnyLocalAddress || addr.isMulticastAddress) {
+                throw SecurityException("Disallowed remote art address")
+            }
+        }
+    }
+
+    private fun fetchRemoteBytes(urlString: String): ByteArray {
+        var currentUrlString = urlString
+        var redirects = 0
+        while (true) {
+            var connection: HttpURLConnection? = null
+            try {
+                val url = URL(currentUrlString)
+                val protocol = url.protocol.lowercase()
+                if (protocol != "http" && protocol != "https") {
+                    throw SecurityException("Disallowed URL scheme: $protocol")
+                }
+                validateRemoteHost(url.host)
+
+                connection = (url.openConnection() as? HttpURLConnection)
+                    ?: throw FileNotFoundException("Failed to open HTTP connection")
+                connection.connectTimeout = CONNECT_TIMEOUT_MS
+                connection.readTimeout = READ_TIMEOUT_MS
+                connection.instanceFollowRedirects = false
+                connection.requestMethod = "GET"
+
+                val responseCode = connection.responseCode
+                if (responseCode in 300..399) {
+                    if (redirects >= MAX_REDIRECTS) {
+                        throw FileNotFoundException("Too many redirects fetching remote art")
+                    }
+                    val location = connection.getHeaderField("Location")
+                        ?: throw FileNotFoundException("Redirect missing Location header")
+                    val nextUrl = URL(url, location)
+                    val nextProtocol = nextUrl.protocol.lowercase()
+                    if (nextProtocol != "http" && nextProtocol != "https") {
+                        throw SecurityException("Disallowed redirect scheme: $nextProtocol")
+                    }
+                    currentUrlString = nextUrl.toString()
+                    redirects++
+                    continue
+                }
+                if (responseCode !in 200..299) {
+                    throw FileNotFoundException("Remote art returned HTTP $responseCode")
+                }
+
+                val contentType = connection.contentType?.lowercase()?.substringBefore(';')?.trim()
+                if (!contentType.isNullOrEmpty() &&
+                    !contentType.startsWith("image/") &&
+                    contentType != "application/octet-stream"
+                ) {
+                    throw SecurityException("Disallowed remote art content type: $contentType")
+                }
+
+                connection.inputStream.use { input ->
+                    val out = ByteArrayOutputStream()
+                    val buffer = ByteArray(8192)
+                    var total = 0
+                    while (true) {
+                        val read = input.read(buffer)
+                        if (read == -1) break
+                        total += read
+                        if (total > MAX_DOWNLOAD_BYTES) {
+                            throw FileNotFoundException("Remote art exceeds maximum allowed size")
+                        }
+                        out.write(buffer, 0, read)
+                    }
+                    val result = out.toByteArray()
+                    if (result.isEmpty()) {
+                        throw FileNotFoundException("Remote art response was empty")
+                    }
+                    if (!hasImageMagicBytes(result)) {
+                        throw SecurityException("Remote art response is not a valid image")
+                    }
+                    return result
+                }
+            } catch (e: FileNotFoundException) {
+                throw e
+            } catch (e: SecurityException) {
+                throw e
+            } catch (e: Exception) {
+                throw FileNotFoundException("Failed to fetch remote art: ${e.message}")
+            } finally {
+                connection?.disconnect()
+            }
+        }
+    }
+
+    private fun hasImageMagicBytes(bytes: ByteArray): Boolean {
+        if (bytes.size < 4) return false
+        val b0 = bytes[0].toInt() and 0xFF
+        val b1 = bytes[1].toInt() and 0xFF
+        val b2 = bytes[2].toInt() and 0xFF
+        val b3 = bytes[3].toInt() and 0xFF
+        // JPEG: FF D8 FF
+        if (b0 == 0xFF && b1 == 0xD8 && b2 == 0xFF) return true
+        // PNG: 89 50 4E 47
+        if (b0 == 0x89 && b1 == 0x50 && b2 == 0x4E && b3 == 0x47) return true
+        // GIF: GIF8
+        if (b0 == 0x47 && b1 == 0x49 && b2 == 0x46 && b3 == 0x38) return true
+        // BMP: BM
+        if (b0 == 0x42 && b1 == 0x4D) return true
+        // WebP: RIFF....WEBP
+        if (bytes.size >= 12 &&
+            b0 == 0x52 && b1 == 0x49 && b2 == 0x46 && b3 == 0x46 &&
+            (bytes[8].toInt() and 0xFF) == 0x57 &&
+            (bytes[9].toInt() and 0xFF) == 0x45 &&
+            (bytes[10].toInt() and 0xFF) == 0x42 &&
+            (bytes[11].toInt() and 0xFF) == 0x50
+        ) {
+            return true
+        }
+        // AVIF/HEIF: ....ftyp
+        if (bytes.size >= 12 &&
+            (bytes[4].toInt() and 0xFF) == 0x66 &&
+            (bytes[5].toInt() and 0xFF) == 0x74 &&
+            (bytes[6].toInt() and 0xFF) == 0x79 &&
+            (bytes[7].toInt() and 0xFF) == 0x70
+        ) {
+            return true
+        }
+        return false
     }
 
     private fun openLocalArt(uri: Uri): ParcelFileDescriptor {
@@ -149,11 +274,25 @@ class MediaItemContentProvider : ContentProvider() {
             throw FileNotFoundException("Invalid local art path: ${e.message}")
         }
 
-        val allowedRoots = listOfNotNull(
-            ctx.filesDir,
-            ctx.cacheDir,
-            ctx.getExternalFilesDir(null),
-            ctx.externalCacheDir,
+        val extension = targetFile.extension.lowercase()
+        if (extension !in ALLOWED_ART_EXTENSIONS) {
+            throw SecurityException("Local art file extension not allowed")
+        }
+
+        val coverCacheRoots = listOfNotNull(
+            ctx.cacheDir?.let { File(it, COVER_CACHE_DIR_NAME) },
+            ctx.externalCacheDir?.let { File(it, COVER_CACHE_DIR_NAME) },
+        ).mapNotNull { dir ->
+            try {
+                dir.canonicalFile
+            } catch (_: IOException) {
+                null
+            }
+        }
+
+        val downloadsRoots = listOfNotNull(
+            ctx.filesDir?.let { File(it, DOWNLOADS_DIR_NAME) },
+            ctx.getExternalFilesDir(null)?.let { File(it, DOWNLOADS_DIR_NAME) },
         ).mapNotNull { dir ->
             try {
                 dir.canonicalFile
@@ -163,12 +302,16 @@ class MediaItemContentProvider : ContentProvider() {
         }
 
         val targetPath = targetFile.path
-        val isWithinAllowedDir = allowedRoots.any { root ->
-            val rootPath = root.path
-            targetPath == rootPath || targetPath.startsWith(rootPath + File.separator)
+        val inCoverCache = coverCacheRoots.any { root ->
+            targetPath.startsWith(root.path + File.separator)
         }
-        if (!isWithinAllowedDir) {
-            throw FileNotFoundException("Local art path outside allowed app directories")
+        val inDownloadCovers = targetFile.parentFile?.name == DOWNLOAD_COVERS_SUBDIR &&
+            downloadsRoots.any { root ->
+                targetPath.startsWith(root.path + File.separator)
+            }
+
+        if (!inCoverCache && !inDownloadCovers) {
+            throw SecurityException("Local art path outside dedicated cover art directories")
         }
         if (!targetFile.exists() || !targetFile.isFile) {
             throw FileNotFoundException("Local art file not found")
@@ -204,5 +347,45 @@ class MediaItemContentProvider : ContentProvider() {
         private const val READ_TIMEOUT_MS = 10_000
         private const val MAX_CACHE_ITEM_BYTES = 5 * 1024 * 1024
         private const val MAX_DOWNLOAD_BYTES = 16 * 1024 * 1024
+        private const val MAX_REDIRECTS = 3
+        private const val COVER_CACHE_DIR_NAME = "kikite_cover_cache"
+        private const val DOWNLOADS_DIR_NAME = "kikite_downloads"
+        private const val DOWNLOAD_COVERS_SUBDIR = "covers"
+
+        private val ALLOWED_ART_EXTENSIONS = setOf(
+            "jpg",
+            "jpeg",
+            "png",
+            "webp",
+            "gif",
+            "bmp",
+            "img",
+        )
+
+        private val allowedOrigins: MutableSet<String> = ConcurrentHashMap.newKeySet()
+
+        /**
+         * Registers normalized `scheme://authority` origins allowed for remote artwork fetches.
+         * When non-empty, only registered origins are permitted by [openRemoteArt].
+         */
+        fun setAllowedOrigins(origins: Collection<String>) {
+            allowedOrigins.clear()
+            for (raw in origins) {
+                normalizeOrigin(raw)?.let { allowedOrigins.add(it) }
+            }
+        }
+
+        fun registerAllowedOrigin(origin: String) {
+            normalizeOrigin(origin)?.let { allowedOrigins.add(it) }
+        }
+
+        private fun normalizeOrigin(raw: String): String? {
+            val parsed = Uri.parse(raw.trim())
+            val scheme = parsed.scheme?.lowercase() ?: return null
+            if (scheme != "http" && scheme != "https") return null
+            val authority = parsed.encodedAuthority?.lowercase() ?: return null
+            if (authority.isEmpty()) return null
+            return "$scheme://$authority"
+        }
     }
 }

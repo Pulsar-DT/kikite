@@ -812,8 +812,14 @@ class DesktopUpdateService {
         }
         try {
           await starter(
-            appImagePath,
-            const [],
+            '/bin/sh',
+            [
+              '-c',
+              'i=0; while kill -0 "\$1" 2>/dev/null && [ \$i -lt 100 ]; do sleep 0.1; i=\$((i+1)); done; exec "\$2"',
+              '_',
+              '$pid',
+              appImagePath,
+            ],
             mode: ProcessStartMode.detached,
           );
           return true;

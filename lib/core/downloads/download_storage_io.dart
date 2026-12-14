@@ -120,6 +120,7 @@ Future<DownloadFileResult> downloadToFile({
   required String finalPath,
   required DownloadTransferCancelToken cancelToken,
   void Function(int received, int total)? onProgress,
+  bool allowResume = true,
 }) async {
   final target = File(finalPath);
   await target.parent.create(recursive: true);
@@ -129,10 +130,24 @@ Future<DownloadFileResult> downloadToFile({
     return DownloadFileResult(finalPath: finalPath, bytes: len);
   }
 
+  final reqFmt = uri.queryParameters['format']?.trim().toLowerCase();
+  final isTranscoded = reqFmt != null && reqFmt.isNotEmpty && reqFmt != 'raw';
+  final canResume = allowResume && !isTranscoded;
+
   final partFile = File('$finalPath.part');
   var existingBytes = 0;
   if (await partFile.exists()) {
-    existingBytes = await partFile.length();
+    if (canResume) {
+      existingBytes = await partFile.length();
+    } else {
+      try {
+        await partFile.delete();
+      } catch (e) {
+        _logDownloadStorageDebug(
+          'Ignoring error truncating non-resumable part file $finalPath.part: $e',
+        );
+      }
+    }
   }
 
   if (cancelToken.cancelled) {
@@ -259,6 +274,24 @@ Future<DownloadFileResult> downloadToFile({
       try {
         await closeSink();
         if (cancelToken.cancelled) return;
+        final partSize = await partFile.exists() ? await partFile.length() : 0;
+        if ((totalBytes > 0 && received < totalBytes) || partSize <= 0) {
+          if (partSize <= 0) {
+            try {
+              if (await partFile.exists()) {
+                await partFile.delete();
+              }
+            } catch (_) {}
+          }
+          final safeUri =
+              (uri.scheme == 'http' || uri.scheme == 'https') &&
+                  uri.host.isNotEmpty
+              ? '${uri.origin}${uri.path}'
+              : uri.path;
+          throw HttpException(
+            'Incomplete download ($received/$totalBytes bytes, file=$partSize bytes) from $safeUri',
+          );
+        }
         if (await target.exists()) {
           await target.delete();
         }

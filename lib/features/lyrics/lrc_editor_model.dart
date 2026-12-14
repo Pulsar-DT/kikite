@@ -363,11 +363,16 @@ String _unquoteYamlString(String raw) {
   final s = raw.trim();
   if (s.length >= 2 && s.startsWith('"') && s.endsWith('"')) {
     final inner = s.substring(1, s.length - 1);
-    return inner
-        .replaceAll(r'\"', '"')
-        .replaceAll(r'\n', '\n')
-        .replaceAll(r'\t', '\t')
-        .replaceAll(r'\\', r'\');
+    return inner.replaceAllMapped(RegExp(r'\\(.)'), (m) {
+      return switch (m.group(1)) {
+        '"' => '"',
+        'n' => '\n',
+        't' => '\t',
+        'r' => '\r',
+        r'\' => r'\',
+        final other => '\\$other',
+      };
+    });
   }
   if (s.length >= 2 && s.startsWith("'") && s.endsWith("'")) {
     return s.substring(1, s.length - 1).replaceAll("''", "'");
@@ -578,12 +583,13 @@ String serializeLyricsfileYaml(LrcDocument doc) {
     if (effectiveStart != null) {
       buf.writeln('    start_ms: $effectiveStart');
     }
-    final syncedWords = line.words.where((w) => w.startMs != null).toList();
-    if (syncedWords.isNotEmpty) {
+    if (line.hasWordTimestamps) {
       buf.writeln('    words:');
-      for (final w in syncedWords) {
+      for (final w in line.words) {
         buf.writeln('      - text: ${_quoteYamlString(w.text)}');
-        buf.writeln('        start_ms: ${w.startMs}');
+        if (w.startMs != null) {
+          buf.writeln('        start_ms: ${w.startMs}');
+        }
         if (w.endMs != null) {
           buf.writeln('        end_ms: ${w.endMs}');
         }

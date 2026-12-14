@@ -92,5 +92,53 @@ void main() {
       expect(rows.first.message, 'msg-5');
       expect(rows.last.message, 'msg-3');
     });
+
+    test('persists, updates, deletes, and clears UiCacheEntries by server', () async {
+      expect(await db.readUiCache('s1', 'homeFeed'), isNull);
+
+      await db.writeUiCache('s1', 'homeFeed', '{"v":1}');
+      await db.writeUiCache('s1', 'quickPicks', '["p1"]');
+      await db.writeUiCache('s1::sort=newest', 'libraryOverview', '{"albums":[]}');
+      await db.writeUiCache('s2', 'homeFeed', '{"v":9}');
+      await db.writeUiCache('s2::sort=newest', 'libraryOverview', '{"albums":["a"]}');
+
+      final initial = await db.readUiCache('s1', 'homeFeed');
+      expect(initial, isNotNull);
+      expect(initial!.payloadJson, '{"v":1}');
+
+      // Upsert overwrites existing payload.
+      await db.writeUiCache('s1', 'homeFeed', '{"v":2}');
+      expect((await db.readUiCache('s1', 'homeFeed'))?.payloadJson, '{"v":2}');
+
+      // Single-key delete only removes that scope/key pair.
+      await db.deleteUiCache('s1', 'quickPicks');
+      expect(await db.readUiCache('s1', 'quickPicks'), isNull);
+      expect((await db.readUiCache('s1', 'homeFeed'))?.payloadJson, '{"v":2}');
+
+      // Server clear removes exact server scope and `serverId::*` sub-scopes only.
+      await db.clearUiCacheForServer('s1');
+      expect(await db.readUiCache('s1', 'homeFeed'), isNull);
+      expect(await db.readUiCache('s1::sort=newest', 'libraryOverview'), isNull);
+      expect((await db.readUiCache('s2', 'homeFeed'))?.payloadJson, '{"v":9}');
+      expect(
+        (await db.readUiCache('s2::sort=newest', 'libraryOverview'))?.payloadJson,
+        '{"albums":["a"]}',
+      );
+    });
+
+    test('setSettingsBatch inserts, updates, and handles empty batches', () async {
+      await db.setSettingsBatch(const {});
+      expect(await db.loadAllSettings(), isEmpty);
+
+      await db.setSettingsBatch(const {'theme': 'dark', 'accent': 'teal'});
+      expect(await db.loadAllSettings(), {'theme': 'dark', 'accent': 'teal'});
+
+      await db.setSettingsBatch(const {'accent': 'amber', 'volume': '0.8'});
+      expect(await db.loadAllSettings(), {
+        'theme': 'dark',
+        'accent': 'amber',
+        'volume': '0.8',
+      });
+    });
   });
 }

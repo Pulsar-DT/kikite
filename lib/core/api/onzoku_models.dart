@@ -970,3 +970,116 @@ class OnzokuSonicStatus {
     );
   }
 }
+
+// =============================================================================
+// Self-Service Account & One-Time Invite Models
+// =============================================================================
+
+@immutable
+class OnzokuAccountInfo {
+  const OnzokuAccountInfo({
+    required this.username,
+    this.email = '',
+    this.adminRole = false,
+    this.settingsRole = false,
+  });
+
+  final String username;
+  final String email;
+  final bool adminRole;
+  final bool settingsRole;
+
+  factory OnzokuAccountInfo.fromJson(Map<String, dynamic> json) {
+    final box = json['account'] is Map<String, dynamic>
+        ? json['account'] as Map<String, dynamic>
+        : json;
+    return OnzokuAccountInfo(
+      username: _asStr(box['username']),
+      email: _asStr(box['email']),
+      adminRole: _asBool(box['adminRole']),
+      settingsRole: _asBool(box['settingsRole']),
+    );
+  }
+}
+
+@immutable
+class OnzokuUserInviteResult {
+  const OnzokuUserInviteResult({
+    required this.token,
+    required this.username,
+    this.kind = 'invite',
+    this.expiresAt = '',
+    this.inviteUrl = '',
+  });
+
+  final String token;
+  final String username;
+  final String kind;
+  final String expiresAt;
+  final String inviteUrl;
+
+  bool get isReset {
+    final k = kind.toLowerCase();
+    return k == 'reset' || k == 'password_reset';
+  }
+
+  factory OnzokuUserInviteResult.fromJson(Map<String, dynamic> json) {
+    final box = json['invite'] is Map<String, dynamic>
+        ? json['invite'] as Map<String, dynamic>
+        : json;
+    final rawKind = _asStr(box['kind']).isNotEmpty
+        ? _asStr(box['kind'])
+        : _asStr(box['type']);
+    return OnzokuUserInviteResult(
+      token: _asStr(box['token']),
+      username: _asStr(box['username']),
+      kind: rawKind.isEmpty ? 'invite' : rawKind,
+      expiresAt: _asStr(box['expiresAt']).isNotEmpty
+          ? _asStr(box['expiresAt'])
+          : _asStr(box['expires']),
+      inviteUrl: _asStr(box['inviteUrl']).isNotEmpty
+          ? _asStr(box['inviteUrl'])
+          : _asStr(box['url']),
+    );
+  }
+}
+
+@immutable
+class OnzokuInviteInfo {
+  const OnzokuInviteInfo({
+    required this.username,
+    this.email = '',
+    this.kind = 'invite',
+    this.expiresAt = '',
+    this.serverName = '',
+  });
+
+  final String username;
+  final String email;
+  final String kind;
+  final String expiresAt;
+  final String serverName;
+
+  bool get isReset {
+    final k = kind.toLowerCase();
+    return k == 'reset' || k == 'password_reset';
+  }
+
+  factory OnzokuInviteInfo.fromJson(Map<String, dynamic> json) {
+    final box = json['invite'] is Map<String, dynamic>
+        ? json['invite'] as Map<String, dynamic>
+        : json;
+    final rawKind = _asStr(box['kind']).isNotEmpty
+        ? _asStr(box['kind'])
+        : _asStr(box['type']);
+    return OnzokuInviteInfo(
+      username: _asStr(box['username']),
+      email: _asStr(box['email']),
+      kind: rawKind.isEmpty ? 'invite' : rawKind,
+      expiresAt: _asStr(box['expiresAt']).isNotEmpty
+          ? _asStr(box['expiresAt'])
+          : _asStr(box['expires']),
+      serverName: _asStr(box['serverName']),
+    );
+  }
+}

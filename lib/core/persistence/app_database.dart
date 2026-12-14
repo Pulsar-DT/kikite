@@ -83,8 +83,25 @@ class DownloadContainers extends Table {
   Set<Column> get primaryKey => {serverId, containerType, containerId};
 }
 
+class UiCacheEntries extends Table {
+  TextColumn get scopeKey => text()();
+  TextColumn get cacheKey => text()();
+  TextColumn get payloadJson => text()();
+  DateTimeColumn get updatedAt => dateTime().withDefault(currentDateAndTime)();
+
+  @override
+  Set<Column> get primaryKey => {scopeKey, cacheKey};
+}
+
 @DriftDatabase(
-  tables: [Servers, KvSettings, AppLogs, DownloadedTracks, DownloadContainers],
+  tables: [
+    Servers,
+    KvSettings,
+    AppLogs,
+    DownloadedTracks,
+    DownloadContainers,
+    UiCacheEntries,
+  ],
 )
 class AppDatabase extends _$AppDatabase {
   AppDatabase([QueryExecutor? executor])
@@ -95,7 +112,7 @@ class AppDatabase extends _$AppDatabase {
   int _appLogInsertsSincePrune = 0;
 
   @override
-  int get schemaVersion => 2;
+  int get schemaVersion => 3;
 
   @override
   MigrationStrategy get migration => MigrationStrategy(
@@ -108,9 +125,9 @@ class AppDatabase extends _$AppDatabase {
         await m.createTable(downloadedTracks);
         await m.createTable(downloadContainers);
       }
-      await _ensureIndexes();
-    },
-    beforeOpen: (details) async {
+      if (from < 3) {
+        await m.createTable(uiCacheEntries);
+      }
       await _ensureIndexes();
     },
   );
@@ -203,8 +220,57 @@ class AppDatabase extends _$AppDatabase {
     );
   }
 
+  Future<void> setSettingsBatch(Map<String, String> entries) async {
+    if (entries.isEmpty) return;
+    await batch((b) {
+      b.insertAllOnConflictUpdate(kvSettings, [
+        for (final entry in entries.entries)
+          KvSettingsCompanion.insert(key: entry.key, value: entry.value),
+      ]);
+    });
+  }
+
   Future<void> deleteSetting(String key) async {
     await (delete(kvSettings)..where((t) => t.key.equals(key))).go();
+  }
+
+  Future<UiCacheEntry?> readUiCache(String scopeKey, String cacheKey) {
+    return (select(uiCacheEntries)
+          ..where(
+            (t) => t.scopeKey.equals(scopeKey) & t.cacheKey.equals(cacheKey),
+          ))
+        .getSingleOrNull();
+  }
+
+  Future<void> writeUiCache(
+    String scopeKey,
+    String cacheKey,
+    String payloadJson,
+  ) async {
+    await into(uiCacheEntries).insertOnConflictUpdate(
+      UiCacheEntriesCompanion.insert(
+        scopeKey: scopeKey,
+        cacheKey: cacheKey,
+        payloadJson: payloadJson,
+        updatedAt: Value(DateTime.now()),
+      ),
+    );
+  }
+
+  Future<void> deleteUiCache(String scopeKey, String cacheKey) async {
+    await (delete(uiCacheEntries)
+          ..where(
+            (t) => t.scopeKey.equals(scopeKey) & t.cacheKey.equals(cacheKey),
+          ))
+        .go();
+  }
+
+  Future<void> clearUiCacheForServer(String serverId) async {
+    await (delete(uiCacheEntries)..where(
+          (t) =>
+              t.scopeKey.equals(serverId) | t.scopeKey.like('$serverId::%'),
+        ))
+        .go();
   }
 
   /// Appends an entry to the ring buffer and caps total rows at [maxEntries].
@@ -238,6 +304,46 @@ class AppDatabase extends _$AppDatabase {
       });
     }
     return AppLog(id: id, createdAt: now, level: level, message: message);
+  }
+
+  Future<List<AppLog>> insertAppLogsBatch(
+    List<({String level, String message, DateTime createdAt})> entries, {
+    int maxEntries = maxAppLogEntries,
+  }) async {
+    if (entries.isEmpty) return const [];
+    final inserted = <AppLog>[];
+    await transaction(() async {
+      for (final e in entries) {
+        final id = await into(appLogs).insert(
+          AppLogsCompanion.insert(
+            level: e.level,
+            message: e.message,
+            createdAt: Value(e.createdAt),
+          ),
+        );
+        inserted.add(
+          AppLog(
+            id: id,
+            createdAt: e.createdAt,
+            level: e.level,
+            message: e.message,
+          ),
+        );
+      }
+      _appLogInsertsSincePrune += entries.length;
+      final shouldPrune =
+          maxEntries < _appLogPruneInterval ||
+          _appLogInsertsSincePrune >= _appLogPruneInterval;
+      if (shouldPrune) {
+        _appLogInsertsSincePrune = 0;
+        await customStatement(
+          'DELETE FROM app_logs WHERE id NOT IN '
+          '(SELECT id FROM app_logs ORDER BY id DESC LIMIT ?)',
+          [maxEntries],
+        );
+      }
+    });
+    return inserted;
   }
 
   Future<List<AppLog>> loadAppLogs({String? level}) async {

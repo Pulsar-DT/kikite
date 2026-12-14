@@ -7,11 +7,36 @@ class SceneDelegate: FlutterSceneDelegate {
     willConnectTo session: UISceneSession,
     options connectionOptions: UIScene.ConnectionOptions
   ) {
+    if let windowScene = scene as? UIWindowScene,
+       let appDelegate = AppDelegate.shared ?? (UIApplication.shared.delegate as? AppDelegate) {
+      let engine = appDelegate.ensureFlutterEngine()
+      if engine.viewController != nil {
+        engine.viewController = nil
+      }
+      let flutterViewController = FlutterViewController(
+        engine: engine,
+        nibName: nil,
+        bundle: nil
+      )
+      let window = UIWindow(windowScene: windowScene)
+      window.rootViewController = flutterViewController
+      self.window = window
+      window.makeKeyAndVisible()
+    }
+
     super.scene(scene, willConnectTo: session, options: connectionOptions)
 
     if let url = connectionOptions.urlContexts.first?.url {
       AppDelegate.shared?.handleIncomingDeepLink(url.absoluteString, isInitial: true)
     }
+  }
+
+  override func sceneDidDisconnect(_ scene: UIScene) {
+    if let fvc = window?.rootViewController as? FlutterViewController,
+       fvc.engine.viewController === fvc {
+      fvc.engine.viewController = nil
+    }
+    super.sceneDidDisconnect(scene)
   }
 
   override func scene(

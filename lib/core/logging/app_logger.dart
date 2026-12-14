@@ -18,10 +18,17 @@ enum AppLogLevel {
 class AppLogger {
   AppLogger(this._db, [this._onChanged]);
 
+  static const Duration flushDelay = Duration(milliseconds: 500);
+  static const int flushBatchSize = 20;
+
   final AppDatabase _db;
   final void Function(List<AppLog>)? _onChanged;
   final Set<void Function(List<AppLog>)> _listeners = {};
   final Set<void Function(AppLog)> _entryListeners = {};
+  final List<({String level, String message, DateTime createdAt})> _pending = [];
+  Timer? _flushTimer;
+  Future<void>? _activeFlush;
+  bool _disposed = false;
 
   void addListener(void Function(List<AppLog>) listener) {
     _listeners.add(listener);
@@ -55,22 +62,77 @@ class AppLogger {
   }
 
   Future<List<AppLog>> refresh() async {
+    await flush();
     final entries = await _db.loadAppLogs();
     _notify(entries);
     return entries;
   }
 
-  Future<void> log(AppLogLevel level, String message) async {
+  Future<void> flush() async {
+    _flushTimer?.cancel();
+    _flushTimer = null;
+    if (_activeFlush != null) {
+      await _activeFlush;
+      if (_pending.isEmpty) return;
+    }
+    if (_pending.isEmpty) return;
+    final batch = List<({String level, String message, DateTime createdAt})>.of(
+      _pending,
+    );
+    _pending.clear();
+
+    final future = _flushBatch(batch);
+    _activeFlush = future;
     try {
-      final inserted = await _db.insertAppLog(level.id, redactText(message));
+      await future;
+    } finally {
+      if (identical(_activeFlush, future)) {
+        _activeFlush = null;
+      }
+      if (!_disposed && _pending.isNotEmpty) {
+        _scheduleFlush();
+      }
+    }
+  }
+
+  Future<void> _flushBatch(
+    List<({String level, String message, DateTime createdAt})> batch,
+  ) async {
+    try {
+      final inserted = await _db.insertAppLogsBatch(batch);
       if (_entryListeners.isNotEmpty) {
-        _notifyEntry(inserted);
+        for (final entry in inserted) {
+          _notifyEntry(entry);
+        }
       }
       if (_hasFullListListeners) {
-        await refresh();
+        final entries = await _db.loadAppLogs();
+        _notify(entries);
       }
     } catch (_) {
       // Best-effort diagnostics persistence; ignore errors during DB shutdown.
+    }
+  }
+
+  void _scheduleFlush() {
+    if (_disposed || _flushTimer != null) return;
+    _flushTimer = Timer(flushDelay, () {
+      _flushTimer = null;
+      unawaited(flush());
+    });
+  }
+
+  Future<void> log(AppLogLevel level, String message) async {
+    if (_disposed) return;
+    _pending.add((
+      level: level.id,
+      message: redactText(message),
+      createdAt: DateTime.now(),
+    ));
+    if (_pending.length >= flushBatchSize) {
+      await flush();
+    } else {
+      _scheduleFlush();
     }
   }
 
@@ -79,8 +141,21 @@ class AppLogger {
   void error(String message) => unawaited(log(AppLogLevel.error, message));
 
   Future<void> clear() async {
+    _flushTimer?.cancel();
+    _flushTimer = null;
+    _pending.clear();
     await _db.clearAppLogs();
     await refresh();
+  }
+
+  void dispose() {
+    if (_disposed) return;
+    _disposed = true;
+    _flushTimer?.cancel();
+    _flushTimer = null;
+    if (_pending.isNotEmpty) {
+      unawaited(flush());
+    }
   }
 
   static const Set<String> _redactedQueryKeys = {

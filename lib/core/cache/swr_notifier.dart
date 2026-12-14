@@ -1,0 +1,222 @@
+import 'dart:async';
+import 'dart:convert';
+
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+
+import '../../app/providers.dart';
+import '../api/subsonic_client.dart';
+import '../api/subsonic_models.dart';
+
+/// Base [AsyncNotifier] implementing local-first Stale-While-Revalidate (SWR):
+///
+/// 1. Checks L1 in-memory [ServerCache].
+/// 2. Checks L2 persistent Drift `ui_cache_entries` table.
+///    - On L2 hit: immediately returns cached `T` (`AsyncData` on startup,
+///      working both online and offline) and kicks off silent background
+///      revalidation (skipped when [isDeviceOfflineProvider] is true).
+///    - Background revalidation only emits `state = AsyncData(fresh)` when the
+///      encoded JSON payload actually changed, and keeps stale `AsyncData` on
+///      network error.
+/// 3. On L2 miss: fetches from remote, populates L1 + L2, and returns fresh `T`.
+abstract class StaleWhileRevalidateNotifier<T> extends AsyncNotifier<T> {
+  int _epoch = 0;
+  String? _lastJson;
+
+  /// Unique cache key for this resource (e.g. `'homeFeed'`, `'playlists'`).
+  String get cacheKey;
+
+  /// Empty fallback returned when no server/client is active.
+  T get emptyValue;
+
+  /// Decodes a JSON-decoded payload back into `T`.
+  T decodePayload(Object? decoded);
+
+  /// Encodes `T` into a JSON-encodable structure (`Map`, `List`, primitive).
+  Object? encodePayload(T value);
+
+  /// Fetches fresh data from the active server.
+  Future<T> fetchRemote(ServerConfig srv, SubsonicClient client);
+
+  /// Whether [value] should be persisted to L2 Drift cache.
+  bool shouldPersist(T value) => true;
+
+  /// Optional hook invoked after a fresh remote fetch succeeds.
+  void onFreshData(ServerConfig srv, T value) {}
+
+  String _scopeKeyFor(ServerConfig srv) {
+    final user = srv.username.trim();
+    return user.isNotEmpty ? '${srv.id}::$user' : srv.id;
+  }
+
+  @override
+  Future<T> build() async {
+    final srv = ref.watch(activeServerProvider);
+    final client = ref.watch(subsonicClientProvider);
+    final epoch = ++_epoch;
+    _lastJson = null;
+
+    if (srv == null || client == null) return emptyValue;
+
+    final cache = ref.read(serverCacheProvider);
+    final l1 = cache.get<T>(srv.id, cacheKey);
+    if (l1 != null) {
+      return l1;
+    }
+
+    final scopeKey = _scopeKeyFor(srv);
+    try {
+      final entry = await ref
+          .read(appDatabaseProvider)
+          .readUiCache(scopeKey, cacheKey);
+      if (!ref.mounted) return emptyValue;
+      if (epoch != _epoch) {
+        return state.asData?.value ??
+            cache.get<T>(srv.id, cacheKey) ??
+            emptyValue;
+      }
+      if (entry != null && entry.payloadJson.isNotEmpty) {
+        final decoded = decodePayload(jsonDecode(entry.payloadJson));
+        cache.set(srv.id, cacheKey, decoded);
+        _lastJson = entry.payloadJson;
+        unawaited(_revalidate(srv, client, epoch));
+        return decoded;
+      }
+    } catch (_) {
+      // Ignore corrupt cache rows or closed DB during teardown.
+    }
+
+    final fresh = await fetchRemote(srv, client);
+    if (!ref.mounted) return emptyValue;
+    if (epoch != _epoch) {
+      return state.asData?.value ??
+          cache.get<T>(srv.id, cacheKey) ??
+          emptyValue;
+    }
+    cache.set(srv.id, cacheKey, fresh);
+    _persistAsync(scopeKey, fresh);
+    onFreshData(srv, fresh);
+    return fresh;
+  }
+
+  void _persistAsync(String scopeKey, T value) {
+    if (!shouldPersist(value)) return;
+    try {
+      final encoded = jsonEncode(encodePayload(value));
+      _lastJson = encoded;
+      unawaited(
+        ref
+            .read(appDatabaseProvider)
+            .writeUiCache(scopeKey, cacheKey, encoded)
+            .catchError((_) {}),
+      );
+    } catch (_) {
+      // Best-effort L2 persistence.
+    }
+  }
+
+  Future<void> _revalidate(
+    ServerConfig srv,
+    SubsonicClient client,
+    int epoch, {
+    bool force = false,
+  }) async {
+    if (!ref.mounted || epoch != _epoch) return;
+    if (!force && ref.read(isDeviceOfflineProvider)) return;
+
+    final scopeKey = _scopeKeyFor(srv);
+    try {
+      final fresh = await fetchRemote(srv, client);
+      if (!ref.mounted || epoch != _epoch) return;
+
+      final cache = ref.read(serverCacheProvider);
+      cache.set(srv.id, cacheKey, fresh);
+
+      String? freshJson;
+      if (shouldPersist(fresh)) {
+        try {
+          freshJson = jsonEncode(encodePayload(fresh));
+          unawaited(
+            ref
+                .read(appDatabaseProvider)
+                .writeUiCache(scopeKey, cacheKey, freshJson)
+                .catchError((_) {}),
+          );
+        } catch (_) {}
+      }
+
+      final changed =
+          freshJson == null ||
+          freshJson != _lastJson ||
+          state.hasError ||
+          !state.hasValue;
+      if (freshJson != null) {
+        _lastJson = freshJson;
+      }
+      if (changed) {
+        state = AsyncData(fresh);
+      }
+      onFreshData(srv, fresh);
+    } catch (e, st) {
+      if (!ref.mounted || epoch != _epoch) return;
+      // Preserve stale AsyncData on network/transient errors so cached UI stays usable.
+      if (!state.hasValue) {
+        state = AsyncError(e, st);
+      }
+    }
+  }
+
+  /// Explicit pull-to-refresh (or retry from error) without flashing a loading
+  /// skeleton when cached data is already displayed.
+  Future<void> refresh() async {
+    final srv = ref.read(activeServerProvider);
+    final client = ref.read(subsonicClientProvider);
+    if (srv == null || client == null) return;
+    ref.read(serverCacheProvider).invalidate(srv.id, cacheKey);
+    final epoch = ++_epoch;
+    if (!state.hasValue) {
+      state = const AsyncLoading();
+    }
+    await _revalidate(srv, client, epoch, force: true);
+  }
+
+  /// Silent background revalidation after a local mutation (e.g. star/playlist edit).
+  Future<void> revalidate() async {
+    final srv = ref.read(activeServerProvider);
+    final client = ref.read(subsonicClientProvider);
+    if (srv == null || client == null) return;
+    ref.read(serverCacheProvider).invalidate(srv.id, cacheKey);
+    final epoch = ++_epoch;
+    await _revalidate(srv, client, epoch, force: false);
+  }
+
+  /// Updates L1, L2, and in-memory state when another provider fetched fresher
+  /// data for the same resource (e.g. `libraryOverview` refreshing `starred`).
+  void syncFromExternal(ServerConfig srv, T value) {
+    if (!ref.mounted) return;
+    final active = ref.read(activeServerProvider);
+    if (active == null || active.id != srv.id) return;
+    _epoch++;
+    final scopeKey = _scopeKeyFor(srv);
+    ref.read(serverCacheProvider).set(srv.id, cacheKey, value);
+    String? freshJson;
+    if (shouldPersist(value)) {
+      try {
+        freshJson = jsonEncode(encodePayload(value));
+        unawaited(
+          ref
+              .read(appDatabaseProvider)
+              .writeUiCache(scopeKey, cacheKey, freshJson)
+              .catchError((_) {}),
+        );
+      } catch (_) {}
+    }
+    final changed =
+        freshJson == null || freshJson != _lastJson || !state.hasValue;
+    if (freshJson != null) {
+      _lastJson = freshJson;
+    }
+    if (changed) {
+      state = AsyncData(value);
+    }
+  }
+}

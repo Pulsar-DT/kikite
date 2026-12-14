@@ -511,6 +511,7 @@ class _PlayerHeader extends ConsumerWidget {
           ),
         );
 
+    final isNarrowHeader = !isWide && MediaQuery.sizeOf(context).width < 480;
     final compactIconConstraints = !isWide
         ? const BoxConstraints(minWidth: 36, minHeight: 36)
         : null;
@@ -522,6 +523,90 @@ class _PlayerHeader extends ConsumerWidget {
             tapTargetSize: MaterialTapTargetSize.shrinkWrap,
           )
         : null;
+
+    Widget buildNarrowOverflowMenu({required bool includeSleepAndSessions}) {
+      return PopupMenuButton<String>(
+        tooltip: 'Player options',
+        padding: EdgeInsets.zero,
+        icon: Icon(
+          LucideIcons.ellipsisVertical,
+          size: 18,
+          color: c.text.withValues(alpha: 0.85),
+        ),
+        onSelected: (value) {
+          switch (value) {
+            case 'sleep_speed':
+              onOpenSleepTimer();
+            case 'sessions':
+              unawaited(showSessionsSheet(context, ref));
+            case 'quality':
+              onOpenQuality();
+            case 'layout':
+              onOpenLayoutCustomizer();
+          }
+        },
+        itemBuilder: (context) => [
+          if (includeSleepAndSessions)
+            PopupMenuItem<String>(
+              value: 'sleep_speed',
+              child: Row(
+                children: [
+                  Icon(
+                    LucideIcons.timer,
+                    size: 17,
+                    color: (sleepTimerActive || playbackSpeed != 1.0)
+                        ? dynamicAccent
+                        : null,
+                  ),
+                  const SizedBox(width: 10),
+                  Text(
+                    playbackSpeed != 1.0
+                        ? 'Speed (${playbackSpeed.toStringAsFixed(2).replaceFirst(RegExp(r'\.?0+$'), '')}x) & Sleep timer'
+                        : 'Speed & Sleep timer',
+                  ),
+                ],
+              ),
+            ),
+          if (includeSleepAndSessions && sessionsSupported)
+            PopupMenuItem<String>(
+              value: 'sessions',
+              child: Row(
+                children: [
+                  Icon(
+                    isRemoteControlling
+                        ? LucideIcons.monitorSpeaker
+                        : LucideIcons.users,
+                    size: 17,
+                    color: sessionHighlightActive ? dynamicAccent : null,
+                  ),
+                  const SizedBox(width: 10),
+                  const Text('Listening Sessions'),
+                ],
+              ),
+            ),
+          const PopupMenuItem<String>(
+            value: 'quality',
+            child: Row(
+              children: [
+                Icon(LucideIcons.audioLines, size: 17),
+                SizedBox(width: 10),
+                Text('Streaming quality'),
+              ],
+            ),
+          ),
+          const PopupMenuItem<String>(
+            value: 'layout',
+            child: Row(
+              children: [
+                Icon(LucideIcons.slidersHorizontal, size: 17),
+                SizedBox(width: 10),
+                Text('Customize layout'),
+              ],
+            ),
+          ),
+        ],
+      );
+    }
 
     return SizedBox(
       height: 64,
@@ -608,34 +693,38 @@ class _PlayerHeader extends ConsumerWidget {
                             : c.text.withValues(alpha: 0.8),
                       ),
                     ),
-                  IconButton(
-                    tooltip: 'Streaming quality',
-                    visualDensity: VisualDensity.compact,
-                    constraints: compactIconConstraints,
-                    padding: compactIconPadding,
-                    style: compactIconStyle,
-                    onPressed: onOpenQuality,
-                    icon: Icon(
-                      LucideIcons.audioLines,
-                      size: 18,
-                      color: c.text.withValues(alpha: 0.8),
-                    ),
-                  ),
-                  Tooltip(
-                    message: 'Customize layout',
-                    child: IconButton(
+                  if (isNarrowHeader)
+                    buildNarrowOverflowMenu(includeSleepAndSessions: false)
+                  else ...[
+                    IconButton(
+                      tooltip: 'Streaming quality',
                       visualDensity: VisualDensity.compact,
                       constraints: compactIconConstraints,
                       padding: compactIconPadding,
                       style: compactIconStyle,
-                      onPressed: onOpenLayoutCustomizer,
+                      onPressed: onOpenQuality,
                       icon: Icon(
-                        LucideIcons.slidersHorizontal,
+                        LucideIcons.audioLines,
                         size: 18,
                         color: c.text.withValues(alpha: 0.8),
                       ),
                     ),
-                  ),
+                    Tooltip(
+                      message: 'Customize layout',
+                      child: IconButton(
+                        visualDensity: VisualDensity.compact,
+                        constraints: compactIconConstraints,
+                        padding: compactIconPadding,
+                        style: compactIconStyle,
+                        onPressed: onOpenLayoutCustomizer,
+                        icon: Icon(
+                          LucideIcons.slidersHorizontal,
+                          size: 18,
+                          color: c.text.withValues(alpha: 0.8),
+                        ),
+                      ),
+                    ),
+                  ],
                 ],
               )
             : ConstrainedBox(
@@ -701,63 +790,74 @@ class _PlayerHeader extends ConsumerWidget {
                                 : c.text.withValues(alpha: 0.8),
                           ),
                         ),
-                      _SpeedPillButton(
-                        speed: playbackSpeed,
-                        lockedBySession: isSpeedLockedBySession,
-                        accentColor: dynamicAccent,
-                        onTap: onOpenSleepTimer,
-                      ),
-                      const SizedBox(width: 4),
-                      _SleepTimerButton(
-                        isActive: sleepTimerActive,
-                        accentColor: dynamicAccent,
-                        compact: !isWide,
-                        onTap: onOpenSleepTimer,
-                      ),
-                      if (sessionsSupported)
-                        IconButton(
-                          tooltip: 'Listening Sessions',
-                          constraints: compactIconConstraints,
-                          padding: compactIconPadding,
-                          style: compactIconStyle,
-                          onPressed: () =>
-                              unawaited(showSessionsSheet(context, ref)),
-                          icon: Icon(
-                            isRemoteControlling
-                                ? LucideIcons.monitorSpeaker
-                                : LucideIcons.users,
-                            size: 18,
-                            color: sessionHighlightActive
-                                ? dynamicAccent
-                                : c.text.withValues(alpha: 0.8),
+                      if (isNarrowHeader) ...[
+                        if (playbackSpeed != 1.0 || sleepTimerActive)
+                          _SpeedPillButton(
+                            speed: playbackSpeed,
+                            lockedBySession: isSpeedLockedBySession,
+                            accentColor: dynamicAccent,
+                            onTap: onOpenSleepTimer,
                           ),
+                        buildNarrowOverflowMenu(includeSleepAndSessions: true),
+                      ] else ...[
+                        _SpeedPillButton(
+                          speed: playbackSpeed,
+                          lockedBySession: isSpeedLockedBySession,
+                          accentColor: dynamicAccent,
+                          onTap: onOpenSleepTimer,
                         ),
-                      IconButton(
-                        tooltip: 'Streaming quality',
-                        constraints: compactIconConstraints,
-                        padding: compactIconPadding,
-                        style: compactIconStyle,
-                        onPressed: onOpenQuality,
-                        icon: Icon(
-                          LucideIcons.audioLines,
-                          size: 18,
-                          color: c.text.withValues(alpha: 0.8),
+                        const SizedBox(width: 4),
+                        _SleepTimerButton(
+                          isActive: sleepTimerActive,
+                          accentColor: dynamicAccent,
+                          compact: !isWide,
+                          onTap: onOpenSleepTimer,
                         ),
-                      ),
-                      Tooltip(
-                        message: 'Customize layout',
-                        child: IconButton(
+                        if (sessionsSupported)
+                          IconButton(
+                            tooltip: 'Listening Sessions',
+                            constraints: compactIconConstraints,
+                            padding: compactIconPadding,
+                            style: compactIconStyle,
+                            onPressed: () =>
+                                unawaited(showSessionsSheet(context, ref)),
+                            icon: Icon(
+                              isRemoteControlling
+                                  ? LucideIcons.monitorSpeaker
+                                  : LucideIcons.users,
+                              size: 18,
+                              color: sessionHighlightActive
+                                  ? dynamicAccent
+                                  : c.text.withValues(alpha: 0.8),
+                            ),
+                          ),
+                        IconButton(
+                          tooltip: 'Streaming quality',
                           constraints: compactIconConstraints,
                           padding: compactIconPadding,
                           style: compactIconStyle,
-                          onPressed: onOpenLayoutCustomizer,
+                          onPressed: onOpenQuality,
                           icon: Icon(
-                            LucideIcons.slidersHorizontal,
+                            LucideIcons.audioLines,
                             size: 18,
                             color: c.text.withValues(alpha: 0.8),
                           ),
                         ),
-                      ),
+                        Tooltip(
+                          message: 'Customize layout',
+                          child: IconButton(
+                            constraints: compactIconConstraints,
+                            padding: compactIconPadding,
+                            style: compactIconStyle,
+                            onPressed: onOpenLayoutCustomizer,
+                            icon: Icon(
+                              LucideIcons.slidersHorizontal,
+                              size: 18,
+                              color: c.text.withValues(alpha: 0.8),
+                            ),
+                          ),
+                        ),
+                      ],
                       if (isWide) ...[
                         IconButton(
                           tooltip: showRightPanel
@@ -1516,12 +1616,16 @@ class _CompactCoverBody extends ConsumerWidget {
     final queueCount = ref.watch(
       playbackProvider.select((s) => s.queue.items.length),
     );
+    final textScale = MediaQuery.textScalerOf(context).scale(1.0).clamp(1.0, 2.0);
+    final extraTextHeight =
+        (textScale - 1.0) * (showInlineControls ? 110.0 : 75.0);
     return LayoutBuilder(
       builder: (context, box) {
         final reservedHeight =
             (showInlineControls ? 344.0 : 220.0) +
             (showAudioSpecs ? 36.0 : 0.0) +
-            (showVisualizer ? 38.0 : 0.0);
+            (showVisualizer ? 38.0 : 0.0) +
+            extraTextHeight;
         final rawCover = math.min(
           box.maxWidth - 44,
           box.maxHeight - reservedHeight,

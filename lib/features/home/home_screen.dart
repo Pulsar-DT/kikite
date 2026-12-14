@@ -69,11 +69,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     }
 
     return RefreshIndicator(
-      onRefresh: () async {
-        ref.read(serverCacheProvider).invalidate(srv.id, 'homeFeed');
-        ref.invalidate(homeFeedProvider);
-        await ref.read(homeFeedProvider.future);
-      },
+      onRefresh: () => ref.read(homeFeedProvider.notifier).refresh(),
       child: feedAsync.when(
         loading: () => ListView(
           padding: const EdgeInsets.all(AppTokens.spaceLg),
@@ -90,10 +86,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
         ),
         error: (err, _) => NetworkErrorView(
           message: err.toString(),
-          onRetry: () {
-            ref.read(serverCacheProvider).invalidate(srv.id, 'homeFeed');
-            ref.invalidate(homeFeedProvider);
-          },
+          onRetry: () => unawaited(ref.read(homeFeedProvider.notifier).refresh()),
           onBrowseDownloads: () => context.go('/downloads'),
         ),
         data: (feed) {
@@ -120,8 +113,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
           final quickPicks = ref.watch(quickPicksProvider).asData?.value ?? const [];
 
           void refreshFeed() {
-            ref.read(serverCacheProvider).invalidate(srv.id, 'homeFeed');
-            ref.invalidate(homeFeedProvider);
+            unawaited(ref.read(homeFeedProvider.notifier).refresh());
           }
 
           final listView = ListView(
@@ -155,10 +147,8 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                 _QuickPicksSection(
                   picks: quickPicks,
                   cardSize: cardSize,
-                  onRefresh: () {
-                    ref.read(serverCacheProvider).invalidate(srv.id, 'quickPicks');
-                    ref.invalidate(quickPicksProvider);
-                  },
+                  onRefresh: () =>
+                      unawaited(ref.read(quickPicksProvider.notifier).refresh()),
                 ),
                 const SizedBox(height: AppTokens.spaceXl),
               ],

@@ -7,6 +7,8 @@
 #include <flutter/method_channel.h>
 
 #include <memory>
+#include <string>
+#include <vector>
 
 #include "media_controls.h"
 #include "win32_window.h"
@@ -42,6 +44,10 @@ class FlutterWindow : public Win32Window {
   // Native deep-link forwarding method channel ("kikite/deeplink").
   std::unique_ptr<flutter::MethodChannel<flutter::EncodableValue>>
       deeplink_channel_;
+
+  // Set once Dart queries getInitialLink; buffers early WM_COPYDATA links.
+  bool dart_ready_ = false;
+  std::vector<std::string> pending_deep_links_;
 
   // Windows SMTC bridge ("kikite/media_controls").
   std::unique_ptr<WindowsMediaControls> media_controls_;

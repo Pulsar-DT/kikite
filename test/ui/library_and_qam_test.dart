@@ -164,7 +164,7 @@ void main() {
           appDatabaseProvider.overrideWithValue(db),
           playerServiceProvider.overrideWithValue(fake),
           subsonicClientProvider.overrideWithValue(mockSubsonic),
-          libraryOverviewProvider.overrideWith((_) async => seededLib),
+          libraryOverviewProvider.overrideWithBuild((_, _) => seededLib),
           uploadSupportedProvider.overrideWith((_) async => false),
           enableDesktopIntegrationsProvider.overrideWithValue(false),
         ],
@@ -534,7 +534,7 @@ void main() {
           appDatabaseProvider.overrideWithValue(db),
           playerServiceProvider.overrideWithValue(fake),
           enableDesktopIntegrationsProvider.overrideWithValue(false),
-          homeFeedProvider.overrideWith((_) async => const HomeFeedData()),
+          homeFeedProvider.overrideWithBuild((_, _) => const HomeFeedData()),
         ],
         child: MaterialApp(
           theme: buildAppTheme(AppThemeMode.dark, AppAccent.teal),

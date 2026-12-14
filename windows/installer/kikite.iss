@@ -51,4 +51,4 @@ Root: HKA; Subkey: "Software\Classes\onzoku\DefaultIcon"; ValueType: string; Val
 Root: HKA; Subkey: "Software\Classes\onzoku\shell\open\command"; ValueType: string; ValueName: ""; ValueData: """{app}\kikite.exe"" ""%1"""
 
 [Run]
-Filename: "{app}\kikite.exe"; Description: "{cm:LaunchProgram,Kikite}"; Flags: nowait postinstall skipifsilent
+Filename: "{app}\kikite.exe"; Description: "{cm:LaunchProgram,Kikite}"; Flags: nowait postinstall

@@ -227,9 +227,18 @@ class _ModularWorkspaceScreenState
                   if (_activeTileId != null || _previewTile != null) {
                     setState(_clearInteraction);
                   }
-                  ref
+                  final added = ref
                       .read(workspaceLayoutProvider.notifier)
-                      .addModule(bucket, type);
+                      .addModule(bucket, type, requireFreeSlot: true);
+                  if (!added && context.mounted) {
+                    ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+                      const SnackBar(
+                        content: Text(
+                          'No free space on this grid. Remove or resize a module first.',
+                        ),
+                      ),
+                    );
+                  }
                 },
                 onOpenJsonDialog: () =>
                     unawaited(_showJsonDialog(context, bucket, bucketLayout)),
@@ -358,27 +367,10 @@ class _ModularWorkspaceScreenState
     final tileW = displayTile.colSpan * cellW;
     final tileH = displayTile.rowSpan * cellH;
 
-    final moduleBody = _WorkspaceModuleBody(type: tile.type);
-
-    if (!_editMode) {
-      return Positioned(
-        key: ValueKey('tile_${tile.id}'),
-        left: left,
-        top: top,
-        width: tileW,
-        height: tileH,
-        child: Container(
-          decoration: BoxDecoration(
-            color: c.bg,
-            border: Border(
-              right: BorderSide(color: c.line, width: 1),
-              bottom: BorderSide(color: c.line, width: 1),
-            ),
-          ),
-          child: ClipRect(child: moduleBody),
-        ),
-      );
-    }
+    final moduleBody = _WorkspaceModuleBody(
+      key: ValueKey('body_${tile.id}'),
+      type: tile.type,
+    );
 
     return Positioned(
       key: ValueKey('tile_${tile.id}'),
@@ -387,21 +379,140 @@ class _ModularWorkspaceScreenState
       width: tileW,
       height: tileH,
       child: Padding(
-        padding: const EdgeInsets.all(2),
+        padding: _editMode ? const EdgeInsets.all(2) : EdgeInsets.zero,
         child: Container(
-          decoration: BoxDecoration(
-            color: c.bg,
-            border: Border.all(
-              color: isInteracting ? c.accent : c.accentLine,
-              width: isInteracting ? 1.5 : 1,
-            ),
-          ),
+          decoration: _editMode
+              ? BoxDecoration(
+                  color: c.bg,
+                  border: Border.all(
+                    color: isInteracting ? c.accent : c.accentLine,
+                    width: isInteracting ? 1.5 : 1,
+                  ),
+                )
+              : BoxDecoration(
+                  color: c.bg,
+                  border: Border(
+                    right: BorderSide(color: c.line, width: 1),
+                    bottom: BorderSide(color: c.line, width: 1),
+                  ),
+                ),
           child: Stack(
             children: [
               Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  GestureDetector(
+                  if (_editMode)
+                    GestureDetector(
+                      key: ValueKey('drag_${tile.id}'),
+                      behavior: HitTestBehavior.opaque,
+                      onPanStart: (_) {
+                        setState(() {
+                          _activeTileId = tile.id;
+                          _dragOriginTile = tile;
+                          _previewTile = tile;
+                          _dragAccum = Offset.zero;
+                          _interactionBucket = bucket;
+                          _isResizing = false;
+                        });
+                      },
+                      onPanUpdate: (details) {
+                        if (_dragOriginTile == null || _isResizing) return;
+                        _dragAccum += details.delta;
+                        final dCol = (_dragAccum.dx / cellW).round();
+                        final dRow = (_dragAccum.dy / cellH).round();
+                        final snapped = snapTilePosition(
+                          _dragOriginTile!,
+                          layout.tiles,
+                          targetCol: _dragOriginTile!.col + dCol,
+                          targetRow: _dragOriginTile!.row + dRow,
+                          cols: bucket.cols,
+                          rows: bucket.rows,
+                        );
+                        if (snapped != _previewTile) {
+                          setState(() => _previewTile = snapped);
+                        }
+                      },
+                      onPanEnd: (_) {
+                        final target = _previewTile;
+                        final id = tile.id;
+                        setState(_clearInteraction);
+                        if (target != null) {
+                          ref
+                              .read(workspaceLayoutProvider.notifier)
+                              .moveTile(bucket, id, target.col, target.row);
+                        }
+                      },
+                      onPanCancel: () => setState(_clearInteraction),
+                      child: MouseRegion(
+                        cursor: SystemMouseCursors.grab,
+                        child: Container(
+                          height: 26,
+                          padding: const EdgeInsets.symmetric(horizontal: 6),
+                          decoration: BoxDecoration(
+                            color: c.elevated,
+                            border: Border(bottom: BorderSide(color: c.line)),
+                          ),
+                          child: Row(
+                            children: [
+                              Icon(
+                                LucideIcons.gripVertical,
+                                size: 13,
+                                color: c.dim,
+                              ),
+                              const SizedBox(width: 4),
+                              Icon(tile.type.icon, size: 12, color: c.accent),
+                              const SizedBox(width: 5),
+                              Expanded(
+                                child: Text(
+                                  tile.type.label,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(
+                                    fontSize: 11,
+                                    fontWeight: FontWeight.w600,
+                                    color: c.text,
+                                  ),
+                                ),
+                              ),
+                              InkWell(
+                                key: ValueKey('remove_${tile.id}'),
+                                onTap: () {
+                                  AppHaptics.light();
+                                  ref
+                                      .read(workspaceLayoutProvider.notifier)
+                                      .removeTile(bucket, tile.id);
+                                },
+                                child: Padding(
+                                  padding: const EdgeInsets.all(2),
+                                  child: Icon(
+                                    LucideIcons.x,
+                                    size: 13,
+                                    color: c.dim,
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ),
+                  Expanded(
+                    key: ValueKey('body_slot_${tile.id}'),
+                    child: IgnorePointer(
+                      ignoring: _editMode,
+                      child: Opacity(
+                        opacity: _editMode ? 0.72 : 1.0,
+                        child: ClipRect(child: moduleBody),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+              if (_editMode)
+                Positioned(
+                  right: 0,
+                  bottom: 0,
+                  child: GestureDetector(
                     behavior: HitTestBehavior.opaque,
                     onPanStart: (_) {
                       setState(() {
@@ -410,19 +521,19 @@ class _ModularWorkspaceScreenState
                         _previewTile = tile;
                         _dragAccum = Offset.zero;
                         _interactionBucket = bucket;
-                        _isResizing = false;
+                        _isResizing = true;
                       });
                     },
                     onPanUpdate: (details) {
-                      if (_dragOriginTile == null || _isResizing) return;
+                      if (_dragOriginTile == null || !_isResizing) return;
                       _dragAccum += details.delta;
-                      final dCol = (_dragAccum.dx / cellW).round();
-                      final dRow = (_dragAccum.dy / cellH).round();
-                      final snapped = snapTilePosition(
+                      final dColSpan = (_dragAccum.dx / cellW).round();
+                      final dRowSpan = (_dragAccum.dy / cellH).round();
+                      final snapped = snapTileResize(
                         _dragOriginTile!,
                         layout.tiles,
-                        targetCol: _dragOriginTile!.col + dCol,
-                        targetRow: _dragOriginTile!.row + dRow,
+                        targetColSpan: _dragOriginTile!.colSpan + dColSpan,
+                        targetRowSpan: _dragOriginTile!.rowSpan + dRowSpan,
                         cols: bucket.cols,
                         rows: bucket.rows,
                       );
@@ -437,144 +548,38 @@ class _ModularWorkspaceScreenState
                       if (target != null) {
                         ref
                             .read(workspaceLayoutProvider.notifier)
-                            .moveTile(bucket, id, target.col, target.row);
+                            .resizeTile(
+                              bucket,
+                              id,
+                              target.colSpan,
+                              target.rowSpan,
+                            );
                       }
                     },
                     onPanCancel: () => setState(_clearInteraction),
                     child: MouseRegion(
-                      cursor: SystemMouseCursors.grab,
+                      cursor: SystemMouseCursors.resizeDownRight,
                       child: Container(
-                        height: 26,
-                        padding: const EdgeInsets.symmetric(horizontal: 6),
+                        width: 22,
+                        height: 22,
+                        alignment: Alignment.bottomRight,
+                        padding: const EdgeInsets.all(3),
                         decoration: BoxDecoration(
-                          color: c.elevated,
-                          border: Border(bottom: BorderSide(color: c.line)),
+                          color: c.elevated.withValues(alpha: 0.9),
+                          border: Border(
+                            top: BorderSide(color: c.accentLine),
+                            left: BorderSide(color: c.accentLine),
+                          ),
                         ),
-                        child: Row(
-                          children: [
-                            Icon(
-                              LucideIcons.gripVertical,
-                              size: 13,
-                              color: c.dim,
-                            ),
-                            const SizedBox(width: 4),
-                            Icon(tile.type.icon, size: 12, color: c.accent),
-                            const SizedBox(width: 5),
-                            Expanded(
-                              child: Text(
-                                tile.type.label,
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: TextStyle(
-                                  fontSize: 11,
-                                  fontWeight: FontWeight.w600,
-                                  color: c.text,
-                                ),
-                              ),
-                            ),
-                            InkWell(
-                              key: ValueKey('remove_${tile.id}'),
-                              onTap: () {
-                                AppHaptics.light();
-                                ref
-                                    .read(workspaceLayoutProvider.notifier)
-                                    .removeTile(bucket, tile.id);
-                              },
-                              child: Padding(
-                                padding: const EdgeInsets.all(2),
-                                child: Icon(
-                                  LucideIcons.x,
-                                  size: 13,
-                                  color: c.dim,
-                                ),
-                              ),
-                            ),
-                          ],
+                        child: Icon(
+                          LucideIcons.moveDiagonal2,
+                          size: 12,
+                          color: c.accent,
                         ),
-                      ),
-                    ),
-                  ),
-                  Expanded(
-                    child: IgnorePointer(
-                      child: Opacity(
-                        opacity: 0.72,
-                        child: ClipRect(child: moduleBody),
-                      ),
-                    ),
-                  ),
-                ],
-              ),
-              Positioned(
-                right: 0,
-                bottom: 0,
-                child: GestureDetector(
-                  behavior: HitTestBehavior.opaque,
-                  onPanStart: (_) {
-                    setState(() {
-                      _activeTileId = tile.id;
-                      _dragOriginTile = tile;
-                      _previewTile = tile;
-                      _dragAccum = Offset.zero;
-                      _interactionBucket = bucket;
-                      _isResizing = true;
-                    });
-                  },
-                  onPanUpdate: (details) {
-                    if (_dragOriginTile == null || !_isResizing) return;
-                    _dragAccum += details.delta;
-                    final dColSpan = (_dragAccum.dx / cellW).round();
-                    final dRowSpan = (_dragAccum.dy / cellH).round();
-                    final snapped = snapTileResize(
-                      _dragOriginTile!,
-                      layout.tiles,
-                      targetColSpan: _dragOriginTile!.colSpan + dColSpan,
-                      targetRowSpan: _dragOriginTile!.rowSpan + dRowSpan,
-                      cols: bucket.cols,
-                      rows: bucket.rows,
-                    );
-                    if (snapped != _previewTile) {
-                      setState(() => _previewTile = snapped);
-                    }
-                  },
-                  onPanEnd: (_) {
-                    final target = _previewTile;
-                    final id = tile.id;
-                    setState(_clearInteraction);
-                    if (target != null) {
-                      ref
-                          .read(workspaceLayoutProvider.notifier)
-                          .resizeTile(
-                            bucket,
-                            id,
-                            target.colSpan,
-                            target.rowSpan,
-                          );
-                    }
-                  },
-                  onPanCancel: () => setState(_clearInteraction),
-                  child: MouseRegion(
-                    cursor: SystemMouseCursors.resizeDownRight,
-                    child: Container(
-                      width: 22,
-                      height: 22,
-                      alignment: Alignment.bottomRight,
-                      padding: const EdgeInsets.all(3),
-                      decoration: BoxDecoration(
-                        color: c.elevated.withValues(alpha: 0.9),
-                        border: Border(
-                          top: BorderSide(color: c.accentLine),
-                          left: BorderSide(color: c.accentLine),
-                        ),
-                      ),
-                      child: Icon(
-                        LucideIcons.moveDiagonal2,
-                        size: 12,
-                        color: c.accent,
                       ),
                     ),
                   ),
                 ),
-              ),
             ],
           ),
         ),
@@ -897,7 +902,7 @@ class _SnapGridPainter extends CustomPainter {
 }
 
 class _WorkspaceModuleBody extends StatelessWidget {
-  const _WorkspaceModuleBody({required this.type});
+  const _WorkspaceModuleBody({super.key, required this.type});
 
   final WorkspaceModuleType type;
 
@@ -2002,8 +2007,26 @@ class _AudioSpecsModule extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final c = context.colors;
-    final pb = ref.watch(playbackProvider);
-    final settings = ref.watch(settingsProvider);
+    final pb = ref.watch(
+      playbackProvider.select(
+        (s) => (
+          currentTrack: s.currentTrack,
+          effectiveQuality: s.effectiveQuality,
+          measuredAudioBitrate: s.measuredAudioBitrate,
+          qualityChipLabel: s.qualityChipLabel,
+          playbackSpeed: s.playbackSpeed,
+        ),
+      ),
+    );
+    final settings = ref.watch(
+      settingsProvider.select(
+        (s) => (
+          replayGainMode: s.replayGainMode,
+          audioQuality: s.audioQuality,
+          replayGainPreAmpDb: s.replayGainPreAmpDb,
+        ),
+      ),
+    );
     final track = pb.currentTrack;
 
     final codec = (track?.suffix.isNotEmpty == true

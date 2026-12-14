@@ -12,6 +12,7 @@ import '../core/mix/mix_engine.dart';
 import '../core/routing/deep_link.dart';
 import '../features/admin/admin_screen.dart';
 import '../features/auth/auth_screens.dart';
+import '../features/auth/invite_accept_screen.dart';
 import '../features/detail/detail_screens.dart';
 import '../features/downloads/downloads_screen.dart';
 import '../features/home/home_screen.dart';
@@ -26,7 +27,8 @@ import '../features/workspace/modular_workspace_screen.dart';
 import 'providers.dart';
 import 'shell.dart';
 
-/// Resolves the initial router location from [base] when Web opens `/share/<id>`.
+/// Resolves the initial router location from [base] when Web opens `/share/<id>`
+/// or `/session/<code>`.
 String initialLocationForUri(Uri base, {required bool isWeb}) {
   if (!isWeb) return '/';
   final segs = base.pathSegments.where((s) => s.isNotEmpty).toList();
@@ -44,6 +46,32 @@ String initialLocationForUri(Uri base, {required bool isWeb}) {
     ).toString();
     return loc.startsWith('/') ? loc : '/$loc';
   }
+  if (segs.length >= 2 && segs.first == 'session') {
+    final code = segs[1].trim().toUpperCase();
+    if (code.isEmpty || !RegExp(r'^[A-Z0-9]{4,16}$').hasMatch(code)) {
+      return '/';
+    }
+    final loc = Uri(
+      pathSegments: ['session', code],
+      queryParameters: base.queryParameters.isEmpty ? null : base.queryParameters,
+    ).toString();
+    return loc.startsWith('/') ? loc : '/$loc';
+  }
+  if (segs.length >= 2 && segs.first == 'invite') {
+    final token = segs[1].trim();
+    if (token.isEmpty ||
+        token == '.' ||
+        token == '..' ||
+        token.contains('/') ||
+        token.contains(r'\')) {
+      return '/';
+    }
+    final loc = Uri(
+      pathSegments: ['invite', token],
+      queryParameters: base.queryParameters.isEmpty ? null : base.queryParameters,
+    ).toString();
+    return loc.startsWith('/') ? loc : '/$loc';
+  }
   return '/';
 }
 
@@ -53,9 +81,93 @@ final _shellNavKey = GlobalKey<NavigatorState>(debugLabel: 'shell');
 final routerProvider = Provider<GoRouter>((ref) {
   final refreshNotifier = ValueNotifier<int>(0);
   ref.onDispose(refreshNotifier.dispose);
-  ref.listen<ServersState>(serversProvider, (_, _) => refreshNotifier.value++);
+  ref.listen<(bool, bool)>(
+    serversProvider.select((s) => (s.loaded, s.servers.isEmpty)),
+    (_, _) => refreshNotifier.value++,
+  );
   String? pendingAuthRoute;
   String? lastLoggedLocation;
+
+  Future<void> waitForServersLoaded() async {
+    if (ref.read(serversProvider).loaded) return;
+    final completer = Completer<void>();
+    final sub = ref.listen<bool>(
+      serversProvider.select((s) => s.loaded),
+      (_, loaded) {
+        if (loaded && !completer.isCompleted) {
+          completer.complete();
+        }
+      },
+    );
+    try {
+      await completer.future.timeout(
+        const Duration(seconds: 5),
+        onTimeout: () {},
+      );
+    } finally {
+      sub.close();
+    }
+  }
+
+  Future<void> handleJoinSession(
+    BuildContext fallbackContext,
+    JoinSessionDeepLink action,
+  ) async {
+    await waitForServersLoaded();
+    if (!ref.mounted) return;
+    final srvState = ref.read(serversProvider);
+    final snackCtx = rootNavigatorKey.currentContext ?? fallbackContext;
+    if (srvState.servers.isEmpty) {
+      if (snackCtx.mounted) {
+        ScaffoldMessenger.maybeOf(snackCtx)?.showSnackBar(
+          SnackBar(
+            content: Text(
+              'Sign in to a server first to join session ${action.code}.',
+            ),
+          ),
+        );
+      }
+      return;
+    }
+    var matchedLocalServer = false;
+    if (action.server != null && action.server!.isNotEmpty) {
+      final targetNorm = normalizeServerUrl(action.server!);
+      for (final s in srvState.servers) {
+        if (normalizeServerUrl(s.baseUrl) == targetNorm) {
+          matchedLocalServer = true;
+          if (s.id != srvState.activeServer?.id) {
+            await ref.read(serversProvider.notifier).switchServer(s.id);
+          }
+          break;
+        }
+      }
+    }
+    if (!ref.mounted) return;
+    final activeServer = ref.read(activeServerProvider);
+    final remoteServer = (!matchedLocalServer &&
+            action.server != null &&
+            action.server!.isNotEmpty &&
+            (activeServer?.supportsFederatedSessions ?? false))
+        ? normalizeServerUrl(action.server!)
+        : null;
+    final ok = await ref
+        .read(sharedSessionControllerProvider)
+        .joinByCode(action.code, remoteServer: remoteServer);
+    if (!ref.mounted) return;
+    final postCtx = rootNavigatorKey.currentContext;
+    if (postCtx != null && postCtx.mounted) {
+      final err = ref.read(sharedSessionProvider).lastError;
+      ScaffoldMessenger.maybeOf(postCtx)?.showSnackBar(
+        SnackBar(
+          content: Text(
+            ok
+                ? 'Joined listening session ${action.code}'
+                : (err ?? 'Could not join session ${action.code}.'),
+          ),
+        ),
+      );
+    }
+  }
 
   String redactRoute(String route) {
     final parsed = Uri.tryParse(route);
@@ -80,6 +192,11 @@ final routerProvider = Provider<GoRouter>((ref) {
           logNav('Deep link -> ${redactRoute(action.route)}');
           return action.route;
         }
+        if (action is AcceptInviteDeepLink) {
+          final target = inviteRouteForDeepLink(action);
+          logNav('Deep link invite -> ${redactRoute(target)}');
+          return target;
+        }
         if (action is AddServerDeepLink) {
           return null;
         }
@@ -93,13 +210,17 @@ final routerProvider = Provider<GoRouter>((ref) {
       final srvState = ref.read(serversProvider);
       if (!srvState.loaded) return null;
       final isShareRoute = loc.startsWith('/share/');
+      final isInviteRoute = loc.startsWith('/invite/');
       final isAuthRoute =
           loc == '/onboarding' ||
           loc.startsWith('/auth') ||
           loc == '/settings' ||
           loc == '/logs';
 
-      if (srvState.servers.isEmpty && !isAuthRoute && !isShareRoute) {
+      if (srvState.servers.isEmpty &&
+          !isAuthRoute &&
+          !isShareRoute &&
+          !isInviteRoute) {
         if (loc != '/' && !state.uri.hasScheme) {
           pendingAuthRoute = fullUri;
         }
@@ -161,58 +282,7 @@ final routerProvider = Provider<GoRouter>((ref) {
         case JoinSessionDeepLink():
           logNav('Deep link join-session -> ${action.code}');
           router.go('/');
-          unawaited(() async {
-            final srvState = ref.read(serversProvider);
-            final snackCtx = rootNavigatorKey.currentContext ?? context;
-            if (srvState.servers.isEmpty) {
-              if (snackCtx.mounted) {
-                ScaffoldMessenger.maybeOf(snackCtx)?.showSnackBar(
-                  SnackBar(
-                    content: Text(
-                      'Sign in to a server first to join session ${action.code}.',
-                    ),
-                  ),
-                );
-              }
-              return;
-            }
-            var matchedLocalServer = false;
-            if (action.server != null && action.server!.isNotEmpty) {
-              final targetNorm = normalizeServerUrl(action.server!);
-              for (final s in srvState.servers) {
-                if (normalizeServerUrl(s.baseUrl) == targetNorm) {
-                  matchedLocalServer = true;
-                  if (s.id != srvState.activeServer?.id) {
-                    await ref.read(serversProvider.notifier).switchServer(s.id);
-                  }
-                  break;
-                }
-              }
-            }
-            final activeServer = ref.read(activeServerProvider);
-            final remoteServer = (!matchedLocalServer &&
-                    action.server != null &&
-                    action.server!.isNotEmpty &&
-                    (activeServer?.supportsFederatedSessions ?? false))
-                ? normalizeServerUrl(action.server!)
-                : null;
-            final ok = await ref
-                .read(sharedSessionControllerProvider)
-                .joinByCode(action.code, remoteServer: remoteServer);
-            final postCtx = rootNavigatorKey.currentContext;
-            if (postCtx != null && postCtx.mounted) {
-              final err = ref.read(sharedSessionProvider).lastError;
-              ScaffoldMessenger.maybeOf(postCtx)?.showSnackBar(
-                SnackBar(
-                  content: Text(
-                    ok
-                        ? 'Joined listening session ${action.code}'
-                        : (err ?? 'Could not join session ${action.code}.'),
-                  ),
-                ),
-              );
-            }
-          }());
+          unawaited(handleJoinSession(context, action));
           return;
         case PlayTrackDeepLink():
           logNav('Deep link play-track -> ${action.trackId}');
@@ -229,6 +299,11 @@ final routerProvider = Provider<GoRouter>((ref) {
               }
             } catch (_) {}
           }());
+          return;
+        case AcceptInviteDeepLink():
+          final target = inviteRouteForDeepLink(action);
+          logNav('Deep link invite -> ${redactRoute(target)}');
+          router.go(target);
           return;
         case null:
           break;
@@ -336,7 +411,43 @@ final routerProvider = Provider<GoRouter>((ref) {
               serverUrl: state.uri.queryParameters['server'],
             ),
           ),
+          GoRoute(
+            path: '/session/:code',
+            redirect: (context, state) {
+              final srvState = ref.read(serversProvider);
+              if (!srvState.loaded) return null;
+              final rawCode = (state.pathParameters['code'] ?? '')
+                  .trim()
+                  .toUpperCase();
+              if (rawCode.isEmpty ||
+                  !RegExp(r'^[A-Z0-9]{4,16}$').hasMatch(rawCode)) {
+                return '/';
+              }
+              final rawServer = state.uri.queryParameters['server']?.trim();
+              unawaited(
+                handleJoinSession(
+                  context,
+                  JoinSessionDeepLink(
+                    code: rawCode,
+                    server: (rawServer != null && rawServer.isNotEmpty)
+                        ? rawServer
+                        : null,
+                  ),
+                ),
+              );
+              return '/';
+            },
+            builder: (_, _) => const Center(child: CircularProgressIndicator()),
+          ),
         ],
+      ),
+      GoRoute(
+        parentNavigatorKey: rootNavigatorKey,
+        path: '/invite/:token',
+        builder: (_, state) => InviteAcceptScreen(
+          token: state.pathParameters['token']!,
+          serverUrl: state.uri.queryParameters['server'],
+        ),
       ),
       GoRoute(
         parentNavigatorKey: rootNavigatorKey,

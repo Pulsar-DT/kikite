@@ -11,9 +11,92 @@ struct _MyApplication {
   FlView* view;
   FlMethodChannel* window_channel;
   FlMethodChannel* deeplink_channel;
+  gboolean is_frameless;
+  guint32 last_button_press_time;
+  gint last_button_press_root_x;
+  gint last_button_press_root_y;
+  guint last_button_press_button;
 };
 
 G_DEFINE_TYPE(MyApplication, my_application, GTK_TYPE_APPLICATION)
+
+static gboolean view_button_press_cb(GtkWidget* widget,
+                                     GdkEventButton* event,
+                                     gpointer user_data) {
+  MyApplication* self = MY_APPLICATION(user_data);
+  self->last_button_press_time = event->time;
+  self->last_button_press_root_x = static_cast<gint>(event->x_root);
+  self->last_button_press_root_y = static_cast<gint>(event->y_root);
+  self->last_button_press_button = event->button;
+
+  if (event->button == 1 && event->type == GDK_BUTTON_PRESS &&
+      self->main_window != nullptr && self->is_frameless) {
+    GdkWindow* gdk_win = gtk_widget_get_window(GTK_WIDGET(self->main_window));
+    gboolean is_max_or_fs =
+        gdk_win != nullptr &&
+        (gdk_window_get_state(gdk_win) &
+         (GDK_WINDOW_STATE_MAXIMIZED | GDK_WINDOW_STATE_FULLSCREEN)) != 0;
+    if (!is_max_or_fs) {
+      GtkAllocation alloc;
+      gtk_widget_get_allocation(widget, &alloc);
+      constexpr gdouble kResizeBorder = 8.0;
+      const gboolean left = event->x < kResizeBorder;
+      const gboolean right = event->x >= alloc.width - kResizeBorder;
+      const gboolean top = event->y < kResizeBorder;
+      const gboolean bottom = event->y >= alloc.height - kResizeBorder;
+
+      if (left || right || top || bottom) {
+        GdkWindowEdge edge;
+        if (top && left) {
+          edge = GDK_WINDOW_EDGE_NORTH_WEST;
+        } else if (top && right) {
+          edge = GDK_WINDOW_EDGE_NORTH_EAST;
+        } else if (bottom && left) {
+          edge = GDK_WINDOW_EDGE_SOUTH_WEST;
+        } else if (bottom && right) {
+          edge = GDK_WINDOW_EDGE_SOUTH_EAST;
+        } else if (left) {
+          edge = GDK_WINDOW_EDGE_WEST;
+        } else if (right) {
+          edge = GDK_WINDOW_EDGE_EAST;
+        } else if (top) {
+          edge = GDK_WINDOW_EDGE_NORTH;
+        } else {
+          edge = GDK_WINDOW_EDGE_SOUTH;
+        }
+        gtk_window_begin_resize_drag(
+            self->main_window, edge, static_cast<gint>(event->button),
+            static_cast<gint>(event->x_root), static_cast<gint>(event->y_root),
+            event->time);
+        return TRUE;
+      }
+    }
+  }
+  return FALSE;
+}
+
+static gboolean window_state_event_cb(GtkWidget* widget,
+                                      GdkEventWindowState* event,
+                                      gpointer user_data) {
+  MyApplication* self = MY_APPLICATION(user_data);
+  if ((event->changed_mask & GDK_WINDOW_STATE_MAXIMIZED) != 0 &&
+      self->window_channel != nullptr) {
+    gboolean is_max =
+        (event->new_window_state & GDK_WINDOW_STATE_MAXIMIZED) != 0;
+    g_autoptr(FlValue) arg = fl_value_new_bool(is_max);
+    fl_method_channel_invoke_method(self->window_channel, "onMaximizedChanged",
+                                    arg, nullptr, nullptr, nullptr);
+  }
+  return FALSE;
+}
+
+static void window_destroy_cb(GtkWidget* widget, gpointer user_data) {
+  MyApplication* self = MY_APPLICATION(user_data);
+  if (GTK_WIDGET(self->main_window) == widget) {
+    self->main_window = nullptr;
+    self->view = nullptr;
+  }
+}
 
 static void window_method_call_cb(FlMethodChannel* channel,
                                   FlMethodCall* method_call,
@@ -55,6 +138,7 @@ static void window_method_call_cb(FlMethodChannel* channel,
     if (args != nullptr && fl_value_get_type(args) == FL_VALUE_TYPE_BOOL) {
       frameless = fl_value_get_bool(args);
     }
+    self->is_frameless = frameless;
     gboolean was_decorated = gtk_window_get_decorated(self->main_window);
     gboolean want_decorated = !frameless;
     if (was_decorated != want_decorated) {
@@ -76,23 +160,34 @@ static void window_method_call_cb(FlMethodChannel* channel,
     response = FL_METHOD_RESPONSE(
         fl_method_success_response_new(fl_value_new_bool(frameless)));
   } else if (strcmp(method, "startDrag") == 0) {
-    GdkWindow* gdk_win = gtk_widget_get_window(GTK_WIDGET(self->main_window));
-    gint root_x = 0;
-    gint root_y = 0;
-    if (gdk_win != nullptr) {
-      GdkDisplay* display = gdk_window_get_display(gdk_win);
-      if (display != nullptr) {
-        GdkSeat* seat = gdk_display_get_default_seat(display);
-        if (seat != nullptr) {
-          GdkDevice* pointer = gdk_seat_get_pointer(seat);
-          if (pointer != nullptr) {
-            gdk_device_get_position(pointer, nullptr, &root_x, &root_y);
+    gint button = self->last_button_press_button != 0
+                      ? static_cast<gint>(self->last_button_press_button)
+                      : 1;
+    gint root_x = self->last_button_press_root_x;
+    gint root_y = self->last_button_press_root_y;
+    guint32 timestamp = self->last_button_press_time;
+    if (timestamp == 0) {
+      timestamp = gtk_get_current_event_time();
+      GdkWindow* gdk_win = gtk_widget_get_window(GTK_WIDGET(self->main_window));
+      if (gdk_win != nullptr) {
+        GdkDisplay* display = gdk_window_get_display(gdk_win);
+        if (display != nullptr) {
+          GdkSeat* seat = gdk_display_get_default_seat(display);
+          if (seat != nullptr) {
+            GdkDevice* pointer = gdk_seat_get_pointer(seat);
+            if (pointer != nullptr) {
+              gdk_device_get_position(pointer, nullptr, &root_x, &root_y);
+            }
           }
         }
       }
     }
-    gtk_window_begin_move_drag(self->main_window, 1, root_x, root_y,
-                               gtk_get_current_event_time());
+    gtk_window_begin_move_drag(self->main_window, button, root_x, root_y,
+                               timestamp);
+    response = FL_METHOD_RESPONSE(
+        fl_method_success_response_new(fl_value_new_bool(TRUE)));
+  } else if (strcmp(method, "raise") == 0) {
+    gtk_window_present(GTK_WINDOW(self->main_window));
     response = FL_METHOD_RESPONSE(
         fl_method_success_response_new(fl_value_new_bool(TRUE)));
   } else if (strcmp(method, "minimize") == 0) {
@@ -138,9 +233,17 @@ static void first_frame_cb(MyApplication* self, FlView* view) {
 static void my_application_activate(GApplication* application) {
   MyApplication* self = MY_APPLICATION(application);
 
+  if (self->main_window != nullptr) {
+    gtk_window_present(self->main_window);
+    return;
+  }
+
   GtkWindow* window =
       GTK_WINDOW(gtk_application_window_new(GTK_APPLICATION(application)));
   self->main_window = window;
+  g_signal_connect(window, "destroy", G_CALLBACK(window_destroy_cb), self);
+  g_signal_connect(window, "window-state-event",
+                   G_CALLBACK(window_state_event_cb), self);
   gtk_window_set_default_size(window, 1280, 720);
 
   // If you want to use a header bar, uncomment the following lines.
@@ -170,6 +273,8 @@ static void my_application_activate(GApplication* application) {
 
   // Show the window when Flutter renders.
   // Requires the view to be realized so we can start rendering.
+  g_signal_connect(view, "button-press-event", G_CALLBACK(view_button_press_cb),
+                   self);
   g_signal_connect_swapped(view, "first-frame", G_CALLBACK(first_frame_cb),
                            self);
   gtk_widget_realize(GTK_WIDGET(view));
@@ -206,7 +311,9 @@ static gint my_application_command_line(GApplication* application,
     }
     g_application_activate(application);
   } else {
-    gtk_window_present(self->main_window);
+    if (self->main_window != nullptr) {
+      gtk_window_present(self->main_window);
+    }
     if (self->deeplink_channel != nullptr && argc > 1) {
       for (gint i = 1; i < argc; ++i) {
         if (argv[i] != nullptr && argv[i][0] != '\0') {

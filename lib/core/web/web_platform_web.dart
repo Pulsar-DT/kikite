@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:js_interop';
 import 'dart:js_interop_unsafe';
 
@@ -64,7 +65,13 @@ bool downloadWebTextFile(String filename, String content) {
     body?.callMethod<JSAny?>('appendChild'.toJS, anchor);
     anchor.callMethod<JSAny?>('click'.toJS);
     body?.callMethod<JSAny?>('removeChild'.toJS, anchor);
-    urlApi.callMethod<JSAny?>('revokeObjectURL'.toJS, objUrl);
+    Timer(const Duration(seconds: 2), () {
+      try {
+        urlApi.callMethod<JSAny?>('revokeObjectURL'.toJS, objUrl);
+      } catch (_) {
+        // Ignore if context is already torn down.
+      }
+    });
     return true;
   } catch (_) {
     return false;

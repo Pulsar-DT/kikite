@@ -153,6 +153,8 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
   Timer? _filterDebounce;
   String _filterQuery = '';
 
+  int _paginationEpoch = 0;
+
   final List<Album> _extraAlbums = [];
   List<Album>? _cachedBaseAlbums;
   int _cachedExtraAlbumCount = 0;
@@ -263,6 +265,7 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
   }
 
   void _resetAlbumPagination() {
+    _paginationEpoch++;
     _extraAlbums.clear();
     _cachedBaseAlbums = null;
     _cachedExtraAlbumCount = 0;
@@ -291,6 +294,7 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
   }
 
   void _resetTrackPagination() {
+    _paginationEpoch++;
     _libraryTracks = const [];
     _libraryTrackIds.clear();
     _tracksInitialLoaded = false;
@@ -305,6 +309,7 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
     if (_loadingTracks || (_tracksExhausted && !initial)) return;
     final client = ref.read(subsonicClientProvider);
     if (client == null) return;
+    final epoch = _paginationEpoch;
     setState(() {
       _loadingTracks = true;
       _tracksError = null;
@@ -332,7 +337,7 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
       } else {
         page = await client.getRandomSongs(size: _trackPageSize);
       }
-      if (!mounted) return;
+      if (!mounted || epoch != _paginationEpoch) return;
       var added = 0;
       setState(() {
         _tracksUsingRandomFallback = usingRandom;
@@ -356,7 +361,7 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
         }
       });
     } catch (e) {
-      if (!mounted) return;
+      if (!mounted || epoch != _paginationEpoch) return;
       setState(() {
         _loadingTracks = false;
         _tracksError = e.toString();
@@ -368,6 +373,7 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
     if (_loadingMoreAlbums || _albumsExhausted) return;
     final client = ref.read(subsonicClientProvider);
     if (client == null) return;
+    final epoch = _paginationEpoch;
     setState(() {
       _loadingMoreAlbums = true;
       _loadMoreError = null;
@@ -379,7 +385,7 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
         size: _albumPageSize,
         offset: offset,
       );
-      if (!mounted) return;
+      if (!mounted || epoch != _paginationEpoch) return;
       setState(() {
         _extraAlbums.addAll(page);
         if (page.length < _albumPageSize) {
@@ -388,7 +394,7 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
         _loadingMoreAlbums = false;
       });
     } catch (e) {
-      if (!mounted) return;
+      if (!mounted || epoch != _paginationEpoch) return;
       setState(() {
         _loadingMoreAlbums = false;
         _loadMoreError = e.toString();
@@ -411,6 +417,18 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
             WidgetsBinding.instance.addPostFrameCallback((_) {
               if (mounted) unawaited(_loadMoreTracks(initial: true));
             });
+          }
+        }
+      },
+    );
+    ref.listen<AsyncValue<LibraryOverviewData>>(
+      libraryOverviewProvider,
+      (prev, next) {
+        final prevAlbums = prev?.asData?.value.albums;
+        final nextAlbums = next.asData?.value.albums;
+        if (nextAlbums != null && !identical(prevAlbums, nextAlbums)) {
+          if (_extraAlbums.isNotEmpty || _albumsExhausted) {
+            setState(_resetAlbumPagination);
           }
         }
       },
@@ -633,10 +651,7 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
                   _resetAlbumPagination();
                   _resetTrackPagination();
                 });
-                ref
-                    .read(serverCacheProvider)
-                    .invalidate(srv.id, 'libraryOverview');
-                ref.invalidate(libraryOverviewProvider);
+                unawaited(ref.read(libraryOverviewProvider.notifier).refresh());
                 if (_tab == LibraryTab.tracks) {
                   unawaited(_loadMoreTracks(initial: true));
                 }
@@ -1924,6 +1939,11 @@ class _FavoritesView extends ConsumerWidget {
       );
     }
     final q = filterQuery.trim().toLowerCase();
+    final artists = q.isEmpty
+        ? starred.artists
+        : starred.artists
+              .where((a) => a.name.toLowerCase().contains(q))
+              .toList();
     final albums = q.isEmpty
         ? starred.albums
         : starred.albums
@@ -1960,7 +1980,7 @@ class _FavoritesView extends ConsumerWidget {
           ),
         ),
         Expanded(
-          child: albums.isEmpty && songs.isEmpty
+          child: artists.isEmpty && albums.isEmpty && songs.isEmpty
               ? Center(
                   child: Text(
                     'No favorites match "$filterQuery"',
@@ -1980,6 +2000,56 @@ class _FavoritesView extends ConsumerWidget {
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.stretch,
                           children: [
+                            if (artists.isNotEmpty) ...[
+                              const SectionHeader(title: 'Starred artists'),
+                              SizedBox(
+                                height:
+                                    112 +
+                                    MediaQuery.textScalerOf(context).scale(28),
+                                child: ListView.separated(
+                                  scrollDirection: Axis.horizontal,
+                                  itemCount: artists.length,
+                                  separatorBuilder: (_, _) =>
+                                      const SizedBox(width: AppTokens.spaceMd),
+                                  itemBuilder: (context, idx) {
+                                    final ar = artists[idx];
+                                    return SizedBox(
+                                      width: 96,
+                                      child: InkWell(
+                                        borderRadius: BorderRadius.circular(
+                                          AppTokens.radiusMd,
+                                        ),
+                                        onTap: () =>
+                                            context.push('/artist/${ar.id}'),
+                                        child: Column(
+                                          children: [
+                                            CoverArtView(
+                                              coverIdOrUrl: ar.preferredCoverId,
+                                              size: 88,
+                                              radius: 44,
+                                              fallbackIcon: LucideIcons.user,
+                                            ),
+                                            const SizedBox(height: 6),
+                                            Text(
+                                              ar.name,
+                                              maxLines: 1,
+                                              overflow: TextOverflow.ellipsis,
+                                              textAlign: TextAlign.center,
+                                              style: TextStyle(
+                                                color: c.text,
+                                                fontSize: 12.5,
+                                                fontWeight: FontWeight.w600,
+                                              ),
+                                            ),
+                                          ],
+                                        ),
+                                      ),
+                                    );
+                                  },
+                                ),
+                              ),
+                              const SizedBox(height: AppTokens.spaceLg),
+                            ],
                             if (albums.isNotEmpty) ...[
                               const SectionHeader(title: 'Starred albums'),
                               SizedBox(
@@ -2124,6 +2194,9 @@ class _PlaylistsViewState extends ConsumerState<_PlaylistsView> {
   @override
   Widget build(BuildContext context) {
     final c = context.colors;
+    final isOnzoku = ref.watch(
+      activeServerProvider.select((s) => s?.isOnzoku ?? false),
+    );
     final sorted = _filteredAndSorted();
     final isFiltering = widget.filterQuery.trim().isNotEmpty;
     return Column(
@@ -2145,12 +2218,14 @@ class _PlaylistsViewState extends ConsumerState<_PlaylistsView> {
           trailing: Row(
             mainAxisSize: MainAxisSize.min,
             children: [
-              OutlinedButton.icon(
-                onPressed: () => showSmartPlaylistDialog(context, ref),
-                icon: const Icon(LucideIcons.sparkles, size: 15),
-                label: const Text('New smart playlist'),
-              ),
-              const SizedBox(width: 8),
+              if (isOnzoku) ...[
+                OutlinedButton.icon(
+                  onPressed: () => showSmartPlaylistDialog(context, ref),
+                  icon: const Icon(LucideIcons.sparkles, size: 15),
+                  label: const Text('New smart playlist'),
+                ),
+                const SizedBox(width: 8),
+              ],
               FilledButton.tonalIcon(
                 onPressed: () => showCreatePlaylistDialog(context, ref),
                 icon: const Icon(LucideIcons.plus, size: 15),
@@ -2161,17 +2236,19 @@ class _PlaylistsViewState extends ConsumerState<_PlaylistsView> {
           compactTrailing: Row(
             mainAxisSize: MainAxisSize.min,
             children: [
-              IconButton.outlined(
-                tooltip: 'New smart playlist',
-                visualDensity: VisualDensity.compact,
-                style: IconButton.styleFrom(
-                  minimumSize: const Size(34, 34),
-                  padding: EdgeInsets.zero,
+              if (isOnzoku) ...[
+                IconButton.outlined(
+                  tooltip: 'New smart playlist',
+                  visualDensity: VisualDensity.compact,
+                  style: IconButton.styleFrom(
+                    minimumSize: const Size(34, 34),
+                    padding: EdgeInsets.zero,
+                  ),
+                  onPressed: () => showSmartPlaylistDialog(context, ref),
+                  icon: const Icon(LucideIcons.sparkles, size: 15),
                 ),
-                onPressed: () => showSmartPlaylistDialog(context, ref),
-                icon: const Icon(LucideIcons.sparkles, size: 15),
-              ),
-              const SizedBox(width: 6),
+                const SizedBox(width: 6),
+              ],
               IconButton.filledTonal(
                 tooltip: 'New playlist',
                 visualDensity: VisualDensity.compact,
@@ -2212,12 +2289,16 @@ class _PlaylistsViewState extends ConsumerState<_PlaylistsView> {
                                   icon: const Icon(LucideIcons.plus, size: 16),
                                   label: const Text('Create playlist'),
                                 ),
-                                OutlinedButton.icon(
-                                  onPressed: () =>
-                                      showSmartPlaylistDialog(context, ref),
-                                  icon: const Icon(LucideIcons.sparkles, size: 15),
-                                  label: const Text('New smart playlist'),
-                                ),
+                                if (isOnzoku)
+                                  OutlinedButton.icon(
+                                    onPressed: () =>
+                                        showSmartPlaylistDialog(context, ref),
+                                    icon: const Icon(
+                                      LucideIcons.sparkles,
+                                      size: 15,
+                                    ),
+                                    label: const Text('New smart playlist'),
+                                  ),
                               ],
                             ),
                           ],

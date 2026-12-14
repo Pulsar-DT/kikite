@@ -222,7 +222,7 @@ void main() {
       expect(wakeLock.isActive, isTrue);
       expect(calls, hasLength(1));
       expect(calls.first.$1, 'systemd-inhibit');
-      expect(calls.first.$2, containsAll(['--what=sleep', '--who=Kikite', 'sleep', 'infinity']));
+      expect(calls.first.$2, containsAll(['--what=sleep', '--who=Kikite', 'sh', '-c', '$pid']));
 
       await wakeLock.setActive(false);
       expect(wakeLock.isActive, isFalse);
@@ -703,8 +703,8 @@ void main() {
           appDatabaseProvider.overrideWithValue(db),
           playerServiceProvider.overrideWithValue(fake),
           subsonicClientProvider.overrideWithValue(mockSubsonic),
-          homeFeedProvider.overrideWith((_) async => const HomeFeedData()),
-          quickPicksProvider.overrideWith((_) async => const []),
+          homeFeedProvider.overrideWithBuild((_, _) => const HomeFeedData()),
+          quickPicksProvider.overrideWithBuild((_, _) => const []),
           enableDesktopIntegrationsProvider.overrideWithValue(false),
         ],
       );

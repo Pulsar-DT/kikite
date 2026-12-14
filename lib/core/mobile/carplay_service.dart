@@ -121,6 +121,7 @@ class CarPlayService {
   bool _initialized = false;
   bool _disposed = false;
   bool _isConnected = false;
+  int _rootRefreshGeneration = 0;
 
   bool get isInitialized => _initialized;
   bool get isConnected => _isConnected;
@@ -137,6 +138,7 @@ class CarPlayService {
       ..addListenerOnConnectionChange(_handleConnectionChange);
 
     _siriChannel.setMethodCallHandler(_handleSiriMethodCall);
+    unawaited(_consumePendingSiriSearch());
 
     _playbackSub = playbackStateStream?.listen(_handlePlaybackStateChanged);
 
@@ -168,6 +170,30 @@ class CarPlayService {
     if (connected) {
       unawaited(_refreshRootTemplate());
       unawaited(_syncNowPlayingButtons(_latestPlaybackState));
+    }
+  }
+
+  Future<void> _consumePendingSiriSearch() async {
+    if (_disposed) return;
+    try {
+      final pending = await _siriChannel.invokeMethod<dynamic>(
+        'getPendingSiriSearch',
+      );
+      if (_disposed || pending is! Map) return;
+      final query = (pending['query'] ?? '').toString();
+      final mediaType = (pending['mediaType'] ?? 'any').toString();
+      final shuffle = pending['shuffle'] == true;
+      await handleSiriPlayFromSearch(
+        query: query,
+        mediaType: mediaType,
+        shuffle: shuffle,
+      );
+    } on MissingPluginException {
+      // Ignore in tests or platforms without native Siri handler.
+    } on PlatformException catch (e) {
+      logger?.warn('[carplay] Failed to consume pending Siri search: $e');
+    } catch (e) {
+      logger?.warn('[carplay] Unexpected error consuming pending Siri search: $e');
     }
   }
 
@@ -670,9 +696,10 @@ class CarPlayService {
 
   Future<void> _refreshRootTemplate() async {
     if (!_initialized || _disposed) return;
+    final gen = ++_rootRefreshGeneration;
     try {
       final data = await buildRootTabData();
-      if (_disposed) return;
+      if (_disposed || gen != _rootRefreshGeneration) return;
 
       final root = CPTabBarTemplate(
         templates: [
@@ -682,6 +709,7 @@ class CarPlayService {
           _buildPlaylistsTab(data.playlists),
         ],
       );
+      if (_disposed || gen != _rootRefreshGeneration) return;
       await FlutterCarplay.setRootTemplate(rootTemplate: root, animated: false);
     } catch (e) {
       logger?.warn('[carplay] Failed to set root template: $e');

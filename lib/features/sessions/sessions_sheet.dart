@@ -358,23 +358,35 @@ class _SessionsSheetBodyState extends ConsumerState<_SessionsSheetBody> {
                     const SizedBox(height: 6),
                     for (var i = 0; i < session.devices.length; i++) ...[
                       if (i > 0) Divider(height: 1, color: c.line),
-                      _SessionDeviceRow(
-                        device: session.devices[i],
-                        isSelf: session.devices[i].deviceId == state.deviceId,
-                        myUsername: myDevice?.username ?? '',
-                        onSelectDevice: () {
-                          AppHaptics.medium();
-                          unawaited(
-                            ctrl.selectOutputDevice(session.devices[i].deviceId),
+                      Builder(
+                        builder: (context) {
+                          final dev = session.devices[i];
+                          final canSwitch = state.canSwitchOutputFor(
+                            dev.deviceId,
                           );
-                        },
-                        onSelectAudioOutput: (outputId) {
-                          AppHaptics.light();
-                          unawaited(
-                            ctrl.selectOutputDevice(
-                              session.devices[i].deviceId,
-                              audioOutputId: outputId,
-                            ),
+                          return _SessionDeviceRow(
+                            device: dev,
+                            isSelf: dev.deviceId == state.deviceId,
+                            myUsername: myDevice?.username ?? '',
+                            onSelectDevice: canSwitch
+                                ? () {
+                                    AppHaptics.medium();
+                                    unawaited(
+                                      ctrl.selectOutputDevice(dev.deviceId),
+                                    );
+                                  }
+                                : null,
+                            onSelectAudioOutput: canSwitch
+                                ? (outputId) {
+                                    AppHaptics.light();
+                                    unawaited(
+                                      ctrl.selectOutputDevice(
+                                        dev.deviceId,
+                                        audioOutputId: outputId,
+                                      ),
+                                    );
+                                  }
+                                : null,
                           );
                         },
                       ),
@@ -757,8 +769,8 @@ class _SessionDeviceRow extends StatelessWidget {
   final SessionDevice device;
   final bool isSelf;
   final String myUsername;
-  final VoidCallback onSelectDevice;
-  final ValueChanged<String> onSelectAudioOutput;
+  final VoidCallback? onSelectDevice;
+  final ValueChanged<String>? onSelectAudioOutput;
 
   IconData _platformIcon(String platform) => switch (platform.toLowerCase()) {
     'android' || 'ios' => LucideIcons.smartphone,
@@ -833,7 +845,9 @@ class _SessionDeviceRow extends StatelessWidget {
               children: [
                 for (final output in device.audioOutputs)
                   InkWell(
-                    onTap: () => onSelectAudioOutput(output.id),
+                    onTap: onSelectAudioOutput != null
+                        ? () => onSelectAudioOutput!(output.id)
+                        : null,
                     child: Padding(
                       padding: const EdgeInsets.symmetric(vertical: 5),
                       child: Row(

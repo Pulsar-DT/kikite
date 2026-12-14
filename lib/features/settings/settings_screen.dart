@@ -39,7 +39,7 @@ enum _SettingsCategory {
     description: 'Manage connected servers, library scans, uploads, shares, and admin tools.',
     icon: LucideIcons.server,
     keywords:
-        'servers account url api token onzoku switch sign out logout shares links open kikite app native desktop admin scan upload discord presence gateway',
+        'servers account username password email url api token onzoku switch sign out logout shares links open kikite app native desktop admin scan upload discord presence gateway',
   ),
   appearance(
     label: 'Appearance',
@@ -677,6 +677,20 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
             }
           },
         ),
+        if (srv != null)
+          SettingsActionRow(
+            icon: LucideIcons.userCog,
+            title: 'Account',
+            subtitle: srv.username.isNotEmpty
+                ? '${srv.username} · Manage account & password'
+                : 'Manage account & password',
+            onTap: () => unawaited(
+              showDialog<void>(
+                context: context,
+                builder: (_) => _AccountManagementDialog(server: srv),
+              ),
+            ),
+          ),
         if (srv != null)
           SettingsActionRow(
             icon: LucideIcons.scanSearch,
@@ -3026,6 +3040,315 @@ class _ServerDiscordPresenceSectionState
               ),
             ],
           ),
+        ),
+      ],
+    );
+  }
+}
+
+class _AccountManagementDialog extends ConsumerStatefulWidget {
+  const _AccountManagementDialog({required this.server});
+
+  final ServerConfig server;
+
+  @override
+  ConsumerState<_AccountManagementDialog> createState() =>
+      _AccountManagementDialogState();
+}
+
+class _AccountManagementDialogState
+    extends ConsumerState<_AccountManagementDialog> {
+  late final TextEditingController _userCtrl = TextEditingController(
+    text: widget.server.username,
+  );
+  final TextEditingController _emailCtrl = TextEditingController();
+  final TextEditingController _passCtrl = TextEditingController();
+  final TextEditingController _confirmCtrl = TextEditingController();
+
+  bool _loading = false;
+  bool _saving = false;
+  bool _obscurePass = true;
+  bool _obscureConfirm = true;
+  String? _error;
+  String _initialUsername = '';
+  String _initialEmail = '';
+
+  bool get _isOnzoku => widget.server.isOnzoku;
+
+  @override
+  void initState() {
+    super.initState();
+    _initialUsername = widget.server.username;
+    if (_isOnzoku) {
+      _loading = true;
+      unawaited(_loadAccount());
+    }
+  }
+
+  @override
+  void dispose() {
+    _userCtrl.dispose();
+    _emailCtrl.dispose();
+    _passCtrl.dispose();
+    _confirmCtrl.dispose();
+    super.dispose();
+  }
+
+  Future<void> _loadAccount() async {
+    final client = ref.read(subsonicClientProvider);
+    if (client == null) {
+      if (mounted) {
+        setState(() {
+          _loading = false;
+          _error = 'No active server connection.';
+        });
+      }
+      return;
+    }
+    try {
+      final info = await client.getOnzokuUserAccount();
+      if (!mounted) return;
+      _initialUsername = info.username.isNotEmpty
+          ? info.username
+          : widget.server.username;
+      _initialEmail = info.email;
+      _userCtrl.text = _initialUsername;
+      _emailCtrl.text = _initialEmail;
+      setState(() {
+        _loading = false;
+        _error = null;
+      });
+    } on SubsonicException catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _loading = false;
+        _error = e.message;
+      });
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _loading = false;
+        _error = 'Could not load account: $e';
+      });
+    }
+  }
+
+  Future<void> _save() async {
+    final client = ref.read(subsonicClientProvider);
+    if (client == null) {
+      setState(() => _error = 'No active server connection.');
+      return;
+    }
+
+    final newPassword = _passCtrl.text;
+    final confirmPassword = _confirmCtrl.text;
+
+    if (_isOnzoku) {
+      final newUsername = _userCtrl.text.trim();
+      final email = _emailCtrl.text.trim();
+      if (newUsername.isEmpty) {
+        setState(() => _error = 'Username cannot be empty.');
+        return;
+      }
+      if (newPassword.isNotEmpty && newPassword != confirmPassword) {
+        setState(() => _error = 'Passwords do not match.');
+        return;
+      }
+      final renamed = newUsername != _initialUsername;
+      final emailChanged = email != _initialEmail;
+      if (!renamed && !emailChanged && newPassword.isEmpty) {
+        Navigator.of(context).pop();
+        return;
+      }
+
+      setState(() {
+        _saving = true;
+        _error = null;
+      });
+      try {
+        final updated = await client.updateOnzokuUserAccount(
+          newUsername: renamed ? newUsername : null,
+          email: emailChanged ? email : null,
+          password: newPassword.isNotEmpty ? newPassword : null,
+        );
+        final resolvedUsername = updated.username.isNotEmpty
+            ? updated.username
+            : newUsername;
+        if (renamed) {
+          await ref
+              .read(serversProvider.notifier)
+              .updateActiveUsername(resolvedUsername);
+        }
+        final activeSrv = ref.read(activeServerProvider) ?? widget.server;
+        if (newPassword.isNotEmpty && activeSrv.authMode != AuthMode.apiKey) {
+          await ref.read(serversProvider.notifier).saveAndConnect(
+            activeSrv.copyWith(
+              username: renamed ? resolvedUsername : activeSrv.username,
+              credential: newPassword,
+            ),
+          );
+        }
+        if (!mounted) return;
+        final messenger = ScaffoldMessenger.maybeOf(context);
+        Navigator.of(context).pop();
+        messenger?.showSnackBar(
+          const SnackBar(content: Text('Account updated.')),
+        );
+      } on SubsonicException catch (e) {
+        if (!mounted) return;
+        setState(() => _error = e.message);
+      } catch (e) {
+        if (!mounted) return;
+        setState(() => _error = 'Failed to update account: $e');
+      } finally {
+        if (mounted) setState(() => _saving = false);
+      }
+    } else {
+      if (newPassword.isEmpty) {
+        setState(() => _error = 'Please enter a new password.');
+        return;
+      }
+      if (newPassword != confirmPassword) {
+        setState(() => _error = 'Passwords do not match.');
+        return;
+      }
+      final username = widget.server.username.trim();
+      if (username.isEmpty) {
+        setState(() => _error = 'Username is unavailable for this server.');
+        return;
+      }
+
+      setState(() {
+        _saving = true;
+        _error = null;
+      });
+      try {
+        await client.changePassword(
+          username: username,
+          password: newPassword,
+        );
+        final activeSrv = ref.read(activeServerProvider) ?? widget.server;
+        if (activeSrv.authMode != AuthMode.apiKey) {
+          await ref.read(serversProvider.notifier).saveAndConnect(
+            activeSrv.copyWith(credential: newPassword),
+          );
+        }
+        if (!mounted) return;
+        final messenger = ScaffoldMessenger.maybeOf(context);
+        Navigator.of(context).pop();
+        messenger?.showSnackBar(
+          const SnackBar(content: Text('Password updated.')),
+        );
+      } on SubsonicException catch (e) {
+        if (!mounted) return;
+        setState(() => _error = e.message);
+      } catch (e) {
+        if (!mounted) return;
+        setState(() => _error = 'Failed to update password: $e');
+      } finally {
+        if (mounted) setState(() => _saving = false);
+      }
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.colors;
+    return AlertDialog(
+      backgroundColor: c.elevated,
+      title: Text(_isOnzoku ? 'Manage account' : 'Change password'),
+      content: SizedBox(
+        width: 420,
+        child: _loading
+            ? const Padding(
+                padding: EdgeInsets.symmetric(vertical: 24),
+                child: Center(child: CircularProgressIndicator()),
+              )
+            : SingleChildScrollView(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    TextField(
+                      controller: _userCtrl,
+                      enabled: _isOnzoku && !_saving,
+                      decoration: const InputDecoration(labelText: 'Username'),
+                    ),
+                    if (_isOnzoku) ...[
+                      const SizedBox(height: 10),
+                      TextField(
+                        controller: _emailCtrl,
+                        enabled: !_saving,
+                        keyboardType: TextInputType.emailAddress,
+                        decoration: const InputDecoration(
+                          labelText: 'Email (optional)',
+                        ),
+                      ),
+                    ],
+                    const SizedBox(height: 10),
+                    TextField(
+                      controller: _passCtrl,
+                      enabled: !_saving,
+                      obscureText: _obscurePass,
+                      decoration: InputDecoration(
+                        labelText: _isOnzoku
+                            ? 'New password (leave blank to keep)'
+                            : 'New password',
+                        suffixIcon: IconButton(
+                          onPressed: () =>
+                              setState(() => _obscurePass = !_obscurePass),
+                          icon: Icon(
+                            _obscurePass ? LucideIcons.eye : LucideIcons.eyeOff,
+                            size: 16,
+                          ),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(height: 10),
+                    TextField(
+                      controller: _confirmCtrl,
+                      enabled: !_saving,
+                      obscureText: _obscureConfirm,
+                      decoration: InputDecoration(
+                        labelText: 'Confirm password',
+                        suffixIcon: IconButton(
+                          onPressed: () => setState(
+                            () => _obscureConfirm = !_obscureConfirm,
+                          ),
+                          icon: Icon(
+                            _obscureConfirm
+                                ? LucideIcons.eye
+                                : LucideIcons.eyeOff,
+                            size: 16,
+                          ),
+                        ),
+                      ),
+                    ),
+                    if (_error != null) ...[
+                      const SizedBox(height: 10),
+                      Text(
+                        _error!,
+                        style: TextStyle(color: c.err, fontSize: 12.5),
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: _saving ? null : () => Navigator.of(context).pop(),
+          child: const Text('Cancel'),
+        ),
+        FilledButton(
+          onPressed: (_loading || _saving) ? null : () => unawaited(_save()),
+          child: _saving
+              ? const SizedBox(
+                  width: 16,
+                  height: 16,
+                  child: CircularProgressIndicator(strokeWidth: 2),
+                )
+              : const Text('Save'),
         ),
       ],
     );

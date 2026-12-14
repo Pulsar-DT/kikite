@@ -52,27 +52,39 @@ final class MediaControlsPlugin {
     let center = MPRemoteCommandCenter.shared()
 
     addCommand(center.playCommand) { [weak self] _ in
-      self?.channel.invokeMethod("play", arguments: nil)
+      DispatchQueue.main.async {
+        self?.channel.invokeMethod("play", arguments: nil)
+      }
       return .success
     }
     addCommand(center.pauseCommand) { [weak self] _ in
-      self?.channel.invokeMethod("pause", arguments: nil)
+      DispatchQueue.main.async {
+        self?.channel.invokeMethod("pause", arguments: nil)
+      }
       return .success
     }
     addCommand(center.togglePlayPauseCommand) { [weak self] _ in
-      self?.channel.invokeMethod("playPause", arguments: nil)
+      DispatchQueue.main.async {
+        self?.channel.invokeMethod("playPause", arguments: nil)
+      }
       return .success
     }
     addCommand(center.stopCommand) { [weak self] _ in
-      self?.channel.invokeMethod("stop", arguments: nil)
+      DispatchQueue.main.async {
+        self?.channel.invokeMethod("stop", arguments: nil)
+      }
       return .success
     }
     addCommand(center.nextTrackCommand) { [weak self] _ in
-      self?.channel.invokeMethod("next", arguments: nil)
+      DispatchQueue.main.async {
+        self?.channel.invokeMethod("next", arguments: nil)
+      }
       return .success
     }
     addCommand(center.previousTrackCommand) { [weak self] _ in
-      self?.channel.invokeMethod("previous", arguments: nil)
+      DispatchQueue.main.async {
+        self?.channel.invokeMethod("previous", arguments: nil)
+      }
       return .success
     }
     addCommand(center.changePlaybackPositionCommand) { [weak self] event in
@@ -80,7 +92,9 @@ final class MediaControlsPlugin {
         return .commandFailed
       }
       let posMs = Int((posEvent.positionTime * 1000.0).rounded())
-      self?.channel.invokeMethod("seek", arguments: posMs)
+      DispatchQueue.main.async {
+        self?.channel.invokeMethod("seek", arguments: posMs)
+      }
       return .success
     }
   }

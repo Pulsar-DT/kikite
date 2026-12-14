@@ -1,12 +1,12 @@
 {
-    "name": "kikite",
-    "short_name": "kikite",
+    "name": "Kikite",
+    "short_name": "Kikite",
     "start_url": ".",
     "display": "standalone",
-    "background_color": "#0175C2",
-    "theme_color": "#0175C2",
-    "description": "A new Flutter project.",
-    "orientation": "portrait-primary",
+    "background_color": "#0F0F11",
+    "theme_color": "#0F0F11",
+    "description": "Self-hosted music streaming client for Onzoku and OpenSubsonic servers.",
+    "orientation": "any",
     "prefer_related_applications": false,
     "icons": [
         {

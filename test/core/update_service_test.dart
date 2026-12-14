@@ -516,8 +516,11 @@ deadbeef  too-short.zip
           expect(ok, isTrue);
           expect(await existingAppImage.readAsString(), 'new-appimage-v2');
           expect(await downloaded.exists(), isFalse);
-          expect(launchedExe, existingAppImage.path);
-          expect(launchedArgs, isEmpty);
+          expect(launchedExe, '/bin/sh');
+          expect(launchedArgs, isNotNull);
+          expect(launchedArgs!.first, '-c');
+          expect(launchedArgs, contains('$pid'));
+          expect(launchedArgs, contains(existingAppImage.path));
           expect(launchedMode, ProcessStartMode.detached);
         } finally {
           svc.dispose();

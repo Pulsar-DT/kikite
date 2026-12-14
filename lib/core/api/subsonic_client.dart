@@ -216,6 +216,174 @@ class SubsonicClient {
     return _parseLyricsList(env);
   }
 
+  /// Calls an unauthenticated Onzoku JSON endpoint (`/rest/<endpoint>`).
+  static Future<Map<String, dynamic>> _callPublicOnzokuJson(
+    String serverUrl,
+    String method,
+    String endpoint, {
+    Map<String, String> params = const {},
+    Object? jsonBody,
+    http.Client? httpClient,
+    Duration timeout = const Duration(seconds: 30),
+  }) async {
+    final base = normalizeServerUrl(serverUrl);
+    if (base.isEmpty) {
+      throw const SubsonicException(
+        code: 0,
+        message: 'Server URL is empty',
+        isNetworkError: true,
+      );
+    }
+    final cleanEndpoint = endpoint.startsWith('/')
+        ? endpoint.substring(1)
+        : endpoint;
+    final baseUri = Uri.parse(base);
+    final uri = baseUri.replace(
+      path: '${baseUri.path}/rest/$cleanEndpoint',
+      queryParameters: {
+        ...params,
+        'f': 'json',
+      },
+    );
+    final ownedClient = httpClient == null;
+    final client = httpClient ?? http.Client();
+    http.Response resp;
+    try {
+      final upper = method.toUpperCase();
+      if (upper == 'POST') {
+        resp = await client
+            .post(
+              uri,
+              headers: jsonBody != null
+                  ? const {'Content-Type': 'application/json; charset=utf-8'}
+                  : null,
+              body: jsonBody != null ? jsonEncode(jsonBody) : null,
+            )
+            .timeout(timeout);
+      } else {
+        resp = await client.get(uri).timeout(timeout);
+      }
+    } on TimeoutException {
+      throw const SubsonicException(
+        code: 0,
+        message: 'Request timed out',
+        isNetworkError: true,
+      );
+    } on SocketException catch (e) {
+      throw SubsonicException(
+        code: 0,
+        message: 'Server unreachable: ${e.message}',
+        isNetworkError: true,
+      );
+    } on http.ClientException catch (e) {
+      throw SubsonicException(
+        code: 0,
+        message: 'Network error: ${e.message}',
+        isNetworkError: true,
+      );
+    } finally {
+      if (ownedClient) client.close();
+    }
+
+    Map<String, dynamic> decoded = const {};
+    if (resp.bodyBytes.isNotEmpty) {
+      try {
+        final rawText = utf8.decode(resp.bodyBytes).trim();
+        if (rawText.isNotEmpty) {
+          final parsed = jsonDecode(rawText);
+          if (parsed is Map<String, dynamic>) {
+            decoded = parsed;
+          }
+        }
+      } on FormatException catch (e) {
+        if (resp.statusCode >= 400) {
+          throw SubsonicException(
+            code: resp.statusCode,
+            message: 'HTTP ${resp.statusCode} from server',
+            isNetworkError: resp.statusCode >= 500,
+          );
+        }
+        throw SubsonicException(
+          code: 0,
+          message: 'Invalid server response: ${e.message}',
+        );
+      }
+    }
+
+    final envelope = decoded['subsonic-response'];
+    if (envelope is Map<String, dynamic>) {
+      if (envelope['status'] != 'ok') {
+        final errObj = envelope['error'] as Map<String, dynamic>?;
+        final code = (errObj?['code'] as num?)?.toInt() ?? resp.statusCode;
+        final msg =
+            errObj?['message']?.toString() ?? 'Unknown OpenSubsonic error';
+        throw SubsonicException(code: code, message: msg);
+      }
+      return envelope;
+    }
+
+    if (resp.statusCode >= 400 ||
+        decoded['ok'] == false ||
+        decoded['status'] == 'failed') {
+      final errMsg =
+          decoded['error']?.toString() ??
+          decoded['message']?.toString() ??
+          'HTTP ${resp.statusCode} from server';
+      throw SubsonicException(
+        code: resp.statusCode,
+        message: errMsg,
+        isNetworkError: resp.statusCode >= 500,
+      );
+    }
+
+    return decoded;
+  }
+
+  /// Fetches metadata for a one-time invite or password-reset link
+  /// (`GET /rest/onzoku/invite/info?token=...`).
+  static Future<OnzokuInviteInfo> fetchOnzokuInviteInfo(
+    String serverUrl,
+    String token, {
+    http.Client? httpClient,
+  }) async {
+    final data = await _callPublicOnzokuJson(
+      serverUrl,
+      'GET',
+      'onzoku/invite/info',
+      params: {'token': token.trim()},
+      httpClient: httpClient,
+    );
+    return OnzokuInviteInfo.fromJson(data);
+  }
+
+  /// Redeems a one-time invite or password-reset token
+  /// (`POST /rest/onzoku/invite/accept`).
+  static Future<OnzokuAccountInfo> acceptOnzokuInvite(
+    String serverUrl, {
+    required String token,
+    required String password,
+    String? newUsername,
+    String? email,
+    http.Client? httpClient,
+  }) async {
+    final trimmedUsername = newUsername?.trim();
+    final body = <String, dynamic>{
+      'token': token.trim(),
+      'password': password,
+      if (trimmedUsername != null && trimmedUsername.isNotEmpty)
+        'newUsername': trimmedUsername,
+      if (email != null) 'email': email.trim(),
+    };
+    final data = await _callPublicOnzokuJson(
+      serverUrl,
+      'POST',
+      'onzoku/invite/accept',
+      jsonBody: body,
+      httpClient: httpClient,
+    );
+    return OnzokuAccountInfo.fromJson(data);
+  }
+
   static List<StructuredLyrics> _parseLyricsList(Map<String, dynamic> env) {
     final listBox = env['lyricsList'] as Map<String, dynamic>? ?? const {};
     final list = listBox['structuredLyrics'] as List<dynamic>? ?? const [];
@@ -1385,6 +1553,84 @@ class SubsonicClient {
 
   Future<void> deleteUser(String username) async {
     await call('deleteUser', params: {'username': username});
+  }
+
+  /// Changes a user's password via standard Subsonic `/rest/changePassword`.
+  Future<void> changePassword({
+    required String username,
+    required String password,
+  }) async {
+    await call(
+      'changePassword',
+      params: {'username': username, 'password': password},
+    );
+  }
+
+  /// Fetches the authenticated user's self-service account info
+  /// (`GET /rest/onzoku/user/account`).
+  Future<OnzokuAccountInfo> getOnzokuUserAccount() async {
+    final data = await _callOnzokuJson('GET', 'onzoku/user/account');
+    return OnzokuAccountInfo.fromJson(data);
+  }
+
+  /// Updates the authenticated user's own account details
+  /// (`PUT /rest/onzoku/user/account`).
+  Future<OnzokuAccountInfo> updateOnzokuUserAccount({
+    String? newUsername,
+    String? email,
+    String? password,
+  }) async {
+    final trimmedNewUsername = newUsername?.trim();
+    final body = <String, dynamic>{
+      if (trimmedNewUsername != null && trimmedNewUsername.isNotEmpty)
+        'newUsername': trimmedNewUsername,
+      if (email != null) 'email': email.trim(),
+      if (password != null && password.isNotEmpty) 'password': password,
+    };
+    final data = await _callOnzokuJson(
+      'PUT',
+      'onzoku/user/account',
+      jsonBody: body,
+    );
+    return OnzokuAccountInfo.fromJson(data);
+  }
+
+  /// Admin: creates a user with a one-time invite/setup link instead of a
+  /// manually-entered password (`POST /rest/onzoku/admin/users/invite`).
+  Future<OnzokuUserInviteResult> createOnzokuUserInvite({
+    required String username,
+    String? email,
+    int? maxBitRate,
+    Map<String, bool> roles = const {},
+    List<int>? musicFolderIds,
+  }) async {
+    final body = <String, dynamic>{
+      'username': username.trim(),
+      if (email != null && email.trim().isNotEmpty) 'email': email.trim(),
+      if (maxBitRate != null && maxBitRate > 0) 'maxBitRate': maxBitRate,
+      if (roles.isNotEmpty) ...roles,
+      if (roles.isNotEmpty) 'roles': roles,
+      'musicFolderIds': ?musicFolderIds,
+    };
+    final data = await _callOnzokuJson(
+      'POST',
+      'onzoku/admin/users/invite',
+      jsonBody: body,
+    );
+    return OnzokuUserInviteResult.fromJson(data);
+  }
+
+  /// Admin: generates a one-time password reset link for an existing user
+  /// (`POST /rest/onzoku/admin/users/reset-link`).
+  Future<OnzokuUserInviteResult> createOnzokuUserResetLink({
+    required String username,
+  }) async {
+    final data = await _callOnzokuJson(
+      'POST',
+      'onzoku/admin/users/reset-link',
+      jsonBody: {'username': username.trim()},
+    );
+    return OnzokuUserInviteResult.fromJson(data);
   }
 
   Future<List<OnzokuApiKeyItem>> listOnzokuApiKeys() async {

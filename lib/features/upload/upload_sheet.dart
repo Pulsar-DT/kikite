@@ -277,9 +277,11 @@ Future<List<UploadQueueItem>> collectUploadableItemsFromDroppedFiles(
 void _invalidateLibraryCaches(WidgetRef ref, String serverId) {
   ref.read(serverCacheProvider).invalidate(serverId, 'homeFeed');
   ref.read(serverCacheProvider).invalidate(serverId, 'libraryOverview');
+  ref.read(serverCacheProvider).invalidate(serverId, 'playlists');
   ref.invalidate(onzokuUploadLibraryProvider);
   ref.invalidate(onzokuAdminLibrariesProvider);
   ref.invalidate(musicFoldersProvider);
+  ref.invalidate(playlistsProvider);
   ref.invalidate(homeFeedProvider);
   ref.invalidate(libraryOverviewProvider);
 }
@@ -297,6 +299,7 @@ Future<void> showShareUploadDialog(
 }) async {
   await showDialog<void>(
     context: context,
+    barrierDismissible: false,
     builder: (_) => _ShareUploadDialog(
       share: share,
       kind: kind,
@@ -363,6 +366,7 @@ Future<void> showUploadDialog(
 }) async {
   await showDialog<void>(
     context: context,
+    barrierDismissible: false,
     builder: (_) => _UploadDialog(
       initialFolderId: initialFolderId,
       initialItems: initialItems,
@@ -1280,35 +1284,38 @@ class _UploadDialogState extends ConsumerState<_UploadDialog> {
       ),
     );
 
-    return Dialog(
-      backgroundColor: c.elevated,
-      shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(AppTokens.radiusXl),
-      ),
-      child: ConstrainedBox(
-        constraints: const BoxConstraints(maxWidth: 600, maxHeight: 680),
-        child: _isDesktopPlatform()
-            ? DropTarget(
-                enable: !_uploading,
-                onDragEntered: (_) {
-                  if (mounted && !_isDragging) {
-                    setState(() => _isDragging = true);
-                  }
-                },
-                onDragExited: (_) {
-                  if (mounted && _isDragging) {
-                    setState(() => _isDragging = false);
-                  }
-                },
-                onDragDone: (details) {
-                  if (mounted && _isDragging) {
-                    setState(() => _isDragging = false);
-                  }
-                  unawaited(_handleDroppedFiles(details.files));
-                },
-                child: dialogContent,
-              )
-            : dialogContent,
+    return PopScope(
+      canPop: !_uploading,
+      child: Dialog(
+        backgroundColor: c.elevated,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(AppTokens.radiusXl),
+        ),
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 600, maxHeight: 680),
+          child: _isDesktopPlatform()
+              ? DropTarget(
+                  enable: !_uploading,
+                  onDragEntered: (_) {
+                    if (mounted && !_isDragging) {
+                      setState(() => _isDragging = true);
+                    }
+                  },
+                  onDragExited: (_) {
+                    if (mounted && _isDragging) {
+                      setState(() => _isDragging = false);
+                    }
+                  },
+                  onDragDone: (details) {
+                    if (mounted && _isDragging) {
+                      setState(() => _isDragging = false);
+                    }
+                    unawaited(_handleDroppedFiles(details.files));
+                  },
+                  child: dialogContent,
+                )
+              : dialogContent,
+        ),
       ),
     );
   }
@@ -2054,13 +2061,15 @@ class _ShareUploadDialogState extends ConsumerState<_ShareUploadDialog> {
               ? (widget.share.entries.firstOrNull?.title ?? 'Shared items')
               : 'Shared items');
 
-    return Dialog(
-      backgroundColor: c.elevated,
-      shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(AppTokens.radiusXl),
-      ),
-      child: ConstrainedBox(
-        constraints: const BoxConstraints(maxWidth: 480),
+    return PopScope(
+      canPop: !_uploading,
+      child: Dialog(
+        backgroundColor: c.elevated,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(AppTokens.radiusXl),
+        ),
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 480),
         child: Padding(
           padding: const EdgeInsets.all(AppTokens.spaceLg),
           child: Column(
@@ -2185,6 +2194,7 @@ class _ShareUploadDialogState extends ConsumerState<_ShareUploadDialog> {
             ],
           ),
         ),
+      ),
       ),
     );
   }

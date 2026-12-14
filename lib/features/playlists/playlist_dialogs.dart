@@ -15,14 +15,16 @@ void invalidatePlaylistCaches(WidgetRef ref, {String? playlistId}) {
   final srv = ref.read(activeServerProvider);
   if (srv != null) {
     final cache = ref.read(serverCacheProvider);
+    cache.invalidate(srv.id, 'playlists');
     cache.invalidate(srv.id, 'homeFeed');
     cache.invalidate(srv.id, 'libraryOverview');
     if (playlistId != null && playlistId.isNotEmpty) {
       cache.invalidate(srv.id, 'playlist::$playlistId');
     }
   }
-  ref.invalidate(homeFeedProvider);
-  ref.invalidate(libraryOverviewProvider);
+  unawaited(ref.read(playlistsProvider.notifier).revalidate());
+  unawaited(ref.read(homeFeedProvider.notifier).revalidate());
+  unawaited(ref.read(libraryOverviewProvider.notifier).revalidate());
   if (playlistId != null && playlistId.isNotEmpty) {
     ref.invalidate(playlistDetailProvider(playlistId));
   }
@@ -81,8 +83,10 @@ Future<void> showAddToPlaylistDialog(
   final c = context.colors;
   final srv = ref.read(activeServerProvider);
   if (srv == null) return;
-  final playlists =
-      (await ref.read(libraryOverviewProvider.future)).playlists;
+  final playlists = (await ref.read(libraryOverviewProvider.future))
+      .playlists
+      .where((pl) => !pl.id.startsWith('smart:'))
+      .toList();
   if (!context.mounted) return;
 
   final isCompact =

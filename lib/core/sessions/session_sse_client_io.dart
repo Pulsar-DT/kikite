@@ -5,6 +5,17 @@ import 'package:http/http.dart' as http;
 
 import 'shared_session_models.dart';
 
+/// Typed HTTP status error emitted when an SSE endpoint returns a non-200 status.
+class SessionSseHttpException implements Exception {
+  const SessionSseHttpException(this.statusCode, {this.uri});
+
+  final int statusCode;
+  final Uri? uri;
+
+  @override
+  String toString() => 'SessionSseHttpException(HTTP $statusCode)';
+}
+
 /// IO implementation of SSE streaming using `http.Client.send`.
 Stream<SessionSseEvent> openSessionSseStream(
   Uri uri, {
@@ -43,7 +54,7 @@ Stream<SessionSseEvent> openSessionSseStream(
               resp.stream.listen((_) {}, onError: (Object _) {}).cancel(),
             );
             controller.addError(
-              StateError('SSE HTTP ${resp.statusCode}'),
+              SessionSseHttpException(resp.statusCode, uri: uri),
             );
             await controller.close();
             return;

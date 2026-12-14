@@ -39,12 +39,15 @@ final class VisualizerPlugin: NSObject, FlutterStreamHandler {
   private var fftSetup: FFTSetup?
   private var hannWindow = [Float](repeating: 0, count: fftSize)
   private var scratchSamples = [Float](repeating: 0, count: fftSize)
+  private var windowedSamples = [Float](repeating: 0, count: fftSize)
   private var realBuf = [Float](repeating: 0, count: fftSize / 2)
   private var imagBuf = [Float](repeating: 0, count: fftSize / 2)
   private var mags = [Float](repeating: 0, count: fftSize / 2)
 
   fileprivate let ringBuffer = VisualizerRingBuffer(capacity: 2048)
+  private weak var lastObservedPlayer: AVPlayer?
   private weak var lastObservedItem: AVPlayerItem?
+  private var currentItemObservation: NSKeyValueObservation?
   private var enabled = false
   private var swizzled = false
 
@@ -55,6 +58,8 @@ final class VisualizerPlugin: NSObject, FlutterStreamHandler {
   }
 
   deinit {
+    currentItemObservation?.invalidate()
+    currentItemObservation = nil
     stop()
     if let setup = fftSetup {
       vDSP_destroy_fftsetup(setup)
@@ -63,6 +68,8 @@ final class VisualizerPlugin: NSObject, FlutterStreamHandler {
   }
 
   func register(with messenger: FlutterBinaryMessenger) {
+    installPlayerSwizzleIfNeeded()
+
     let method = FlutterMethodChannel(
       name: Self.ctrlChannelName,
       binaryMessenger: messenger
@@ -107,7 +114,12 @@ final class VisualizerPlugin: NSObject, FlutterStreamHandler {
     enabled = true
     ringBuffer.setEnabled(true)
     installPlayerSwizzleIfNeeded()
-    if let item = lastObservedItem {
+    if let queuePlayer = lastObservedPlayer as? AVQueuePlayer {
+      for item in queuePlayer.items() {
+        attachTapIfSafe(to: item)
+      }
+    }
+    if let item = lastObservedPlayer?.currentItem ?? lastObservedItem {
       attachTapIfSafe(to: item)
     }
     startTimerIfNeeded()
@@ -124,12 +136,65 @@ final class VisualizerPlugin: NSObject, FlutterStreamHandler {
     guard !swizzled else { return }
     swizzled = true
     AVPlayer.kikiteInstallVisualizerSwizzle()
+    AVQueuePlayer.kikiteInstallQueueVisualizerSwizzle()
   }
 
-  fileprivate func onPlayerItemChanged(_ item: AVPlayerItem?) {
+  private func observePlayerIfNeeded(_ player: AVPlayer) {
+    guard lastObservedPlayer !== player else { return }
+    currentItemObservation?.invalidate()
+    lastObservedPlayer = player
+    currentItemObservation = player.observe(\.currentItem, options: [.new]) { [weak self] _, change in
+      let newItem = change.newValue ?? nil
+      DispatchQueue.main.async {
+        self?.handleCurrentItemUpdate(newItem)
+      }
+    }
+  }
+
+  private func handleCurrentItemUpdate(_ item: AVPlayerItem?) {
     lastObservedItem = item
     guard enabled, let item = item else { return }
     attachTapIfSafe(to: item)
+  }
+
+  fileprivate func onPlayerItemChanged(_ item: AVPlayerItem?, player: AVPlayer) {
+    let work = { [weak self, weak item, weak player] in
+      guard let self = self else { return }
+      if let player = player {
+        self.observePlayerIfNeeded(player)
+      }
+      self.handleCurrentItemUpdate(item)
+    }
+    if Thread.isMainThread {
+      work()
+    } else {
+      DispatchQueue.main.async(execute: work)
+    }
+  }
+
+  fileprivate func onQueuePlayerInserted(_ item: AVPlayerItem, player: AVQueuePlayer) {
+    let work = { [weak self, weak item, weak player] in
+      guard let self = self else { return }
+      if let player = player {
+        self.observePlayerIfNeeded(player)
+        if let current = player.currentItem {
+          self.lastObservedItem = current
+        }
+      }
+      if let item = item {
+        if self.lastObservedItem == nil {
+          self.lastObservedItem = item
+        }
+        if self.enabled {
+          self.attachTapIfSafe(to: item)
+        }
+      }
+    }
+    if Thread.isMainThread {
+      work()
+    } else {
+      DispatchQueue.main.async(execute: work)
+    }
   }
 
   private func attachTapIfSafe(to item: AVPlayerItem) {
@@ -172,9 +237,10 @@ final class VisualizerPlugin: NSObject, FlutterStreamHandler {
 
   private func createProcessingTap() -> MTAudioProcessingTap? {
     let context = VisualizerTapContext(ringBuffer: ringBuffer)
+    let retainedContext = Unmanaged.passRetained(context)
     var callbacks = MTAudioProcessingTapCallbacks(
       version: kMTAudioProcessingTapCallbacksVersion_0,
-      clientInfo: Unmanaged.passRetained(context).toOpaque(),
+      clientInfo: retainedContext.toOpaque(),
       init: { _, clientInfo, tapStorageOut in
         tapStorageOut.pointee = clientInfo
       },
@@ -208,7 +274,7 @@ final class VisualizerPlugin: NSObject, FlutterStreamHandler {
 
         let storage = MTAudioProcessingTapGetStorage(tap)
         let ctx = Unmanaged<VisualizerTapContext>.fromOpaque(storage).takeUnretainedValue()
-        guard ctx.isFloat, ctx.ringBuffer.isEnabled else { return }
+        guard ctx.isFloat else { return }
 
         let abl = UnsafeMutableAudioBufferListPointer(bufferListInOut)
         guard !abl.isEmpty else { return }
@@ -229,6 +295,7 @@ final class VisualizerPlugin: NSObject, FlutterStreamHandler {
       &tapOut
     )
     guard osStatus == noErr, let created = tapOut else {
+      retainedContext.release()
       return nil
     }
     return created
@@ -255,15 +322,15 @@ final class VisualizerPlugin: NSObject, FlutterStreamHandler {
     let sampleRate = ringBuffer.readLatest(into: &scratchSamples, count: Self.fftSize)
     guard sampleRate > 0 else { return }
 
-    // Apply Hann window.
-    vDSP_vmul(scratchSamples, 1, hannWindow, 1, &scratchSamples, 1, vDSP_Length(Self.fftSize))
+    // Apply Hann window into a separate output buffer to avoid Swift exclusivity trap.
+    vDSP_vmul(scratchSamples, 1, hannWindow, 1, &windowedSamples, 1, vDSP_Length(Self.fftSize))
 
     let halfN = Self.fftSize / 2
     realBuf.withUnsafeMutableBufferPointer { realPtr in
       imagBuf.withUnsafeMutableBufferPointer { imagPtr in
         guard let rp = realPtr.baseAddress, let ip = imagPtr.baseAddress else { return }
         var splitComplex = DSPSplitComplex(realp: rp, imagp: ip)
-        scratchSamples.withUnsafeBytes { rawBytes in
+        windowedSamples.withUnsafeBytes { rawBytes in
           let complexPtr = rawBytes.bindMemory(to: DSPComplex.self)
           if let base = complexPtr.baseAddress {
             vDSP_ctoz(base, 2, &splitComplex, 1, vDSP_Length(halfN))
@@ -334,41 +401,41 @@ private final class VisualizerRingBuffer {
   private var hasData: Bool = false
   private var sampleRate: Float = 44100.0
   private var enabledFlag: Bool = false
-  private var lock = os_unfair_lock()
+  private let lock: UnsafeMutablePointer<os_unfair_lock>
 
   init(capacity: Int) {
     self.capacity = capacity
     self.mask = capacity - 1
     self.buffer = [Float](repeating: 0.0, count: capacity)
+    self.lock = UnsafeMutablePointer<os_unfair_lock>.allocate(capacity: 1)
+    self.lock.initialize(to: os_unfair_lock())
   }
 
-  var isEnabled: Bool {
-    os_unfair_lock_lock(&lock)
-    let v = enabledFlag
-    os_unfair_lock_unlock(&lock)
-    return v
+  deinit {
+    lock.deinitialize(count: 1)
+    lock.deallocate()
   }
 
   func setEnabled(_ value: Bool) {
-    os_unfair_lock_lock(&lock)
+    os_unfair_lock_lock(lock)
     enabledFlag = value
-    os_unfair_lock_unlock(&lock)
+    os_unfair_lock_unlock(lock)
   }
 
   func setSampleRate(_ rate: Float) {
-    os_unfair_lock_lock(&lock)
+    os_unfair_lock_lock(lock)
     sampleRate = rate > 0 ? rate : 44100.0
-    os_unfair_lock_unlock(&lock)
+    os_unfair_lock_unlock(lock)
   }
 
   func reset() {
-    os_unfair_lock_lock(&lock)
+    os_unfair_lock_lock(lock)
     writeHead = 0
     hasData = false
     for i in 0..<capacity {
       buffer[i] = 0.0
     }
-    os_unfair_lock_unlock(&lock)
+    os_unfair_lock_unlock(lock)
   }
 
   func pushAudioBuffers(
@@ -377,8 +444,8 @@ private final class VisualizerRingBuffer {
     channels: Int,
     nonInterleaved: Bool
   ) {
-    guard os_unfair_lock_trylock(&lock) else { return }
-    defer { os_unfair_lock_unlock(&lock) }
+    guard os_unfair_lock_trylock(lock) else { return }
+    defer { os_unfair_lock_unlock(lock) }
     guard enabledFlag else { return }
 
     if nonInterleaved {
@@ -412,8 +479,8 @@ private final class VisualizerRingBuffer {
   }
 
   func readLatest(into dest: inout [Float], count: Int) -> Float {
-    os_unfair_lock_lock(&lock)
-    defer { os_unfair_lock_unlock(&lock) }
+    os_unfair_lock_lock(lock)
+    defer { os_unfair_lock_unlock(lock) }
     guard hasData else { return 0 }
     let start = (writeHead - count) & mask
     for i in 0..<count {
@@ -439,6 +506,26 @@ private extension AVPlayer {
   @objc func kikite_replaceCurrentItem(with item: AVPlayerItem?) {
     // Calls original replaceCurrentItem(with:) after swizzle.
     self.kikite_replaceCurrentItem(with: item)
-    VisualizerPlugin.shared.onPlayerItemChanged(item)
+    VisualizerPlugin.shared.onPlayerItemChanged(item, player: self)
+  }
+}
+
+private extension AVQueuePlayer {
+  static func kikiteInstallQueueVisualizerSwizzle() {
+    let originalSelector = #selector(AVQueuePlayer.insert(_:after:))
+    let swizzledSelector = #selector(AVQueuePlayer.kikite_insert(_:after:))
+    guard
+      let originalMethod = class_getInstanceMethod(AVQueuePlayer.self, originalSelector),
+      let swizzledMethod = class_getInstanceMethod(AVQueuePlayer.self, swizzledSelector)
+    else {
+      return
+    }
+    method_exchangeImplementations(originalMethod, swizzledMethod)
+  }
+
+  @objc func kikite_insert(_ item: AVPlayerItem, after afterItem: AVPlayerItem?) {
+    // Calls original insert(_:after:) after swizzle.
+    self.kikite_insert(item, after: afterItem)
+    VisualizerPlugin.shared.onQueuePlayerInserted(item, player: self)
   }
 }

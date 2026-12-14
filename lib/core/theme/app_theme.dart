@@ -38,7 +38,7 @@ ThemeData _buildAppThemeUncached(AppThemeMode mode, AppAccent accent) {
     ),
     onTertiaryContainer: c.text,
     error: c.err,
-    onError: Colors.white,
+    onError: AppAccent.onAccentFor(c.err),
     surface: c.elevated,
     onSurface: c.text,
     onSurfaceVariant: c.dim,

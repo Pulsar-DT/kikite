@@ -96,7 +96,8 @@ class _IoCoverDiskCache implements CoverDiskCache {
   final Duration _touchThrottle;
 
   String? _cacheDirPath;
-  Future<String?>? _initFuture;
+  Future<String?>? _dirFuture;
+  Future<void>? _scanFuture;
   bool _disposed = false;
   bool _evicting = false;
   bool _evictAgain = false;
@@ -109,13 +110,20 @@ class _IoCoverDiskCache implements CoverDiskCache {
   @override
   bool get isSupported => !_disposed;
 
-  Future<String?> _ensureInitialized() {
+  Future<String?> _ensureDirReady() {
     if (_disposed) return Future.value(null);
     if (_cacheDirPath != null) return Future.value(_cacheDirPath);
-    return _initFuture ??= _initInternal();
+    return _dirFuture ??= _initDirOnly();
   }
 
-  Future<String?> _initInternal() async {
+  Future<String?> _ensureScanned() async {
+    final dirPath = await _ensureDirReady();
+    if (dirPath == null || _disposed) return null;
+    await (_scanFuture ??= _scanExistingFiles(dirPath));
+    return dirPath;
+  }
+
+  Future<String?> _initDirOnly() async {
     try {
       final String dirPath;
       if (_resolveCacheDir != null) {
@@ -128,46 +136,70 @@ class _IoCoverDiskCache implements CoverDiskCache {
       if (!await dir.exists()) {
         await dir.create(recursive: true);
       }
-      var total = 0;
+      _cacheDirPath = dirPath;
+      // Scan existing files asynchronously in the background so cold-start
+      // cover lookups never block behind sequential stat() calls.
+      unawaited(_scanFuture ??= _scanExistingFiles(dirPath));
+      return dirPath;
+    } catch (e) {
+      if (kDebugMode) {
+        debugPrint('[cover-cache] Failed to initialize disk cache: $e');
+      }
+      _dirFuture = null;
+      return null;
+    }
+  }
+
+  Future<void> _scanExistingFiles(String dirPath) async {
+    try {
+      final dir = Directory(dirPath);
+      if (!await dir.exists()) return;
       await for (final entity in dir.list(followLinks: false)) {
+        if (_disposed) return;
         if (entity is! File) continue;
         final base = p.basename(entity.path);
         if (base.endsWith('.tmp') || base.contains('.tmp.')) {
-          // Clean up any orphaned partial write from a prior crash.
-          try {
-            await entity.delete();
-          } catch (_) {}
+          // Clean up orphaned partial writes from a prior crash without
+          // racing against active in-flight writes.
+          final stem = base.split('.img').first;
+          if (!_inFlight.containsKey(stem)) {
+            try {
+              final stat = await entity.stat();
+              if (_now().difference(stat.modified) >
+                  const Duration(seconds: 30)) {
+                await entity.delete();
+              }
+            } catch (_) {}
+          }
           continue;
         }
         if (!base.endsWith(_fileExt)) continue;
         final key = base.substring(0, base.length - _fileExt.length);
+        if (_entries.containsKey(key)) continue;
         try {
           final stat = await entity.stat();
           if (stat.size <= 0) {
             await entity.delete();
             continue;
           }
-          _entries[key] = _DiskEntry(
-            key: key,
-            path: entity.path,
-            sizeBytes: stat.size,
-            mtime: stat.modified,
-          );
-          total += stat.size;
+          if (!_entries.containsKey(key)) {
+            _entries[key] = _DiskEntry(
+              key: key,
+              path: entity.path,
+              sizeBytes: stat.size,
+              mtime: stat.modified,
+            );
+            _totalBytes += stat.size;
+          }
         } catch (_) {}
       }
-      _totalBytes = total;
-      _cacheDirPath = dirPath;
-      if (maxBytes > 0 && _totalBytes > maxBytes) {
+      if (!_disposed && maxBytes > 0 && _totalBytes > maxBytes) {
         await _evictIfNeeded();
       }
-      return dirPath;
     } catch (e) {
       if (kDebugMode) {
-        debugPrint('[cover-cache] Failed to initialize disk cache: $e');
+        debugPrint('[cover-cache] Background scan failed: $e');
       }
-      _initFuture = null;
-      return null;
     }
   }
 
@@ -179,13 +211,22 @@ class _IoCoverDiskCache implements CoverDiskCache {
     if (_disposed || url.isEmpty) return null;
     final key = CoverDiskCache.computeCacheKey(url, sizeBucket);
     final entry = _entries[key];
-    if (entry == null) return null;
-    if (!File(entry.path).existsSync()) {
-      _entries.remove(key);
-      _totalBytes = (_totalBytes - entry.sizeBytes).clamp(0, _totalBytes);
-      return null;
+    if (entry != null) {
+      if (!File(entry.path).existsSync()) {
+        _entries.remove(key);
+        _totalBytes = (_totalBytes - entry.sizeBytes).clamp(0, _totalBytes);
+        return null;
+      }
+      return entry.path;
     }
-    return entry.path;
+    final dirPath = _cacheDirPath;
+    if (dirPath != null) {
+      final directPath = _filePathForKey(dirPath, key);
+      if (File(directPath).existsSync()) {
+        return directPath;
+      }
+    }
+    return null;
   }
 
   @override
@@ -245,14 +286,35 @@ class _IoCoverDiskCache implements CoverDiskCache {
   }
 
   Future<String?> _fetchAndStore(String key, Uri uri) async {
-    final dirPath = await _ensureInitialized();
+    final dirPath = await _ensureDirReady();
     if (dirPath == null || _disposed) return null;
 
-    // Re-check disk after initialization completes (handles cold-start hits).
+    // Fast-path check on disk directly (handles cold-start hits without waiting
+    // for the background directory scan to complete).
     final indexed = _entries[key];
     if (indexed != null && await File(indexed.path).exists()) {
       await _touchEntry(key);
       return indexed.path;
+    }
+    final directPath = _filePathForKey(dirPath, key);
+    final directFile = File(directPath);
+    if (await directFile.exists()) {
+      try {
+        final stat = await directFile.stat();
+        if (stat.size > 0) {
+          if (!_entries.containsKey(key)) {
+            _entries[key] = _DiskEntry(
+              key: key,
+              path: directPath,
+              sizeBytes: stat.size,
+              mtime: stat.modified,
+            );
+            _totalBytes += stat.size;
+          }
+          await _touchEntry(key);
+          return directPath;
+        }
+      } catch (_) {}
     }
 
     try {
@@ -342,13 +404,13 @@ class _IoCoverDiskCache implements CoverDiskCache {
 
   @override
   Future<int> currentSizeBytes() async {
-    await _ensureInitialized();
+    await _ensureScanned();
     return _totalBytes;
   }
 
   @override
   Future<void> clear() async {
-    final dirPath = await _ensureInitialized();
+    final dirPath = await _ensureScanned();
     if (dirPath == null) return;
     final entries = List<_DiskEntry>.of(_entries.values);
     _entries.clear();

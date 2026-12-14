@@ -19,6 +19,7 @@ import '../core/audio/player_service.dart';
 import '../core/audio/queue_engine.dart';
 import '../core/cache/cover_disk_cache.dart';
 import '../core/cache/server_cache.dart';
+import '../core/cache/swr_notifier.dart';
 import '../core/cast/cast_bridge.dart';
 import '../core/cast/cast_controller.dart';
 import '../core/desktop/desktop_coordinator.dart';
@@ -125,7 +126,9 @@ final appLogsProvider =
 
 final appLoggerProvider = Provider<AppLogger>((ref) {
   final db = ref.watch(appDatabaseProvider);
-  return AppLogger(db);
+  final logger = AppLogger(db);
+  ref.onDispose(logger.dispose);
+  return logger;
 });
 
 @immutable
@@ -556,7 +559,11 @@ class SettingsNotifier extends Notifier<SettingsState> {
   bool _hasLiveNetworkCondition = false;
   bool _hasUserVolume = false;
   BootAppearanceCache _bootAppearance = const BootAppearanceCache();
+  BootAppearanceCache? _persistedBootAppearance;
   Timer? _syncPushTimer;
+  ServerConfig? _pendingPushServer;
+  int _pendingPushGen = 0;
+  final Set<String> _dirtyKeys = <String>{};
   int _scopeGeneration = 0;
   ({String id, String username})? _activeScope;
   ({String id, String username})? _lastSyncedScope;
@@ -586,8 +593,25 @@ class SettingsNotifier extends Notifier<SettingsState> {
     ref.onDispose(() {
       _syncPushTimer?.cancel();
       _syncPushTimer = null;
+      _pendingPushServer = null;
     });
     ref.listen<ServerConfig?>(activeServerProvider, _handleActiveServerChanged);
+    ref.listen<bool>(
+      serversProvider.select((s) => s.reachable),
+      (prev, next) {
+        if (prev == false && next == true) {
+          final srv = _activeUserServer();
+          final scope = _scopeFor(srv);
+          if (srv != null && srv.isOnzoku && scope != null) {
+            if (_lastSyncedScope != scope) {
+              unawaited(_pullFromOnzoku(srv, _scopeGeneration));
+            } else if (_dirtyKeys.isNotEmpty) {
+              unawaited(_pushToOnzokuNow(srv, _scopeGeneration));
+            }
+          }
+        }
+      },
+    );
     final boot = ref.read(initialBootAppearanceProvider);
     _bootAppearance = boot;
     unawaited(_load());
@@ -617,10 +641,10 @@ class SettingsNotifier extends Notifier<SettingsState> {
   void _handleActiveServerChanged(ServerConfig? prev, ServerConfig? next) {
     final nextScope = _scopeFor(next);
     if (nextScope != _activeScope) {
+      unawaited(flushPendingSync());
+      _dirtyKeys.clear();
       _activeScope = nextScope;
       _lastSyncedScope = null;
-      _syncPushTimer?.cancel();
-      _syncPushTimer = null;
       final gen = ++_scopeGeneration;
       unawaited(_reloadUserScopeAndSync(next, gen));
       return;
@@ -950,17 +974,40 @@ class SettingsNotifier extends Notifier<SettingsState> {
 
   /// Schedules a debounced Onzoku preferences push (called by per-user
   /// setters and [WorkspaceLayoutNotifier]).
-  void notifyUserPreferenceChanged() {
+  void notifyUserPreferenceChanged({String? key}) {
+    _dirtyKeys.add(key ?? kWorkspaceLayoutsSettingKey);
     _schedulePushToOnzoku();
+  }
+
+  /// Flushes any pending debounced Onzoku preferences push immediately.
+  Future<void> flushPendingSync() async {
+    final timer = _syncPushTimer;
+    if (timer == null) return;
+    timer.cancel();
+    _syncPushTimer = null;
+    final srv = _pendingPushServer ?? _activeUserServer();
+    final gen = _pendingPushGen;
+    final dirtySnapshot = Set<String>.of(_dirtyKeys);
+    _pendingPushServer = null;
+    if (srv == null || !srv.isOnzoku) return;
+    await _pushToOnzokuNow(
+      srv,
+      gen,
+      dirtyKeysOverride: dirtySnapshot,
+      ignoreGenerationMismatch: true,
+    );
   }
 
   void _schedulePushToOnzoku() {
     final srv = _activeUserServer();
     if (srv == null || !srv.isOnzoku) return;
     final gen = _scopeGeneration;
+    _pendingPushServer = srv;
+    _pendingPushGen = gen;
     _syncPushTimer?.cancel();
     _syncPushTimer = Timer(syncPushDebounce, () {
       _syncPushTimer = null;
+      _pendingPushServer = null;
       unawaited(_pushToOnzokuNow(srv, gen));
     });
   }
@@ -1019,11 +1066,13 @@ class SettingsNotifier extends Notifier<SettingsState> {
       if (res.preferences.isNotEmpty) {
         final db = ref.read(appDatabaseProvider);
         final prefix = userSettingScopePrefix(scope.id, scope.username);
+        final batchWrites = <String, String>{};
         final appliedStrings = <String, String>{};
         String? syncedWorkspaceJson;
         for (final entry in res.preferences.entries) {
           final key = entry.key;
           if (!allSyncedUserKeys.contains(key)) continue;
+          if (_dirtyKeys.contains(key)) continue;
           final rawVal = entry.value;
           if (rawVal == null) continue;
           final strVal = rawVal is String
@@ -1031,12 +1080,15 @@ class SettingsNotifier extends Notifier<SettingsState> {
               : (rawVal is Map || rawVal is List)
                   ? jsonEncode(rawVal)
                   : '$rawVal';
-          await db.setSetting('$prefix$key', strVal);
+          batchWrites['$prefix$key'] = strVal;
           if (key == kWorkspaceLayoutsSettingKey) {
             syncedWorkspaceJson = strVal;
           } else if (userScopedKeys.contains(key)) {
             appliedStrings[key] = strVal;
           }
+        }
+        if (batchWrites.isNotEmpty) {
+          await db.setSettingsBatch(batchWrites);
         }
         if (!ref.mounted || gen != _scopeGeneration) return;
         if (appliedStrings.isNotEmpty) {
@@ -1063,11 +1115,17 @@ class SettingsNotifier extends Notifier<SettingsState> {
         if (syncedWorkspaceJson != null) {
           _onWorkspaceLayoutSynced?.call(syncedWorkspaceJson);
         }
+        if (_dirtyKeys.isNotEmpty) {
+          _schedulePushToOnzoku();
+        }
       } else {
         // First time on server for this user: seed server with local preferences.
         final localPrefs = await _collectCurrentUserPreferences(srv);
         if (!ref.mounted || gen != _scopeGeneration) return;
-        await client.updateOnzokuUserPreferences(localPrefs, merge: false);
+        await client.updateOnzokuUserPreferences(localPrefs, merge: true);
+        if (ref.mounted && gen == _scopeGeneration) {
+          _dirtyKeys.removeAll(localPrefs.keys);
+        }
       }
     } catch (_) {
       // Swallow offline/transient sync errors cleanly.
@@ -1076,13 +1134,39 @@ class SettingsNotifier extends Notifier<SettingsState> {
     }
   }
 
-  Future<void> _pushToOnzokuNow(ServerConfig srv, int gen) async {
-    if (!ref.mounted || gen != _scopeGeneration) return;
+  Future<void> _pushToOnzokuNow(
+    ServerConfig srv,
+    int gen, {
+    Set<String>? dirtyKeysOverride,
+    bool ignoreGenerationMismatch = false,
+  }) async {
+    if (!ref.mounted) return;
+    if (!ignoreGenerationMismatch && gen != _scopeGeneration) {
+      return;
+    }
+    final scope = _scopeFor(srv);
+    final hasPulled = scope != null && _lastSyncedScope == scope;
+    final dirty = dirtyKeysOverride ?? Set<String>.of(_dirtyKeys);
+    if (!hasPulled && dirty.isEmpty) return;
+
     final client = ref.read(userPreferencesClientFactoryProvider)(srv);
     try {
-      final prefs = await _collectCurrentUserPreferences(srv);
-      if (!ref.mounted || gen != _scopeGeneration) return;
-      await client.updateOnzokuUserPreferences(prefs, merge: false);
+      final allPrefs = await _collectCurrentUserPreferences(srv);
+      if (!ref.mounted) return;
+      if (!ignoreGenerationMismatch && gen != _scopeGeneration) {
+        return;
+      }
+      final payload = hasPulled
+          ? allPrefs
+          : <String, dynamic>{
+              for (final k in dirty)
+                if (allPrefs.containsKey(k)) k: allPrefs[k],
+            };
+      if (payload.isEmpty) return;
+      await client.updateOnzokuUserPreferences(payload, merge: !hasPulled);
+      if (ref.mounted && gen == _scopeGeneration) {
+        _dirtyKeys.removeAll(payload.keys);
+      }
     } catch (_) {
       // Swallow offline/transient sync errors cleanly.
     } finally {
@@ -1091,6 +1175,22 @@ class SettingsNotifier extends Notifier<SettingsState> {
   }
 
   Future<void> _persistBootAppearance(SettingsState s) async {
+    final prev = _persistedBootAppearance;
+    if (prev != null &&
+        prev.themeId == s.themeMode.id &&
+        prev.accentId == s.accent.id &&
+        prev.ambienceId == s.ambienceStyle.id &&
+        prev.showVisualizer == s.expandedShowVisualizer) {
+      return;
+    }
+    final nextBoot = BootAppearanceCache(
+      themeId: s.themeMode.id,
+      accentId: s.accent.id,
+      ambienceId: s.ambienceStyle.id,
+      showVisualizer: s.expandedShowVisualizer,
+    );
+    _bootAppearance = nextBoot;
+    _persistedBootAppearance = nextBoot;
     writeBootAppearanceSync(
       themeId: s.themeMode.id,
       accentId: s.accent.id,
@@ -1099,13 +1199,12 @@ class SettingsNotifier extends Notifier<SettingsState> {
     );
     try {
       final db = ref.read(appDatabaseProvider);
-      await db.setSetting(_kBootTheme, s.themeMode.id);
-      await db.setSetting(_kBootAccent, s.accent.id);
-      await db.setSetting(_kBootAmbience, s.ambienceStyle.id);
-      await db.setSetting(
-        _kBootShowVisualizer,
-        s.expandedShowVisualizer ? 'true' : 'false',
-      );
+      await db.setSettingsBatch({
+        _kBootTheme: s.themeMode.id,
+        _kBootAccent: s.accent.id,
+        _kBootAmbience: s.ambienceStyle.id,
+        _kBootShowVisualizer: s.expandedShowVisualizer ? 'true' : 'false',
+      });
     } catch (_) {
       // Best-effort boot mirror persistence.
     }
@@ -1115,6 +1214,7 @@ class SettingsNotifier extends Notifier<SettingsState> {
     final srv = _activeUserServer();
     final scoped = scopedUserSettingKey(srv?.id, srv?.username, key);
     await ref.read(appDatabaseProvider).setSetting(scoped, value);
+    _dirtyKeys.add(key);
     _schedulePushToOnzoku();
   }
 
@@ -1878,7 +1978,7 @@ class ServersNotifier extends Notifier<ServersState> {
     clearSessionTokenCache(verified.id);
     ref.read(serverCacheProvider).invalidateServer(verified.id);
     ref.read(lyricsSelectionProvider.notifier).clear();
-    ref.read(lyricsTimingOffsetProvider.notifier).reset();
+    ref.read(lyricsTimingOffsetProvider.notifier).clearActive();
     logger.info(
       '[servers] Connected to "${verified.name}" (${verified.serverType} ${verified.serverVersion})',
     );
@@ -1935,7 +2035,7 @@ class ServersNotifier extends Notifier<ServersState> {
     }
     ref.read(serverCacheProvider).invalidateServer(serverId);
     ref.read(lyricsSelectionProvider.notifier).clear();
-    ref.read(lyricsTimingOffsetProvider.notifier).reset();
+    ref.read(lyricsTimingOffsetProvider.notifier).clearActive();
     await load(force: true);
   }
 
@@ -1971,6 +2071,7 @@ class ServersNotifier extends Notifier<ServersState> {
     final label = existing != null ? '"${existing.name}" ($serverId)' : serverId;
     final db = ref.read(appDatabaseProvider);
     await db.deleteServer(serverId);
+    await db.clearUiCacheForServer(serverId);
     clearSessionTokenCache(serverId);
     if (!ref.mounted) return;
     ref.read(serverCacheProvider).invalidateServer(serverId);
@@ -2035,6 +2136,37 @@ class HomeFeedData {
     if (random.isNotEmpty) return random.first;
     return null;
   }
+
+  Map<String, dynamic> toJson() => {
+    'heroSongs': [for (final t in heroSongs) t.toJson()],
+    'recent': [for (final a in recent) a.toJson()],
+    'frequent': [for (final a in frequent) a.toJson()],
+    'newest': [for (final a in newest) a.toJson()],
+    'random': [for (final a in random) a.toJson()],
+    'playlists': [for (final p in playlists) p.toJson()],
+  };
+
+  factory HomeFeedData.fromJson(Map<String, dynamic> json) {
+    List<Album> albumsOf(String key) =>
+        (json[key] as List<dynamic>? ?? const [])
+            .whereType<Map<String, dynamic>>()
+            .map(Album.fromJson)
+            .toList();
+    return HomeFeedData(
+      heroSongs: (json['heroSongs'] as List<dynamic>? ?? const [])
+          .whereType<Map<String, dynamic>>()
+          .map(Track.fromJson)
+          .toList(),
+      recent: albumsOf('recent'),
+      frequent: albumsOf('frequent'),
+      newest: albumsOf('newest'),
+      random: albumsOf('random'),
+      playlists: (json['playlists'] as List<dynamic>? ?? const [])
+          .whereType<Map<String, dynamic>>()
+          .map(Playlist.fromJson)
+          .toList(),
+    );
+  }
 }
 
 Future<T> _withRetries<T>(
@@ -2056,77 +2188,128 @@ Future<T> _withRetries<T>(
   throw lastError!;
 }
 
-/// Shared playlists provider so Home and Library reuse the same playlist fetch.
-final playlistsProvider = FutureProvider<List<Playlist>>((ref) async {
-  final srv = ref.watch(activeServerProvider);
-  final client = ref.watch(subsonicClientProvider);
-  if (srv == null || client == null) return const [];
-  final cache = ref.read(serverCacheProvider);
-  final cached = cache.get<List<Playlist>>(srv.id, 'playlists');
-  if (cached != null) return cached;
+class PlaylistsNotifier extends StaleWhileRevalidateNotifier<List<Playlist>> {
+  @override
+  String get cacheKey => 'playlists';
 
-  final playlists = await _withRetries(() => client.getPlaylists());
-  cache.set(srv.id, 'playlists', playlists);
-  return playlists;
-});
+  @override
+  List<Playlist> get emptyValue => const [];
+
+  @override
+  List<Playlist> decodePayload(Object? decoded) {
+    if (decoded is! List) return const [];
+    return decoded
+        .whereType<Map<String, dynamic>>()
+        .map(Playlist.fromJson)
+        .toList();
+  }
+
+  @override
+  Object? encodePayload(List<Playlist> value) => [
+    for (final p in value) p.toJson(),
+  ];
+
+  @override
+  Future<List<Playlist>> fetchRemote(ServerConfig srv, SubsonicClient client) =>
+      _withRetries(() => client.getPlaylists());
+}
+
+/// Shared playlists provider so Home and Library reuse the same playlist fetch.
+final playlistsProvider =
+    AsyncNotifierProvider<PlaylistsNotifier, List<Playlist>>(
+      PlaylistsNotifier.new,
+    );
+
+class StarredNotifier extends StaleWhileRevalidateNotifier<SearchResult> {
+  @override
+  String get cacheKey => 'starred';
+
+  @override
+  SearchResult get emptyValue => const SearchResult();
+
+  @override
+  SearchResult decodePayload(Object? decoded) {
+    if (decoded is! Map<String, dynamic>) return const SearchResult();
+    return SearchResult.fromJson(decoded);
+  }
+
+  @override
+  Object? encodePayload(SearchResult value) => value.toJson();
+
+  @override
+  Future<SearchResult> fetchRemote(ServerConfig srv, SubsonicClient client) =>
+      _withRetries(() => client.getStarred2());
+}
 
 /// Standalone starred items provider so Home and other screens can watch
 /// starred tracks/albums/artists without triggering unpaginated `getArtists()`.
-final starredProvider = FutureProvider<SearchResult>((ref) async {
-  final srv = ref.watch(activeServerProvider);
-  final client = ref.watch(subsonicClientProvider);
-  if (srv == null || client == null) return const SearchResult();
-  final cache = ref.read(serverCacheProvider);
-  final cached = cache.get<SearchResult>(srv.id, 'starred');
-  if (cached != null) return cached;
+final starredProvider = AsyncNotifierProvider<StarredNotifier, SearchResult>(
+  StarredNotifier.new,
+);
 
-  final starred = await _withRetries(() => client.getStarred2());
-  cache.set(srv.id, 'starred', starred);
-  return starred;
-});
+class HomeFeedNotifier extends StaleWhileRevalidateNotifier<HomeFeedData> {
+  @override
+  String get cacheKey => 'homeFeed';
 
-final homeFeedProvider = FutureProvider<HomeFeedData>((ref) async {
-  final srv = ref.watch(activeServerProvider);
-  final client = ref.watch(subsonicClientProvider);
-  if (srv == null || client == null) return const HomeFeedData();
-  final cache = ref.read(serverCacheProvider);
-  final cached = cache.get<HomeFeedData>(srv.id, 'homeFeed');
-  if (cached != null) return cached;
+  @override
+  HomeFeedData get emptyValue => const HomeFeedData();
 
-  try {
-    final playlistsFuture = ref.watch(playlistsProvider.future);
-    final results = await _withRetries(() async {
-      final fHero = client
-          .getRandomSongs(size: 10)
-          .catchError((_) => const <Track>[]);
-      final fRecent = client.getAlbumList2(type: 'recent', size: 15);
-      final fFreq = client.getAlbumList2(type: 'frequent', size: 15);
-      final fNew = client.getAlbumList2(type: 'newest', size: 15);
-      final fRand = client.getAlbumList2(type: 'random', size: 15);
-      return (
-        await fHero,
-        await fRecent,
-        await fFreq,
-        await fNew,
-        await fRand,
-        await playlistsFuture,
-      );
-    });
-    final data = HomeFeedData(
-      heroSongs: results.$1,
-      recent: results.$2,
-      frequent: results.$3,
-      newest: results.$4,
-      random: results.$5,
-      playlists: results.$6,
-    );
-    cache.set(srv.id, 'homeFeed', data);
-    return data;
-  } catch (e) {
-    ref.read(appLoggerProvider).error('Home fetch failed: $e');
-    rethrow;
+  @override
+  HomeFeedData decodePayload(Object? decoded) {
+    if (decoded is! Map<String, dynamic>) return const HomeFeedData();
+    return HomeFeedData.fromJson(decoded);
   }
-});
+
+  @override
+  Object? encodePayload(HomeFeedData value) => value.toJson();
+
+  @override
+  Future<HomeFeedData> fetchRemote(
+    ServerConfig srv,
+    SubsonicClient client,
+  ) async {
+    try {
+      final results = await _withRetries(() async {
+        final fHero = client
+            .getRandomSongs(size: 10)
+            .catchError((_) => const <Track>[]);
+        final fRecent = client.getAlbumList2(type: 'recent', size: 15);
+        final fFreq = client.getAlbumList2(type: 'frequent', size: 15);
+        final fNew = client.getAlbumList2(type: 'newest', size: 15);
+        final fRand = client.getAlbumList2(type: 'random', size: 15);
+        final fPlaylists = client.getPlaylists();
+        return (
+          await fHero,
+          await fRecent,
+          await fFreq,
+          await fNew,
+          await fRand,
+          await fPlaylists,
+        );
+      });
+      return HomeFeedData(
+        heroSongs: results.$1,
+        recent: results.$2,
+        frequent: results.$3,
+        newest: results.$4,
+        random: results.$5,
+        playlists: results.$6,
+      );
+    } catch (e) {
+      ref.read(appLoggerProvider).error('Home fetch failed: $e');
+      rethrow;
+    }
+  }
+
+  @override
+  void onFreshData(ServerConfig srv, HomeFeedData value) {
+    ref.read(playlistsProvider.notifier).syncFromExternal(srv, value.playlists);
+  }
+}
+
+final homeFeedProvider = AsyncNotifierProvider<HomeFeedNotifier, HomeFeedData>(
+  HomeFeedNotifier.new,
+);
 
 @immutable
 class LibraryOverviewData {
@@ -2141,40 +2324,168 @@ class LibraryOverviewData {
   final List<Artist> artists;
   final List<Playlist> playlists;
   final SearchResult starred;
+
+  Map<String, dynamic> toJson() => {
+    'albums': [for (final a in albums) a.toJson()],
+    'artists': [for (final a in artists) a.toJson()],
+    'playlists': [for (final p in playlists) p.toJson()],
+    'starred': starred.toJson(),
+  };
+
+  factory LibraryOverviewData.fromJson(Map<String, dynamic> json) {
+    final starredRaw = json['starred'];
+    return LibraryOverviewData(
+      albums: (json['albums'] as List<dynamic>? ?? const [])
+          .whereType<Map<String, dynamic>>()
+          .map(Album.fromJson)
+          .toList(),
+      artists: (json['artists'] as List<dynamic>? ?? const [])
+          .whereType<Map<String, dynamic>>()
+          .map(Artist.fromJson)
+          .toList(),
+      playlists: (json['playlists'] as List<dynamic>? ?? const [])
+          .whereType<Map<String, dynamic>>()
+          .map(Playlist.fromJson)
+          .toList(),
+      starred: starredRaw is Map<String, dynamic>
+          ? SearchResult.fromJson(starredRaw)
+          : const SearchResult(),
+    );
+  }
 }
 
-final libraryOverviewProvider = FutureProvider<LibraryOverviewData>((ref) async {
-  final srv = ref.watch(activeServerProvider);
-  final client = ref.watch(subsonicClientProvider);
-  if (srv == null || client == null) return const LibraryOverviewData();
-  final cache = ref.read(serverCacheProvider);
-  final cached = cache.get<LibraryOverviewData>(srv.id, 'libraryOverview');
-  if (cached != null) return cached;
+class LibraryOverviewNotifier
+    extends StaleWhileRevalidateNotifier<LibraryOverviewData> {
+  @override
+  String get cacheKey => 'libraryOverview';
 
-  try {
-    final playlistsFuture = ref.watch(playlistsProvider.future);
-    final starredFuture = ref.watch(starredProvider.future);
-    final data = await _withRetries(() async {
-      final (albums, artists, playlists, starred) = await (
-        client.getAlbumList2(type: 'alphabeticalByName', size: 80),
-        client.getArtists(),
-        playlistsFuture,
-        starredFuture,
-      ).wait;
-      return LibraryOverviewData(
-        albums: albums,
-        artists: artists,
-        playlists: playlists,
-        starred: starred,
-      );
-    });
-    cache.set(srv.id, 'libraryOverview', data);
-    return data;
-  } catch (e) {
-    ref.read(appLoggerProvider).error('Library fetch failed: $e');
-    rethrow;
+  @override
+  LibraryOverviewData get emptyValue => const LibraryOverviewData();
+
+  @override
+  LibraryOverviewData decodePayload(Object? decoded) {
+    if (decoded is! Map<String, dynamic>) return const LibraryOverviewData();
+    return LibraryOverviewData.fromJson(decoded);
   }
-});
+
+  @override
+  Object? encodePayload(LibraryOverviewData value) => value.toJson();
+
+  @override
+  Future<LibraryOverviewData> fetchRemote(
+    ServerConfig srv,
+    SubsonicClient client,
+  ) async {
+    try {
+      return await _withRetries(() async {
+        final (albums, artists, playlists, starred) = await (
+          client.getAlbumList2(type: 'alphabeticalByName', size: 80),
+          client.getArtists(),
+          client.getPlaylists(),
+          client.getStarred2(),
+        ).wait;
+        return LibraryOverviewData(
+          albums: albums,
+          artists: artists,
+          playlists: playlists,
+          starred: starred,
+        );
+      });
+    } catch (e) {
+      ref.read(appLoggerProvider).error('Library fetch failed: $e');
+      rethrow;
+    }
+  }
+
+  @override
+  void onFreshData(ServerConfig srv, LibraryOverviewData value) {
+    ref.read(playlistsProvider.notifier).syncFromExternal(srv, value.playlists);
+    ref.read(starredProvider.notifier).syncFromExternal(srv, value.starred);
+  }
+}
+
+final libraryOverviewProvider =
+    AsyncNotifierProvider<LibraryOverviewNotifier, LibraryOverviewData>(
+      LibraryOverviewNotifier.new,
+    );
+
+AlbumDetailBundle? _offlineAlbumBundle(DownloadsState downloads, String albumId) {
+  OfflineContainerEntry? container;
+  for (final c in downloads.containers) {
+    if (c.type == 'album' && c.id == albumId) {
+      container = c;
+      break;
+    }
+  }
+  final tracks = <Track>[];
+  if (container != null) {
+    for (final tid in container.trackIds) {
+      final entry = downloads.tracks[tid];
+      if (entry != null) tracks.add(entry.track);
+    }
+  }
+  if (tracks.isEmpty) {
+    for (final entry in downloads.tracks.values) {
+      if (entry.track.albumId == albumId) {
+        tracks.add(entry.track);
+      }
+    }
+    tracks.sort((a, b) {
+      final disc = a.discNumber.compareTo(b.discNumber);
+      if (disc != 0) return disc;
+      return a.track.compareTo(b.track);
+    });
+  }
+  if (tracks.isEmpty) return null;
+  final first = tracks.first;
+  final totalDuration = tracks.fold<int>(0, (sum, t) => sum + t.duration);
+  final album = Album(
+    id: albumId,
+    name: container != null && container.title.isNotEmpty
+        ? container.title
+        : (first.album.isNotEmpty ? first.album : albumId),
+    artist: container != null && container.subtitle.isNotEmpty
+        ? container.subtitle
+        : first.artist,
+    artistId: first.artistId,
+    artists: first.artists,
+    displayArtist: first.displayArtist,
+    coverArt: container != null && container.coverId.isNotEmpty
+        ? container.coverId
+        : first.coverArt,
+    songCount: tracks.length,
+    duration: totalDuration,
+    year: first.year,
+    genre: first.genre,
+    songs: tracks,
+  );
+  return AlbumDetailBundle(album: album, info: const AlbumInfo());
+}
+
+Playlist? _offlinePlaylist(DownloadsState downloads, String playlistId) {
+  OfflineContainerEntry? container;
+  for (final c in downloads.containers) {
+    if (c.type == 'playlist' && c.id == playlistId) {
+      container = c;
+      break;
+    }
+  }
+  if (container == null) return null;
+  final tracks = <Track>[
+    for (final tid in container.trackIds)
+      if (downloads.tracks[tid] != null) downloads.tracks[tid]!.track,
+  ];
+  final totalDuration = tracks.fold<int>(0, (sum, t) => sum + t.duration);
+  return Playlist(
+    id: playlistId,
+    name: container.title,
+    comment: container.subtitle,
+    songCount: tracks.length,
+    duration: totalDuration,
+    coverArt: container.coverId,
+    entries: tracks,
+  );
+}
 
 @immutable
 class AlbumDetailBundle {
@@ -2188,6 +2499,8 @@ final albumDetailProvider = FutureProvider.family<AlbumDetailBundle, String>(
     final srv = ref.watch(activeServerProvider);
     final client = ref.watch(subsonicClientProvider);
     if (srv == null || client == null) {
+      final offline = _offlineAlbumBundle(ref.read(downloadsProvider), albumId);
+      if (offline != null) return offline;
       throw const SubsonicException(code: 0, message: 'No active server');
     }
     final cache = ref.read(serverCacheProvider);
@@ -2195,18 +2508,29 @@ final albumDetailProvider = FutureProvider.family<AlbumDetailBundle, String>(
     final cached = cache.get<AlbumDetailBundle>(srv.id, key);
     if (cached != null) return cached;
 
-    final (album, info) = await (
-      _withRetries(() => client.getAlbum(albumId)),
-      client
-          .getAlbumInfo2(albumId)
-          .catchError(
-            (_) => const AlbumInfo(),
-            test: (e) => e is SubsonicException,
-          ),
-    ).wait;
-    final bundle = AlbumDetailBundle(album: album, info: info);
-    cache.set(srv.id, key, bundle);
-    return bundle;
+    if (ref.read(isDeviceOfflineProvider)) {
+      final offline = _offlineAlbumBundle(ref.read(downloadsProvider), albumId);
+      if (offline != null) return offline;
+    }
+
+    try {
+      final (album, info) = await (
+        _withRetries(() => client.getAlbum(albumId)),
+        client
+            .getAlbumInfo2(albumId)
+            .catchError(
+              (_) => const AlbumInfo(),
+              test: (e) => e is SubsonicException,
+            ),
+      ).wait;
+      final bundle = AlbumDetailBundle(album: album, info: info);
+      cache.set(srv.id, key, bundle);
+      return bundle;
+    } catch (_) {
+      final offline = _offlineAlbumBundle(ref.read(downloadsProvider), albumId);
+      if (offline != null) return offline;
+      rethrow;
+    }
   },
 );
 
@@ -2275,6 +2599,8 @@ final playlistDetailProvider = FutureProvider.family<Playlist, String>(
     final srv = ref.watch(activeServerProvider);
     final client = ref.watch(subsonicClientProvider);
     if (srv == null || client == null) {
+      final offline = _offlinePlaylist(ref.read(downloadsProvider), playlistId);
+      if (offline != null) return offline;
       throw const SubsonicException(code: 0, message: 'No active server');
     }
     final cache = ref.read(serverCacheProvider);
@@ -2282,9 +2608,20 @@ final playlistDetailProvider = FutureProvider.family<Playlist, String>(
     final cached = cache.get<Playlist>(srv.id, key);
     if (cached != null) return cached;
 
-    final pl = await _withRetries(() => client.getPlaylist(playlistId));
-    cache.set(srv.id, key, pl);
-    return pl;
+    if (ref.read(isDeviceOfflineProvider)) {
+      final offline = _offlinePlaylist(ref.read(downloadsProvider), playlistId);
+      if (offline != null) return offline;
+    }
+
+    try {
+      final pl = await _withRetries(() => client.getPlaylist(playlistId));
+      cache.set(srv.id, key, pl);
+      return pl;
+    } catch (_) {
+      final offline = _offlinePlaylist(ref.read(downloadsProvider), playlistId);
+      if (offline != null) return offline;
+      rethrow;
+    }
   },
 );
 
@@ -2408,18 +2745,36 @@ final automotiveCoordinatorProvider = Provider<void>((ref) {
     await ctrl.playTracks(tracks, startIndex: startIndex, shuffle: shuffle);
   }
 
+  bool isOfflineNow() =>
+      !ref.mounted ||
+      ref.read(isDeviceOfflineProvider) ||
+      !ref.read(serversProvider).reachable ||
+      ref.read(subsonicClientProvider) == null;
+
   Future<void> toggleFavoriteById(String trackId) async {
     if (!ref.mounted || trackId.isEmpty) return;
     final client = ref.read(subsonicClientProvider);
     if (client == null) return;
+    final starredData = ref.read(starredProvider).asData?.value;
     final current = ref.read(playbackControllerProvider).state.currentTrack;
-    final wasStarred = current?.id == trackId && current!.starred.isNotEmpty;
+    final wasStarred = starredData != null
+        ? starredData.songs.any((t) => t.id == trackId)
+        : (current?.id == trackId && current!.starred.isNotEmpty);
     try {
       if (wasStarred) {
         await client.unstar(id: trackId);
       } else {
         await client.star(id: trackId);
       }
+      if (!ref.mounted) return;
+      final srv = ref.read(activeServerProvider);
+      if (srv != null) {
+        final cache = ref.read(serverCacheProvider);
+        cache.invalidate(srv.id, 'starred');
+        cache.invalidate(srv.id, 'libraryOverview');
+      }
+      unawaited(ref.read(starredProvider.notifier).revalidate());
+      unawaited(ref.read(libraryOverviewProvider.notifier).revalidate());
     } catch (e) {
       logger.warn('[automotive] Failed to toggle favorite for $trackId: $e');
     }
@@ -2446,8 +2801,7 @@ final automotiveCoordinatorProvider = Provider<void>((ref) {
       getDownloads: () =>
           ref.mounted ? ref.read(downloadManagerProvider) : null,
       playTracks: playTracks,
-      isOffline: () =>
-          !ref.mounted || ref.read(subsonicClientProvider) == null,
+      isOffline: isOfflineNow,
       onToggleFavorite: toggleFavoriteById,
       onStartMix: startSimilarMixById,
       getCurrentTrackId: () => ref.mounted
@@ -2473,12 +2827,20 @@ final automotiveCoordinatorProvider = Provider<void>((ref) {
         await ref.read(playbackControllerProvider).toggleShuffle();
       },
       onStartSimilarMix: (track) => startSimilarMixById(track.id),
-      isOffline: () =>
-          !ref.mounted || ref.read(subsonicClientProvider) == null,
+      isOffline: isOfflineNow,
       playbackStateStream: ctrl.stream,
       logger: logger,
     );
     carplay.init();
+    ref.listen<ServerConfig?>(activeServerProvider, (_, _) {
+      unawaited(carplay.refreshRootTemplate());
+    });
+    ref.listen<bool>(isDeviceOfflineProvider, (_, _) {
+      unawaited(carplay.refreshRootTemplate());
+    });
+    ref.listen<bool>(serversProvider.select((s) => s.reachable), (_, _) {
+      unawaited(carplay.refreshRootTemplate());
+    });
     ref.onDispose(carplay.dispose);
   }
 });
@@ -2933,8 +3295,12 @@ final trackLyricsProvider =
   final cached = cache.get<List<StructuredLyrics>>(srv.id, key);
   if (cached != null) return cached;
 
+  final isOffline =
+      ref.read(isDeviceOfflineProvider) || !ref.read(serversProvider).reachable;
   final offlineHasWordSync = offlineLyrics.any((l) => l.hasCues);
-  if (offlineLyrics.isNotEmpty && (!useEnhanced || offlineHasWordSync)) {
+  if (isOffline &&
+      offlineLyrics.isNotEmpty &&
+      (!useEnhanced || offlineHasWordSync)) {
     return offlineLyrics;
   }
 
@@ -3264,6 +3630,13 @@ class LyricsTimingOffsetNotifier extends Notifier<int> {
 
   void adjust(int deltaMs) => setOffset(state + deltaMs);
   void reset() => setOffset(0);
+
+  /// Resets the in-memory active offset without erasing persisted per-track offsets.
+  void clearActive() {
+    _activeTrackId = '';
+    _dirtyBeforeLoad = false;
+    state = 0;
+  }
 }
 
 final lyricsTimingOffsetProvider =
@@ -3293,62 +3666,84 @@ final lyricsSelectionProvider =
       ({String? lang, String? kind, String? source})
     >(LyricsSelectionNotifier.new);
 
+class QuickPicksNotifier extends StaleWhileRevalidateNotifier<List<QuickPick>> {
+  @override
+  String get cacheKey => 'quickPicks';
+
+  @override
+  List<QuickPick> get emptyValue => const [];
+
+  @override
+  bool shouldPersist(List<QuickPick> value) => value.isNotEmpty;
+
+  @override
+  List<QuickPick> decodePayload(Object? decoded) {
+    if (decoded is! List) return const [];
+    return decoded
+        .whereType<Map<String, dynamic>>()
+        .map(QuickPick.fromJson)
+        .toList();
+  }
+
+  @override
+  Object? encodePayload(List<QuickPick> value) => [
+    for (final p in value) p.toJson(),
+  ];
+
+  @override
+  Future<List<QuickPick>> fetchRemote(
+    ServerConfig srv,
+    SubsonicClient client,
+  ) async {
+    final logger = ref.read(appLoggerProvider);
+    if (srv.isOnzoku) {
+      try {
+        final serverPicks = await client.getOnzokuQuickPicks();
+        if (!ref.mounted) return const [];
+        if (serverPicks.isNotEmpty) {
+          return serverPicks;
+        }
+      } on SubsonicException catch (e) {
+        logger.info(
+          '[quickPicks] Server endpoint unavailable (${e.message}); falling back to local generation',
+        );
+      } catch (e) {
+        logger.info(
+          '[quickPicks] Server endpoint failed ($e); falling back to local generation',
+        );
+      }
+    }
+
+    if (!ref.mounted) return const [];
+    final home = await ref.read(homeFeedProvider.future);
+    if (!ref.mounted) return const [];
+    var pool = <Track>[];
+    try {
+      pool = await client.getRandomSongs(size: 60);
+    } on SubsonicException {
+      // Offline/empty fallback handled below.
+    } catch (_) {
+      // Offline/empty fallback handled below.
+    }
+    if (!ref.mounted) return const [];
+    return buildQuickPicks(
+      recent: home.recent,
+      frequent: home.frequent,
+      newest: home.newest,
+      poolTracks: pool,
+      day: DateTime.now(),
+      serverId: srv.id,
+      username: srv.username,
+    );
+  }
+}
+
 /// Daily deterministic Quick Picks row: tries Onzoku's server-side `getQuickPicks`
 /// first when connected to Onzoku, falling back cleanly to local generation.
-final quickPicksProvider = FutureProvider<List<QuickPick>>((ref) async {
-  final srv = ref.watch(activeServerProvider);
-  final client = ref.watch(subsonicClientProvider);
-  if (srv == null || client == null) return const [];
-  final cache = ref.read(serverCacheProvider);
-  final cached = cache.get<List<QuickPick>>(srv.id, 'quickPicks');
-  if (cached != null) return cached;
-
-  final logger = ref.read(appLoggerProvider);
-  if (srv.isOnzoku) {
-    try {
-      final serverPicks = await client.getOnzokuQuickPicks();
-      if (!ref.mounted) return const [];
-      if (serverPicks.isNotEmpty) {
-        cache.set(srv.id, 'quickPicks', serverPicks);
-        return serverPicks;
-      }
-    } on SubsonicException catch (e) {
-      logger.info(
-        '[quickPicks] Server endpoint unavailable (${e.message}); falling back to local generation',
-      );
-    } catch (e) {
-      logger.info(
-        '[quickPicks] Server endpoint failed ($e); falling back to local generation',
-      );
-    }
-  }
-
-  if (!ref.mounted) return const [];
-  final home = await ref.read(homeFeedProvider.future);
-  if (!ref.mounted) return const [];
-  var pool = <Track>[];
-  try {
-    pool = await client.getRandomSongs(size: 60);
-  } on SubsonicException {
-    // Offline/empty fallback handled below.
-  } catch (_) {
-    // Offline/empty fallback handled below.
-  }
-  if (!ref.mounted) return const [];
-  final picks = buildQuickPicks(
-    recent: home.recent,
-    frequent: home.frequent,
-    newest: home.newest,
-    poolTracks: pool,
-    day: DateTime.now(),
-    serverId: srv.id,
-    username: srv.username,
-  );
-  if (picks.isNotEmpty) {
-    cache.set(srv.id, 'quickPicks', picks);
-  }
-  return picks;
-});
+final quickPicksProvider =
+    AsyncNotifierProvider<QuickPicksNotifier, List<QuickPick>>(
+      QuickPicksNotifier.new,
+    );
 
 /// Existing shares for the active user.
 final sharesProvider = FutureProvider<List<ShareInfo>>((ref) async {
@@ -3547,20 +3942,27 @@ final enableDesktopIntegrationsProvider = Provider<bool>((ref) {
 final desktopCoordinatorProvider = Provider<DesktopIntegrationCoordinator>((ref) {
   final ctrl = ref.watch(playbackControllerProvider);
   final enabled = ref.watch(enableDesktopIntegrationsProvider);
-  final coordinator = DesktopIntegrationCoordinator(
+  late final DesktopIntegrationCoordinator coordinator;
+  coordinator = DesktopIntegrationCoordinator(
     controller: ctrl,
     getActiveServer: () => ref.read(activeServerProvider),
     getSubsonicClient: () => ref.read(subsonicClientProvider),
     onVolumeSaved: (vol) => ref.read(settingsProvider.notifier).setVolume(vol),
-    onQuitRequested: () async => exit(0),
+    onRaiseRequested: () => DesktopWindow.raise(),
+    onQuitRequested: () async {
+      await coordinator
+          .dispose()
+          .timeout(const Duration(seconds: 2), onTimeout: () {});
+      exit(0);
+    },
     enabled: enabled,
   );
 
-  void syncSettings(SettingsState s) {
+  void syncSettings(bool wakeLockEnabled, DiscordRpcConfig discordConfig) {
     unawaited(
       coordinator.applySettings(
-        wakeLockEnabled: s.wakeLockEnabled,
-        discordConfig: s.discordRpcConfig,
+        wakeLockEnabled: wakeLockEnabled,
+        discordConfig: discordConfig,
       ),
     );
   }
@@ -3573,9 +3975,13 @@ final desktopCoordinatorProvider = Provider<DesktopIntegrationCoordinator>((ref)
     unawaited(coordinator.updateSession(info));
   }
 
-  syncSettings(ref.read(settingsProvider));
+  final initialSettings = ref.read(settingsProvider);
+  syncSettings(initialSettings.wakeLockEnabled, initialSettings.discordRpcConfig);
   syncSession(ref.read(sharedSessionProvider));
-  ref.listen<SettingsState>(settingsProvider, (_, next) => syncSettings(next));
+  ref.listen<(bool, DiscordRpcConfig)>(
+    settingsProvider.select((s) => (s.wakeLockEnabled, s.discordRpcConfig)),
+    (_, next) => syncSettings(next.$1, next.$2),
+  );
   ref.listen<SharedSessionState>(
     sharedSessionProvider,
     (_, next) => syncSession(next),
@@ -3622,9 +4028,46 @@ final desktopUpdateServiceProvider = Provider<DesktopUpdateService>((ref) {
   return svc;
 });
 
-final installMethodProvider = Provider<KikiteInstallMethod>(
-  (ref) => detectInstallMethod(),
-);
+KikiteInstallMethod _detectInstallMethodEntry(Object? _) =>
+    detectInstallMethod();
+
+class InstallMethodNotifier extends Notifier<KikiteInstallMethod> {
+  static KikiteInstallMethod? _cached;
+
+  static KikiteInstallMethod _fastPlatformDefault() {
+    if (kIsWeb) return KikiteInstallMethod.web;
+    if (Platform.isIOS) return KikiteInstallMethod.iosManaged;
+    if (Platform.isAndroid) return KikiteInstallMethod.androidSideload;
+    if (Platform.isMacOS) return KikiteInstallMethod.macOsManaged;
+    if (Platform.isWindows) return KikiteInstallMethod.windowsPortable;
+    return KikiteInstallMethod.linuxStandalone;
+  }
+
+  @override
+  KikiteInstallMethod build() {
+    final cached = _cached;
+    if (cached != null) return cached;
+    final initial = _fastPlatformDefault();
+    if (!kIsWeb && !Platform.environment.containsKey('FLUTTER_TEST')) {
+      unawaited(
+        compute<Object?, KikiteInstallMethod>(_detectInstallMethodEntry, null)
+            .then((detected) {
+              _cached = detected;
+              if (ref.mounted && state != detected) {
+                state = detected;
+              }
+            })
+            .catchError((_) {}),
+      );
+    }
+    return initial;
+  }
+}
+
+final installMethodProvider =
+    NotifierProvider<InstallMethodNotifier, KikiteInstallMethod>(
+      InstallMethodNotifier.new,
+    );
 
 @immutable
 class DesktopUpdateUiState {

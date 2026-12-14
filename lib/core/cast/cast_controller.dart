@@ -175,15 +175,18 @@ class CastController {
     );
     _subs.add(
       _bridge.sessionStream.listen((snap) {
+        final prevPhase = _state.connectionPhase;
         final disconnected = snap.phase == CastConnectionPhase.disconnected;
-        if (snap.phase != _state.connectionPhase) {
+        if (snap.phase != prevPhase) {
           _logger?.info(
-            '[cast] Session phase ${_state.connectionPhase.name} -> '
+            '[cast] Session phase ${prevPhase.name} -> '
             '${snap.phase.name}'
             '${snap.device != null ? ' ("${snap.device!.name}")' : ''}',
           );
         }
-        if (disconnected) {
+        if (disconnected &&
+            (prevPhase == CastConnectionPhase.connected ||
+                prevPhase == CastConnectionPhase.disconnecting)) {
           _relayServer.clearRegistry();
           unawaited(_relayServer.stop());
         }
@@ -258,7 +261,13 @@ class CastController {
   }) async {
     _relayServer.clearRegistry();
     final needsRelay = sources.any(
-      (s) => s.localPath != null || s.localCoverPath != null,
+      (s) =>
+          (s.localPath != null &&
+              s.localPath!.isNotEmpty &&
+              !s.localPath!.startsWith('content://')) ||
+          (s.localCoverPath != null &&
+              s.localCoverPath!.isNotEmpty &&
+              !s.localCoverPath!.startsWith('content://')),
     );
     Uri? relayBase;
     if (needsRelay && _relayServer.isSupported) {
@@ -331,9 +340,22 @@ class CastController {
         }
       }
 
+      if (streamUrl.startsWith('content://')) {
+        final fallbackUri = buildStreamUri(
+          server,
+          src.track.id,
+          maxBitRate: src.quality.requestMaxBitRate,
+          format: transcodeFormat ?? src.quality.requestFormat,
+        );
+        if (fallbackUri != null) {
+          streamUrl = fallbackUri.toString();
+        }
+      }
+
       String? artworkUrl;
       if (src.localCoverPath != null &&
           src.localCoverPath!.isNotEmpty &&
+          !src.localCoverPath!.startsWith('content://') &&
           relayBase != null) {
         final relayedCover = _relayServer.registerFile(
           src.localCoverPath!,

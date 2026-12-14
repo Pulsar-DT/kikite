@@ -39,6 +39,7 @@ class WebAudioVisualizer {
   JSObject? _audioCtx;
   JSObject? _analyser;
   JSObject? _attachedElement;
+  JSObject? _failedElement;
   JSUint8Array? _freqBuffer;
   JSFunction? _gestureResumeHandler;
   Timer? _timer;
@@ -110,12 +111,27 @@ class WebAudioVisualizer {
     }
   }
 
-  void detach() {
+  void detach({bool closeContext = false}) {
     _removeGestureResumeHook();
+    final ctx = _audioCtx;
+    final prevEl = _attachedElement;
+    if (closeContext && ctx != null) {
+      try {
+        ctx.callMethod<JSAny?>('close'.toJS);
+      } catch (_) {}
+      if (prevEl != null) {
+        try {
+          prevEl['__kikiteAudioCtx'] = null;
+          prevEl['__kikiteAnalyser'] = null;
+        } catch (_) {}
+      }
+    }
     _attachedElement = null;
     _analyser = null;
     _audioCtx = null;
     _freqBuffer = null;
+    _attachFailed = false;
+    _failedElement = null;
     if (!_enabled || !_playing) {
       _stopTimer();
     }
@@ -260,12 +276,21 @@ class WebAudioVisualizer {
   }
 
   void _tryAttach() {
-    if (_disposed || _attachFailed) return;
+    if (_disposed) return;
     final el = _findActiveMediaElement();
     if (el == null) return;
+    if (_attachFailed) {
+      if (_failedElement != null && _failedElement != el) {
+        _attachFailed = false;
+        _failedElement = null;
+      } else {
+        return;
+      }
+    }
     if (!_isElementCorsSafe(el)) {
       return;
     }
+    JSObject? createdCtx;
     try {
       // Reuse existing graph if this media element was already connected.
       final existingCtx = el['__kikiteAudioCtx'] as JSObject?;
@@ -289,9 +314,11 @@ class WebAudioVisualizer {
           globalContext['webkitAudioContext']) as JSFunction?;
       if (ctxCtor == null) {
         _attachFailed = true;
+        _failedElement = el;
         return;
       }
       final ctx = ctxCtor.callAsConstructor<JSObject>();
+      createdCtx = ctx;
       final analyser = ctx.callMethod<JSObject?>('createAnalyser'.toJS);
       final source = ctx.callMethod<JSObject?>(
         'createMediaElementSource'.toJS,
@@ -299,7 +326,11 @@ class WebAudioVisualizer {
       );
       final destination = ctx['destination'] as JSObject?;
       if (analyser == null || source == null || destination == null) {
+        try {
+          ctx.callMethod<JSAny?>('close'.toJS);
+        } catch (_) {}
         _attachFailed = true;
+        _failedElement = el;
         return;
       }
 
@@ -317,10 +348,17 @@ class WebAudioVisualizer {
       _audioCtx = ctx;
       _analyser = analyser;
       _attachedElement = el;
+      _failedElement = null;
       _initFreqBuffer(analyser);
       _resumeContextIfNeeded();
     } catch (e) {
+      if (createdCtx != null) {
+        try {
+          createdCtx.callMethod<JSAny?>('close'.toJS);
+        } catch (_) {}
+      }
       _attachFailed = true;
+      _failedElement = el;
       _logWarn?.call('[web-visualizer] Attach failed (falling back): $e');
     }
   }
@@ -413,7 +451,7 @@ class WebAudioVisualizer {
           latest != attached &&
           !((latest['paused'] as JSBoolean?)?.toDart ?? true);
       if (!stillActive || replacedByPlaying) {
-        detach();
+        detach(closeContext: !stillActive);
       }
     }
     if (!isAttached) {

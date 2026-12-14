@@ -33,7 +33,7 @@ class _ColdStartSplashOverlayState extends State<ColdStartSplashOverlay>
     super.initState();
     _ctrl = AnimationController(
       vsync: this,
-      duration: const Duration(milliseconds: 1550),
+      duration: const Duration(milliseconds: 950),
     );
     _dotOpacity = CurvedAnimation(
       parent: _ctrl,
@@ -72,7 +72,7 @@ class _ColdStartSplashOverlayState extends State<ColdStartSplashOverlay>
     _overlayFade = Tween<double>(begin: 1.0, end: 0.0).animate(
       CurvedAnimation(
         parent: _ctrl,
-        curve: const Interval(0.84, 1.0, curve: Curves.easeOut),
+        curve: const Interval(0.72, 1.0, curve: Curves.easeOut),
       ),
     );
     _ctrl.addStatusListener((status) {
@@ -82,7 +82,7 @@ class _ColdStartSplashOverlayState extends State<ColdStartSplashOverlay>
     });
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
-      _startDelayTimer = Timer(const Duration(milliseconds: 260), () {
+      _startDelayTimer = Timer(const Duration(milliseconds: 80), () {
         if (mounted) _ctrl.forward();
       });
     });
@@ -99,44 +99,51 @@ class _ColdStartSplashOverlayState extends State<ColdStartSplashOverlay>
   Widget build(BuildContext context) {
     final c = context.colors;
     return RepaintBoundary(
-      child: FadeTransition(
-        opacity: _overlayFade,
-        child: Material(
-          color: c.bg,
-          child: Center(
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                AnimatedBuilder(
-                  animation: _ctrl,
-                  builder: (context, _) => KikiteLogo(
-                    size: 86,
-                    bodyColor: c.text,
-                    accentColor: c.accent,
-                    dotOpacity: _dotOpacity.value,
-                    dotScale: _dotScale.value,
-                    wave1Opacity: _wave1Opacity.value,
-                    wave1Scale: _wave1Scale.value,
-                    wave2Opacity: _wave2Opacity.value,
-                    wave2Scale: _wave2Scale.value,
-                  ),
-                ),
-                const SizedBox(height: 16),
-                FadeTransition(
-                  opacity: _wordmarkOpacity,
-                  child: Text(
-                    'Kikite',
-                    style: TextStyle(
-                      fontFamily: 'Inter',
-                      fontSize: 22,
-                      fontWeight: FontWeight.w800,
-                      color: c.text,
-                      letterSpacing: -0.3,
-                      decoration: TextDecoration.none,
+      child: AnimatedBuilder(
+        animation: _ctrl,
+        builder: (context, child) => IgnorePointer(
+          ignoring: _ctrl.value > 0.7,
+          child: child,
+        ),
+        child: FadeTransition(
+          opacity: _overlayFade,
+          child: Material(
+            color: c.bg,
+            child: Center(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  AnimatedBuilder(
+                    animation: _ctrl,
+                    builder: (context, _) => KikiteLogo(
+                      size: 86,
+                      bodyColor: c.text,
+                      accentColor: c.accent,
+                      dotOpacity: _dotOpacity.value,
+                      dotScale: _dotScale.value,
+                      wave1Opacity: _wave1Opacity.value,
+                      wave1Scale: _wave1Scale.value,
+                      wave2Opacity: _wave2Opacity.value,
+                      wave2Scale: _wave2Scale.value,
                     ),
                   ),
-                ),
-              ],
+                  const SizedBox(height: 16),
+                  FadeTransition(
+                    opacity: _wordmarkOpacity,
+                    child: Text(
+                      'Kikite',
+                      style: TextStyle(
+                        fontFamily: 'Inter',
+                        fontSize: 22,
+                        fontWeight: FontWeight.w800,
+                        color: c.text,
+                        letterSpacing: -0.3,
+                        decoration: TextDecoration.none,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
             ),
           ),
         ),

@@ -8,6 +8,7 @@ import '../api/subsonic_client.dart';
 import '../api/subsonic_models.dart';
 import '../audio/player_service.dart';
 import '../logging/app_logger.dart';
+import 'session_sse_client_io.dart' show SessionSseHttpException;
 import 'shared_session_models.dart';
 
 /// Generates a random RFC 4122 v4 UUID suitable for a persistent device ID.
@@ -103,6 +104,40 @@ class SharedSessionState {
     final me = myDevice;
     if (s == null || me == null || s.isFederated) return false;
     return s.ownerUsername.isNotEmpty && s.ownerUsername == me.username;
+  }
+
+  /// True when this device is allowed to control playback (play/pause/seek/next/prev/shuffle/repeat).
+  bool get canControlPlayback {
+    final s = session;
+    if (s == null) return true;
+    if (isOwner) return true;
+    return s.guestAccess == SessionGuestAccess.control ||
+        s.guestAccess == SessionGuestAccess.fullQueue;
+  }
+
+  /// True when this device is allowed to mutate the session queue.
+  bool get canEditQueue {
+    final s = session;
+    if (s == null) return true;
+    if (isOwner) return true;
+    return s.guestAccess == SessionGuestAccess.fullQueue;
+  }
+
+  /// True when this device is allowed to switch output state for [targetDeviceId].
+  bool canSwitchOutputFor(String targetDeviceId) {
+    final s = session;
+    if (s == null) return true;
+    if (isOwner) return true;
+    if (targetDeviceId == deviceId) return true;
+    final me = myDevice;
+    final target = s.deviceById(targetDeviceId);
+    if (me != null &&
+        target != null &&
+        me.username.isNotEmpty &&
+        me.username == target.username) {
+      return true;
+    }
+    return false;
   }
 
   /// Primary remote device currently outputting audio (used for volume control and status strip).
@@ -423,6 +458,7 @@ class SharedSessionController {
 
     cacheTracks(queue);
     _autoStartInFlight = true;
+    final startServerId = _boundServerId;
     try {
       final reqStartMs = _nowMs();
       final resp = await client.createSharedSession(
@@ -444,7 +480,19 @@ class SharedSessionController {
         requestStartMs: reqStartMs,
         requestEndMs: _nowMs(),
       );
-      if (_disposed) return;
+      if (_disposed || _state.isInSession || _boundServerId != startServerId) {
+        if (!_disposed && _boundServerId == startServerId) {
+          unawaited(
+            client
+                .leaveSharedSession(
+                  sessionId: resp.session.id,
+                  deviceId: _state.deviceId,
+                )
+                .then<void>((_) {}, onError: (_) {}),
+          );
+        }
+        return;
+      }
       _lastAppliedSessionId = resp.session.id;
       _lastAppliedRevision = resp.session.revision;
       _lastAppliedOutputActive = resp.session.deviceById(_state.deviceId)?.isOutputActive;
@@ -661,7 +709,13 @@ class SharedSessionController {
         requestStartMs: reqStartMs,
         requestEndMs: _nowMs(),
       );
-      if (_disposed) return null;
+      if (_disposed || _state.session?.id != sess.id) return null;
+      final current = _state.session;
+      if (current != null &&
+          resp.session.id == current.id &&
+          resp.session.revision < current.revision) {
+        return current;
+      }
       _emit(_state.copyWith(session: resp.session, clearError: true));
       if (applyResponse) {
         await _applyIncomingSession(resp.session);
@@ -677,6 +731,12 @@ class SharedSessionController {
       if (e is SubsonicException && (e.code == 404 || e.code == 70)) {
         // Session no longer exists on server.
         _handleSessionClosed();
+      } else if (e is SubsonicException && (e.code == 403 || e.code == 50)) {
+        _emit(_state.copyWith(lastError: _friendlyError(e)));
+        final current = _state.session;
+        if (current != null) {
+          unawaited(_applyIncomingSession(current, force: true));
+        }
       }
       return null;
     }
@@ -760,6 +820,12 @@ class SharedSessionController {
       case SessionSseEventType.snapshot:
         final sess = event.session;
         if (sess != null) {
+          final current = _state.session;
+          if (current != null &&
+              sess.id == current.id &&
+              sess.revision < current.revision) {
+            return;
+          }
           _needsForceReconcile = false;
           _emit(_state.copyWith(session: sess, sseConnected: true, clearError: true));
           await _applyIncomingSession(sess, force: true);
@@ -767,6 +833,12 @@ class SharedSessionController {
       case SessionSseEventType.state:
         final sess = event.session;
         if (sess != null) {
+          final current = _state.session;
+          if (current != null &&
+              sess.id == current.id &&
+              sess.revision < current.revision) {
+            return;
+          }
           final forceReconcile = _needsForceReconcile;
           _needsForceReconcile = false;
           _emit(_state.copyWith(session: sess, sseConnected: true, clearError: true));
@@ -801,6 +873,16 @@ class SharedSessionController {
       },
       onError: (Object err) {
         _logger?.warn('[sessions] SSE error: $err');
+        if ((err is SessionSseHttpException &&
+                (err.statusCode == 404 || err.statusCode == 403)) ||
+            (err is SubsonicException &&
+                (err.code == 404 ||
+                    err.code == 403 ||
+                    err.code == 70 ||
+                    err.code == 50))) {
+          _handleSessionClosed();
+          return;
+        }
         _scheduleSseReconnect(sessionId);
       },
       onDone: () {
@@ -1041,7 +1123,10 @@ class SharedSessionController {
     if (err is SubsonicException) {
       if (err.code == 404 || err.code == 70) return 'Session not found.';
       if (err.code == 403 || err.code == 50) {
-        return 'This session is private or cannot be joined.';
+        if (err.message.trim().isNotEmpty) return err.message.trim();
+        return _state.isInSession
+            ? 'You do not have permission to control this session.'
+            : 'This session is private or cannot be joined.';
       }
       return err.message;
     }

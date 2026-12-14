@@ -2929,6 +2929,329 @@ class DownloadContainersCompanion extends UpdateCompanion<DownloadContainer> {
   }
 }
 
+class $UiCacheEntriesTable extends UiCacheEntries
+    with TableInfo<$UiCacheEntriesTable, UiCacheEntry> {
+  @override
+  final GeneratedDatabase attachedDatabase;
+  final String? _alias;
+  $UiCacheEntriesTable(this.attachedDatabase, [this._alias]);
+  static const VerificationMeta _scopeKeyMeta = const VerificationMeta(
+    'scopeKey',
+  );
+  @override
+  late final GeneratedColumn<String> scopeKey = GeneratedColumn<String>(
+    'scope_key',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _cacheKeyMeta = const VerificationMeta(
+    'cacheKey',
+  );
+  @override
+  late final GeneratedColumn<String> cacheKey = GeneratedColumn<String>(
+    'cache_key',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _payloadJsonMeta = const VerificationMeta(
+    'payloadJson',
+  );
+  @override
+  late final GeneratedColumn<String> payloadJson = GeneratedColumn<String>(
+    'payload_json',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _updatedAtMeta = const VerificationMeta(
+    'updatedAt',
+  );
+  @override
+  late final GeneratedColumn<DateTime> updatedAt = GeneratedColumn<DateTime>(
+    'updated_at',
+    aliasedName,
+    false,
+    type: DriftSqlType.dateTime,
+    requiredDuringInsert: false,
+    defaultValue: currentDateAndTime,
+  );
+  @override
+  List<GeneratedColumn> get $columns => [
+    scopeKey,
+    cacheKey,
+    payloadJson,
+    updatedAt,
+  ];
+  @override
+  String get aliasedName => _alias ?? actualTableName;
+  @override
+  String get actualTableName => $name;
+  static const String $name = 'ui_cache_entries';
+  @override
+  VerificationContext validateIntegrity(
+    Insertable<UiCacheEntry> instance, {
+    bool isInserting = false,
+  }) {
+    final context = VerificationContext();
+    final data = instance.toColumns(true);
+    if (data.containsKey('scope_key')) {
+      context.handle(
+        _scopeKeyMeta,
+        scopeKey.isAcceptableOrUnknown(data['scope_key']!, _scopeKeyMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_scopeKeyMeta);
+    }
+    if (data.containsKey('cache_key')) {
+      context.handle(
+        _cacheKeyMeta,
+        cacheKey.isAcceptableOrUnknown(data['cache_key']!, _cacheKeyMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_cacheKeyMeta);
+    }
+    if (data.containsKey('payload_json')) {
+      context.handle(
+        _payloadJsonMeta,
+        payloadJson.isAcceptableOrUnknown(
+          data['payload_json']!,
+          _payloadJsonMeta,
+        ),
+      );
+    } else if (isInserting) {
+      context.missing(_payloadJsonMeta);
+    }
+    if (data.containsKey('updated_at')) {
+      context.handle(
+        _updatedAtMeta,
+        updatedAt.isAcceptableOrUnknown(data['updated_at']!, _updatedAtMeta),
+      );
+    }
+    return context;
+  }
+
+  @override
+  Set<GeneratedColumn> get $primaryKey => {scopeKey, cacheKey};
+  @override
+  UiCacheEntry map(Map<String, dynamic> data, {String? tablePrefix}) {
+    final effectivePrefix = tablePrefix != null ? '$tablePrefix.' : '';
+    return UiCacheEntry(
+      scopeKey: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}scope_key'],
+      )!,
+      cacheKey: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}cache_key'],
+      )!,
+      payloadJson: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}payload_json'],
+      )!,
+      updatedAt: attachedDatabase.typeMapping.read(
+        DriftSqlType.dateTime,
+        data['${effectivePrefix}updated_at'],
+      )!,
+    );
+  }
+
+  @override
+  $UiCacheEntriesTable createAlias(String alias) {
+    return $UiCacheEntriesTable(attachedDatabase, alias);
+  }
+}
+
+class UiCacheEntry extends DataClass implements Insertable<UiCacheEntry> {
+  final String scopeKey;
+  final String cacheKey;
+  final String payloadJson;
+  final DateTime updatedAt;
+  const UiCacheEntry({
+    required this.scopeKey,
+    required this.cacheKey,
+    required this.payloadJson,
+    required this.updatedAt,
+  });
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    map['scope_key'] = Variable<String>(scopeKey);
+    map['cache_key'] = Variable<String>(cacheKey);
+    map['payload_json'] = Variable<String>(payloadJson);
+    map['updated_at'] = Variable<DateTime>(updatedAt);
+    return map;
+  }
+
+  UiCacheEntriesCompanion toCompanion(bool nullToAbsent) {
+    return UiCacheEntriesCompanion(
+      scopeKey: Value(scopeKey),
+      cacheKey: Value(cacheKey),
+      payloadJson: Value(payloadJson),
+      updatedAt: Value(updatedAt),
+    );
+  }
+
+  factory UiCacheEntry.fromJson(
+    Map<String, dynamic> json, {
+    ValueSerializer? serializer,
+  }) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return UiCacheEntry(
+      scopeKey: serializer.fromJson<String>(json['scopeKey']),
+      cacheKey: serializer.fromJson<String>(json['cacheKey']),
+      payloadJson: serializer.fromJson<String>(json['payloadJson']),
+      updatedAt: serializer.fromJson<DateTime>(json['updatedAt']),
+    );
+  }
+  @override
+  Map<String, dynamic> toJson({ValueSerializer? serializer}) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return <String, dynamic>{
+      'scopeKey': serializer.toJson<String>(scopeKey),
+      'cacheKey': serializer.toJson<String>(cacheKey),
+      'payloadJson': serializer.toJson<String>(payloadJson),
+      'updatedAt': serializer.toJson<DateTime>(updatedAt),
+    };
+  }
+
+  UiCacheEntry copyWith({
+    String? scopeKey,
+    String? cacheKey,
+    String? payloadJson,
+    DateTime? updatedAt,
+  }) => UiCacheEntry(
+    scopeKey: scopeKey ?? this.scopeKey,
+    cacheKey: cacheKey ?? this.cacheKey,
+    payloadJson: payloadJson ?? this.payloadJson,
+    updatedAt: updatedAt ?? this.updatedAt,
+  );
+  UiCacheEntry copyWithCompanion(UiCacheEntriesCompanion data) {
+    return UiCacheEntry(
+      scopeKey: data.scopeKey.present ? data.scopeKey.value : this.scopeKey,
+      cacheKey: data.cacheKey.present ? data.cacheKey.value : this.cacheKey,
+      payloadJson: data.payloadJson.present
+          ? data.payloadJson.value
+          : this.payloadJson,
+      updatedAt: data.updatedAt.present ? data.updatedAt.value : this.updatedAt,
+    );
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('UiCacheEntry(')
+          ..write('scopeKey: $scopeKey, ')
+          ..write('cacheKey: $cacheKey, ')
+          ..write('payloadJson: $payloadJson, ')
+          ..write('updatedAt: $updatedAt')
+          ..write(')'))
+        .toString();
+  }
+
+  @override
+  int get hashCode => Object.hash(scopeKey, cacheKey, payloadJson, updatedAt);
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      (other is UiCacheEntry &&
+          other.scopeKey == this.scopeKey &&
+          other.cacheKey == this.cacheKey &&
+          other.payloadJson == this.payloadJson &&
+          other.updatedAt == this.updatedAt);
+}
+
+class UiCacheEntriesCompanion extends UpdateCompanion<UiCacheEntry> {
+  final Value<String> scopeKey;
+  final Value<String> cacheKey;
+  final Value<String> payloadJson;
+  final Value<DateTime> updatedAt;
+  final Value<int> rowid;
+  const UiCacheEntriesCompanion({
+    this.scopeKey = const Value.absent(),
+    this.cacheKey = const Value.absent(),
+    this.payloadJson = const Value.absent(),
+    this.updatedAt = const Value.absent(),
+    this.rowid = const Value.absent(),
+  });
+  UiCacheEntriesCompanion.insert({
+    required String scopeKey,
+    required String cacheKey,
+    required String payloadJson,
+    this.updatedAt = const Value.absent(),
+    this.rowid = const Value.absent(),
+  }) : scopeKey = Value(scopeKey),
+       cacheKey = Value(cacheKey),
+       payloadJson = Value(payloadJson);
+  static Insertable<UiCacheEntry> custom({
+    Expression<String>? scopeKey,
+    Expression<String>? cacheKey,
+    Expression<String>? payloadJson,
+    Expression<DateTime>? updatedAt,
+    Expression<int>? rowid,
+  }) {
+    return RawValuesInsertable({
+      if (scopeKey != null) 'scope_key': scopeKey,
+      if (cacheKey != null) 'cache_key': cacheKey,
+      if (payloadJson != null) 'payload_json': payloadJson,
+      if (updatedAt != null) 'updated_at': updatedAt,
+      if (rowid != null) 'rowid': rowid,
+    });
+  }
+
+  UiCacheEntriesCompanion copyWith({
+    Value<String>? scopeKey,
+    Value<String>? cacheKey,
+    Value<String>? payloadJson,
+    Value<DateTime>? updatedAt,
+    Value<int>? rowid,
+  }) {
+    return UiCacheEntriesCompanion(
+      scopeKey: scopeKey ?? this.scopeKey,
+      cacheKey: cacheKey ?? this.cacheKey,
+      payloadJson: payloadJson ?? this.payloadJson,
+      updatedAt: updatedAt ?? this.updatedAt,
+      rowid: rowid ?? this.rowid,
+    );
+  }
+
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    if (scopeKey.present) {
+      map['scope_key'] = Variable<String>(scopeKey.value);
+    }
+    if (cacheKey.present) {
+      map['cache_key'] = Variable<String>(cacheKey.value);
+    }
+    if (payloadJson.present) {
+      map['payload_json'] = Variable<String>(payloadJson.value);
+    }
+    if (updatedAt.present) {
+      map['updated_at'] = Variable<DateTime>(updatedAt.value);
+    }
+    if (rowid.present) {
+      map['rowid'] = Variable<int>(rowid.value);
+    }
+    return map;
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('UiCacheEntriesCompanion(')
+          ..write('scopeKey: $scopeKey, ')
+          ..write('cacheKey: $cacheKey, ')
+          ..write('payloadJson: $payloadJson, ')
+          ..write('updatedAt: $updatedAt, ')
+          ..write('rowid: $rowid')
+          ..write(')'))
+        .toString();
+  }
+}
+
 abstract class _$AppDatabase extends GeneratedDatabase {
   _$AppDatabase(QueryExecutor e) : super(e);
   $AppDatabaseManager get managers => $AppDatabaseManager(this);
@@ -2940,6 +3263,7 @@ abstract class _$AppDatabase extends GeneratedDatabase {
   );
   late final $DownloadContainersTable downloadContainers =
       $DownloadContainersTable(this);
+  late final $UiCacheEntriesTable uiCacheEntries = $UiCacheEntriesTable(this);
   @override
   Iterable<TableInfo<Table, Object?>> get allTables =>
       allSchemaEntities.whereType<TableInfo<Table, Object?>>();
@@ -2950,6 +3274,7 @@ abstract class _$AppDatabase extends GeneratedDatabase {
     appLogs,
     downloadedTracks,
     downloadContainers,
+    uiCacheEntries,
   ];
 }
 
@@ -4454,6 +4779,200 @@ typedef $$DownloadContainersTableProcessedTableManager =
       DownloadContainer,
       PrefetchHooks Function()
     >;
+typedef $$UiCacheEntriesTableCreateCompanionBuilder =
+    UiCacheEntriesCompanion Function({
+      required String scopeKey,
+      required String cacheKey,
+      required String payloadJson,
+      Value<DateTime> updatedAt,
+      Value<int> rowid,
+    });
+typedef $$UiCacheEntriesTableUpdateCompanionBuilder =
+    UiCacheEntriesCompanion Function({
+      Value<String> scopeKey,
+      Value<String> cacheKey,
+      Value<String> payloadJson,
+      Value<DateTime> updatedAt,
+      Value<int> rowid,
+    });
+
+class $$UiCacheEntriesTableFilterComposer
+    extends Composer<_$AppDatabase, $UiCacheEntriesTable> {
+  $$UiCacheEntriesTableFilterComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnFilters<String> get scopeKey => $composableBuilder(
+    column: $table.scopeKey,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get cacheKey => $composableBuilder(
+    column: $table.cacheKey,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get payloadJson => $composableBuilder(
+    column: $table.payloadJson,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<DateTime> get updatedAt => $composableBuilder(
+    column: $table.updatedAt,
+    builder: (column) => ColumnFilters(column),
+  );
+}
+
+class $$UiCacheEntriesTableOrderingComposer
+    extends Composer<_$AppDatabase, $UiCacheEntriesTable> {
+  $$UiCacheEntriesTableOrderingComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnOrderings<String> get scopeKey => $composableBuilder(
+    column: $table.scopeKey,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get cacheKey => $composableBuilder(
+    column: $table.cacheKey,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get payloadJson => $composableBuilder(
+    column: $table.payloadJson,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<DateTime> get updatedAt => $composableBuilder(
+    column: $table.updatedAt,
+    builder: (column) => ColumnOrderings(column),
+  );
+}
+
+class $$UiCacheEntriesTableAnnotationComposer
+    extends Composer<_$AppDatabase, $UiCacheEntriesTable> {
+  $$UiCacheEntriesTableAnnotationComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  GeneratedColumn<String> get scopeKey =>
+      $composableBuilder(column: $table.scopeKey, builder: (column) => column);
+
+  GeneratedColumn<String> get cacheKey =>
+      $composableBuilder(column: $table.cacheKey, builder: (column) => column);
+
+  GeneratedColumn<String> get payloadJson => $composableBuilder(
+    column: $table.payloadJson,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<DateTime> get updatedAt =>
+      $composableBuilder(column: $table.updatedAt, builder: (column) => column);
+}
+
+class $$UiCacheEntriesTableTableManager
+    extends
+        RootTableManager<
+          _$AppDatabase,
+          $UiCacheEntriesTable,
+          UiCacheEntry,
+          $$UiCacheEntriesTableFilterComposer,
+          $$UiCacheEntriesTableOrderingComposer,
+          $$UiCacheEntriesTableAnnotationComposer,
+          $$UiCacheEntriesTableCreateCompanionBuilder,
+          $$UiCacheEntriesTableUpdateCompanionBuilder,
+          (
+            UiCacheEntry,
+            BaseReferences<_$AppDatabase, $UiCacheEntriesTable, UiCacheEntry>,
+          ),
+          UiCacheEntry,
+          PrefetchHooks Function()
+        > {
+  $$UiCacheEntriesTableTableManager(
+    _$AppDatabase db,
+    $UiCacheEntriesTable table,
+  ) : super(
+        TableManagerState(
+          db: db,
+          table: table,
+          createFilteringComposer: () =>
+              $$UiCacheEntriesTableFilterComposer($db: db, $table: table),
+          createOrderingComposer: () =>
+              $$UiCacheEntriesTableOrderingComposer($db: db, $table: table),
+          createComputedFieldComposer: () =>
+              $$UiCacheEntriesTableAnnotationComposer($db: db, $table: table),
+          updateCompanionCallback:
+              ({
+                Value<String> scopeKey = const Value.absent(),
+                Value<String> cacheKey = const Value.absent(),
+                Value<String> payloadJson = const Value.absent(),
+                Value<DateTime> updatedAt = const Value.absent(),
+                Value<int> rowid = const Value.absent(),
+              }) => UiCacheEntriesCompanion(
+                scopeKey: scopeKey,
+                cacheKey: cacheKey,
+                payloadJson: payloadJson,
+                updatedAt: updatedAt,
+                rowid: rowid,
+              ),
+          createCompanionCallback:
+              ({
+                required String scopeKey,
+                required String cacheKey,
+                required String payloadJson,
+                Value<DateTime> updatedAt = const Value.absent(),
+                Value<int> rowid = const Value.absent(),
+              }) => UiCacheEntriesCompanion.insert(
+                scopeKey: scopeKey,
+                cacheKey: cacheKey,
+                payloadJson: payloadJson,
+                updatedAt: updatedAt,
+                rowid: rowid,
+              ),
+          withReferenceMapper: (p0) => p0
+              .map(
+                (e) => (
+                  e.readTable<$UiCacheEntriesTable, UiCacheEntry>(table),
+                  BaseReferences<
+                    _$AppDatabase,
+                    $UiCacheEntriesTable,
+                    UiCacheEntry
+                  >(db, table, e),
+                ),
+              )
+              .toList(),
+          prefetchHooksCallback: null,
+        ),
+      );
+}
+
+typedef $$UiCacheEntriesTableProcessedTableManager =
+    ProcessedTableManager<
+      _$AppDatabase,
+      $UiCacheEntriesTable,
+      UiCacheEntry,
+      $$UiCacheEntriesTableFilterComposer,
+      $$UiCacheEntriesTableOrderingComposer,
+      $$UiCacheEntriesTableAnnotationComposer,
+      $$UiCacheEntriesTableCreateCompanionBuilder,
+      $$UiCacheEntriesTableUpdateCompanionBuilder,
+      (
+        UiCacheEntry,
+        BaseReferences<_$AppDatabase, $UiCacheEntriesTable, UiCacheEntry>,
+      ),
+      UiCacheEntry,
+      PrefetchHooks Function()
+    >;
 
 class $AppDatabaseManager {
   final _$AppDatabase _db;
@@ -4468,4 +4987,6 @@ class $AppDatabaseManager {
       $$DownloadedTracksTableTableManager(_db, _db.downloadedTracks);
   $$DownloadContainersTableTableManager get downloadContainers =>
       $$DownloadContainersTableTableManager(_db, _db.downloadContainers);
+  $$UiCacheEntriesTableTableManager get uiCacheEntries =>
+      $$UiCacheEntriesTableTableManager(_db, _db.uiCacheEntries);
 }

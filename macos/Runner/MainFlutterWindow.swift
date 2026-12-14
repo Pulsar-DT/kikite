@@ -3,6 +3,14 @@ import FlutterMacOS
 
 class MainFlutterWindow: NSWindow {
   private var mediaControlsPlugin: MediaControlsPlugin?
+  private var lastLeftMouseDownEvent: NSEvent?
+
+  override func sendEvent(_ event: NSEvent) {
+    if event.type == .leftMouseDown {
+      lastLeftMouseDownEvent = event
+    }
+    super.sendEvent(event)
+  }
 
   override func awakeFromNib() {
     let flutterViewController = FlutterViewController()
@@ -47,10 +55,20 @@ class MainFlutterWindow: NSWindow {
         }
         result(true)
       case "startDrag":
-        if let event = NSApp.currentEvent {
-          self.performDrag(with: event)
+        let dragEvent: NSEvent?
+        if let current = NSApp.currentEvent, current.type == .leftMouseDown {
+          dragEvent = current
+        } else if let cached = self.lastLeftMouseDownEvent, cached.type == .leftMouseDown {
+          dragEvent = cached
+        } else {
+          dragEvent = nil
         }
-        result(true)
+        if let event = dragEvent {
+          self.performDrag(with: event)
+          result(true)
+        } else {
+          result(false)
+        }
       case "minimize":
         self.miniaturize(nil)
         result(true)

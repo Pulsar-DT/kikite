@@ -129,7 +129,8 @@ class _LyricsEditorScreenState extends ConsumerState<LyricsEditorScreen>
     if (!pb.playing) return pb.position.inMilliseconds;
     final deltaMs = (_clockSw.elapsedMicroseconds - _lastSyncUs) / 1000.0;
     final clampedDelta = deltaMs.clamp(0.0, 400.0);
-    return (_lastSyncPos.inMilliseconds + clampedDelta).round();
+    return (_lastSyncPos.inMilliseconds + clampedDelta * pb.playbackSpeed)
+        .round();
   }
 
   Future<void> _loadRawLyrics() async {
@@ -288,8 +289,11 @@ class _LyricsEditorScreenState extends ConsumerState<LyricsEditorScreen>
         : serializeLrcDocument(_doc);
     final stripped = stripTimestampsFromRaw(source);
     final parsed = parseLrcDocument(stripped);
+    final nextDoc = _mode == LyricsEditorMode.wordSync
+        ? parsed.ensureWordsTokenized()
+        : parsed;
     setState(() {
-      _doc = parsed;
+      _doc = nextDoc;
       _rawCtrl.text = stripped;
       _dirty = true;
       _clampSelection();
@@ -341,7 +345,11 @@ class _LyricsEditorScreenState extends ConsumerState<LyricsEditorScreen>
     }
 
     wordIdx = wordIdx.clamp(0, curWords.length - 1);
-    curWords[wordIdx] = curWords[wordIdx].copyWith(startMs: nowMs);
+    final prevEnd = curWords[wordIdx].endMs;
+    curWords[wordIdx] = curWords[wordIdx].copyWith(
+      startMs: nowMs,
+      clearEnd: prevEnd != null && prevEnd < nowMs,
+    );
     final updatedLineTime =
         (wordIdx == 0 || lines[lineIdx].timeMs == null)
             ? nowMs
@@ -489,6 +497,47 @@ class _LyricsEditorScreenState extends ConsumerState<LyricsEditorScreen>
     });
   }
 
+  static List<LrcEditableWord> _mergeWordTimestamps(
+    List<LrcEditableWord> oldWords,
+    List<LrcEditableWord> newWords,
+  ) {
+    if (oldWords.isEmpty || newWords.isEmpty) return newWords;
+    final m = oldWords.length;
+    final n = newWords.length;
+    // Longest common subsequence on word text so unchanged words keep their
+    // existing startMs/endMs even across typo fixes, insertions, or deletions.
+    final dp = List.generate(m + 1, (_) => List<int>.filled(n + 1, 0));
+    for (var i = m - 1; i >= 0; i--) {
+      for (var j = n - 1; j >= 0; j--) {
+        if (oldWords[i].text == newWords[j].text) {
+          dp[i][j] = dp[i + 1][j + 1] + 1;
+        } else {
+          dp[i][j] = dp[i + 1][j] >= dp[i][j + 1]
+              ? dp[i + 1][j]
+              : dp[i][j + 1];
+        }
+      }
+    }
+    final merged = List<LrcEditableWord>.of(newWords);
+    var i = 0;
+    var j = 0;
+    while (i < m && j < n) {
+      if (oldWords[i].text == newWords[j].text) {
+        merged[j] = newWords[j].copyWith(
+          startMs: oldWords[i].startMs,
+          endMs: oldWords[i].endMs,
+        );
+        i++;
+        j++;
+      } else if (dp[i + 1][j] >= dp[i][j + 1]) {
+        i++;
+      } else {
+        j++;
+      }
+    }
+    return merged;
+  }
+
   void _commitInlineEdit() {
     final editId = _editingLineId;
     if (editId == null) return;
@@ -498,11 +547,12 @@ class _LyricsEditorScreenState extends ConsumerState<LyricsEditorScreen>
       final oldLine = _doc.lines[idx];
       if (newText != oldLine.text) {
         final lines = [..._doc.lines];
+        final nextWords = oldLine.words.isNotEmpty
+            ? _mergeWordTimestamps(oldLine.words, tokenizeWordsForLine(newText))
+            : const <LrcEditableWord>[];
         lines[idx] = oldLine.copyWith(
           text: newText,
-          words: oldLine.words.isNotEmpty
-              ? tokenizeWordsForLine(newText)
-              : const [],
+          words: nextWords,
         );
         _doc = _doc.copyWith(lines: lines);
         _dirty = true;
@@ -675,7 +725,7 @@ class _LyricsEditorScreenState extends ConsumerState<LyricsEditorScreen>
     if (_refetching) return;
     final client = ref.read(subsonicClientProvider);
     final srv = ref.read(activeServerProvider);
-    if (client == null) return;
+    if (client == null || srv?.canOpenAdmin != true) return;
     setState(() => _refetching = true);
     try {
       final refreshed = await client.refetchOnzokuLyrics(widget.trackId);
@@ -822,6 +872,7 @@ class _LyricsEditorScreenState extends ConsumerState<LyricsEditorScreen>
     final pb = ref.watch(playbackProvider);
     final isThisTrack = pb.currentTrack?.id == widget.trackId;
     final writable = _rawLyrics?.writable ?? false;
+    final canRefetch = ref.watch(activeServerProvider)?.canOpenAdmin == true;
 
     ref.listen<Duration>(
       playbackProvider.select((s) => s.position),
@@ -922,25 +973,27 @@ class _LyricsEditorScreenState extends ConsumerState<LyricsEditorScreen>
         ),
         actions: [
           if (!_loading) ...[
-            if (isCompact)
-              IconButton(
-                tooltip: 'Re-fetch lyrics',
-                onPressed: _refetching ? null : () => unawaited(_refetch()),
-                icon: const Icon(LucideIcons.refreshCw, size: 16),
-              )
-            else
-              OutlinedButton.icon(
-                onPressed: _refetching ? null : () => unawaited(_refetch()),
-                icon: _refetching
-                    ? const SizedBox(
-                        width: 13,
-                        height: 13,
-                        child: CircularProgressIndicator(strokeWidth: 2),
-                      )
-                    : const Icon(LucideIcons.refreshCw, size: 14),
-                label: const Text('Re-fetch'),
-              ),
-            const SizedBox(width: 6),
+            if (canRefetch) ...[
+              if (isCompact)
+                IconButton(
+                  tooltip: 'Re-fetch lyrics',
+                  onPressed: _refetching ? null : () => unawaited(_refetch()),
+                  icon: const Icon(LucideIcons.refreshCw, size: 16),
+                )
+              else
+                OutlinedButton.icon(
+                  onPressed: _refetching ? null : () => unawaited(_refetch()),
+                  icon: _refetching
+                      ? const SizedBox(
+                          width: 13,
+                          height: 13,
+                          child: CircularProgressIndicator(strokeWidth: 2),
+                        )
+                      : const Icon(LucideIcons.refreshCw, size: 14),
+                  label: const Text('Re-fetch'),
+                ),
+              const SizedBox(width: 6),
+            ],
             if (isCompact)
               IconButton(
                 tooltip: 'Revert changes',

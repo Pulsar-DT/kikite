@@ -155,6 +155,8 @@ KeyEventResult handleDesktopKeyEvent({
     return KeyEventResult.handled;
   }
 
+  if (isTextInputFocused()) return KeyEventResult.ignored;
+
   if (!isRepeat &&
       alt &&
       !ctrlOrMeta &&
@@ -181,8 +183,6 @@ KeyEventResult handleDesktopKeyEvent({
     }
     return KeyEventResult.ignored;
   }
-
-  if (isTextInputFocused()) return KeyEventResult.ignored;
 
   if (ctrlOrMeta || alt) {
     return KeyEventResult.ignored;

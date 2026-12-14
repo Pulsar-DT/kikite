@@ -19,6 +19,7 @@ import '../../core/theme/tokens.dart';
 import '../../core/theme/widgets.dart';
 import '../../core/web/web_platform.dart';
 import '../playlists/playlist_dialogs.dart';
+import '../playlists/smart_playlist_dialog.dart';
 import '../sessions/sessions_sheet.dart';
 import '../shares/shares_sheet.dart';
 import 'expanded_player_screen.dart';
@@ -2030,11 +2031,11 @@ Future<void> showPlaylistContextMenu(
     return;
   }
   if (selected == 'edit') {
-    if (context.mounted) await showEditPlaylistDialog(context, ref, playlist);
+    if (context.mounted) await editPlaylistOrSmart(context, ref, playlist);
     return;
   }
   if (selected == 'delete') {
-    if (context.mounted) await confirmDeletePlaylist(context, ref, playlist);
+    if (context.mounted) await deletePlaylistOrSmart(context, ref, playlist);
     return;
   }
   final full = playlist.entries.isNotEmpty
@@ -2063,6 +2064,99 @@ Future<void> showPlaylistContextMenu(
           kind: ShareKind.playlist,
         );
       }
+  }
+}
+
+/// Edits a regular playlist or smart playlist (`smart:*`) via the appropriate API.
+Future<void> editPlaylistOrSmart(
+  BuildContext context,
+  WidgetRef ref,
+  Playlist playlist,
+) async {
+  if (!playlist.id.startsWith('smart:')) {
+    await showEditPlaylistDialog(context, ref, playlist);
+    return;
+  }
+  final client = ref.read(subsonicClientProvider);
+  if (client == null) return;
+  try {
+    final smartList = await client.getSmartPlaylists();
+    if (!context.mounted) return;
+    final rawId = playlist.id.substring('smart:'.length);
+    final existing = smartList
+        .where((sp) => sp.id == playlist.id || sp.id == rawId)
+        .firstOrNull;
+    if (existing == null) {
+      ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+        const SnackBar(content: Text('Smart playlist not found on server.')),
+      );
+      return;
+    }
+    await showSmartPlaylistDialog(context, ref, existing: existing);
+    invalidatePlaylistCaches(ref, playlistId: playlist.id);
+  } catch (e) {
+    if (context.mounted) {
+      ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+        SnackBar(content: Text('Failed to load smart playlist: $e')),
+      );
+    }
+  }
+}
+
+/// Confirms and deletes a regular playlist or smart playlist (`smart:*`).
+Future<bool> deletePlaylistOrSmart(
+  BuildContext context,
+  WidgetRef ref,
+  Playlist playlist,
+) async {
+  if (!playlist.id.startsWith('smart:')) {
+    return confirmDeletePlaylist(context, ref, playlist);
+  }
+  final c = context.colors;
+  final confirmed = await showDialog<bool>(
+    context: context,
+    builder: (ctx) => AlertDialog(
+      backgroundColor: c.elevated,
+      title: const Text('Delete smart playlist?'),
+      content: Text(
+        'Delete "${playlist.name}"? This only removes the smart playlist definition, not your audio files.',
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.of(ctx).pop(false),
+          child: const Text('Cancel'),
+        ),
+        FilledButton(
+          style: FilledButton.styleFrom(
+            backgroundColor: c.err,
+            foregroundColor: AppAccent.onAccentFor(c.err),
+          ),
+          onPressed: () => Navigator.of(ctx).pop(true),
+          child: const Text('Delete'),
+        ),
+      ],
+    ),
+  );
+  if (confirmed != true) return false;
+  final client = ref.read(subsonicClientProvider);
+  if (client == null) return false;
+  try {
+    final rawId = playlist.id.substring('smart:'.length);
+    await client.deleteSmartPlaylist(rawId);
+    invalidatePlaylistCaches(ref, playlistId: playlist.id);
+    if (context.mounted) {
+      ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+        SnackBar(content: Text('Deleted "${playlist.name}"')),
+      );
+    }
+    return true;
+  } catch (e) {
+    if (context.mounted) {
+      ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+        SnackBar(content: Text('Failed to delete smart playlist: $e')),
+      );
+    }
+    return false;
   }
 }
 

@@ -216,6 +216,9 @@ class _AppShellState extends ConsumerState<AppShell> {
   @override
   void initState() {
     super.initState();
+    if (!kIsWeb && defaultTargetPlatform == TargetPlatform.android) {
+      unawaited(SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge));
+    }
     HardwareKeyboard.instance.addHandler(_handleShellKeyEvent);
     if (kIsWeb) {
       _webMediaSession = WebMediaSessionBridge(
@@ -700,6 +703,10 @@ class _AppShellState extends ConsumerState<AppShell> {
         ),
       );
     } else {
+      final showCompactTitleBar =
+          shellSettings.desktopCustomTitleBar && DesktopWindow.isSupported;
+      final isNarrowMobile = width < 430;
+      final keyboardOpen = MediaQuery.viewInsetsOf(context).bottom > 0;
       final mobileBody = useAmbience
           ? AmbienceBackdrop(
               style: shellSettings.ambienceStyle,
@@ -709,10 +716,12 @@ class _AppShellState extends ConsumerState<AppShell> {
             )
           : contentWithBanner;
 
-      shellScaffold = Scaffold(
+      final overlayStyle = _systemOverlayStyle(c.isLight);
+      final mobileScaffold = Scaffold(
         backgroundColor: c.bg,
         extendBodyBehindAppBar: useAmbience,
         appBar: AppBar(
+          systemOverlayStyle: overlayStyle,
           backgroundColor: useAmbience ? Colors.transparent : c.bg,
           elevation: 0,
           scrolledUnderElevation: 0,
@@ -757,97 +766,236 @@ class _AppShellState extends ConsumerState<AppShell> {
                 onPressed: () => context.go('/onboarding'),
                 icon: const Icon(LucideIcons.logIn, size: 16),
                 label: const Text('Sign in'),
-              )
-            else if (!_isDetailRoute && !serverLocked)
-              IconButton(
-                tooltip: 'Switch server',
-                onPressed: () => context.push('/auth'),
-                icon: ServerBrandIcon(
-                  isOnzoku: srvInfo.activeServer?.isOnzoku == true,
-                  size: 19,
-                ),
               ),
-            if (sessionInfo.supported)
+            if (isNarrowMobile) ...[
+              if (sessionInfo.supported && sessionInfo.highlight)
+                IconButton(
+                  tooltip:
+                      sessionInfo.isRemote && sessionInfo.remoteName != null
+                      ? 'Controlling ${sessionInfo.remoteName}'
+                      : 'Listening session',
+                  onPressed: () => unawaited(showSessionsSheet(context, ref)),
+                  icon: Icon(
+                    LucideIcons.monitorSpeaker,
+                    size: 20,
+                    color: c.accent,
+                  ),
+                ),
+              if (castInfo.supported)
+                IconButton(
+                  tooltip: castInfo.connected && castInfo.deviceName != null
+                      ? 'Casting to ${castInfo.deviceName}'
+                      : 'Cast to device',
+                  onPressed: () => unawaited(showCastSheet(context, ref)),
+                  icon: Icon(
+                    LucideIcons.cast,
+                    size: 20,
+                    color: (castInfo.connected || castInfo.connecting)
+                        ? c.accent
+                        : null,
+                  ),
+                ),
+              PopupMenuButton<String>(
+                tooltip: 'More actions',
+                icon: const Icon(LucideIcons.ellipsisVertical, size: 20),
+                onSelected: (value) {
+                  switch (value) {
+                    case 'server':
+                      context.push('/auth');
+                    case 'session':
+                      unawaited(showSessionsSheet(context, ref));
+                    case 'workspace':
+                      if (_isWorkspaceRoute) {
+                        context.go('/');
+                      } else {
+                        context.push('/workspace');
+                      }
+                    case 'settings':
+                      context.push('/settings');
+                  }
+                },
+                itemBuilder: (context) => [
+                  if (hasAccount && !_isDetailRoute && !serverLocked)
+                    PopupMenuItem<String>(
+                      value: 'server',
+                      child: Row(
+                        children: [
+                          ServerBrandIcon(
+                            isOnzoku: srvInfo.activeServer?.isOnzoku == true,
+                            size: 18,
+                          ),
+                          const SizedBox(width: 10),
+                          const Text('Switch server'),
+                        ],
+                      ),
+                    ),
+                  if (sessionInfo.supported)
+                    PopupMenuItem<String>(
+                      value: 'session',
+                      child: Row(
+                        children: [
+                          Icon(
+                            LucideIcons.monitorSpeaker,
+                            size: 18,
+                            color: sessionInfo.highlight ? c.accent : null,
+                          ),
+                          const SizedBox(width: 10),
+                          Text(
+                            sessionInfo.isRemote &&
+                                    sessionInfo.remoteName != null
+                                ? 'Controlling ${sessionInfo.remoteName}'
+                                : 'Listening session',
+                          ),
+                        ],
+                      ),
+                    ),
+                  PopupMenuItem<String>(
+                    value: 'workspace',
+                    child: Row(
+                      children: [
+                        Icon(
+                          LucideIcons.layoutGrid,
+                          size: 18,
+                          color: _isWorkspaceRoute ? c.accent : null,
+                        ),
+                        const SizedBox(width: 10),
+                        Text(_isWorkspaceRoute ? 'Leave workspace' : 'Workspace'),
+                      ],
+                    ),
+                  ),
+                  const PopupMenuItem<String>(
+                    value: 'settings',
+                    child: Row(
+                      children: [
+                        Icon(LucideIcons.settings, size: 18),
+                        SizedBox(width: 10),
+                        Text('Settings'),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+            ] else ...[
+              if (hasAccount && !_isDetailRoute && !serverLocked)
+                IconButton(
+                  tooltip: 'Switch server',
+                  onPressed: () => context.push('/auth'),
+                  icon: ServerBrandIcon(
+                    isOnzoku: srvInfo.activeServer?.isOnzoku == true,
+                    size: 19,
+                  ),
+                ),
+              if (sessionInfo.supported)
+                IconButton(
+                  tooltip:
+                      sessionInfo.isRemote && sessionInfo.remoteName != null
+                      ? 'Controlling ${sessionInfo.remoteName}'
+                      : 'Listening session',
+                  onPressed: () => unawaited(showSessionsSheet(context, ref)),
+                  icon: Icon(
+                    LucideIcons.monitorSpeaker,
+                    size: 20,
+                    color: sessionInfo.highlight ? c.accent : null,
+                  ),
+                ),
+              if (castInfo.supported)
+                IconButton(
+                  tooltip: castInfo.connected && castInfo.deviceName != null
+                      ? 'Casting to ${castInfo.deviceName}'
+                      : 'Cast to device',
+                  onPressed: () => unawaited(showCastSheet(context, ref)),
+                  icon: Icon(
+                    LucideIcons.cast,
+                    size: 20,
+                    color: (castInfo.connected || castInfo.connecting)
+                        ? c.accent
+                        : null,
+                  ),
+                ),
               IconButton(
-                tooltip: sessionInfo.isRemote && sessionInfo.remoteName != null
-                    ? 'Controlling ${sessionInfo.remoteName}'
-                    : 'Listening session',
-                onPressed: () => unawaited(showSessionsSheet(context, ref)),
+                tooltip: 'Workspace',
+                onPressed: () {
+                  if (_isWorkspaceRoute) {
+                    context.go('/');
+                  } else {
+                    context.push('/workspace');
+                  }
+                },
                 icon: Icon(
-                  LucideIcons.monitorSpeaker,
+                  LucideIcons.layoutGrid,
                   size: 20,
-                  color: sessionInfo.highlight ? c.accent : null,
+                  color: _isWorkspaceRoute ? c.accent : null,
                 ),
               ),
-            if (castInfo.supported)
               IconButton(
-                tooltip: castInfo.connected && castInfo.deviceName != null
-                    ? 'Casting to ${castInfo.deviceName}'
-                    : 'Cast to device',
-                onPressed: () => unawaited(showCastSheet(context, ref)),
-                icon: Icon(
-                  LucideIcons.cast,
-                  size: 20,
-                  color: (castInfo.connected || castInfo.connecting)
-                      ? c.accent
-                      : null,
-                ),
+                tooltip: 'Settings',
+                onPressed: () => context.push('/settings'),
+                icon: const Icon(LucideIcons.settings, size: 20),
               ),
-            IconButton(
-              tooltip: 'Workspace',
-              onPressed: () {
-                if (_isWorkspaceRoute) {
-                  context.go('/');
-                } else {
-                  context.push('/workspace');
-                }
-              },
-              icon: Icon(
-                LucideIcons.layoutGrid,
-                size: 20,
-                color: _isWorkspaceRoute ? c.accent : null,
-              ),
-            ),
-            IconButton(
-              tooltip: 'Settings',
-              onPressed: () => context.push('/settings'),
-              icon: const Icon(LucideIcons.settings, size: 20),
-            ),
+            ],
           ],
         ),
         body: Column(
           children: [
             Expanded(child: mobileBody),
-            if (castInfo.supported && castInfo.connected)
+            if (!keyboardOpen && castInfo.supported && castInfo.connected)
               _CastingStatusStrip(
                 deviceName: castInfo.deviceName ?? 'Chromecast',
                 onTap: () => unawaited(showCastSheet(context, ref)),
               ),
-            const SessionStatusStrip(),
-            const MiniPlayerCard(),
+            if (!keyboardOpen) const SessionStatusStrip(),
+            if (!keyboardOpen) const MiniPlayerCard(),
           ],
         ),
-        bottomNavigationBar: NavigationBar(
-          height: 66,
-          backgroundColor: c.shellSurface,
-          indicatorColor: c.accentDim,
-          selectedIndex: dest.index,
-          onDestinationSelected: _selectDest,
-          destinations: [
-            for (final d in NavDest.values)
-              NavigationDestination(
-                icon: Icon(d.icon, size: 19, color: c.faint),
-                selectedIcon: Icon(d.icon, size: 19, color: c.accent),
-                label: d.label,
+        bottomNavigationBar: keyboardOpen
+            ? null
+            : NavigationBar(
+                height: 66,
+                backgroundColor: c.shellSurface,
+                indicatorColor: c.accentDim,
+                selectedIndex: dest.index,
+                onDestinationSelected: _selectDest,
+                destinations: [
+                  for (final d in NavDest.values)
+                    NavigationDestination(
+                      icon: Icon(d.icon, size: 19, color: c.faint),
+                      selectedIcon: Icon(d.icon, size: 19, color: c.accent),
+                      label: d.label,
+                    ),
+                ],
               ),
-          ],
-        ),
       );
+
+      shellScaffold = showCompactTitleBar
+          ? Column(
+              children: [
+                const _CompactDesktopTitleBar(),
+                Expanded(child: mobileScaffold),
+              ],
+            )
+          : mobileScaffold;
     }
 
-    return TickerMode(
-      enabled: isMiniSurface,
-      child: shellScaffold,
+    return AnnotatedRegion<SystemUiOverlayStyle>(
+      value: _systemOverlayStyle(c.isLight),
+      child: TickerMode(
+        enabled: isMiniSurface,
+        child: shellScaffold,
+      ),
+    );
+  }
+
+  static SystemUiOverlayStyle _systemOverlayStyle(bool isLight) {
+    final iconBrightness = isLight ? Brightness.dark : Brightness.light;
+    return SystemUiOverlayStyle(
+      statusBarColor: Colors.transparent,
+      systemNavigationBarColor: Colors.transparent,
+      systemNavigationBarDividerColor: Colors.transparent,
+      statusBarIconBrightness: iconBrightness,
+      statusBarBrightness: isLight ? Brightness.light : Brightness.dark,
+      systemNavigationBarIconBrightness: iconBrightness,
+      systemStatusBarContrastEnforced: false,
+      systemNavigationBarContrastEnforced: false,
     );
   }
 }
@@ -895,12 +1043,27 @@ class _DesktopTopBar extends StatefulWidget {
   State<_DesktopTopBar> createState() => _DesktopTopBarState();
 }
 
-class _DesktopTopBarState extends State<_DesktopTopBar> {
+class _DesktopTopBarState extends State<_DesktopTopBar>
+    with WidgetsBindingObserver {
   bool _isMaximized = false;
 
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    if (widget.customTitleBar) {
+      unawaited(_refreshMaximized());
+    }
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+
+  @override
+  void didChangeMetrics() {
     if (widget.customTitleBar) {
       unawaited(_refreshMaximized());
     }
@@ -1207,6 +1370,105 @@ class _DesktopTopBarState extends State<_DesktopTopBar> {
       onPanStart: (_) => unawaited(DesktopWindow.startDrag()),
       onDoubleTap: () => unawaited(_handleToggleMaximize()),
       child: barContent,
+    );
+  }
+}
+
+class _CompactDesktopTitleBar extends StatefulWidget {
+  const _CompactDesktopTitleBar();
+
+  @override
+  State<_CompactDesktopTitleBar> createState() =>
+      _CompactDesktopTitleBarState();
+}
+
+class _CompactDesktopTitleBarState extends State<_CompactDesktopTitleBar>
+    with WidgetsBindingObserver {
+  bool _isMaximized = false;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    unawaited(_refreshMaximized());
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+
+  @override
+  void didChangeMetrics() {
+    unawaited(_refreshMaximized());
+  }
+
+  Future<void> _refreshMaximized() async {
+    final maximized = await DesktopWindow.isMaximized();
+    if (mounted && maximized != _isMaximized) {
+      setState(() => _isMaximized = maximized);
+    }
+  }
+
+  Future<void> _handleToggleMaximize() async {
+    await DesktopWindow.toggleMaximize();
+    final maximized = await DesktopWindow.isMaximized();
+    if (mounted) {
+      setState(() => _isMaximized = maximized);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.colors;
+    return Material(
+      color: c.shellSurface,
+      child: GestureDetector(
+        behavior: HitTestBehavior.translucent,
+        onPanStart: (_) => unawaited(DesktopWindow.startDrag()),
+        onDoubleTap: () => unawaited(_handleToggleMaximize()),
+        child: Container(
+          height: 38,
+          padding: const EdgeInsets.only(left: 12, right: 6),
+          decoration: BoxDecoration(
+            border: Border(bottom: BorderSide(color: c.line)),
+          ),
+          child: Row(
+            children: [
+              const KikiteLogo(size: 18),
+              const SizedBox(width: 8),
+              Text(
+                'Kikite',
+                style: TextStyle(
+                  fontWeight: FontWeight.w700,
+                  fontSize: 13,
+                  color: c.text,
+                  letterSpacing: -0.2,
+                ),
+              ),
+              const Spacer(),
+              _WindowControlButton(
+                tooltip: 'Minimize',
+                icon: LucideIcons.minus,
+                onTap: () => unawaited(DesktopWindow.minimize()),
+              ),
+              _WindowControlButton(
+                tooltip: _isMaximized ? 'Restore' : 'Maximize',
+                icon: _isMaximized ? LucideIcons.copy : LucideIcons.square,
+                iconSize: 13,
+                onTap: () => unawaited(_handleToggleMaximize()),
+              ),
+              _WindowControlButton(
+                tooltip: 'Close',
+                icon: LucideIcons.x,
+                isClose: true,
+                onTap: () => unawaited(DesktopWindow.close()),
+              ),
+            ],
+          ),
+        ),
+      ),
     );
   }
 }

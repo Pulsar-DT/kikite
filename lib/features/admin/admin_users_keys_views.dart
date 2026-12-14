@@ -1,9 +1,13 @@
 import 'package:flutter/services.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../app/providers.dart';
+import '../../core/api/subsonic_auth.dart';
 import '../../core/api/subsonic_client.dart';
 import '../../core/api/subsonic_models.dart';
+import '../../core/routing/deep_link.dart';
 import '../../core/theme/tokens.dart';
 import 'admin_widgets.dart';
 
@@ -69,6 +73,8 @@ class _AdminUsersTabState extends State<AdminUsersTab> {
               .where((l) => !l.isUserOwned)
               .map((l) => l.id)
               .toSet();
+    var useInviteLink = existing == null && isOnzoku;
+    var triggerResetLink = false;
 
     final saved = await showDialog<bool>(
       context: context,
@@ -89,16 +95,48 @@ class _AdminUsersTabState extends State<AdminUsersTab> {
                     enabled: existing == null || isOnzoku,
                     decoration: const InputDecoration(labelText: 'Username'),
                   ),
-                  const SizedBox(height: 10),
-                  TextField(
-                    controller: passCtrl,
-                    obscureText: true,
-                    decoration: InputDecoration(
-                      labelText: existing == null
-                          ? 'Password'
-                          : 'New password (leave blank to keep)',
+                  if (existing == null && isOnzoku) ...[
+                    const SizedBox(height: 8),
+                    CheckboxListTile(
+                      dense: true,
+                      contentPadding: EdgeInsets.zero,
+                      title: const Text('Send one-time invite link'),
+                      subtitle: const Text(
+                        'User sets their own password (uncheck to set a manual password)',
+                      ),
+                      value: useInviteLink,
+                      onChanged: (v) =>
+                          setModalState(() => useInviteLink = v == true),
                     ),
-                  ),
+                  ],
+                  if (!useInviteLink) ...[
+                    const SizedBox(height: 10),
+                    TextField(
+                      controller: passCtrl,
+                      obscureText: true,
+                      decoration: InputDecoration(
+                        labelText: existing == null
+                            ? 'Password'
+                            : 'New password (leave blank to keep)',
+                      ),
+                    ),
+                  ],
+                  if (existing != null &&
+                      isOnzoku &&
+                      existing.username != widget.currentUsername) ...[
+                    const SizedBox(height: 8),
+                    Align(
+                      alignment: Alignment.centerLeft,
+                      child: OutlinedButton.icon(
+                        onPressed: () {
+                          triggerResetLink = true;
+                          Navigator.pop(ctx, false);
+                        },
+                        icon: const Icon(LucideIcons.keyRound, size: 15),
+                        label: const Text('Generate password reset link'),
+                      ),
+                    ),
+                  ],
                   const SizedBox(height: 10),
                   TextField(
                     controller: emailCtrl,
@@ -106,7 +144,7 @@ class _AdminUsersTabState extends State<AdminUsersTab> {
                       labelText: 'Email (optional)',
                     ),
                   ),
-                  if (existing != null) ...[
+                  if (existing != null || isOnzoku) ...[
                     const SizedBox(height: 10),
                     TextField(
                       controller: bitRateCtrl,
@@ -170,7 +208,11 @@ class _AdminUsersTabState extends State<AdminUsersTab> {
             ),
             FilledButton(
               onPressed: () => Navigator.pop(ctx, true),
-              child: Text(existing == null ? 'Create' : 'Save'),
+              child: Text(
+                existing == null
+                    ? (useInviteLink ? 'Create & generate link' : 'Create')
+                    : 'Save',
+              ),
             ),
           ],
         ),
@@ -188,8 +230,13 @@ class _AdminUsersTabState extends State<AdminUsersTab> {
       bitRateCtrl.dispose();
     });
 
+    if (triggerResetLink && existing != null) {
+      await _generateResetLink(existing.username);
+      return;
+    }
+
     if (saved != true || username.isEmpty) return;
-    if (existing == null && password.isEmpty) {
+    if (existing == null && !useInviteLink && password.isEmpty) {
       setState(() => _err = 'Password is required to create a user.');
       return;
     }
@@ -198,15 +245,26 @@ class _AdminUsersTabState extends State<AdminUsersTab> {
       _busy = true;
       _err = null;
     });
+    OnzokuUserInviteResult? inviteResult;
     try {
       if (existing == null) {
-        await widget.client.createUser(
-          username: username,
-          password: password,
-          email: email,
-          roles: roles,
-          musicFolderIds: selectedFolders.toList(),
-        );
+        if (useInviteLink) {
+          inviteResult = await widget.client.createOnzokuUserInvite(
+            username: username,
+            email: email.isEmpty ? null : email,
+            maxBitRate: maxBitRate,
+            roles: roles,
+            musicFolderIds: selectedFolders.toList(),
+          );
+        } else {
+          await widget.client.createUser(
+            username: username,
+            password: password,
+            email: email,
+            roles: roles,
+            musicFolderIds: selectedFolders.toList(),
+          );
+        }
       } else {
         final renamed = username != existing.username;
         await widget.client.updateUser(
@@ -218,8 +276,29 @@ class _AdminUsersTabState extends State<AdminUsersTab> {
           roles: roles,
           musicFolderIds: selectedFolders.toList(),
         );
-        if (renamed && existing.username == widget.currentUsername) {
-          await widget.onCurrentUserRenamed?.call(username);
+        if (existing.username == widget.currentUsername) {
+          if (renamed) {
+            await widget.onCurrentUserRenamed?.call(username);
+          }
+          if (password.isNotEmpty && mounted) {
+            try {
+              final container = ProviderScope.containerOf(
+                context,
+                listen: false,
+              );
+              final activeSrv = container.read(activeServerProvider);
+              if (activeSrv != null && activeSrv.authMode != AuthMode.apiKey) {
+                await container.read(serversProvider.notifier).saveAndConnect(
+                  activeSrv.copyWith(
+                    username: renamed ? username : activeSrv.username,
+                    credential: password,
+                  ),
+                );
+              }
+            } catch (_) {
+              // Ignore when rendered outside ProviderScope in isolated tests.
+            }
+          }
         }
       }
       await widget.onRefresh();
@@ -228,6 +307,160 @@ class _AdminUsersTabState extends State<AdminUsersTab> {
     } finally {
       if (mounted) setState(() => _busy = false);
     }
+
+    if (inviteResult != null && mounted) {
+      await _showInviteLinkDialog(inviteResult);
+    }
+  }
+
+  Future<void> _generateResetLink(String username) async {
+    setState(() {
+      _busy = true;
+      _err = null;
+    });
+    OnzokuUserInviteResult? result;
+    try {
+      result = await widget.client.createOnzokuUserResetLink(
+        username: username,
+      );
+    } catch (e) {
+      if (mounted) setState(() => _err = '$e');
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+    if (result != null && mounted) {
+      await _showInviteLinkDialog(result, isResetOverride: true);
+    }
+  }
+
+  Future<void> _showInviteLinkDialog(
+    OnzokuUserInviteResult result, {
+    bool? isResetOverride,
+  }) async {
+    final isReset = isResetOverride ?? result.isReset;
+    final serverBase = normalizeServerUrl(widget.client.server.baseUrl);
+    final encodedToken = Uri.encodeComponent(result.token);
+    final webUrl = result.inviteUrl.trim().isNotEmpty
+        ? result.inviteUrl.trim()
+        : '$serverBase/invite/$encodedToken';
+    final appDeepLink = buildKikiteInviteDeepLinkUri(
+      token: result.token,
+      serverUrl: serverBase,
+    ).toString();
+
+    await showDialog<void>(
+      context: context,
+      builder: (ctx) {
+        final c = ctx.colors;
+        Future<void> copyText(String value, String label) async {
+          await Clipboard.setData(ClipboardData(text: value));
+          if (!ctx.mounted) return;
+          ScaffoldMessenger.maybeOf(ctx)?.showSnackBar(
+            SnackBar(content: Text('$label copied to clipboard.')),
+          );
+        }
+
+        Widget linkTile(String label, String url) => Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Text(
+              label,
+              style: TextStyle(
+                color: c.dim,
+                fontSize: 11.5,
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+            const SizedBox(height: 4),
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+              decoration: BoxDecoration(
+                color: c.card,
+                borderRadius: BorderRadius.circular(AppTokens.radiusMd),
+                border: Border.all(color: c.line),
+              ),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: SelectableText(
+                      url,
+                      style: TextStyle(
+                        color: c.text,
+                        fontSize: 12,
+                        fontFamily: 'monospace',
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  IconButton(
+                    tooltip: 'Copy $label',
+                    onPressed: () => copyText(url, label),
+                    icon: const Icon(LucideIcons.copy, size: 16),
+                  ),
+                ],
+              ),
+            ),
+          ],
+        );
+
+        return AlertDialog(
+          backgroundColor: c.elevated,
+          title: Row(
+            children: [
+              Icon(
+                isReset ? LucideIcons.keyRound : LucideIcons.link2,
+                size: 18,
+                color: c.accent,
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  isReset ? 'Password reset link ready' : 'Invite link ready',
+                ),
+              ),
+            ],
+          ),
+          content: SizedBox(
+            width: 480,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Text(
+                  isReset
+                      ? 'Share this one-time link with ${result.username} so they can set a new password.'
+                      : 'Share this one-time link with ${result.username} so they can set their own password and sign in.',
+                  style: TextStyle(color: c.text, fontSize: 13),
+                ),
+                const SizedBox(height: 14),
+                linkTile('Web setup URL', webUrl),
+                const SizedBox(height: 12),
+                linkTile('Kikite app link', appDeepLink),
+                const SizedBox(height: 12),
+                Row(
+                  children: [
+                    Icon(LucideIcons.clock, size: 14, color: c.dim),
+                    const SizedBox(width: 6),
+                    Expanded(
+                      child: Text(
+                        'Single-use link · expires in 72 hours.',
+                        style: TextStyle(color: c.dim, fontSize: 12),
+                      ),
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+          actions: [
+            FilledButton(
+              onPressed: () => Navigator.of(ctx).pop(),
+              child: const Text('Done'),
+            ),
+          ],
+        );
+      },
+    );
   }
 
   Future<void> _deleteUser(SubsonicUser user) async {
@@ -544,7 +777,10 @@ class _AdminKeysTabState extends State<AdminKeysTab> {
               ),
               if (widget.users.isNotEmpty)
                 DropdownButton<String>(
-                  value: _selectedUser,
+                  value: (_selectedUser.isEmpty ||
+                          widget.users.any((u) => u.username == _selectedUser))
+                      ? _selectedUser
+                      : '',
                   items: [
                     const DropdownMenuItem(
                       value: '',

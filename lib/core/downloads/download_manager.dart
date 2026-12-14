@@ -330,7 +330,10 @@ class DownloadsState {
   String? localAudioPath(String trackId) {
     final entry = tracks[trackId];
     if (entry != null && entry.isCompleted) {
-      return entry.localPath;
+      if (entry.localPath.startsWith('content://') ||
+          DownloadStorage.fileExistsSync(entry.localPath)) {
+        return entry.localPath;
+      }
     }
     return null;
   }
@@ -355,6 +358,52 @@ class DownloadsState {
     backfillingLyrics: backfillingLyrics ?? this.backfillingLyrics,
     waitingForWifi: waitingForWifi ?? this.waitingForWifi,
   );
+
+  /// Fast-path state update for in-flight download progress ticks when a track
+  /// is already in [DownloadTaskStatus.downloading], avoiding an O(N log N)
+  /// re-sort of all tracks on every 150ms tick.
+  DownloadsState withTrackProgress(OfflineTrackEntry updatedEntry) {
+    final trackId = updatedEntry.track.id;
+    final prev = tracks[trackId];
+    final nextTracks = Map<String, OfflineTrackEntry>.of(tracks)
+      ..[trackId] = updatedEntry;
+    if (prev != null &&
+        prev.status == DownloadTaskStatus.downloading &&
+        updatedEntry.status == DownloadTaskStatus.downloading &&
+        _allList != null &&
+        _activeTransfers != null &&
+        _completedTracks != null &&
+        _coverPathByKey != null &&
+        _totalCompletedBytes != null) {
+      final nextAll = List<OfflineTrackEntry>.of(_allList);
+      final allIdx = nextAll.indexWhere((e) => e.track.id == trackId);
+      if (allIdx >= 0) nextAll[allIdx] = updatedEntry;
+
+      final nextActive = List<OfflineTrackEntry>.of(_activeTransfers);
+      final activeIdx = nextActive.indexWhere((e) => e.track.id == trackId);
+      if (activeIdx >= 0) nextActive[activeIdx] = updatedEntry;
+
+      return DownloadsState._(
+        _coverPathByKey,
+        List<OfflineTrackEntry>.unmodifiable(nextAll),
+        _completedTracks,
+        List<OfflineTrackEntry>.unmodifiable(nextActive),
+        _totalCompletedBytes,
+        serverId: serverId,
+        tracks: Map<String, OfflineTrackEntry>.unmodifiable(nextTracks),
+        containers: containers,
+        backfillingLyrics: backfillingLyrics,
+        waitingForWifi: waitingForWifi,
+      );
+    }
+    return DownloadsState.precomputed(
+      serverId: serverId,
+      tracks: nextTracks,
+      containers: containers,
+      backfillingLyrics: backfillingLyrics,
+      waitingForWifi: waitingForWifi,
+    );
+  }
 }
 
 class _DownloadsDerived {
@@ -399,6 +448,7 @@ class DownloadManager {
     http.Client Function()? createHttpClient,
     this._getCachedLyrics,
     this.getUseSongLyricsV2,
+    this.getCurrentPlayingTrackId,
     this._logger,
     this.maxConcurrent = 2,
     this._onStateChanged,
@@ -431,6 +481,7 @@ class DownloadManager {
   final List<StructuredLyrics>? Function(String serverId, String trackId)?
   _getCachedLyrics;
   final bool Function()? getUseSongLyricsV2;
+  final String? Function()? getCurrentPlayingTrackId;
   final AppLogger? _logger;
   final int maxConcurrent;
   final void Function(DownloadsState state)? _onStateChanged;
@@ -498,12 +549,17 @@ class DownloadManager {
 
   final Map<String, DownloadTransferCancelToken> _activeTokens = {};
   final Map<String, Future<void>> _activeFutures = {};
+  final Map<String, String> _activeTargetPaths = {};
   final List<String> _pendingQueue = [];
+  Timer? _clientRetryTimer;
   String? _boundServerId;
+  String? _lastPlayedTrackId;
   int _bindEpoch = 0;
   bool _disposed = false;
   bool _pumping = false;
   bool _checkingWifi = false;
+  bool _enforcingCap = false;
+  bool _capRecheckRequested = false;
 
   Future<void> _refreshFromDb(String serverId) async {
     if (_disposed || _boundServerId != serverId || serverId.isEmpty) return;
@@ -522,6 +578,9 @@ class DownloadManager {
     final epoch = ++_bindEpoch;
     _cancelAllActive();
     _pendingQueue.clear();
+    _clientRetryTimer?.cancel();
+    _clientRetryTimer = null;
+    _lastPlayedTrackId = null;
     _setWaitingForWifi(false);
     _boundServerId = nextId;
 
@@ -705,6 +764,11 @@ class DownloadManager {
               'tracks',
               '${_sanitizeSegment(track.id)}.$ext',
             );
+      if (existing != null &&
+          existing.localPath.isNotEmpty &&
+          existing.localPath != localPath) {
+        await DownloadStorage.deleteFileQuietly(existing.localPath);
+      }
       final coverId = track.coverArt.isNotEmpty
           ? track.coverArt
           : (track.albumId.isNotEmpty ? 'al-${track.albumId}' : '');
@@ -811,6 +875,7 @@ class DownloadManager {
     final wasQueued = _pendingQueue.remove(trackId);
     final activeToken = _activeTokens.remove(trackId);
     final activeFuture = _activeFutures.remove(trackId);
+    final activeTargetPath = _activeTargetPaths.remove(trackId);
     if (activeToken != null) {
       activeToken.cancel();
       _logger?.info(
@@ -827,6 +892,9 @@ class DownloadManager {
       );
     }
     await _db.deleteDownloadedTrack(srv.id, trackId);
+    if (activeTargetPath != null && activeTargetPath.isNotEmpty) {
+      await DownloadStorage.deleteFileQuietly(activeTargetPath);
+    }
     if (entry != null) {
       await DownloadStorage.deleteFileQuietly(entry.localPath);
       await _pruneOrphanedCover(srv.id, entry.coverPath);
@@ -862,6 +930,10 @@ class DownloadManager {
       final wasQueued = _pendingQueue.remove(tid);
       final activeToken = _activeTokens.remove(tid);
       final activeFuture = _activeFutures.remove(tid);
+      final activeTargetPath = _activeTargetPaths.remove(tid);
+      if (activeTargetPath != null && activeTargetPath.isNotEmpty) {
+        localPathsToDelete.add(activeTargetPath);
+      }
       if (activeToken != null) {
         activeToken.cancel();
         if (activeFuture != null) {
@@ -908,6 +980,7 @@ class DownloadManager {
     final srv = _getServer();
     if (srv == null) return;
     final activeFutures = List<Future<void>>.of(_activeFutures.values);
+    final activeTargetPaths = List<String>.of(_activeTargetPaths.values);
     _cancelAllActive();
     _pendingQueue.clear();
     _setWaitingForWifi(false);
@@ -920,6 +993,9 @@ class DownloadManager {
     }
     final entries = List.of(_state.tracks.values);
     await _db.clearAllDownloadsForServer(srv.id);
+    for (final path in activeTargetPaths) {
+      await DownloadStorage.deleteFileQuietly(path);
+    }
     for (final e in entries) {
       await DownloadStorage.deleteFileQuietly(e.localPath);
       await DownloadStorage.deleteFileQuietly(e.coverPath);
@@ -928,6 +1004,7 @@ class DownloadManager {
   }
 
   Future<void> touchPlayed(String trackId) async {
+    _lastPlayedTrackId = trackId;
     final srv = _getServer();
     if (srv == null) return;
     if (_state.tracks.containsKey(trackId)) {
@@ -976,47 +1053,78 @@ class DownloadManager {
     String? protectTrackId,
     Set<String> protectedTrackIds = const {},
   }) async {
-    final srv = _getServer();
-    if (srv == null) return 0;
-    final capBytes = _effectiveCapBytes;
-    if (capBytes <= 0) return 0;
-    final protected = <String>{
-      ...protectedTrackIds,
-      ?protectTrackId,
-    };
-    final oldest = await _db.loadCompletedDownloadsOldestFirst(srv.id);
-    var used = oldest.fold<int>(0, (s, r) => s + r.fileBytes);
-    final toEvict = <DownloadedTrack>[];
-    var evictedBytes = 0;
-    for (final row in oldest) {
-      if (used <= capBytes) break;
-      if (protected.contains(row.trackId)) continue;
-      toEvict.add(row);
-      used -= row.fileBytes;
-      evictedBytes += row.fileBytes;
+    if (_enforcingCap) {
+      _capRecheckRequested = true;
+      return 0;
     }
-    if (toEvict.isNotEmpty) {
-      await _db.deleteDownloadedTracks(
-        srv.id,
-        toEvict.map((r) => r.trackId),
-      );
-      final coverPathsToCheck = <String>{};
-      for (final row in toEvict) {
-        await DownloadStorage.deleteFileQuietly(row.localPath);
-        final cp = row.coverPath;
-        if (cp != null && cp.isNotEmpty) {
-          coverPathsToCheck.add(cp);
+    _enforcingCap = true;
+    var totalEvicted = 0;
+    try {
+      do {
+        _capRecheckRequested = false;
+        final srv = _getServer();
+        if (srv == null || _disposed) break;
+        final capBytes = _effectiveCapBytes;
+        if (capBytes <= 0) break;
+        final currentPlayingId =
+            getCurrentPlayingTrackId?.call() ?? _lastPlayedTrackId;
+        final protected = <String>{
+          ...protectedTrackIds,
+          ?protectTrackId,
+          if (currentPlayingId != null && currentPlayingId.isNotEmpty)
+            currentPlayingId,
+        };
+        final oldest = await _db.loadCompletedDownloadsOldestFirst(srv.id);
+        if (_disposed || _boundServerId != srv.id) break;
+        var used = oldest.fold<int>(0, (s, r) => s + r.fileBytes);
+        final toEvict = <DownloadedTrack>[];
+        var evictedBytes = 0;
+        for (final row in oldest) {
+          if (used <= capBytes) break;
+          if (protected.contains(row.trackId)) continue;
+          toEvict.add(row);
+          used -= row.fileBytes;
+          evictedBytes += row.fileBytes;
         }
-      }
-      for (final cp in coverPathsToCheck) {
-        await _pruneOrphanedCover(srv.id, cp);
-      }
-      _logger?.info(
-        '[downloads] LRU evicted ${toEvict.length} track(s) ($evictedBytes bytes freed, cap=$capBytes bytes)',
-      );
-      await _refreshFromDb(srv.id);
+        if (toEvict.isNotEmpty) {
+          final evictedIds = {for (final r in toEvict) r.trackId};
+          await _db.deleteDownloadedTracks(srv.id, evictedIds);
+          final coverPathsToCheck = <String>{};
+          for (final row in toEvict) {
+            await DownloadStorage.deleteFileQuietly(row.localPath);
+            final cp = row.coverPath;
+            if (cp != null && cp.isNotEmpty) {
+              coverPathsToCheck.add(cp);
+            }
+          }
+          for (final cp in coverPathsToCheck) {
+            await _pruneOrphanedCover(srv.id, cp);
+          }
+          await _pruneEmptyContainers(srv.id);
+          _logger?.info(
+            '[downloads] LRU evicted ${toEvict.length} track(s) ($evictedBytes bytes freed, cap=$capBytes bytes)',
+          );
+          totalEvicted += toEvict.length;
+          await _refreshFromDb(srv.id);
+        }
+      } while (_capRecheckRequested && !_disposed);
+    } finally {
+      _enforcingCap = false;
     }
-    return toEvict.length;
+    return totalEvicted;
+  }
+
+  Future<void> _pruneEmptyContainers(String serverId) async {
+    final remainingRows = await _db.loadDownloadedTracks(serverId);
+    final remainingIds = {for (final r in remainingRows) r.trackId};
+    final containers = await _db.loadDownloadContainers(serverId);
+    for (final c in containers) {
+      final trackIds = _decodeTrackIdList(c.trackIdsJson);
+      final hasAny = trackIds.any(remainingIds.contains);
+      if (!hasAny) {
+        await _db.deleteDownloadContainer(serverId, c.containerType, c.containerId);
+      }
+    }
   }
 
   /// Re-evaluates network eligibility (e.g. when Wi-Fi reconnects) and resumes
@@ -1073,17 +1181,7 @@ class DownloadManager {
       bytesReceived: bytesReceived,
       totalBytes: totalBytes,
     );
-    final nextTracks = Map<String, OfflineTrackEntry>.of(_state.tracks)
-      ..[trackId] = updatedEntry;
-    _emit(
-      DownloadsState.precomputed(
-        serverId: _state.serverId,
-        tracks: nextTracks,
-        containers: _state.containers,
-        backfillingLyrics: _state.backfillingLyrics,
-        waitingForWifi: _state.waitingForWifi,
-      ),
-    );
+    _emit(_state.withTrackProgress(updatedEntry));
   }
 
   void _schedulePump() {
@@ -1168,7 +1266,15 @@ class DownloadManager {
   ) async {
     final srv = _getServer();
     final client = _getClient();
-    if (srv == null || client == null) return;
+    if (srv == null || client == null) {
+      if (!token.cancelled && !_disposed && _boundServerId != null) {
+        if (!_pendingQueue.contains(entry.track.id)) {
+          _pendingQueue.add(entry.track.id);
+        }
+        _scheduleClientRetry();
+      }
+      return;
+    }
     final serverId = srv.id;
     final epoch = _bindEpoch;
     bool isStale() =>
@@ -1236,6 +1342,11 @@ class DownloadManager {
               'tracks',
               '${_sanitizeSegment(track.id)}.$ext',
             );
+    }
+
+    _activeTargetPaths[track.id] = downloadTargetPath;
+    if (quality.requestFormat != null && quality.requestFormat != 'raw') {
+      await DownloadStorage.deleteFileQuietly('$downloadTargetPath.part');
     }
 
     await _db.updateDownloadProgress(
@@ -1424,6 +1535,9 @@ class DownloadManager {
       if (isStale()) return;
       await _refreshFromDb(serverId);
     } finally {
+      if (_activeTargetPaths[track.id] == downloadTargetPath) {
+        _activeTargetPaths.remove(track.id);
+      }
       httpClient.close();
     }
   }
@@ -1434,6 +1548,15 @@ class DownloadManager {
     if (!stillUsed) {
       await DownloadStorage.deleteFileQuietly(coverPath);
     }
+  }
+
+  void _scheduleClientRetry() {
+    if (_disposed || _clientRetryTimer != null) return;
+    _clientRetryTimer = Timer(const Duration(seconds: 2), () {
+      _clientRetryTimer = null;
+      if (_disposed || _pendingQueue.isEmpty) return;
+      _schedulePump();
+    });
   }
 
   void _cancelAllActive() {
@@ -1447,6 +1570,7 @@ class DownloadManager {
     }
     _activeTokens.clear();
     _activeFutures.clear();
+    _activeTargetPaths.clear();
   }
 
   void _emit(DownloadsState next) {
@@ -1473,6 +1597,8 @@ class DownloadManager {
 
   Future<void> dispose() async {
     _disposed = true;
+    _clientRetryTimer?.cancel();
+    _clientRetryTimer = null;
     _cancelAllActive();
     _pendingQueue.clear();
     _setWaitingForWifi(false);

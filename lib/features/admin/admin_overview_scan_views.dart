@@ -266,7 +266,7 @@ class _AdminScanTabState extends State<AdminScanTab> {
         ],
       ),
     );
-    pathCtrl.dispose();
+    WidgetsBinding.instance.addPostFrameCallback((_) => pathCtrl.dispose());
     if (path != null && path.isNotEmpty) {
       await _runOp(() => widget.client.addOnzokuLibrary(path));
     }

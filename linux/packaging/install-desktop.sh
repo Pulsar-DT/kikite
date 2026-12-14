@@ -22,7 +22,7 @@ fi
 
 XDG_DATA_HOME="${XDG_DATA_HOME:-$HOME/.local/share}"
 APP_DIR="$XDG_DATA_HOME/applications"
-ICON_DIR="$XDG_DATA_HOME/icons/hicolor/512x512/apps"
+ICON_DIR="$XDG_DATA_HOME/icons/hicolor/256x256/apps"
 
 mkdir -p "$APP_DIR" "$ICON_DIR"
 

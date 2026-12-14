@@ -22,25 +22,33 @@ import '../shares/shares_sheet.dart';
 String formatTotalDuration(int seconds) =>
     seconds <= 0 ? '' : formatDurationSeconds(seconds);
 
+int _detailAmbienceRequestToken = 0;
+
 void syncDetailAmbience(
   WidgetRef ref,
   ServerConfig? srv,
   String coverIdOrUrl,
   bool Function() isMounted, {
   String? cacheScope,
+  BuildContext? context,
 }) {
   if (coverIdOrUrl.isEmpty) return;
   final uri = buildCoverArtUri(srv, coverIdOrUrl, size: 128);
   if (uri == null) return;
   final key = '${cacheScope ?? srv?.id ?? 'public'}:$coverIdOrUrl';
+  final token = ++_detailAmbienceRequestToken;
   unawaited(
     ref
         .read(ambienceExtractorProvider)
         .extract(key, NetworkImage(uri.toString()), imageUrl: uri.toString())
         .then((palette) {
-          if (isMounted() && palette != null) {
-            ref.read(ambiencePaletteProvider.notifier).setPalette(palette);
+          if (!isMounted() || palette == null) return;
+          if (token != _detailAmbienceRequestToken) return;
+          if (context != null &&
+              (!context.mounted || ModalRoute.of(context)?.isCurrent != true)) {
+            return;
           }
+          ref.read(ambiencePaletteProvider.notifier).setPalette(palette);
         }),
   );
 }
@@ -631,7 +639,13 @@ class _AlbumDetailScreenState extends ConsumerState<AlbumDetailScreen> {
         final coverId = alb.coverArt.isNotEmpty ? alb.coverArt : alb.id;
         if (_lastCoverKey != coverId) {
           _lastCoverKey = coverId;
-          syncDetailAmbience(ref, srv, coverId, () => mounted);
+          syncDetailAmbience(
+            ref,
+            srv,
+            coverId,
+            () => mounted,
+            context: context,
+          );
         }
 
         final count = alb.songs.isNotEmpty ? alb.songs.length : alb.songCount;
@@ -1090,7 +1104,7 @@ class _ArtistDetailScreenState extends ConsumerState<ArtistDetailScreen> {
             : art.preferredCoverId;
         if (_lastCoverKey != img) {
           _lastCoverKey = img;
-          syncDetailAmbience(ref, srv, img, () => mounted);
+          syncDetailAmbience(ref, srv, img, () => mounted, context: context);
         }
 
         final releaseCount = art.albums.isNotEmpty
@@ -1609,7 +1623,13 @@ class _PlaylistDetailScreenState extends ConsumerState<PlaylistDetailScreen> {
         final coverId = pl.displayCoverArt;
         if (_lastCoverKey != coverId) {
           _lastCoverKey = coverId;
-          syncDetailAmbience(ref, srv, coverId, () => mounted);
+          syncDetailAmbience(
+            ref,
+            srv,
+            coverId,
+            () => mounted,
+            context: context,
+          );
         }
         final fallbackCoverIds = <String>[];
         final seenCovers = <String>{};
@@ -1663,7 +1683,11 @@ class _PlaylistDetailScreenState extends ConsumerState<PlaylistDetailScreen> {
                 entries[i].album.toLowerCase().contains(q))
               i,
         ];
-        final canReorder = _filterQuery.trim().isEmpty && entries.length >= 2;
+        final isSmartPlaylist = pl.id.startsWith('smart:');
+        final canReorder =
+            !isSmartPlaylist &&
+            _filterQuery.trim().isEmpty &&
+            entries.length >= 2;
         final busy = _removing || _reordering;
         final isTouchLayout = !layout.isDesktopShell;
 
@@ -1704,12 +1728,14 @@ class _PlaylistDetailScreenState extends ConsumerState<PlaylistDetailScreen> {
                     kind: ShareKind.playlist,
                   )
               : null,
-          onAddTracks: () => unawaited(
-            showAddTracksToPlaylistDialog(context, ref, pl),
-          ),
-          onEdit: () => showEditPlaylistDialog(context, ref, pl),
+          onAddTracks: isSmartPlaylist
+              ? null
+              : () => unawaited(
+                  showAddTracksToPlaylistDialog(context, ref, pl),
+                ),
+          onEdit: () => editPlaylistOrSmart(context, ref, pl),
           onDelete: () async {
-            final deleted = await confirmDeletePlaylist(
+            final deleted = await deletePlaylistOrSmart(
               context,
               ref,
               pl,
@@ -2462,7 +2488,13 @@ class _QuickPickDetailScreenState extends ConsumerState<QuickPickDetailScreen> {
         : trackCoverId(pick.seedTrack);
     if (_lastCoverKey != heroCover) {
       _lastCoverKey = heroCover;
-      syncDetailAmbience(ref, srv, heroCover, () => mounted);
+      syncDetailAmbience(
+        ref,
+        srv,
+        heroCover,
+        () => mounted,
+        context: context,
+      );
     }
     final totalSecs = tracks.fold<int>(0, (acc, t) => acc + t.duration);
     final durLabel = formatTotalDuration(totalSecs);

@@ -100,13 +100,16 @@ class DesktopIntegrationCoordinator {
     required bool wakeLockEnabled,
     required DiscordRpcConfig discordConfig,
   }) async {
+    final discordChanged = _discordConfig != discordConfig;
     _wakeLockEnabled = wakeLockEnabled;
     _discordConfig = discordConfig;
     if (!_enabled || _disposed) return;
 
     final state = controller.state;
     await _wakeLock.setActive(wakeLockEnabled && state.playing);
-    await _syncDiscord(state, force: true);
+    if (discordChanged) {
+      await _syncDiscord(state, force: true);
+    }
   }
 
   /// Derives Discord Rich Presence session info from the active listening session.

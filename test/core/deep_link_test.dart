@@ -182,5 +182,57 @@ void main() {
       expect(parseDeepLinkString('kikite://track/a%2Fb'), isNull);
       expect(parseDeepLinkString('kikite://play?trackId=..%2Fsecret'), isNull);
     });
+
+    test('parses AcceptInviteDeepLink from custom schemes and http/https URLs', () {
+      final kikiteLink = parseDeepLinkUri(
+        Uri.parse(
+          'kikite://invite?server=https%3A%2F%2Fmusic.example.com&token=tok_abc123',
+        ),
+      );
+      expect(kikiteLink, isA<AcceptInviteDeepLink>());
+      final kInvite = kikiteLink! as AcceptInviteDeepLink;
+      expect(kInvite.token, 'tok_abc123');
+      expect(kInvite.server, 'https://music.example.com');
+      expect(
+        inviteRouteForDeepLink(kInvite),
+        '/invite/tok_abc123?server=https%3A%2F%2Fmusic.example.com',
+      );
+
+      final onzokuLink = parseDeepLinkUri(
+        Uri.parse(
+          'onzoku://invite?server=https%3A%2F%2Fonzoku.example.com%3A4533&token=tok_xyz',
+        ),
+      );
+      expect(onzokuLink, isA<AcceptInviteDeepLink>());
+      final oInvite = onzokuLink! as AcceptInviteDeepLink;
+      expect(oInvite.token, 'tok_xyz');
+      expect(oInvite.server, 'https://onzoku.example.com:4533');
+
+      final httpsLink = parseDeepLinkUri(
+        Uri.parse('https://music.example.com:8443/invite/tok_web99'),
+      );
+      expect(httpsLink, isA<AcceptInviteDeepLink>());
+      final wInvite = httpsLink! as AcceptInviteDeepLink;
+      expect(wInvite.token, 'tok_web99');
+      expect(wInvite.server, 'https://music.example.com:8443');
+
+      final built = buildKikiteInviteDeepLinkUri(
+        token: 'tok_abc123',
+        serverUrl: 'https://music.example.com',
+      );
+      expect(
+        built.toString(),
+        'kikite://invite?server=https%3A%2F%2Fmusic.example.com&token=tok_abc123',
+      );
+      final roundTrip = parseDeepLinkUri(built) as AcceptInviteDeepLink?;
+      expect(roundTrip?.token, 'tok_abc123');
+      expect(roundTrip?.server, 'https://music.example.com');
+
+      // Invalid / path-traversal tokens rejected
+      expect(parseDeepLinkString('kikite://invite'), isNull);
+      expect(parseDeepLinkString('kikite://invite?token='), isNull);
+      expect(parseDeepLinkString('kikite://invite/..'), isNull);
+      expect(parseDeepLinkString('https://music.example.com/invite/..'), isNull);
+    });
   });
 }

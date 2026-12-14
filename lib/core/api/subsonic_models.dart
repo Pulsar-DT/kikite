@@ -471,6 +471,32 @@ class Album {
       songs: songList.whereType<Map<String, dynamic>>().map(Track.fromJson).toList(),
     );
   }
+
+  Map<String, dynamic> toJson() => {
+    'id': id,
+    'name': name,
+    if (artist.isNotEmpty) 'artist': artist,
+    if (artistId.isNotEmpty) 'artistId': artistId,
+    if (artists.isNotEmpty) 'artists': [for (final a in artists) a.toJson()],
+    if (displayArtist.isNotEmpty) 'displayArtist': displayArtist,
+    if (coverArt.isNotEmpty) 'coverArt': coverArt,
+    if (songCount > 0) 'songCount': songCount,
+    if (duration > 0) 'duration': duration,
+    if (year > 0) 'year': year,
+    if (genre.isNotEmpty) 'genre': genre,
+    if (playCount > 0) 'playCount': playCount,
+    if (userRating > 0) 'userRating': userRating,
+    if (starred.isNotEmpty) 'starred': starred,
+    if (releaseDate.isNotEmpty) 'releaseDate': releaseDate,
+    if (originalReleaseDate.isNotEmpty)
+      'originalReleaseDate': originalReleaseDate,
+    if (releaseTypes.isNotEmpty) 'releaseTypes': releaseTypes,
+    if (recordLabels.isNotEmpty) 'recordLabels': recordLabels,
+    if (version.isNotEmpty) 'version': version,
+    if (explicitStatus.isNotEmpty) 'explicitStatus': explicitStatus,
+    if (moods.isNotEmpty) 'moods': moods,
+    if (songs.isNotEmpty) 'song': [for (final s in songs) s.toJson()],
+  };
 }
 
 @immutable
@@ -517,6 +543,17 @@ class Artist {
       albums: albumRaw.whereType<Map<String, dynamic>>().map(Album.fromJson).toList(),
     );
   }
+
+  Map<String, dynamic> toJson() => {
+    'id': id,
+    'name': name,
+    if (albumCount > 0) 'albumCount': albumCount,
+    if (coverArt.isNotEmpty) 'coverArt': coverArt,
+    if (artistImageUrl.isNotEmpty) 'artistImageUrl': artistImageUrl,
+    if (starred.isNotEmpty) 'starred': starred,
+    if (disambiguation.isNotEmpty) 'disambiguation': disambiguation,
+    if (albums.isNotEmpty) 'album': [for (final a in albums) a.toJson()],
+  };
 }
 
 @immutable
@@ -819,6 +856,18 @@ class Playlist {
           .toList(),
     );
   }
+
+  Map<String, dynamic> toJson() => {
+    'id': id,
+    'name': name,
+    if (comment.isNotEmpty) 'comment': comment,
+    if (owner.isNotEmpty) 'owner': owner,
+    if (public) 'public': public,
+    if (songCount > 0) 'songCount': songCount,
+    if (duration > 0) 'duration': duration,
+    if (coverArt.isNotEmpty) 'coverArt': coverArt,
+    if (entries.isNotEmpty) 'entry': [for (final e in entries) e.toJson()],
+  };
 }
 
 @immutable
@@ -854,6 +903,12 @@ class SearchResult {
           .toList(),
     );
   }
+
+  Map<String, dynamic> toJson() => {
+    if (artists.isNotEmpty) 'artist': [for (final a in artists) a.toJson()],
+    if (albums.isNotEmpty) 'album': [for (final a in albums) a.toJson()],
+    if (songs.isNotEmpty) 'song': [for (final s in songs) s.toJson()],
+  };
 }
 
 @immutable

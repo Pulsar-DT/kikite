@@ -1,17 +1,22 @@
 package com.kikite.kikite
 
 import android.Manifest
+import android.app.SearchManager
 import android.content.ComponentName
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
+import android.provider.MediaStore
 import android.view.Display
 import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
+import androidx.core.view.WindowCompat
 import com.ryanheise.audioservice.AudioServiceActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
+import java.util.Collections
+import java.util.WeakHashMap
 
 class MainActivity : AudioServiceActivity() {
     private val deepLinkChannel = "kikite/deeplink"
@@ -22,6 +27,8 @@ class MainActivity : AudioServiceActivity() {
     private var storageFolderPlugin: StorageFolderPlugin? = null
     private var visualizerPlugin: VisualizerPlugin? = null
     private var initialLink: String? = null
+    private var pendingVoiceSearch: String? = null
+    private var activeEngine: FlutterEngine? = null
     private var pendingNearbyWifiResult: MethodChannel.Result? = null
 
     private val launcherAliases = mapOf(
@@ -35,6 +42,7 @@ class MainActivity : AudioServiceActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        WindowCompat.setDecorFitsSystemWindows(window, false)
         enableHighRefreshRate()
     }
 
@@ -63,16 +71,39 @@ class MainActivity : AudioServiceActivity() {
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
-        initialLink = intent?.dataString
+        activeEngine = flutterEngine
+        val dartAlreadyReady = isDartReady(flutterEngine)
+        val launchLink = intent?.dataString
+        val launchVoiceSearch = extractVoiceSearchQuery(intent)
+
         methodChannel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, deepLinkChannel).apply {
             setMethodCallHandler { call, result ->
-                if (call.method == "getInitialLink") {
-                    result.success(initialLink)
-                    initialLink = null
-                } else {
-                    result.notImplemented()
+                when (call.method) {
+                    "getInitialLink" -> {
+                        markDartReady(flutterEngine)
+                        result.success(initialLink)
+                        initialLink = null
+                    }
+                    "getPendingVoiceSearch" -> {
+                        markDartReady(flutterEngine)
+                        result.success(pendingVoiceSearch)
+                        pendingVoiceSearch = null
+                    }
+                    else -> result.notImplemented()
                 }
             }
+        }
+
+        if (dartAlreadyReady) {
+            if (!launchLink.isNullOrEmpty()) {
+                methodChannel?.invokeMethod("onLink", launchLink)
+            }
+            if (!launchVoiceSearch.isNullOrEmpty()) {
+                methodChannel?.invokeMethod("onVoiceSearch", launchVoiceSearch)
+            }
+        } else {
+            initialLink = launchLink
+            pendingVoiceSearch = launchVoiceSearch
         }
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, appIconChannel).setMethodCallHandler { call, result ->
             if (call.method == "setAccentIcon") {
@@ -186,7 +217,44 @@ class MainActivity : AudioServiceActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
-        val link = intent.dataString ?: return
-        methodChannel?.invokeMethod("onLink", link)
+        val engine = activeEngine
+        val ready = engine != null && isDartReady(engine)
+
+        val voiceQuery = extractVoiceSearchQuery(intent)
+        if (!voiceQuery.isNullOrEmpty()) {
+            if (ready && methodChannel != null) {
+                methodChannel?.invokeMethod("onVoiceSearch", voiceQuery)
+            } else {
+                pendingVoiceSearch = voiceQuery
+            }
+        }
+
+        val link = intent.dataString
+        if (!link.isNullOrEmpty()) {
+            if (ready && methodChannel != null) {
+                methodChannel?.invokeMethod("onLink", link)
+            } else {
+                initialLink = link
+            }
+        }
+    }
+
+    private fun extractVoiceSearchQuery(intent: Intent?): String? {
+        if (intent?.action != MediaStore.INTENT_ACTION_MEDIA_PLAY_FROM_SEARCH) {
+            return null
+        }
+        return intent.getStringExtra(SearchManager.QUERY)?.trim()?.takeIf { it.isNotEmpty() }
+    }
+
+    companion object {
+        private val dartReadyEngines: MutableSet<FlutterEngine> =
+            Collections.synchronizedSet(Collections.newSetFromMap(WeakHashMap()))
+
+        private fun isDartReady(engine: FlutterEngine): Boolean =
+            dartReadyEngines.contains(engine)
+
+        private fun markDartReady(engine: FlutterEngine) {
+            dartReadyEngines.add(engine)
+        }
     }
 }

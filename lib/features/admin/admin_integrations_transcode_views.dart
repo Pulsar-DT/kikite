@@ -85,7 +85,12 @@ class _AdminIntegrationsTabState extends State<AdminIntegrationsTab> {
           AdminSectionCard(
             title: 'Scoped user',
             child: DropdownButton<String>(
-              value: widget.selectedUser,
+              value: (widget.selectedUser.isEmpty ||
+                      widget.users.any(
+                        (u) => u.username == widget.selectedUser,
+                      ))
+                  ? widget.selectedUser
+                  : '',
               items: [
                 const DropdownMenuItem(value: '', child: Text('Current admin')),
                 for (final u in widget.users)
@@ -319,7 +324,7 @@ class _AdminTranscodeTabState extends State<AdminTranscodeTab> {
       ),
     );
     final br = int.tryParse(brCtrl.text.trim()) ?? 0;
-    brCtrl.dispose();
+    WidgetsBinding.instance.addPostFrameCallback((_) => brCtrl.dispose());
     if (ok == true) {
       await _runOp(
         () => widget.client.createOnzokuTranscodeProfile(
@@ -346,7 +351,9 @@ class _AdminTranscodeTabState extends State<AdminTranscodeTab> {
             children: [
               if (widget.users.isNotEmpty)
                 DropdownButton<String>(
-                  value: user,
+                  value: widget.users.any((u) => u.username == user)
+                      ? user
+                      : widget.users.first.username,
                   items: [
                     for (final u in widget.users)
                       DropdownMenuItem(
@@ -398,8 +405,10 @@ class _AdminTranscodeTabState extends State<AdminTranscodeTab> {
     );
     final clientName = clientCtrl.text.trim();
     final br = int.tryParse(brCtrl.text.trim()) ?? 0;
-    clientCtrl.dispose();
-    brCtrl.dispose();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      clientCtrl.dispose();
+      brCtrl.dispose();
+    });
     if (ok == true && user.isNotEmpty) {
       await _runOp(
         () => widget.client.setOnzokuTranscodeOverride(

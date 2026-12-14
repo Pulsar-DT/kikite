@@ -281,12 +281,14 @@ class DiscordRpcService {
   // ignore: cancel_subscriptions - cancelled cleanly in disconnect()
   StreamSubscription<Uint8List>? _transportSub;
   Uint8List _rxBuffer = Uint8List(0);
-  Completer<void>? _readyCompleter;
+  Completer<bool>? _readyCompleter;
   String? _connectedClientId;
   DateTime? _lastConnectAttempt;
   bool _connecting = false;
   bool _disposed = false;
   int _nonceSeq = 0;
+  int _updateGeneration = 0;
+  _PendingDiscordUpdate? _pendingUpdate;
   String? _lastSentSignature;
 
   bool get _isWindows => !kIsWeb && (isWindowsOverride ?? Platform.isWindows);
@@ -345,30 +347,15 @@ class DiscordRpcService {
     DiscordSessionInfo? session,
   }) async {
     if (_disposed || kIsWeb) return;
+    final gen = ++_updateGeneration;
     if (!config.enabled) {
+      _pendingUpdate = null;
       await clearPresence();
       await disconnect();
       return;
     }
 
-    if (_connectedClientId != null &&
-        _connectedClientId != config.effectiveClientId) {
-      await disconnect();
-    }
-
-    if (_transport == null) {
-      final ok = await _ensureConnected(config.effectiveClientId);
-      if (!ok) return;
-    }
-
-    final shouldClear =
-        track == null || (!playing && !config.showWhenPaused);
-    if (shouldClear) {
-      await clearPresence();
-      return;
-    }
-
-    final activity = _buildActivityPayload(
+    _pendingUpdate = _PendingDiscordUpdate(
       config: config,
       track: track,
       playing: playing,
@@ -377,7 +364,57 @@ class DiscordRpcService {
       artUrl: artUrl,
       session: session,
     );
-    final sig = jsonEncode(activity);
+
+    if (_connecting) {
+      return;
+    }
+
+    if (_connectedClientId != null &&
+        _connectedClientId != config.effectiveClientId) {
+      await disconnect();
+      if (_disposed || gen != _updateGeneration) return;
+    }
+
+    if (_transport == null) {
+      final ok = await _ensureConnected(config.effectiveClientId);
+      if (!ok || _disposed) return;
+    }
+
+    final latest = _pendingUpdate;
+    if (latest == null || _disposed) return;
+    _pendingUpdate = null;
+
+    if (!latest.config.enabled) {
+      await clearPresence();
+      await disconnect();
+      return;
+    }
+
+    if (_connectedClientId != null &&
+        _connectedClientId != latest.config.effectiveClientId) {
+      await disconnect();
+      if (_disposed) return;
+      final ok = await _ensureConnected(latest.config.effectiveClientId);
+      if (!ok || _disposed) return;
+    }
+
+    final shouldClear =
+        latest.track == null || (!latest.playing && !latest.config.showWhenPaused);
+    if (shouldClear) {
+      await clearPresence();
+      return;
+    }
+
+    final activity = _buildActivityPayload(
+      config: latest.config,
+      track: latest.track!,
+      playing: latest.playing,
+      position: latest.position,
+      duration: latest.duration,
+      artUrl: latest.artUrl,
+      session: latest.session,
+    );
+    final sig = _buildSignature(activity);
     if (sig == _lastSentSignature) return;
     _lastSentSignature = sig;
 
@@ -386,6 +423,25 @@ class DiscordRpcService {
       'args': {'pid': pid, 'activity': activity},
       'nonce': _nextNonce(),
     });
+  }
+
+  static String _buildSignature(Map<String, dynamic> activity) {
+    final ts = activity['timestamps'];
+    if (ts is! Map<String, dynamic>) {
+      return jsonEncode(activity);
+    }
+    final normalized = Map<String, dynamic>.from(activity);
+    final normTs = Map<String, dynamic>.from(ts);
+    final start = normTs['start'];
+    if (start is int) {
+      normTs['start'] = (start / 2000).round();
+    }
+    final end = normTs['end'];
+    if (end is int) {
+      normTs['end'] = (end / 2000).round();
+    }
+    normalized['timestamps'] = normTs;
+    return jsonEncode(normalized);
   }
 
   /// Exposed for unit tests to verify the Discord `SET_ACTIVITY` payload.
@@ -539,7 +595,7 @@ class DiscordRpcService {
           _transport = transport;
           _connectedClientId = clientId;
           _rxBuffer = Uint8List(0);
-          final ready = Completer<void>();
+          final ready = Completer<bool>();
           _readyCompleter = ready;
           // ignore: cancel_subscriptions - cancelled cleanly in disconnect()
           _transportSub = transport.stream.listen(
@@ -554,11 +610,17 @@ class DiscordRpcService {
               'client_id': clientId,
             }),
           );
-          await ready.future.timeout(
+          final readyOk = await ready.future.timeout(
             const Duration(seconds: 2),
-            onTimeout: () {},
+            onTimeout: () => false,
           );
-          return _transport != null;
+          if (readyOk && _transport != null && !_disposed) {
+            return true;
+          }
+          _logDiscordDebug(
+            'Discord IPC READY timed out or closed on $path; trying next candidate',
+          );
+          await disconnect();
         } catch (e) {
           _logDiscordDebug('Discord IPC connection failed on $path: $e');
           await disconnect();
@@ -580,7 +642,7 @@ class DiscordRpcService {
       if (pkt.op == _opFrame &&
           pkt.payload['evt'] == 'READY' &&
           !(_readyCompleter?.isCompleted ?? true)) {
-        _readyCompleter?.complete();
+        _readyCompleter?.complete(true);
       } else if (pkt.op == _opClose) {
         unawaited(disconnect());
       }
@@ -607,7 +669,7 @@ class DiscordRpcService {
     _connectedClientId = null;
     _lastSentSignature = null;
     if (!(_readyCompleter?.isCompleted ?? true)) {
-      _readyCompleter?.complete();
+      _readyCompleter?.complete(false);
     }
     _readyCompleter = null;
     await sub?.cancel();
@@ -623,6 +685,7 @@ class DiscordRpcService {
   /// Permanently shuts down the Discord RPC service.
   Future<void> dispose() async {
     _disposed = true;
+    _pendingUpdate = null;
     await clearPresence();
     await disconnect();
   }
@@ -636,4 +699,24 @@ class DiscordRpcService {
     if (trimmed.length > 128) return '${trimmed.substring(0, 125)}...';
     return trimmed;
   }
+}
+
+class _PendingDiscordUpdate {
+  const _PendingDiscordUpdate({
+    required this.config,
+    required this.track,
+    required this.playing,
+    required this.position,
+    required this.duration,
+    this.artUrl,
+    this.session,
+  });
+
+  final DiscordRpcConfig config;
+  final Track? track;
+  final bool playing;
+  final Duration position;
+  final Duration duration;
+  final String? artUrl;
+  final DiscordSessionInfo? session;
 }

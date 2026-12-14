@@ -98,10 +98,10 @@ void main() {
           overrides: [
             appDatabaseProvider.overrideWithValue(db),
             playerServiceProvider.overrideWithValue(fake),
-            homeFeedProvider.overrideWith(
-              (_) async => const HomeFeedData(recent: [_alb]),
+            homeFeedProvider.overrideWithBuild(
+              (_, _) => const HomeFeedData(recent: [_alb]),
             ),
-            quickPicksProvider.overrideWith((_) async => [pick]),
+            quickPicksProvider.overrideWithBuild((_, _) => [pick]),
             trackLyricsProvider('tr-1').overrideWith((_) async => [lyricsEntry]),
           ],
           child: const KikiteApp(enableSplash: false),
@@ -258,9 +258,9 @@ void main() {
           overrides: [
             appDatabaseProvider.overrideWithValue(db),
             playerServiceProvider.overrideWithValue(fake),
-            homeFeedProvider.overrideWith((_) async => const HomeFeedData()),
-            libraryOverviewProvider.overrideWith(
-              (_) async => const LibraryOverviewData(albums: [_alb]),
+            homeFeedProvider.overrideWithBuild((_, _) => const HomeFeedData()),
+            libraryOverviewProvider.overrideWithBuild(
+              (_, _) => const LibraryOverviewData(albums: [_alb]),
             ),
             uploadSupportedProvider.overrideWith((_) async => false),
           ],

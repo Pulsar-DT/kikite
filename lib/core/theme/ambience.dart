@@ -8,6 +8,10 @@ import 'package:material_ui/material_ui.dart';
 
 import 'tokens.dart';
 
+class _BlurredImageState {
+  bool disposed = false;
+}
+
 /// Dominant cover-art color pair plus optional pre-blurred artwork texture used by [AmbienceBackdrop].
 class AmbiencePalette {
   const AmbiencePalette(
@@ -15,12 +19,40 @@ class AmbiencePalette {
     this.secondary, {
     this.imageUrl,
     this.blurredImage,
-  });
+  }) : _imageState = null;
+
+  AmbiencePalette._managed(
+    this.primary,
+    this.secondary, {
+    this.imageUrl,
+    this.blurredImage,
+  }) : _imageState = blurredImage != null ? _BlurredImageState() : null;
 
   final Color primary;
   final Color secondary;
   final String? imageUrl;
   final ui.Image? blurredImage;
+  final _BlurredImageState? _imageState;
+
+  /// Whether [blurredImage] is non-null and has not been disposed (safe in release builds).
+  bool get hasLiveBlurredImage =>
+      blurredImage != null && !(_imageState?.disposed ?? false);
+
+  /// Safely clones [blurredImage] if it has not been disposed.
+  ui.Image? cloneBlurredImage() {
+    if (!hasLiveBlurredImage) return null;
+    return blurredImage!.clone();
+  }
+
+  /// Disposes [blurredImage] at most once and records disposal for release-mode safety.
+  void disposeBlurredImage() {
+    final state = _imageState;
+    if (state != null) {
+      if (state.disposed) return;
+      state.disposed = true;
+    }
+    blurredImage?.dispose();
+  }
 
   Color controlsColor(bool isLight) {
     final hsl = HSLColor.fromColor(primary);
@@ -46,7 +78,7 @@ class AmbienceExtractor {
   void clear() {
     _inFlight.clear();
     for (final entry in _cache.values) {
-      entry.blurredImage?.dispose();
+      entry.disposeBlurredImage();
     }
     _cache.clear();
   }
@@ -70,13 +102,13 @@ class AmbienceExtractor {
     final existing = _cache.remove(key);
     if (existing != null &&
         !identical(existing.blurredImage, palette.blurredImage)) {
-      existing.blurredImage?.dispose();
+      existing.disposeBlurredImage();
     }
     _cache[key] = palette;
     while (_cache.length > maxEntries) {
       final oldestKey = _cache.keys.first;
       final evicted = _cache.remove(oldestKey);
-      evicted?.blurredImage?.dispose();
+      evicted?.disposeBlurredImage();
     }
   }
 
@@ -165,7 +197,7 @@ class AmbienceExtractor {
         return null;
       }
 
-      final palette = AmbiencePalette(
+      final palette = AmbiencePalette._managed(
         base.primary,
         base.secondary,
         imageUrl: imageUrl,
@@ -436,12 +468,8 @@ class _AmbienceBackdropState extends State<AmbienceBackdrop>
 
   static AmbiencePalette? _ownPalette(AmbiencePalette? source) {
     if (source == null) return null;
-    final img = source.blurredImage;
-    ui.Image? cloned;
-    if (img != null && !img.debugDisposed) {
-      cloned = img.clone();
-    }
-    return AmbiencePalette(
+    final cloned = source.cloneBlurredImage();
+    return AmbiencePalette._managed(
       source.primary,
       source.secondary,
       imageUrl: source.imageUrl,
@@ -450,10 +478,7 @@ class _AmbienceBackdropState extends State<AmbienceBackdrop>
   }
 
   static void _disposePaletteImage(AmbiencePalette? palette) {
-    final img = palette?.blurredImage;
-    if (img != null && !img.debugDisposed) {
-      img.dispose();
-    }
+    palette?.disposeBlurredImage();
   }
 
   static bool _samePalette(AmbiencePalette? a, AmbiencePalette? b) {
@@ -462,6 +487,7 @@ class _AmbienceBackdropState extends State<AmbienceBackdrop>
     return a.primary == b.primary &&
         a.secondary == b.secondary &&
         a.imageUrl == b.imageUrl &&
+        a.hasLiveBlurredImage == b.hasLiveBlurredImage &&
         identical(a.blurredImage, b.blurredImage);
   }
 
@@ -589,8 +615,8 @@ class _BackdropCrossfadePainter extends CustomPainter {
     if (alpha <= 0.001) return;
     switch (style) {
       case AmbienceStyle.blur:
-        final img = p.blurredImage;
-        if (img != null && !img.debugDisposed) {
+        if (p.hasLiveBlurredImage) {
+          final img = p.blurredImage!;
           final src = _coverSrcRect(
             Size(img.width.toDouble(), img.height.toDouble()),
             rect.size,

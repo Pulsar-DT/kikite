@@ -106,8 +106,11 @@ class DesktopWakeLockService {
               '--what=sleep',
               '--who=Kikite',
               '--why=Playing music',
-              'sleep',
-              'infinity',
+              'sh',
+              '-c',
+              'while kill -0 "\$1" 2>/dev/null; do sleep 2; done',
+              '_',
+              '$pid',
             ],
           )
         : (

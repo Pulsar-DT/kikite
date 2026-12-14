@@ -109,7 +109,7 @@ Future<SmartPlaylist?> showSmartPlaylistDialog(
 
   try {
     final saved = await client.saveSmartPlaylist(draft);
-    invalidatePlaylistCaches(ref);
+    invalidatePlaylistCaches(ref, playlistId: saved.id);
     if (context.mounted) {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
@@ -215,8 +215,11 @@ class _SmartPlaylistDialogState extends State<_SmartPlaylistDialog> {
 
   void _removeRow(int index) {
     if (_rows.length <= 1) return;
+    final removed = _rows[index];
     setState(() {
-      final removed = _rows.removeAt(index);
+      _rows.removeAt(index);
+    });
+    WidgetsBinding.instance.addPostFrameCallback((_) {
       removed.dispose();
     });
   }

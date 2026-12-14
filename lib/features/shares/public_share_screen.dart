@@ -11,6 +11,7 @@ import '../../app/providers.dart';
 import '../../core/api/subsonic_auth.dart';
 import '../../core/api/subsonic_client.dart';
 import '../../core/api/subsonic_models.dart';
+import '../../core/audio/playback_controller.dart';
 import '../../core/logging/app_logger.dart';
 import '../../core/theme/haptics.dart';
 import '../../core/theme/tokens.dart';
@@ -59,6 +60,7 @@ class PublicShareScreen extends ConsumerStatefulWidget {
 class _PublicShareScreenState extends ConsumerState<PublicShareScreen> {
   final TextEditingController _passCtrl = TextEditingController();
   late final PublicShareSessionNotifier _shareSessionNotifier;
+  late final PlaybackController _playbackController;
   bool _hasPublishedSession = false;
   bool _loading = true;
   bool _needsPassword = false;
@@ -74,6 +76,7 @@ class _PublicShareScreenState extends ConsumerState<PublicShareScreen> {
   void initState() {
     super.initState();
     _shareSessionNotifier = ref.read(publicShareSessionProvider.notifier);
+    _playbackController = ref.read(playbackControllerProvider);
     _activePassword = (widget.initialPassword ?? '').trim();
     if (_activePassword.isNotEmpty) {
       _passCtrl.text = _activePassword;
@@ -101,15 +104,24 @@ class _PublicShareScreenState extends ConsumerState<PublicShareScreen> {
     _loadSeq++;
     _passCtrl.dispose();
     if (_hasPublishedSession) {
-      final notifier = _shareSessionNotifier;
-      final shareId = widget.shareId;
-      Future.microtask(() {
-        try {
-          notifier.clearSessionIfMatches(shareId);
-        } catch (_) {
-          // Ignore if ProviderContainer was already disposed.
-        }
-      });
+      final shareTrackIds =
+          _share?.entries.map((t) => t.id).toSet() ?? const <String>{};
+      final queueHasShareTrack =
+          shareTrackIds.isNotEmpty &&
+          _playbackController.state.queue.items.any(
+            (item) => shareTrackIds.contains(item.track.id),
+          );
+      if (!queueHasShareTrack) {
+        final notifier = _shareSessionNotifier;
+        final shareId = widget.shareId;
+        Future.microtask(() {
+          try {
+            notifier.clearSessionIfMatches(shareId);
+          } catch (_) {
+            // Ignore if ProviderContainer was already disposed.
+          }
+        });
+      }
     }
     super.dispose();
   }
@@ -219,6 +231,7 @@ class _PublicShareScreenState extends ConsumerState<PublicShareScreen> {
       coverIdOrUrl,
       () => mounted,
       cacheScope: 'share::${widget.shareId}',
+      context: context,
     );
   }
 

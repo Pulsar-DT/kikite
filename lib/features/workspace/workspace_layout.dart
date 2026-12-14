@@ -291,7 +291,8 @@ class WorkspaceTile {
     required int cols,
     required int rows,
   }) {
-    final type = WorkspaceModuleType.fromId(json['type'] as String?);
+    final rawType = json['type'];
+    final type = WorkspaceModuleType.fromId(rawType is String ? rawType : null);
     if (type == null) return null;
     final rawId = json['id'];
     final id = rawId is String && rawId.trim().isNotEmpty
@@ -1174,9 +1175,8 @@ WorkspaceTile snapTileResize(
 }
 
 /// Finds the first non-overlapping slot on the [cols] × [rows] grid for a newly
-/// added [type]. Falls back to minimum span if default span does not fit, and
-/// to `(0, 0)` if the grid is completely full.
-WorkspaceTile findFreeSlot(
+/// added [type], returning `null` if the grid has no free slot even at minimum span.
+WorkspaceTile? tryFindFreeSlot(
   WorkspaceModuleType type,
   List<WorkspaceTile> existing, {
   required String id,
@@ -1212,7 +1212,29 @@ WorkspaceTile findFreeSlot(
       }
     }
   }
+  return null;
+}
 
+/// Finds the first non-overlapping slot on the [cols] × [rows] grid for a newly
+/// added [type]. Falls back to minimum span if default span does not fit, and
+/// to `(0, 0)` if the grid is completely full.
+WorkspaceTile findFreeSlot(
+  WorkspaceModuleType type,
+  List<WorkspaceTile> existing, {
+  required String id,
+  required int cols,
+  required int rows,
+}) {
+  final free = tryFindFreeSlot(
+    type,
+    existing,
+    id: id,
+    cols: cols,
+    rows: rows,
+  );
+  if (free != null) return free;
+  final minC = type.minColSpan.clamp(1, cols);
+  final minR = type.minRowSpan.clamp(1, rows);
   return WorkspaceTile(
     id: id,
     type: type,
@@ -1262,9 +1284,23 @@ class WorkspaceBucketLayout {
   static WorkspaceBucketLayout? fromJsonMap(
     Map<String, dynamic> decoded, {
     required WorkspaceAspectBucket bucket,
+    bool allowEmpty = true,
   }) {
     final rawTiles = decoded['tiles'];
     if (rawTiles is! List) return null;
+
+    final rawPreset = decoded['preset'];
+    final preset = WorkspacePreset.fromId(
+      rawPreset is String ? rawPreset : null,
+    );
+
+    if (rawTiles.isEmpty) {
+      if (!allowEmpty) return null;
+      return WorkspaceBucketLayout(
+        preset: preset,
+        tiles: const <WorkspaceTile>[],
+      );
+    }
 
     final parsed = <WorkspaceTile>[];
     final seenIds = <String>{};
@@ -1285,7 +1321,6 @@ class WorkspaceBucketLayout {
     }
     if (parsed.isEmpty) return null;
 
-    final preset = WorkspacePreset.fromId(decoded['preset'] as String?);
     return WorkspaceBucketLayout(
       preset: preset,
       tiles: List<WorkspaceTile>.unmodifiable(parsed),
@@ -1356,7 +1391,11 @@ WorkspaceBucketLayout? decodeLayoutJson(
   try {
     final decoded = jsonDecode(raw);
     if (decoded is! Map<String, dynamic>) return null;
-    return WorkspaceBucketLayout.fromJsonMap(decoded, bucket: bucket);
+    return WorkspaceBucketLayout.fromJsonMap(
+      decoded,
+      bucket: bucket,
+      allowEmpty: false,
+    );
   } catch (_) {
     return null;
   }
@@ -1483,6 +1522,7 @@ class WorkspaceLayoutNotifier extends Notifier<WorkspaceLayoutState> {
 
   void selectPreset(WorkspaceAspectBucket bucket, WorkspacePreset preset) {
     if (preset == WorkspacePreset.custom) return;
+    _loadGeneration++;
     final next = state.withBucketLayout(
       bucket,
       WorkspaceBucketLayout.preset(preset, bucket),
@@ -1519,6 +1559,7 @@ class WorkspaceLayoutNotifier extends Notifier<WorkspaceLayoutState> {
       rows: bucket.rows,
     );
     if (snapped == current) return;
+    _loadGeneration++;
     final updated = List<WorkspaceTile>.of(currentLayout.tiles);
     updated[idx] = snapped;
     final next = state.withBucketLayout(
@@ -1549,6 +1590,7 @@ class WorkspaceLayoutNotifier extends Notifier<WorkspaceLayoutState> {
       rows: bucket.rows,
     );
     if (snapped == current) return;
+    _loadGeneration++;
     final updated = List<WorkspaceTile>.of(currentLayout.tiles);
     updated[idx] = snapped;
     final next = state.withBucketLayout(
@@ -1560,17 +1602,31 @@ class WorkspaceLayoutNotifier extends Notifier<WorkspaceLayoutState> {
     unawaited(_persist(next));
   }
 
-  void addModule(WorkspaceAspectBucket bucket, WorkspaceModuleType type) {
+  bool addModule(
+    WorkspaceAspectBucket bucket,
+    WorkspaceModuleType type, {
+    bool requireFreeSlot = false,
+  }) {
     final currentLayout = state.layoutFor(bucket);
     final id =
         '${type.name}_${DateTime.now().microsecondsSinceEpoch}_${_idCounter++}';
-    final tile = findFreeSlot(
-      type,
-      currentLayout.tiles,
-      id: id,
-      cols: bucket.cols,
-      rows: bucket.rows,
-    );
+    final tile = requireFreeSlot
+        ? tryFindFreeSlot(
+            type,
+            currentLayout.tiles,
+            id: id,
+            cols: bucket.cols,
+            rows: bucket.rows,
+          )
+        : findFreeSlot(
+            type,
+            currentLayout.tiles,
+            id: id,
+            cols: bucket.cols,
+            rows: bucket.rows,
+          );
+    if (tile == null) return false;
+    _loadGeneration++;
     final updated = <WorkspaceTile>[...currentLayout.tiles, tile];
     final next = state.withBucketLayout(
       bucket,
@@ -1579,12 +1635,14 @@ class WorkspaceLayoutNotifier extends Notifier<WorkspaceLayoutState> {
     );
     state = next;
     unawaited(_persist(next));
+    return true;
   }
 
   void removeTile(WorkspaceAspectBucket bucket, String tileId) {
     final currentLayout = state.layoutFor(bucket);
     final updated = currentLayout.tiles.where((t) => t.id != tileId).toList();
     if (updated.length == currentLayout.tiles.length) return;
+    _loadGeneration++;
     final next = state.withBucketLayout(
       bucket,
       WorkspaceBucketLayout(preset: WorkspacePreset.custom, tiles: updated),
@@ -1597,6 +1655,7 @@ class WorkspaceLayoutNotifier extends Notifier<WorkspaceLayoutState> {
   bool importJson(WorkspaceAspectBucket bucket, String raw) {
     final decoded = decodeLayoutJson(raw, bucket: bucket);
     if (decoded == null) return false;
+    _loadGeneration++;
     final next = state.withBucketLayout(
       bucket,
       decoded.copyWith(preset: WorkspacePreset.custom),

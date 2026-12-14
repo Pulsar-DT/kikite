@@ -126,10 +126,21 @@ class _KikiteAppState extends ConsumerState<KikiteApp> {
       onHide: _flushQueueOnLifecycle,
       onDetach: _flushQueueOnLifecycle,
       onExitRequested: () async {
-        await ref
-            .read(playbackControllerProvider)
-            .syncQueueToServer()
-            .timeout(const Duration(seconds: 2), onTimeout: () => false);
+        await Future.wait([
+          ref
+              .read(settingsProvider.notifier)
+              .flushPendingSync()
+              .timeout(const Duration(seconds: 2), onTimeout: () {}),
+          ref
+              .read(playbackControllerProvider)
+              .syncQueueToServer()
+              .timeout(const Duration(seconds: 2), onTimeout: () => false),
+          if (ref.read(enableDesktopIntegrationsProvider))
+            ref
+                .read(desktopCoordinatorProvider)
+                .dispose()
+                .timeout(const Duration(seconds: 2), onTimeout: () {}),
+        ]);
         return AppExitResponse.exit;
       },
     );
@@ -140,6 +151,7 @@ class _KikiteAppState extends ConsumerState<KikiteApp> {
   JoinSessionDeepLink? _pendingSessionDeepLink;
   AddServerDeepLink? _pendingApiKeyDeepLink;
   PlayTrackDeepLink? _pendingPlayTrackDeepLink;
+  String? _pendingVoiceSearchQuery;
 
   void _bindDeepLinks() {
     if (kIsWeb) {
@@ -165,9 +177,14 @@ class _KikiteAppState extends ConsumerState<KikiteApp> {
     _deepLinkChannel.setMethodCallHandler((call) async {
       if (call.method == 'onLink' && call.arguments is String) {
         _handleDeepLinkString(call.arguments as String);
+      } else if (call.method == 'onVoiceSearch' && call.arguments is String) {
+        _handleVoiceSearchQuery(call.arguments as String);
       }
     });
-    if (Platform.isAndroid || Platform.isIOS || Platform.isMacOS) {
+    if (Platform.isAndroid ||
+        Platform.isIOS ||
+        Platform.isMacOS ||
+        Platform.isWindows) {
       unawaited(
         _deepLinkChannel
             .invokeMethod<String>('getInitialLink')
@@ -180,6 +197,41 @@ class _KikiteAppState extends ConsumerState<KikiteApp> {
             })
             .catchError((_) {}),
       );
+    }
+    if (Platform.isAndroid) {
+      unawaited(
+        _deepLinkChannel
+            .invokeMethod<String>('getPendingVoiceSearch')
+            .then((query) {
+              if (query != null && query.trim().isNotEmpty) {
+                WidgetsBinding.instance.addPostFrameCallback((_) {
+                  _handleVoiceSearchQuery(query);
+                });
+              }
+            })
+            .catchError((_) {}),
+      );
+    }
+  }
+
+  void _handleVoiceSearchQuery(String rawQuery) {
+    final query = rawQuery.trim();
+    if (query.isEmpty || !mounted) return;
+    final srvState = ref.read(serversProvider);
+    if (!srvState.loaded) {
+      _pendingVoiceSearchQuery = query;
+      return;
+    }
+    _pendingVoiceSearchQuery = null;
+    final delegate = MobileAudioPlayerService.sharedBrowseDelegate;
+    if (delegate != null) {
+      unawaited(delegate.playFromSearch(query));
+      return;
+    }
+    if (srvState.servers.isNotEmpty) {
+      ref
+          .read(routerProvider)
+          .go('/search?q=${Uri.encodeQueryComponent(query)}');
     }
   }
 
@@ -195,8 +247,9 @@ class _KikiteAppState extends ConsumerState<KikiteApp> {
     final srvState = ref.read(serversProvider);
     switch (action) {
       case NavigateRouteDeepLink(:final route):
-        final isShare = route.startsWith('/share/');
-        if (!srvState.loaded || (srvState.servers.isEmpty && !isShare)) {
+        final isPublic =
+            route.startsWith('/share/') || route.startsWith('/invite/');
+        if (!srvState.loaded || (srvState.servers.isEmpty && !isPublic)) {
           _pendingDeepLinkRoute = route;
           return;
         }
@@ -207,7 +260,7 @@ class _KikiteAppState extends ConsumerState<KikiteApp> {
         if (!locked) {
           if (action.hasApiKey) {
             final dialogCtx = rootNavigatorKey.currentContext;
-            if (dialogCtx == null || !dialogCtx.mounted) {
+            if (!srvState.loaded || dialogCtx == null || !dialogCtx.mounted) {
               _pendingApiKeyDeepLink = action;
               return;
             }
@@ -241,6 +294,10 @@ class _KikiteAppState extends ConsumerState<KikiteApp> {
         }
         _pendingPlayTrackDeepLink = null;
         unawaited(_handlePlayTrackDeepLink(action));
+      case AcceptInviteDeepLink():
+        final route = inviteRouteForDeepLink(action);
+        _pendingDeepLinkRoute = null;
+        router.go(route);
     }
   }
 
@@ -338,6 +395,7 @@ class _KikiteAppState extends ConsumerState<KikiteApp> {
   }
 
   void _flushQueueOnLifecycle() {
+    unawaited(ref.read(settingsProvider.notifier).flushPendingSync());
     unawaited(ref.read(playbackControllerProvider).syncQueueToServer());
   }
 
@@ -488,7 +546,9 @@ class _KikiteAppState extends ConsumerState<KikiteApp> {
       final pending = _pendingDeepLinkRoute;
       if (pending != null &&
           next.loaded &&
-          (next.servers.isNotEmpty || pending.startsWith('/share/'))) {
+          (next.servers.isNotEmpty ||
+              pending.startsWith('/share/') ||
+              pending.startsWith('/invite/'))) {
         _pendingDeepLinkRoute = null;
         WidgetsBinding.instance.addPostFrameCallback((_) {
           if (mounted) {
@@ -520,6 +580,15 @@ class _KikiteAppState extends ConsumerState<KikiteApp> {
         WidgetsBinding.instance.addPostFrameCallback((_) {
           if (mounted) {
             unawaited(_handlePlayTrackDeepLink(pendingPlayTrack));
+          }
+        });
+      }
+      final pendingVoiceSearch = _pendingVoiceSearchQuery;
+      if (pendingVoiceSearch != null && next.loaded) {
+        _pendingVoiceSearchQuery = null;
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted) {
+            _handleVoiceSearchQuery(pendingVoiceSearch);
           }
         });
       }

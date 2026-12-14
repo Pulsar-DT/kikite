@@ -15,6 +15,7 @@ import '../sessions/shared_session_models.dart';
 import '../web/web_audio_preload.dart';
 import 'crossfade_engine.dart';
 import 'equalizer.dart';
+import 'mobile_audio_player_service.dart';
 import 'playback_quality.dart';
 import 'player_service.dart';
 import 'queue_engine.dart';
@@ -161,11 +162,22 @@ class PlaybackController {
        _queueEngine = queueEngine ?? QueueEngine(),
        _scrobbleTracker = scrobbleTracker ?? ScrobbleTracker() {
     _bindStreams();
-    _player.bindMediaControls(
-      onNext: () => next(),
-      onPrevious: () => previous(),
-      onSeekBeforeOffset: _handleSeekBeforeOffset,
-    );
+    if (_player is MobileAudioPlayerService) {
+      _player.bindMediaControls(
+        onPlay: _handleMediaPlay,
+        onPause: () => pause(),
+        onSeek: (pos) => seek(pos),
+        onNext: () => next(),
+        onPrevious: () => previous(),
+        onSeekBeforeOffset: _handleSeekBeforeOffset,
+      );
+    } else {
+      _player.bindMediaControls(
+        onNext: () => next(),
+        onPrevious: () => previous(),
+        onSeekBeforeOffset: _handleSeekBeforeOffset,
+      );
+    }
   }
 
   static bool _defaultFalse() => false;
@@ -364,7 +376,9 @@ class PlaybackController {
   Duration _stallLastPos = Duration.zero;
   SharedSessionController? _sharedSession;
   StreamSubscription<SharedSessionState>? _sharedSessionSub;
-  bool _applyingSharedSession = false;
+  int _applyingSharedSessionDepth = 0;
+  bool get _applyingSharedSession => _applyingSharedSessionDepth > 0;
+  bool _inForeignSharedSession = false;
   Timer? _remoteSessionPosTimer;
   Timer? _sharedSessionDriftTimer;
   Timer? _postStartDriftTimer;
@@ -378,6 +392,73 @@ class PlaybackController {
   bool get _isRemoteSessionControlling =>
       _sharedSession?.state.isRemoteControlling == true;
   bool get _inSharedSession => _sharedSession?.state.isInSession == true;
+  bool get _canControlSharedPlayback =>
+      !_inSharedSession ||
+      _applyingSharedSession ||
+      (_sharedSession?.state.canControlPlayback ?? true);
+  bool get _canEditSharedQueue =>
+      !_inSharedSession ||
+      _applyingSharedSession ||
+      (_sharedSession?.state.canEditQueue ?? true);
+
+  /// Updates the `starred` state of any matching track in the active queue
+  /// so external surfaces (CarPlay, Android Auto, player UI) reflect toggles
+  /// without reloading playback.
+  void updateTrackStarred(String trackId, bool starred) {
+    if (_disposed || trackId.isEmpty) return;
+    var changed = false;
+    Track updateTrack(Track t) {
+      if (t.id != trackId) return t;
+      final nextStarred = starred
+          ? (t.starred.isNotEmpty
+                ? t.starred
+                : DateTime.now().toUtc().toIso8601String())
+          : '';
+      if (nextStarred == t.starred) return t;
+      changed = true;
+      return Track(
+        id: t.id,
+        title: t.title,
+        artist: t.artist,
+        artistId: t.artistId,
+        artists: t.artists,
+        displayArtist: t.displayArtist,
+        album: t.album,
+        albumId: t.albumId,
+        coverArt: t.coverArt,
+        duration: t.duration,
+        track: t.track,
+        discNumber: t.discNumber,
+        year: t.year,
+        genre: t.genre,
+        bitRate: t.bitRate,
+        suffix: t.suffix,
+        size: t.size,
+        playCount: t.playCount,
+        starred: nextStarred,
+        moods: t.moods,
+        replayGain: t.replayGain,
+      );
+    }
+
+    final nextItems = [
+      for (final item in _state.queue.items)
+        QueueItem(uid: item.uid, track: updateTrack(item.track)),
+    ];
+    final nextOriginal = [
+      for (final item in _state.queue.originalItems)
+        QueueItem(uid: item.uid, track: updateTrack(item.track)),
+    ];
+    if (!changed) return;
+    _emit(
+      _state.copyWith(
+        queue: _state.queue.copyWith(
+          items: List<QueueItem>.unmodifiable(nextItems),
+          originalItems: List<QueueItem>.unmodifiable(nextOriginal),
+        ),
+      ),
+    );
+  }
 
   /// Attaches or detaches the [SharedSessionController] for bidirectional
   /// session sync and remote-control mode.
@@ -389,6 +470,7 @@ class PlaybackController {
     _remoteSessionPosTimer?.cancel();
     _remoteSessionPosTimer = null;
     _cancelSharedSessionDriftTimers();
+    _inForeignSharedSession = false;
     _sharedSession = session;
     session?.bindPlaybackBridge(
       onApplyRemoteSession: _applySharedSessionState,
@@ -800,7 +882,11 @@ class PlaybackController {
           _castQueueDirtyForLocal = false;
         }
       } else {
-        await _player.jumpToIndex(clampedIdx);
+        if (_player is MobileAudioPlayerService) {
+          await _player.jumpToIndex(clampedIdx, play: resumePlay);
+        } else {
+          await _player.jumpToIndex(clampedIdx);
+        }
       }
       await _player.setRepeatMode(nextQueue.repeatMode);
       if (position > Duration.zero) {
@@ -842,6 +928,7 @@ class PlaybackController {
     required bool cancelActiveMix,
   }) async {
     if (tracks.isEmpty) return;
+    if (!_canEditSharedQueue) return;
     _sharedSession?.cacheTracks(tracks);
     if (_isRemoteSessionControlling && !_applyingSharedSession) {
       final rawRemote = _queueEngine.replaceQueue(
@@ -981,8 +1068,35 @@ class PlaybackController {
   Future<void> playTrack(Track track, {bool autoPlay = true}) =>
       playTracks([track], autoPlay: autoPlay);
 
+  Future<void> _handleMediaPlay() async {
+    if (!_state.hasTrack) return;
+    if (!_canControlSharedPlayback) return;
+    if (_isRemoteSessionControlling && !_applyingSharedSession) {
+      await _sharedSession!.sendCommand('play', applyResponse: true);
+      return;
+    }
+    if (_isCasting) {
+      await _cast!.play();
+      return;
+    }
+    if (!_applyingSharedSession) {
+      _cancelScheduledPlay();
+    }
+    await _player.play();
+    if (_inSharedSession && !_applyingSharedSession) {
+      unawaited(_sharedSession!.sendCommand('play'));
+    } else if (!_applyingSharedSession) {
+      _syncLocalPlayStartToSession(
+        _state.queue,
+        playing: true,
+        position: _state.position,
+      );
+    }
+  }
+
   Future<void> togglePlayPause() async {
     if (!_state.hasTrack) return;
+    if (!_canControlSharedPlayback) return;
     if (_isRemoteSessionControlling && !_applyingSharedSession) {
       await _sharedSession!.sendCommand(
         _state.playing ? 'pause' : 'play',
@@ -1026,6 +1140,7 @@ class PlaybackController {
 
   /// Pauses active playback on either the Cast receiver or the local player.
   Future<void> pause() async {
+    if (!_canControlSharedPlayback) return;
     if (_isRemoteSessionControlling && !_applyingSharedSession) {
       await _sharedSession!.sendCommand('pause', applyResponse: true);
       return;
@@ -1048,6 +1163,7 @@ class PlaybackController {
 
   Future<void> seek(Duration position) async {
     if (!_state.hasTrack) return;
+    if (!_canControlSharedPlayback) return;
     if (_isRemoteSessionControlling && !_applyingSharedSession) {
       final clampedRemote = position < Duration.zero
           ? Duration.zero
@@ -1100,6 +1216,7 @@ class PlaybackController {
   }
 
   Future<void> next({bool autoAdvance = false, bool clearError = true}) async {
+    if (!_canControlSharedPlayback) return;
     if (_isRemoteSessionControlling && !_applyingSharedSession) {
       await _sharedSession!.sendCommand('next', applyResponse: true);
       return;
@@ -1144,6 +1261,7 @@ class PlaybackController {
   }
 
   Future<void> previous() async {
+    if (!_canControlSharedPlayback) return;
     if (_isRemoteSessionControlling && !_applyingSharedSession) {
       await _sharedSession!.sendCommand('previous', applyResponse: true);
       return;
@@ -1165,6 +1283,7 @@ class PlaybackController {
   }
 
   Future<void> jumpToQueueIndex(int index) async {
+    if (!_canControlSharedPlayback) return;
     if (_isRemoteSessionControlling && !_applyingSharedSession) {
       await _sharedSession!.sendCommand(
         'jump',
@@ -1193,6 +1312,7 @@ class PlaybackController {
 
   /// Adds [tracks] at the end of the queue without interrupting playback.
   Future<void> addToQueue(List<Track> tracks) async {
+    if (!_canEditSharedQueue) return;
     _sharedSession?.cacheTracks(tracks);
     if (_isRemoteSessionControlling && !_applyingSharedSession) {
       if (tracks.isEmpty) return;
@@ -1268,6 +1388,7 @@ class PlaybackController {
 
   /// Inserts [tracks] immediately after the current track without interrupting active playback.
   Future<void> playNext(List<Track> tracks) async {
+    if (!_canEditSharedQueue) return;
     _sharedSession?.cacheTracks(tracks);
     if (_isRemoteSessionControlling && !_applyingSharedSession) {
       if (tracks.isEmpty) return;
@@ -1349,6 +1470,7 @@ class PlaybackController {
 
   /// Removes item at [index] without disturbing other playing tracks.
   Future<void> removeQueueItem(int index) async {
+    if (!_canEditSharedQueue) return;
     if (_isRemoteSessionControlling && !_applyingSharedSession) {
       await _sharedSession!.sendCommand(
         'removeAt',
@@ -1388,6 +1510,9 @@ class PlaybackController {
       }
       _localPlayerHasQueue = false;
       await _player.stop();
+      if (_inSharedSession && !_applyingSharedSession) {
+        unawaited(_sharedSession!.sendCommand('removeAt', index: index));
+      }
       return;
     }
 
@@ -1424,15 +1549,16 @@ class PlaybackController {
     }
   }
 
-  /// Reorders a queue entry (`ReorderableListView` semantics) without interrupting active playback.
+  /// Reorders a queue entry to final target index [newIndex] without interrupting active playback.
   Future<void> reorderQueue(int oldIndex, int newIndex) async {
+    if (!_canEditSharedQueue) return;
     if (_isRemoteSessionControlling && !_applyingSharedSession) {
-      var target = newIndex;
-      if (oldIndex < target) target -= 1;
+      final maxIdx = _state.queue.items.length - 1;
+      if (maxIdx < 0) return;
       await _sharedSession!.sendCommand(
         'move',
         fromIndex: oldIndex,
-        toIndex: target,
+        toIndex: newIndex.clamp(0, maxIdx),
         applyResponse: true,
       );
       return;
@@ -1453,13 +1579,11 @@ class PlaybackController {
     );
     await _syncReplayGain();
     if (_inSharedSession && !_applyingSharedSession) {
-      var target = newIndex;
-      if (oldIndex < target) target -= 1;
       unawaited(
         _sharedSession!.sendCommand(
           'move',
           fromIndex: oldIndex,
-          toIndex: target.clamp(0, res.state.items.length - 1),
+          toIndex: newIndex.clamp(0, res.state.items.length - 1),
         ),
       );
     }
@@ -1467,6 +1591,7 @@ class PlaybackController {
 
   /// Clears everything after the current track without interrupting playback.
   Future<void> clearUpNext() async {
+    if (!_canEditSharedQueue) return;
     if (_isRemoteSessionControlling && !_applyingSharedSession) {
       final kept = _queueEngine.clearUpNext(_state.queue).state;
       await _sharedSession!.sendCommand(
@@ -1510,6 +1635,7 @@ class PlaybackController {
 
   /// Toggles shuffle while keeping the currently playing track uninterrupted.
   Future<void> toggleShuffle() async {
+    if (!_canControlSharedPlayback) return;
     if (_isRemoteSessionControlling && !_applyingSharedSession) {
       await _sharedSession!.sendCommand(
         'setShuffle',
@@ -1600,6 +1726,7 @@ class PlaybackController {
   }
 
   Future<void> cycleRepeatMode() async {
+    if (!_canControlSharedPlayback) return;
     final nextMode = _state.queue.repeatMode.next;
     if (_isRemoteSessionControlling && !_applyingSharedSession) {
       await _sharedSession!.sendCommand(
@@ -2159,8 +2286,12 @@ class PlaybackController {
     if (_preResolvedNextUids.contains(nextItem.uid)) return;
     _preResolvedNextUids.add(nextItem.uid);
 
+    final prevQuality = _resolvedQualityByUid[nextItem.uid];
     final src = _buildSource(nextItem);
     if (src != null) {
+      if (prevQuality != null && prevQuality == src.quality) {
+        return;
+      }
       await _runSuppressedIndexSync(() => _player.replaceSourceAt(nextIdx, src));
     }
   }
@@ -2869,10 +3000,18 @@ class PlaybackController {
   }) async {
     final client = _getClient();
     if (client == null) return false;
-    if (_sharedSession?.state.session != null ||
+    final sessState = _sharedSession?.state;
+    final sess = sessState?.session;
+    final isNonSoloSharedSession =
+        sess != null &&
+        (!sessState!.isOwner ||
+            sess.isFederated ||
+            sessState.isRemoteControlling ||
+            sess.totalListenerCount > 1);
+    if (isNonSoloSharedSession ||
         _state.queue.items.any((item) => item.track.id.startsWith('fed:'))) {
       // Never overwrite the user's personal server playQueue with a
-      // listen-along session queue (local or federated).
+      // listen-along, remote-controlled, federated, or multi-device session queue.
       return false;
     }
     final getPublicStreamUrl = _getPublicStreamUrl;
@@ -3119,6 +3258,7 @@ class PlaybackController {
       return;
     }
     if (_retryCount >= _maxRetries) {
+      unawaited(_handlePlaybackError('Stream stalled while buffering'));
       return;
     }
     final stallPos = _state.position;
@@ -3274,16 +3414,22 @@ class PlaybackController {
       return;
     }
     _scheduledPlayRev = 0;
-    _applyingSharedSession = true;
+    _applyingSharedSessionDepth++;
     try {
       await _player.play();
+      if (_disposed ||
+          !_inSharedSession ||
+          _latestAppliedSessionId != session.id ||
+          _latestAppliedSessionRev > session.revision) {
+        return;
+      }
       _schedulePostStartDriftCheck();
       if (kIsWeb && (_sharedSession?.state.shouldShowStatusStrip == true)) {
         _preloadNextWebTrack();
       }
       _syncSharedSessionDriftTimer(playing: true, isOutputActive: true);
     } finally {
-      _applyingSharedSession = false;
+      _applyingSharedSessionDepth--;
     }
   }
 
@@ -3374,11 +3520,11 @@ class PlaybackController {
             const Duration(milliseconds: 2500);
     if (driftMs > 280 && cooldownElapsed) {
       _lastDriftSeekAt = now;
-      _applyingSharedSession = true;
+      _applyingSharedSessionDepth++;
       try {
         await _player.seek(targetPos);
       } finally {
-        _applyingSharedSession = false;
+        _applyingSharedSessionDepth--;
       }
     }
   }
@@ -3395,7 +3541,11 @@ class PlaybackController {
     _cancelScheduledPlay();
     _latestAppliedSessionId = session.id;
     _latestAppliedSessionRev = session.revision;
-    _applyingSharedSession = true;
+    final sessState = _sharedSession?.state;
+    if (sessState != null) {
+      _inForeignSharedSession = !sessState.isOwner || session.isFederated;
+    }
+    _applyingSharedSessionDepth++;
     try {
       await _syncSessionPlaybackSpeedLock();
       final serverNow =
@@ -3405,7 +3555,7 @@ class PlaybackController {
           isOutputActive &&
           session.playing &&
           waitMs > 15 &&
-          waitMs <= 2500;
+          waitMs <= 5000;
       final repeatMode = _repeatModeFromWire(session.repeatMode);
       final rawPos = Duration(
         milliseconds: session.livePositionMs(serverNow),
@@ -3704,7 +3854,7 @@ class PlaybackController {
         isOutputActive: true,
       );
     } finally {
-      _applyingSharedSession = false;
+      _applyingSharedSessionDepth--;
     }
   }
 
@@ -3712,8 +3862,29 @@ class PlaybackController {
     _remoteSessionPosTimer?.cancel();
     _remoteSessionPosTimer = null;
     _cancelSharedSessionDriftTimers();
+    final wasForeign = _inForeignSharedSession;
+    _inForeignSharedSession = false;
     if (_disposed) return;
-    if (!_player.playing && _state.playing) {
+    if (wasForeign) {
+      _queueSyncTimer?.cancel();
+      _queueSyncTimer = null;
+      _queueDirtyForServerSync = false;
+      _resolvedQualityByUid.clear();
+      _preResolvedNextUids.clear();
+      _localPlayerHasQueue = false;
+      unawaited(_player.stop());
+      _emit(
+        _state.copyWith(
+          queue: const QueueState(),
+          playing: false,
+          buffering: false,
+          position: Duration.zero,
+          buffer: Duration.zero,
+          duration: Duration.zero,
+          clearEffectiveQuality: true,
+        ),
+      );
+    } else if (!_player.playing && _state.playing) {
       _emit(_state.copyWith(playing: false));
     }
     unawaited(_syncSessionPlaybackSpeedLock());

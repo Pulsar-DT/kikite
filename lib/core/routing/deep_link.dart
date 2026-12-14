@@ -95,6 +95,38 @@ class PlayTrackDeepLink extends DeepLinkAction {
   final bool autoPlay;
 }
 
+class AcceptInviteDeepLink extends DeepLinkAction {
+  const AcceptInviteDeepLink({required this.token, this.server});
+  final String token;
+  final String? server;
+}
+
+bool _isValidInviteToken(String raw) {
+  if (raw.isEmpty ||
+      raw == '.' ||
+      raw == '..' ||
+      raw.contains('..') ||
+      raw.contains('/') ||
+      raw.contains(r'\') ||
+      raw.contains(RegExp(r'\s'))) {
+    return false;
+  }
+  return true;
+}
+
+String? _validHttpServerUrl(String? raw) {
+  final trimmed = raw?.trim();
+  if (trimmed == null || trimmed.isEmpty) return null;
+  final parsed = Uri.tryParse(trimmed);
+  if (parsed == null ||
+      (parsed.scheme != 'http' && parsed.scheme != 'https') ||
+      parsed.host.isEmpty ||
+      parsed.userInfo.isNotEmpty) {
+    return null;
+  }
+  return trimmed;
+}
+
 /// Parses incoming `kikite://` / `kikitedev://` / `onzoku://` /
 /// `onzokudev://` URIs, as well as Web `https://host/?deeplink=...` wrappers,
 /// into in-app navigation targets.
@@ -120,8 +152,9 @@ DeepLinkAction? parseDeepLinkUri(Uri uri, {int depth = 0}) {
         segments.first == 'share' &&
         uri.host.isNotEmpty &&
         uri.userInfo.isEmpty) {
-      final rawShareId = segments[1];
-      if (rawShareId == '.' ||
+      final rawShareId = segments[1].trim();
+      if (rawShareId.isEmpty ||
+          rawShareId == '.' ||
           rawShareId == '..' ||
           rawShareId.contains('/') ||
           rawShareId.contains(r'\')) {
@@ -143,6 +176,49 @@ DeepLinkAction? parseDeepLinkUri(Uri uri, {int depth = 0}) {
           queryParameters: qp.isEmpty ? null : qp,
         ).toString(),
       );
+    }
+    if (segments.length >= 2 &&
+        segments.first == 'session' &&
+        uri.host.isNotEmpty &&
+        uri.userInfo.isEmpty) {
+      final rawCode = segments[1].trim().toUpperCase();
+      if (rawCode.isEmpty || !RegExp(r'^[A-Z0-9]{4,16}$').hasMatch(rawCode)) {
+        return null;
+      }
+      final serverOrigin = Uri(
+        scheme: scheme,
+        host: uri.host,
+        port: uri.hasPort ? uri.port : null,
+      ).toString();
+      final rawServer = uri.queryParameters['server']?.trim();
+      var validServer = serverOrigin;
+      if (rawServer != null && rawServer.isNotEmpty) {
+        final parsedServer = Uri.tryParse(rawServer);
+        if (parsedServer != null &&
+            (parsedServer.scheme == 'http' || parsedServer.scheme == 'https') &&
+            parsedServer.host.isNotEmpty &&
+            parsedServer.userInfo.isEmpty) {
+          validServer = rawServer;
+        }
+      }
+      return JoinSessionDeepLink(code: rawCode, server: validServer);
+    }
+    if (segments.length >= 2 &&
+        segments.first == 'invite' &&
+        uri.host.isNotEmpty &&
+        uri.userInfo.isEmpty) {
+      final rawToken = segments[1].trim();
+      if (!_isValidInviteToken(rawToken)) {
+        return null;
+      }
+      final serverOrigin = Uri(
+        scheme: scheme,
+        host: uri.host,
+        port: uri.hasPort ? uri.port : null,
+      ).toString();
+      final validServer =
+          _validHttpServerUrl(uri.queryParameters['server']) ?? serverOrigin;
+      return AcceptInviteDeepLink(token: rawToken, server: validServer);
     }
     return null;
   }
@@ -288,7 +364,15 @@ DeepLinkAction? parseDeepLinkUri(Uri uri, {int depth = 0}) {
       );
     case 'share':
       if (segments.isNotEmpty) {
-        final shareId = Uri.encodeComponent(segments.first);
+        final rawShareId = segments.first.trim();
+        if (rawShareId.isEmpty ||
+            rawShareId == '.' ||
+            rawShareId == '..' ||
+            rawShareId.contains('/') ||
+            rawShareId.contains(r'\')) {
+          return null;
+        }
+        final shareId = Uri.encodeComponent(rawShareId);
         return NavigateRouteDeepLink(
           Uri(
             path: '/share/$shareId',
@@ -298,6 +382,20 @@ DeepLinkAction? parseDeepLinkUri(Uri uri, {int depth = 0}) {
         );
       }
       return null;
+    case 'invite':
+      if (uri.path.contains('..') || segments.length > 1) {
+        return null;
+      }
+      final rawToken =
+          (segments.isNotEmpty
+                  ? segments.first
+                  : (uri.queryParameters['token'] ?? ''))
+              .trim();
+      if (!_isValidInviteToken(rawToken)) {
+        return null;
+      }
+      final validServer = _validHttpServerUrl(uri.queryParameters['server']);
+      return AcceptInviteDeepLink(token: rawToken, server: validServer);
     default:
       return null;
   }
@@ -373,6 +471,38 @@ Uri buildKikiteAddServerDeepLinkUri({
     host: 'add-server',
     queryParameters: qp,
   );
+}
+
+/// Builds a `kikite://invite?server=...&token=...` deep link for one-time
+/// account setup or password reset links.
+Uri buildKikiteInviteDeepLinkUri({
+  required String token,
+  String? serverUrl,
+  bool dev = false,
+}) {
+  final scheme = dev ? 'kikitedev' : 'kikite';
+  final cleanServer = serverUrl?.trim() ?? '';
+  return Uri(
+    scheme: scheme,
+    host: 'invite',
+    queryParameters: {
+      if (cleanServer.isNotEmpty) 'server': cleanServer,
+      'token': token.trim(),
+    },
+  );
+}
+
+/// Builds the in-app GoRouter location `/invite/<token>?server=...` for an
+/// [AcceptInviteDeepLink].
+String inviteRouteForDeepLink(AcceptInviteDeepLink action) {
+  final encodedToken = Uri.encodeComponent(action.token);
+  final server = action.server?.trim();
+  return Uri(
+    path: '/invite/$encodedToken',
+    queryParameters: (server != null && server.isNotEmpty)
+        ? {'server': server}
+        : null,
+  ).toString();
 }
 
 /// Builds a lightweight [ServerConfig] prefill from an [AddServerDeepLink].

@@ -183,10 +183,14 @@ Win32Window::MessageHandler(HWND hwnd,
       if (wparam == TRUE && frameless_ && !fullscreen_) {
         if (IsZoomed(hwnd)) {
           auto* params = reinterpret_cast<NCCALCSIZE_PARAMS*>(lparam);
-          const int frame_x = GetSystemMetrics(SM_CXSIZEFRAME) +
-                              GetSystemMetrics(SM_CXPADDEDBORDER);
-          const int frame_y = GetSystemMetrics(SM_CYSIZEFRAME) +
-                              GetSystemMetrics(SM_CXPADDEDBORDER);
+          const UINT dpi = GetDpiForWindow(hwnd);
+          const UINT effective_dpi = dpi != 0 ? dpi : 96;
+          const int padded =
+              GetSystemMetricsForDpi(SM_CXPADDEDBORDER, effective_dpi);
+          const int frame_x =
+              GetSystemMetricsForDpi(SM_CXSIZEFRAME, effective_dpi) + padded;
+          const int frame_y =
+              GetSystemMetricsForDpi(SM_CYSIZEFRAME, effective_dpi) + padded;
           params->rgrc[0].left += frame_x;
           params->rgrc[0].top += frame_y;
           params->rgrc[0].right -= frame_x;
@@ -203,7 +207,9 @@ Win32Window::MessageHandler(HWND hwnd,
         GetWindowRect(hwnd, &rect);
         const int x = static_cast<short>(LOWORD(lparam));
         const int y = static_cast<short>(HIWORD(lparam));
-        const int border = 6;
+        const UINT dpi = GetDpiForWindow(hwnd);
+        const int border =
+            MulDiv(6, dpi != 0 ? static_cast<int>(dpi) : 96, 96);
         const bool left = x >= rect.left && x < rect.left + border;
         const bool right = x <= rect.right && x > rect.right - border;
         const bool top = y >= rect.top && y < rect.top + border;
@@ -309,7 +315,7 @@ void Win32Window::SetFrameless(bool frameless) {
     return;
   }
   frameless_ = frameless;
-  if (window_handle_ != nullptr) {
+  if (window_handle_ != nullptr && !fullscreen_) {
     // Keep a 1px bottom DWM frame margin when frameless so Windows 11 keeps
     // rounded corners and drop shadow without rendering the OS title bar.
     MARGINS margins = frameless ? MARGINS{0, 0, 0, 1} : MARGINS{0, 0, 0, 0};
@@ -345,6 +351,8 @@ void Win32Window::SetFullscreen(bool fullscreen) {
     if (GetMonitorInfo(
             MonitorFromWindow(window_handle_, MONITOR_DEFAULTTONEAREST), &mi)) {
       fullscreen_ = true;
+      MARGINS zero_margins{0, 0, 0, 0};
+      DwmExtendFrameIntoClientArea(window_handle_, &zero_margins);
       SetWindowLong(window_handle_, GWL_STYLE,
                     saved_style_ & ~(WS_CAPTION | WS_THICKFRAME));
       SetWindowLong(
@@ -361,6 +369,8 @@ void Win32Window::SetFullscreen(bool fullscreen) {
     fullscreen_ = false;
     SetWindowLong(window_handle_, GWL_STYLE, saved_style_);
     SetWindowLong(window_handle_, GWL_EXSTYLE, saved_ex_style_);
+    MARGINS margins = frameless_ ? MARGINS{0, 0, 0, 1} : MARGINS{0, 0, 0, 0};
+    DwmExtendFrameIntoClientArea(window_handle_, &margins);
     SetWindowPlacement(window_handle_, &saved_placement_);
     SetWindowPos(window_handle_, nullptr, 0, 0, 0, 0,
                  SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOOWNERZORDER |
