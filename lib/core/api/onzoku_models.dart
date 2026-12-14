@@ -1,5 +1,7 @@
 import 'package:flutter/foundation.dart';
 
+import '../desktop/discord_rpc_service.dart';
+
 String _asStr(Object? value) => value == null ? '' : value.toString();
 
 int _asInt(Object? value, {int fallback = 0}) {
@@ -1023,23 +1025,29 @@ class OnzokuUserInviteResult {
     return k == 'reset' || k == 'password_reset';
   }
 
-  factory OnzokuUserInviteResult.fromJson(Map<String, dynamic> json) {
+  factory OnzokuUserInviteResult.fromJson(
+    Map<String, dynamic> json, {
+    String defaultKind = 'invite',
+  }) {
     final box = json['invite'] is Map<String, dynamic>
         ? json['invite'] as Map<String, dynamic>
         : json;
     final rawKind = _asStr(box['kind']).isNotEmpty
         ? _asStr(box['kind'])
         : _asStr(box['type']);
+    final inviteUrl = _asStr(box['inviteUrl']).isNotEmpty
+        ? _asStr(box['inviteUrl'])
+        : (_asStr(box['url']).isNotEmpty
+              ? _asStr(box['url'])
+              : _asStr(box['path']));
     return OnzokuUserInviteResult(
       token: _asStr(box['token']),
       username: _asStr(box['username']),
-      kind: rawKind.isEmpty ? 'invite' : rawKind,
+      kind: rawKind.isEmpty ? defaultKind : rawKind,
       expiresAt: _asStr(box['expiresAt']).isNotEmpty
           ? _asStr(box['expiresAt'])
           : _asStr(box['expires']),
-      inviteUrl: _asStr(box['inviteUrl']).isNotEmpty
-          ? _asStr(box['inviteUrl'])
-          : _asStr(box['url']),
+      inviteUrl: inviteUrl,
     );
   }
 }
@@ -1080,6 +1088,163 @@ class OnzokuInviteInfo {
           ? _asStr(box['expiresAt'])
           : _asStr(box['expires']),
       serverName: _asStr(box['serverName']),
+    );
+  }
+}
+
+// =============================================================================
+// Onzoku Server-Side Discord Presence & QR Login Models
+// =============================================================================
+
+/// Per-user server-side Discord Rich Presence configuration returned by Onzoku
+/// (`/rest/onzoku/user/discord-presence`).
+@immutable
+class OnzokuDiscordPresenceConfig {
+  const OnzokuDiscordPresenceConfig({
+    this.enabled = false,
+    this.hasToken = false,
+    this.showSessionParty = true,
+    this.showWhenPaused = true,
+    this.displayType = 0,
+    this.activityType = 2,
+    this.showTimestamps = true,
+    this.imagePriority = 'server',
+    this.clientId = DiscordRpcConfig.defaultClientId,
+    this.status = 'disabled',
+    this.lastError = '',
+    this.connectedSince = 0,
+  });
+
+  final bool enabled;
+  final bool hasToken;
+  final bool showSessionParty;
+  final bool showWhenPaused;
+  final int displayType;
+  final int activityType;
+  final bool showTimestamps;
+  final String imagePriority;
+  final String clientId;
+  final String status;
+  final String lastError;
+  final int connectedSince;
+
+  String get effectiveClientId =>
+      clientId.trim().isEmpty ? DiscordRpcConfig.defaultClientId : clientId.trim();
+
+  DiscordImagePriority get effectiveImagePriority =>
+      DiscordImagePriority.fromId(imagePriority);
+
+  OnzokuDiscordPresenceConfig copyWith({
+    bool? enabled,
+    bool? hasToken,
+    bool? showSessionParty,
+    bool? showWhenPaused,
+    int? displayType,
+    int? activityType,
+    bool? showTimestamps,
+    String? imagePriority,
+    String? clientId,
+    String? status,
+    String? lastError,
+    int? connectedSince,
+  }) => OnzokuDiscordPresenceConfig(
+    enabled: enabled ?? this.enabled,
+    hasToken: hasToken ?? this.hasToken,
+    showSessionParty: showSessionParty ?? this.showSessionParty,
+    showWhenPaused: showWhenPaused ?? this.showWhenPaused,
+    displayType: displayType ?? this.displayType,
+    activityType: activityType ?? this.activityType,
+    showTimestamps: showTimestamps ?? this.showTimestamps,
+    imagePriority: imagePriority ?? this.imagePriority,
+    clientId: clientId ?? this.clientId,
+    status: status ?? this.status,
+    lastError: lastError ?? this.lastError,
+    connectedSince: connectedSince ?? this.connectedSince,
+  );
+
+  factory OnzokuDiscordPresenceConfig.fromJson(Map<String, dynamic> json) {
+    final box =
+        (json['discordPresence'] ?? json['onzokuDiscordPresence'])
+            as Map<String, dynamic>? ??
+        json;
+    final enabled = _asBool(box['enabled']);
+    final rawStatus = _asStr(box['status']).trim();
+    final rawPriority = _asStr(box['imagePriority']).trim();
+    final rawClientId = _asStr(box['clientId']).trim();
+    return OnzokuDiscordPresenceConfig(
+      enabled: enabled,
+      hasToken: _asBool(box['hasToken']),
+      showSessionParty: _asBool(box['showSessionParty'], fallback: true),
+      showWhenPaused: _asBool(box['showWhenPaused'], fallback: true),
+      displayType: _asInt(box['displayType'], fallback: 0),
+      activityType: _asInt(box['activityType'], fallback: 2),
+      showTimestamps: _asBool(box['showTimestamps'], fallback: true),
+      imagePriority: rawPriority.isEmpty ? 'server' : rawPriority,
+      clientId: rawClientId.isEmpty
+          ? DiscordRpcConfig.defaultClientId
+          : rawClientId,
+      status: rawStatus.isNotEmpty
+          ? rawStatus
+          : (enabled ? 'idle' : 'disabled'),
+      lastError: _asStr(box['lastError']).trim(),
+      connectedSince: _asInt(box['connectedSince']),
+    );
+  }
+}
+
+/// Ephemeral Discord Remote Auth (QR Login) session state returned by Onzoku
+/// (`/rest/onzoku/discordPresence/qr/{start,status,cancel}`).
+@immutable
+class OnzokuDiscordQrSession {
+  const OnzokuDiscordQrSession({
+    required this.sessionId,
+    this.qrUrl = '',
+    this.status = 'pending',
+    this.username = '',
+    this.error = '',
+    this.expiresAt = '',
+  });
+
+  final String sessionId;
+  final String qrUrl;
+  final String status;
+  final String username;
+  final String error;
+  final String expiresAt;
+
+  bool get isTerminal {
+    switch (status.toLowerCase()) {
+      case 'completed':
+      case 'done':
+      case 'connected':
+      case 'expired':
+      case 'cancelled':
+      case 'canceled':
+      case 'error':
+      case 'failed':
+        return true;
+      default:
+        return false;
+    }
+  }
+
+  bool get isCompleted {
+    final s = status.toLowerCase();
+    return s == 'completed' || s == 'done' || s == 'connected';
+  }
+
+  factory OnzokuDiscordQrSession.fromJson(Map<String, dynamic> json) {
+    final box = json['discordQr'] is Map<String, dynamic>
+        ? json['discordQr'] as Map<String, dynamic>
+        : json;
+    final rawStatus = _asStr(box['status']).trim();
+    return OnzokuDiscordQrSession(
+      sessionId: _asStr(box['sessionId']).trim(),
+      qrUrl: _asStr(box['qrUrl']).trim(),
+      status: rawStatus.isEmpty ? 'pending' : rawStatus,
+      username: _asStr(box['username']).trim(),
+      error: _asStr(box['error']).trim(),
+      expiresAt: _asStr(box['expiresAt']).trim(),
     );
   }
 }

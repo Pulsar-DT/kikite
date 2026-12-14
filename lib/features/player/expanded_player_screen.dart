@@ -172,6 +172,13 @@ class _ExpandedPlayerOverlayState extends ConsumerState<ExpandedPlayerOverlay> {
                 (!isWide && !isDockedSpecs && _compactSection == 1)));
 
     if (track == null) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted &&
+            !ref.read(playbackProvider).hasTrack &&
+            ref.read(playerSurfaceProvider) != PlayerSurfaceMode.mini) {
+          ref.read(playerSurfaceProvider.notifier).collapseToMini();
+        }
+      });
       return const SizedBox.shrink();
     }
 
@@ -521,6 +528,9 @@ class _ExpandedPlayerOverlayState extends ConsumerState<ExpandedPlayerOverlay> {
     if (Router.maybeOf(context)?.backButtonDispatcher != null) {
       return BackButtonListener(
         onBackButtonPressed: () async {
+          if (!mounted || ModalRoute.of(context)?.isCurrent != true) {
+            return false;
+          }
           if (_swappedLayoutStack.isNotEmpty) {
             AppHaptics.selection();
             setState(() => _swappedLayoutStack.removeLast());
@@ -775,9 +785,25 @@ class _PlayerHeader extends ConsumerWidget {
                             : c.text.withValues(alpha: 0.8),
                       ),
                     ),
+                  if (isSwappedLayout && onReturnToPrimaryLayout != null)
+                    Tooltip(
+                      message: 'Back to $primaryLayoutLabel',
+                      child: IconButton(
+                        visualDensity: VisualDensity.compact,
+                        constraints: compactIconConstraints,
+                        padding: compactIconPadding,
+                        style: compactIconStyle,
+                        onPressed: onReturnToPrimaryLayout,
+                        icon: Icon(
+                          LucideIcons.undo2,
+                          size: 18,
+                          color: dynamicAccent,
+                        ),
+                      ),
+                    ),
                   if (isNarrowHeader)
                     buildNarrowOverflowMenu(includeSleepAndSessions: false)
-                  else ...[
+                  else
                     IconButton(
                       tooltip: 'Streaming quality',
                       visualDensity: VisualDensity.compact,
@@ -791,23 +817,6 @@ class _PlayerHeader extends ConsumerWidget {
                         color: c.text.withValues(alpha: 0.8),
                       ),
                     ),
-                    if (isSwappedLayout && onReturnToPrimaryLayout != null)
-                      Tooltip(
-                        message: 'Back to $primaryLayoutLabel',
-                        child: IconButton(
-                          visualDensity: VisualDensity.compact,
-                          constraints: compactIconConstraints,
-                          padding: compactIconPadding,
-                          style: compactIconStyle,
-                          onPressed: onReturnToPrimaryLayout,
-                          icon: Icon(
-                            LucideIcons.undo2,
-                            size: 18,
-                            color: dynamicAccent,
-                          ),
-                        ),
-                      ),
-                  ],
                 ],
               )
             : ConstrainedBox(
@@ -873,6 +882,21 @@ class _PlayerHeader extends ConsumerWidget {
                                 : c.text.withValues(alpha: 0.8),
                           ),
                         ),
+                      if (isSwappedLayout && onReturnToPrimaryLayout != null)
+                        Tooltip(
+                          message: 'Back to $primaryLayoutLabel',
+                          child: IconButton(
+                            constraints: compactIconConstraints,
+                            padding: compactIconPadding,
+                            style: compactIconStyle,
+                            onPressed: onReturnToPrimaryLayout,
+                            icon: Icon(
+                              LucideIcons.undo2,
+                              size: 18,
+                              color: dynamicAccent,
+                            ),
+                          ),
+                        ),
                       if (isNarrowHeader) ...[
                         if (playbackSpeed != 1.0 || sleepTimerActive)
                           _SpeedPillButton(
@@ -926,21 +950,6 @@ class _PlayerHeader extends ConsumerWidget {
                             color: c.text.withValues(alpha: 0.8),
                           ),
                         ),
-                        if (isSwappedLayout && onReturnToPrimaryLayout != null)
-                          Tooltip(
-                            message: 'Back to $primaryLayoutLabel',
-                            child: IconButton(
-                              constraints: compactIconConstraints,
-                              padding: compactIconPadding,
-                              style: compactIconStyle,
-                              onPressed: onReturnToPrimaryLayout,
-                              icon: Icon(
-                                LucideIcons.undo2,
-                                size: 18,
-                                color: dynamicAccent,
-                              ),
-                            ),
-                          ),
                       ],
                       if (isWide) ...[
                         IconButton(
@@ -2520,9 +2529,10 @@ class _PanelTabButton extends StatelessWidget {
 }
 
 class QueuePanel extends ConsumerStatefulWidget {
-  const QueuePanel({super.key, this.onClose});
+  const QueuePanel({super.key, this.onClose, this.scrollController});
 
   final VoidCallback? onClose;
+  final ScrollController? scrollController;
 
   @override
   ConsumerState<QueuePanel> createState() => _QueuePanelState();
@@ -2640,6 +2650,7 @@ class _QueuePanelState extends ConsumerState<QueuePanel> {
             queueIndex,
             currentIndex,
             d.globalPosition,
+            onBeforeNavigate: widget.onClose,
           ),
         ),
         onLongPressStart: (d) => unawaited(
@@ -2650,6 +2661,7 @@ class _QueuePanelState extends ConsumerState<QueuePanel> {
             queueIndex,
             currentIndex,
             d.globalPosition,
+            onBeforeNavigate: widget.onClose,
           ),
         ),
         child: ListTile(
@@ -2728,6 +2740,7 @@ class _QueuePanelState extends ConsumerState<QueuePanel> {
                         queueIndex,
                         currentIndex,
                         pos,
+                        onBeforeNavigate: widget.onClose,
                       ),
                     );
                   },
@@ -3236,6 +3249,7 @@ class _QueuePanelState extends ConsumerState<QueuePanel> {
                         ),
                       )
                     : ListView.builder(
+                        controller: widget.scrollController,
                         padding: const EdgeInsets.symmetric(
                           vertical: AppTokens.spaceXs,
                         ),
@@ -3257,6 +3271,7 @@ class _QueuePanelState extends ConsumerState<QueuePanel> {
                         },
                       ))
               : ReorderableListView.builder(
+                  scrollController: widget.scrollController,
                   buildDefaultDragHandles: false,
                   itemExtent: _queueItemExtent,
                   padding: const EdgeInsets.symmetric(
@@ -3346,7 +3361,14 @@ Future<void> _showPulloutQueueDrawer(BuildContext context) async {
                     ),
                   ),
                 ),
-                const Expanded(child: QueuePanel()),
+                Expanded(
+                  child: QueuePanel(
+                    scrollController: scrollController,
+                    onClose: () {
+                      if (ctx.mounted) Navigator.of(ctx).pop();
+                    },
+                  ),
+                ),
               ],
             ),
           ),

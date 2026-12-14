@@ -1,3 +1,3 @@
-void preloadWebAudio(String url) {}
+void preloadWebAudio(String url, {bool corsAnonymous = false}) {}
 
 void clearWebAudioPreload() {}

@@ -700,6 +700,7 @@ List<_DraftCue> _extractPreparedCuesFromCueLine(LyricCueLine cl) {
   final bytes = utf8.encode(cl.value);
   final out = <_DraftCue>[];
   var cursor = 0;
+  var usedValidBytes = false;
   for (var i = 0; i < cl.cues.length; i++) {
     final c = cl.cues[i];
     final validBytes =
@@ -712,6 +713,7 @@ List<_DraftCue> _extractPreparedCuesFromCueLine(LyricCueLine cl) {
     var trailing = '';
 
     if (validBytes) {
+      usedValidBytes = true;
       if (c.byteStart > cursor) {
         leading = utf8.decode(
           bytes.sublist(cursor, c.byteStart),
@@ -725,7 +727,13 @@ List<_DraftCue> _extractPreparedCuesFromCueLine(LyricCueLine cl) {
         text = trimmedRight;
       }
     } else {
-      if (i > 0) leading = ' ';
+      final trimmedLeft = text.replaceFirst(RegExp(r'^\s+'), '');
+      if (trimmedLeft.length < text.length) {
+        leading = text.substring(0, text.length - trimmedLeft.length);
+        text = trimmedLeft;
+      } else if (i > 0 && out.last.trailingGap.isEmpty) {
+        leading = ' ';
+      }
       final trimmedRight = text.replaceFirst(RegExp(r'\s+$'), '');
       if (trimmedRight.length < text.length) {
         trailing = text.substring(trimmedRight.length);
@@ -742,7 +750,10 @@ List<_DraftCue> _extractPreparedCuesFromCueLine(LyricCueLine cl) {
       ),
     );
   }
-  if (bytes.isNotEmpty && cursor < bytes.length && out.isNotEmpty) {
+  if (usedValidBytes &&
+      bytes.isNotEmpty &&
+      cursor < bytes.length &&
+      out.isNotEmpty) {
     final tail = utf8.decode(bytes.sublist(cursor), allowMalformed: true);
     final last = out.removeLast();
     out.add(

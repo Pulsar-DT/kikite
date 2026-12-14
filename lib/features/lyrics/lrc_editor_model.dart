@@ -232,11 +232,20 @@ int? parseLrcTimestamp(String s) {
 }
 
 /// Tokenizes a lyric line into word tokens for Word Sync mode.
+/// Preserves a trailing space on non-final space-delimited tokens so rendered
+/// word-synced lines don't concatenate words without spacing.
 List<LrcEditableWord> tokenizeWordsForLine(String text) {
   final trimmed = text.trim();
   if (trimmed.isEmpty) return const [];
-  final parts = trimmed.split(RegExp(r'\s+')).where((p) => p.isNotEmpty);
-  return [for (final p in parts) LrcEditableWord(text: p)];
+  final matches = RegExp(r'\S+\s*').allMatches(trimmed).toList();
+  return [
+    for (var i = 0; i < matches.length; i++)
+      LrcEditableWord(
+        text: i < matches.length - 1
+            ? '${matches[i].group(0)!.trimRight()} '
+            : matches[i].group(0)!.trimRight(),
+      ),
+  ];
 }
 
 /// Strips inline enhanced-LRC word markers like `<00:12.34>` from [text].
@@ -363,16 +372,30 @@ String _unquoteYamlString(String raw) {
   final s = raw.trim();
   if (s.length >= 2 && s.startsWith('"') && s.endsWith('"')) {
     final inner = s.substring(1, s.length - 1);
-    return inner.replaceAllMapped(RegExp(r'\\(.)'), (m) {
-      return switch (m.group(1)) {
-        '"' => '"',
-        'n' => '\n',
-        't' => '\t',
-        'r' => '\r',
-        r'\' => r'\',
-        final other => '\\$other',
-      };
-    });
+    return inner.replaceAllMapped(
+      RegExp(r'\\(u[0-9a-fA-F]{4}|U[0-9a-fA-F]{8}|x[0-9a-fA-F]{2}|.)'),
+      (m) {
+        final esc = m.group(1)!;
+        if (esc.startsWith('u') && esc.length == 5) {
+          final cp = int.tryParse(esc.substring(1), radix: 16);
+          if (cp != null) return String.fromCharCode(cp);
+        } else if (esc.startsWith('U') && esc.length == 9) {
+          final cp = int.tryParse(esc.substring(1), radix: 16);
+          if (cp != null && cp <= 0x10FFFF) return String.fromCharCode(cp);
+        } else if (esc.startsWith('x') && esc.length == 3) {
+          final cp = int.tryParse(esc.substring(1), radix: 16);
+          if (cp != null) return String.fromCharCode(cp);
+        }
+        return switch (esc) {
+          '"' => '"',
+          'n' => '\n',
+          't' => '\t',
+          'r' => '\r',
+          r'\' => r'\',
+          final other => '\\$other',
+        };
+      },
+    );
   }
   if (s.length >= 2 && s.startsWith("'") && s.endsWith("'")) {
     return s.substring(1, s.length - 1).replaceAll("''", "'");
@@ -434,7 +457,9 @@ LrcDocument parseLyricsfileYaml(String yaml, {LrcDocument? fallbackDoc}) {
     final wordsList = List<LrcEditableWord>.unmodifiable(curWords);
     final effectiveText = (curLineText != null && curLineText!.isNotEmpty)
         ? curLineText!
-        : wordsList.map((w) => w.text).join(' ');
+        : (wordsList.any((w) => w.text.endsWith(' '))
+              ? wordsList.map((w) => w.text).join('')
+              : wordsList.map((w) => w.text).join(' '));
     final effectiveStart =
         curLineStartMs ??
         wordsList.where((w) => w.startMs != null).firstOrNull?.startMs;
@@ -568,6 +593,95 @@ LrcDocument parseLyricsfileYaml(String yaml, {LrcDocument? fallbackDoc}) {
   );
 }
 
+/// Merges word-synced lines from [yamlDoc] onto [lrcDoc] without discarding
+/// unstamped or extra lines present in [lrcDoc].
+///
+/// Matching is performed in two passes:
+/// 1. Exact trimmed-text + timestamp match (within 10 ms to tolerate LRC
+///    centisecond rounding).
+/// 2. Ordered trimmed-text alignment for any remaining unmatched lines.
+LrcDocument mergeWordSyncIntoLrcDocument(
+  LrcDocument lrcDoc,
+  LrcDocument yamlDoc,
+) {
+  final effectiveLanguage =
+      yamlDoc.language.trim().isNotEmpty && yamlDoc.language != 'und'
+      ? yamlDoc.language
+      : lrcDoc.language;
+  if (lrcDoc.lines.isEmpty) {
+    return yamlDoc.copyWith(
+      metaTags: lrcDoc.metaTags.isNotEmpty ? lrcDoc.metaTags : yamlDoc.metaTags,
+      language: effectiveLanguage,
+    );
+  }
+  if (yamlDoc.lines.isEmpty) {
+    return lrcDoc.copyWith(language: effectiveLanguage);
+  }
+
+  final yamlLines = yamlDoc.lines;
+  final usedYaml = List<bool>.filled(yamlLines.length, false);
+  final matchedYamlIdx = List<int?>.filled(lrcDoc.lines.length, null);
+
+  // Pass 1: Match by timestamp (within 10ms) + trimmed text.
+  for (var i = 0; i < lrcDoc.lines.length; i++) {
+    final lrcLine = lrcDoc.lines[i];
+    if (lrcLine.timeMs == null) continue;
+    final lrcText = lrcLine.text.trim();
+    for (var j = 0; j < yamlLines.length; j++) {
+      if (usedYaml[j]) continue;
+      final yl = yamlLines[j];
+      if (yl.timeMs == null) continue;
+      if ((lrcLine.timeMs! - yl.timeMs!).abs() <= 10 &&
+          yl.text.trim() == lrcText) {
+        usedYaml[j] = true;
+        matchedYamlIdx[i] = j;
+        break;
+      }
+    }
+  }
+
+  // Pass 2: Ordered text alignment for any remaining unmatched lines.
+  var yamlCursor = 0;
+  for (var i = 0; i < lrcDoc.lines.length; i++) {
+    if (matchedYamlIdx[i] != null) {
+      if (matchedYamlIdx[i]! >= yamlCursor) {
+        yamlCursor = matchedYamlIdx[i]! + 1;
+      }
+      continue;
+    }
+    final lrcText = lrcDoc.lines[i].text.trim();
+    if (lrcText.isEmpty) continue;
+    for (var j = yamlCursor; j < yamlLines.length; j++) {
+      if (usedYaml[j]) continue;
+      if (yamlLines[j].text.trim() == lrcText) {
+        usedYaml[j] = true;
+        matchedYamlIdx[i] = j;
+        yamlCursor = j + 1;
+        break;
+      }
+    }
+  }
+
+  final mergedLines = <LrcEditableLine>[
+    for (var i = 0; i < lrcDoc.lines.length; i++)
+      if (matchedYamlIdx[i] != null)
+        lrcDoc.lines[i].copyWith(
+          timeMs: yamlLines[matchedYamlIdx[i]!].timeMs ?? lrcDoc.lines[i].timeMs,
+          words: yamlLines[matchedYamlIdx[i]!].words.isNotEmpty
+              ? yamlLines[matchedYamlIdx[i]!].words
+              : lrcDoc.lines[i].words,
+        )
+      else
+        lrcDoc.lines[i],
+  ];
+
+  return LrcDocument(
+    metaTags: lrcDoc.metaTags.isNotEmpty ? lrcDoc.metaTags : yamlDoc.metaTags,
+    lines: mergedLines,
+    language: effectiveLanguage,
+  );
+}
+
 /// Serializes [doc] into Onzoku `.lyricsfile.yaml` format for word-synced lyrics.
 String serializeLyricsfileYaml(LrcDocument doc) {
   final buf = StringBuffer();
@@ -579,17 +693,17 @@ String serializeLyricsfileYaml(LrcDocument doc) {
     final effectiveStart =
         line.timeMs ??
         line.words.where((w) => w.startMs != null).firstOrNull?.startMs;
+    if (effectiveStart == null) continue;
     buf.writeln('  - text: ${_quoteYamlString(line.text)}');
-    if (effectiveStart != null) {
-      buf.writeln('    start_ms: $effectiveStart');
-    }
+    buf.writeln('    start_ms: $effectiveStart');
     if (line.hasWordTimestamps) {
       buf.writeln('    words:');
+      var lastWordStart = effectiveStart;
       for (final w in line.words) {
+        final wordStart = w.startMs ?? lastWordStart;
+        lastWordStart = wordStart;
         buf.writeln('      - text: ${_quoteYamlString(w.text)}');
-        if (w.startMs != null) {
-          buf.writeln('        start_ms: ${w.startMs}');
-        }
+        buf.writeln('        start_ms: $wordStart');
         if (w.endMs != null) {
           buf.writeln('        end_ms: ${w.endMs}');
         }

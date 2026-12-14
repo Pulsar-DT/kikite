@@ -166,7 +166,10 @@ class _LyricsEditorScreenState extends ConsumerState<LyricsEditorScreen>
     final lrcDoc = parseLrcDocument(raw.lrc);
     final LrcDocument effectiveDoc;
     if (raw.lyricsfile.trim().isNotEmpty) {
-      effectiveDoc = parseLyricsfileYaml(raw.lyricsfile, fallbackDoc: lrcDoc);
+      final yamlDoc = parseLyricsfileYaml(raw.lyricsfile, fallbackDoc: lrcDoc);
+      effectiveDoc = lrcDoc.lines.isNotEmpty
+          ? mergeWordSyncIntoLrcDocument(lrcDoc, yamlDoc)
+          : yamlDoc;
     } else {
       effectiveDoc = lrcDoc;
     }
@@ -509,7 +512,7 @@ class _LyricsEditorScreenState extends ConsumerState<LyricsEditorScreen>
     final dp = List.generate(m + 1, (_) => List<int>.filled(n + 1, 0));
     for (var i = m - 1; i >= 0; i--) {
       for (var j = n - 1; j >= 0; j--) {
-        if (oldWords[i].text == newWords[j].text) {
+        if (oldWords[i].text.trim() == newWords[j].text.trim()) {
           dp[i][j] = dp[i + 1][j + 1] + 1;
         } else {
           dp[i][j] = dp[i + 1][j] >= dp[i][j + 1]
@@ -522,7 +525,7 @@ class _LyricsEditorScreenState extends ConsumerState<LyricsEditorScreen>
     var i = 0;
     var j = 0;
     while (i < m && j < n) {
-      if (oldWords[i].text == newWords[j].text) {
+      if (oldWords[i].text.trim() == newWords[j].text.trim()) {
         merged[j] = newWords[j].copyWith(
           startMs: oldWords[i].startMs,
           endMs: oldWords[i].endMs,
@@ -692,6 +695,8 @@ class _LyricsEditorScreenState extends ConsumerState<LyricsEditorScreen>
         ? serializeLyricsfileYaml(docToSave)
         : '';
 
+    final cache = ref.read(serverCacheProvider);
+    final dm = ref.read(downloadManagerProvider);
     setState(() => _saving = true);
     try {
       final saved = await client.saveOnzokuLyrics(
@@ -699,12 +704,11 @@ class _LyricsEditorScreenState extends ConsumerState<LyricsEditorScreen>
         lrc: lrcPayload,
         lyricsfile: lyricsfilePayload,
       );
-      if (!mounted) return;
       if (srv != null) {
-        ref
-            .read(serverCacheProvider)
-            .invalidatePrefix(srv.id, 'lyrics::${widget.trackId}::');
+        cache.invalidatePrefix(srv.id, 'lyrics::${widget.trackId}::');
       }
+      await dm.clearCachedLyrics(widget.trackId);
+      if (!mounted) return;
       ref.invalidate(trackLyricsProvider(widget.trackId));
       _applyLoadedPayload(saved);
       _showSnack(
@@ -726,15 +730,16 @@ class _LyricsEditorScreenState extends ConsumerState<LyricsEditorScreen>
     final client = ref.read(subsonicClientProvider);
     final srv = ref.read(activeServerProvider);
     if (client == null || srv?.canOpenAdmin != true) return;
+    final cache = ref.read(serverCacheProvider);
+    final dm = ref.read(downloadManagerProvider);
     setState(() => _refetching = true);
     try {
       final refreshed = await client.refetchOnzokuLyrics(widget.trackId);
-      if (!mounted) return;
       if (srv != null) {
-        ref
-            .read(serverCacheProvider)
-            .invalidatePrefix(srv.id, 'lyrics::${widget.trackId}::');
+        cache.invalidatePrefix(srv.id, 'lyrics::${widget.trackId}::');
       }
+      await dm.clearCachedLyrics(widget.trackId);
+      if (!mounted) return;
       ref.invalidate(trackLyricsProvider(widget.trackId));
       _applyLoadedPayload(refreshed, chooseInitialMode: true);
       _showSnack('Re-fetched lyrics from providers.');
@@ -1916,7 +1921,7 @@ class _WordTokenChip extends StatelessWidget {
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Text(
-              word.text,
+              word.text.trim(),
               style: TextStyle(
                 fontSize: 13.5,
                 fontWeight: active ? FontWeight.w700 : FontWeight.w500,

@@ -217,6 +217,7 @@ final routerProvider = Provider<GoRouter>((ref) {
           loc.startsWith('/auth') ||
           loc == '/settings' ||
           loc == '/player-layout' ||
+          loc == '/player-layouts' ||
           loc == '/logs';
 
       if (srvState.servers.isEmpty &&

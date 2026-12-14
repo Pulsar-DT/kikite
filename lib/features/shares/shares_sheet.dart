@@ -20,103 +20,135 @@ Future<void> showSaveAsPlaylistDialog(
   required List<Track> tracks,
 }) async {
   if (tracks.isEmpty) return;
-  final nameCtrl = TextEditingController(text: defaultName);
   final messenger = ScaffoldMessenger.of(context);
-
   await showDialog<void>(
     context: context,
-    builder: (dialogCtx) {
-      var saving = false;
-      String? errorText;
-      return StatefulBuilder(
-        builder: (ctx, setState) {
-          final c = ctx.colors;
-          return AlertDialog(
-            backgroundColor: c.elevated,
-            title: const Text('Save as playlist'),
-            content: SizedBox(
-              width: 380,
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  TextField(
-                    controller: nameCtrl,
-                    enabled: !saving,
-                    autofocus: true,
-                    decoration: const InputDecoration(
-                      labelText: 'Playlist name',
-                    ),
-                  ),
-                  const SizedBox(height: 8),
-                  Text(
-                    '${tracks.length} tracks will be added.',
-                    style: TextStyle(fontSize: 12, color: c.dim),
-                  ),
-                  if (errorText != null) ...[
-                    const SizedBox(height: 8),
-                    Text(
-                      errorText!,
-                      style: TextStyle(fontSize: 12, color: c.err),
-                    ),
-                  ],
-                ],
+    builder: (_) => _SaveAsPlaylistDialog(
+      defaultName: defaultName,
+      tracks: tracks,
+      messenger: messenger,
+    ),
+  );
+}
+
+class _SaveAsPlaylistDialog extends ConsumerStatefulWidget {
+  const _SaveAsPlaylistDialog({
+    required this.defaultName,
+    required this.tracks,
+    required this.messenger,
+  });
+
+  final String defaultName;
+  final List<Track> tracks;
+  final ScaffoldMessengerState messenger;
+
+  @override
+  ConsumerState<_SaveAsPlaylistDialog> createState() =>
+      _SaveAsPlaylistDialogState();
+}
+
+class _SaveAsPlaylistDialogState extends ConsumerState<_SaveAsPlaylistDialog> {
+  late final TextEditingController _nameCtrl;
+  bool _saving = false;
+  String? _errorText;
+
+  @override
+  void initState() {
+    super.initState();
+    _nameCtrl = TextEditingController(text: widget.defaultName);
+  }
+
+  @override
+  void dispose() {
+    _nameCtrl.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.colors;
+    return AlertDialog(
+      backgroundColor: c.elevated,
+      title: const Text('Save as playlist'),
+      content: SizedBox(
+        width: 380,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            TextField(
+              controller: _nameCtrl,
+              enabled: !_saving,
+              autofocus: true,
+              decoration: const InputDecoration(
+                labelText: 'Playlist name',
               ),
             ),
-            actions: [
-              TextButton(
-                onPressed: saving ? null : () => Navigator.of(ctx).pop(),
-                child: const Text('Cancel'),
-              ),
-              FilledButton(
-                onPressed: saving
-                    ? null
-                    : () async {
-                        final name = nameCtrl.text.trim();
-                        if (name.isEmpty) return;
-                        final client = ref.read(subsonicClientProvider);
-                        final srv = ref.read(activeServerProvider);
-                        if (client == null || srv == null) return;
-                        setState(() {
-                          saving = true;
-                          errorText = null;
-                        });
-                        try {
-                          await client.createPlaylist(
-                            name: name,
-                            songIds: [for (final t in tracks) t.id],
-                          );
-                          if (ctx.mounted) Navigator.of(ctx).pop();
-                          if (!context.mounted) return;
-                          ref
-                              .read(serverCacheProvider)
-                              .invalidate(srv.id, 'homeFeed');
-                          ref
-                              .read(serverCacheProvider)
-                              .invalidate(srv.id, 'libraryOverview');
-                          ref.invalidate(homeFeedProvider);
-                          ref.invalidate(libraryOverviewProvider);
-                          messenger.showSnackBar(
-                            SnackBar(content: Text('Saved playlist "$name"')),
-                          );
-                        } catch (e) {
-                          if (ctx.mounted) {
-                            setState(() {
-                              saving = false;
-                              errorText = e.toString();
-                            });
-                          }
-                        }
-                      },
-                child: Text(saving ? 'Saving…' : 'Save playlist'),
+            const SizedBox(height: 8),
+            Text(
+              '${widget.tracks.length} tracks will be added.',
+              style: TextStyle(fontSize: 12, color: c.dim),
+            ),
+            if (_errorText != null) ...[
+              const SizedBox(height: 8),
+              Text(
+                _errorText!,
+                style: TextStyle(fontSize: 12, color: c.err),
               ),
             ],
-          );
-        },
-      );
-    },
-  );
-  nameCtrl.dispose();
+          ],
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: _saving ? null : () => Navigator.of(context).pop(),
+          child: const Text('Cancel'),
+        ),
+        FilledButton(
+          onPressed: _saving
+              ? null
+              : () async {
+                  final name = _nameCtrl.text.trim();
+                  if (name.isEmpty) return;
+                  final client = ref.read(subsonicClientProvider);
+                  final srv = ref.read(activeServerProvider);
+                  if (client == null || srv == null) return;
+                  setState(() {
+                    _saving = true;
+                    _errorText = null;
+                  });
+                  try {
+                    await client.createPlaylist(
+                      name: name,
+                      songIds: [for (final t in widget.tracks) t.id],
+                    );
+                    if (!mounted) return;
+                    ref
+                        .read(serverCacheProvider)
+                        .invalidate(srv.id, 'homeFeed');
+                    ref
+                        .read(serverCacheProvider)
+                        .invalidate(srv.id, 'libraryOverview');
+                    ref.invalidate(homeFeedProvider);
+                    ref.invalidate(libraryOverviewProvider);
+                    if (context.mounted) Navigator.of(context).pop();
+                    widget.messenger.showSnackBar(
+                      SnackBar(content: Text('Saved playlist "$name"')),
+                    );
+                  } catch (e) {
+                    if (mounted) {
+                      setState(() {
+                        _saving = false;
+                        _errorText = e.toString();
+                      });
+                    }
+                  }
+                },
+          child: Text(_saving ? 'Saving…' : 'Save playlist'),
+        ),
+      ],
+    );
+  }
 }
 
 /// Rewrites loopback share URLs (`127.0.0.1` / `localhost` / `0.0.0.0`) returned
@@ -177,117 +209,150 @@ Future<void> showCreateShareDialog(
   ShareKind? kind,
 }) async {
   if (itemIds.isEmpty) return;
-  final descCtrl = TextEditingController(
-    text: itemLabel.isNotEmpty ? itemLabel : '',
-  );
-  int? expiresDays = 7;
-  var saving = false;
-
+  final messenger = ScaffoldMessenger.maybeOf(context);
   await showDialog<void>(
     context: context,
-    builder: (dialogCtx) => StatefulBuilder(
-      builder: (ctx, setState) {
-        final c = ctx.colors;
-        return AlertDialog(
-          backgroundColor: c.elevated,
-          title: const Text('Create Share Link'),
-          content: SizedBox(
-            width: 380,
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                TextField(
-                  controller: descCtrl,
-                  enabled: !saving,
-                  decoration: const InputDecoration(
-                    labelText: 'Description (optional)',
-                    hintText: 'Album / track note',
-                  ),
-                ),
-                const SizedBox(height: AppTokens.spaceMd),
-                DropdownButtonFormField<int?>(
-                  initialValue: expiresDays,
-                  decoration: const InputDecoration(labelText: 'Expires'),
-                  items: const [
-                    DropdownMenuItem(value: null, child: Text('Never')),
-                    DropdownMenuItem(value: 1, child: Text('In 24 hours')),
-                    DropdownMenuItem(value: 7, child: Text('In 7 days')),
-                    DropdownMenuItem(value: 30, child: Text('In 30 days')),
-                  ],
-                  onChanged: saving
-                      ? null
-                      : (v) => setState(() => expiresDays = v),
-                ),
-              ],
-            ),
-          ),
-          actions: [
-            TextButton(
-              onPressed: saving ? null : () => Navigator.of(dialogCtx).pop(),
-              child: const Text('Cancel'),
-            ),
-            FilledButton.icon(
-              icon: const Icon(LucideIcons.share2, size: 16),
-              label: Text(saving ? 'Sharing…' : 'Share & Copy'),
-              onPressed: saving
-                  ? null
-                  : () async {
-                      final client = ref.read(subsonicClientProvider);
-                      if (client == null) return;
-                      final expiresMs = expiresDays == null
-                          ? null
-                          : DateTime.now()
-                                .add(Duration(days: expiresDays!))
-                                .millisecondsSinceEpoch;
-                      setState(() => saving = true);
-                      try {
-                        final sh = await client.createShare(
-                          ids: itemIds,
-                          description: descCtrl.text,
-                          expiresMs: expiresMs,
-                        );
-                        if (!context.mounted) return;
-                        final shareUrl = resolvePublicShareUrl(
-                          sh.url,
-                          ref.read(activeServerProvider),
-                          kind: kind,
-                          shareId: sh.id,
-                        );
-                        await Clipboard.setData(ClipboardData(text: shareUrl));
-                        if (dialogCtx.mounted) Navigator.of(dialogCtx).pop();
-                        if (!context.mounted) return;
-                        ref.invalidate(sharesProvider);
-                        ScaffoldMessenger.of(context).showSnackBar(
-                          SnackBar(
-                            content: Text('Copied share URL: $shareUrl'),
-                          ),
-                        );
-                      } on SubsonicException catch (e) {
-                        if (dialogCtx.mounted) setState(() => saving = false);
-                        if (context.mounted) {
-                          ScaffoldMessenger.of(context).showSnackBar(
-                            SnackBar(
-                              content: Text('Share failed: ${e.message}'),
-                            ),
-                          );
-                        }
-                      } catch (e) {
-                        if (dialogCtx.mounted) setState(() => saving = false);
-                        if (context.mounted) {
-                          ScaffoldMessenger.of(context).showSnackBar(
-                            SnackBar(content: Text('Share failed: $e')),
-                          );
-                        }
-                      }
-                    },
-            ),
-          ],
-        );
-      },
+    builder: (_) => _CreateShareDialog(
+      itemIds: itemIds,
+      itemLabel: itemLabel,
+      kind: kind,
+      messenger: messenger,
     ),
   );
-  descCtrl.dispose();
+}
+
+class _CreateShareDialog extends ConsumerStatefulWidget {
+  const _CreateShareDialog({
+    required this.itemIds,
+    required this.itemLabel,
+    required this.kind,
+    required this.messenger,
+  });
+
+  final List<String> itemIds;
+  final String itemLabel;
+  final ShareKind? kind;
+  final ScaffoldMessengerState? messenger;
+
+  @override
+  ConsumerState<_CreateShareDialog> createState() => _CreateShareDialogState();
+}
+
+class _CreateShareDialogState extends ConsumerState<_CreateShareDialog> {
+  late final TextEditingController _descCtrl;
+  int? _expiresDays = 7;
+  bool _saving = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _descCtrl = TextEditingController(
+      text: widget.itemLabel.isNotEmpty ? widget.itemLabel : '',
+    );
+  }
+
+  @override
+  void dispose() {
+    _descCtrl.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.colors;
+    return AlertDialog(
+      backgroundColor: c.elevated,
+      title: const Text('Create Share Link'),
+      content: SizedBox(
+        width: 380,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            TextField(
+              controller: _descCtrl,
+              enabled: !_saving,
+              decoration: const InputDecoration(
+                labelText: 'Description (optional)',
+                hintText: 'Album / track note',
+              ),
+            ),
+            const SizedBox(height: AppTokens.spaceMd),
+            DropdownButtonFormField<int?>(
+              initialValue: _expiresDays,
+              decoration: const InputDecoration(labelText: 'Expires'),
+              items: const [
+                DropdownMenuItem(value: null, child: Text('Never')),
+                DropdownMenuItem(value: 1, child: Text('In 24 hours')),
+                DropdownMenuItem(value: 7, child: Text('In 7 days')),
+                DropdownMenuItem(value: 30, child: Text('In 30 days')),
+              ],
+              onChanged: _saving
+                  ? null
+                  : (v) => setState(() => _expiresDays = v),
+            ),
+          ],
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: _saving ? null : () => Navigator.of(context).pop(),
+          child: const Text('Cancel'),
+        ),
+        FilledButton.icon(
+          icon: const Icon(LucideIcons.share2, size: 16),
+          label: Text(_saving ? 'Sharing…' : 'Share & Copy'),
+          onPressed: _saving
+              ? null
+              : () async {
+                  final client = ref.read(subsonicClientProvider);
+                  if (client == null) return;
+                  final expiresMs = _expiresDays == null
+                      ? null
+                      : DateTime.now()
+                            .add(Duration(days: _expiresDays!))
+                            .millisecondsSinceEpoch;
+                  setState(() => _saving = true);
+                  try {
+                    final sh = await client.createShare(
+                      ids: widget.itemIds,
+                      description: _descCtrl.text,
+                      expiresMs: expiresMs,
+                    );
+                    if (!mounted) return;
+                    final shareUrl = resolvePublicShareUrl(
+                      sh.url,
+                      ref.read(activeServerProvider),
+                      kind: widget.kind,
+                      shareId: sh.id,
+                    );
+                    await Clipboard.setData(ClipboardData(text: shareUrl));
+                    if (!mounted) return;
+                    ref.invalidate(sharesProvider);
+                    if (context.mounted) Navigator.of(context).pop();
+                    widget.messenger?.showSnackBar(
+                      SnackBar(
+                        content: Text('Copied share URL: $shareUrl'),
+                      ),
+                    );
+                  } on SubsonicException catch (e) {
+                    if (mounted) setState(() => _saving = false);
+                    widget.messenger?.showSnackBar(
+                      SnackBar(
+                        content: Text('Share failed: ${e.message}'),
+                      ),
+                    );
+                  } catch (e) {
+                    if (mounted) setState(() => _saving = false);
+                    widget.messenger?.showSnackBar(
+                      SnackBar(content: Text('Share failed: $e')),
+                    );
+                  }
+                },
+        ),
+      ],
+    );
+  }
 }
 
 /// Opens a sheet listing active shares with copy + delete actions.
@@ -490,134 +555,161 @@ Future<void> _showEditShareDialog(
   WidgetRef ref,
   ShareInfo share,
 ) async {
-  final descCtrl = TextEditingController(text: share.description);
   final messenger = ScaffoldMessenger.of(context);
-  var expiryChoice = 'keep';
-  var saving = false;
-
   await showDialog<void>(
     context: context,
-    builder: (dialogCtx) => StatefulBuilder(
-      builder: (ctx, setState) {
-        final c = ctx.colors;
-        final currentExpiryLabel = share.expires.isNotEmpty
-            ? 'Keep current (${share.expires.split('T').first})'
-            : 'Keep current (Never)';
-        return AlertDialog(
-          backgroundColor: c.elevated,
-          title: const Text('Edit Share'),
-          content: SizedBox(
-            width: 380,
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                TextField(
-                  controller: descCtrl,
-                  enabled: !saving,
-                  autofocus: true,
-                  decoration: const InputDecoration(
-                    labelText: 'Description',
-                    hintText: 'Album / track note',
-                  ),
+    builder: (_) => _EditShareDialog(share: share, messenger: messenger),
+  );
+}
+
+class _EditShareDialog extends ConsumerStatefulWidget {
+  const _EditShareDialog({
+    required this.share,
+    required this.messenger,
+  });
+
+  final ShareInfo share;
+  final ScaffoldMessengerState messenger;
+
+  @override
+  ConsumerState<_EditShareDialog> createState() => _EditShareDialogState();
+}
+
+class _EditShareDialogState extends ConsumerState<_EditShareDialog> {
+  late final TextEditingController _descCtrl;
+  String _expiryChoice = 'keep';
+  bool _saving = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _descCtrl = TextEditingController(text: widget.share.description);
+  }
+
+  @override
+  void dispose() {
+    _descCtrl.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.colors;
+    final currentExpiryLabel = widget.share.expires.isNotEmpty
+        ? 'Keep current (${widget.share.expires.split('T').first})'
+        : 'Keep current (Never)';
+    return AlertDialog(
+      backgroundColor: c.elevated,
+      title: const Text('Edit Share'),
+      content: SizedBox(
+        width: 380,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            TextField(
+              controller: _descCtrl,
+              enabled: !_saving,
+              autofocus: true,
+              decoration: const InputDecoration(
+                labelText: 'Description',
+                hintText: 'Album / track note',
+              ),
+            ),
+            const SizedBox(height: AppTokens.spaceMd),
+            DropdownButtonFormField<String>(
+              initialValue: _expiryChoice,
+              decoration: const InputDecoration(labelText: 'Expires'),
+              items: [
+                DropdownMenuItem(
+                  value: 'keep',
+                  child: Text(currentExpiryLabel),
                 ),
-                const SizedBox(height: AppTokens.spaceMd),
-                DropdownButtonFormField<String>(
-                  initialValue: expiryChoice,
-                  decoration: const InputDecoration(labelText: 'Expires'),
-                  items: [
-                    DropdownMenuItem(
-                      value: 'keep',
-                      child: Text(currentExpiryLabel),
-                    ),
-                    const DropdownMenuItem(
-                      value: '1d',
-                      child: Text('In 24 hours'),
-                    ),
-                    const DropdownMenuItem(
-                      value: '7d',
-                      child: Text('In 7 days'),
-                    ),
-                    const DropdownMenuItem(
-                      value: '30d',
-                      child: Text('In 30 days'),
-                    ),
-                    const DropdownMenuItem(
-                      value: 'never',
-                      child: Text('Never'),
-                    ),
-                  ],
-                  onChanged: saving
-                      ? null
-                      : (v) {
-                          if (v != null) setState(() => expiryChoice = v);
-                        },
+                const DropdownMenuItem(
+                  value: '1d',
+                  child: Text('In 24 hours'),
+                ),
+                const DropdownMenuItem(
+                  value: '7d',
+                  child: Text('In 7 days'),
+                ),
+                const DropdownMenuItem(
+                  value: '30d',
+                  child: Text('In 30 days'),
+                ),
+                const DropdownMenuItem(
+                  value: 'never',
+                  child: Text('Never'),
                 ),
               ],
-            ),
-          ),
-          actions: [
-            TextButton(
-              onPressed: saving ? null : () => Navigator.of(dialogCtx).pop(),
-              child: const Text('Cancel'),
-            ),
-            FilledButton(
-              onPressed: saving
+              onChanged: _saving
                   ? null
-                  : () async {
-                      final client = ref.read(subsonicClientProvider);
-                      if (client == null) return;
-                      final int? expires = switch (expiryChoice) {
-                        'keep' => null,
-                        '1d' => DateTime.now()
-                            .add(const Duration(days: 1))
-                            .millisecondsSinceEpoch,
-                        '7d' => DateTime.now()
-                            .add(const Duration(days: 7))
-                            .millisecondsSinceEpoch,
-                        '30d' => DateTime.now()
-                            .add(const Duration(days: 30))
-                            .millisecondsSinceEpoch,
-                        'never' => 0,
-                        _ => null,
-                      };
-                      setState(() => saving = true);
-                      try {
-                        await client.updateShare(
-                          id: share.id,
-                          description: descCtrl.text,
-                          expires: expires,
-                        );
-                        if (dialogCtx.mounted) Navigator.of(dialogCtx).pop();
-                        if (!context.mounted) return;
-                        ref.invalidate(sharesProvider);
-                        messenger.showSnackBar(
-                          const SnackBar(content: Text('Share updated')),
-                        );
-                      } on SubsonicException catch (e) {
-                        if (dialogCtx.mounted) setState(() => saving = false);
-                        messenger.showSnackBar(
-                          SnackBar(
-                            content: Text('Failed to update share: ${e.message}'),
-                          ),
-                        );
-                      } catch (e) {
-                        if (dialogCtx.mounted) setState(() => saving = false);
-                        messenger.showSnackBar(
-                          SnackBar(
-                            content: Text('Failed to update share: $e'),
-                          ),
-                        );
-                      }
+                  : (v) {
+                      if (v != null) setState(() => _expiryChoice = v);
                     },
-              child: Text(saving ? 'Saving…' : 'Save'),
             ),
           ],
-        );
-      },
-    ),
-  );
-  descCtrl.dispose();
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: _saving ? null : () => Navigator.of(context).pop(),
+          child: const Text('Cancel'),
+        ),
+        FilledButton(
+          onPressed: _saving
+              ? null
+              : () async {
+                  final client = ref.read(subsonicClientProvider);
+                  if (client == null) return;
+                  final int? expires = switch (_expiryChoice) {
+                    'keep' => null,
+                    '1d' => DateTime.now()
+                        .add(const Duration(days: 1))
+                        .millisecondsSinceEpoch,
+                    '7d' => DateTime.now()
+                        .add(const Duration(days: 7))
+                        .millisecondsSinceEpoch,
+                    '30d' => DateTime.now()
+                        .add(const Duration(days: 30))
+                        .millisecondsSinceEpoch,
+                    'never' => 0,
+                    _ => null,
+                  };
+                  setState(() => _saving = true);
+                  try {
+                    await client.updateShare(
+                      id: widget.share.id,
+                      description: _descCtrl.text,
+                      expires: expires,
+                    );
+                    if (!mounted) return;
+                    ref.invalidate(sharesProvider);
+                    if (context.mounted) Navigator.of(context).pop();
+                    widget.messenger.showSnackBar(
+                      const SnackBar(content: Text('Share updated')),
+                    );
+                  } on SubsonicException catch (e) {
+                    if (mounted) setState(() => _saving = false);
+                    widget.messenger.showSnackBar(
+                      SnackBar(
+                        content: Text('Failed to update share: ${e.message}'),
+                      ),
+                    );
+                  } catch (e) {
+                    if (mounted) setState(() => _saving = false);
+                    widget.messenger.showSnackBar(
+                      SnackBar(
+                        content: Text('Failed to update share: $e'),
+                      ),
+                    );
+                  }
+                },
+          child: Text(_saving ? 'Saving…' : 'Save'),
+        ),
+      ],
+    );
+  }
 }
 
 /// Opens the Sleep Timer selector.

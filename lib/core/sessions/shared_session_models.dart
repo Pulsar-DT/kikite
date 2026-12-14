@@ -211,6 +211,7 @@ class SharedSession {
     required this.ownerUsername,
     required this.joinCode,
     this.allowOthers = false,
+    this.showInDiscordRpc = false,
     this.guestAccess = SessionGuestAccess.listenOnly,
     this.revision = 0,
     this.queue = const [],
@@ -235,6 +236,7 @@ class SharedSession {
   final String ownerUsername;
   final String joinCode;
   final bool allowOthers;
+  final bool showInDiscordRpc;
   final SessionGuestAccess guestAccess;
   final int revision;
   final List<String> queue;
@@ -321,6 +323,7 @@ class SharedSession {
       ownerUsername: _asString(json['ownerUsername']),
       joinCode: _asString(json['joinCode']),
       allowOthers: json['allowOthers'] == true,
+      showInDiscordRpc: json['showInDiscordRpc'] == true,
       guestAccess: SessionGuestAccess.fromWire(_asString(json['guestAccess'])),
       revision: _asInt(json['revision']),
       queue: rawQueue
@@ -355,6 +358,7 @@ class SharedSession {
     'ownerUsername': ownerUsername,
     'joinCode': joinCode,
     'allowOthers': allowOthers,
+    'showInDiscordRpc': showInDiscordRpc,
     'guestAccess': guestAccess.wireValue,
     'revision': revision,
     'queue': queue,
@@ -380,6 +384,7 @@ class SharedSession {
     String? ownerUsername,
     String? joinCode,
     bool? allowOthers,
+    bool? showInDiscordRpc,
     SessionGuestAccess? guestAccess,
     int? revision,
     List<String>? queue,
@@ -403,6 +408,7 @@ class SharedSession {
     ownerUsername: ownerUsername ?? this.ownerUsername,
     joinCode: joinCode ?? this.joinCode,
     allowOthers: allowOthers ?? this.allowOthers,
+    showInDiscordRpc: showInDiscordRpc ?? this.showInDiscordRpc,
     guestAccess: guestAccess ?? this.guestAccess,
     revision: revision ?? this.revision,
     queue: queue ?? this.queue,
@@ -431,6 +437,7 @@ class SharedSession {
         other.ownerUsername == ownerUsername &&
         other.joinCode == joinCode &&
         other.allowOthers == allowOthers &&
+        other.showInDiscordRpc == showInDiscordRpc &&
         other.guestAccess == guestAccess &&
         other.revision == revision &&
         other.currentIndex == currentIndex &&
@@ -457,6 +464,7 @@ class SharedSession {
     ownerUsername,
     joinCode,
     allowOthers,
+    showInDiscordRpc,
     guestAccess,
     revision,
     Object.hashAll(queue),

@@ -16,6 +16,7 @@ import '../../core/theme/haptics.dart';
 import '../../core/theme/tokens.dart';
 import '../../core/theme/widgets.dart';
 import '../player/lyrics_view.dart';
+import '../player/player_widgets.dart';
 import '../sessions/sessions_sheet.dart';
 import 'workspace_layout.dart';
 
@@ -451,10 +452,16 @@ class _ModularWorkspaceScreenState
                         controller: buttonLabelController,
                         decoration: InputDecoration(
                           labelText: 'Custom label (optional)',
-                          hintText: playerLayoutLabel(
-                            targetLayout,
-                            savedPresets: savedPresets,
-                          ),
+                          hintText: targetLayout == kLayoutSwitchBackTarget
+                              ? (backSteps <= 0
+                                    ? 'Home'
+                                    : backSteps == 1
+                                    ? 'Back'
+                                    : 'Back $backSteps')
+                              : playerLayoutLabel(
+                                  targetLayout,
+                                  savedPresets: savedPresets,
+                                ),
                           isDense: true,
                           filled: true,
                           fillColor: c.bg,
@@ -912,7 +919,7 @@ class _ModularWorkspaceScreenState
                         final target = _previewTile;
                         final id = tile.id;
                         setState(_clearInteraction);
-                        if (target != null) {
+                        if (target != null && target != tile) {
                           ref
                               .read(workspaceLayoutProvider.notifier)
                               .moveTile(bucket, id, target.col, target.row);
@@ -1059,7 +1066,7 @@ class _ModularWorkspaceScreenState
                       final target = _previewTile;
                       final id = tile.id;
                       setState(_clearInteraction);
-                      if (target != null) {
+                      if (target != null && target != tile) {
                         ref
                             .read(workspaceLayoutProvider.notifier)
                             .resizeTile(
@@ -1937,7 +1944,14 @@ class _ArtworkModule extends ConsumerWidget {
                         const SizedBox(height: 2),
                         GestureDetector(
                           onTap: artistNav != null && artistNav.id.isNotEmpty
-                              ? () => context.push('/artist/${artistNav.id}')
+                              ? () {
+                                  ref
+                                      .read(playerSurfaceProvider.notifier)
+                                      .collapseToMini();
+                                  unawaited(
+                                    context.push('/artist/${artistNav.id}'),
+                                  );
+                                }
                               : null,
                           child: Text(
                             track.formattedArtist,
@@ -1951,7 +1965,14 @@ class _ArtworkModule extends ConsumerWidget {
                         const SizedBox(height: 2),
                         GestureDetector(
                           onTap: track.albumId.isNotEmpty
-                              ? () => context.push('/album/${track.albumId}')
+                              ? () {
+                                  ref
+                                      .read(playerSurfaceProvider.notifier)
+                                      .collapseToMini();
+                                  unawaited(
+                                    context.push('/album/${track.albumId}'),
+                                  );
+                                }
                               : null,
                           child: Text(
                             track.album,
@@ -2003,7 +2024,12 @@ class _ArtworkModule extends ConsumerWidget {
               if (track.formattedArtist.isNotEmpty)
                 GestureDetector(
                   onTap: artistNav != null && artistNav.id.isNotEmpty
-                      ? () => context.push('/artist/${artistNav.id}')
+                      ? () {
+                          ref
+                              .read(playerSurfaceProvider.notifier)
+                              .collapseToMini();
+                          unawaited(context.push('/artist/${artistNav.id}'));
+                        }
                       : null,
                   child: Text(
                     track.formattedArtist,
@@ -2016,7 +2042,12 @@ class _ArtworkModule extends ConsumerWidget {
               if (showAlbum)
                 GestureDetector(
                   onTap: track.albumId.isNotEmpty
-                      ? () => context.push('/album/${track.albumId}')
+                      ? () {
+                          ref
+                              .read(playerSurfaceProvider.notifier)
+                              .collapseToMini();
+                          unawaited(context.push('/album/${track.albumId}'));
+                        }
                       : null,
                   child: Text(
                     track.album,
@@ -3481,7 +3512,12 @@ class _LibraryModuleState extends ConsumerState<_LibraryModule> {
                           minHeight: 24,
                         ),
                         padding: EdgeInsets.zero,
-                        onPressed: () => context.push('/album/${album.id}'),
+                        onPressed: () {
+                          ref
+                              .read(playerSurfaceProvider.notifier)
+                              .collapseToMini();
+                          unawaited(context.push('/album/${album.id}'));
+                        },
                         icon: Icon(
                           LucideIcons.chevronRight,
                           size: 13,
@@ -3509,7 +3545,10 @@ class _LibraryModuleState extends ConsumerState<_LibraryModule> {
           itemBuilder: (context, i) {
             final artist = artists[i];
             return InkWell(
-              onTap: () => context.push('/artist/${artist.id}'),
+              onTap: () {
+                ref.read(playerSurfaceProvider.notifier).collapseToMini();
+                unawaited(context.push('/artist/${artist.id}'));
+              },
               child: Container(
                 padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
                 decoration: BoxDecoration(
@@ -3819,6 +3858,7 @@ Future<SavedPlayerLayoutPreset?> showImportExportPlayerLayoutDialog(
             TextButton.icon(
               onPressed: () async {
                 final data = await Clipboard.getData(Clipboard.kTextPlain);
+                if (!ctx.mounted) return;
                 final text = data?.text?.trim() ?? '';
                 if (text.isEmpty) {
                   setDialogState(() => errorText = 'Clipboard is empty.');

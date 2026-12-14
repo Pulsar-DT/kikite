@@ -225,13 +225,14 @@ class _AdminScanTabState extends State<AdminScanTab> {
   String? _statusErr;
 
   Future<void> _runOp(Future<void> Function() op) async {
+    if (!mounted) return;
     setState(() {
       _busy = true;
       _statusErr = null;
     });
     try {
       await op();
-      await widget.onRefresh();
+      if (mounted) await widget.onRefresh();
     } catch (e) {
       if (mounted) setState(() => _statusErr = '$e');
     } finally {
@@ -240,33 +241,11 @@ class _AdminScanTabState extends State<AdminScanTab> {
   }
 
   Future<void> _showAddLibraryDialog() async {
-    final pathCtrl = TextEditingController();
     final path = await showDialog<String>(
       context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Text('Add music library'),
-        content: TextField(
-          controller: pathCtrl,
-          autofocus: true,
-          decoration: const InputDecoration(
-            labelText: 'Server directory path',
-            hintText: '/media/music',
-          ),
-          onSubmitted: (v) => Navigator.pop(ctx, v.trim()),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(ctx),
-            child: const Text('Cancel'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.pop(ctx, pathCtrl.text.trim()),
-            child: const Text('Add library'),
-          ),
-        ],
-      ),
+      builder: (_) => const _AddLibraryDialog(),
     );
-    WidgetsBinding.instance.addPostFrameCallback((_) => pathCtrl.dispose());
+    if (!mounted) return;
     if (path != null && path.isNotEmpty) {
       await _runOp(() => widget.client.addOnzokuLibrary(path));
     }
@@ -356,6 +335,7 @@ class _AdminScanTabState extends State<AdminScanTab> {
                               ],
                             ),
                           );
+                          if (!mounted) return;
                           if (ok == true) {
                             await _runOp(
                               () => widget.client.removeOnzokuLibrary(lib.id),
@@ -493,6 +473,55 @@ class _LibraryRowCard extends StatelessWidget {
           ),
         ],
       ),
+    );
+  }
+}
+
+class _AddLibraryDialog extends StatefulWidget {
+  const _AddLibraryDialog();
+
+  @override
+  State<_AddLibraryDialog> createState() => _AddLibraryDialogState();
+}
+
+class _AddLibraryDialogState extends State<_AddLibraryDialog> {
+  late final TextEditingController _pathCtrl;
+
+  @override
+  void initState() {
+    super.initState();
+    _pathCtrl = TextEditingController();
+  }
+
+  @override
+  void dispose() {
+    _pathCtrl.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      title: const Text('Add music library'),
+      content: TextField(
+        controller: _pathCtrl,
+        autofocus: true,
+        decoration: const InputDecoration(
+          labelText: 'Server directory path',
+          hintText: '/media/music',
+        ),
+        onSubmitted: (v) => Navigator.pop(context, v.trim()),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(context),
+          child: const Text('Cancel'),
+        ),
+        FilledButton(
+          onPressed: () => Navigator.pop(context, _pathCtrl.text.trim()),
+          child: const Text('Add library'),
+        ),
+      ],
     );
   }
 }

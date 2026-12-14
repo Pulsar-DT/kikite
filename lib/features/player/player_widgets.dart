@@ -1632,6 +1632,7 @@ Future<void> showTrackContextMenuAt({
   VoidCallback? onNavigateAway,
 }) async {
   final ctrl = ref.read(playbackControllerProvider);
+  final dm = ref.read(downloadManagerProvider);
   final activeSrv = ref.read(activeServerProvider);
   final publicShare = ref.read(publicShareSessionProvider);
   final hasAccount =
@@ -1711,7 +1712,6 @@ Future<void> showTrackContextMenuAt({
     case 'queue':
       await ctrl.addToQueue([track]);
     case 'download':
-      final dm = ref.read(downloadManagerProvider);
       if (isTrackOffline) {
         await dm.removeTrackDownload(track.id);
       } else {
@@ -1848,6 +1848,8 @@ Future<void> showAlbumContextMenu(
   Album album,
   Offset globalPos,
 ) async {
+  final dm = ref.read(downloadManagerProvider);
+  final ctrl = ref.read(playbackControllerProvider);
   final isAlbumSaved = ref
       .read(downloadsProvider)
       .albums
@@ -1911,14 +1913,17 @@ Future<void> showAlbumContextMenu(
     return;
   }
   if (selected == 'download' && isAlbumSaved) {
-    await ref.read(downloadManagerProvider).removeContainerDownload('album', album.id);
+    await dm.removeContainerDownload('album', album.id);
     return;
   }
-  final tracks = album.songs.isNotEmpty
-      ? album.songs
-      : (await ref.read(albumDetailProvider(album.id).future)).album.songs;
+  final List<Track> tracks;
+  if (album.songs.isNotEmpty) {
+    tracks = album.songs;
+  } else {
+    if (!context.mounted) return;
+    tracks = (await ref.read(albumDetailProvider(album.id).future)).album.songs;
+  }
   if (tracks.isEmpty) return;
-  final ctrl = ref.read(playbackControllerProvider);
   switch (selected) {
     case 'play':
       await ctrl.playTracks(tracks, startIndex: 0);
@@ -1929,7 +1934,7 @@ Future<void> showAlbumContextMenu(
     case 'queue':
       await ctrl.addToQueue(tracks);
     case 'download':
-      await ref.read(downloadManagerProvider).enqueueAlbum(album, tracks);
+      await dm.enqueueAlbum(album, tracks);
     case 'playlist':
       if (context.mounted) {
         await showAddToPlaylistDialog(
@@ -1961,6 +1966,8 @@ Future<void> showPlaylistContextMenu(
   Playlist playlist,
   Offset globalPos,
 ) async {
+  final dm = ref.read(downloadManagerProvider);
+  final ctrl = ref.read(playbackControllerProvider);
   final isPlaylistSaved = ref
       .read(downloadsProvider)
       .playlists
@@ -2025,9 +2032,7 @@ Future<void> showPlaylistContextMenu(
     return;
   }
   if (selected == 'download' && isPlaylistSaved) {
-    await ref
-        .read(downloadManagerProvider)
-        .removeContainerDownload('playlist', playlist.id);
+    await dm.removeContainerDownload('playlist', playlist.id);
     return;
   }
   if (selected == 'edit') {
@@ -2038,11 +2043,14 @@ Future<void> showPlaylistContextMenu(
     if (context.mounted) await deletePlaylistOrSmart(context, ref, playlist);
     return;
   }
-  final full = playlist.entries.isNotEmpty
-      ? playlist
-      : await ref.read(playlistDetailProvider(playlist.id).future);
+  final Playlist full;
+  if (playlist.entries.isNotEmpty) {
+    full = playlist;
+  } else {
+    if (!context.mounted) return;
+    full = await ref.read(playlistDetailProvider(playlist.id).future);
+  }
   if (full.entries.isEmpty) return;
-  final ctrl = ref.read(playbackControllerProvider);
   switch (selected) {
     case 'play':
       await ctrl.playTracks(full.entries, startIndex: 0);
@@ -2053,7 +2061,7 @@ Future<void> showPlaylistContextMenu(
     case 'queue':
       await ctrl.addToQueue(full.entries);
     case 'download':
-      await ref.read(downloadManagerProvider).enqueuePlaylist(full, full.entries);
+      await dm.enqueuePlaylist(full, full.entries);
     case 'share':
       if (context.mounted) {
         await showCreateShareDialog(
@@ -2167,6 +2175,7 @@ Future<void> showArtistContextMenu(
   Artist artist,
   Offset globalPos,
 ) async {
+  final ctrl = ref.read(playbackControllerProvider);
   final selected = await _showAdaptiveActionMenu(
     context: context,
     globalPos: globalPos,
@@ -2208,15 +2217,16 @@ Future<void> showArtistContextMenu(
     if (context.mounted) unawaited(context.push('/artist/${artist.id}'));
     return;
   }
+  if (!context.mounted) return;
   final bundle = await ref.read(artistDetailProvider(artist.id).future);
   var tracks = bundle.topSongs;
   if (tracks.isEmpty && bundle.artist.albums.isNotEmpty) {
+    if (!context.mounted) return;
     tracks = (await ref.read(
       albumDetailProvider(bundle.artist.albums.first.id).future,
     )).album.songs;
   }
   if (tracks.isEmpty) return;
-  final ctrl = ref.read(playbackControllerProvider);
   switch (selected) {
     case 'play':
       await ctrl.playTracks(tracks, startIndex: 0);
@@ -2236,8 +2246,9 @@ Future<void> showQueueItemContextMenu(
   Track track,
   int index,
   int currentIndex,
-  Offset globalPos,
-) async {
+  Offset globalPos, {
+  VoidCallback? onBeforeNavigate,
+}) async {
   final activeSrv = ref.read(activeServerProvider);
   final publicShare = ref.read(publicShareSessionProvider);
   final hasAccount =
@@ -2338,16 +2349,20 @@ Future<void> showQueueItemContextMenu(
       await ctrl.removeQueueItem(index);
     case 'album':
       if (context.mounted && track.albumId.isNotEmpty) {
+        final router = GoRouter.of(context);
+        onBeforeNavigate?.call();
         ref.read(playerSurfaceProvider.notifier).collapseToMini();
-        unawaited(context.push('/album/${track.albumId}'));
+        unawaited(router.push('/album/${track.albumId}'));
       }
     case 'artist':
       if (context.mounted && track.navigableArtists.any((a) => a.id.isNotEmpty)) {
         await navigateToArtistOrPick(
           context,
           track.navigableArtists,
-          onBeforeNavigate: () =>
-              ref.read(playerSurfaceProvider.notifier).collapseToMini(),
+          onBeforeNavigate: () {
+            onBeforeNavigate?.call();
+            ref.read(playerSurfaceProvider.notifier).collapseToMini();
+          },
         );
       }
   }

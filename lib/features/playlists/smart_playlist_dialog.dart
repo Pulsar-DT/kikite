@@ -109,8 +109,8 @@ Future<SmartPlaylist?> showSmartPlaylistDialog(
 
   try {
     final saved = await client.saveSmartPlaylist(draft);
-    invalidatePlaylistCaches(ref, playlistId: saved.id);
     if (context.mounted) {
+      invalidatePlaylistCaches(ref, playlistId: saved.id);
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: Text(
@@ -454,6 +454,7 @@ class _SmartPlaylistDialogState extends State<_SmartPlaylistDialog> {
     }
 
     return Container(
+      key: ObjectKey(row),
       padding: const EdgeInsets.all(AppTokens.spaceSm),
       decoration: BoxDecoration(
         color: c.elevated,
@@ -467,68 +468,89 @@ class _SmartPlaylistDialogState extends State<_SmartPlaylistDialog> {
         children: [
           SizedBox(
             width: 158,
-            child: DropdownButtonFormField<String>(
-              initialValue: row.field,
-              isDense: true,
+            child: InputDecorator(
               decoration: const InputDecoration(
                 labelText: 'Field',
-                contentPadding: EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                contentPadding: EdgeInsets.symmetric(
+                  horizontal: 10,
+                  vertical: 4,
+                ),
               ),
-              items: [
-                for (final f in _kRuleFields)
-                  DropdownMenuItem(value: f.key, child: Text(f.label)),
-              ],
-              onChanged: (val) {
-                if (val == null) return;
-                setState(() {
-                  row.field = val;
-                  final nextOps = _opsForField(val);
-                  if (!nextOps.containsKey(row.op)) {
-                    row.op = nextOps.keys.first;
-                  }
-                  _validationError = null;
-                });
-              },
+              child: DropdownButtonHideUnderline(
+                child: DropdownButton<String>(
+                  value: row.field,
+                  isDense: true,
+                  isExpanded: true,
+                  items: [
+                    for (final f in _kRuleFields)
+                      DropdownMenuItem(value: f.key, child: Text(f.label)),
+                  ],
+                  onChanged: (val) {
+                    if (val == null) return;
+                    setState(() {
+                      row.field = val;
+                      final nextOps = _opsForField(val);
+                      if (!nextOps.containsKey(row.op)) {
+                        row.op = nextOps.keys.first;
+                      }
+                      _validationError = null;
+                    });
+                  },
+                ),
+              ),
             ),
           ),
           SizedBox(
             width: 132,
-            child: DropdownButtonFormField<String>(
-              initialValue: row.op,
-              isDense: true,
+            child: InputDecorator(
               decoration: const InputDecoration(
                 labelText: 'Operator',
-                contentPadding: EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                contentPadding: EdgeInsets.symmetric(
+                  horizontal: 10,
+                  vertical: 4,
+                ),
               ),
-              items: [
-                for (final e in ops.entries)
-                  DropdownMenuItem(value: e.key, child: Text(e.value)),
-              ],
-              onChanged: (val) {
-                if (val != null) setState(() => row.op = val);
-              },
+              child: DropdownButtonHideUnderline(
+                child: DropdownButton<String>(
+                  value: row.op,
+                  isDense: true,
+                  isExpanded: true,
+                  items: [
+                    for (final e in ops.entries)
+                      DropdownMenuItem(value: e.key, child: Text(e.value)),
+                  ],
+                  onChanged: (val) {
+                    if (val != null) setState(() => row.op = val);
+                  },
+                ),
+              ),
             ),
           ),
           if (spec.kind == _RuleFieldKind.boolean)
             SizedBox(
               width: 112,
-              child: DropdownButtonFormField<bool>(
-                initialValue: row.boolValue,
-                isDense: true,
+              child: InputDecorator(
                 decoration: const InputDecoration(
                   labelText: 'Value',
                   contentPadding: EdgeInsets.symmetric(
                     horizontal: 10,
-                    vertical: 8,
+                    vertical: 4,
                   ),
                 ),
-                items: const [
-                  DropdownMenuItem(value: true, child: Text('Yes')),
-                  DropdownMenuItem(value: false, child: Text('No')),
-                ],
-                onChanged: (val) {
-                  if (val != null) setState(() => row.boolValue = val);
-                },
+                child: DropdownButtonHideUnderline(
+                  child: DropdownButton<bool>(
+                    value: row.boolValue,
+                    isDense: true,
+                    isExpanded: true,
+                    items: const [
+                      DropdownMenuItem(value: true, child: Text('Yes')),
+                      DropdownMenuItem(value: false, child: Text('No')),
+                    ],
+                    onChanged: (val) {
+                      if (val != null) setState(() => row.boolValue = val);
+                    },
+                  ),
+                ),
               ),
             )
           else

@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data' show BytesBuilder;
 
 import 'package:flutter/foundation.dart' show Uint8List, compute, kIsWeb;
 import 'package:http/http.dart' as http;
@@ -64,12 +65,8 @@ class SubsonicClient {
     }
   }
 
-  Future<Map<String, dynamic>> call(
-    String endpoint, {
-    Map<String, String> params = const {},
-    Map<String, List<String>> multiParams = const {},
-  }) async {
-    final base = normalizeServerUrl(server.baseUrl);
+  static Uri _parseBaseUri(String rawUrl) {
+    final base = normalizeServerUrl(rawUrl);
     if (base.isEmpty) {
       throw const SubsonicException(
         code: 0,
@@ -77,11 +74,70 @@ class SubsonicClient {
         isNetworkError: true,
       );
     }
+    final uri = Uri.tryParse(base);
+    if (uri == null || uri.host.isEmpty) {
+      throw SubsonicException(
+        code: 0,
+        message: 'Invalid server URL: $rawUrl',
+        isNetworkError: true,
+      );
+    }
+    return uri;
+  }
+
+  static Future<http.Response> _readStreamedResponse(
+    http.StreamedResponse streamed,
+    Duration timeout,
+  ) {
+    final builder = BytesBuilder(copy: false);
+    final completer = Completer<http.Response>();
+    late final StreamSubscription<List<int>> sub;
+    final timer = Timer(timeout, () {
+      if (completer.isCompleted) return;
+      unawaited(sub.cancel());
+      completer.completeError(
+        TimeoutException('Response stream timed out', timeout),
+      );
+    });
+    sub = streamed.stream.listen(
+      builder.add,
+      onError: (Object error, StackTrace stackTrace) {
+        timer.cancel();
+        if (!completer.isCompleted) {
+          completer.completeError(error, stackTrace);
+        }
+      },
+      onDone: () {
+        timer.cancel();
+        if (!completer.isCompleted) {
+          completer.complete(
+            http.Response.bytes(
+              builder.takeBytes(),
+              streamed.statusCode,
+              request: streamed.request,
+              headers: streamed.headers,
+              isRedirect: streamed.isRedirect,
+              persistentConnection: streamed.persistentConnection,
+              reasonPhrase: streamed.reasonPhrase,
+            ),
+          );
+        }
+      },
+      cancelOnError: true,
+    );
+    return completer.future;
+  }
+
+  Future<Map<String, dynamic>> call(
+    String endpoint, {
+    Map<String, String> params = const {},
+    Map<String, List<String>> multiParams = const {},
+  }) async {
+    final baseUri = _parseBaseUri(server.baseUrl);
     final cleanEndpoint = endpoint.endsWith('.view')
         ? endpoint
         : '$endpoint.view';
     final rawName = cleanEndpoint.substring(0, cleanEndpoint.length - 5);
-    final baseUri = Uri.parse(base);
     final authParams = buildAuthParams(server, extra: params);
 
     final usePost = preferFormPost &&
@@ -115,18 +171,10 @@ class SubsonicClient {
     http.Client? httpClient,
     Duration timeout = const Duration(seconds: 30),
   }) async {
-    final base = normalizeServerUrl(baseUrl);
-    if (base.isEmpty) {
-      throw const SubsonicException(
-        code: 0,
-        message: 'Server URL is empty',
-        isNetworkError: true,
-      );
-    }
+    final baseUri = _parseBaseUri(baseUrl);
     final cleanEndpoint = endpoint.endsWith('.view')
         ? endpoint
         : '$endpoint.view';
-    final baseUri = Uri.parse(base);
     final uri = baseUri.replace(
       path: '${baseUri.path}/rest/$cleanEndpoint',
       queryParameters: {
@@ -226,18 +274,10 @@ class SubsonicClient {
     http.Client? httpClient,
     Duration timeout = const Duration(seconds: 30),
   }) async {
-    final base = normalizeServerUrl(serverUrl);
-    if (base.isEmpty) {
-      throw const SubsonicException(
-        code: 0,
-        message: 'Server URL is empty',
-        isNetworkError: true,
-      );
-    }
+    final baseUri = _parseBaseUri(serverUrl);
     final cleanEndpoint = endpoint.startsWith('/')
         ? endpoint.substring(1)
         : endpoint;
-    final baseUri = Uri.parse(base);
     final uri = baseUri.replace(
       path: '${baseUri.path}/rest/$cleanEndpoint',
       queryParameters: {
@@ -549,6 +589,7 @@ class SubsonicClient {
     final openSubsonic = pingEnv['openSubsonic'] == true;
 
     final extensions = <OpenSubsonicExtension>[];
+    var extensionsProbed = false;
     try {
       final extEnv = await call('getOpenSubsonicExtensions');
       final rawList = extEnv['openSubsonicExtensions'] as List<dynamic>? ?? const [];
@@ -557,7 +598,9 @@ class SubsonicClient {
           extensions.add(OpenSubsonicExtension.fromJson(item));
         }
       }
-    } on SubsonicException {
+      extensionsProbed = true;
+    } on SubsonicException catch (e) {
+      if (e.isNetworkError) rethrow;
       // Extensions endpoint is optional on classic Subsonic servers.
     }
 
@@ -570,7 +613,8 @@ class SubsonicClient {
         if (info != null && info['username'] != null) {
           username = info['username'].toString();
         }
-      } on SubsonicException {
+      } on SubsonicException catch (e) {
+        if (e.isNetworkError) rethrow;
         // Fallback cleanly when tokenInfo is unsupported.
       }
     }
@@ -579,7 +623,8 @@ class SubsonicClient {
         final ue = await call('getUser', params: {'username': username});
         final userObj = ue['user'] as Map<String, dynamic>?;
         isAdmin = userObj?['adminRole'] == true;
-      } on SubsonicException {
+      } on SubsonicException catch (e) {
+        if (e.isNetworkError) rethrow;
         // Non-admin accounts cannot query getUser.
       }
     }
@@ -591,6 +636,7 @@ class SubsonicClient {
       extensions: extensions,
       isAdmin: isAdmin,
       resolvedUsername: username,
+      extensionsProbed: extensionsProbed,
     );
   }
 
@@ -1115,15 +1161,7 @@ class SubsonicClient {
       );
     }
 
-    final base = normalizeServerUrl(server.baseUrl);
-    if (base.isEmpty) {
-      throw const SubsonicException(
-        code: 0,
-        message: 'Server URL is empty',
-        isNetworkError: true,
-      );
-    }
-    final baseUri = Uri.parse(base);
+    final baseUri = _parseBaseUri(server.baseUrl);
     final params = buildAuthParams(
       server,
       extra: {
@@ -1163,17 +1201,11 @@ class SubsonicClient {
         ),
       );
     final activeHttp = cancelClient ?? _http;
-    http.StreamedResponse? streamed;
     http.Response resp;
     try {
-      streamed = await activeHttp.send(req).timeout(sendTimeout);
-      resp = await http.Response.fromStream(streamed).timeout(responseTimeout);
+      final streamed = await activeHttp.send(req).timeout(sendTimeout);
+      resp = await _readStreamedResponse(streamed, responseTimeout);
     } on TimeoutException {
-      if (streamed != null) {
-        unawaited(
-          streamed.stream.listen((_) {}, onError: (Object _) {}).cancel(),
-        );
-      }
       logger?.error(
         '[api] Upload timed out for "$filename" (${AppLogger.redactUri(uri)})',
       );
@@ -1307,15 +1339,7 @@ class SubsonicClient {
     String? folderId,
     Duration requestTimeout = const Duration(seconds: 30),
   }) async {
-    final base = normalizeServerUrl(server.baseUrl);
-    if (base.isEmpty) {
-      throw const SubsonicException(
-        code: 0,
-        message: 'Server URL is empty',
-        isNetworkError: true,
-      );
-    }
-    final baseUri = Uri.parse(base);
+    final baseUri = _parseBaseUri(server.baseUrl);
     final params = buildAuthParams(
       server,
       extra: {
@@ -1335,17 +1359,11 @@ class SubsonicClient {
       req.fields['sid'] = folderId;
     }
 
-    http.StreamedResponse? streamed;
     http.Response resp;
     try {
-      streamed = await _http.send(req).timeout(requestTimeout);
-      resp = await http.Response.fromStream(streamed).timeout(requestTimeout);
+      final streamed = await _http.send(req).timeout(requestTimeout);
+      resp = await _readStreamedResponse(streamed, requestTimeout);
     } on TimeoutException {
-      if (streamed != null) {
-        unawaited(
-          streamed.stream.listen((_) {}, onError: (Object _) {}).cancel(),
-        );
-      }
       throw const SubsonicException(
         code: 0,
         message: 'Upload batch finalize timed out',
@@ -1630,7 +1648,7 @@ class SubsonicClient {
       'onzoku/admin/users/reset-link',
       jsonBody: {'username': username.trim()},
     );
-    return OnzokuUserInviteResult.fromJson(data);
+    return OnzokuUserInviteResult.fromJson(data, defaultKind: 'reset');
   }
 
   Future<List<OnzokuApiKeyItem>> listOnzokuApiKeys() async {
@@ -2013,15 +2031,7 @@ class SubsonicClient {
   }
 
   Future<String> downloadOnzokuLogsText() async {
-    final base = normalizeServerUrl(server.baseUrl);
-    if (base.isEmpty) {
-      throw const SubsonicException(
-        code: 0,
-        message: 'Server URL is empty',
-        isNetworkError: true,
-      );
-    }
-    final baseUri = Uri.parse(base);
+    final baseUri = _parseBaseUri(server.baseUrl);
     final uri = baseUri.replace(
       path: '${baseUri.path}/rest/onzoku/logs/download',
       queryParameters: buildAuthParams(server),
@@ -2107,16 +2117,8 @@ class SubsonicClient {
     Map<String, String> params = const {},
     Object? jsonBody,
   }) async {
-    final base = normalizeServerUrl(server.baseUrl);
-    if (base.isEmpty) {
-      throw const SubsonicException(
-        code: 0,
-        message: 'Server URL is empty',
-        isNetworkError: true,
-      );
-    }
+    final baseUri = _parseBaseUri(server.baseUrl);
     final cleanEndpoint = endpoint.startsWith('/') ? endpoint.substring(1) : endpoint;
-    final baseUri = Uri.parse(base);
     final uri = baseUri.replace(
       path: '${baseUri.path}/rest/$cleanEndpoint',
       queryParameters: buildAuthParams(server, extra: params),
@@ -2304,12 +2306,23 @@ class SubsonicClient {
     String? token,
     bool clearToken = false,
     bool? showSessionParty,
+    bool? showWhenPaused,
+    int? displayType,
+    int? activityType,
+    bool? showTimestamps,
+    String? imagePriority,
+    String? clientId,
   }) async {
     final body = <String, dynamic>{
       'enabled': ?enabled,
-      'token': ?token,
-      if (clearToken) 'clearToken': true,
+      if (clearToken) 'token': '' else 'token': ?token,
       'showSessionParty': ?showSessionParty,
+      'showWhenPaused': ?showWhenPaused,
+      'displayType': ?displayType,
+      'activityType': ?activityType,
+      'showTimestamps': ?showTimestamps,
+      'imagePriority': ?imagePriority,
+      'clientId': ?clientId,
     };
     final data = await _callOnzokuJson(
       'PUT',
@@ -2323,6 +2336,39 @@ class SubsonicClient {
   /// presence (`DELETE /rest/onzoku/user/discord-presence`).
   Future<void> deleteOnzokuDiscordPresence() async {
     await _callOnzokuJson('DELETE', 'onzoku/user/discord-presence');
+  }
+
+  /// Starts an ephemeral Discord Remote Auth (QR Login) session on Onzoku
+  /// (`POST /rest/onzoku/discordPresence/qr/start`).
+  Future<OnzokuDiscordQrSession> startOnzokuDiscordQrLogin() async {
+    final data = await _callOnzokuJson(
+      'POST',
+      'onzoku/discordPresence/qr/start',
+    );
+    return OnzokuDiscordQrSession.fromJson(data);
+  }
+
+  /// Polls the status of a Discord QR Login session
+  /// (`GET /rest/onzoku/discordPresence/qr/status`).
+  Future<OnzokuDiscordQrSession> getOnzokuDiscordQrStatus(
+    String sessionId,
+  ) async {
+    final data = await _callOnzokuJson(
+      'GET',
+      'onzoku/discordPresence/qr/status',
+      params: {'sessionId': sessionId},
+    );
+    return OnzokuDiscordQrSession.fromJson(data);
+  }
+
+  /// Cancels an active Discord QR Login session
+  /// (`POST /rest/onzoku/discordPresence/qr/cancel`).
+  Future<void> cancelOnzokuDiscordQrLogin(String sessionId) async {
+    await _callOnzokuJson(
+      'POST',
+      'onzoku/discordPresence/qr/cancel',
+      jsonBody: {'sessionId': sessionId},
+    );
   }
 
   // ---------------------------------------------------------------------------
@@ -2704,6 +2750,7 @@ class SubsonicClient {
     String? audioOutputId,
     double? volume,
     bool? allowOthers,
+    bool? showInDiscordRpc,
     String? guestAccess,
     String? deviceId,
     String? deviceName,
@@ -2736,6 +2783,7 @@ class SubsonicClient {
           'audioOutputId': audioOutputId,
         'volume': ?volume,
         'allowOthers': ?allowOthers,
+        'showInDiscordRpc': ?showInDiscordRpc,
         if (guestAccess != null && guestAccess.isNotEmpty)
           'guestAccess': guestAccess,
         if (deviceId != null && deviceId.isNotEmpty) 'deviceId': deviceId,
@@ -2751,17 +2799,25 @@ class SubsonicClient {
     return SessionResponse.fromJson(data);
   }
 
+  /// Toggles whether a Listen-Along session is advertised in Discord Rich
+  /// Presence (`POST /rest/onzoku/sessions/command` with `command: 'setDiscordRpc'`).
+  Future<SharedSession> setOnzokuSessionDiscordRpc(
+    String sessionId, {
+    required bool enabled,
+    required String deviceId,
+  }) async {
+    final resp = await sendSharedSessionCommand(
+      sessionId: sessionId,
+      command: 'setDiscordRpc',
+      showInDiscordRpc: enabled,
+      deviceId: deviceId,
+    );
+    return resp.session;
+  }
+
   /// Builds the authenticated SSE stream URI for `/rest/onzoku/sessions/events`.
   Uri buildSharedSessionEventsUri(String sessionId, {String? deviceId}) {
-    final base = normalizeServerUrl(server.baseUrl);
-    if (base.isEmpty) {
-      throw const SubsonicException(
-        code: 0,
-        message: 'Server URL is empty',
-        isNetworkError: true,
-      );
-    }
-    final baseUri = Uri.parse(base);
+    final baseUri = _parseBaseUri(server.baseUrl);
     return baseUri.replace(
       path: '${baseUri.path}/rest/onzoku/sessions/events',
       queryParameters: buildAuthParams(
@@ -2830,47 +2886,4 @@ String _encodeQuery(
         '${Uri.encodeQueryComponent(e.key)}=${Uri.encodeQueryComponent(v)}',
   ];
   return parts.join('&');
-}
-
-/// Per-user server-side Discord Rich Presence configuration returned by Onzoku
-/// (`/rest/onzoku/user/discord-presence`).
-class OnzokuDiscordPresenceConfig {
-  const OnzokuDiscordPresenceConfig({
-    this.enabled = false,
-    this.hasToken = false,
-    this.showSessionParty = true,
-    this.status = 'disabled',
-    this.lastError = '',
-    this.connectedSince = 0,
-  });
-
-  final bool enabled;
-  final bool hasToken;
-  final bool showSessionParty;
-  final String status;
-  final String lastError;
-  final int connectedSince;
-
-  factory OnzokuDiscordPresenceConfig.fromJson(Map<String, dynamic> json) {
-    final box =
-        (json['discordPresence'] ?? json['onzokuDiscordPresence'])
-            as Map<String, dynamic>? ??
-        json;
-    final enabled = box['enabled'] == true;
-    final rawStatus = (box['status'] as String?)?.trim() ?? '';
-    final rawConnectedSince = box['connectedSince'];
-    final connectedSince = rawConnectedSince is num
-        ? rawConnectedSince.toInt()
-        : int.tryParse('${rawConnectedSince ?? ''}') ?? 0;
-    return OnzokuDiscordPresenceConfig(
-      enabled: enabled,
-      hasToken: box['hasToken'] == true,
-      showSessionParty: box['showSessionParty'] != false,
-      status: rawStatus.isNotEmpty
-          ? rawStatus
-          : (enabled ? 'idle' : 'disabled'),
-      lastError: (box['lastError'] as String?)?.trim() ?? '',
-      connectedSince: connectedSince,
-    );
-  }
 }

@@ -77,8 +77,10 @@ class DesktopIntegrationCoordinator {
   String? _cachedArtServerId;
   String? _cachedArtTrackId;
   String? _cachedArtUrl;
+  String? _lastResolvedTrackKey;
+  String? _lastResolvedArtUrl;
+  String? _resolvingTrackKey;
   bool _disposed = false;
-  int _discordSyncSeq = 0;
   DateTime _lastDiscordTick = DateTime.fromMillisecondsSinceEpoch(0);
 
   static bool get _isDesktopPlatform {
@@ -135,6 +137,7 @@ class DesktopIntegrationCoordinator {
       sessionId: s.id,
       listenerCount: count,
       isFederated: s.isFederated,
+      showInDiscordRpc: s.showInDiscordRpc,
       inviteUrl: inviteUrl,
       remoteServerHost: s.remoteServerHost,
     );
@@ -295,21 +298,34 @@ class DesktopIntegrationCoordinator {
     String? artUrl,
   }) async {
     if (!force && !_discordConfig.enabled) return;
-    final seq = ++_discordSyncSeq;
     _lastDiscordTick = DateTime.now();
     final track = state.currentTrack;
+    final priority = _discordConfig.imagePriority;
+    final server = getActiveServer();
+    final trackKey = track == null
+        ? null
+        : '${priority.id}|${server?.id ?? ''}|${track.id}';
+
     String? resolvedArt;
     if (_discordConfig.enabled && track != null) {
-      resolvedArt = await _coverResolver.resolveCoverUrl(
-        track: track,
-        priority: _discordConfig.imagePriority,
-        server: getActiveServer(),
-        client: getSubsonicClient?.call(),
-      );
-      if (_disposed || seq != _discordSyncSeq) return;
-      if (controller.state.currentTrack?.id != track.id) return;
+      if (priority == DiscordImagePriority.none) {
+        _lastResolvedTrackKey = trackKey;
+        _lastResolvedArtUrl = null;
+      } else if (_lastResolvedTrackKey == trackKey) {
+        resolvedArt = _lastResolvedArtUrl;
+      } else if (trackKey != null && _resolvingTrackKey != trackKey) {
+        _resolvingTrackKey = trackKey;
+        unawaited(
+          _resolveAndPushDiscordArt(
+            track: track,
+            trackKey: trackKey,
+            priority: priority,
+            server: server,
+          ),
+        );
+      }
     }
-    if (_disposed || seq != _discordSyncSeq) return;
+    if (_disposed) return;
     final current = controller.state;
     await _discordRpc.update(
       config: _discordConfig,
@@ -320,6 +336,47 @@ class DesktopIntegrationCoordinator {
       artUrl: resolvedArt,
       session: _discordSession,
     );
+  }
+
+  Future<void> _resolveAndPushDiscordArt({
+    required Track track,
+    required String trackKey,
+    required DiscordImagePriority priority,
+    required ServerConfig? server,
+  }) async {
+    String? resolvedArt;
+    try {
+      resolvedArt = await _coverResolver.resolveCoverUrl(
+        track: track,
+        priority: priority,
+        server: server,
+        client: getSubsonicClient?.call(),
+      );
+    } finally {
+      if (_resolvingTrackKey == trackKey) {
+        _resolvingTrackKey = null;
+      }
+    }
+    if (_disposed || !_discordConfig.enabled) return;
+    final current = controller.state;
+    if (current.currentTrack?.id != track.id) return;
+    if (_discordConfig.imagePriority != priority) return;
+    if (getActiveServer()?.id != server?.id) return;
+
+    _lastResolvedTrackKey = trackKey;
+    _lastResolvedArtUrl = resolvedArt;
+
+    if (resolvedArt != null) {
+      await _discordRpc.update(
+        config: _discordConfig,
+        track: current.currentTrack,
+        playing: current.playing,
+        position: current.position,
+        duration: current.duration,
+        artUrl: resolvedArt,
+        session: _discordSession,
+      );
+    }
   }
 
   String? _resolveArtUrl(Track? track) {

@@ -207,6 +207,8 @@ ThemeData _buildAppThemeUncached(AppThemeMode mode, AppAccent accent) {
     snackBarTheme: SnackBarThemeData(
       backgroundColor: c.card,
       contentTextStyle: TextStyle(color: c.text, fontFamily: 'Inter'),
+      actionTextColor: c.accent,
+      closeIconColor: c.dim,
       behavior: SnackBarBehavior.floating,
     ),
     scrollbarTheme: ScrollbarThemeData(

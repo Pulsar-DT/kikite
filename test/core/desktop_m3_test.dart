@@ -647,9 +647,8 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('Show when paused'), findsOneWidget);
       expect(find.text('Discord status display'), findsOneWidget);
-      expect(find.text('Cover art priority'), findsOneWidget);
-      expect(find.text('Server first'), findsOneWidget);
-      expect(find.text('MBZ + CAA first'), findsOneWidget);
+      expect(find.text('Cover art source'), findsOneWidget);
+      expect(find.text('Public server cover'), findsOneWidget);
 
       await tester.scrollUntilVisible(
         find.text('Keyboard shortcuts'),

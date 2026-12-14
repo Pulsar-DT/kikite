@@ -633,20 +633,6 @@ class MediaKitPlayerService implements PlayerService {
       _sources.removeRange(index + 1, _sources.length);
     }
     if (index + 1 >= len) return;
-    // Fast O(1) mpv `playlist-clear` removes all entries except the current one;
-    // safe when the current track is at index 0 (nothing precedes it).
-    if (index == 0 && index == _player.state.playlist.index) {
-      final platform = _player.platform;
-      if (!kIsWeb && platform is NativePlayer) {
-        try {
-          // ignore: avoid_dynamic_calls
-          await (platform as dynamic).command(const ['playlist-clear']);
-          return;
-        } catch (_) {
-          // Fall back to per-index removal below.
-        }
-      }
-    }
     for (var i = len - 1; i > index; i--) {
       await _player.remove(i);
     }
@@ -689,26 +675,11 @@ class MediaKitPlayerService implements PlayerService {
         ..addAll(nextSources);
       _rebuildOffsetMap(nextSources);
       _activeStartOffset = nextSources[safeNextIdx].startOffset;
-      var clearedOthers = len <= 1;
-      if (!clearedOthers) {
-        final platform = _player.platform;
-        if (!kIsWeb && platform is NativePlayer) {
-          try {
-            // ignore: avoid_dynamic_calls
-            await (platform as dynamic).command(const ['playlist-clear']);
-            clearedOthers = true;
-          } catch (_) {
-            // Fall back to per-index removal below.
-          }
-        }
+      for (var i = len - 1; i > oldIdx; i--) {
+        await _player.remove(i);
       }
-      if (!clearedOthers) {
-        for (var i = len - 1; i > oldIdx; i--) {
-          await _player.remove(i);
-        }
-        for (var i = oldIdx - 1; i >= 0; i--) {
-          await _player.remove(i);
-        }
+      for (var i = oldIdx - 1; i >= 0; i--) {
+        await _player.remove(i);
       }
       var curLen = 1;
       for (var i = 0; i < safeNextIdx; i++) {
@@ -840,7 +811,7 @@ class MediaKitPlayerService implements PlayerService {
       _player = standby;
       _bindPlayer(standby);
       if (kIsWeb) {
-        _webVisualizer.detach();
+        _webVisualizer.detach(closeContext: true);
       }
 
       if (activeStillPlaying) {
@@ -883,10 +854,15 @@ class MediaKitPlayerService implements PlayerService {
   }
 
   @override
-  Future<void> jumpToIndex(int index) async {
+  Future<void> jumpToIndex(int index, {bool? play}) async {
     if (index < 0 || index >= _player.state.playlist.medias.length) return;
     await _applyReplayGainAndVolume(index: index);
     await _player.jump(index);
+    if (play == true && !_player.state.playing) {
+      await _player.play();
+    } else if (play == false && _player.state.playing) {
+      await _player.pause();
+    }
   }
 
   @override
@@ -896,7 +872,12 @@ class MediaKitPlayerService implements PlayerService {
   Future<void> pause() => _player.pause();
 
   @override
-  Future<void> stop() => _player.stop();
+  Future<void> stop() async {
+    _sources.clear();
+    _offsetByUid.clear();
+    _activeStartOffset = Duration.zero;
+    await _player.stop();
+  }
 
   @override
   Future<void> seek(Duration position) async {

@@ -69,12 +69,16 @@ class MainFlutterWindow: NSWindow {
         } else {
           result(false)
         }
+      case "raise":
+        NSApp.activate(ignoringOtherApps: true)
+        self.makeKeyAndOrderFront(nil)
+        result(true)
       case "minimize":
         self.miniaturize(nil)
         result(true)
       case "toggleMaximize":
         self.zoom(nil)
-        result(true)
+        result(self.isZoomed)
       case "isMaximized":
         result(self.isZoomed)
       case "close":

@@ -4,9 +4,14 @@
 
 #include <optional>
 #include <string>
+#include <unordered_map>
 #include <variant>
 
 #include "flutter/generated_plugin_registrant.h"
+
+namespace {
+std::unordered_map<HWND, bool> g_last_maximized_state;
+}  // namespace
 
 FlutterWindow::FlutterWindow(const flutter::DartProject& project)
     : project_(project) {}
@@ -57,6 +62,12 @@ bool FlutterWindow::OnCreate() {
           result->Success(flutter::EncodableValue(true));
           ReleaseCapture();
           SendMessage(hwnd, WM_NCLBUTTONDOWN, HTCAPTION, 0);
+        } else if (method == "raise") {
+          if (IsIconic(hwnd) || !IsWindowVisible(hwnd)) {
+            ShowWindow(hwnd, SW_RESTORE);
+          }
+          SetForegroundWindow(hwnd);
+          result->Success(flutter::EncodableValue(true));
         } else if (method == "minimize") {
           ShowWindow(hwnd, SW_MINIMIZE);
           result->Success(flutter::EncodableValue(true));
@@ -87,6 +98,7 @@ bool FlutterWindow::OnCreate() {
       });
 
   if (HWND hwnd = GetHandle(); hwnd != nullptr) {
+    g_last_maximized_state[hwnd] = IsZoomed(hwnd) != FALSE;
     ::ChangeWindowMessageFilterEx(hwnd, WM_COPYDATA, MSGFLT_ALLOW, nullptr);
   }
 
@@ -135,6 +147,9 @@ bool FlutterWindow::OnCreate() {
 }
 
 void FlutterWindow::OnDestroy() {
+  if (HWND hwnd = GetHandle(); hwnd != nullptr) {
+    g_last_maximized_state.erase(hwnd);
+  }
   if (media_controls_) {
     media_controls_->Dispose();
     media_controls_ = nullptr;
@@ -171,6 +186,20 @@ FlutterWindow::MessageHandler(HWND hwnd, UINT const message,
   }
 
   switch (message) {
+    case WM_SIZE: {
+      if (window_channel_ && wparam != SIZE_MINIMIZED) {
+        const bool maximized =
+            (wparam == SIZE_MAXIMIZED) || (IsZoomed(hwnd) != FALSE);
+        auto it = g_last_maximized_state.find(hwnd);
+        if (it == g_last_maximized_state.end() || it->second != maximized) {
+          g_last_maximized_state[hwnd] = maximized;
+          window_channel_->InvokeMethod(
+              "onMaximizedChanged",
+              std::make_unique<flutter::EncodableValue>(maximized));
+        }
+      }
+      break;
+    }
     case WM_FONTCHANGE:
       flutter_controller_->engine()->ReloadSystemFonts();
       break;

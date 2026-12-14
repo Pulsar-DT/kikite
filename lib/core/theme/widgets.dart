@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart';
+import 'package:flutter/gestures.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
@@ -579,7 +580,7 @@ class _TrackRowTileState extends State<TrackRowTile> {
                       )
                     : PlayingIndicator(
                         isPlaying: isPlaying,
-                        color: c.accent,
+                        color: c.isLight ? Colors.white : c.accent,
                         size: 14,
                       ),
               ),
@@ -1358,8 +1359,18 @@ class _InteractiveMarqueeState extends State<InteractiveMarquee>
     }
   }
 
+  final List<TapGestureRecognizer> _tapRecognizers = [];
+
+  void _disposeTapRecognizers() {
+    for (final r in _tapRecognizers) {
+      r.dispose();
+    }
+    _tapRecognizers.clear();
+  }
+
   @override
   void dispose() {
+    _disposeTapRecognizers();
     _pauseTimer?.cancel();
     _ctrl.dispose();
     super.dispose();
@@ -1395,6 +1406,33 @@ class _InteractiveMarqueeState extends State<InteractiveMarquee>
     return Row(mainAxisSize: MainAxisSize.min, children: children);
   }
 
+  Widget _buildEllipsizedRichText(TextStyle baseStyle) {
+    _disposeTapRecognizers();
+    final spans = <InlineSpan>[];
+    for (final seg in widget.segments) {
+      final style = baseStyle.merge(seg.style);
+      TapGestureRecognizer? recognizer;
+      if (seg.onTap != null) {
+        recognizer = TapGestureRecognizer()..onTap = seg.onTap;
+        _tapRecognizers.add(recognizer);
+      }
+      spans.add(
+        TextSpan(
+          text: seg.text,
+          style: style,
+          recognizer: recognizer,
+          mouseCursor: seg.onTap != null ? SystemMouseCursors.click : null,
+        ),
+      );
+    }
+    return Text.rich(
+      TextSpan(children: spans),
+      maxLines: 1,
+      softWrap: false,
+      overflow: TextOverflow.ellipsis,
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final baseStyle = DefaultTextStyle.of(context).style;
@@ -1411,21 +1449,28 @@ class _InteractiveMarqueeState extends State<InteractiveMarquee>
       textDirection: dir,
       textScaler: MediaQuery.textScalerOf(context),
     )..layout();
+    final textWidth = painter.width;
+    final textHeight = painter.height;
+    painter.dispose();
 
     return LayoutBuilder(
       builder: (context, constraints) {
         final maxW = constraints.maxWidth;
-        if (reduceMotion || !maxW.isFinite || painter.width <= maxW + 1) {
-          _syncMetrics(painter.width, double.infinity);
-          return _buildRow(baseStyle, allowEllipsis: maxW.isFinite);
+        final overflows = maxW.isFinite && textWidth > maxW + 1;
+        if (reduceMotion || !overflows) {
+          _syncMetrics(textWidth, double.infinity);
+          if (reduceMotion && overflows) {
+            return _buildEllipsizedRichText(baseStyle);
+          }
+          return _buildRow(baseStyle, allowEllipsis: false);
         }
 
-        _syncMetrics(painter.width, maxW);
+        _syncMetrics(textWidth, maxW);
         return ClipRect(
           child: RepaintBoundary(
             child: SizedBox(
               width: maxW,
-              height: painter.height,
+              height: textHeight,
               child: AnimatedBuilder(
                 animation: _ctrl,
                 builder: (context, child) {
@@ -1480,8 +1525,9 @@ Future<void> navigateToArtistOrPick(
   final valid = artists.where((a) => a.id.isNotEmpty).toList();
   if (valid.isEmpty) return;
   if (valid.length == 1) {
+    final router = GoRouter.of(context);
     onBeforeNavigate?.call();
-    unawaited(context.push('/artist/${valid.first.id}'));
+    unawaited(router.push('/artist/${valid.first.id}'));
     return;
   }
   final chosen = await showDialog<ArtistRef>(
@@ -1526,8 +1572,9 @@ Future<void> navigateToArtistOrPick(
     },
   );
   if (chosen != null && chosen.id.isNotEmpty && context.mounted) {
+    final router = GoRouter.of(context);
     onBeforeNavigate?.call();
-    unawaited(context.push('/artist/${chosen.id}'));
+    unawaited(router.push('/artist/${chosen.id}'));
   }
 }
 

@@ -79,6 +79,9 @@ class _AdminLogsTabState extends State<AdminLogsTab> {
         limit: 250,
       );
       if (!mounted || seq != _reqSeq) return;
+      final wasAtBottom =
+          !_scrollCtrl.hasClients ||
+          (_scrollCtrl.position.maxScrollExtent - _scrollCtrl.offset) <= 24;
       setState(() {
         _loading = false;
         _err = null;
@@ -93,7 +96,8 @@ class _AdminLogsTabState extends State<AdminLogsTab> {
           }
         }
       });
-      if (_entries.isNotEmpty) {
+      if (_entries.isNotEmpty &&
+          (reset || (page.entries.isNotEmpty && wasAtBottom))) {
         WidgetsBinding.instance.addPostFrameCallback((_) {
           if (mounted && _scrollCtrl.hasClients) {
             _scrollCtrl.jumpTo(_scrollCtrl.position.maxScrollExtent);

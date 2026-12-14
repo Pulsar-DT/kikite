@@ -2,6 +2,7 @@ package com.kikite.kikite
 
 import android.content.ContentProvider
 import android.content.ContentValues
+import android.content.Context
 import android.database.Cursor
 import android.net.Uri
 import android.os.Bundle
@@ -16,6 +17,7 @@ import java.net.HttpURLConnection
 import java.net.InetAddress
 import java.net.URL
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * Proxies and caches remote album/track cover art and safely exposes local
@@ -48,7 +50,10 @@ class MediaItemContentProvider : ContentProvider() {
             }
         }
 
-    override fun onCreate(): Boolean = true
+    override fun onCreate(): Boolean {
+        hydrateAllowedOrigins(context?.applicationContext)
+        return true
+    }
 
     override fun openFile(uri: Uri, mode: String): ParcelFileDescriptor {
         if (mode != "r") {
@@ -79,9 +84,10 @@ class MediaItemContentProvider : ContentProvider() {
         }
 
         val normalizedOrigin = "$scheme://${authority.lowercase()}"
-        val hasRegisteredOrigins = allowedOrigins.isNotEmpty()
-        val isRegisteredOrigin = allowedOrigins.contains(normalizedOrigin)
-        if (hasRegisteredOrigins && !isRegisteredOrigin) {
+        if (!hydratedFromPrefs.get() || allowedOrigins.isEmpty()) {
+            hydrateAllowedOrigins(context?.applicationContext)
+        }
+        if (!allowedOrigins.contains(normalizedOrigin)) {
             throw SecurityException("Remote art origin not allowed: $normalizedOrigin")
         }
 
@@ -91,7 +97,7 @@ class MediaItemContentProvider : ContentProvider() {
             .fragment(null)
             .build()
         val path = remoteUri.path ?: ""
-        if (!isAllowedRemoteArtPath(path, isRegisteredOrigin)) {
+        if (!isAllowedRemoteArtPath(path, true)) {
             throw SecurityException("Disallowed remote art path")
         }
         val cacheKey = remoteUri.toString()
@@ -352,6 +358,9 @@ class MediaItemContentProvider : ContentProvider() {
         private const val DOWNLOADS_DIR_NAME = "kikite_downloads"
         private const val DOWNLOAD_COVERS_SUBDIR = "covers"
 
+        private const val PREFS_NAME = "kikite_media_art_prefs"
+        private const val KEY_ALLOWED_ORIGINS = "allowed_origins"
+
         private val ALLOWED_ART_EXTENSIONS = setOf(
             "jpg",
             "jpeg",
@@ -363,15 +372,44 @@ class MediaItemContentProvider : ContentProvider() {
         )
 
         private val allowedOrigins: MutableSet<String> = ConcurrentHashMap.newKeySet()
+        private val hydratedFromPrefs = AtomicBoolean(false)
+
+        private fun hydrateAllowedOrigins(appContext: Context?) {
+            val ctx = appContext?.applicationContext ?: return
+            if (!hydratedFromPrefs.compareAndSet(false, true)) return
+            try {
+                val prefs = ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                val stored = prefs.getStringSet(KEY_ALLOWED_ORIGINS, null) ?: return
+                for (raw in stored) {
+                    normalizeOrigin(raw)?.let { allowedOrigins.add(it) }
+                }
+            } catch (_: Throwable) {
+                hydratedFromPrefs.set(false)
+            }
+        }
 
         /**
          * Registers normalized `scheme://authority` origins allowed for remote artwork fetches.
-         * When non-empty, only registered origins are permitted by [openRemoteArt].
+         * Persists to [SharedPreferences] so headless Android Auto cold starts can serve
+         * remote cover art before [MainActivity] runs.
+         * Fails closed: only registered origins are permitted by [openRemoteArt].
          */
-        fun setAllowedOrigins(origins: Collection<String>) {
-            allowedOrigins.clear()
+        fun setAllowedOrigins(context: Context, origins: Collection<String>) {
+            val normalized = LinkedHashSet<String>()
             for (raw in origins) {
-                normalizeOrigin(raw)?.let { allowedOrigins.add(it) }
+                normalizeOrigin(raw)?.let { normalized.add(it) }
+            }
+            allowedOrigins.clear()
+            allowedOrigins.addAll(normalized)
+            hydratedFromPrefs.set(true)
+            try {
+                val appCtx = context.applicationContext ?: context
+                appCtx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                    .edit()
+                    .putStringSet(KEY_ALLOWED_ORIGINS, HashSet(normalized))
+                    .apply()
+            } catch (_: Throwable) {
+                // Best-effort persistence; in-memory set is already updated.
             }
         }
 

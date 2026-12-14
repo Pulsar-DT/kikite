@@ -258,5 +258,252 @@ void main() {
         expect(mgr.state.isTrackDownloaded('t2'), isTrue);
       },
     );
+
+    test(
+      'K5: disabling wifiOnlyDownloads while _pumpWithWifiCheck is awaiting resumes queue without stalling',
+      () async {
+        final audioPayload = List<int>.generate(256, (i) => i & 0xFF);
+        final mockHttpServer = await HttpServer.bind(
+          InternetAddress.loopbackIPv4,
+          0,
+        );
+        addTearDown(() => mockHttpServer.close(force: true));
+        unawaited(
+          mockHttpServer.forEach((req) async {
+            if (req.uri.path.contains('/rest/stream')) {
+              req.response.statusCode = HttpStatus.ok;
+              req.response.contentLength = audioPayload.length;
+              req.response.add(audioPayload);
+            } else {
+              req.response.statusCode = HttpStatus.notFound;
+            }
+            await req.response.close();
+          }),
+        );
+
+        final localServer = server.copyWith(
+          baseUrl: 'http://127.0.0.1:${mockHttpServer.port}',
+        );
+        final subClient = SubsonicClient(
+          localServer,
+          httpClient: MockClient((_) async => http.Response('{}', 200)),
+        );
+
+        final wifiCheckStarted = Completer<void>();
+        final wifiCheckCompleter = Completer<bool>();
+        final mgr = DownloadManager(
+          db: db,
+          getServer: () => localServer,
+          getClient: () => subClient,
+          getQualityPreset: () => AudioQualityPreset.max,
+          wifiOnlyDownloads: true,
+          isOnWifi: () {
+            if (!wifiCheckStarted.isCompleted) {
+              wifiCheckStarted.complete();
+            }
+            return wifiCheckCompleter.future;
+          },
+          resolveRootDir: () async => tempRoot.path,
+        );
+        addTearDown(mgr.dispose);
+
+        await mgr.bindServer(localServer);
+        await mgr.enqueueTracks([
+          makeTrack('t-race-1', size: audioPayload.length),
+        ]);
+        await wifiCheckStarted.future;
+
+        // While _pumpWithWifiCheck() is awaiting _isOnWifi() (waitingForWifi is
+        // still false), disable wifiOnlyDownloads via updatePolicy.
+        expect(mgr.state.waitingForWifi, isFalse);
+        await mgr.updatePolicy(wifiOnlyDownloads: false);
+
+        // Now the stale Wi-Fi check resolves as false (not on Wi-Fi).
+        wifiCheckCompleter.complete(false);
+
+        for (var i = 0; i < 40 && !mgr.state.isTrackDownloaded('t-race-1'); i++) {
+          await Future<void>.delayed(const Duration(milliseconds: 25));
+        }
+
+        expect(mgr.state.waitingForWifi, isFalse);
+        expect(mgr.state.isTrackDownloaded('t-race-1'), isTrue);
+      },
+    );
+
+    test(
+      'K5: disabling wifiOnlyDownloads while resumeIfNetworkAllows is awaiting does not re-stall',
+      () async {
+        final audioPayload = List<int>.generate(256, (i) => i & 0xFF);
+        final mockHttpServer = await HttpServer.bind(
+          InternetAddress.loopbackIPv4,
+          0,
+        );
+        addTearDown(() => mockHttpServer.close(force: true));
+        unawaited(
+          mockHttpServer.forEach((req) async {
+            if (req.uri.path.contains('/rest/stream')) {
+              req.response.statusCode = HttpStatus.ok;
+              req.response.contentLength = audioPayload.length;
+              req.response.add(audioPayload);
+            } else {
+              req.response.statusCode = HttpStatus.notFound;
+            }
+            await req.response.close();
+          }),
+        );
+
+        final localServer = server.copyWith(
+          baseUrl: 'http://127.0.0.1:${mockHttpServer.port}',
+        );
+        final subClient = SubsonicClient(
+          localServer,
+          httpClient: MockClient((_) async => http.Response('{}', 200)),
+        );
+
+        var checkCount = 0;
+        final resumeCheckStarted = Completer<void>();
+        final resumeCheckCompleter = Completer<bool>();
+        final mgr = DownloadManager(
+          db: db,
+          getServer: () => localServer,
+          getClient: () => subClient,
+          getQualityPreset: () => AudioQualityPreset.max,
+          wifiOnlyDownloads: true,
+          isOnWifi: () {
+            checkCount++;
+            if (checkCount == 1) {
+              return Future<bool>.value(false);
+            }
+            if (!resumeCheckStarted.isCompleted) {
+              resumeCheckStarted.complete();
+            }
+            return resumeCheckCompleter.future;
+          },
+          resolveRootDir: () async => tempRoot.path,
+        );
+        addTearDown(mgr.dispose);
+
+        await mgr.bindServer(localServer);
+        await mgr.enqueueTracks([
+          makeTrack('t-race-2', size: audioPayload.length),
+        ]);
+        for (var i = 0; i < 20 && !mgr.state.waitingForWifi; i++) {
+          await Future<void>.delayed(const Duration(milliseconds: 10));
+        }
+        expect(mgr.state.waitingForWifi, isTrue);
+
+        // Start resumeIfNetworkAllows() which awaits _isOnWifi() (checkCount == 2).
+        final resumeFuture = mgr.resumeIfNetworkAllows();
+        await resumeCheckStarted.future;
+
+        // Disable wifiOnlyDownloads while resumeIfNetworkAllows() is in flight.
+        await mgr.updatePolicy(wifiOnlyDownloads: false);
+        resumeCheckCompleter.complete(false);
+
+        final allowed = await resumeFuture;
+        expect(allowed, isTrue);
+
+        for (var i = 0; i < 40 && !mgr.state.isTrackDownloaded('t-race-2'); i++) {
+          await Future<void>.delayed(const Duration(milliseconds: 25));
+        }
+
+        expect(mgr.state.waitingForWifi, isFalse);
+        expect(mgr.state.isTrackDownloaded('t-race-2'), isTrue);
+      },
+    );
+
+    test(
+      'R3-K3: disabling wifiOnlyDownloads mid-cancellation in enforceWifiOnlyIfNeeded clears waitingForWifi and resumes downloads',
+      () async {
+        final audioPayload = List<int>.generate(256, (i) => i & 0xFF);
+        var streamRequestCount = 0;
+        final firstRequestArrived = Completer<void>();
+        final holdFirstRequest = Completer<void>();
+
+        final mockHttpServer = await HttpServer.bind(
+          InternetAddress.loopbackIPv4,
+          0,
+        );
+        addTearDown(() async {
+          if (!holdFirstRequest.isCompleted) holdFirstRequest.complete();
+          await mockHttpServer.close(force: true);
+        });
+        unawaited(
+          mockHttpServer.forEach((req) async {
+            if (req.uri.path.contains('/rest/stream')) {
+              streamRequestCount++;
+              if (streamRequestCount == 1) {
+                req.response.statusCode = HttpStatus.ok;
+                req.response.contentLength = audioPayload.length;
+                req.response.add(audioPayload.sublist(0, 16));
+                await req.response.flush();
+                if (!firstRequestArrived.isCompleted) {
+                  firstRequestArrived.complete();
+                }
+                await holdFirstRequest.future;
+                try {
+                  await req.response.close();
+                } catch (_) {}
+              } else {
+                req.response.statusCode = HttpStatus.ok;
+                req.response.contentLength = audioPayload.length;
+                req.response.add(audioPayload);
+                await req.response.close();
+              }
+            } else {
+              req.response.statusCode = HttpStatus.notFound;
+              await req.response.close();
+            }
+          }),
+        );
+
+        final localServer = server.copyWith(
+          baseUrl: 'http://127.0.0.1:${mockHttpServer.port}',
+        );
+        final subClient = SubsonicClient(
+          localServer,
+          httpClient: MockClient((_) async => http.Response('{}', 200)),
+        );
+
+        final wifiCheckDone = Completer<void>();
+        final mgr = DownloadManager(
+          db: db,
+          getServer: () => localServer,
+          getClient: () => subClient,
+          getQualityPreset: () => AudioQualityPreset.max,
+          wifiOnlyDownloads: false,
+          isOnWifi: () async {
+            if (!wifiCheckDone.isCompleted) {
+              wifiCheckDone.complete();
+            }
+            return false;
+          },
+          resolveRootDir: () async => tempRoot.path,
+        );
+        addTearDown(mgr.dispose);
+
+        await mgr.bindServer(localServer);
+        await mgr.enqueueTracks([
+          makeTrack('t-r3-k3', size: audioPayload.length),
+        ]);
+        await firstRequestArrived.future;
+
+        // Enable Wi-Fi-only while the transfer is actively streaming.
+        final enforceFuture = mgr.updatePolicy(wifiOnlyDownloads: true);
+        await wifiCheckDone.future;
+        // Let enforceWifiOnlyIfNeeded() advance past _isOnWifi() into cancelling
+        // active transfers / resetting DB, then disable Wi-Fi-only mid-flight.
+        await Future<void>.delayed(Duration.zero);
+        await mgr.updatePolicy(wifiOnlyDownloads: false);
+        await enforceFuture;
+
+        for (var i = 0; i < 60 && !mgr.state.isTrackDownloaded('t-r3-k3'); i++) {
+          await Future<void>.delayed(const Duration(milliseconds: 25));
+        }
+
+        expect(mgr.state.waitingForWifi, isFalse);
+        expect(mgr.state.isTrackDownloaded('t-r3-k3'), isTrue);
+      },
+    );
   });
 }

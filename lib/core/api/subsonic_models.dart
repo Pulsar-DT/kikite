@@ -273,6 +273,7 @@ class ServerProbeResult {
     required this.extensions,
     required this.isAdmin,
     required this.resolvedUsername,
+    this.extensionsProbed = true,
   });
 
   final String serverType;
@@ -281,6 +282,7 @@ class ServerProbeResult {
   final List<OpenSubsonicExtension> extensions;
   final bool isAdmin;
   final String resolvedUsername;
+  final bool extensionsProbed;
 
   String get onzokuVersion {
     for (final ext in extensions) {
@@ -959,8 +961,8 @@ class LyricCue {
   const LyricCue({
     required this.start,
     this.end,
-    this.byteStart = 0,
-    this.byteEnd = 0,
+    this.byteStart = -1,
+    this.byteEnd = -1,
     required this.value,
   });
 
@@ -975,16 +977,20 @@ class LyricCue {
     end: json.containsKey('end') && json['end'] != null
         ? _asInt(json['end'])
         : null,
-    byteStart: _asInt(json['byteStart']),
-    byteEnd: _asInt(json['byteEnd']),
+    byteStart: json.containsKey('byteStart') && json['byteStart'] != null
+        ? _asInt(json['byteStart'])
+        : -1,
+    byteEnd: json.containsKey('byteEnd') && json['byteEnd'] != null
+        ? _asInt(json['byteEnd'])
+        : -1,
     value: _asString(json['value']),
   );
 
   Map<String, dynamic> toJson() => {
     'start': start,
     if (end != null) 'end': end,
-    'byteStart': byteStart,
-    'byteEnd': byteEnd,
+    if (byteStart >= 0) 'byteStart': byteStart,
+    if (byteEnd >= 0) 'byteEnd': byteEnd,
     'value': value,
   };
 }

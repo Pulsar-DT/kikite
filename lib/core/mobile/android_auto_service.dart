@@ -1,4 +1,7 @@
 import 'package:audio_service/audio_service.dart' as asvc;
+import 'package:flutter/foundation.dart'
+    show TargetPlatform, defaultTargetPlatform, kDebugMode, kIsWeb;
+import 'package:flutter/services.dart' show MethodChannel;
 
 import '../api/subsonic_auth.dart';
 import '../api/subsonic_client.dart';
@@ -7,9 +10,68 @@ import '../downloads/download_manager.dart';
 import '../logging/app_logger.dart';
 import '../mix/mix_engine.dart';
 
-/// Default Android `ContentProvider` authority registered in `AndroidManifest.xml`
+/// Release Android `ContentProvider` authority registered in `AndroidManifest.xml`
 /// for proxying and caching Android Auto cover art.
-const String defaultAndroidAutoArtAuthority = 'com.kikite.kikite.media';
+const String releaseAndroidAutoArtAuthority = 'com.kikite.kikite.media';
+
+/// Debug Android `ContentProvider` authority (`applicationIdSuffix = ".dev"`).
+const String debugAndroidAutoArtAuthority = 'com.kikite.kikite.dev.media';
+
+/// Default Android `ContentProvider` authority resolved for the current build mode.
+String get defaultAndroidAutoArtAuthority =>
+    kDebugMode ? debugAndroidAutoArtAuthority : releaseAndroidAutoArtAuthority;
+
+/// MethodChannel bridge for configuring Android's `MediaItemContentProvider`
+/// (dynamic authority resolution and allowed server origin allowlisting).
+abstract final class AndroidMediaProviderBridge {
+  static const MethodChannel _channel = MethodChannel(
+    'com.kikite.kikite/media_art',
+  );
+
+  /// Resolves the active `MediaItemContentProvider` authority from Android,
+  /// falling back to [defaultAndroidAutoArtAuthority] when unavailable.
+  static Future<String> resolveAuthority() async {
+    if (kIsWeb || defaultTargetPlatform != TargetPlatform.android) {
+      return defaultAndroidAutoArtAuthority;
+    }
+    try {
+      final result = await _channel.invokeMethod<String>('getArtAuthority');
+      if (result != null && result.trim().isNotEmpty) {
+        return result.trim();
+      }
+    } catch (_) {
+      // Gracefully fall back when the native channel is unavailable (e.g. tests).
+    }
+    return defaultAndroidAutoArtAuthority;
+  }
+
+  /// Pushes normalized server origins (`scheme://authority`) to Android's
+  /// `MediaItemContentProvider.setAllowedOrigins`. Gracefully no-ops if unavailable.
+  static Future<void> setAllowedOrigins(Iterable<String> serverUrls) async {
+    if (kIsWeb || defaultTargetPlatform != TargetPlatform.android) return;
+    final origins = normalizeAllowedOrigins(serverUrls);
+    try {
+      await _channel.invokeMethod<void>('setAllowedOrigins', origins);
+    } catch (_) {
+      // Gracefully no-op when the native channel is unavailable (e.g. tests).
+    }
+  }
+
+  /// Extracts unique normalized `scheme://authority` origins from [serverUrls].
+  static List<String> normalizeAllowedOrigins(Iterable<String> serverUrls) {
+    final origins = <String>{};
+    for (final raw in serverUrls) {
+      final normalized = normalizeServerUrl(raw);
+      if (normalized.isEmpty) continue;
+      final uri = Uri.tryParse(normalized);
+      if (uri == null || uri.host.isEmpty) continue;
+      final scheme = uri.scheme.toLowerCase();
+      if (scheme != 'http' && scheme != 'https') continue;
+      origins.add('$scheme://${uri.authority.toLowerCase()}');
+    }
+    return origins.toList(growable: false);
+  }
+}
 
 /// Android Auto media browser content style hint keys and values.
 abstract final class AndroidAutoContentStyle {
@@ -73,16 +135,17 @@ abstract final class AndroidAutoMediaIds {
 /// URI served by `MediaItemContentProvider` so Android Auto can load and cache it.
 Uri? buildAndroidAutoArtUri(
   Uri? artUri, {
-  String authority = defaultAndroidAutoArtAuthority,
+  String? authority,
 }) {
   if (artUri == null) return null;
+  final resolvedAuthority = authority ?? defaultAndroidAutoArtAuthority;
   final scheme = artUri.scheme.toLowerCase();
   if (scheme == 'http' || scheme == 'https') {
     if (artUri.authority.isEmpty) return null;
     final path = artUri.path.isEmpty ? '/' : artUri.path;
     return Uri(
       scheme: 'content',
-      host: authority,
+      host: resolvedAuthority,
       path: path,
       query: artUri.hasQuery ? artUri.query : null,
       fragment: '$scheme://${artUri.authority}',
@@ -93,7 +156,7 @@ Uri? buildAndroidAutoArtUri(
     if (path.isEmpty) return null;
     return Uri(
       scheme: 'content',
-      host: authority,
+      host: resolvedAuthority,
       path: path,
     );
   }
@@ -139,9 +202,11 @@ class AndroidAutoBrowseDelegate implements AndroidAutoMediaHandler {
     this.onToggleFavorite,
     this.onStartMix,
     this.getCurrentTrackId,
-    this.contentProviderAuthority = defaultAndroidAutoArtAuthority,
+    String? contentProviderAuthority,
     this.logger,
-  }) : isOffline = isOffline ?? _defaultOnline;
+  }) : isOffline = isOffline ?? _defaultOnline,
+       contentProviderAuthority =
+           contentProviderAuthority ?? defaultAndroidAutoArtAuthority;
 
   static bool _defaultOnline() => false;
 

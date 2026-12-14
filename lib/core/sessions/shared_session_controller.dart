@@ -784,6 +784,7 @@ class SharedSessionController {
     String? audioOutputId,
     double? volume,
     bool? allowOthers,
+    bool? showInDiscordRpc,
     String? guestAccess,
     String? deviceId,
     String? deviceName,
@@ -820,6 +821,7 @@ class SharedSessionController {
           audioOutputId: audioOutputId,
           volume: volume,
           allowOthers: allowOthers,
+          showInDiscordRpc: showInDiscordRpc,
           guestAccess: guestAccess,
           deviceId: deviceId,
           deviceName: deviceName,
@@ -855,6 +857,7 @@ class SharedSessionController {
     String? audioOutputId,
     double? volume,
     bool? allowOthers,
+    bool? showInDiscordRpc,
     String? guestAccess,
     String? deviceId,
     String? deviceName,
@@ -893,6 +896,7 @@ class SharedSessionController {
         audioOutputId: audioOutputId,
         volume: volume,
         allowOthers: allowOthers,
+        showInDiscordRpc: showInDiscordRpc,
         guestAccess: guestAccess,
         deviceId: effectiveDeviceId,
         deviceName: deviceName,
@@ -991,6 +995,15 @@ class SharedSessionController {
     );
   }
 
+  /// Toggles whether this Listen-Along session is advertised in Discord Rich Presence (owner only).
+  Future<void> setShowInDiscordRpc(bool enabled) async {
+    await sendCommand(
+      'setDiscordRpc',
+      showInDiscordRpc: enabled,
+      applyResponse: false,
+    );
+  }
+
   /// Sends a lightweight heartbeat with current device name and desktop OS audio outputs.
   Future<void> sendHeartbeat() async {
     if (!_state.isInSession || _state.deviceId.isEmpty) return;
@@ -1022,12 +1035,16 @@ class SharedSessionController {
               sess.revision < current.revision) {
             return;
           }
+          final forceReconcile = _needsForceReconcile;
           _needsForceReconcile = false;
           _emit(_state.copyWith(session: sess, sseConnected: true, clearError: true));
           final alreadyApplied =
               sess.id == _lastAppliedSessionId &&
               sess.revision <= _lastAppliedRevision;
-          await _applyIncomingSession(sess, force: !alreadyApplied);
+          await _applyIncomingSession(
+            sess,
+            force: forceReconcile || !alreadyApplied,
+          );
         }
       case SessionSseEventType.state:
         final sess = event.session;

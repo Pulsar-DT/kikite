@@ -16,6 +16,7 @@ import androidx.core.view.WindowCompat
 import com.ryanheise.audioservice.AudioServiceActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
+import java.lang.ref.WeakReference
 import java.util.Collections
 import java.util.WeakHashMap
 
@@ -23,6 +24,7 @@ class MainActivity : AudioServiceActivity() {
     private val deepLinkChannel = "kikite/deeplink"
     private val appIconChannel = "kikite/app_icon"
     private val castPermissionsChannel = "com.kikite.kikite/cast_permissions"
+    private val mediaArtChannel = "com.kikite.kikite/media_art"
     private val deviceInfoChannel = "kikite/device_info"
     private val reqNearbyWifiDevices = 4102
     private var methodChannel: MethodChannel? = null
@@ -74,6 +76,7 @@ class MainActivity : AudioServiceActivity() {
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
+        activeActivity = WeakReference(this)
         activeEngine = flutterEngine
         val dartAlreadyReady = isDartReady(flutterEngine)
         val launchLink = intent?.dataString
@@ -124,6 +127,23 @@ class MainActivity : AudioServiceActivity() {
                 result.notImplemented()
             }
         }
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, mediaArtChannel).setMethodCallHandler { call, result ->
+            when (call.method) {
+                "setAllowedOrigins" -> {
+                    val rawOrigins = when (val args = call.arguments) {
+                        is List<*> -> args.filterIsInstance<String>()
+                        is Map<*, *> -> (args["origins"] as? List<*>)?.filterIsInstance<String>() ?: emptyList()
+                        else -> emptyList()
+                    }
+                    MediaItemContentProvider.setAllowedOrigins(applicationContext, rawOrigins)
+                    result.success(null)
+                }
+                "getArtAuthority" -> {
+                    result.success("${applicationContext.packageName}.media")
+                }
+                else -> result.notImplemented()
+            }
+        }
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, deviceInfoChannel).setMethodCallHandler { call, result ->
             if (call.method == "getDeviceName") {
                 result.success(resolveAndroidDeviceName())
@@ -157,11 +177,17 @@ class MainActivity : AudioServiceActivity() {
     }
 
     override fun onDestroy() {
-        androidUpdaterPlugin?.dispose()
+        val isCurrentOwner = activeActivity?.get() === this
+        if (isCurrentOwner) {
+            activeActivity = null
+        }
+        pendingNearbyWifiResult?.success(false)
+        pendingNearbyWifiResult = null
+        androidUpdaterPlugin?.dispose(clearChannelHandlers = isCurrentOwner)
         androidUpdaterPlugin = null
-        visualizerPlugin?.dispose()
+        visualizerPlugin?.dispose(clearChannelHandlers = isCurrentOwner)
         visualizerPlugin = null
-        storageFolderPlugin?.dispose()
+        storageFolderPlugin?.dispose(clearChannelHandlers = isCurrentOwner)
         storageFolderPlugin = null
         super.onDestroy()
     }
@@ -280,6 +306,8 @@ class MainActivity : AudioServiceActivity() {
     }
 
     companion object {
+        private var activeActivity: WeakReference<MainActivity>? = null
+
         private val dartReadyEngines: MutableSet<FlutterEngine> =
             Collections.synchronizedSet(Collections.newSetFromMap(WeakHashMap()))
 

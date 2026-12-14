@@ -53,189 +53,31 @@ class _AdminUsersTabState extends State<AdminUsersTab> {
 
   Future<void> _openUserDialog([SubsonicUser? existing]) async {
     final isOnzoku = widget.client.server.isOnzoku;
-    final userCtrl = TextEditingController(text: existing?.username ?? '');
-    final passCtrl = TextEditingController();
-    final emailCtrl = TextEditingController(text: existing?.email ?? '');
-    final bitRateCtrl = TextEditingController(
-      text: existing != null && existing.maxBitRate > 0
-          ? '${existing.maxBitRate}'
-          : '',
-    );
-    final roles = existing != null
-        ? Map<String, bool>.from(existing.roleMap)
-        : <String, bool>{
-            for (final (k, _) in _editableRoles)
-              k: k == 'streamRole' || k == 'settingsRole' || k == 'playlistRole',
-          };
-    final selectedFolders = existing != null
-        ? Set<int>.from(existing.folders)
-        : widget.libraries
-              .where((l) => !l.isUserOwned)
-              .map((l) => l.id)
-              .toSet();
-    var useInviteLink = existing == null && isOnzoku;
-    var triggerResetLink = false;
-
-    final saved = await showDialog<bool>(
+    final result = await showDialog<_AdminUserDialogResult>(
       context: context,
-      builder: (ctx) => StatefulBuilder(
-        builder: (ctx, setModalState) => AlertDialog(
-          title: Text(
-            existing == null ? 'Create user' : 'Edit ${existing.username}',
-          ),
-          content: SizedBox(
-            width: 440,
-            child: SingleChildScrollView(
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  TextField(
-                    controller: userCtrl,
-                    enabled: existing == null || isOnzoku,
-                    decoration: const InputDecoration(labelText: 'Username'),
-                  ),
-                  if (existing == null && isOnzoku) ...[
-                    const SizedBox(height: 8),
-                    CheckboxListTile(
-                      dense: true,
-                      contentPadding: EdgeInsets.zero,
-                      title: const Text('Send one-time invite link'),
-                      subtitle: const Text(
-                        'User sets their own password (uncheck to set a manual password)',
-                      ),
-                      value: useInviteLink,
-                      onChanged: (v) =>
-                          setModalState(() => useInviteLink = v == true),
-                    ),
-                  ],
-                  if (!useInviteLink) ...[
-                    const SizedBox(height: 10),
-                    TextField(
-                      controller: passCtrl,
-                      obscureText: true,
-                      decoration: InputDecoration(
-                        labelText: existing == null
-                            ? 'Password'
-                            : 'New password (leave blank to keep)',
-                      ),
-                    ),
-                  ],
-                  if (existing != null &&
-                      isOnzoku &&
-                      existing.username != widget.currentUsername) ...[
-                    const SizedBox(height: 8),
-                    Align(
-                      alignment: Alignment.centerLeft,
-                      child: OutlinedButton.icon(
-                        onPressed: () {
-                          triggerResetLink = true;
-                          Navigator.pop(ctx, false);
-                        },
-                        icon: const Icon(LucideIcons.keyRound, size: 15),
-                        label: const Text('Generate password reset link'),
-                      ),
-                    ),
-                  ],
-                  const SizedBox(height: 10),
-                  TextField(
-                    controller: emailCtrl,
-                    decoration: const InputDecoration(
-                      labelText: 'Email (optional)',
-                    ),
-                  ),
-                  if (existing != null || isOnzoku) ...[
-                    const SizedBox(height: 10),
-                    TextField(
-                      controller: bitRateCtrl,
-                      keyboardType: TextInputType.number,
-                      decoration: const InputDecoration(
-                        labelText: 'Max bitrate kbps (0 = unlimited)',
-                      ),
-                    ),
-                  ],
-                  const SizedBox(height: 14),
-                  Text(
-                    'PERMISSIONS',
-                    style: Theme.of(ctx).textTheme.labelSmall,
-                  ),
-                  const SizedBox(height: 6),
-                  Wrap(
-                    spacing: 6,
-                    runSpacing: 6,
-                    children: [
-                      for (final (key, label) in _editableRoles)
-                        FilterChip(
-                          label: Text(label),
-                          selected: roles[key] == true,
-                          onSelected: (v) =>
-                              setModalState(() => roles[key] = v),
-                        ),
-                    ],
-                  ),
-                  if (widget.libraries.any((l) => !l.isUserOwned)) ...[
-                    const SizedBox(height: 14),
-                    Text(
-                      'LIBRARIES',
-                      style: Theme.of(ctx).textTheme.labelSmall,
-                    ),
-                    const SizedBox(height: 4),
-                    for (final lib in widget.libraries.where(
-                      (l) => !l.isUserOwned,
-                    ))
-                      CheckboxListTile(
-                        dense: true,
-                        contentPadding: EdgeInsets.zero,
-                        title: Text(lib.name),
-                        value: selectedFolders.contains(lib.id),
-                        onChanged: (v) => setModalState(() {
-                          if (v == true) {
-                            selectedFolders.add(lib.id);
-                          } else {
-                            selectedFolders.remove(lib.id);
-                          }
-                        }),
-                      ),
-                  ],
-                ],
-              ),
-            ),
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(ctx, false),
-              child: const Text('Cancel'),
-            ),
-            FilledButton(
-              onPressed: () => Navigator.pop(ctx, true),
-              child: Text(
-                existing == null
-                    ? (useInviteLink ? 'Create & generate link' : 'Create')
-                    : 'Save',
-              ),
-            ),
-          ],
-        ),
+      builder: (_) => _AdminUserDialog(
+        existing: existing,
+        isOnzoku: isOnzoku,
+        currentUsername: widget.currentUsername,
+        libraries: widget.libraries,
       ),
     );
+    if (!mounted || result == null) return;
 
-    final username = userCtrl.text.trim();
-    final password = passCtrl.text;
-    final email = emailCtrl.text.trim();
-    final maxBitRate = int.tryParse(bitRateCtrl.text.trim());
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      userCtrl.dispose();
-      passCtrl.dispose();
-      emailCtrl.dispose();
-      bitRateCtrl.dispose();
-    });
-
-    if (triggerResetLink && existing != null) {
+    if (result.triggerResetLink && existing != null) {
       await _generateResetLink(existing.username);
       return;
     }
 
-    if (saved != true || username.isEmpty) return;
+    final username = result.username;
+    final password = result.password;
+    final email = result.email;
+    final maxBitRate = result.maxBitRate;
+    final roles = result.roles;
+    final selectedFolders = result.selectedFolders;
+    final useInviteLink = result.useInviteLink;
+
+    if (username.isEmpty) return;
     if (existing == null && !useInviteLink && password.isEmpty) {
       setState(() => _err = 'Password is required to create a user.');
       return;
@@ -314,6 +156,7 @@ class _AdminUsersTabState extends State<AdminUsersTab> {
   }
 
   Future<void> _generateResetLink(String username) async {
+    if (!mounted) return;
     setState(() {
       _busy = true;
       _err = null;
@@ -483,7 +326,7 @@ class _AdminUsersTabState extends State<AdminUsersTab> {
         ],
       ),
     );
-    if (ok != true) return;
+    if (ok != true || !mounted) return;
     setState(() {
       _busy = true;
       _err = null;
@@ -627,6 +470,252 @@ class _AdminUsersTabState extends State<AdminUsersTab> {
   }
 }
 
+class _AdminUserDialogResult {
+  const _AdminUserDialogResult({
+    required this.username,
+    required this.password,
+    required this.email,
+    required this.maxBitRate,
+    required this.roles,
+    required this.selectedFolders,
+    required this.useInviteLink,
+    this.triggerResetLink = false,
+  });
+
+  final String username;
+  final String password;
+  final String email;
+  final int? maxBitRate;
+  final Map<String, bool> roles;
+  final Set<int> selectedFolders;
+  final bool useInviteLink;
+  final bool triggerResetLink;
+}
+
+class _AdminUserDialog extends StatefulWidget {
+  const _AdminUserDialog({
+    required this.existing,
+    required this.isOnzoku,
+    required this.currentUsername,
+    required this.libraries,
+  });
+
+  final SubsonicUser? existing;
+  final bool isOnzoku;
+  final String currentUsername;
+  final List<OnzokuLibraryItem> libraries;
+
+  @override
+  State<_AdminUserDialog> createState() => _AdminUserDialogState();
+}
+
+class _AdminUserDialogState extends State<_AdminUserDialog> {
+  late final TextEditingController _userCtrl;
+  late final TextEditingController _passCtrl;
+  late final TextEditingController _emailCtrl;
+  late final TextEditingController _bitRateCtrl;
+  late final Map<String, bool> _roles;
+  late final Set<int> _selectedFolders;
+  late bool _useInviteLink;
+
+  @override
+  void initState() {
+    super.initState();
+    final existing = widget.existing;
+    _userCtrl = TextEditingController(text: existing?.username ?? '');
+    _passCtrl = TextEditingController();
+    _emailCtrl = TextEditingController(text: existing?.email ?? '');
+    _bitRateCtrl = TextEditingController(
+      text: existing != null && existing.maxBitRate > 0
+          ? '${existing.maxBitRate}'
+          : '',
+    );
+    _roles = existing != null
+        ? Map<String, bool>.from(existing.roleMap)
+        : <String, bool>{
+            for (final (k, _) in _editableRoles)
+              k: k == 'streamRole' || k == 'settingsRole' || k == 'playlistRole',
+          };
+    _selectedFolders = existing != null
+        ? Set<int>.from(existing.folders)
+        : widget.libraries
+              .where((l) => !l.isUserOwned)
+              .map((l) => l.id)
+              .toSet();
+    _useInviteLink = existing == null && widget.isOnzoku;
+  }
+
+  @override
+  void dispose() {
+    _userCtrl.dispose();
+    _passCtrl.dispose();
+    _emailCtrl.dispose();
+    _bitRateCtrl.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final existing = widget.existing;
+    final isOnzoku = widget.isOnzoku;
+    return AlertDialog(
+      title: Text(
+        existing == null ? 'Create user' : 'Edit ${existing.username}',
+      ),
+      content: SizedBox(
+        width: 440,
+        child: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              TextField(
+                controller: _userCtrl,
+                enabled: existing == null || isOnzoku,
+                decoration: const InputDecoration(labelText: 'Username'),
+              ),
+              if (existing == null && isOnzoku) ...[
+                const SizedBox(height: 8),
+                CheckboxListTile(
+                  dense: true,
+                  contentPadding: EdgeInsets.zero,
+                  title: const Text('Send one-time invite link'),
+                  subtitle: const Text(
+                    'User sets their own password (uncheck to set a manual password)',
+                  ),
+                  value: _useInviteLink,
+                  onChanged: (v) => setState(() => _useInviteLink = v == true),
+                ),
+              ],
+              if (!_useInviteLink) ...[
+                const SizedBox(height: 10),
+                TextField(
+                  controller: _passCtrl,
+                  obscureText: true,
+                  decoration: InputDecoration(
+                    labelText: existing == null
+                        ? 'Password'
+                        : 'New password (leave blank to keep)',
+                  ),
+                ),
+              ],
+              if (existing != null &&
+                  isOnzoku &&
+                  existing.username != widget.currentUsername) ...[
+                const SizedBox(height: 8),
+                Align(
+                  alignment: Alignment.centerLeft,
+                  child: OutlinedButton.icon(
+                    onPressed: () {
+                      Navigator.pop(
+                        context,
+                        const _AdminUserDialogResult(
+                          username: '',
+                          password: '',
+                          email: '',
+                          maxBitRate: null,
+                          roles: <String, bool>{},
+                          selectedFolders: <int>{},
+                          useInviteLink: false,
+                          triggerResetLink: true,
+                        ),
+                      );
+                    },
+                    icon: const Icon(LucideIcons.keyRound, size: 15),
+                    label: const Text('Generate password reset link'),
+                  ),
+                ),
+              ],
+              const SizedBox(height: 10),
+              TextField(
+                controller: _emailCtrl,
+                decoration: const InputDecoration(
+                  labelText: 'Email (optional)',
+                ),
+              ),
+              if (existing != null || isOnzoku) ...[
+                const SizedBox(height: 10),
+                TextField(
+                  controller: _bitRateCtrl,
+                  keyboardType: TextInputType.number,
+                  decoration: const InputDecoration(
+                    labelText: 'Max bitrate kbps (0 = unlimited)',
+                  ),
+                ),
+              ],
+              const SizedBox(height: 14),
+              Text(
+                'PERMISSIONS',
+                style: Theme.of(context).textTheme.labelSmall,
+              ),
+              const SizedBox(height: 6),
+              Wrap(
+                spacing: 6,
+                runSpacing: 6,
+                children: [
+                  for (final (key, label) in _editableRoles)
+                    FilterChip(
+                      label: Text(label),
+                      selected: _roles[key] == true,
+                      onSelected: (v) => setState(() => _roles[key] = v),
+                    ),
+                ],
+              ),
+              if (widget.libraries.any((l) => !l.isUserOwned)) ...[
+                const SizedBox(height: 14),
+                Text(
+                  'LIBRARIES',
+                  style: Theme.of(context).textTheme.labelSmall,
+                ),
+                const SizedBox(height: 4),
+                for (final lib in widget.libraries.where((l) => !l.isUserOwned))
+                  CheckboxListTile(
+                    dense: true,
+                    contentPadding: EdgeInsets.zero,
+                    title: Text(lib.name),
+                    value: _selectedFolders.contains(lib.id),
+                    onChanged: (v) => setState(() {
+                      if (v == true) {
+                        _selectedFolders.add(lib.id);
+                      } else {
+                        _selectedFolders.remove(lib.id);
+                      }
+                    }),
+                  ),
+              ],
+            ],
+          ),
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(context),
+          child: const Text('Cancel'),
+        ),
+        FilledButton(
+          onPressed: () => Navigator.pop(
+            context,
+            _AdminUserDialogResult(
+              username: _userCtrl.text.trim(),
+              password: _passCtrl.text,
+              email: _emailCtrl.text.trim(),
+              maxBitRate: int.tryParse(_bitRateCtrl.text.trim()),
+              roles: Map<String, bool>.from(_roles),
+              selectedFolders: Set<int>.from(_selectedFolders),
+              useInviteLink: _useInviteLink,
+            ),
+          ),
+          child: Text(
+            existing == null
+                ? (_useInviteLink ? 'Create & generate link' : 'Create')
+                : 'Save',
+          ),
+        ),
+      ],
+    );
+  }
+}
+
 class AdminKeysTab extends StatefulWidget {
   const AdminKeysTab({
     super.key,
@@ -681,6 +770,7 @@ class _AdminKeysTabState extends State<AdminKeysTab> {
         user: _selectedUser,
         expiresIso: expires,
       );
+      if (!mounted) return;
       _nameCtrl.clear();
       setState(() => _createdKey = item.key);
       await widget.onRefresh();

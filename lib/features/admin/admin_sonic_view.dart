@@ -138,6 +138,7 @@ class _AdminSonicTabState extends State<AdminSonicTab> {
     Future<OnzokuSonicStatus> Function() op, {
     String? okMsg,
   }) async {
+    if (!mounted) return;
     setState(() {
       _busy = true;
       _err = null;
@@ -186,7 +187,7 @@ class _AdminSonicTabState extends State<AdminSonicTab> {
         ],
       ),
     );
-    if (confirm != true) return;
+    if (confirm != true || !mounted) return;
     await _runOp(
       () => widget.client.uninstallSonicAnalyzer(),
       okMsg: 'Sonic Analyzer uninstalled.',

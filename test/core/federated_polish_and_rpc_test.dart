@@ -121,6 +121,7 @@ void main() {
           sessionId: 'sess-fed-9',
           listenerCount: 4,
           isFederated: true,
+          showInDiscordRpc: true,
           inviteUrl: 'https://music.friend.com/session/K7M9P2',
           remoteServerHost: 'music.friend.com',
         ),
@@ -152,6 +153,7 @@ void main() {
           sessionId: 'sess-local-2',
           listenerCount: 2,
           isFederated: false,
+          showInDiscordRpc: true,
           inviteUrl: 'http://insecure.local/session/ABCDEF',
         ),
       );
@@ -193,6 +195,7 @@ void main() {
           sessionId: 'sess-fed-paused',
           listenerCount: 1,
           isFederated: true,
+          showInDiscordRpc: true,
         ),
       );
       expect(pausedFed['party'], {

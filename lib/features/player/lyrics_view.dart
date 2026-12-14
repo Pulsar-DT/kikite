@@ -44,6 +44,8 @@ class _LyricsOptionsDialogState extends ConsumerState<_LyricsOptionsDialog> {
     final client = ref.read(subsonicClientProvider);
     final srv = ref.read(activeServerProvider);
     if (client == null || srv == null || _refetching) return;
+    final cache = ref.read(serverCacheProvider);
+    final dm = ref.read(downloadManagerProvider);
     setState(() {
       _refetching = true;
       _statusMsg = null;
@@ -51,11 +53,10 @@ class _LyricsOptionsDialogState extends ConsumerState<_LyricsOptionsDialog> {
     });
     try {
       await client.refetchOnzokuLyrics(widget.trackId);
-      ref
-          .read(serverCacheProvider)
-          .invalidatePrefix(srv.id, 'lyrics::${widget.trackId}::');
-      ref.invalidate(trackLyricsProvider(widget.trackId));
+      cache.invalidatePrefix(srv.id, 'lyrics::${widget.trackId}::');
+      await dm.clearCachedLyrics(widget.trackId);
       if (!mounted) return;
+      ref.invalidate(trackLyricsProvider(widget.trackId));
       setState(() {
         _refetching = false;
         _statusMsg = 'Lyrics re-fetched from server.';
@@ -543,6 +544,8 @@ class _LyricsViewState extends ConsumerState<LyricsView>
     final client = ref.read(subsonicClientProvider);
     final srv = ref.read(activeServerProvider);
     if (client == null || srv == null || !srv.canOpenAdmin) return;
+    final cache = ref.read(serverCacheProvider);
+    final dm = ref.read(downloadManagerProvider);
     AppHaptics.light();
     setState(() {
       _refetchConfirmArmed = false;
@@ -550,10 +553,9 @@ class _LyricsViewState extends ConsumerState<LyricsView>
     });
     try {
       await client.refetchOnzokuLyrics(trackId);
+      cache.invalidatePrefix(srv.id, 'lyrics::$trackId::');
+      await dm.clearCachedLyrics(trackId);
       if (!mounted) return;
-      ref
-          .read(serverCacheProvider)
-          .invalidatePrefix(srv.id, 'lyrics::$trackId::');
       ref.invalidate(trackLyricsProvider(trackId));
       _clearLyricsCache();
     } catch (e) {

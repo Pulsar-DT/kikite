@@ -34,8 +34,12 @@ class StorageFolderPlugin(
         channel.setMethodCallHandler(this)
     }
 
-    fun dispose() {
-        channel.setMethodCallHandler(null)
+    fun dispose(clearChannelHandlers: Boolean = true) {
+        pendingPickResult?.success(null)
+        pendingPickResult = null
+        if (clearChannelHandlers) {
+            channel.setMethodCallHandler(null)
+        }
         ioExecutor.shutdown()
     }
 

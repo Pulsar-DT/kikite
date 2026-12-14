@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -473,27 +474,77 @@ class DesktopUpdateCheckResult {
   final String? errorMessage;
 }
 
-/// Compares semantic versions (`1.2.3` vs `v1.2.4+5`).
+/// Compares semantic versions (`1.2.3` vs `v1.2.4+5`) using SemVer 2.0.0
+/// precedence rules including dot-separated pre-release identifiers.
 int compareSemver(String a, String b) {
-  List<int> parseCore(String raw) {
+  final pa = _ParsedSemver.parse(a);
+  final pb = _ParsedSemver.parse(b);
+
+  if (pa.major != pb.major) return pa.major.compareTo(pb.major);
+  if (pa.minor != pb.minor) return pa.minor.compareTo(pb.minor);
+  if (pa.patch != pb.patch) return pa.patch.compareTo(pb.patch);
+
+  final aPre = pa.preRelease;
+  final bPre = pb.preRelease;
+  if (aPre.isEmpty && bPre.isEmpty) return 0;
+  // A normal version has higher precedence than a pre-release version.
+  if (aPre.isEmpty) return 1;
+  if (bPre.isEmpty) return -1;
+
+  final len = aPre.length < bPre.length ? aPre.length : bPre.length;
+  for (var i = 0; i < len; i++) {
+    final ai = aPre[i];
+    final bi = bPre[i];
+    if (ai == bi) continue;
+
+    final aNum = int.tryParse(ai);
+    final bNum = int.tryParse(bi);
+    if (aNum != null && bNum != null) {
+      return aNum.compareTo(bNum);
+    }
+    // Numeric identifiers always have lower precedence than non-numeric.
+    if (aNum != null) return -1;
+    if (bNum != null) return 1;
+    return ai.compareTo(bi);
+  }
+  return aPre.length.compareTo(bPre.length);
+}
+
+class _ParsedSemver {
+  const _ParsedSemver({
+    required this.major,
+    required this.minor,
+    required this.patch,
+    required this.preRelease,
+  });
+
+  final int major;
+  final int minor;
+  final int patch;
+  final List<String> preRelease;
+
+  factory _ParsedSemver.parse(String raw) {
     final cleaned = raw.trim().replaceFirst(RegExp(r'^[vV]'), '');
     final withoutBuild = cleaned.split('+').first;
-    final core = withoutBuild.split('-').first;
-    return core.split('.').map((p) => int.tryParse(p) ?? 0).toList();
-  }
+    final dashIdx = withoutBuild.indexOf('-');
+    final corePart = dashIdx == -1
+        ? withoutBuild
+        : withoutBuild.substring(0, dashIdx);
+    final prePart = dashIdx == -1 ? '' : withoutBuild.substring(dashIdx + 1);
 
-  final pa = parseCore(a);
-  final pb = parseCore(b);
-  final len = pa.length > pb.length ? pa.length : pb.length;
-  for (var i = 0; i < len; i++) {
-    final va = i < pa.length ? pa[i] : 0;
-    final vb = i < pb.length ? pb[i] : 0;
-    if (va != vb) return va.compareTo(vb);
+    final segments = corePart.split('.');
+    int partAt(int index) =>
+        index < segments.length ? (int.tryParse(segments[index]) ?? 0) : 0;
+
+    return _ParsedSemver(
+      major: partAt(0),
+      minor: partAt(1),
+      patch: partAt(2),
+      preRelease: prePart.isEmpty
+          ? const []
+          : prePart.split('.').where((s) => s.isNotEmpty).toList(),
+    );
   }
-  final aPre = a.split('+').first.contains('-');
-  final bPre = b.split('+').first.contains('-');
-  if (aPre != bPre) return aPre ? -1 : 1;
-  return 0;
 }
 
 /// GitHub Releases-only desktop auto-updater.
@@ -627,6 +678,7 @@ class DesktopUpdateService {
       );
     }
 
+    final createdTempDir = destinationDir == null;
     final Directory targetDir;
     if (destinationDir != null) {
       targetDir = destinationDir;
@@ -657,40 +709,64 @@ class DesktopUpdateService {
         }
       }
     }
-    final rawSanitized = asset.name.replaceAll(RegExp(r'[^A-Za-z0-9._-]'), '_');
-    final sanitizedName =
-        (rawSanitized.isEmpty || rawSanitized == '.' || rawSanitized == '..')
-        ? 'release_asset'
-        : rawSanitized;
-    final file = File('${targetDir.path}/$sanitizedName');
 
-    final req = http.Request('GET', downloadUri)
-      ..headers['User-Agent'] = 'Kikite-Updater/$defaultAppVersion';
-    final streamed = await _client.send(req);
-    if (streamed.statusCode < 200 || streamed.statusCode >= 300) {
-      throw HttpException(
-        'Release download failed with HTTP ${streamed.statusCode}',
-        uri: downloadUri,
-      );
-    }
-
-    final total = streamed.contentLength ?? asset.sizeBytes;
-    var received = 0;
-    final sink = file.openWrite();
     try {
-      await for (final chunk in streamed.stream) {
-        sink.add(chunk);
-        received += chunk.length;
-        if (total > 0) {
-          onProgress((received / total).clamp(0.0, 1.0));
-        }
+      final rawSanitized = asset.name.replaceAll(
+        RegExp(r'[^A-Za-z0-9._-]'),
+        '_',
+      );
+      final sanitizedName =
+          (rawSanitized.isEmpty || rawSanitized == '.' || rawSanitized == '..')
+          ? 'release_asset'
+          : rawSanitized;
+      final file = File('${targetDir.path}/$sanitizedName');
+
+      final req = http.Request('GET', downloadUri)
+        ..headers['User-Agent'] = 'Kikite-Updater/$defaultAppVersion';
+      final streamed = await _client
+          .send(req)
+          .timeout(const Duration(seconds: 30));
+      if (streamed.statusCode < 200 || streamed.statusCode >= 300) {
+        try {
+          await streamed.stream
+              .drain<void>()
+              .timeout(const Duration(seconds: 5));
+        } catch (_) {}
+        throw HttpException(
+          'Release download failed with HTTP ${streamed.statusCode}',
+          uri: downloadUri,
+        );
       }
-      await sink.flush();
-      onProgress(1.0);
-    } finally {
-      await sink.close();
+
+      final total = streamed.contentLength ?? asset.sizeBytes;
+      var received = 0;
+      final sink = file.openWrite();
+      try {
+        await for (final chunk in streamed.stream.timeout(
+          const Duration(seconds: 30),
+        )) {
+          sink.add(chunk);
+          received += chunk.length;
+          if (total > 0) {
+            onProgress((received / total).clamp(0.0, 1.0));
+          }
+        }
+        await sink.flush();
+        onProgress(1.0);
+      } finally {
+        await sink.close();
+      }
+      return file;
+    } catch (_) {
+      if (createdTempDir) {
+        try {
+          if (await targetDir.exists()) {
+            await targetDir.delete(recursive: true);
+          }
+        } catch (_) {}
+      }
+      rethrow;
     }
-    return file;
   }
 
   Future<String> _downloadTextAsset(DesktopReleaseAsset asset) async {
@@ -792,20 +868,27 @@ class DesktopUpdateService {
       ProcessStartMode mode,
     })?
     processStarterOverride,
+    @visibleForTesting Future<bool> Function(String path)? openFileOverride,
   }) async {
     if (kIsWeb || !await downloadedFile.exists()) {
       return false;
     }
     final method = installMethod ?? detectInstallMethod();
     final starter = processStarterOverride ?? _defaultProcessStarter;
+    final openFile = openFileOverride ?? openDownloadedFile;
 
     switch (method) {
       case KikiteInstallMethod.linuxAppImage:
+        if (!downloadedFile.path.toLowerCase().endsWith('.appimage')) {
+          await openFile(downloadedFile.path);
+          return false;
+        }
         final appImagePath =
             (appImagePathOverride ?? Platform.environment['APPIMAGE'] ?? '')
                 .trim();
         if (appImagePath.isEmpty || _hasControlChars(appImagePath)) {
-          return openDownloadedFile(downloadedFile.path);
+          await openFile(downloadedFile.path);
+          return false;
         }
         final stagedPath = '$appImagePath.new';
         final stagedFile = File(stagedPath);
@@ -858,6 +941,10 @@ class DesktopUpdateService {
         }
 
       case KikiteInstallMethod.windowsInstaller:
+        if (!downloadedFile.path.toLowerCase().endsWith('.exe')) {
+          await openFile(downloadedFile.path);
+          return false;
+        }
         try {
           await starter(
             downloadedFile.path,
@@ -943,6 +1030,13 @@ class DesktopUpdateService {
       if (Platform.isAndroid) {
         return await AndroidUpdaterBridge.openExternalUrl(safeUrl);
       }
+      if (Platform.isIOS) {
+        return await const MethodChannel('kikite/platform').invokeMethod<bool>(
+              'openExternalUrl',
+              <String, dynamic>{'url': safeUrl},
+            ) ??
+            false;
+      }
     } catch (e) {
       _logUpdateWarn('Failed to launch external URL $safeUrl: $e');
     }
@@ -998,7 +1092,7 @@ class DesktopUpdateService {
         return true;
       }
       if (Platform.isWindows) {
-        await Process.start('explorer.exe', ['/select,', file.path]);
+        await Process.start('explorer.exe', ['/select,${file.path}']);
         return true;
       }
     } catch (e) {
@@ -1039,6 +1133,31 @@ class AndroidApkInstallResult {
 /// Platform channel bridge for Android's Shizuku + PackageInstaller updater.
 class AndroidUpdaterBridge {
   static const MethodChannel _channel = MethodChannel('kikite/android_updater');
+  static final StreamController<AndroidShizukuStatus> _shizukuController =
+      StreamController<AndroidShizukuStatus>.broadcast();
+  static bool _handlerInstalled = false;
+
+  /// Broadcast stream of Shizuku binder availability/authorization updates
+  /// pushed from Android when the Shizuku binder arrives or disconnects.
+  static Stream<AndroidShizukuStatus> get shizukuStatusStream {
+    if (!kIsWeb && Platform.isAndroid && !_handlerInstalled) {
+      _handlerInstalled = true;
+      _channel.setMethodCallHandler((call) async {
+        if (call.method == 'onShizukuBinderChanged') {
+          final args = call.arguments;
+          if (args is Map) {
+            _shizukuController.add(
+              AndroidShizukuStatus(
+                available: args['available'] == true,
+                authorized: args['authorized'] == true,
+              ),
+            );
+          }
+        }
+      });
+    }
+    return _shizukuController.stream;
+  }
 
   static Future<AndroidShizukuStatus> getShizukuStatus() async {
     if (kIsWeb || !Platform.isAndroid) {

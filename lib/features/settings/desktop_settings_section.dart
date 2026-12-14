@@ -27,50 +27,11 @@ class DesktopSettingsSection extends ConsumerWidget {
     WidgetRef ref,
     String currentId,
   ) async {
-    final c = context.colors;
-    final ctrl = TextEditingController(text: currentId);
     final saved = await showDialog<String>(
       context: context,
-      builder: (dlgCtx) => AlertDialog(
-        backgroundColor: c.elevated,
-        title: const Text('Discord Client ID'),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text(
-              'Default: ${DiscordRpcConfig.defaultClientId}',
-              style: TextStyle(color: c.dim, fontSize: 12),
-            ),
-            const SizedBox(height: AppTokens.spaceSm),
-            TextField(
-              controller: ctrl,
-              decoration: const InputDecoration(
-                labelText: 'Application Client ID',
-                border: OutlineInputBorder(),
-              ),
-            ),
-          ],
-        ),
-        actions: [
-          TextButton(
-            onPressed: () =>
-                Navigator.of(dlgCtx).pop(DiscordRpcConfig.defaultClientId),
-            child: const Text('Reset'),
-          ),
-          TextButton(
-            onPressed: () => Navigator.of(dlgCtx).pop(),
-            child: const Text('Cancel'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.of(dlgCtx).pop(ctrl.text),
-            child: const Text('Save'),
-          ),
-        ],
-      ),
+      builder: (_) => _DiscordClientIdDialog(initialId: currentId),
     );
-    ctrl.dispose();
-    if (saved != null) {
+    if (saved != null && context.mounted) {
       await ref.read(settingsProvider.notifier).setDiscordClientId(saved);
     }
   }
@@ -234,22 +195,35 @@ class DesktopSettingsSection extends ConsumerWidget {
                 ),
               ),
               SettingsControlRow(
-                title: 'Cover art priority',
-                subtitle:
-                    settings.discordImagePriority == DiscordImagePriority.server
-                    ? 'Uses public server art first; local/LAN servers fall back to MusicBrainz + CAA.'
-                    : 'Looks up MusicBrainz + Cover Art Archive first, falling back to public server art.',
-                desktopControlWidth: 300,
-                control: SegmentedButton<DiscordImagePriority>(
-                  showSelectedIcon: false,
-                  segments: [
-                    for (final p in DiscordImagePriority.values)
-                      ButtonSegment(value: p, label: Text(p.label)),
-                  ],
-                  selected: {settings.discordImagePriority},
-                  onSelectionChanged: (sel) => unawaited(
-                    notifier.setDiscordImagePriority(sel.first),
+                title: 'Cover art source',
+                subtitle: switch (settings.discordImagePriority) {
+                  DiscordImagePriority.server =>
+                    'Uses public server art first; local/LAN servers fall back to MusicBrainz + CAA.',
+                  DiscordImagePriority.musicbrainz =>
+                    'Looks up MusicBrainz + Cover Art Archive first, falling back to public server art.',
+                  DiscordImagePriority.none =>
+                    'Disable cover art in Discord and show the default Kikite icon.',
+                },
+                desktopControlWidth: 240,
+                control: DropdownButtonFormField<DiscordImagePriority>(
+                  initialValue: settings.discordImagePriority,
+                  isExpanded: true,
+                  decoration: const InputDecoration(
+                    isDense: true,
+                    contentPadding: EdgeInsets.symmetric(
+                      horizontal: 12,
+                      vertical: 10,
+                    ),
                   ),
+                  items: [
+                    for (final p in DiscordImagePriority.values)
+                      DropdownMenuItem(value: p, child: Text(p.label)),
+                  ],
+                  onChanged: (v) {
+                    if (v != null) {
+                      unawaited(notifier.setDiscordImagePriority(v));
+                    }
+                  },
                 ),
               ),
               SettingsActionRow(
@@ -488,6 +462,73 @@ class _DesktopUpdaterTile extends ConsumerWidget {
           ],
         ],
       ),
+    );
+  }
+}
+
+class _DiscordClientIdDialog extends StatefulWidget {
+  const _DiscordClientIdDialog({required this.initialId});
+
+  final String initialId;
+
+  @override
+  State<_DiscordClientIdDialog> createState() => _DiscordClientIdDialogState();
+}
+
+class _DiscordClientIdDialogState extends State<_DiscordClientIdDialog> {
+  late final TextEditingController _ctrl;
+
+  @override
+  void initState() {
+    super.initState();
+    _ctrl = TextEditingController(text: widget.initialId);
+  }
+
+  @override
+  void dispose() {
+    _ctrl.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.colors;
+    return AlertDialog(
+      backgroundColor: c.elevated,
+      title: const Text('Discord Client ID'),
+      content: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            'Default: ${DiscordRpcConfig.defaultClientId}',
+            style: TextStyle(color: c.dim, fontSize: 12),
+          ),
+          const SizedBox(height: AppTokens.spaceSm),
+          TextField(
+            controller: _ctrl,
+            decoration: const InputDecoration(
+              labelText: 'Application Client ID',
+              border: OutlineInputBorder(),
+            ),
+          ),
+        ],
+      ),
+      actions: [
+        TextButton(
+          onPressed: () =>
+              Navigator.of(context).pop(DiscordRpcConfig.defaultClientId),
+          child: const Text('Reset'),
+        ),
+        TextButton(
+          onPressed: () => Navigator.of(context).pop(),
+          child: const Text('Cancel'),
+        ),
+        FilledButton(
+          onPressed: () => Navigator.of(context).pop(_ctrl.text),
+          child: const Text('Save'),
+        ),
+      ],
     );
   }
 }

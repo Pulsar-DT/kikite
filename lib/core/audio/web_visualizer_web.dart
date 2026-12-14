@@ -100,13 +100,19 @@ class WebAudioVisualizer {
     if (_disposed) return;
     final serverCorsSafe = _isServerCorsSafe();
     for (final el in _mediaKitElements()) {
-      final existingCors = (el['crossOrigin'] as JSString?)?.toDart ?? '';
-      if (existingCors.isNotEmpty) continue;
       final effectiveSrc = _effectiveSrcFor(el);
-      if (serverCorsSafe ||
-          effectiveSrc.isEmpty ||
-          _isSameOriginUrl(effectiveSrc)) {
-        el['crossOrigin'] = 'anonymous'.toJS;
+      final isCorsSafe =
+          serverCorsSafe ||
+          (effectiveSrc.isNotEmpty && _isSameOriginUrl(effectiveSrc));
+      if (isCorsSafe) {
+        final existingCors = (el['crossOrigin'] as JSString?)?.toDart ?? '';
+        if (existingCors.isEmpty) {
+          el['crossOrigin'] = 'anonymous'.toJS;
+        }
+      } else {
+        try {
+          el.callMethod<JSAny?>('removeAttribute'.toJS, 'crossorigin'.toJS);
+        } catch (_) {}
       }
     }
   }
@@ -508,11 +514,7 @@ class WebAudioVisualizer {
 
   void dispose() {
     _disposed = true;
+    detach(closeContext: true);
     _stopTimer();
-    _removeGestureResumeHook();
-    _audioCtx = null;
-    _analyser = null;
-    _attachedElement = null;
-    _freqBuffer = null;
   }
 }

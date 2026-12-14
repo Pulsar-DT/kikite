@@ -22,8 +22,9 @@ void _logDiscordWarn(String message) {
 
 /// Preferred cover art source priority for Discord Rich Presence.
 enum DiscordImagePriority {
-  server('server', 'Server first'),
-  musicbrainz('musicbrainz', 'MBZ + CAA first');
+  server('server', 'Public server cover'),
+  musicbrainz('musicbrainz', 'MBZ + CAA'),
+  none('none', 'Off');
 
   const DiscordImagePriority(this.id, this.label);
 
@@ -94,6 +95,7 @@ class DiscordSessionInfo {
     required this.sessionId,
     required this.listenerCount,
     this.isFederated = false,
+    this.showInDiscordRpc = false,
     this.inviteUrl,
     this.remoteServerHost,
   });
@@ -101,6 +103,7 @@ class DiscordSessionInfo {
   final String sessionId;
   final int listenerCount;
   final bool isFederated;
+  final bool showInDiscordRpc;
   final String? inviteUrl;
   final String? remoteServerHost;
 
@@ -111,6 +114,7 @@ class DiscordSessionInfo {
           other.sessionId == sessionId &&
           other.listenerCount == listenerCount &&
           other.isFederated == isFederated &&
+          other.showInDiscordRpc == showInDiscordRpc &&
           other.inviteUrl == inviteUrl &&
           other.remoteServerHost == remoteServerHost;
 
@@ -119,6 +123,7 @@ class DiscordSessionInfo {
     sessionId,
     listenerCount,
     isFederated,
+    showInDiscordRpc,
     inviteUrl,
     remoteServerHost,
   );
@@ -512,7 +517,9 @@ class DiscordRpcService {
     }
 
     final hasParty =
-        session != null && (session.listenerCount > 1 || session.isFederated);
+        session != null &&
+        session.showInDiscordRpc &&
+        (session.listenerCount > 1 || session.isFederated);
     if (hasParty) {
       final count = math.max(1, session.listenerCount);
       activity['party'] = {

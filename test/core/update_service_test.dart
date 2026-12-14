@@ -569,6 +569,47 @@ deadbeef  too-short.zip
       }
     });
 
+    test('N5: Linux AppImage fallback opens file and returns false when APPIMAGE is empty or invalid', () async {
+      final tmpDir = await Directory.systemTemp.createTemp('kikite_appimage_fb_');
+      try {
+        final downloaded = File(p.join(tmpDir.path, 'kikite-v2.0.0-linux-x64.AppImage'));
+        await downloaded.writeAsString('appimage-bytes');
+
+        final openedPaths = <String>[];
+        var processStarted = false;
+
+        final svc = DesktopUpdateService();
+        try {
+          for (final badPath in const ['', '   ', '/tmp/bad\npath.AppImage']) {
+            final shouldExit = await svc.applyDownloadedUpdate(
+              downloaded,
+              installMethod: KikiteInstallMethod.linuxAppImage,
+              appImagePathOverride: badPath,
+              processStarterOverride: (exe, args, {mode = ProcessStartMode.normal}) async {
+                processStarted = true;
+                return Process.start('true', const []);
+              },
+              openFileOverride: (path) async {
+                openedPaths.add(path);
+                return true;
+              },
+            );
+            expect(
+              shouldExit,
+              isFalse,
+              reason: 'Fallback for APPIMAGE="$badPath" must not trigger exit(0)',
+            );
+          }
+          expect(openedPaths, [downloaded.path, downloaded.path, downloaded.path]);
+          expect(processStarted, isFalse);
+        } finally {
+          svc.dispose();
+        }
+      } finally {
+        await tmpDir.delete(recursive: true);
+      }
+    });
+
     test('refuses self-update on package-manager and managed installs', () async {
       final tmpDir = await Directory.systemTemp.createTemp('kikite_managed_');
       try {

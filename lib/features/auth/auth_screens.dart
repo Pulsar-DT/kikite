@@ -342,7 +342,7 @@ class ServerListScreen extends ConsumerWidget {
                                           ],
                                         ),
                                       );
-                                      if (confirmed == true) {
+                                      if (confirmed == true && context.mounted) {
                                         await ref
                                             .read(serversProvider.notifier)
                                             .removeServer(s.id);
@@ -597,9 +597,10 @@ class _ServerConnectFormState extends ConsumerState<_ServerConnectForm> {
     });
 
     final id = widget.existing?.id ?? _generateId();
+    final host = Uri.tryParse(url)?.host ?? '';
     final draft = ServerConfig(
       id: id,
-      name: name.isEmpty ? Uri.tryParse(url)?.host ?? 'Music Server' : name,
+      name: name.isEmpty ? (host.isNotEmpty ? host : 'Music Server') : name,
       baseUrl: url,
       authMode: authMode,
       username: username,
@@ -612,9 +613,9 @@ class _ServerConnectFormState extends ConsumerState<_ServerConnectForm> {
         context.go('/');
       }
     } on SubsonicException catch (e) {
-      setState(() => _errorText = e.toString());
+      if (mounted) setState(() => _errorText = e.toString());
     } catch (e) {
-      setState(() => _errorText = 'Connection failed: $e');
+      if (mounted) setState(() => _errorText = 'Connection failed: $e');
     } finally {
       if (mounted) setState(() => _submitting = false);
     }

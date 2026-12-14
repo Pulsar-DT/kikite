@@ -194,6 +194,92 @@ lines:
       expect(reparsed.lines[0].words[0].endMs, 1650);
       expect(reparsed.lines[1].words[1].startMs, 3950);
     });
+
+    test(
+      'mergeWordSyncIntoLrcDocument preserves unstamped lines and attaches word timestamps',
+      () {
+        const lrc = '''
+[ar:Synthwave]
+[ti:Night Drive]
+[00:01.23] Hello world
+Unstamped bridge line
+[00:10.00] Chorus line
+Chorus line
+[00:20.00] Chorus line
+Final unstamped outro
+''';
+        final lrcDoc = parseLrcDocument(lrc);
+        final docToSave = lrcDoc.copyWith(
+          language: 'en',
+          lines: [
+            lrcDoc.lines[0].copyWith(
+              timeMs: 1234, // rounds to [00:01.23] = 1230ms in LRC
+              words: const [
+                LrcEditableWord(text: 'Hello ', startMs: 1234, endMs: 1600),
+                LrcEditableWord(text: 'world', startMs: 1650, endMs: 2000),
+              ],
+            ),
+            lrcDoc.lines[1], // unstamped
+            lrcDoc.lines[2].copyWith(
+              words: const [
+                LrcEditableWord(text: 'Chorus ', startMs: 10000),
+                LrcEditableWord(text: 'line', startMs: 10500),
+              ],
+            ),
+            lrcDoc.lines[3], // unstamped duplicate chorus
+            lrcDoc.lines[4].copyWith(
+              words: const [
+                LrcEditableWord(text: 'Chorus ', startMs: 20000),
+                LrcEditableWord(text: 'line', startMs: 20600),
+              ],
+            ),
+            lrcDoc.lines[5], // unstamped outro
+          ],
+        );
+
+        final savedLrc = serializeLrcDocument(docToSave);
+        final savedYaml = serializeLyricsfileYaml(docToSave);
+
+        final reloadedLrc = parseLrcDocument(savedLrc);
+        final reloadedYaml = parseLyricsfileYaml(
+          savedYaml,
+          fallbackDoc: reloadedLrc,
+        );
+        final merged = mergeWordSyncIntoLrcDocument(reloadedLrc, reloadedYaml);
+
+        expect(merged.language, 'en');
+        expect(merged.metaTags.length, 2);
+        expect(merged.lines.length, 6);
+
+        // Line 0: matched within 10ms tolerance, preserves exact YAML ms + words.
+        expect(merged.lines[0].text, 'Hello world');
+        expect(merged.lines[0].timeMs, 1234);
+        expect(merged.lines[0].words.length, 2);
+        expect(merged.lines[0].words[0].startMs, 1234);
+
+        // Line 1: unstamped bridge preserved.
+        expect(merged.lines[1].text, 'Unstamped bridge line');
+        expect(merged.lines[1].timeMs, isNull);
+        expect(merged.lines[1].words, isEmpty);
+
+        // Line 2: first chorus matched by timestamp + text.
+        expect(merged.lines[2].timeMs, 10000);
+        expect(merged.lines[2].words[1].startMs, 10500);
+
+        // Line 3: unstamped duplicate chorus NOT hijacked by line 4's words.
+        expect(merged.lines[3].text, 'Chorus line');
+        expect(merged.lines[3].timeMs, isNull);
+        expect(merged.lines[3].words, isEmpty);
+
+        // Line 4: second chorus matched by timestamp + text.
+        expect(merged.lines[4].timeMs, 20000);
+        expect(merged.lines[4].words[1].startMs, 20600);
+
+        // Line 5: unstamped outro preserved.
+        expect(merged.lines[5].text, 'Final unstamped outro');
+        expect(merged.lines[5].timeMs, isNull);
+      },
+    );
   });
 
   group('SubsonicClient Onzoku raw lyrics API', () {

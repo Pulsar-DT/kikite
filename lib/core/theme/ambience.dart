@@ -73,9 +73,11 @@ class AmbienceExtractor {
       LinkedHashMap<String, AmbiencePalette>();
   final Map<String, Future<AmbiencePalette?>> _inFlight = {};
   bool _disposed = false;
+  int _generation = 0;
 
   /// Releases all cached blurred backdrop textures and clears the cache.
   void clear() {
+    _generation++;
     _inFlight.clear();
     for (final entry in _cache.values) {
       entry.disposeBlurredImage();
@@ -138,6 +140,7 @@ class AmbienceExtractor {
     ImageProvider provider, {
     String? imageUrl,
   }) async {
+    final gen = _generation;
 
     const sampleSize = 32;
     final resized = ResizeImage(
@@ -176,6 +179,10 @@ class AmbienceExtractor {
 
     try {
       final image = await completer.future.timeout(const Duration(seconds: 30));
+      if (_disposed || gen != _generation) {
+        image.dispose();
+        return null;
+      }
       final w = image.width;
       final h = image.height;
       ByteData? byteData;
@@ -186,13 +193,13 @@ class AmbienceExtractor {
       } finally {
         image.dispose();
       }
-      if (byteData == null || _disposed) return null;
+      if (byteData == null || _disposed || gen != _generation) return null;
 
       final rgba = byteData.buffer.asUint8List();
       final base = extractPaletteFromRgba(rgba);
       final blurredBytes = buildBlurredBackdropBytes(rgba, w, h);
       final blurredImg = await _decodeRgbaImage(blurredBytes, w, h);
-      if (_disposed) {
+      if (_disposed || gen != _generation) {
         blurredImg.dispose();
         return null;
       }

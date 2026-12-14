@@ -3177,6 +3177,7 @@ class WorkspaceLayoutNotifier extends Notifier<WorkspaceLayoutState> {
       for (final p in nextList) p.contentHash: p.id,
     };
     final idRemap = <String, String>{};
+    final touchedIds = <String>{};
 
     SavedPlayerLayoutPreset upsertDedup(
       SavedPlayerLayoutPreset incoming, {
@@ -3210,19 +3211,22 @@ class WorkspaceLayoutNotifier extends Notifier<WorkspaceLayoutState> {
       idRemap[incoming.id] = assignedId;
       final stored = incoming.copyWith(id: assignedId, name: finalName);
       if (existingNameIdx >= 0) {
+        final previous = nextList[existingNameIdx];
+        if (hashToId[previous.contentHash] == previous.id) {
+          hashToId.remove(previous.contentHash);
+        }
         nextList[existingNameIdx] = stored;
       } else {
         nextList.add(stored);
       }
       hashToId[stored.contentHash] = assignedId;
+      touchedIds.add(assignedId);
       return stored;
     }
 
     // 1. Upsert bundled dependencies first (hash-deduplicated).
-    final addedDepIds = <String>[];
     for (final dep in bundle.dependencies) {
-      final storedDep = upsertDedup(dep);
-      addedDepIds.add(storedDep.id);
+      upsertDedup(dep);
     }
 
     // 2. Upsert primary preset.
@@ -3231,9 +3235,9 @@ class WorkspaceLayoutNotifier extends Notifier<WorkspaceLayoutState> {
       forcedName: overrideName,
     );
 
-    // 3. Remap any layoutSwitch targets across imported presets if IDs changed.
-    if (idRemap.isNotEmpty) {
-      final touchedIds = <String>{storedPrimary.id, ...addedDepIds};
+    // 3. Remap any layoutSwitch targets across newly created/overwritten
+    // presets if IDs changed. Never mutate unrelated hash-deduplicated presets.
+    if (idRemap.isNotEmpty && touchedIds.isNotEmpty) {
       for (var i = 0; i < nextList.length; i++) {
         if (touchedIds.contains(nextList[i].id)) {
           nextList[i] = nextList[i].remapTargetLayouts(idRemap);

@@ -26,14 +26,22 @@ String platformClientName() {
 String normalizeServerUrl(String raw) {
   var url = raw.trim();
   if (url.isEmpty) return '';
-  if (!url.startsWith('http://') && !url.startsWith('https://')) {
+  final lower = url.toLowerCase();
+  if (lower.startsWith('http://')) {
+    url = 'http://${url.substring(7)}';
+  } else if (lower.startsWith('https://')) {
+    url = 'https://${url.substring(8)}';
+  } else {
     url = 'https://$url';
   }
   while (url.endsWith('/')) {
     url = url.substring(0, url.length - 1);
   }
-  if (url.endsWith('/rest')) {
+  if (url.toLowerCase().endsWith('/rest')) {
     url = url.substring(0, url.length - 5);
+    while (url.endsWith('/')) {
+      url = url.substring(0, url.length - 1);
+    }
   }
   return url;
 }
@@ -100,7 +108,8 @@ Uri? buildCoverArtUri(
   if (server == null) return null;
   final base = normalizeServerUrl(server.baseUrl);
   if (base.isEmpty) return null;
-  final baseUri = Uri.parse(base);
+  final baseUri = Uri.tryParse(base);
+  if (baseUri == null || baseUri.host.isEmpty) return null;
   final extra = <String, String>{'id': coverIdOrUrl};
   if (size != null && size > 0) {
     extra['size'] = size.toString();
@@ -128,7 +137,8 @@ Uri? buildStreamUri(
   if (trackId.isEmpty || server == null) return null;
   final base = normalizeServerUrl(server.baseUrl);
   if (base.isEmpty) return null;
-  final baseUri = Uri.parse(base);
+  final baseUri = Uri.tryParse(base);
+  if (baseUri == null || baseUri.host.isEmpty) return null;
   final extra = <String, String>{'id': trackId};
   if (maxBitRate != null && maxBitRate > 0) {
     extra['maxBitRate'] = maxBitRate.toString();
@@ -166,7 +176,8 @@ Uri? buildPublicShareCoverUri(
   }
   final base = normalizeServerUrl(baseUrl);
   if (base.isEmpty) return null;
-  final baseUri = Uri.parse(base);
+  final baseUri = Uri.tryParse(base);
+  if (baseUri == null || baseUri.host.isEmpty) return null;
   final query = <String, String>{
     'share': shareId,
     'id': coverIdOrUrl,
@@ -193,7 +204,8 @@ Uri? buildPublicShareStreamUri(
   if (shareId.isEmpty || trackId.isEmpty) return null;
   final base = normalizeServerUrl(baseUrl);
   if (base.isEmpty) return null;
-  final baseUri = Uri.parse(base);
+  final baseUri = Uri.tryParse(base);
+  if (baseUri == null || baseUri.host.isEmpty) return null;
   final query = <String, String>{
     'shareId': shareId,
     'id': trackId,

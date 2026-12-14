@@ -2,6 +2,6 @@
 <!-- Modify this file to customize your launch splash screen -->
 <layer-list xmlns:android="http://schemas.android.com/apk/res/android">
     <item>
-        <color android:color="#FF0F0F11" />
+        <color android:color="#FFECECF2" />
     </item>
 </layer-list>

@@ -277,9 +277,12 @@ class FakePlayerService implements PlayerService {
     return true;
   }
 
+  bool? lastJumpPlay;
+
   @override
-  Future<void> jumpToIndex(int index) async {
+  Future<void> jumpToIndex(int index, {bool? play}) async {
     jumpCount += 1;
+    lastJumpPlay = play;
     opsLog.add('jump($index)');
     if (index < 0 || index >= sources.length) return;
     _index = index;
@@ -294,8 +297,13 @@ class FakePlayerService implements PlayerService {
       _errorCtrl.add(simulatedError);
       return;
     }
-    _playing = true;
-    _playingCtrl.add(true);
+    if (play != null) {
+      _playing = play;
+      _playingCtrl.add(play);
+    } else {
+      _playing = true;
+      _playingCtrl.add(true);
+    }
   }
 
   @override

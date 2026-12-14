@@ -177,7 +177,7 @@ class _AdminIntegrationsTabState extends State<AdminIntegrationsTab> {
                                 token: tok,
                                 user: widget.selectedUser,
                               );
-                              _lbTokenCtrl.clear();
+                              if (mounted) _lbTokenCtrl.clear();
                             }),
                       icon: const Icon(LucideIcons.link, size: 16),
                       label: const Text('Link'),
@@ -264,13 +264,14 @@ class _AdminTranscodeTabState extends State<AdminTranscodeTab> {
   String? _err;
 
   Future<void> _runOp(Future<void> Function() op) async {
+    if (!mounted) return;
     setState(() {
       _busy = true;
       _err = null;
     });
     try {
       await op();
-      await widget.onRefresh();
+      if (mounted) await widget.onRefresh();
     } catch (e) {
       if (mounted) setState(() => _err = '$e');
     } finally {
@@ -279,143 +280,34 @@ class _AdminTranscodeTabState extends State<AdminTranscodeTab> {
   }
 
   Future<void> _showCreateProfileDialog() async {
-    var format = 'opus';
-    final brCtrl = TextEditingController(text: '192');
-    final ok = await showDialog<bool>(
+    final result = await showDialog<({String format, int bitRate})>(
       context: context,
-      builder: (ctx) => StatefulBuilder(
-        builder: (ctx, setModalState) => AlertDialog(
-          title: const Text('Create transcode profile'),
-          content: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              DropdownButton<String>(
-                value: format,
-                items: const [
-                  DropdownMenuItem(value: 'opus', child: Text('Opus')),
-                  DropdownMenuItem(value: 'mp3', child: Text('MP3')),
-                  DropdownMenuItem(value: 'aac', child: Text('AAC')),
-                  DropdownMenuItem(value: 'flac', child: Text('FLAC')),
-                ],
-                onChanged: (v) => setModalState(() => format = v ?? 'opus'),
-              ),
-              const SizedBox(height: 10),
-              TextField(
-                controller: brCtrl,
-                keyboardType: TextInputType.number,
-                decoration: const InputDecoration(
-                  labelText: 'Bitrate kbps (0 = copy / lossless)',
-                ),
-              ),
-            ],
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(ctx, false),
-              child: const Text('Cancel'),
-            ),
-            FilledButton(
-              onPressed: () => Navigator.pop(ctx, true),
-              child: const Text('Create'),
-            ),
-          ],
-        ),
+      builder: (_) => const _CreateTranscodeProfileDialog(),
+    );
+    if (!mounted || result == null) return;
+    await _runOp(
+      () => widget.client.createOnzokuTranscodeProfile(
+        format: result.format,
+        bitRate: result.bitRate,
       ),
     );
-    final br = int.tryParse(brCtrl.text.trim()) ?? 0;
-    WidgetsBinding.instance.addPostFrameCallback((_) => brCtrl.dispose());
-    if (ok == true) {
-      await _runOp(
-        () => widget.client.createOnzokuTranscodeProfile(
-          format: format,
-          bitRate: br,
-        ),
-      );
-    }
   }
 
   Future<void> _showSetOverrideDialog() async {
-    var user = widget.users.isNotEmpty ? widget.users.first.username : '';
-    final clientCtrl = TextEditingController();
-    var format = 'opus';
-    final brCtrl = TextEditingController(text: '192');
-    final ok = await showDialog<bool>(
+    final result = await showDialog<
+      ({String user, String clientName, String format, int bitRate})
+    >(
       context: context,
-      builder: (ctx) => StatefulBuilder(
-        builder: (ctx, setModalState) => AlertDialog(
-          title: const Text('Set user/client override'),
-          content: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              if (widget.users.isNotEmpty)
-                DropdownButton<String>(
-                  value: widget.users.any((u) => u.username == user)
-                      ? user
-                      : widget.users.first.username,
-                  items: [
-                    for (final u in widget.users)
-                      DropdownMenuItem(
-                        value: u.username,
-                        child: Text(u.username),
-                      ),
-                  ],
-                  onChanged: (v) => setModalState(() => user = v ?? ''),
-                ),
-              const SizedBox(height: 8),
-              TextField(
-                controller: clientCtrl,
-                decoration: const InputDecoration(
-                  labelText: 'Client name (blank = all clients)',
-                  hintText: 'Kikite Mobile',
-                ),
-              ),
-              const SizedBox(height: 8),
-              DropdownButton<String>(
-                value: format,
-                items: const [
-                  DropdownMenuItem(value: 'opus', child: Text('Opus')),
-                  DropdownMenuItem(value: 'mp3', child: Text('MP3')),
-                  DropdownMenuItem(value: 'aac', child: Text('AAC')),
-                  DropdownMenuItem(value: 'flac', child: Text('FLAC')),
-                ],
-                onChanged: (v) => setModalState(() => format = v ?? 'opus'),
-              ),
-              const SizedBox(height: 8),
-              TextField(
-                controller: brCtrl,
-                keyboardType: TextInputType.number,
-                decoration: const InputDecoration(labelText: 'Bitrate kbps'),
-              ),
-            ],
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(ctx, false),
-              child: const Text('Cancel'),
-            ),
-            FilledButton(
-              onPressed: () => Navigator.pop(ctx, true),
-              child: const Text('Save override'),
-            ),
-          ],
-        ),
-      ),
+      builder: (_) => _SetTranscodeOverrideDialog(users: widget.users),
     );
-    final clientName = clientCtrl.text.trim();
-    final br = int.tryParse(brCtrl.text.trim()) ?? 0;
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      clientCtrl.dispose();
-      brCtrl.dispose();
-    });
-    if (ok == true && user.isNotEmpty) {
+    if (!mounted || result == null) return;
+    if (result.user.isNotEmpty) {
       await _runOp(
         () => widget.client.setOnzokuTranscodeOverride(
-          user: user,
-          clientName: clientName,
-          format: format,
-          bitRate: br,
+          user: result.user,
+          clientName: result.clientName,
+          format: result.format,
+          bitRate: result.bitRate,
         ),
       );
     }
@@ -536,6 +428,173 @@ class _AdminTranscodeTabState extends State<AdminTranscodeTab> {
                       ),
                   ],
                 ),
+        ),
+      ],
+    );
+  }
+}
+
+class _CreateTranscodeProfileDialog extends StatefulWidget {
+  const _CreateTranscodeProfileDialog();
+
+  @override
+  State<_CreateTranscodeProfileDialog> createState() =>
+      _CreateTranscodeProfileDialogState();
+}
+
+class _CreateTranscodeProfileDialogState
+    extends State<_CreateTranscodeProfileDialog> {
+  String _format = 'opus';
+  late final TextEditingController _brCtrl;
+
+  @override
+  void initState() {
+    super.initState();
+    _brCtrl = TextEditingController(text: '192');
+  }
+
+  @override
+  void dispose() {
+    _brCtrl.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      title: const Text('Create transcode profile'),
+      content: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          DropdownButton<String>(
+            value: _format,
+            items: const [
+              DropdownMenuItem(value: 'opus', child: Text('Opus')),
+              DropdownMenuItem(value: 'mp3', child: Text('MP3')),
+              DropdownMenuItem(value: 'aac', child: Text('AAC')),
+              DropdownMenuItem(value: 'flac', child: Text('FLAC')),
+            ],
+            onChanged: (v) => setState(() => _format = v ?? 'opus'),
+          ),
+          const SizedBox(height: 10),
+          TextField(
+            controller: _brCtrl,
+            keyboardType: TextInputType.number,
+            decoration: const InputDecoration(
+              labelText: 'Bitrate kbps (0 = copy / lossless)',
+            ),
+          ),
+        ],
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(context),
+          child: const Text('Cancel'),
+        ),
+        FilledButton(
+          onPressed: () => Navigator.pop(context, (
+            format: _format,
+            bitRate: int.tryParse(_brCtrl.text.trim()) ?? 0,
+          )),
+          child: const Text('Create'),
+        ),
+      ],
+    );
+  }
+}
+
+class _SetTranscodeOverrideDialog extends StatefulWidget {
+  const _SetTranscodeOverrideDialog({required this.users});
+
+  final List<SubsonicUser> users;
+
+  @override
+  State<_SetTranscodeOverrideDialog> createState() =>
+      _SetTranscodeOverrideDialogState();
+}
+
+class _SetTranscodeOverrideDialogState
+    extends State<_SetTranscodeOverrideDialog> {
+  late String _user;
+  String _format = 'opus';
+  late final TextEditingController _clientCtrl;
+  late final TextEditingController _brCtrl;
+
+  @override
+  void initState() {
+    super.initState();
+    _user = widget.users.isNotEmpty ? widget.users.first.username : '';
+    _clientCtrl = TextEditingController();
+    _brCtrl = TextEditingController(text: '192');
+  }
+
+  @override
+  void dispose() {
+    _clientCtrl.dispose();
+    _brCtrl.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      title: const Text('Set user/client override'),
+      content: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          if (widget.users.isNotEmpty)
+            DropdownButton<String>(
+              value: widget.users.any((u) => u.username == _user)
+                  ? _user
+                  : widget.users.first.username,
+              items: [
+                for (final u in widget.users)
+                  DropdownMenuItem(value: u.username, child: Text(u.username)),
+              ],
+              onChanged: (v) => setState(() => _user = v ?? ''),
+            ),
+          const SizedBox(height: 8),
+          TextField(
+            controller: _clientCtrl,
+            decoration: const InputDecoration(
+              labelText: 'Client name (blank = all clients)',
+              hintText: 'Kikite Mobile',
+            ),
+          ),
+          const SizedBox(height: 8),
+          DropdownButton<String>(
+            value: _format,
+            items: const [
+              DropdownMenuItem(value: 'opus', child: Text('Opus')),
+              DropdownMenuItem(value: 'mp3', child: Text('MP3')),
+              DropdownMenuItem(value: 'aac', child: Text('AAC')),
+              DropdownMenuItem(value: 'flac', child: Text('FLAC')),
+            ],
+            onChanged: (v) => setState(() => _format = v ?? 'opus'),
+          ),
+          const SizedBox(height: 8),
+          TextField(
+            controller: _brCtrl,
+            keyboardType: TextInputType.number,
+            decoration: const InputDecoration(labelText: 'Bitrate kbps'),
+          ),
+        ],
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(context),
+          child: const Text('Cancel'),
+        ),
+        FilledButton(
+          onPressed: () => Navigator.pop(context, (
+            user: _user,
+            clientName: _clientCtrl.text.trim(),
+            format: _format,
+            bitRate: int.tryParse(_brCtrl.text.trim()) ?? 0,
+          )),
+          child: const Text('Save override'),
         ),
       ],
     );

@@ -19,7 +19,6 @@ import io.flutter.plugin.common.BinaryMessenger
 import io.flutter.plugin.common.MethodCall
 import io.flutter.plugin.common.MethodChannel
 import rikka.shizuku.Shizuku
-import rikka.shizuku.ShizukuProvider
 import java.io.File
 import java.io.FileInputStream
 import java.util.concurrent.CountDownLatch
@@ -43,20 +42,59 @@ class AndroidUpdaterPlugin(
     private val executor = Executors.newSingleThreadExecutor()
     private val mainHandler = Handler(Looper.getMainLooper())
     private var pendingPermResult: MethodChannel.Result? = null
+    @Volatile
+    private var disposed = false
+
+    private val pendingPermTimeoutRunnable = Runnable {
+        resolvePendingPerm(false)
+    }
+
+    private fun resolvePendingPerm(granted: Boolean) {
+        mainHandler.removeCallbacks(pendingPermTimeoutRunnable)
+        val pending = pendingPermResult ?: return
+        pendingPermResult = null
+        pending.success(granted)
+    }
+
+    private fun notifyShizukuBinderChanged(available: Boolean) {
+        if (disposed) return
+        val authorized = available && isShizukuAuthorized()
+        try {
+            channel.invokeMethod(
+                "onShizukuBinderChanged",
+                mapOf(
+                    "available" to available,
+                    "authorized" to authorized,
+                ),
+            )
+        } catch (_: Throwable) {
+        }
+    }
 
     private val shizukuPermListener =
         Shizuku.OnRequestPermissionResultListener { requestCode, grantResult ->
             if (requestCode != REQ_SHIZUKU_PERMISSION) return@OnRequestPermissionResultListener
             val granted = grantResult == PackageManager.PERMISSION_GRANTED
             mainHandler.post {
-                pendingPermResult?.success(granted)
-                pendingPermResult = null
+                resolvePendingPerm(granted)
             }
         }
 
     private val shizukuBinderReceivedListener =
         Shizuku.OnBinderReceivedListener {
             Log.i(TAG, "Shizuku binder received")
+            mainHandler.post {
+                notifyShizukuBinderChanged(available = isShizukuAvailable())
+            }
+        }
+
+    private val shizukuBinderDeadListener =
+        Shizuku.OnBinderDeadListener {
+            Log.i(TAG, "Shizuku binder dead")
+            mainHandler.post {
+                resolvePendingPerm(false)
+                notifyShizukuBinderChanged(available = false)
+            }
         }
 
     init {
@@ -64,22 +102,24 @@ class AndroidUpdaterPlugin(
         try {
             Shizuku.addRequestPermissionResultListener(shizukuPermListener)
             Shizuku.addBinderReceivedListenerSticky(shizukuBinderReceivedListener)
-            if (!Shizuku.pingBinder()) {
-                ShizukuProvider.requestBinderForNonProviderProcess(activity.applicationContext)
-            }
+            Shizuku.addBinderDeadListener(shizukuBinderDeadListener)
         } catch (e: Throwable) {
             Log.w(TAG, "Shizuku init warning: ${e.message}")
         }
     }
 
-    fun dispose() {
-        channel.setMethodCallHandler(null)
+    fun dispose(clearChannelHandlers: Boolean = true) {
+        disposed = true
+        resolvePendingPerm(false)
+        if (clearChannelHandlers) {
+            channel.setMethodCallHandler(null)
+        }
         try {
             Shizuku.removeRequestPermissionResultListener(shizukuPermListener)
             Shizuku.removeBinderReceivedListener(shizukuBinderReceivedListener)
+            Shizuku.removeBinderDeadListener(shizukuBinderDeadListener)
         } catch (_: Throwable) {
         }
-        pendingPermResult = null
         executor.shutdownNow()
     }
 
@@ -138,12 +178,6 @@ class AndroidUpdaterPlugin(
 
     private fun isShizukuAvailable(): Boolean {
         return try {
-            if (!Shizuku.pingBinder()) {
-                try {
-                    ShizukuProvider.requestBinderForNonProviderProcess(activity.applicationContext)
-                } catch (_: Throwable) {
-                }
-            }
             Shizuku.pingBinder() && !Shizuku.isPreV11()
         } catch (_: Throwable) {
             false
@@ -167,13 +201,13 @@ class AndroidUpdaterPlugin(
             result.success(true)
             return
         }
-        pendingPermResult?.success(false)
+        resolvePendingPerm(false)
         pendingPermResult = result
+        mainHandler.postDelayed(pendingPermTimeoutRunnable, SHIZUKU_PERM_TIMEOUT_MS)
         try {
             Shizuku.requestPermission(REQ_SHIZUKU_PERMISSION)
         } catch (_: Throwable) {
-            pendingPermResult = null
-            result.success(false)
+            resolvePendingPerm(false)
         }
     }
 
@@ -406,5 +440,6 @@ class AndroidUpdaterPlugin(
         private const val ACTION_INSTALL_STATUS = "com.kikite.kikite.ACTION_APK_INSTALL_STATUS"
         private const val REQ_SHIZUKU_PERMISSION = 4109
         private const val REQ_SHIZUKU_PERMISSION_INLINE = 4110
+        private const val SHIZUKU_PERM_TIMEOUT_MS = 30_000L
     }
 }

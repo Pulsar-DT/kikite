@@ -138,7 +138,7 @@ abstract class PlayerService {
     bool Function()? isCancelled,
   });
 
-  Future<void> jumpToIndex(int index);
+  Future<void> jumpToIndex(int index, {bool? play});
   Future<void> play();
   Future<void> pause();
   Future<void> stop();

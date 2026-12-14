@@ -49,18 +49,20 @@ Future<Playlist?> showCreatePlaylistDialog(
           : null,
     ),
   );
-  if (result == null || result.name.isEmpty) return null;
+  if (result == null || result.name.isEmpty || !context.mounted) return null;
 
   try {
-    final created = await ref
-        .read(subsonicClientProvider)!
-        .createPlaylist(name: result.name, songIds: initialSongIds);
+    final client = ref.read(subsonicClientProvider);
+    if (client == null) return null;
+    final created = await client.createPlaylist(
+      name: result.name,
+      songIds: initialSongIds,
+    );
+    if (!context.mounted) return created;
     invalidatePlaylistCaches(ref);
-    if (context.mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Created playlist "${result.name}"')),
-      );
-    }
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(content: Text('Created playlist "${result.name}"')),
+    );
     return created;
   } on SubsonicException catch (e) {
     if (context.mounted) {
@@ -83,26 +85,36 @@ Future<void> showAddToPlaylistDialog(
   final c = context.colors;
   final srv = ref.read(activeServerProvider);
   if (srv == null) return;
-  final playlists = (await ref.read(libraryOverviewProvider.future))
-      .playlists
-      .where((pl) => !pl.id.startsWith('smart:'))
-      .toList();
+  final List<Playlist> playlists;
+  try {
+    playlists = (await ref.read(libraryOverviewProvider.future))
+        .playlists
+        .where((pl) => !pl.id.startsWith('smart:'))
+        .toList();
+  } catch (e) {
+    if (context.mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Failed to load playlists: $e')),
+      );
+    }
+    return;
+  }
   if (!context.mounted) return;
 
   final isCompact =
       MediaQuery.sizeOf(context).width < AppLayoutClass.compactMax;
 
   Future<void> addTo(Playlist pl) async {
+    if (!context.mounted) return;
+    final client = ref.read(subsonicClientProvider);
+    if (client == null) return;
     try {
-      await ref
-          .read(subsonicClientProvider)!
-          .updatePlaylist(playlistId: pl.id, songIdsToAdd: songIds);
+      await client.updatePlaylist(playlistId: pl.id, songIdsToAdd: songIds);
+      if (!context.mounted) return;
       invalidatePlaylistCaches(ref, playlistId: pl.id);
-      if (context.mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Added "$itemLabel" to ${pl.name}')),
-        );
-      }
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Added "$itemLabel" to ${pl.name}')),
+      );
     } on SubsonicException catch (e) {
       if (context.mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
@@ -225,7 +237,7 @@ Future<void> showEditPlaylistDialog(
       showDescription: true,
     ),
   );
-  if (saved == null) return;
+  if (saved == null || !context.mounted) return;
 
   try {
     final client = ref.read(subsonicClientProvider);
@@ -235,6 +247,7 @@ Future<void> showEditPlaylistDialog(
       name: saved.name,
       comment: saved.comment,
     );
+    if (!context.mounted) return;
     invalidatePlaylistCaches(ref, playlistId: playlist.id);
   } on SubsonicException catch (e) {
     if (context.mounted) {
@@ -371,13 +384,15 @@ Future<bool> confirmDeletePlaylist(
       ],
     ),
   );
-  if (confirmed != true) return false;
+  if (confirmed != true || !context.mounted) return false;
 
   try {
     final client = ref.read(subsonicClientProvider);
     if (client == null) return false;
     await client.deletePlaylist(playlist.id);
-    invalidatePlaylistCaches(ref, playlistId: playlist.id);
+    if (context.mounted) {
+      invalidatePlaylistCaches(ref, playlistId: playlist.id);
+    }
     return true;
   } on SubsonicException catch (e) {
     if (context.mounted) {
@@ -537,8 +552,8 @@ class _AddTracksToPlaylistSheetState
         playlistId: widget.playlist.id,
         songIdsToAdd: ids,
       );
-      invalidatePlaylistCaches(ref, playlistId: widget.playlist.id);
       if (!mounted) return;
+      invalidatePlaylistCaches(ref, playlistId: widget.playlist.id);
       final label = ids.length == 1 ? '1 track' : '${ids.length} tracks';
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(content: Text('Added $label to "${widget.playlist.name}"')),

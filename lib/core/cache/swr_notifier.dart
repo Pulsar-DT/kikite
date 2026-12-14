@@ -21,6 +21,8 @@ import '../api/subsonic_models.dart';
 abstract class StaleWhileRevalidateNotifier<T> extends AsyncNotifier<T> {
   int _epoch = 0;
   String? _lastJson;
+  bool _needsRevalidation = false;
+  String? _needsRevalidationServerId;
 
   /// Unique cache key for this resource (e.g. `'homeFeed'`, `'playlists'`).
   String get cacheKey;
@@ -55,11 +57,18 @@ abstract class StaleWhileRevalidateNotifier<T> extends AsyncNotifier<T> {
     final epoch = ++_epoch;
     _lastJson = null;
 
-    if (srv == null || client == null) return emptyValue;
+    if (srv == null || client == null) {
+      _needsRevalidation = false;
+      _needsRevalidationServerId = null;
+      return emptyValue;
+    }
 
     final cache = ref.read(serverCacheProvider);
     final l1 = cache.get<T>(srv.id, cacheKey);
     if (l1 != null) {
+      if (_needsRevalidation && _needsRevalidationServerId == srv.id) {
+        unawaited(_revalidate(srv, client, epoch));
+      }
       return l1;
     }
 
@@ -78,6 +87,8 @@ abstract class StaleWhileRevalidateNotifier<T> extends AsyncNotifier<T> {
         final decoded = decodePayload(jsonDecode(entry.payloadJson));
         cache.set(srv.id, cacheKey, decoded);
         _lastJson = entry.payloadJson;
+        _needsRevalidation = true;
+        _needsRevalidationServerId = srv.id;
         unawaited(_revalidate(srv, client, epoch));
         return decoded;
       }
@@ -92,6 +103,8 @@ abstract class StaleWhileRevalidateNotifier<T> extends AsyncNotifier<T> {
           cache.get<T>(srv.id, cacheKey) ??
           emptyValue;
     }
+    _needsRevalidation = false;
+    _needsRevalidationServerId = null;
     cache.set(srv.id, cacheKey, fresh);
     _persistAsync(scopeKey, fresh);
     onFreshData(srv, fresh);
@@ -127,6 +140,8 @@ abstract class StaleWhileRevalidateNotifier<T> extends AsyncNotifier<T> {
     try {
       final fresh = await fetchRemote(srv, client);
       if (!ref.mounted || epoch != _epoch) return;
+      _needsRevalidation = false;
+      _needsRevalidationServerId = null;
 
       final cache = ref.read(serverCacheProvider);
       cache.set(srv.id, cacheKey, fresh);
@@ -196,6 +211,10 @@ abstract class StaleWhileRevalidateNotifier<T> extends AsyncNotifier<T> {
     final active = ref.read(activeServerProvider);
     if (active == null || active.id != srv.id) return;
     _epoch++;
+    if (_needsRevalidationServerId == srv.id) {
+      _needsRevalidation = false;
+      _needsRevalidationServerId = null;
+    }
     final scopeKey = _scopeKeyFor(srv);
     ref.read(serverCacheProvider).set(srv.id, cacheKey, value);
     String? freshJson;

@@ -19,6 +19,7 @@ class DiscordCoverResolver {
   final http.Client _client;
   final bool _ownsClient;
   final Map<String, String> _cache = {};
+  final Map<String, Future<String?>> _inFlight = {};
 
   static const Set<String> _sensitiveQueryParams = {
     'p',
@@ -99,8 +100,15 @@ class DiscordCoverResolver {
       return false;
     }
     if (uri.userInfo.isNotEmpty) return false;
+    final isPublicCoverEndpoint =
+        uri.path.endsWith('/publicCover.view') ||
+        uri.path.endsWith('/publicCover');
     for (final key in uri.queryParametersAll.keys) {
-      if (_sensitiveQueryParams.contains(key.toLowerCase())) {
+      final lowerKey = key.toLowerCase();
+      if (lowerKey == 'token' && isPublicCoverEndpoint) {
+        continue;
+      }
+      if (_sensitiveQueryParams.contains(lowerKey)) {
         return false;
       }
     }
@@ -140,11 +148,42 @@ class DiscordCoverResolver {
     required ServerConfig? server,
     SubsonicClient? client,
   }) async {
+    if (priority == DiscordImagePriority.none) {
+      return null;
+    }
     final key =
         '${priority.id}|${server?.id ?? ''}|${track.albumId}|${track.album}|${track.artist}';
     final cached = _cache[key];
     if (cached != null) return cached.isEmpty ? null : cached;
 
+    final existing = _inFlight[key];
+    if (existing != null) return existing;
+
+    final future = _resolveUncached(
+      key: key,
+      track: track,
+      priority: priority,
+      server: server,
+      client: client,
+    );
+    _inFlight[key] = future;
+    try {
+      return await future;
+    } finally {
+      if (identical(_inFlight[key], future)) {
+        final _ = _inFlight.remove(key);
+      }
+    }
+  }
+
+  Future<String?> _resolveUncached({
+    required String key,
+    required Track track,
+    required DiscordImagePriority priority,
+    required ServerConfig? server,
+    SubsonicClient? client,
+  }) async {
+    var hadTransientError = false;
     String? serverUrl;
     AlbumInfo? albumInfo;
     if (server != null && client != null && track.albumId.isNotEmpty) {
@@ -154,7 +193,9 @@ class DiscordCoverResolver {
           endpointUrl: albumInfo.largeImageUrl,
           server: server,
         );
-      } catch (_) {}
+      } catch (_) {
+        hadTransientError = true;
+      }
     }
     final mbzFirst =
         priority == DiscordImagePriority.musicbrainz ||
@@ -162,14 +203,17 @@ class DiscordCoverResolver {
 
     String? resolved;
     if (mbzFirst) {
-      resolved = await _fetchMusicBrainzCover(
+      final mbzResult = await _fetchMusicBrainzCover(
         artist: track.formattedArtist.isNotEmpty
             ? track.formattedArtist
             : track.artist,
         album: track.album,
         knownMbid: albumInfo?.musicBrainzId,
       );
-      resolved ??= serverUrl;
+      if (mbzResult.hadError) {
+        hadTransientError = true;
+      }
+      resolved = mbzResult.url ?? serverUrl;
     } else {
       resolved = serverUrl;
     }
@@ -178,7 +222,9 @@ class DiscordCoverResolver {
       resolved = null;
     }
 
-    _cache[key] = resolved ?? '';
+    if (resolved != null || !hadTransientError) {
+      _cache[key] = resolved ?? '';
+    }
     return resolved;
   }
 
@@ -198,14 +244,14 @@ class DiscordCoverResolver {
         parsed.host == configured.host) {
       effective = parsed.replace(
         scheme: configured.scheme,
-        port: configured.hasPort ? configured.port : null,
+        port: configured.port,
       );
     }
     final str = effective.toString();
     return isPublicUrl(str) ? str : null;
   }
 
-  Future<String?> _fetchMusicBrainzCover({
+  Future<({String? url, bool hadError})> _fetchMusicBrainzCover({
     required String artist,
     required String album,
     String? knownMbid,
@@ -214,12 +260,14 @@ class DiscordCoverResolver {
       var mbid = (knownMbid ?? '').trim();
       if (mbid.isNotEmpty && _isValidMbid(mbid)) {
         final direct = await _fetchCaaReleaseOrGroup(mbid);
-        if (direct != null) return direct;
+        if (direct != null) return (url: direct, hadError: false);
       }
 
       final cleanArtist = artist.replaceAll('"', '').trim();
       final cleanAlbum = album.replaceAll('"', '').trim();
-      if (cleanArtist.isEmpty || cleanAlbum.isEmpty) return null;
+      if (cleanArtist.isEmpty || cleanAlbum.isEmpty) {
+        return (url: null, hadError: false);
+      }
 
       final query = 'artist:"$cleanArtist" AND releasegroup:"$cleanAlbum"';
       final mbUri = Uri.https('musicbrainz.org', '/ws/2/release-group/', {
@@ -236,20 +284,26 @@ class DiscordCoverResolver {
             },
           )
           .timeout(const Duration(seconds: 6));
-      if (mbRes.statusCode != 200) return null;
+      if (mbRes.statusCode == 429 || mbRes.statusCode >= 500) {
+        return (url: null, hadError: true);
+      }
+      if (mbRes.statusCode != 200) return (url: null, hadError: false);
 
       final data = jsonDecode(mbRes.body);
-      if (data is! Map<String, dynamic>) return null;
+      if (data is! Map<String, dynamic>) return (url: null, hadError: false);
       final groups = data['release-groups'];
-      if (groups is! List || groups.isEmpty) return null;
+      if (groups is! List || groups.isEmpty) {
+        return (url: null, hadError: false);
+      }
       final first = groups.first;
-      if (first is! Map<String, dynamic>) return null;
+      if (first is! Map<String, dynamic>) return (url: null, hadError: false);
       mbid = (first['id'] ?? '').toString().trim();
-      if (!_isValidMbid(mbid)) return null;
+      if (!_isValidMbid(mbid)) return (url: null, hadError: false);
 
-      return await _fetchCaaReleaseGroup(mbid);
+      final caa = await _fetchCaaReleaseGroup(mbid);
+      return (url: caa, hadError: false);
     } catch (_) {
-      return null;
+      return (url: null, hadError: true);
     }
   }
 

@@ -45,7 +45,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
             imageUrl: uri.toString(),
           )
           .then((palette) {
-            if (mounted && palette != null) {
+            if (mounted && palette != null && _lastHeroCoverKey == key) {
               ref.read(ambiencePaletteProvider.notifier).setPalette(palette);
             }
           }),
@@ -638,6 +638,7 @@ class _HeroSongSlide extends ConsumerWidget {
 
     Future<void> startMix({required bool shuffle}) async {
       final client = ref.read(subsonicClientProvider);
+      final playbackController = ref.read(playbackControllerProvider);
       List<Track> sim = const [];
       if (client != null) {
         try {
@@ -646,7 +647,7 @@ class _HeroSongSlide extends ConsumerWidget {
       }
       final rest = sim.where((t) => t.id != track.id).toList();
       if (shuffle) rest.shuffle();
-      await ref.read(playbackControllerProvider).playTracks([track, ...rest]);
+      await playbackController.playTracks([track, ...rest]);
     }
 
     return LayoutBuilder(
@@ -1531,6 +1532,7 @@ class _HomeMixesSectionState extends ConsumerState<_HomeMixesSection> {
           final albumTracks = await _tracksFromAlbums(
             feed.frequent.isNotEmpty ? feed.frequent : feed.recent,
           );
+          if (!mounted) return const [];
           if (albumTracks.isNotEmpty) {
             final copy = List<Track>.from(albumTracks)..shuffle();
             return copy;
@@ -1570,6 +1572,7 @@ class _HomeMixesSectionState extends ConsumerState<_HomeMixesSection> {
         tint: AppAccent.blue.color,
         loadTracks: () async {
           final albumTracks = await _tracksFromAlbums(feed.newest);
+          if (!mounted) return const [];
           if (albumTracks.isNotEmpty) {
             final sorted = List<Track>.from(albumTracks)
               ..sort((a, b) => a.playCount.compareTo(b.playCount));

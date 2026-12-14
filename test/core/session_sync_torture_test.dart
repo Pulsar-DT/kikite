@@ -243,10 +243,14 @@ class _FakePlayerService implements PlayerService {
   }) async => false;
 
   @override
-  Future<void> jumpToIndex(int index) async {
+  Future<void> jumpToIndex(int index, {bool? play}) async {
     await Future<void>.delayed(const Duration(milliseconds: 3));
     _index = index;
     _position = Duration.zero;
+    if (play != null) {
+      _playing = play;
+      _playingCtrl.add(play);
+    }
   }
 
   @override

@@ -568,6 +568,32 @@ class _SessionsSheetBodyState extends ConsumerState<_SessionsSheetBody> {
                           ),
                         ),
                       ],
+                      SwitchListTile(
+                        key: const Key('session-show-in-discord-rpc-switch'),
+                        contentPadding: EdgeInsets.zero,
+                        dense: true,
+                        value: session.showInDiscordRpc,
+                        secondary: Icon(
+                          LucideIcons.radio,
+                          size: 16,
+                          color: session.showInDiscordRpc ? c.accent : c.dim,
+                        ),
+                        title: const Text(
+                          'Show in Discord RPC',
+                          style: TextStyle(
+                            fontSize: 13.5,
+                            fontWeight: FontWeight.w500,
+                          ),
+                        ),
+                        subtitle: Text(
+                          'Display this Listen-Along session in Discord Rich Presence',
+                          style: TextStyle(fontSize: 12, color: c.dim),
+                        ),
+                        onChanged: (v) {
+                          AppHaptics.light();
+                          unawaited(ctrl.setShowInDiscordRpc(v));
+                        },
+                      ),
                     ],
                     if (session.devices.length > 1 ||
                         state.isRemoteControlling ||

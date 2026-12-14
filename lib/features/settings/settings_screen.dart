@@ -17,6 +17,7 @@ import '../../core/audio/playback_controller.dart';
 import '../../core/audio/playback_quality.dart';
 import '../../core/audio/player_service.dart';
 import '../../core/desktop/desktop_shortcuts.dart';
+import '../../core/desktop/discord_rpc_service.dart';
 import '../../core/desktop/update_service.dart';
 import '../../core/downloads/download_folder_service.dart';
 import '../../core/downloads/download_storage.dart';
@@ -32,6 +33,7 @@ import '../shares/shares_sheet.dart';
 import '../upload/upload_sheet.dart';
 import '../workspace/workspace_layout.dart';
 import 'desktop_settings_section.dart';
+import 'qr_code_widget.dart';
 import 'settings_widgets.dart';
 
 enum _SettingsCategory {
@@ -709,11 +711,12 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                         : () async {
                             final client = ref.read(subsonicClientProvider);
                             if (client == null) return;
+                            final serversNotifier = ref.read(
+                              serversProvider.notifier,
+                            );
                             try {
                               await client.startScan();
-                              await ref
-                                  .read(serversProvider.notifier)
-                                  .refreshActiveStatus();
+                              await serversNotifier.refreshActiveStatus();
                             } on SubsonicException catch (e) {
                               if (context.mounted) {
                                 ScaffoldMessenger.of(context).showSnackBar(
@@ -808,10 +811,11 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                 ),
               );
               if (confirmed != true || !context.mounted) return;
+              final serversNotifier = ref.read(serversProvider.notifier);
               await ref
                   .read(playbackControllerProvider)
                   .onServerSwitched();
-              await ref.read(serversProvider.notifier).removeServer(srv.id);
+              await serversNotifier.removeServer(srv.id);
               if (!context.mounted) return;
               final router = GoRouter.maybeOf(context);
               if (router != null && router.canPop()) {
@@ -2273,24 +2277,21 @@ class _OfflineDownloadsSettingsBody extends ConsumerWidget {
           subtitle: 'Automatically save favorited tracks for offline playback',
           value: settings.autoDownloadStarred,
           onChanged: (v) {
-            unawaited(
-              ref.read(settingsProvider.notifier).setAutoDownloadStarred(v),
-            );
-            if (v) {
-              final client = ref.read(subsonicClientProvider);
-              if (client != null) {
-                unawaited(() async {
-                  try {
-                    final starred = await client.getStarred2();
-                    if (starred.songs.isNotEmpty) {
-                      await ref
-                          .read(downloadManagerProvider)
-                          .syncStarredDownloads(starred.songs);
-                    }
-                  } catch (_) {}
-                }());
-              }
-            }
+            final settingsNotifier = ref.read(settingsProvider.notifier);
+            final client = v ? ref.read(subsonicClientProvider) : null;
+            final downloadManager = v
+                ? ref.read(downloadManagerProvider)
+                : null;
+            unawaited(() async {
+              await settingsNotifier.setAutoDownloadStarred(v);
+              if (!v || client == null || downloadManager == null) return;
+              try {
+                final starred = await client.getStarred2();
+                if (starred.songs.isNotEmpty) {
+                  await downloadManager.syncStarredDownloads(starred.songs);
+                }
+              } catch (_) {}
+            }());
           },
         ),
         SettingsActionRow(
@@ -2580,11 +2581,22 @@ class _AndroidShizukuStatusRow extends StatefulWidget {
 class _AndroidShizukuStatusRowState extends State<_AndroidShizukuStatusRow> {
   AndroidShizukuStatus? _status;
   bool _requesting = false;
+  StreamSubscription<AndroidShizukuStatus>? _shizukuSub;
 
   @override
   void initState() {
     super.initState();
+    _shizukuSub = AndroidUpdaterBridge.shizukuStatusStream.listen((s) {
+      if (!mounted) return;
+      setState(() => _status = s);
+    });
     unawaited(_refresh());
+  }
+
+  @override
+  void dispose() {
+    unawaited(_shizukuSub?.cancel());
+    super.dispose();
   }
 
   Future<void> _refresh() async {
@@ -2662,36 +2674,65 @@ Future<void> _editSessionDeviceName(
   WidgetRef ref,
   String currentName,
 ) async {
-  final ctrl = TextEditingController(text: currentName);
   final saved = await showDialog<String>(
     context: context,
-    builder: (ctx) => AlertDialog(
+    builder: (_) => _SessionDeviceNameDialog(initialName: currentName),
+  );
+  if (saved != null && context.mounted) {
+    await ref.read(settingsProvider.notifier).setSessionDeviceName(saved);
+  }
+}
+
+class _SessionDeviceNameDialog extends StatefulWidget {
+  const _SessionDeviceNameDialog({required this.initialName});
+
+  final String initialName;
+
+  @override
+  State<_SessionDeviceNameDialog> createState() =>
+      _SessionDeviceNameDialogState();
+}
+
+class _SessionDeviceNameDialogState extends State<_SessionDeviceNameDialog> {
+  late final TextEditingController _ctrl;
+
+  @override
+  void initState() {
+    super.initState();
+    _ctrl = TextEditingController(text: widget.initialName);
+  }
+
+  @override
+  void dispose() {
+    _ctrl.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
       title: const Text('Device name'),
       content: TextField(
-        controller: ctrl,
+        controller: _ctrl,
         autofocus: true,
         maxLength: 48,
         decoration: InputDecoration(
           hintText: defaultSessionDeviceName(),
           helperText: 'Shown to other devices in listening sessions',
         ),
-        onSubmitted: (v) => Navigator.of(ctx).pop(v),
+        onSubmitted: (v) => Navigator.of(context).pop(v),
       ),
       actions: [
         TextButton(
-          onPressed: () => Navigator.of(ctx).pop(),
+          onPressed: () => Navigator.of(context).pop(),
           child: const Text('Cancel'),
         ),
         FilledButton(
-          onPressed: () => Navigator.of(ctx).pop(ctrl.text),
+          onPressed: () => Navigator.of(context).pop(_ctrl.text),
           child: const Text('Save'),
         ),
       ],
-    ),
-  );
-  ctrl.dispose();
-  if (saved != null) {
-    await ref.read(settingsProvider.notifier).setSessionDeviceName(saved);
+    );
   }
 }
 
@@ -2705,11 +2746,16 @@ class _ServerDiscordPresenceSection extends ConsumerStatefulWidget {
 
 class _ServerDiscordPresenceSectionState
     extends ConsumerState<_ServerDiscordPresenceSection> {
+  static const String _devToolsSnippet =
+      "window.webpackChunkdiscord_app.push([[Math.random()],{},e=>{for(const m of Object.values(e.c)){const t=m?.exports?.default?.getToken?.()||m?.exports?.getToken?.();if(typeof t==='string'&&t.length>20){copy(t);console.log('Discord token copied to clipboard!');break}}}]);";
+
   final TextEditingController _tokenCtrl = TextEditingController();
   OnzokuDiscordPresenceConfig? _config;
   bool _loading = true;
   bool _saving = false;
   bool _obscureToken = true;
+  bool _showTokenHelp = false;
+  bool _copiedSnippet = false;
   String? _loadError;
   String? _loadedServerId;
 
@@ -2725,6 +2771,63 @@ class _ServerDiscordPresenceSectionState
   void dispose() {
     _tokenCtrl.dispose();
     super.dispose();
+  }
+
+  static String _sanitizeToken(String raw) {
+    var s = raw.trim();
+    if (s.length >= 2 &&
+        ((s.startsWith('"') && s.endsWith('"')) ||
+            (s.startsWith("'") && s.endsWith("'")))) {
+      s = s.substring(1, s.length - 1).trim();
+    }
+    if (s.toLowerCase().startsWith('bearer ')) {
+      s = s.substring(7).trim();
+    }
+    return s;
+  }
+
+  Future<void> _pasteTokenFromClipboard() async {
+    final data = await Clipboard.getData(Clipboard.kTextPlain);
+    if (!mounted) return;
+    final cleaned = _sanitizeToken(data?.text ?? '');
+    if (cleaned.isEmpty) return;
+    _tokenCtrl.text = cleaned;
+    _tokenCtrl.selection = TextSelection.collapsed(offset: cleaned.length);
+  }
+
+  Future<void> _copyDevToolsSnippet() async {
+    await Clipboard.setData(const ClipboardData(text: _devToolsSnippet));
+    if (!mounted) return;
+    setState(() => _copiedSnippet = true);
+    Future<void>.delayed(const Duration(seconds: 2), () {
+      if (mounted) setState(() => _copiedSnippet = false);
+    });
+  }
+
+  Future<void> _openQrLoginDialog() async {
+    final client = ref.read(subsonicClientProvider);
+    if (client == null || _saving) return;
+    final completed = await showDialog<bool>(
+      context: context,
+      barrierDismissible: true,
+      builder: (_) => _DiscordQrLoginDialog(client: client),
+    );
+    if (completed == true && mounted) {
+      await _load();
+    }
+  }
+
+  Future<void> _editClientId(String currentId) async {
+    final saved = await showDialog<String>(
+      context: context,
+      builder: (_) => _ServerDiscordClientIdDialog(initialId: currentId),
+    );
+    if (saved != null && mounted) {
+      final trimmed = saved.trim();
+      await _update(
+        clientId: trimmed.isEmpty ? DiscordRpcConfig.defaultClientId : trimmed,
+      );
+    }
   }
 
   Future<void> _load() async {
@@ -2766,7 +2869,12 @@ class _ServerDiscordPresenceSectionState
     bool? enabled,
     String? token,
     bool clearToken = false,
-    bool? showSessionParty,
+    bool? showWhenPaused,
+    int? displayType,
+    int? activityType,
+    bool? showTimestamps,
+    String? imagePriority,
+    String? clientId,
   }) async {
     final client = ref.read(subsonicClientProvider);
     if (client == null || _saving) return;
@@ -2779,7 +2887,12 @@ class _ServerDiscordPresenceSectionState
         enabled: enabled,
         token: token,
         clearToken: clearToken,
-        showSessionParty: showSessionParty,
+        showWhenPaused: showWhenPaused,
+        displayType: displayType,
+        activityType: activityType,
+        showTimestamps: showTimestamps,
+        imagePriority: imagePriority,
+        clientId: clientId,
       );
       if (!mounted) return;
       if (token != null) {
@@ -2810,11 +2923,12 @@ class _ServerDiscordPresenceSectionState
       if (!mounted) return;
       _tokenCtrl.clear();
       setState(() {
-        _config = OnzokuDiscordPresenceConfig(
+        final prev = _config ?? const OnzokuDiscordPresenceConfig();
+        _config = prev.copyWith(
           enabled: false,
           hasToken: false,
-          showSessionParty: _config?.showSessionParty ?? true,
           status: 'disabled',
+          lastError: '',
         );
         _saving = false;
       });
@@ -2825,6 +2939,12 @@ class _ServerDiscordPresenceSectionState
         _loadError = e is SubsonicException ? e.message : '$e';
       });
     }
+  }
+
+  void _saveManualToken() {
+    final trimmed = _sanitizeToken(_tokenCtrl.text);
+    if (trimmed.isEmpty) return;
+    unawaited(_update(token: trimmed, enabled: true));
   }
 
   @override
@@ -2849,6 +2969,8 @@ class _ServerDiscordPresenceSectionState
       _ => ('Disabled', c.dim),
     };
     final pillColor = _loading ? c.dim : statusColor;
+    final imagePriority = cfg.effectiveImagePriority;
+    final controlsDisabled = _loading || _saving;
 
     return SettingsEditorialList(
       subheading: 'Server-side Discord Presence (All Devices)',
@@ -2930,10 +3052,10 @@ class _ServerDiscordPresenceSectionState
                     key: const Key('settings-server-discord-refresh-button'),
                     tooltip: 'Refresh',
                     visualDensity: VisualDensity.compact,
-                    onPressed: _loading || _saving
+                    onPressed: controlsDisabled
                         ? null
                         : () => unawaited(_load()),
-                    icon: _loading || _saving
+                    icon: controlsDisabled
                         ? const SizedBox(
                             width: 14,
                             height: 14,
@@ -2968,27 +3090,47 @@ class _ServerDiscordPresenceSectionState
           subtitle:
               'Updates your Discord status from Web, Mobile, and Desktop via Onzoku',
           value: cfg.enabled,
-          onChanged: _loading || _saving
+          onChanged: controlsDisabled
               ? null
               : (v) => unawaited(_update(enabled: v)),
-        ),
-        SettingsToggleRow(
-          key: const Key('settings-server-discord-party-switch'),
-          icon: LucideIcons.users,
-          iconColor: cfg.showSessionParty && cfg.enabled ? c.accent : c.dim,
-          title: 'Show Listen-Along party size',
-          subtitle:
-              'Include active Listening Session participant count in Discord',
-          value: cfg.showSessionParty,
-          onChanged: _loading || _saving
-              ? null
-              : (v) => unawaited(_update(showSessionParty: v)),
         ),
         Padding(
           padding: EdgeInsets.symmetric(horizontal: hPad, vertical: 14),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
+              Wrap(
+                spacing: 10,
+                runSpacing: 8,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                children: [
+                  FilledButton.icon(
+                    key: const Key('settings-server-discord-qr-button'),
+                    onPressed: controlsDisabled
+                        ? null
+                        : () => unawaited(_openQrLoginDialog()),
+                    icon: const Icon(LucideIcons.qrCode, size: 16),
+                    label: Text(
+                      cfg.hasToken
+                          ? 'Reconnect with Discord QR'
+                          : 'Sign in with Discord QR',
+                    ),
+                  ),
+                  if (cfg.hasToken)
+                    OutlinedButton.icon(
+                      style: OutlinedButton.styleFrom(
+                        foregroundColor: c.err,
+                        side: BorderSide(color: c.err.withValues(alpha: 0.45)),
+                      ),
+                      onPressed: controlsDisabled
+                          ? null
+                          : () => unawaited(_removeToken()),
+                      icon: const Icon(LucideIcons.trash2, size: 14),
+                      label: const Text('Disconnect'),
+                    ),
+                ],
+              ),
+              const SizedBox(height: 12),
               Row(
                 children: [
                   Expanded(
@@ -3002,8 +3144,8 @@ class _ServerDiscordPresenceSectionState
                       decoration: InputDecoration(
                         isDense: true,
                         hintText: cfg.hasToken
-                            ? 'Enter new Discord user token to replace'
-                            : 'Paste Discord user token',
+                            ? 'Or paste a new Discord token to replace'
+                            : 'Or paste Discord user token manually',
                         suffixIcon: IconButton(
                           tooltip: _obscureToken ? 'Show token' : 'Hide token',
                           onPressed: () =>
@@ -3016,47 +3158,557 @@ class _ServerDiscordPresenceSectionState
                           ),
                         ),
                       ),
-                      onSubmitted: (val) {
-                        final trimmed = val.trim();
-                        if (trimmed.isNotEmpty) {
-                          unawaited(_update(token: trimmed));
-                        }
-                      },
+                      onSubmitted: (_) => _saveManualToken(),
                     ),
                   ),
                   const SizedBox(width: 8),
-                  FilledButton(
+                  OutlinedButton(
+                    key: const Key('settings-server-discord-paste-button'),
                     onPressed: _saving
                         ? null
-                        : () {
-                            final trimmed = _tokenCtrl.text.trim();
-                            if (trimmed.isEmpty) return;
-                            unawaited(_update(token: trimmed));
-                          },
+                        : () => unawaited(_pasteTokenFromClipboard()),
+                    child: const Text('Paste'),
+                  ),
+                  const SizedBox(width: 8),
+                  FilledButton.tonal(
+                    onPressed: _saving ? null : _saveManualToken,
                     child: const Text('Save'),
                   ),
-                  if (cfg.hasToken) ...[
-                    const SizedBox(width: 8),
-                    OutlinedButton(
-                      style: OutlinedButton.styleFrom(
-                        foregroundColor: c.err,
-                        side: BorderSide(color: c.err.withValues(alpha: 0.45)),
-                      ),
-                      onPressed: _saving ? null : () => unawaited(_removeToken()),
-                      child: const Text('Remove'),
-                    ),
-                  ],
                 ],
               ),
               const SizedBox(height: 8),
+              InkWell(
+                borderRadius: BorderRadius.circular(6),
+                onTap: () => setState(() => _showTokenHelp = !_showTokenHelp),
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 4),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Icon(
+                        _showTokenHelp
+                            ? LucideIcons.chevronDown
+                            : LucideIcons.chevronRight,
+                        size: 14,
+                        color: c.dim,
+                      ),
+                      const SizedBox(width: 4),
+                      Text(
+                        'How to get your token',
+                        style: TextStyle(
+                          color: c.dim,
+                          fontSize: 12,
+                          fontWeight: FontWeight.w500,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+              if (_showTokenHelp) ...[
+                const SizedBox(height: 6),
+                Container(
+                  padding: const EdgeInsets.all(12),
+                  decoration: BoxDecoration(
+                    color: c.bg,
+                    borderRadius: BorderRadius.circular(10),
+                    border: Border.all(color: c.line),
+                  ),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        '1. Open Discord in your web browser and open DevTools (F12 → Console).\n'
+                        '2. If prompted, type "allow pasting" and press Enter.\n'
+                        '3. Copy and run the snippet below, then tap Paste and Save above.',
+                        style: TextStyle(
+                          color: c.dim,
+                          fontSize: 12,
+                          height: 1.4,
+                        ),
+                      ),
+                      const SizedBox(height: 8),
+                      OutlinedButton.icon(
+                        key: const Key(
+                          'settings-server-discord-copy-snippet-button',
+                        ),
+                        onPressed: () => unawaited(_copyDevToolsSnippet()),
+                        icon: Icon(
+                          _copiedSnippet
+                              ? LucideIcons.check
+                              : LucideIcons.copy,
+                          size: 14,
+                        ),
+                        label: Text(
+                          _copiedSnippet
+                              ? 'Copied DevTools snippet'
+                              : 'Copy DevTools snippet',
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+              const SizedBox(height: 8),
               Text(
                 'Updates your Discord profile from any device (Web, Mobile, Desktop) '
-                'using an unofficial Discord Gateway connection maintained by your '
-                'Onzoku server. Your token is stored encrypted at rest.',
+                'using a Discord Gateway connection maintained by your Onzoku server. '
+                'Your token is stored encrypted at rest.',
                 style: TextStyle(color: c.dim, fontSize: 11.5, height: 1.35),
               ),
             ],
           ),
+        ),
+        SettingsToggleRow(
+          icon: LucideIcons.pause,
+          title: 'Show when paused',
+          subtitle: 'Keep presence visible while playback is paused',
+          value: cfg.showWhenPaused,
+          onChanged: controlsDisabled
+              ? null
+              : (v) => unawaited(_update(showWhenPaused: v)),
+        ),
+        SettingsToggleRow(
+          icon: LucideIcons.clock,
+          title: 'Show timestamps',
+          subtitle: 'Display elapsed/remaining progress bar in Discord',
+          value: cfg.showTimestamps,
+          onChanged: controlsDisabled
+              ? null
+              : (v) => unawaited(_update(showTimestamps: v)),
+        ),
+        SettingsControlRow(
+          title: 'Status display text',
+          subtitle: 'Choose what appears as the primary status line',
+          desktopControlWidth: 240,
+          control: DropdownButtonFormField<int>(
+            initialValue: const [0, 1, 2].contains(cfg.displayType)
+                ? cfg.displayType
+                : 0,
+            decoration: const InputDecoration(
+              isDense: true,
+              contentPadding: EdgeInsets.symmetric(
+                horizontal: 12,
+                vertical: 10,
+              ),
+            ),
+            items: const [
+              DropdownMenuItem(value: 0, child: Text('App name')),
+              DropdownMenuItem(value: 2, child: Text('Song title')),
+              DropdownMenuItem(value: 1, child: Text('Artist name')),
+            ],
+            onChanged: controlsDisabled
+                ? null
+                : (v) {
+                    if (v != null) {
+                      unawaited(_update(displayType: v));
+                    }
+                  },
+          ),
+        ),
+        SettingsControlRow(
+          title: 'Activity type',
+          subtitle: 'Verb shown next to Kikite in your Discord profile',
+          desktopControlWidth: 240,
+          control: DropdownButtonFormField<int>(
+            initialValue: const [0, 2, 3, 5].contains(cfg.activityType)
+                ? cfg.activityType
+                : 2,
+            decoration: const InputDecoration(
+              isDense: true,
+              contentPadding: EdgeInsets.symmetric(
+                horizontal: 12,
+                vertical: 10,
+              ),
+            ),
+            items: const [
+              DropdownMenuItem(value: 2, child: Text('Listening')),
+              DropdownMenuItem(value: 0, child: Text('Playing')),
+              DropdownMenuItem(value: 3, child: Text('Watching')),
+              DropdownMenuItem(value: 5, child: Text('Competing')),
+            ],
+            onChanged: controlsDisabled
+                ? null
+                : (v) {
+                    if (v != null) {
+                      unawaited(_update(activityType: v));
+                    }
+                  },
+          ),
+        ),
+        SettingsControlRow(
+          title: 'Cover art source',
+          subtitle: switch (imagePriority) {
+            DiscordImagePriority.server =>
+              'Uses public server art first; falls back to MusicBrainz + CAA.',
+            DiscordImagePriority.musicbrainz =>
+              'Looks up MusicBrainz + Cover Art Archive first, falling back to public server art.',
+            DiscordImagePriority.none =>
+              'Disable cover art in Discord and show the default Kikite icon.',
+          },
+          desktopControlWidth: 240,
+          control: DropdownButtonFormField<DiscordImagePriority>(
+            initialValue: imagePriority,
+            isExpanded: true,
+            decoration: const InputDecoration(
+              isDense: true,
+              contentPadding: EdgeInsets.symmetric(
+                horizontal: 12,
+                vertical: 10,
+              ),
+            ),
+            items: [
+              for (final p in DiscordImagePriority.values)
+                DropdownMenuItem(value: p, child: Text(p.label)),
+            ],
+            onChanged: controlsDisabled
+                ? null
+                : (v) {
+                    if (v != null) {
+                      unawaited(_update(imagePriority: v.id));
+                    }
+                  },
+          ),
+        ),
+        SettingsActionRow(
+          icon: LucideIcons.keyRound,
+          title: 'Discord Application / Client ID',
+          subtitle: cfg.effectiveClientId,
+          trailing: Icon(LucideIcons.pencil, size: 15, color: c.faint),
+          onTap: controlsDisabled
+              ? null
+              : () => unawaited(_editClientId(cfg.effectiveClientId)),
+        ),
+        Padding(
+          padding: EdgeInsets.symmetric(horizontal: hPad, vertical: 10),
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Icon(LucideIcons.users, size: 16, color: c.dim),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Text(
+                  'Listen-Along Rich Presence (party size & join button) is '
+                  'toggled per session inside the Listen Along sheet (off by default).',
+                  style: TextStyle(color: c.dim, fontSize: 12, height: 1.35),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+class _ServerDiscordClientIdDialog extends StatefulWidget {
+  const _ServerDiscordClientIdDialog({required this.initialId});
+
+  final String initialId;
+
+  @override
+  State<_ServerDiscordClientIdDialog> createState() =>
+      _ServerDiscordClientIdDialogState();
+}
+
+class _ServerDiscordClientIdDialogState
+    extends State<_ServerDiscordClientIdDialog> {
+  late final TextEditingController _ctrl;
+
+  @override
+  void initState() {
+    super.initState();
+    _ctrl = TextEditingController(text: widget.initialId);
+  }
+
+  @override
+  void dispose() {
+    _ctrl.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.colors;
+    return AlertDialog(
+      backgroundColor: c.elevated,
+      title: const Text('Discord Application / Client ID'),
+      content: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            'Default: ${DiscordRpcConfig.defaultClientId}',
+            style: TextStyle(color: c.dim, fontSize: 12),
+          ),
+          const SizedBox(height: AppTokens.spaceSm),
+          TextField(
+            controller: _ctrl,
+            decoration: const InputDecoration(
+              labelText: 'Application Client ID',
+              border: OutlineInputBorder(),
+            ),
+          ),
+        ],
+      ),
+      actions: [
+        TextButton(
+          onPressed: () =>
+              Navigator.of(context).pop(DiscordRpcConfig.defaultClientId),
+          child: const Text('Reset'),
+        ),
+        TextButton(
+          onPressed: () => Navigator.of(context).pop(),
+          child: const Text('Cancel'),
+        ),
+        FilledButton(
+          onPressed: () => Navigator.of(context).pop(_ctrl.text),
+          child: const Text('Save'),
+        ),
+      ],
+    );
+  }
+}
+
+class _DiscordQrLoginDialog extends StatefulWidget {
+  const _DiscordQrLoginDialog({required this.client});
+
+  final SubsonicClient client;
+
+  @override
+  State<_DiscordQrLoginDialog> createState() => _DiscordQrLoginDialogState();
+}
+
+class _DiscordQrLoginDialogState extends State<_DiscordQrLoginDialog> {
+  OnzokuDiscordQrSession? _session;
+  bool _starting = true;
+  String? _error;
+  Timer? _pollTimer;
+  bool _polling = false;
+  bool _completed = false;
+
+  @override
+  void initState() {
+    super.initState();
+    unawaited(_start());
+  }
+
+  void _cancelSessionIfActive(OnzokuDiscordQrSession? sess) {
+    if (sess != null &&
+        sess.sessionId.isNotEmpty &&
+        !_completed &&
+        !sess.isTerminal) {
+      unawaited(
+        widget.client
+            .cancelOnzokuDiscordQrLogin(sess.sessionId)
+            .catchError((Object _) {}),
+      );
+    }
+  }
+
+  @override
+  void dispose() {
+    _pollTimer?.cancel();
+    _pollTimer = null;
+    _cancelSessionIfActive(_session);
+    super.dispose();
+  }
+
+  Future<void> _start() async {
+    _pollTimer?.cancel();
+    _pollTimer = null;
+    final previous = _session;
+    _session = null;
+    _cancelSessionIfActive(previous);
+    if (mounted) {
+      setState(() {
+        _starting = true;
+        _error = null;
+        _session = null;
+      });
+    }
+    try {
+      final sess = await widget.client.startOnzokuDiscordQrLogin();
+      if (!mounted) {
+        _cancelSessionIfActive(sess);
+        return;
+      }
+      setState(() {
+        _session = sess;
+        _starting = false;
+        _error = sess.error.isNotEmpty ? sess.error : null;
+      });
+      if (sess.sessionId.isNotEmpty && !sess.isTerminal) {
+        _pollTimer = Timer.periodic(
+          const Duration(seconds: 2),
+          (_) => unawaited(_poll()),
+        );
+      }
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _starting = false;
+        _error = e is SubsonicException ? e.message : '$e';
+      });
+    }
+  }
+
+  Future<void> _poll() async {
+    final sess = _session;
+    if (_polling || _completed || sess == null || sess.sessionId.isEmpty) {
+      return;
+    }
+    _polling = true;
+    try {
+      final next = await widget.client.getOnzokuDiscordQrStatus(sess.sessionId);
+      if (!mounted || _session?.sessionId != sess.sessionId) return;
+      setState(() {
+        _session = next;
+        _error = next.error.isNotEmpty ? next.error : null;
+      });
+      if (next.isCompleted) {
+        _completed = true;
+        _pollTimer?.cancel();
+        _pollTimer = null;
+        Future<void>.delayed(const Duration(milliseconds: 900), () {
+          if (mounted) Navigator.of(context).pop(true);
+        });
+      } else if (next.isTerminal) {
+        _pollTimer?.cancel();
+        _pollTimer = null;
+      }
+    } catch (e) {
+      if (!mounted || _session?.sessionId != sess.sessionId) return;
+      setState(() {
+        _error = e is SubsonicException ? e.message : '$e';
+      });
+    } finally {
+      _polling = false;
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.colors;
+    final sess = _session;
+    final statusLower = (sess?.status ?? '').toLowerCase();
+    final isScanned =
+        statusLower == 'scanned' ||
+        statusLower == 'pending_confirm' ||
+        statusLower == 'confirming';
+    final isCompleted = sess?.isCompleted ?? false;
+    final isExpired = statusLower == 'expired';
+    final isFailed =
+        _error != null ||
+        statusLower == 'error' ||
+        statusLower == 'failed' ||
+        statusLower == 'cancelled' ||
+        statusLower == 'canceled';
+
+    final String statusMessage;
+    final Color statusColor;
+    if (_starting) {
+      statusMessage = 'Starting Discord QR login...';
+      statusColor = c.dim;
+    } else if (isCompleted) {
+      statusMessage = (sess?.username ?? '').isNotEmpty
+          ? 'Connected as ${sess!.username}!'
+          : 'Connected to Discord!';
+      statusColor = c.ok;
+    } else if (isScanned) {
+      statusMessage = (sess?.username ?? '').isNotEmpty
+          ? 'Confirm login as ${sess!.username} in Discord...'
+          : 'Confirm login in Discord...';
+      statusColor = c.accent;
+    } else if (isExpired) {
+      statusMessage = 'QR code expired. Generate a new one to try again.';
+      statusColor = c.warn;
+    } else if (isFailed) {
+      statusMessage = _error?.isNotEmpty == true
+          ? _error!
+          : 'Discord QR login failed.';
+      statusColor = c.err;
+    } else {
+      statusMessage = 'Scan with the Discord mobile app';
+      statusColor = c.text;
+    }
+
+    return AlertDialog(
+      backgroundColor: c.elevated,
+      title: const Text('Sign in with Discord QR'),
+      content: SizedBox(
+        width: 320,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            if (_starting)
+              const Padding(
+                padding: EdgeInsets.symmetric(vertical: 48),
+                child: CircularProgressIndicator(),
+              )
+            else if (isCompleted)
+              Padding(
+                padding: const EdgeInsets.symmetric(vertical: 32),
+                child: Icon(LucideIcons.circleCheck, size: 56, color: c.ok),
+              )
+            else if (sess != null &&
+                sess.qrUrl.isNotEmpty &&
+                !isExpired &&
+                !isFailed)
+              Container(
+                padding: const EdgeInsets.all(14),
+                decoration: BoxDecoration(
+                  color: Colors.white,
+                  borderRadius: BorderRadius.circular(14),
+                  boxShadow: [
+                    BoxShadow(
+                      color: Colors.black.withValues(alpha: 0.14),
+                      blurRadius: 12,
+                      offset: const Offset(0, 4),
+                    ),
+                  ],
+                ),
+                child: QrCodeWidget(data: sess.qrUrl, size: 210),
+              )
+            else
+              Padding(
+                padding: const EdgeInsets.symmetric(vertical: 28),
+                child: Icon(
+                  isExpired ? LucideIcons.clock : LucideIcons.circleAlert,
+                  size: 44,
+                  color: isExpired ? c.warn : c.err,
+                ),
+              ),
+            const SizedBox(height: 16),
+            Text(
+              statusMessage,
+              textAlign: TextAlign.center,
+              style: TextStyle(
+                color: statusColor,
+                fontSize: 13.5,
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+            if (!_starting && !isCompleted && !isExpired && !isFailed) ...[
+              const SizedBox(height: 6),
+              Text(
+                'Open Discord on your phone → Settings → Scan QR Code.',
+                textAlign: TextAlign.center,
+                style: TextStyle(color: c.dim, fontSize: 12),
+              ),
+            ],
+          ],
+        ),
+      ),
+      actions: [
+        if (isExpired || isFailed)
+          FilledButton.tonal(
+            onPressed: _starting ? null : () => unawaited(_start()),
+            child: const Text('Try again'),
+          ),
+        TextButton(
+          onPressed: () => Navigator.of(context).pop(_completed),
+          child: Text(isCompleted ? 'Done' : 'Cancel'),
         ),
       ],
     );
@@ -3178,6 +3830,8 @@ class _AccountManagementDialogState
         return;
       }
 
+      final serversNotifier = ref.read(serversProvider.notifier);
+      final activeSrv = ref.read(activeServerProvider) ?? widget.server;
       setState(() {
         _saving = true;
         _error = null;
@@ -3192,13 +3846,10 @@ class _AccountManagementDialogState
             ? updated.username
             : newUsername;
         if (renamed) {
-          await ref
-              .read(serversProvider.notifier)
-              .updateActiveUsername(resolvedUsername);
+          await serversNotifier.updateActiveUsername(resolvedUsername);
         }
-        final activeSrv = ref.read(activeServerProvider) ?? widget.server;
         if (newPassword.isNotEmpty && activeSrv.authMode != AuthMode.apiKey) {
-          await ref.read(serversProvider.notifier).saveAndConnect(
+          await serversNotifier.saveAndConnect(
             activeSrv.copyWith(
               username: renamed ? resolvedUsername : activeSrv.username,
               credential: newPassword,
@@ -3235,6 +3886,8 @@ class _AccountManagementDialogState
         return;
       }
 
+      final serversNotifier = ref.read(serversProvider.notifier);
+      final activeSrv = ref.read(activeServerProvider) ?? widget.server;
       setState(() {
         _saving = true;
         _error = null;
@@ -3244,9 +3897,8 @@ class _AccountManagementDialogState
           username: username,
           password: newPassword,
         );
-        final activeSrv = ref.read(activeServerProvider) ?? widget.server;
         if (activeSrv.authMode != AuthMode.apiKey) {
-          await ref.read(serversProvider.notifier).saveAndConnect(
+          await serversNotifier.saveAndConnect(
             activeSrv.copyWith(credential: newPassword),
           );
         }

@@ -153,7 +153,8 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
   Timer? _filterDebounce;
   String _filterQuery = '';
 
-  int _paginationEpoch = 0;
+  int _albumPaginationEpoch = 0;
+  int _trackPaginationEpoch = 0;
 
   final List<Album> _extraAlbums = [];
   List<Album>? _cachedBaseAlbums;
@@ -265,7 +266,7 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
   }
 
   void _resetAlbumPagination() {
-    _paginationEpoch++;
+    _albumPaginationEpoch++;
     _extraAlbums.clear();
     _cachedBaseAlbums = null;
     _cachedExtraAlbumCount = 0;
@@ -294,7 +295,7 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
   }
 
   void _resetTrackPagination() {
-    _paginationEpoch++;
+    _trackPaginationEpoch++;
     _libraryTracks = const [];
     _libraryTrackIds.clear();
     _tracksInitialLoaded = false;
@@ -309,7 +310,7 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
     if (_loadingTracks || (_tracksExhausted && !initial)) return;
     final client = ref.read(subsonicClientProvider);
     if (client == null) return;
-    final epoch = _paginationEpoch;
+    final epoch = _trackPaginationEpoch;
     setState(() {
       _loadingTracks = true;
       _tracksError = null;
@@ -337,7 +338,7 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
       } else {
         page = await client.getRandomSongs(size: _trackPageSize);
       }
-      if (!mounted || epoch != _paginationEpoch) return;
+      if (!mounted || epoch != _trackPaginationEpoch) return;
       var added = 0;
       setState(() {
         _tracksUsingRandomFallback = usingRandom;
@@ -361,7 +362,7 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
         }
       });
     } catch (e) {
-      if (!mounted || epoch != _paginationEpoch) return;
+      if (!mounted || epoch != _trackPaginationEpoch) return;
       setState(() {
         _loadingTracks = false;
         _tracksError = e.toString();
@@ -373,7 +374,7 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
     if (_loadingMoreAlbums || _albumsExhausted) return;
     final client = ref.read(subsonicClientProvider);
     if (client == null) return;
-    final epoch = _paginationEpoch;
+    final epoch = _albumPaginationEpoch;
     setState(() {
       _loadingMoreAlbums = true;
       _loadMoreError = null;
@@ -385,7 +386,7 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
         size: _albumPageSize,
         offset: offset,
       );
-      if (!mounted || epoch != _paginationEpoch) return;
+      if (!mounted || epoch != _albumPaginationEpoch) return;
       setState(() {
         _extraAlbums.addAll(page);
         if (page.length < _albumPageSize) {
@@ -394,7 +395,7 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
         _loadingMoreAlbums = false;
       });
     } catch (e) {
-      if (!mounted || epoch != _paginationEpoch) return;
+      if (!mounted || epoch != _albumPaginationEpoch) return;
       setState(() {
         _loadingMoreAlbums = false;
         _loadMoreError = e.toString();
@@ -576,10 +577,11 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
                             try {
                               final client = ref.read(subsonicClientProvider);
                               if (client == null) return;
+                              final serversNotifier = ref.read(
+                                serversProvider.notifier,
+                              );
                               await client.startScan();
-                              await ref
-                                  .read(serversProvider.notifier)
-                                  .refreshActiveStatus();
+                              await serversNotifier.refreshActiveStatus();
                               if (context.mounted) {
                                 ScaffoldMessenger.of(context).showSnackBar(
                                   const SnackBar(

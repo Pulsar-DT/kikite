@@ -104,8 +104,7 @@ class OfflineTrackEntry {
     return (bytesReceived / totalBytes).clamp(0.0, 1.0);
   }
 
-  List<StructuredLyrics> decodeLyrics() {
-    final raw = lyricsJson;
+  static List<StructuredLyrics> decodeLyricsJson(String? raw) {
     if (raw == null || raw.isEmpty) return const [];
     try {
       final list = jsonDecode(raw) as List<dynamic>;
@@ -117,6 +116,8 @@ class OfflineTrackEntry {
       return const [];
     }
   }
+
+  List<StructuredLyrics> decodeLyrics() => decodeLyricsJson(lyricsJson);
 }
 
 class OfflineContainerEntry {
@@ -535,8 +536,83 @@ class DownloadManager {
         (prevCap == 0 || nextCap < prevCap || totalCompletedBytes > nextCap)) {
       await enforceStorageCap();
     }
-    if (wifiOnlyDownloads == false && _state.waitingForWifi) {
+    if (wifiOnlyDownloads == true) {
+      await enforceWifiOnlyIfNeeded();
+    } else if (wifiOnlyDownloads == false &&
+        (_state.waitingForWifi || _pendingQueue.isNotEmpty || _checkingWifi)) {
       await resumeIfNetworkAllows();
+    }
+  }
+
+  /// Enforces the Wi-Fi-only policy immediately: if [_wifiOnlyDownloads] is
+  /// enabled and the device is not on Wi-Fi, cancels any active transfers,
+  /// resets them to `queued` in SQLite and in-memory state, re-adds them to
+  /// [_pendingQueue], and marks `waitingForWifi = true`.
+  Future<void> enforceWifiOnlyIfNeeded() async {
+    if (_disposed || !_wifiOnlyDownloads || !DownloadStorage.isSupported) return;
+    var onWifi = false;
+    try {
+      onWifi = await _isOnWifi();
+    } catch (_) {
+      onWifi = false;
+    }
+    if (_disposed || !_wifiOnlyDownloads || onWifi) return;
+
+    final srvId = _boundServerId;
+    final activeIds = List<String>.of(_activeTokens.keys);
+    final activeFutures = List<Future<void>>.of(_activeFutures.values);
+    if (activeIds.isNotEmpty) {
+      _cancelAllActive();
+      if (activeFutures.isNotEmpty) {
+        try {
+          await Future.wait(
+            activeFutures.map((f) => f.catchError((_) {})),
+          ).timeout(const Duration(seconds: 5));
+        } catch (_) {}
+      }
+      if (_disposed || _boundServerId != srvId) return;
+      if (srvId != null && srvId.isNotEmpty) {
+        await _db.resetInterruptedDownloads(srvId);
+        if (_disposed || _boundServerId != srvId) return;
+      }
+      final updatedTracks = Map<String, OfflineTrackEntry>.of(_state.tracks);
+      for (final id in activeIds.reversed) {
+        final entry = updatedTracks[id];
+        if (entry != null && !entry.isCompleted) {
+          updatedTracks[id] = entry.copyWith(
+            status: DownloadTaskStatus.queued,
+            bytesReceived: 0,
+            clearError: true,
+          );
+          if (!_pendingQueue.contains(id)) {
+            _pendingQueue.insert(0, id);
+          }
+        }
+      }
+      final stillWifiOnly = _wifiOnlyDownloads;
+      _emit(
+        DownloadsState.precomputed(
+          serverId: _state.serverId,
+          tracks: updatedTracks,
+          containers: _state.containers,
+          backfillingLyrics: _state.backfillingLyrics,
+          waitingForWifi: stillWifiOnly,
+        ),
+      );
+      if (!stillWifiOnly) {
+        _schedulePump();
+      }
+      return;
+    }
+
+    for (final entry in _state.tracks.values) {
+      if (entry.status == DownloadTaskStatus.queued &&
+          !_pendingQueue.contains(entry.track.id)) {
+        _pendingQueue.add(entry.track.id);
+      }
+    }
+    if (_pendingQueue.isNotEmpty) {
+      _setWaitingForWifi(true);
     }
   }
 
@@ -979,28 +1055,78 @@ class DownloadManager {
   Future<void> clearAllDownloads() async {
     final srv = _getServer();
     if (srv == null) return;
-    final activeFutures = List<Future<void>>.of(_activeFutures.values);
-    final activeTargetPaths = List<String>.of(_activeTargetPaths.values);
-    _cancelAllActive();
-    _pendingQueue.clear();
-    _setWaitingForWifi(false);
-    if (activeFutures.isNotEmpty) {
-      try {
-        await Future.wait(
-          activeFutures.map((f) => f.catchError((_) {})),
-        ).timeout(const Duration(seconds: 5));
-      } catch (_) {}
+    await removeAllDownloadsForServer(srv.id);
+  }
+
+  /// Cancels any active transfers (if [serverId] is currently bound), deletes
+  /// downloaded audio/cover files for [serverId] on disk, and clears all
+  /// download rows for [serverId] from SQLite.
+  Future<void> removeAllDownloadsForServer(String serverId) async {
+    if (serverId.isEmpty) return;
+    final isBound = _boundServerId == serverId;
+    var activeTargetPaths = const <String>[];
+    if (isBound) {
+      final activeFutures = List<Future<void>>.of(_activeFutures.values);
+      activeTargetPaths = List<String>.of(_activeTargetPaths.values);
+      _cancelAllActive();
+      _pendingQueue.clear();
+      _setWaitingForWifi(false);
+      if (activeFutures.isNotEmpty) {
+        try {
+          await Future.wait(
+            activeFutures.map((f) => f.catchError((_) {})),
+          ).timeout(const Duration(seconds: 5));
+        } catch (_) {}
+      }
     }
-    final entries = List.of(_state.tracks.values);
-    await _db.clearAllDownloadsForServer(srv.id);
+    final rows = await _db.loadDownloadedTracks(serverId);
+    await _db.clearAllDownloadsForServer(serverId);
     for (final path in activeTargetPaths) {
       await DownloadStorage.deleteFileQuietly(path);
     }
-    for (final e in entries) {
-      await DownloadStorage.deleteFileQuietly(e.localPath);
-      await DownloadStorage.deleteFileQuietly(e.coverPath);
+    for (final row in rows) {
+      await DownloadStorage.deleteFileQuietly(row.localPath);
+      await DownloadStorage.deleteFileQuietly(row.coverPath);
     }
-    await _refreshFromDb(srv.id);
+    if (isBound && !_disposed && _boundServerId == serverId) {
+      await _refreshFromDb(serverId);
+    }
+  }
+
+  /// Updates cached offline lyrics for [trackId] in both SQLite and in-memory
+  /// [DownloadsState] so offline playback/lyrics views immediately reflect
+  /// edits or fresher server fetches.
+  Future<void> updateCachedLyrics(
+    String trackId,
+    List<StructuredLyrics> lyrics,
+  ) async {
+    final srv = _getServer();
+    if (_disposed || srv == null || trackId.isEmpty) return;
+    if (!_state.tracks.containsKey(trackId)) return;
+    final encoded = lyrics.isEmpty
+        ? ''
+        : jsonEncode([for (final l in lyrics) l.toJson()]);
+    await _db.updateDownloadLyricsJson(srv.id, trackId, encoded);
+    if (_disposed || _boundServerId != srv.id) return;
+    final existing = _state.tracks[trackId];
+    if (existing == null) return;
+    final updatedTracks = Map<String, OfflineTrackEntry>.of(_state.tracks)
+      ..[trackId] = existing.copyWith(lyricsJson: encoded);
+    _emit(
+      DownloadsState.precomputed(
+        serverId: _state.serverId,
+        tracks: updatedTracks,
+        containers: _state.containers,
+        backfillingLyrics: _state.backfillingLyrics,
+        waitingForWifi: _state.waitingForWifi,
+      ),
+    );
+  }
+
+  /// Clears cached offline lyrics for [trackId] in both SQLite and in-memory
+  /// [DownloadsState].
+  Future<void> clearCachedLyrics(String trackId) async {
+    await updateCachedLyrics(trackId, const []);
   }
 
   Future<void> touchPlayed(String trackId) async {
@@ -1012,12 +1138,22 @@ class DownloadManager {
     }
   }
 
-  /// Fetches and persists lyrics for any completed offline tracks missing cached lyrics.
+  /// Fetches and persists lyrics for any completed offline tracks missing cached lyrics
+  /// (or missing word-sync cues when enhanced lyrics are enabled).
   Future<int> backfillMissingLyrics() async {
     final srv = _getServer();
     final client = _getClient();
     if (srv == null || client == null) return 0;
-    final missing = _state.completedTracks.where((e) => !e.hasLyrics).toList();
+    final useEnhanced =
+        (getUseSongLyricsV2?.call() ?? true) &&
+        srv.supportsExtension('songLyrics', minVersion: 2);
+    final missing = _state.completedTracks.where((e) {
+      if (!e.hasLyrics) return true;
+      if (useEnhanced) {
+        return !e.decodeLyrics().any((l) => l.hasCues);
+      }
+      return false;
+    }).toList();
     if (missing.isEmpty) return 0;
 
     _emit(_state.copyWithFlags(backfillingLyrics: true));
@@ -1028,14 +1164,20 @@ class DownloadManager {
         try {
           final lyrics = await client.getLyricsBySongId(
             entry.track.id,
-            enhanced:
-                (getUseSongLyricsV2?.call() ?? true) &&
-                srv.supportsExtension('songLyrics', minVersion: 2),
+            enhanced: useEnhanced,
           );
           if (lyrics.isNotEmpty) {
-            final encoded = jsonEncode([for (final l in lyrics) l.toJson()]);
-            await _db.updateDownloadLyricsJson(srv.id, entry.track.id, encoded);
-            filled++;
+            final shouldWrite =
+                !entry.hasLyrics || lyrics.any((l) => l.hasCues);
+            if (shouldWrite) {
+              final encoded = jsonEncode([for (final l in lyrics) l.toJson()]);
+              await _db.updateDownloadLyricsJson(
+                srv.id,
+                entry.track.id,
+                encoded,
+              );
+              filled++;
+            }
           }
         } catch (_) {}
       }
@@ -1141,7 +1283,7 @@ class DownloadManager {
         onWifi = false;
       }
       if (_disposed) return false;
-      if (!onWifi) {
+      if (_wifiOnlyDownloads && !onWifi) {
         if (_pendingQueue.isNotEmpty) {
           _setWaitingForWifi(true);
         }
@@ -1220,6 +1362,15 @@ class DownloadManager {
         onWifi = false;
       }
       if (_disposed) return;
+      if (_pendingQueue.isEmpty) {
+        _setWaitingForWifi(false);
+        return;
+      }
+      if (!_wifiOnlyDownloads) {
+        _setWaitingForWifi(false);
+        _startNextQueuedTransfers();
+        return;
+      }
       if (!onWifi) {
         if (!_state.waitingForWifi) {
           _logger?.info(

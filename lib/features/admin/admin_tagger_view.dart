@@ -122,7 +122,7 @@ class _AdminTaggerTabState extends State<AdminTaggerTab> {
         ],
       ),
     );
-    if (confirm != true) return;
+    if (confirm != true || !mounted) return;
     setState(() {
       _installingAction = true;
       _actionError = null;

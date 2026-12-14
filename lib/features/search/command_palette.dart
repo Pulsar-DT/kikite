@@ -257,6 +257,9 @@ class _CommandPaletteDialogState extends ConsumerState<CommandPaletteDialog> {
     if (event is! KeyDownEvent && event is! KeyRepeatEvent) {
       return KeyEventResult.ignored;
     }
+    if (_ctrl.value.isComposingRangeValid && !_ctrl.value.composing.isCollapsed) {
+      return KeyEventResult.ignored;
+    }
     final key = event.logicalKey;
     if (event is KeyDownEvent &&
         (HardwareKeyboard.instance.isControlPressed ||

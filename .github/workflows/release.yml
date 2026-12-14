@@ -28,6 +28,7 @@ jobs:
     outputs:
       version: ${{ steps.vars.outputs.version }}
       tag: ${{ steps.vars.outputs.tag }}
+      build_number: ${{ steps.vars.outputs.build_number }}
     steps:
       - id: vars
         run: |
@@ -37,8 +38,17 @@ jobs:
           else
             ver="${GITHUB_REF_NAME#v}"
           fi
+          core="${ver%%[-+]*}"
+          IFS='.' read -r major minor patch _ <<< "$core"
+          if [[ "$major" =~ ^[0-9]+$ && "$minor" =~ ^[0-9]+$ && "$patch" =~ ^[0-9]+$ ]]; then
+            build_num=$(( 10#$major * 10000 + 10#$minor * 100 + 10#$patch ))
+            [ "$build_num" -gt 0 ] || build_num=1
+          else
+            build_num="${{ github.run_number }}"
+          fi
           echo "version=$ver" >> "$GITHUB_OUTPUT"
           echo "tag=v$ver" >> "$GITHUB_OUTPUT"
+          echo "build_number=$build_num" >> "$GITHUB_OUTPUT"
 
   analyze_and_test:
     runs-on: [self-hosted, macOS, ARM64]
@@ -88,8 +98,9 @@ jobs:
           fi
       - run: |
           ver="${{ needs.meta.outputs.version }}"
+          build_num="${{ needs.meta.outputs.build_number }}"
           export GRADLE_OPTS="-Dorg.gradle.daemon=false -Dorg.gradle.parallel=true -Dorg.gradle.caching=true -Xmx4g"
-          flutter build apk --release --split-per-abi --target-platform android-arm64,android-arm --build-name="$ver" --dart-define=KIKITE_VERSION="$ver"
+          flutter build apk --release --split-per-abi --target-platform android-arm64,android-arm --build-name="$ver" --build-number="$build_num" --dart-define=KIKITE_VERSION="$ver"
           mkdir -p dist
           cp build/app/outputs/flutter-apk/app-arm64-v8a-release.apk "dist/kikite-v${ver}-android-arm64.apk"
           cp build/app/outputs/flutter-apk/app-armeabi-v7a-release.apk "dist/kikite-v${ver}-android-armv7.apk"
@@ -112,7 +123,8 @@ jobs:
           flutter pub get
       - run: |
           ver="${{ needs.meta.outputs.version }}"
-          flutter build ios --release --no-codesign --build-name="$ver" --dart-define=KIKITE_VERSION="$ver"
+          build_num="${{ needs.meta.outputs.build_number }}"
+          flutter build ios --release --no-codesign --build-name="$ver" --build-number="$build_num" --dart-define=KIKITE_VERSION="$ver"
           mkdir -p dist Payload
           cp -R build/ios/iphoneos/Runner.app Payload/Runner.app
           zip -qry "dist/kikite-v${ver}-ios-unsigned.ipa" Payload
@@ -134,7 +146,8 @@ jobs:
       - run: flutter pub get
       - run: |
           ver="${{ needs.meta.outputs.version }}"
-          flutter build macos --release --build-name="$ver" --dart-define=KIKITE_VERSION="$ver"
+          build_num="${{ needs.meta.outputs.build_number }}"
+          flutter build macos --release --build-name="$ver" --build-number="$build_num" --dart-define=KIKITE_VERSION="$ver"
           mkdir -p dist
           (cd build/macos/Build/Products/Release && zip -qry "$GITHUB_WORKSPACE/dist/kikite-v${ver}-macos.zip" Kikite.app)
           STAGE="$RUNNER_TEMP/dmg-stage"
@@ -199,7 +212,8 @@ jobs:
       - run: flutter pub get
       - run: |
           ver="${{ needs.meta.outputs.version }}"
-          flutter build linux --release --build-name="$ver" --dart-define=KIKITE_VERSION="$ver"
+          build_num="${{ needs.meta.outputs.build_number }}"
+          flutter build linux --release --build-name="$ver" --build-number="$build_num" --dart-define=KIKITE_VERSION="$ver"
           mkdir -p dist
           cp linux/packaging/kikite.desktop "build/linux/${{ matrix.bundle_arch }}/release/bundle/kikite.desktop"
           cp linux/packaging/install-desktop.sh "build/linux/${{ matrix.bundle_arch }}/release/bundle/install-desktop.sh"
@@ -249,7 +263,8 @@ jobs:
       - shell: pwsh
         run: |
           $ver = "${{ needs.meta.outputs.version }}"
-          flutter build windows --release --build-name="$ver" --dart-define=KIKITE_VERSION="$ver"
+          $buildNum = "${{ needs.meta.outputs.build_number }}"
+          flutter build windows --release --build-name="$ver" --build-number="$buildNum" --dart-define=KIKITE_VERSION="$ver"
           New-Item -ItemType Directory -Force -Path dist | Out-Null
           Compress-Archive -Path "build\windows\x64\runner\Release\*" -DestinationPath "dist\kikite-v$ver-windows-x64.zip" -Force
           $iscc = Get-Command iscc -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Source
@@ -281,8 +296,10 @@ jobs:
       - run: flutter pub get
       - run: |
           ver="${{ needs.meta.outputs.version }}"
+          build_num="${{ needs.meta.outputs.build_number }}"
           echo 'window.__KIKITE_SETTINGS__ = {};' > web/settings.js
-          flutter build web --release --build-name="$ver" --dart-define=KIKITE_VERSION="$ver"
+          flutter build web --release --build-name="$ver" --build-number="$build_num" --dart-define=KIKITE_VERSION="$ver"
+          rm -f build/web/Dockerfile build/web/nginx.conf build/web/.last_build_id
           mkdir -p dist
           tar -czf "dist/kikite-v${ver}-web.tar.gz" -C build/web .
       - uses: actions/upload-artifact@v7
@@ -318,8 +335,8 @@ jobs:
         with:
           images: ghcr.io/${{ steps.string.outputs.repo_lc }}
           tags: |
-            type=semver,pattern={{version}}
-            type=semver,pattern={{major}}.{{minor}}
+            type=semver,pattern={{version}},value=${{ needs.meta.outputs.tag }}
+            type=semver,pattern={{major}}.{{minor}},value=${{ needs.meta.outputs.tag }}
             type=raw,value=latest,enable=true
       - uses: docker/build-push-action@v7
         with:

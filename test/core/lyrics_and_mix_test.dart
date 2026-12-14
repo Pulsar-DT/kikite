@@ -183,6 +183,71 @@ void main() {
       expect(confOk.ok, isTrue, reason: confOk.notes.join(', '));
     });
 
+    test('fallback cue extraction avoids double spaces when cues carry whitespace', () {
+      const entry = StructuredLyrics(
+        lang: 'en',
+        kind: 'main',
+        synced: true,
+        source: 'sidecar',
+        lines: [
+          LyricLine(start: 1000, end: 3000, value: 'Hello brave world'),
+          LyricLine(start: 3500, end: 5000, value: 'Second line'),
+          LyricLine(start: 5500, end: 7000, value: 'Third line'),
+        ],
+        cueLines: [
+          // Trailing-space cues (as emitted by tokenizeWordsForLine) without byte ranges.
+          LyricCueLine(
+            index: 0,
+            start: 1000,
+            end: 3000,
+            value: '',
+            cues: [
+              LyricCue(start: 1000, end: 1800, value: 'Hello '),
+              LyricCue(start: 1800, end: 2400, value: 'brave '),
+              LyricCue(start: 2400, end: 3000, value: 'world'),
+            ],
+          ),
+          // Leading-space cues without byte ranges.
+          LyricCueLine(
+            index: 1,
+            start: 3500,
+            end: 5000,
+            value: '',
+            cues: [
+              LyricCue(start: 3500, end: 4200, value: 'Second'),
+              LyricCue(start: 4200, end: 5000, value: ' line'),
+            ],
+          ),
+          // Bare word tokens without spaces or byte ranges.
+          LyricCueLine(
+            index: 2,
+            start: 5500,
+            end: 7000,
+            value: '',
+            cues: [
+              LyricCue(start: 5500, end: 6200, value: 'Third'),
+              LyricCue(start: 6200, end: 7000, value: 'line'),
+            ],
+          ),
+        ],
+      );
+
+      final prep = prepareLyrics(entry);
+      expect(prep.mode, LyricsMode.word);
+      expect(prep.lines.length, 3);
+
+      String renderLine(PreparedLine line) {
+        final cues = line.columns.first.cues;
+        return cues
+            .map((c) => '${c.leadingGap}${c.value}${c.trailingGap}')
+            .join();
+      }
+
+      expect(renderLine(prep.lines[0]), 'Hello brave world');
+      expect(renderLine(prep.lines[1]), 'Second line');
+      expect(renderLine(prep.lines[2]), 'Third line');
+    });
+
     test('tick word sweep, settle on past, reset on seek-back & synthetic LRC', () {
       const entry = StructuredLyrics(
         lang: 'en',

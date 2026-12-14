@@ -508,10 +508,10 @@ class _KikiteAppState extends ConsumerState<KikiteApp> {
         nav.push(route).whenComplete(() {
           if (_playerRoute == route) {
             _playerRoute = null;
-          }
-          if (mounted &&
-              ref.read(playerSurfaceProvider) != PlayerSurfaceMode.mini) {
-            ref.read(playerSurfaceProvider.notifier).collapseToMini();
+            if (mounted &&
+                ref.read(playerSurfaceProvider) != PlayerSurfaceMode.mini) {
+              ref.read(playerSurfaceProvider.notifier).collapseToMini();
+            }
           }
         }),
       );
@@ -544,6 +544,15 @@ class _KikiteAppState extends ConsumerState<KikiteApp> {
     final theme = buildAppTheme(themePrefs.$1, themePrefs.$2);
 
     ref.listen<PlayerSurfaceMode>(playerSurfaceProvider, _syncPlayerRoute);
+    ref.listen<bool>(playbackProvider.select((s) => s.hasTrack), (
+      _,
+      hasTrack,
+    ) {
+      if (!hasTrack &&
+          ref.read(playerSurfaceProvider) != PlayerSurfaceMode.mini) {
+        ref.read(playerSurfaceProvider.notifier).collapseToMini();
+      }
+    });
     final framelessPref = ref.watch(
       settingsProvider.select((s) => (s.loaded, s.desktopCustomTitleBar)),
     );

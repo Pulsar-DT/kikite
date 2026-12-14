@@ -60,6 +60,7 @@ class KikiteMobileAudioHandler extends asvc.BaseAudioHandler
 
   ja.AudioPlayer _player = ja.AudioPlayer(
     audioLoadConfiguration: loadConfig,
+    handleInterruptions: false,
   );
   final StreamController<bool> _playingController =
       StreamController<bool>.broadcast();
@@ -589,6 +590,7 @@ class KikiteMobileAudioHandler extends asvc.BaseAudioHandler
 
   @override
   Future<void> stop() async {
+    _activeStartOffset = Duration.zero;
     await _player.stop();
     await super.stop();
   }
@@ -859,6 +861,8 @@ class MobileAudioPlayerService implements PlayerService {
   StreamSubscription<dynamic>? _nativeVisualizerSub;
   bool _visualizerEnabled = false;
   bool _visualizerUnavailable = false;
+  bool _visualizerPaused = false;
+  Future<bool>? _visualizerPermissionRequest;
   int? _activeVisualizerSessionId;
   bool _mutatingQueue = false;
 
@@ -1259,8 +1263,8 @@ class MobileAudioPlayerService implements PlayerService {
     final standby = ja.AudioPlayer(
       audioLoadConfiguration: KikiteMobileAudioHandler.loadConfig,
       handleInterruptions: false,
-      androidApplyAudioAttributes: false,
-      handleAudioSessionActivation: false,
+      androidApplyAudioAttributes: true,
+      handleAudioSessionActivation: true,
     );
     try {
       await standby.setLoopMode(_player.loopMode);
@@ -1366,12 +1370,14 @@ class MobileAudioPlayerService implements PlayerService {
   }
 
   @override
-  Future<void> jumpToIndex(int index, {bool play = true}) async {
+  Future<void> jumpToIndex(int index, {bool? play}) async {
     if (index < 0 || index >= _player.audioSources.length) return;
     await _applyEffectiveVolume(index: index);
     await _player.seek(Duration.zero, index: index);
-    if (play && !_player.playing) {
+    if (play == true && !_player.playing) {
       unawaited(_player.play());
+    } else if (play == false && _player.playing) {
+      await _player.pause();
     }
   }
 
@@ -1382,7 +1388,10 @@ class MobileAudioPlayerService implements PlayerService {
   Future<void> pause() => _player.pause();
 
   @override
-  Future<void> stop() => _player.stop();
+  Future<void> stop() async {
+    _handler._activeStartOffset = Duration.zero;
+    await _player.stop();
+  }
 
   @override
   Future<void> seek(Duration position) => _handler.seekLocal(position);
@@ -1450,9 +1459,65 @@ class MobileAudioPlayerService implements PlayerService {
     if (!_visualizerEnabled || _visualizerController.isClosed) return;
     if (!playing) {
       _visualizerController.add(_zeroVisualizerBands);
-    } else if (!kIsWeb && Platform.isAndroid && _activeVisualizerSessionId == null) {
-      final sid = _player.androidAudioSessionId ?? 0;
-      unawaited(_invokeStartNativeVisualizer(sessionId: sid));
+      unawaited(_pauseNativeVisualizer());
+    } else if (!kIsWeb && Platform.isAndroid) {
+      final sid = _player.androidAudioSessionId;
+      if (sid != null &&
+          sid > 0 &&
+          (_activeVisualizerSessionId != sid || _visualizerPaused)) {
+        unawaited(_invokeStartNativeVisualizer(sessionId: sid));
+      }
+    } else if (!kIsWeb &&
+        Platform.isIOS &&
+        (_activeVisualizerSessionId == null || _visualizerPaused)) {
+      unawaited(_invokeStartNativeVisualizer());
+    }
+  }
+
+  Future<void> _pauseNativeVisualizer() async {
+    try {
+      await _visualizerCtrlChannel.invokeMethod<void>('pause');
+      _visualizerPaused = true;
+    } on MissingPluginException {
+      // Native channel does not implement `pause`; fall back cleanly.
+    } on PlatformException {
+      // Ignore unsupported/transient pause error.
+    } catch (_) {
+      // Ignore teardown/channel errors.
+    }
+  }
+
+  Future<bool> _ensureAndroidVisualizerPermission() async {
+    final inFlight = _visualizerPermissionRequest;
+    if (inFlight != null) return inFlight;
+    final completer = Completer<bool>();
+    _visualizerPermissionRequest = completer.future;
+    try {
+      final granted = await _visualizerCtrlChannel.invokeMethod<dynamic>(
+        'requestPermission',
+      );
+      final ok = granted == true;
+      if (!ok) {
+        _visualizerUnavailable = true;
+        await _stopNativeVisualizer();
+      }
+      completer.complete(ok);
+      return ok;
+    } on MissingPluginException {
+      // Channel does not implement `requestPermission`; proceed to `start`.
+      completer.complete(true);
+      return true;
+    } on PlatformException catch (e) {
+      _handler._logWarn(
+        '[mobile-audio] Native visualizer permission request failed: $e',
+      );
+      completer.complete(false);
+      return false;
+    } catch (_) {
+      completer.complete(false);
+      return false;
+    } finally {
+      _visualizerPermissionRequest = null;
     }
   }
 
@@ -1508,6 +1573,14 @@ class MobileAudioPlayerService implements PlayerService {
 
   Future<void> _invokeStartNativeVisualizer({int? sessionId}) async {
     if (_visualizerUnavailable || !_visualizerEnabled) return;
+    final isAndroid = !kIsWeb && Platform.isAndroid;
+    final hasValidSession =
+        !isAndroid || (sessionId != null && sessionId > 0);
+    if (isAndroid && !hasValidSession) return;
+    if (isAndroid) {
+      final hasPerm = await _ensureAndroidVisualizerPermission();
+      if (!hasPerm || !_visualizerEnabled || _visualizerUnavailable) return;
+    }
     try {
       final args = sessionId != null ? <String, Object>{'sessionId': sessionId} : null;
       final raw = await _visualizerCtrlChannel.invokeMethod<dynamic>('start', args);
@@ -1523,13 +1596,19 @@ class MobileAudioPlayerService implements PlayerService {
       }
       final started = raw == true || raw == 'ok';
       if (!started) {
-        _visualizerUnavailable = true;
-        await _stopNativeVisualizer();
+        final isPermanent = raw == 'denied' || raw == 'unsupported';
+        if (isPermanent) {
+          _visualizerUnavailable = true;
+          await _stopNativeVisualizer();
+        } else {
+          _activeVisualizerSessionId = null;
+        }
         if (!_visualizerController.isClosed) {
           _visualizerController.add(const <double>[]);
         }
         return;
       }
+      _visualizerPaused = false;
       _activeVisualizerSessionId = sessionId;
     } on MissingPluginException {
       _visualizerUnavailable = true;
@@ -1547,8 +1626,11 @@ class MobileAudioPlayerService implements PlayerService {
           msg.contains('denied');
       if (isPermanent) {
         _visualizerUnavailable = true;
+        await _stopNativeVisualizer();
+      } else {
+        // Transient error: keep _androidSessionSub alive so future sessions can retry.
+        _activeVisualizerSessionId = null;
       }
-      await _stopNativeVisualizer();
     } catch (e) {
       _handler._logWarn('[mobile-audio] Native visualizer start error: $e');
     }
@@ -1556,6 +1638,7 @@ class MobileAudioPlayerService implements PlayerService {
 
   Future<void> _stopNativeVisualizer() async {
     _activeVisualizerSessionId = null;
+    _visualizerPaused = false;
     await _androidSessionSub?.cancel();
     _androidSessionSub = null;
     await _nativeVisualizerSub?.cancel();

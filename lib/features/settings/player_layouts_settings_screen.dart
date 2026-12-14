@@ -118,6 +118,7 @@ class PlayerLayoutsSettingsScreen extends ConsumerWidget {
                         ),
                         desktopControlWidth: 260,
                         control: DropdownButtonFormField<String>(
+                          key: ValueKey(dropdownValue),
                           initialValue: dropdownValue,
                           isExpanded: true,
                           decoration: const InputDecoration(
@@ -299,42 +300,15 @@ class PlayerLayoutsSettingsScreen extends ConsumerWidget {
                                   tooltip: 'Rename layout',
                                   visualDensity: VisualDensity.compact,
                                   onPressed: () async {
-                                    final ctrl = TextEditingController(
-                                      text: saved.name,
-                                    );
                                     final newName = await showDialog<String>(
                                       context: context,
-                                      builder: (ctx) => AlertDialog(
-                                        backgroundColor: ctx.colors.elevated,
-                                        title: const Text('Rename Layout'),
-                                        content: TextField(
-                                          controller: ctrl,
-                                          autofocus: true,
-                                          decoration: const InputDecoration(
-                                            labelText: 'Layout name',
-                                            helperText:
-                                                'Prefix with "_" to mark as a sub-layout',
-                                          ),
-                                          onSubmitted: (v) =>
-                                              Navigator.of(ctx).pop(v.trim()),
-                                        ),
-                                        actions: [
-                                          TextButton(
-                                            onPressed: () =>
-                                                Navigator.of(ctx).pop(),
-                                            child: const Text('Cancel'),
-                                          ),
-                                          FilledButton(
-                                            onPressed: () => Navigator.of(
-                                              ctx,
-                                            ).pop(ctrl.text.trim()),
-                                            child: const Text('Rename'),
-                                          ),
-                                        ],
+                                      builder: (_) => _RenameLayoutDialog(
+                                        initialName: saved.name,
                                       ),
                                     );
-                                    ctrl.dispose();
-                                    if (newName != null && newName.isNotEmpty) {
+                                    if (newName != null &&
+                                        newName.isNotEmpty &&
+                                        context.mounted) {
                                       ref
                                           .read(
                                             workspaceLayoutProvider.notifier,
@@ -509,6 +483,58 @@ class PlayerLayoutsSettingsScreen extends ConsumerWidget {
           ),
         ),
       ),
+    );
+  }
+}
+
+class _RenameLayoutDialog extends StatefulWidget {
+  const _RenameLayoutDialog({required this.initialName});
+
+  final String initialName;
+
+  @override
+  State<_RenameLayoutDialog> createState() => _RenameLayoutDialogState();
+}
+
+class _RenameLayoutDialogState extends State<_RenameLayoutDialog> {
+  late final TextEditingController _ctrl;
+
+  @override
+  void initState() {
+    super.initState();
+    _ctrl = TextEditingController(text: widget.initialName);
+  }
+
+  @override
+  void dispose() {
+    _ctrl.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      backgroundColor: context.colors.elevated,
+      title: const Text('Rename Layout'),
+      content: TextField(
+        controller: _ctrl,
+        autofocus: true,
+        decoration: const InputDecoration(
+          labelText: 'Layout name',
+          helperText: 'Prefix with "_" to mark as a sub-layout',
+        ),
+        onSubmitted: (v) => Navigator.of(context).pop(v.trim()),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.of(context).pop(),
+          child: const Text('Cancel'),
+        ),
+        FilledButton(
+          onPressed: () => Navigator.of(context).pop(_ctrl.text.trim()),
+          child: const Text('Rename'),
+        ),
+      ],
     );
   }
 }

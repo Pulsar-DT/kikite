@@ -150,6 +150,7 @@ class _ServerAdminScreenState extends ConsumerState<ServerAdminScreen> {
   }
 
   Future<void> _loadAll() async {
+    if (!mounted) return;
     final client = ref.read(subsonicClientProvider);
     if (client == null) {
       if (mounted) {

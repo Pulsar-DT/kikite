@@ -1443,9 +1443,9 @@ class SettingsNotifier extends Notifier<SettingsState> {
         .setSetting(_kDownloadCapMb, '$normalized');
     await _persistSetting(_kOfflineMaxStorageBytes, '$bytes');
     if (!ref.mounted) return;
-    if (normalized > 0) {
-      await ref.read(downloadManagerProvider).enforceStorageCap();
-    }
+    await ref
+        .read(downloadManagerProvider)
+        .updatePolicy(maxStorageBytes: bytes);
   }
 
   Future<void> setOfflineMaxStorageBytes(int bytes) async {
@@ -1745,7 +1745,17 @@ class ServersNotifier extends Notifier<ServersState> {
   String? _probeClientKey;
   Future<void>? _pendingLoad;
   Future<void>? _pendingRefresh;
+  String? _pendingRefreshServerId;
+  bool _pendingRefreshQueued = false;
+  bool _pendingRefreshFullProbe = false;
   bool _reloadRequested = false;
+  Future<void> Function(String serverId)? _onRemoveServerDownloads;
+
+  void registerServerDownloadsCleanup(
+    Future<void> Function(String serverId)? callback,
+  ) {
+    _onRemoveServerDownloads = callback;
+  }
 
   @override
   ServersState build() {
@@ -1834,6 +1844,12 @@ class ServersNotifier extends Notifier<ServersState> {
       activeServer: active,
       clearActive: active == null,
       loaded: true,
+      reachable: switched ? true : null,
+    );
+    unawaited(
+      AndroidMediaProviderBridge.setAllowedOrigins(
+        list.map((s) => s.baseUrl),
+      ),
     );
     _startReachabilityMonitor();
     if (switched) {
@@ -1862,9 +1878,13 @@ class ServersNotifier extends Notifier<ServersState> {
     ServerConfig srv,
     ServerProbeResult probe,
   ) {
-    final nextExts = probe.extensions.isNotEmpty
-        ? probe.extensions
-        : (probe.openSubsonic ? const <OpenSubsonicExtension>[] : srv.extensions);
+    final nextExts = probe.extensionsProbed
+        ? (probe.extensions.isNotEmpty
+              ? probe.extensions
+              : (probe.openSubsonic
+                    ? const <OpenSubsonicExtension>[]
+                    : srv.extensions))
+        : srv.extensions;
     return Future.value(
       srv.copyWith(
         username: probe.resolvedUsername.isNotEmpty
@@ -1877,7 +1897,9 @@ class ServersNotifier extends Notifier<ServersState> {
             : srv.serverVersion,
         onzokuVersion: probe.onzokuVersion.isNotEmpty
             ? probe.onzokuVersion
-            : (nextExts.isEmpty ? srv.onzokuVersion : ''),
+            : (!probe.extensionsProbed || nextExts.isEmpty
+                  ? srv.onzokuVersion
+                  : ''),
         extensions: nextExts,
       ),
     );
@@ -1892,13 +1914,42 @@ class ServersNotifier extends Notifier<ServersState> {
       !extensionListsEqual(a.extensions, b.extensions);
 
   Future<void> refreshActiveStatus({bool fullProbe = true}) {
+    final targetId = state.activeServer?.id;
     final inflight = _pendingRefresh;
-    if (inflight != null) return inflight;
-    final next = _doRefreshActiveStatus(fullProbe: fullProbe).whenComplete(() {
-      _pendingRefresh = null;
-    });
+    if (inflight != null) {
+      if (targetId != null &&
+          (targetId != _pendingRefreshServerId ||
+              (fullProbe && !_pendingRefreshFullProbe))) {
+        _pendingRefreshQueued = true;
+        _pendingRefreshFullProbe = _pendingRefreshFullProbe || fullProbe;
+      }
+      return inflight;
+    }
+    _pendingRefreshServerId = targetId;
+    _pendingRefreshFullProbe = fullProbe;
+    final next = _doRefreshActiveStatusLoop(initialFullProbe: fullProbe)
+        .whenComplete(() {
+          _pendingRefresh = null;
+          _pendingRefreshServerId = null;
+          _pendingRefreshQueued = false;
+          _pendingRefreshFullProbe = false;
+        });
     _pendingRefresh = next;
     return next;
+  }
+
+  Future<void> _doRefreshActiveStatusLoop({
+    required bool initialFullProbe,
+  }) async {
+    var nextFullProbe = initialFullProbe;
+    while (ref.mounted) {
+      _pendingRefreshQueued = false;
+      _pendingRefreshServerId = state.activeServer?.id;
+      _pendingRefreshFullProbe = nextFullProbe;
+      await _doRefreshActiveStatus(fullProbe: nextFullProbe);
+      if (!_pendingRefreshQueued || !ref.mounted) break;
+      nextFullProbe = _pendingRefreshFullProbe;
+    }
   }
 
   Future<void> _doRefreshActiveStatus({required bool fullProbe}) async {
@@ -1922,7 +1973,9 @@ class ServersNotifier extends Notifier<ServersState> {
 
       final probe = await client.probeServer();
       if (!ref.mounted || state.activeServer?.id != srv.id) return;
-      _probedServerId = srv.id;
+      if (probe.extensionsProbed) {
+        _probedServerId = srv.id;
+      }
       final latestSrv = state.activeServer!;
       final updated = await _applyProbeToServer(latestSrv, probe);
       if (!ref.mounted || state.activeServer?.id != srv.id) return;
@@ -2037,6 +2090,9 @@ class ServersNotifier extends Notifier<ServersState> {
       await load(force: true);
       if (!ref.mounted) return verified;
     }
+    if (!state.reachable) {
+      state = state.copyWith(reachable: true);
+    }
     if (prevId == verified.id && prevBaseUrl != verified.baseUrl) {
       await ref
           .read(playbackControllerProvider)
@@ -2121,6 +2177,18 @@ class ServersNotifier extends Notifier<ServersState> {
     final existing = state.servers.where((s) => s.id == serverId).firstOrNull;
     final label = existing != null ? '"${existing.name}" ($serverId)' : serverId;
     final db = ref.read(appDatabaseProvider);
+    final cleanup = _onRemoveServerDownloads;
+    if (cleanup != null) {
+      await cleanup(serverId);
+    } else {
+      final rows = await db.loadDownloadedTracks(serverId);
+      await db.clearAllDownloadsForServer(serverId);
+      for (final row in rows) {
+        await DownloadStorage.deleteFileQuietly(row.localPath);
+        await DownloadStorage.deleteFileQuietly(row.coverPath);
+      }
+    }
+    if (!ref.mounted) return;
     await db.deleteServer(serverId);
     await db.clearUiCacheForServer(serverId);
     clearSessionTokenCache(serverId);
@@ -2290,6 +2358,17 @@ class StarredNotifier extends StaleWhileRevalidateNotifier<SearchResult> {
   @override
   Future<SearchResult> fetchRemote(ServerConfig srv, SubsonicClient client) =>
       _withRetries(() => client.getStarred2());
+
+  @override
+  void onFreshData(ServerConfig srv, SearchResult value) {
+    if (!ref.mounted) return;
+    final settings = ref.read(settingsProvider);
+    if (settings.autoDownloadStarred && value.songs.isNotEmpty) {
+      unawaited(
+        ref.read(downloadManagerProvider).syncStarredDownloads(value.songs),
+      );
+    }
+  }
 }
 
 /// Standalone starred items provider so Home and other screens can watch
@@ -2575,9 +2654,11 @@ final albumDetailProvider = FutureProvider.family<AlbumDetailBundle, String>(
             ),
       ).wait;
       final bundle = AlbumDetailBundle(album: album, info: info);
+      if (!ref.mounted) return bundle;
       cache.set(srv.id, key, bundle);
       return bundle;
     } catch (_) {
+      if (!ref.mounted) rethrow;
       final offline = _offlineAlbumBundle(ref.read(downloadsProvider), albumId);
       if (offline != null) return offline;
       rethrow;
@@ -2666,9 +2747,11 @@ final playlistDetailProvider = FutureProvider.family<Playlist, String>(
 
     try {
       final pl = await _withRetries(() => client.getPlaylist(playlistId));
+      if (!ref.mounted) return pl;
       cache.set(srv.id, key, pl);
       return pl;
     } catch (_) {
+      if (!ref.mounted) rethrow;
       final offline = _offlinePlaylist(ref.read(downloadsProvider), playlistId);
       if (offline != null) return offline;
       rethrow;
@@ -2773,8 +2856,10 @@ final networkMonitorProvider = Provider<void>((ref) {
       }
     } else if (next == NetworkCondition.cellular) {
       final dm = ref.read(downloadManagerProvider);
-      if (!ref.read(settingsProvider).wifiOnlyDownloads &&
-          dm.state.waitingForWifi) {
+      final settings = ref.read(settingsProvider);
+      if (!settings.loaded || settings.wifiOnlyDownloads) {
+        unawaited(dm.enforceWifiOnlyIfNeeded());
+      } else if (dm.state.waitingForWifi) {
         unawaited(dm.resumeIfNetworkAllows());
       }
     }
@@ -2939,7 +3024,8 @@ final downloadManagerProvider = Provider<DownloadManager>((ref) {
       return s.offlineMaxStorageBytes > 0 ? 0 : s.downloadCapMb;
     },
     maxStorageBytes: initialSettings.offlineMaxStorageBytes,
-    wifiOnlyDownloads: initialSettings.wifiOnlyDownloads,
+    wifiOnlyDownloads:
+        initialSettings.loaded ? initialSettings.wifiOnlyDownloads : true,
     autoDownloadStarred: initialSettings.autoDownloadStarred,
     resolveRootDir: () async {
       final customUri =
@@ -3005,9 +3091,11 @@ final downloadManagerProvider = Provider<DownloadManager>((ref) {
     );
   }
 
-  if (!initialSettings.loaded) {
-    settingsNotifier.registerDownloadSettingsSync(syncDownloadPolicy);
-  }
+  final serversNotifier = ref.read(serversProvider.notifier);
+  settingsNotifier.registerDownloadSettingsSync(syncDownloadPolicy);
+  serversNotifier.registerServerDownloadsCleanup(
+    manager.removeAllDownloadsForServer,
+  );
   ref.listen<ServerConfig?>(
     activeServerProvider,
     (_, nextSrv) => unawaited(manager.bindServer(nextSrv)),
@@ -3020,6 +3108,7 @@ final downloadManagerProvider = Provider<DownloadManager>((ref) {
   ref.onDispose(() {
     disposed = true;
     settingsNotifier.registerDownloadSettingsSync(null);
+    serversNotifier.registerServerDownloadsCleanup(null);
     unawaited(manager.dispose());
   });
   return manager;
@@ -3190,12 +3279,12 @@ final playbackControllerProvider = Provider<PlaybackController>((ref) {
     unawaited(ctrl.setCrossfadeSeconds(s.crossfadeSeconds));
   }
 
+  settingsNotifier.registerPlaybackSettingsSync(onPlaybackSettingsLoaded);
   if (initialSettings.loaded) {
     unawaited(ctrl.setVolume(initialSettings.volume));
     onPlaybackSettingsLoaded(initialSettings);
   } else {
     settingsNotifier.registerVolumeSync(onVolumeLoaded);
-    settingsNotifier.registerPlaybackSettingsSync(onPlaybackSettingsLoaded);
   }
   ref.onDispose(() {
     settingsNotifier.registerVolumeSync(null);
@@ -3300,15 +3389,16 @@ final trackLyricsProvider =
   final lyricsFlags = ref.watch(
     settingsProvider.select((s) => (s.extSongLyrics, s.extSongLyricsV2)),
   );
-  final offlineEntry = ref.watch(
-    downloadsProvider.select(
-      (d) => srv != null && d.serverId == srv.id ? d.tracks[trackId] : null,
-    ),
+  final offlineInfo = ref.watch(
+    downloadsProvider.select((d) {
+      final entry =
+          srv != null && d.serverId == srv.id ? d.tracks[trackId] : null;
+      return (hasTrack: entry != null, lyricsJson: entry?.lyricsJson);
+    }),
   );
-  final offlineJson = offlineEntry?.lyricsJson;
-  final offlineLyrics = (offlineJson != null && offlineJson.isNotEmpty)
-      ? (offlineEntry?.decodeLyrics() ?? const [])
-      : const <StructuredLyrics>[];
+  final offlineLyrics = OfflineTrackEntry.decodeLyricsJson(
+    offlineInfo.lyricsJson,
+  );
 
   final logger = ref.read(appLoggerProvider);
   if (usesPublicShareFor(srv, share, trackId)) {
@@ -3368,11 +3458,9 @@ final trackLyricsProvider =
   if (cached != null) return cached;
 
   final isOffline =
-      ref.read(isDeviceOfflineProvider) || !ref.read(serversProvider).reachable;
-  final offlineHasWordSync = offlineLyrics.any((l) => l.hasCues);
-  if (isOffline &&
-      offlineLyrics.isNotEmpty &&
-      (!useEnhanced || offlineHasWordSync)) {
+      ref.watch(isDeviceOfflineProvider) ||
+      !ref.watch(serversProvider.select((s) => s.reachable));
+  if (isOffline && offlineLyrics.isNotEmpty) {
     return offlineLyrics;
   }
 
@@ -3391,6 +3479,7 @@ final trackLyricsProvider =
         logger.warn('[lyrics] Structured fetch error track=$trackId: $e');
       }
     }
+    if (!ref.mounted) return offlineLyrics;
     if (res.isEmpty) {
       final qItems = ref.read(playbackProvider).queue.items;
       Track? matchedTrack;
@@ -3412,6 +3501,7 @@ final trackLyricsProvider =
         }
       }
     }
+    if (!ref.mounted) return offlineLyrics;
     if (res.isNotEmpty) {
       final sources = res
           .map(
@@ -3439,14 +3529,10 @@ final trackLyricsProvider =
       ttl: storedOnlyFallback ? const Duration(seconds: 20) : null,
     );
     if (res.isNotEmpty &&
-        offlineEntry != null &&
+        offlineInfo.hasTrack &&
         (!storedOnlyFallback || offlineLyrics.isEmpty)) {
       unawaited(
-        ref.read(appDatabaseProvider).updateDownloadLyricsJson(
-              srv.id,
-              trackId,
-              jsonEncode([for (final l in res) l.toJson()]),
-            ),
+        ref.read(downloadManagerProvider).updateCachedLyrics(trackId, res),
       );
     }
     return res.isNotEmpty ? res : offlineLyrics;
@@ -3455,25 +3541,12 @@ final trackLyricsProvider =
     return offlineLyrics;
   } catch (e) {
     logger.error('[lyrics] Unexpected fetch error track=$trackId: $e');
+    if (!ref.mounted) return offlineLyrics;
     final row = await ref
         .read(appDatabaseProvider)
         .getDownloadedTrack(srv.id, trackId);
     if (row != null && (row.lyricsJson ?? '').isNotEmpty) {
-      return OfflineTrackEntry(
-        track: Track(id: trackId, title: ''),
-        status: DownloadTaskStatus.completed,
-        localPath: row.localPath,
-        coverPath: row.coverPath,
-        lyricsJson: row.lyricsJson,
-        qualityPreset: row.qualityPreset,
-        format: row.format,
-        bitRate: row.bitRate,
-        fileBytes: row.fileBytes,
-        bytesReceived: row.bytesReceived,
-        totalBytes: row.totalBytes,
-        addedAt: row.addedAt,
-        lastPlayedAt: row.lastPlayedAt,
-      ).decodeLyrics();
+      return OfflineTrackEntry.decodeLyricsJson(row.lyricsJson);
     }
     return offlineLyrics;
   }
@@ -3958,6 +4031,7 @@ Future<AmbiencePalette?> _extractTrackAmbience(Ref ref, Track track) async {
   final extractor = ref.read(ambienceExtractorProvider);
   final first = await extractor.extract(url, NetworkImage(url), imageUrl: url);
   if (first != null) return first;
+  if (!ref.mounted) return null;
   // Retry once after a short delay if the cover art load failed transiently or
   // timed out on a slow connection, cancelling cleanly if disposed/skipped.
   var disposed = false;
@@ -3971,7 +4045,7 @@ Future<AmbiencePalette?> _extractTrackAmbience(Ref ref, Track track) async {
     if (!retryCompleter.isCompleted) retryCompleter.complete();
   });
   await retryCompleter.future;
-  if (disposed) return null;
+  if (disposed || !ref.mounted) return null;
   return extractor.extract(url, NetworkImage(url), imageUrl: url);
 }
 

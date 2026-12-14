@@ -71,6 +71,32 @@ import UniformTypeIdentifiers
         }
       }
 
+      let platformChannel = FlutterMethodChannel(
+        name: "kikite/platform",
+        binaryMessenger: messenger
+      )
+      platformChannel.setMethodCallHandler { call, result in
+        if call.method == "openExternalUrl" {
+          let rawUrl = (call.arguments as? [String: Any])?["url"] as? String
+            ?? (call.arguments as? String)
+            ?? ""
+          let trimmed = rawUrl.trimmingCharacters(in: .whitespacesAndNewlines)
+          guard let url = URL(string: trimmed),
+                let scheme = url.scheme?.lowercased(),
+                scheme == "http" || scheme == "https" else {
+            result(false)
+            return
+          }
+          DispatchQueue.main.async {
+            UIApplication.shared.open(url, options: [:]) { success in
+              result(success)
+            }
+          }
+        } else {
+          result(FlutterMethodNotImplemented)
+        }
+      }
+
       let linkChannel = FlutterMethodChannel(
         name: "kikite/deeplink",
         binaryMessenger: messenger

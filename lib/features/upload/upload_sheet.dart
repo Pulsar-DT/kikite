@@ -761,6 +761,7 @@ class _UploadDialogState extends ConsumerState<_UploadDialog> {
         } else if (!kIsWeb && item.filePath != null) {
           final file = File(item.filePath!);
           if (!await file.exists()) {
+            if (!mounted) break;
             setState(() {
               item.status = UploadQueueStatus.error;
               item.statusDetail = 'File does not exist';

@@ -13,7 +13,7 @@ class WebAudioVisualizer {
 
   void prepareMediaElements() {}
 
-  void detach() {}
+  void detach({bool closeContext = false}) {}
 
   void setEnabled(bool enabled, {required bool playing}) {}
 

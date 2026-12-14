@@ -85,10 +85,14 @@ class VisualizerPlugin(
         pendingPermissionResult = null
         pending?.success(granted)
 
-        if (granted && pendingSessionId >= 0) {
-            val sid = pendingSessionId
+        if (granted) {
+            if (pendingSessionId >= 0) {
+                val sid = pendingSessionId
+                pendingSessionId = -1
+                startVisualizer(sid)
+            }
+        } else {
             pendingSessionId = -1
-            startVisualizer(sid)
         }
     }
 
@@ -103,11 +107,17 @@ class VisualizerPlugin(
                 pendingPermissionResult?.success(false)
                 pendingPermissionResult = result
                 permissionRequestedOnce = true
-                ActivityCompat.requestPermissions(
-                    activity,
-                    arrayOf(Manifest.permission.RECORD_AUDIO),
-                    REQ_RECORD_AUDIO,
-                )
+                try {
+                    ActivityCompat.requestPermissions(
+                        activity,
+                        arrayOf(Manifest.permission.RECORD_AUDIO),
+                        REQ_RECORD_AUDIO,
+                    )
+                } catch (e: Throwable) {
+                    Log.w(TAG, "Failed to request RECORD_AUDIO permission: ${e.message}")
+                    pendingPermissionResult = null
+                    result.success(false)
+                }
             }
             "start" -> {
                 val sessionId = call.argument<Int>("sessionId") ?: 0
@@ -129,8 +139,11 @@ class VisualizerPlugin(
                     return
                 }
                 pendingSessionId = -1
-                val ok = startVisualizer(sessionId)
-                result.success(if (ok) "ok" else "error")
+                result.success(startVisualizer(sessionId))
+            }
+            "pause" -> {
+                pauseVisualizer()
+                result.success(null)
             }
             "stop" -> {
                 pendingSessionId = -1
@@ -151,64 +164,73 @@ class VisualizerPlugin(
 
     private fun attachVisualizerForSession(sessionId: Int): Visualizer {
         val v = Visualizer(sessionId)
-        v.enabled = false
-        val range = Visualizer.getCaptureSizeRange()
-        val minSize = if (range.isNotEmpty()) range[0] else 128
-        val maxSize = if (range.size >= 2) range[1] else 1024
-        val captureSize = maxSize.coerceAtMost(512).coerceAtLeast(minSize)
-        v.captureSize = captureSize
+        try {
+            v.enabled = false
+            val range = Visualizer.getCaptureSizeRange()
+            val minSize = if (range.isNotEmpty()) range[0] else 128
+            val maxSize = if (range.size >= 2) range[1] else 1024
+            val captureSize = maxSize.coerceAtMost(512).coerceAtLeast(minSize)
+            v.captureSize = captureSize
 
-        val rate = Visualizer.getMaxCaptureRate()
-        v.setDataCaptureListener(
-            object : Visualizer.OnDataCaptureListener {
-                override fun onWaveFormDataCapture(
-                    visualizer: Visualizer?,
-                    waveform: ByteArray?,
-                    samplingRate: Int,
-                ) {
-                    // FFT-only capture.
-                }
+            val rate = Visualizer.getMaxCaptureRate()
+            v.setDataCaptureListener(
+                object : Visualizer.OnDataCaptureListener {
+                    override fun onWaveFormDataCapture(
+                        visualizer: Visualizer?,
+                        waveform: ByteArray?,
+                        samplingRate: Int,
+                    ) {
+                        // FFT-only capture.
+                    }
 
-                override fun onFftDataCapture(
-                    visualizer: Visualizer?,
-                    fft: ByteArray?,
-                    samplingRate: Int,
-                ) {
-                    if (fft == null || fft.size < 4) return
-                    val sink = eventSink ?: return
-                    val now = SystemClock.elapsedRealtime()
-                    if (now - lastEmitMs < MIN_EMIT_INTERVAL_MS) return
-                    lastEmitMs = now
+                    override fun onFftDataCapture(
+                        visualizer: Visualizer?,
+                        fft: ByteArray?,
+                        samplingRate: Int,
+                    ) {
+                        if (fft == null || fft.size < 4) return
+                        val sink = eventSink ?: return
+                        val now = SystemClock.elapsedRealtime()
+                        if (now - lastEmitMs < MIN_EMIT_INTERVAL_MS) return
+                        lastEmitMs = now
 
-                    val bands = computeBandsFromAndroidFft(fft, samplingRate)
-                    mainHandler.post {
-                        eventSink?.let { currentSink ->
-                            if (currentSink === sink) {
-                                currentSink.success(bands)
+                        val bands = computeBandsFromAndroidFft(fft, samplingRate)
+                        mainHandler.post {
+                            eventSink?.let { currentSink ->
+                                if (currentSink === sink) {
+                                    currentSink.success(bands)
+                                }
                             }
                         }
                     }
-                }
-            },
-            rate,
-            false,
-            true,
-        )
-        v.enabled = true
-        return v
+                },
+                rate,
+                false,
+                true,
+            )
+            v.enabled = true
+            return v
+        } catch (t: Throwable) {
+            runCatching { v.enabled = false }
+            runCatching { v.release() }
+            throw t
+        }
     }
 
-    private fun startVisualizer(sessionId: Int): Boolean {
+    private fun startVisualizer(sessionId: Int): String {
         if (visualizer != null && activeSessionId == sessionId) {
-            return try {
+            try {
                 if (visualizer?.enabled != true) {
                     visualizer?.enabled = true
                 }
-                true
-            } catch (e: Throwable) {
-                Log.w(TAG, "Failed to re-enable Visualizer($sessionId): ${e.message}")
+                return "ok"
+            } catch (e: SecurityException) {
+                Log.w(TAG, "Visualizer($sessionId) re-enable SecurityException: ${e.message}")
                 stopVisualizer()
-                false
+                return "denied"
+            } catch (e: Throwable) {
+                Log.w(TAG, "Failed to re-enable Visualizer($sessionId), recreating: ${e.message}")
+                stopVisualizer()
             }
         }
 
@@ -220,17 +242,29 @@ class VisualizerPlugin(
                 val v = attachVisualizerForSession(candidate)
                 visualizer = v
                 activeSessionId = candidate
-                return true
+                return "ok"
             } catch (e: SecurityException) {
                 Log.w(TAG, "Visualizer($candidate) SecurityException: ${e.message}")
                 stopVisualizer()
-                return false
+                return "denied"
             } catch (e: RuntimeException) {
                 Log.w(TAG, "Visualizer($candidate) failed: ${e.message}")
                 stopVisualizer()
             }
         }
-        return false
+        return "error"
+    }
+
+    private fun pauseVisualizer() {
+        val v = visualizer ?: return
+        try {
+            if (v.enabled) {
+                v.enabled = false
+            }
+        } catch (e: RuntimeException) {
+            Log.w(TAG, "Failed to pause Visualizer($activeSessionId): ${e.message}")
+            stopVisualizer()
+        }
     }
 
     private fun stopVisualizer() {
@@ -318,12 +352,15 @@ class VisualizerPlugin(
         return bands
     }
 
-    fun dispose() {
+    fun dispose(clearChannelHandlers: Boolean = true) {
         stopVisualizer()
         pendingSessionId = -1
+        pendingPermissionResult?.success(false)
         pendingPermissionResult = null
         eventSink = null
-        methodChannel.setMethodCallHandler(null)
-        eventChannel.setStreamHandler(null)
+        if (clearChannelHandlers) {
+            methodChannel.setMethodCallHandler(null)
+            eventChannel.setStreamHandler(null)
+        }
     }
 }
