@@ -12,10 +12,10 @@ import '../mix/mix_engine.dart';
 
 /// Release Android `ContentProvider` authority registered in `AndroidManifest.xml`
 /// for proxying and caching Android Auto cover art.
-const String releaseAndroidAutoArtAuthority = 'com.kikite.kikite.media';
+const String releaseAndroidAutoArtAuthority = 'com.pulsar.kikite.media';
 
 /// Debug Android `ContentProvider` authority (`applicationIdSuffix = ".dev"`).
-const String debugAndroidAutoArtAuthority = 'com.kikite.kikite.dev.media';
+const String debugAndroidAutoArtAuthority = 'com.pulsar.kikite.dev.media';
 
 /// Default Android `ContentProvider` authority resolved for the current build mode.
 String get defaultAndroidAutoArtAuthority =>
@@ -25,7 +25,7 @@ String get defaultAndroidAutoArtAuthority =>
 /// (dynamic authority resolution and allowed server origin allowlisting).
 abstract final class AndroidMediaProviderBridge {
   static const MethodChannel _channel = MethodChannel(
-    'com.kikite.kikite/media_art',
+    'com.pulsar.kikite/media_art',
   );
 
   /// Resolves the active `MediaItemContentProvider` authority from Android,

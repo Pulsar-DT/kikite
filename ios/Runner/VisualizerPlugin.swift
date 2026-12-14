@@ -32,7 +32,7 @@ final class VisualizerPlugin: NSObject, FlutterStreamHandler {
   private var eventSink: FlutterEventSink?
 
   private let analysisQueue = DispatchQueue(
-    label: "com.kikite.kikite.visualizer.fft",
+    label: "com.pulsar.kikite.visualizer.fft",
     qos: .userInteractive
   )
   private var timer: DispatchSourceTimer?

@@ -5,6 +5,6 @@
 -keep class moe.shizuku.** { *; }
 -keep interface moe.shizuku.** { *; }
 
--keep class com.kikite.kikite.ShizukuInstallerService { *; }
--keep class com.kikite.kikite.IShizukuInstallerService { *; }
--keep class com.kikite.kikite.IShizukuInstallerService$** { *; }
+-keep class com.pulsar.kikite.ShizukuInstallerService { *; }
+-keep class com.pulsar.kikite.IShizukuInstallerService { *; }
+-keep class com.pulsar.kikite.IShizukuInstallerService$** { *; }

@@ -1,4 +1,4 @@
-package com.kikite.kikite
+package com.pulsar.kikite
 
 import android.app.Activity
 import android.app.PendingIntent
@@ -543,7 +543,7 @@ class AndroidUpdaterPlugin(
     companion object {
         private const val TAG = "KikiteUpdater"
         const val CHANNEL_NAME = "kikite/android_updater"
-        private const val ACTION_INSTALL_STATUS = "com.kikite.kikite.ACTION_APK_INSTALL_STATUS"
+        private const val ACTION_INSTALL_STATUS = "com.pulsar.kikite.ACTION_APK_INSTALL_STATUS"
         private const val SHIZUKU_PACKAGE_NAME = "moe.shizuku.privileged.api"
         private const val REQ_SHIZUKU_PERMISSION = 4109
         private const val REQ_SHIZUKU_PERMISSION_INLINE = 4110

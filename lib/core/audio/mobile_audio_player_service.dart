@@ -875,7 +875,7 @@ class MobileAudioPlayerService implements PlayerService {
       _sharedHandler = await asvc.AudioService.init(
         builder: KikiteMobileAudioHandler.new,
         config: const asvc.AudioServiceConfig(
-          androidNotificationChannelId: 'com.kikite.kikite.channel.audio',
+          androidNotificationChannelId: 'com.pulsar.kikite.channel.audio',
           androidNotificationChannelName: 'Kikite Playback',
           androidNotificationChannelDescription:
               'Media playback controls and lock screen controls',

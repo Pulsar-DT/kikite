@@ -68,7 +68,7 @@
             </intent-filter>
         </activity>
         <activity-alias
-            android:name="com.kikite.kikite.LauncherTeal"
+            android:name="com.pulsar.kikite.LauncherTeal"
             android:enabled="true"
             android:exported="true"
             android:icon="@mipmap/ic_launcher"
@@ -80,7 +80,7 @@
             </intent-filter>
         </activity-alias>
         <activity-alias
-            android:name="com.kikite.kikite.LauncherGreen"
+            android:name="com.pulsar.kikite.LauncherGreen"
             android:enabled="false"
             android:exported="true"
             android:icon="@mipmap/ic_launcher_green"
@@ -92,7 +92,7 @@
             </intent-filter>
         </activity-alias>
         <activity-alias
-            android:name="com.kikite.kikite.LauncherBlue"
+            android:name="com.pulsar.kikite.LauncherBlue"
             android:enabled="false"
             android:exported="true"
             android:icon="@mipmap/ic_launcher_blue"
@@ -104,7 +104,7 @@
             </intent-filter>
         </activity-alias>
         <activity-alias
-            android:name="com.kikite.kikite.LauncherPurple"
+            android:name="com.pulsar.kikite.LauncherPurple"
             android:enabled="false"
             android:exported="true"
             android:icon="@mipmap/ic_launcher_purple"
@@ -116,7 +116,7 @@
             </intent-filter>
         </activity-alias>
         <activity-alias
-            android:name="com.kikite.kikite.LauncherOrange"
+            android:name="com.pulsar.kikite.LauncherOrange"
             android:enabled="false"
             android:exported="true"
             android:icon="@mipmap/ic_launcher_orange"
@@ -128,7 +128,7 @@
             </intent-filter>
         </activity-alias>
         <activity-alias
-            android:name="com.kikite.kikite.LauncherPink"
+            android:name="com.pulsar.kikite.LauncherPink"
             android:enabled="false"
             android:exported="true"
             android:icon="@mipmap/ic_launcher_pink"

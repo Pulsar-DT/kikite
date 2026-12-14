@@ -179,6 +179,15 @@ Win32Window::MessageHandler(HWND hwnd,
                             WPARAM const wparam,
                             LPARAM const lparam) noexcept {
   switch (message) {
+    case WM_NCACTIVATE: {
+      if (frameless_ && !fullscreen_) {
+        // Prevent Windows from repainting the native non-client title bar /
+        // border when the frameless window gains or loses focus.
+        return TRUE;
+      }
+      break;
+    }
+
     case WM_NCCALCSIZE: {
       if (wparam == TRUE && frameless_ && !fullscreen_) {
         if (IsZoomed(hwnd)) {
@@ -269,6 +278,11 @@ Win32Window::MessageHandler(HWND hwnd,
 }
 
 void Win32Window::Destroy() {
+  if (child_content_ != nullptr && child_orig_wndproc_ != nullptr) {
+    SetWindowLongPtr(child_content_, GWLP_WNDPROC,
+                     reinterpret_cast<LONG_PTR>(child_orig_wndproc_));
+    child_orig_wndproc_ = nullptr;
+  }
   OnDestroy();
 
   if (window_handle_) {
@@ -285,9 +299,47 @@ Win32Window* Win32Window::GetThisFromHandle(HWND const window) noexcept {
       GetWindowLongPtr(window, GWLP_USERDATA));
 }
 
+// static
+LRESULT CALLBACK Win32Window::ChildWndProc(HWND const window,
+                                           UINT const message,
+                                           WPARAM const wparam,
+                                           LPARAM const lparam) noexcept {
+  HWND parent = GetParent(window);
+  Win32Window* that = parent != nullptr ? GetThisFromHandle(parent) : nullptr;
+  if (message == WM_NCHITTEST && that != nullptr && that->frameless_ &&
+      !that->fullscreen_ && !IsZoomed(parent)) {
+    RECT rect;
+    GetWindowRect(parent, &rect);
+    const int x = static_cast<short>(LOWORD(lparam));
+    const int y = static_cast<short>(HIWORD(lparam));
+    const UINT dpi = GetDpiForWindow(parent);
+    const int border =
+        MulDiv(6, dpi != 0 ? static_cast<int>(dpi) : 96, 96);
+    if (x < rect.left + border || x > rect.right - border ||
+        y < rect.top + border || y > rect.bottom - border) {
+      return HTTRANSPARENT;
+    }
+  }
+  if (that != nullptr && that->child_orig_wndproc_ != nullptr) {
+    return CallWindowProc(that->child_orig_wndproc_, window, message, wparam,
+                          lparam);
+  }
+  return DefWindowProc(window, message, wparam, lparam);
+}
+
 void Win32Window::SetChildContent(HWND content) {
+  if (child_content_ != nullptr && child_orig_wndproc_ != nullptr) {
+    SetWindowLongPtr(child_content_, GWLP_WNDPROC,
+                     reinterpret_cast<LONG_PTR>(child_orig_wndproc_));
+    child_orig_wndproc_ = nullptr;
+  }
   child_content_ = content;
   SetParent(content, window_handle_);
+  if (content != nullptr) {
+    child_orig_wndproc_ = reinterpret_cast<WNDPROC>(SetWindowLongPtr(
+        content, GWLP_WNDPROC,
+        reinterpret_cast<LONG_PTR>(Win32Window::ChildWndProc)));
+  }
   RECT frame = GetClientArea();
 
   MoveWindow(content, frame.left, frame.top, frame.right - frame.left,
@@ -317,9 +369,13 @@ void Win32Window::SetFrameless(bool frameless) {
   frameless_ = frameless;
   if (window_handle_ != nullptr && !fullscreen_) {
     // Keep a 1px bottom DWM frame margin when frameless so Windows 11 keeps
-    // rounded corners and drop shadow without rendering the OS title bar.
+    // drop shadow without rendering the OS title bar, and preserve rounded
+    // corners explicitly via DWMWA_WINDOW_CORNER_PREFERENCE (33).
     MARGINS margins = frameless ? MARGINS{0, 0, 0, 1} : MARGINS{0, 0, 0, 0};
     DwmExtendFrameIntoClientArea(window_handle_, &margins);
+    const DWORD corner_pref = 2;  // DWMWCP_ROUND
+    DwmSetWindowAttribute(window_handle_, 33, &corner_pref,
+                          sizeof(corner_pref));
     SetWindowPos(window_handle_, nullptr, 0, 0, 0, 0,
                  SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_FRAMECHANGED |
                      SWP_DRAWFRAME);

@@ -1,4 +1,4 @@
-package com.kikite.kikite
+package com.pulsar.kikite
 
 import android.Manifest
 import android.app.Activity

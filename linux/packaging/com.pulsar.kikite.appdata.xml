@@ -1,11 +1,11 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <component type="desktop-application">
-  <id>com.kikite.kikite</id>
+  <id>com.pulsar.kikite</id>
   <name>Kikite</name>
   <summary>Unified OpenSubsonic &amp; Onzoku music player</summary>
   <metadata_license>FSFAP</metadata_license>
   <project_license>MIT</project_license>
-  <launchable type="desktop-id">com.kikite.kikite.desktop</launchable>
+  <launchable type="desktop-id">com.pulsar.kikite.desktop</launchable>
   <url type="homepage">https://github.com/Pulsar-DT/kikite</url>
   <url type="bugtracker">https://github.com/Pulsar-DT/kikite/issues</url>
   <developer id="io.github.pulsar-dt">

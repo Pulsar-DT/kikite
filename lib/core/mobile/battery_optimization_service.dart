@@ -9,7 +9,7 @@ class BatteryOptimizationService {
   BatteryOptimizationService._();
 
   static const MethodChannel _channel = MethodChannel(
-    'com.kikite.kikite/battery',
+    'com.pulsar.kikite/battery',
   );
 
   /// Returns `true` when battery optimizations are already disabled for the

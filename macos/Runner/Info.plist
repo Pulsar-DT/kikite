@@ -26,7 +26,7 @@
 			<key>CFBundleTypeRole</key>
 			<string>Editor</string>
 			<key>CFBundleURLName</key>
-			<string>com.kikite.kikite</string>
+			<string>com.pulsar.kikite</string>
 			<key>CFBundleURLSchemes</key>
 			<array>
 				<string>kikite</string>

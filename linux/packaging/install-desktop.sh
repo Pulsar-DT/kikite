@@ -60,7 +60,7 @@ Keywords=music;audio;subsonic;opensubsonic;onzoku;player;
 Terminal=false
 StartupNotify=true
 SingleMainWindow=true
-StartupWMClass=com.kikite.kikite
+StartupWMClass=com.pulsar.kikite
 MimeType=x-scheme-handler/kikite;x-scheme-handler/kikitedev;x-scheme-handler/onzoku;x-scheme-handler/onzokudev;
 EOF
 

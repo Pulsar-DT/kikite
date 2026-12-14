@@ -65,7 +65,7 @@ flutter test
 
 - **Version embedding:** Always pass `--dart-define=KIKITE_VERSION=x.y.z` for release builds (read by `lib/core/version.dart`).
 - **Android:**
-  - Debug builds install side-by-side with release (`com.kikite.kikite.dev`, deep link scheme `kikitedev://`).
+  - Debug builds install side-by-side with release (`com.pulsar.kikite.dev`, deep link scheme `kikitedev://`).
   - Release builds enforce release signing (`android/key.properties` / keystore). For local unsigned release verification, pass `-PkikiteAllowDebugReleaseSigning=true` to Gradle (or `flutter build apk --release` with that Gradle property).
   - Headless Linux Android emulator requires `-gpu swiftshader_indirect`.
 - **iOS:**

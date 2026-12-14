@@ -117,8 +117,12 @@ class MediaKitPlayerService implements PlayerService {
   bool _visualizerEnabled = false;
   bool _pollingVisualizer = false;
   Timer? _visualizerTimer;
+  static const Duration _maxInterpLead = Duration(milliseconds: 500);
+
   bool _playing = false;
   bool _buffering = false;
+  bool _awaitingTrackLoad = false;
+  bool _lastEmittedBuffering = false;
   Timer? _positionInterpTimer;
   final Stopwatch _positionInterpClock = Stopwatch();
   Duration _positionAnchor = Duration.zero;
@@ -510,12 +514,25 @@ class MediaKitPlayerService implements PlayerService {
     return pos;
   }
 
+  bool get _effectiveBuffering => _buffering || (_playing && _awaitingTrackLoad);
+
+  void _emitBufferingState() {
+    final effective = _effectiveBuffering;
+    if (effective == _lastEmittedBuffering) return;
+    _lastEmittedBuffering = effective;
+    if (!_bufferingController.isClosed) {
+      _bufferingController.add(effective);
+    }
+  }
+
   Duration _currentInterpolatedPosition() {
-    if (!_playing || _buffering || !_positionInterpClock.isRunning) {
+    if (!_playing || _effectiveBuffering || !_positionInterpClock.isRunning) {
       return _clampTrackPosition(_positionAnchor);
     }
     final elapsedUs =
-        (_positionInterpClock.elapsedMicroseconds * _playbackSpeed).round();
+        (_positionInterpClock.elapsedMicroseconds * _playbackSpeed)
+            .round()
+            .clamp(0, _maxInterpLead.inMicroseconds);
     return _clampTrackPosition(
       _positionAnchor + Duration(microseconds: elapsedUs),
     );
@@ -524,7 +541,7 @@ class MediaKitPlayerService implements PlayerService {
   void _anchorPosition(Duration pos, {bool resetLastEmitted = false}) {
     _positionAnchor = _clampTrackPosition(pos);
     _positionInterpClock.reset();
-    if (_playing && !_buffering) {
+    if (_playing && !_effectiveBuffering) {
       _positionInterpClock.start();
     } else {
       _positionInterpClock.stop();
@@ -537,7 +554,7 @@ class MediaKitPlayerService implements PlayerService {
   void _syncPositionInterpTimer() {
     final shouldRun =
         _playing &&
-        !_buffering &&
+        !_effectiveBuffering &&
         !_suppressStreamEvents &&
         !_positionController.isClosed;
     if (shouldRun) {
@@ -565,8 +582,8 @@ class MediaKitPlayerService implements PlayerService {
     if (_suppressStreamEvents ||
         _positionController.isClosed ||
         !_playing ||
-        _buffering) {
-      if (!_playing || _buffering) {
+        _effectiveBuffering) {
+      if (!_playing || _effectiveBuffering) {
         _stopPositionInterpTimer();
       }
       return;
@@ -589,6 +606,8 @@ class MediaKitPlayerService implements PlayerService {
 
     _playing = target.state.playing;
     _buffering = target.state.buffering;
+    _awaitingTrackLoad = false;
+    _lastEmittedBuffering = _effectiveBuffering;
     _pendingSeek = true;
     _anchorPosition(
       target.state.position + _activeStartOffset,
@@ -609,6 +628,8 @@ class MediaKitPlayerService implements PlayerService {
             playlist.medias.isNotEmpty) {
           _lastLoggedPlaylistIndex = playlist.index;
           _stopPositionInterpTimer();
+          _awaitingTrackLoad = true;
+          _emitBufferingState();
           _pendingSeek = true;
           _anchorPosition(_activeStartOffset, resetLastEmitted: true);
           _logInfo(
@@ -628,12 +649,15 @@ class MediaKitPlayerService implements PlayerService {
     _subs.add(
       target.stream.playing.listen((v) {
         _playing = v;
-        if (v) {
+        _emitBufferingState();
+        if (v && !_effectiveBuffering) {
           _anchorPosition(_player.state.position + _activeStartOffset);
           _syncPositionInterpTimer();
         } else {
           _stopPositionInterpTimer();
-          _lastEmittedPosition = null;
+          if (!v) {
+            _lastEmittedPosition = null;
+          }
         }
         if (!_playingController.isClosed) _playingController.add(v);
         if (kIsWeb) {
@@ -656,8 +680,12 @@ class MediaKitPlayerService implements PlayerService {
     _subs.add(
       target.stream.position.listen((pos) {
         if (_suppressStreamEvents || _positionController.isClosed) return;
+        if (_awaitingTrackLoad && pos > Duration.zero) {
+          _awaitingTrackLoad = false;
+          _emitBufferingState();
+        }
         final nextPos = _clampTrackPosition(pos + _activeStartOffset);
-        final allowBackwards = _pendingSeek || !_playing || _buffering;
+        final allowBackwards = _pendingSeek || !_playing || _effectiveBuffering;
         _pendingSeek = false;
         final last = _lastEmittedPosition;
         final isMinorBackwardsJitter =
@@ -666,7 +694,7 @@ class MediaKitPlayerService implements PlayerService {
             nextPos < last &&
             (last - nextPos) < _backwardsJitterThreshold;
         _anchorPosition(nextPos);
-        if (_playing && !_buffering) {
+        if (_playing && !_effectiveBuffering) {
           _syncPositionInterpTimer();
         }
         if (!isMinorBackwardsJitter) {
@@ -694,20 +722,22 @@ class MediaKitPlayerService implements PlayerService {
     _subs.add(
       target.stream.buffering.listen((v) {
         _buffering = v;
-        if (v) {
+        _emitBufferingState();
+        if (_effectiveBuffering) {
           _stopPositionInterpTimer();
           _lastEmittedPosition = null;
         } else {
           _anchorPosition(_player.state.position + _activeStartOffset);
           _syncPositionInterpTimer();
         }
-        if (!_bufferingController.isClosed) _bufferingController.add(v);
       }),
     );
     _subs.add(
       target.stream.completed.listen((v) {
         if (v) {
           _stopPositionInterpTimer();
+          _awaitingTrackLoad = false;
+          _emitBufferingState();
         }
         if (!_completedController.isClosed) _completedController.add(v);
       }),
@@ -841,7 +871,7 @@ class MediaKitPlayerService implements PlayerService {
   Duration get buffer => _player.state.buffer + _activeStartOffset;
 
   @override
-  bool get buffering => _player.state.buffering;
+  bool get buffering => _effectiveBuffering;
 
   @override
   int get currentIndex => _player.state.playlist.index;
@@ -878,6 +908,8 @@ class MediaKitPlayerService implements PlayerService {
       _stopPositionInterpTimer();
       _playing = false;
       _buffering = false;
+      _awaitingTrackLoad = false;
+      _emitBufferingState();
       _pendingSeek = true;
       _positionAnchor = Duration.zero;
       _lastEmittedPosition = null;
@@ -888,6 +920,8 @@ class MediaKitPlayerService implements PlayerService {
       return;
     }
     _stopPositionInterpTimer();
+    _awaitingTrackLoad = true;
+    _emitBufferingState();
     _pendingSeek = true;
     _lastEmittedPosition = null;
     final safeIdx = initialIndex.clamp(0, sources.length - 1);
@@ -1404,6 +1438,8 @@ class MediaKitPlayerService implements PlayerService {
       _stopPositionInterpTimer();
       _playing = false;
       _buffering = false;
+      _awaitingTrackLoad = false;
+      _emitBufferingState();
       _pendingSeek = true;
       _positionAnchor = Duration.zero;
       _lastEmittedPosition = null;

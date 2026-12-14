@@ -95,6 +95,13 @@ class Win32Window {
   // Retrieves a class instance pointer for |window|
   static Win32Window* GetThisFromHandle(HWND const window) noexcept;
 
+  // Subclass proc on |child_content_| so resize-border WM_NCHITTEST reaches
+  // the top-level frameless window.
+  static LRESULT CALLBACK ChildWndProc(HWND const window,
+                                       UINT const message,
+                                       WPARAM const wparam,
+                                       LPARAM const lparam) noexcept;
+
   // Update the window frame's theme to match the system theme.
   static void UpdateTheme(HWND const window);
 
@@ -105,6 +112,7 @@ class Win32Window {
 
   // window handle for hosted content.
   HWND child_content_ = nullptr;
+  WNDPROC child_orig_wndproc_ = nullptr;
 
   bool frameless_ = false;
   bool fullscreen_ = false;

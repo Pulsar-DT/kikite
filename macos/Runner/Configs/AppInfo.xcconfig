@@ -8,7 +8,7 @@
 PRODUCT_NAME = Kikite
 
 // The application's bundle identifier
-PRODUCT_BUNDLE_IDENTIFIER = com.kikite.kikite
+PRODUCT_BUNDLE_IDENTIFIER = com.pulsar.kikite
 
 // The copyright displayed in application information
 PRODUCT_COPYRIGHT = Copyright © 2026 com.kikite. All rights reserved.

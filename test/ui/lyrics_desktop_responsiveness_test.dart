@@ -7,6 +7,8 @@ import 'package:kikite/app/providers.dart';
 import 'package:kikite/core/api/subsonic_models.dart' hide Playlist;
 import 'package:kikite/core/audio/media_kit_player_service.dart';
 import 'package:kikite/core/audio/playback_controller.dart';
+import 'package:kikite/core/audio/playback_quality.dart';
+import 'package:kikite/core/audio/player_service.dart';
 import 'package:kikite/core/audio/queue_engine.dart';
 import 'package:kikite/core/theme/app_theme.dart';
 import 'package:kikite/core/theme/tokens.dart';
@@ -135,6 +137,14 @@ class _FakePlayer implements Player {
   void emitPosition(Duration pos) {
     _state = _state.copyWith(position: pos);
     _stream.positionCtrl.add(pos);
+  }
+
+  @override
+  Future<void> open(Playable playable, {bool play = true}) async {}
+
+  @override
+  Future<void> setVolume(double volume) async {
+    _state = _state.copyWith(volume: volume);
   }
 
   @override
@@ -464,6 +474,66 @@ void main() {
         await service.seek(const Duration(seconds: 2));
         await Future<void>.delayed(const Duration(milliseconds: 10));
         expect(emitted.last, const Duration(seconds: 2));
+      },
+    );
+
+    test(
+      'does not fake-advance position after loadQueue until real mpv audio progress arrives',
+      () async {
+        final fakePlayer = _FakePlayer(duration: const Duration(seconds: 180));
+        final service = MediaKitPlayerService(player: fakePlayer);
+        addTearDown(service.dispose);
+
+        final emittedPositions = <Duration>[];
+        final emittedBuffering = <bool>[];
+        final posSub = service.positionStream.listen(emittedPositions.add);
+        final bufSub = service.bufferingStream.listen(emittedBuffering.add);
+        addTearDown(posSub.cancel);
+        addTearDown(bufSub.cancel);
+
+        await service.openPlaylist(
+          [
+            PlaybackTrackSource(
+              uid: 'u1',
+              track: _testTrack(),
+              uri: 'http://127.0.0.1:4500/rest/stream?id=t1',
+              quality: const ResolvedQuality(
+                source: PlaybackSource.stream,
+                effectiveFormat: 'flac',
+                effectiveBitrate: 0,
+                requestFormat: 'raw',
+                requestMaxBitRate: 0,
+              ),
+            ),
+          ],
+          play: true,
+        );
+
+        // mpv emits playing=true immediately on open while still probing a
+        // large lossless FLAC stream (position is still 0).
+        fakePlayer.emitPlaying(true);
+        fakePlayer.emitPosition(Duration.zero);
+
+        await Future<void>.delayed(const Duration(milliseconds: 160));
+        // Must report buffering and must NOT fake-advance position past 0.
+        expect(service.buffering, isTrue);
+        expect(emittedBuffering.last, isTrue);
+        expect(
+          emittedPositions.every((d) => d == Duration.zero),
+          isTrue,
+          reason: 'Should not interpolate before real mpv position > 0 arrives',
+        );
+
+        // Once mpv decodes audio and emits real position > 0, buffering clears
+        // and interpolation resumes smoothly.
+        fakePlayer.emitPosition(const Duration(milliseconds: 60));
+        await Future<void>.delayed(const Duration(milliseconds: 120));
+        expect(service.buffering, isFalse);
+        expect(emittedBuffering.last, isFalse);
+        expect(
+          emittedPositions.last,
+          greaterThan(const Duration(milliseconds: 100)),
+        );
       },
     );
   });

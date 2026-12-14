@@ -1,4 +1,4 @@
-package com.kikite.kikite
+package com.pulsar.kikite
 
 import android.Manifest
 import android.annotation.SuppressLint
@@ -28,10 +28,10 @@ import java.util.WeakHashMap
 class MainActivity : AudioServiceActivity() {
     private val deepLinkChannel = "kikite/deeplink"
     private val appIconChannel = "kikite/app_icon"
-    private val castPermissionsChannel = "com.kikite.kikite/cast_permissions"
-    private val mediaArtChannel = "com.kikite.kikite/media_art"
+    private val castPermissionsChannel = "com.pulsar.kikite/cast_permissions"
+    private val mediaArtChannel = "com.pulsar.kikite/media_art"
     private val deviceInfoChannel = "kikite/device_info"
-    private val batteryChannel = "com.kikite.kikite/battery"
+    private val batteryChannel = "com.pulsar.kikite/battery"
     private val reqNearbyWifiDevices = 4102
     private var methodChannel: MethodChannel? = null
     private var storageFolderPlugin: StorageFolderPlugin? = null
@@ -43,12 +43,12 @@ class MainActivity : AudioServiceActivity() {
     private var pendingNearbyWifiResult: MethodChannel.Result? = null
 
     private val launcherAliases = mapOf(
-        "teal" to "com.kikite.kikite.LauncherTeal",
-        "green" to "com.kikite.kikite.LauncherGreen",
-        "blue" to "com.kikite.kikite.LauncherBlue",
-        "purple" to "com.kikite.kikite.LauncherPurple",
-        "orange" to "com.kikite.kikite.LauncherOrange",
-        "pink" to "com.kikite.kikite.LauncherPink",
+        "teal" to "com.pulsar.kikite.LauncherTeal",
+        "green" to "com.pulsar.kikite.LauncherGreen",
+        "blue" to "com.pulsar.kikite.LauncherBlue",
+        "purple" to "com.pulsar.kikite.LauncherPurple",
+        "orange" to "com.pulsar.kikite.LauncherOrange",
+        "pink" to "com.pulsar.kikite.LauncherPink",
     )
 
     override fun onCreate(savedInstanceState: Bundle?) {

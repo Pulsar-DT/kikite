@@ -307,7 +307,7 @@ DownloadsState _makeOfflineDownloadsState() {
       track1.id: OfflineTrackEntry(
         track: track1,
         status: DownloadTaskStatus.completed,
-        localPath: '/data/user/0/com.kikite.kikite/files/dl-t1.opus',
+        localPath: '/data/user/0/com.pulsar.kikite/files/dl-t1.opus',
         coverPath: null,
         lyricsJson: null,
         qualityPreset: 'high',
@@ -322,7 +322,7 @@ DownloadsState _makeOfflineDownloadsState() {
       track2.id: OfflineTrackEntry(
         track: track2,
         status: DownloadTaskStatus.completed,
-        localPath: '/data/user/0/com.kikite.kikite/files/dl-t2.opus',
+        localPath: '/data/user/0/com.pulsar.kikite/files/dl-t2.opus',
         coverPath: null,
         lyricsJson: null,
         qualityPreset: 'high',
@@ -383,23 +383,23 @@ void main() {
       );
       final converted = buildAndroidAutoArtUri(
         raw,
-        authority: 'com.kikite.kikite.dev.media',
+        authority: 'com.pulsar.kikite.dev.media',
       );
       expect(converted, isNotNull);
       expect(converted!.scheme, 'content');
-      expect(converted.host, 'com.kikite.kikite.dev.media');
+      expect(converted.host, 'com.pulsar.kikite.dev.media');
       expect(converted.path, '/rest/getCoverArt.view');
       expect(converted.query, 'id=al-2');
       expect(converted.fragment, 'https://music.example.com');
     });
 
     test('converts file:// URI to content:// URI without fragment', () {
-      final raw = Uri.file('/data/user/0/com.kikite.kikite/cache/cover.jpg');
+      final raw = Uri.file('/data/user/0/com.pulsar.kikite/cache/cover.jpg');
       final converted = buildAndroidAutoArtUri(raw);
       expect(converted, isNotNull);
       expect(converted!.scheme, 'content');
       expect(converted.host, defaultAndroidAutoArtAuthority);
-      expect(converted.path, '/data/user/0/com.kikite.kikite/cache/cover.jpg');
+      expect(converted.path, '/data/user/0/com.pulsar.kikite/cache/cover.jpg');
       expect(converted.hasFragment, isFalse);
     });
   });

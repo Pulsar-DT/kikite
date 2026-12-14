@@ -33,7 +33,7 @@ val allowDebugReleaseSigning =
         ?.equals("true", ignoreCase = true) == true
 
 android {
-    namespace = "com.kikite.kikite"
+    namespace = "com.pulsar.kikite"
     compileSdk = 37
     ndkVersion = flutter.ndkVersion
 
@@ -47,7 +47,7 @@ android {
     }
 
     defaultConfig {
-        applicationId = "com.kikite.kikite"
+        applicationId = "com.pulsar.kikite"
         // You can update the following values to match your application needs.
         // For more information, see: https://flutter.dev/to/review-gradle-config.
         minSdk = flutter.minSdkVersion

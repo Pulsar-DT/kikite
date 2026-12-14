@@ -25,7 +25,7 @@ class MobileCastBridge implements CastBridge {
       StreamController<CastMediaStatusSnapshot?>.broadcast();
 
   static const MethodChannel _permissionsChannel = MethodChannel(
-    'com.kikite.kikite/cast_permissions',
+    'com.pulsar.kikite/cast_permissions',
   );
   static const Duration _connectTimeout = Duration(seconds: 15);
 
