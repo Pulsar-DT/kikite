@@ -15,14 +15,13 @@ env:
 
 jobs:
   analyze_and_test:
-    runs-on: ubuntu-latest
+    runs-on: [self-hosted, macOS, ARM64]
     steps:
       - uses: actions/checkout@v7
       - uses: subosito/flutter-action@v2
         with:
           flutter-version: ${{ env.FLUTTER_VERSION }}
           channel: stable
-          cache: true
       - run: flutter pub get
       - run: flutter analyze
       - run: flutter test

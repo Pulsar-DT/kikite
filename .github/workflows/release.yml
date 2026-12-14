@@ -41,33 +41,34 @@ jobs:
           echo "tag=v$ver" >> "$GITHUB_OUTPUT"
 
   analyze_and_test:
-    runs-on: ubuntu-latest
+    runs-on: [self-hosted, macOS, ARM64]
     steps:
       - uses: actions/checkout@v7
       - uses: subosito/flutter-action@v2
         with:
           flutter-version: ${{ env.FLUTTER_VERSION }}
           channel: stable
-          cache: true
       - run: flutter pub get
       - run: flutter analyze
       - run: flutter test
 
   build_android:
     needs: [meta]
-    runs-on: ubuntu-latest
+    runs-on: [self-hosted, macOS, ARM64]
+    env:
+      JAVA_HOME: /opt/homebrew/opt/openjdk@21/libexec/openjdk.jdk/Contents/Home
+      ANDROID_HOME: /opt/homebrew/share/android-commandlinetools
     steps:
       - uses: actions/checkout@v7
-      - uses: actions/setup-java@v6
-        with:
-          distribution: temurin
-          java-version: "21"
-          cache: gradle
+      - name: Configure JDK and Android SDK paths
+        run: |
+          echo "$JAVA_HOME/bin" >> "$GITHUB_PATH"
+          echo "$ANDROID_HOME/platform-tools" >> "$GITHUB_PATH"
+          echo "$ANDROID_HOME/cmdline-tools/latest/bin" >> "$GITHUB_PATH"
       - uses: subosito/flutter-action@v2
         with:
           flutter-version: ${{ env.FLUTTER_VERSION }}
           channel: stable
-          cache: true
       - run: flutter pub get
       - name: Configure Android signing
         env:
@@ -264,14 +265,13 @@ jobs:
 
   build_web:
     needs: [meta]
-    runs-on: ubuntu-latest
+    runs-on: [self-hosted, macOS, ARM64]
     steps:
       - uses: actions/checkout@v7
       - uses: subosito/flutter-action@v2
         with:
           flutter-version: ${{ env.FLUTTER_VERSION }}
           channel: stable
-          cache: true
       - run: flutter pub get
       - run: |
           ver="${{ needs.meta.outputs.version }}"
