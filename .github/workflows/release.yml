@@ -226,9 +226,11 @@ jobs:
           cp assets/icons/kikite.png "build/linux/${{ matrix.bundle_arch }}/release/bundle/kikite.png"
           tar -czf "dist/kikite-v${ver}-linux-${{ matrix.arch }}.tar.gz" -C "build/linux/${{ matrix.bundle_arch }}/release/bundle" .
           rm -rf Kikite.AppDir
-          mkdir -p Kikite.AppDir/usr/bin Kikite.AppDir/usr/share/metainfo
+          mkdir -p Kikite.AppDir/usr/bin Kikite.AppDir/usr/share/applications Kikite.AppDir/usr/share/metainfo
           cp -r "build/linux/${{ matrix.bundle_arch }}/release/bundle/"* Kikite.AppDir/usr/bin/
-          cp linux/packaging/kikite.appdata.xml Kikite.AppDir/usr/share/metainfo/kikite.appdata.xml
+          release_date="$(date -u +%Y-%m-%d)"
+          sed "s|</component>|  <releases>\n    <release version=\"${ver}\" date=\"${release_date}\" />\n  </releases>\n</component>|" \
+            linux/packaging/com.kikite.kikite.appdata.xml > Kikite.AppDir/usr/share/metainfo/com.kikite.kikite.appdata.xml
           cat << 'EOF' > Kikite.AppDir/AppRun
           #!/bin/sh
           HERE="$(dirname "$(readlink -f "$0")")"
@@ -236,7 +238,8 @@ jobs:
           exec "$HERE/usr/bin/kikite" "$@"
           EOF
           chmod +x Kikite.AppDir/AppRun
-          cp linux/packaging/kikite.desktop Kikite.AppDir/kikite.desktop
+          cp linux/packaging/kikite.desktop Kikite.AppDir/com.kikite.kikite.desktop
+          cp linux/packaging/kikite.desktop Kikite.AppDir/usr/share/applications/com.kikite.kikite.desktop
           cp assets/icons/kikite-github-icon.svg Kikite.AppDir/kikite.svg
           cp assets/icons/kikite.png Kikite.AppDir/kikite.png
           cp assets/icons/kikite.png Kikite.AppDir/.DirIcon
