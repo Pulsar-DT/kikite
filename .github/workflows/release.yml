@@ -51,13 +51,14 @@ jobs:
           echo "build_number=$build_num" >> "$GITHUB_OUTPUT"
 
   analyze_and_test:
-    runs-on: [self-hosted, macOS, ARM64]
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
       - uses: subosito/flutter-action@v2
         with:
           flutter-version: ${{ env.FLUTTER_VERSION }}
           channel: stable
+          cache: true
       - run: flutter pub get
       - run: flutter analyze
       - run: flutter test
@@ -100,7 +101,7 @@ jobs:
           ver="${{ needs.meta.outputs.version }}"
           build_num="${{ needs.meta.outputs.build_number }}"
           export GRADLE_OPTS="-Dorg.gradle.daemon=false -Dorg.gradle.parallel=true -Dorg.gradle.caching=true -Xmx4g"
-          flutter build apk --release --split-per-abi --target-platform android-arm64,android-arm --build-name="$ver" --build-number="$build_num" --dart-define=KIKITE_VERSION="$ver"
+          flutter build apk --release --no-pub --split-per-abi --target-platform android-arm64,android-arm --build-name="$ver" --build-number="$build_num" --dart-define=KIKITE_VERSION="$ver"
           mkdir -p dist
           cp build/app/outputs/flutter-apk/app-arm64-v8a-release.apk "dist/kikite-v${ver}-android-arm64.apk"
           cp build/app/outputs/flutter-apk/app-armeabi-v7a-release.apk "dist/kikite-v${ver}-android-armv7.apk"
@@ -108,6 +109,7 @@ jobs:
         with:
           name: dist-android
           path: dist/*
+          compression-level: 0
 
   build_ios:
     needs: [meta]
@@ -124,7 +126,7 @@ jobs:
       - run: |
           ver="${{ needs.meta.outputs.version }}"
           build_num="${{ needs.meta.outputs.build_number }}"
-          flutter build ios --release --no-codesign --build-name="$ver" --build-number="$build_num" --dart-define=KIKITE_VERSION="$ver"
+          flutter build ios --release --no-pub --no-codesign --build-name="$ver" --build-number="$build_num" --dart-define=KIKITE_VERSION="$ver"
           mkdir -p dist Payload
           cp -R build/ios/iphoneos/Runner.app Payload/Runner.app
           zip -qry "dist/kikite-v${ver}-ios-unsigned.ipa" Payload
@@ -133,6 +135,7 @@ jobs:
         with:
           name: dist-ios
           path: dist/*
+          compression-level: 0
 
   build_macos:
     needs: [meta]
@@ -147,7 +150,7 @@ jobs:
       - run: |
           ver="${{ needs.meta.outputs.version }}"
           build_num="${{ needs.meta.outputs.build_number }}"
-          flutter build macos --release --build-name="$ver" --build-number="$build_num" --dart-define=KIKITE_VERSION="$ver"
+          flutter build macos --release --no-pub --build-name="$ver" --build-number="$build_num" --dart-define=KIKITE_VERSION="$ver"
           mkdir -p dist
           (cd build/macos/Build/Products/Release && zip -qry "$GITHUB_WORKSPACE/dist/kikite-v${ver}-macos.zip" Kikite.app)
           STAGE="$RUNNER_TEMP/dmg-stage"
@@ -161,6 +164,7 @@ jobs:
         with:
           name: dist-macos
           path: dist/*
+          compression-level: 0
 
   build_linux:
     needs: [meta]
@@ -183,7 +187,7 @@ jobs:
       - uses: actions/checkout@v7
       - run: |
           sudo apt-get update
-          sudo apt-get install -y clang cmake ninja-build pkg-config libgtk-3-dev libsqlite3-dev libmpv-dev mpv
+          sudo apt-get install -y --no-install-recommends clang cmake ninja-build pkg-config libgtk-3-dev libsqlite3-dev libmpv-dev mpv
       - uses: subosito/flutter-action@v2
         if: matrix.arch == 'x64'
         with:
@@ -192,7 +196,7 @@ jobs:
           cache: true
       - name: Cache Flutter (Linux ARM64)
         if: matrix.arch == 'arm64'
-        uses: actions/cache@v4
+        uses: actions/cache@v5
         with:
           path: |
             ~/flutter
@@ -213,7 +217,7 @@ jobs:
       - run: |
           ver="${{ needs.meta.outputs.version }}"
           build_num="${{ needs.meta.outputs.build_number }}"
-          flutter build linux --release --build-name="$ver" --build-number="$build_num" --dart-define=KIKITE_VERSION="$ver"
+          flutter build linux --release --no-pub --build-name="$ver" --build-number="$build_num" --dart-define=KIKITE_VERSION="$ver"
           mkdir -p dist
           cp linux/packaging/kikite.desktop "build/linux/${{ matrix.bundle_arch }}/release/bundle/kikite.desktop"
           cp linux/packaging/install-desktop.sh "build/linux/${{ matrix.bundle_arch }}/release/bundle/install-desktop.sh"
@@ -242,6 +246,7 @@ jobs:
         with:
           name: dist-linux-${{ matrix.arch }}
           path: dist/*
+          compression-level: 0
 
   build_windows:
     needs: [meta]
@@ -264,7 +269,7 @@ jobs:
         run: |
           $ver = "${{ needs.meta.outputs.version }}"
           $buildNum = "${{ needs.meta.outputs.build_number }}"
-          flutter build windows --release --build-name="$ver" --build-number="$buildNum" --dart-define=KIKITE_VERSION="$ver"
+          flutter build windows --release --no-pub --build-name="$ver" --build-number="$buildNum" --dart-define=KIKITE_VERSION="$ver"
           New-Item -ItemType Directory -Force -Path dist | Out-Null
           Compress-Archive -Path "build\windows\x64\runner\Release\*" -DestinationPath "dist\kikite-v$ver-windows-x64.zip" -Force
           $iscc = Get-Command iscc -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Source
@@ -283,22 +288,24 @@ jobs:
         with:
           name: dist-windows
           path: dist/*
+          compression-level: 0
 
   build_web:
     needs: [meta]
-    runs-on: [self-hosted, macOS, ARM64]
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
       - uses: subosito/flutter-action@v2
         with:
           flutter-version: ${{ env.FLUTTER_VERSION }}
           channel: stable
+          cache: true
       - run: flutter pub get
       - run: |
           ver="${{ needs.meta.outputs.version }}"
           build_num="${{ needs.meta.outputs.build_number }}"
           echo 'window.__KIKITE_SETTINGS__ = {};' > web/settings.js
-          flutter build web --release --build-name="$ver" --build-number="$build_num" --dart-define=KIKITE_VERSION="$ver"
+          flutter build web --release --no-pub --build-name="$ver" --build-number="$build_num" --dart-define=KIKITE_VERSION="$ver"
           rm -f build/web/Dockerfile build/web/nginx.conf build/web/.last_build_id
           mkdir -p dist
           tar -czf "dist/kikite-v${ver}-web.tar.gz" -C build/web .
@@ -306,6 +313,7 @@ jobs:
         with:
           name: dist-web
           path: dist/*
+          compression-level: 0
 
   docker_web:
     needs: [meta, analyze_and_test, build_web]
@@ -350,7 +358,6 @@ jobs:
     needs: [meta, analyze_and_test, build_android, build_ios, build_macos, build_linux, build_windows, build_web]
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v7
       - uses: actions/download-artifact@v8
         with:
           path: artifacts

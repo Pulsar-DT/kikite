@@ -1,0 +1,52 @@
+name: Kikite Cache Warmer
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'pubspec.lock'
+      - '.github/workflows/release.yml'
+      - '.github/workflows/cache-warmer.yml'
+  workflow_dispatch:
+
+concurrency:
+  group: cache-warmer-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  FLUTTER_VERSION: "3.50.3"
+
+jobs:
+  warm_windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          channel: stable
+          cache: true
+      - run: flutter pub get
+
+  warm_linux_arm64:
+    runs-on: ubuntu-24.04-arm
+    steps:
+      - uses: actions/checkout@v7
+      - name: Cache Flutter (Linux ARM64)
+        uses: actions/cache@v5
+        with:
+          path: |
+            ~/flutter
+            ~/.pub-cache
+          key: flutter-linux-arm64-${{ env.FLUTTER_VERSION }}-${{ hashFiles('pubspec.lock') }}
+          restore-keys: |
+            flutter-linux-arm64-${{ env.FLUTTER_VERSION }}-
+      - name: Install Flutter (Linux ARM64)
+        run: |
+          if [ ! -x "$HOME/flutter/bin/flutter" ]; then
+            git clone --depth 1 --branch "${{ env.FLUTTER_VERSION }}" https://github.com/flutter/flutter.git "$HOME/flutter"
+          fi
+          echo "$HOME/flutter/bin" >> "$GITHUB_PATH"
+          "$HOME/flutter/bin/flutter" --version
+          "$HOME/flutter/bin/flutter" precache --linux
+      - run: flutter pub get

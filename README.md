@@ -7,7 +7,7 @@
     <a href="https://github.com/RapidFuge/onzoku"><img src="https://img.shields.io/badge/Companion%20Server-Onzoku-2dd4bf?style=flat-square&logo=go&logoColor=white" alt="Companion Server: Onzoku" /></a>
     <a href="https://github.com/RapidFuge/kikite/releases"><img src="https://img.shields.io/github/v/release/RapidFuge/kikite?include_prereleases&style=flat-square&color=2dd4bf" alt="Release" /></a>
     <a href="https://github.com/RapidFuge/kikite/actions/workflows/release.yml"><img src="https://img.shields.io/github/actions/workflow/status/RapidFuge/kikite/release.yml?style=flat-square&label=CI" alt="CI" /></a>
-    <img src="https://img.shields.io/badge/Flutter-3.41%2B-02569B?style=flat-square&logo=flutter&logoColor=white" alt="Flutter" />
+    <img src="https://img.shields.io/badge/Flutter-3.50%2B-02569B?style=flat-square&logo=flutter&logoColor=white" alt="Flutter" />
     <img src="https://img.shields.io/badge/platforms-Android%20%7C%20iOS%20%7C%20macOS%20%7C%20Linux%20%7C%20Windows%20%7C%20Web-2dd4bf?style=flat-square" alt="Platforms" />
     <img src="https://img.shields.io/badge/OpenSubsonic-1.16.1-2dd4bf?style=flat-square" alt="OpenSubsonic" />
     <a href="LICENSE"><img src="https://img.shields.io/github/license/RapidFuge/kikite?style=flat-square" alt="License" /></a>
@@ -98,7 +98,7 @@
 - **Foldables & Unconventional Displays** — Native `MediaQuery.displayFeaturesOf` support for **Book mode** (hinge-aligned split panes in Expanded Player & Server Admin), **Tabletop / Flex mode** (top artwork/lyrics + bottom controls), ultra-narrow cover screens (`< 340dp`), and ultra-wide monitors (`>= 1920dp`).
 - **Frameless Custom Desktop Titlebar** — Optional borderless window chrome on Linux (Wayland & X11), macOS, and Windows (Win32 DWM + edge resize).
 - **Command Palette & Keyboard Navigation** — Instant fuzzy search and navigation via `Ctrl+K` / `Cmd+K` and full shortcut reference via `?`.
-- **System Integrations** — Desktop Discord Rich Presence (with listen-along party & Join button), **Server-Side Discord Gateway Presence** configuration (updates Discord from any device), Web Media Session API, MPRIS (Linux) & SMTC (Windows) media keys, wake lock toggle, and in-app GitHub Releases update banner.
+- **System Integrations** — Desktop Discord Rich Presence (with listen-along party & Join button), **Server-Side Discord Gateway Presence** configuration (updates Discord from any device), Web Media Session API, MPRIS (Linux) & SMTC (Windows) media keys, wake lock toggle, and in-app GitHub Releases updater (with Android **Shizuku + PackageInstaller** self-update support).
 
 ### Mobile & Automotive
 - **Android Auto & Apple CarPlay** — Glanceable in-car browsing for Now Playing, Quick Picks, Playlists, Offline Downloads, and Library.
@@ -123,7 +123,7 @@ Pre-built installers and packages are published automatically on [GitHub Release
 | **macOS** | `.dmg` | Apple Silicon native app bundle |
 | **Windows** | `-setup.exe` / `.zip` | Inno Setup installer & portable archive |
 | **Linux** | `.AppImage` / `.tar.gz` | x86_64 & ARM64 AppImage & tarball (Wayland & X11 + `.desktop` deep-link installer) |
-| **Android** | `.apk` (universal + arm64) | Includes Android Auto, Chromecast & Foldables |
+| **Android** | `.apk` (`--split-per-abi`: `arm64` + `armv7`) | Includes Android Auto, Chromecast, Foldables & Shizuku/PackageInstaller self-updater |
 | **iOS** | `.ipa` | Includes Apple CarPlay & Siri support |
 | **Web** | Static SPA / Docker | Also **bundled out of the box** in [`ghcr.io/rapidfuge/onzoku`](https://github.com/RapidFuge/onzoku) |
 
@@ -146,28 +146,31 @@ Pre-built installers and packages are published automatically on [GitHub Release
 
 ## Building from Source
 
-Requires **Flutter 3.41+** (Dart SDK `^3.14.0`).
+Requires **Flutter 3.50+** (Dart SDK `^3.14.0`).
 
 ```bash
 git clone https://github.com/RapidFuge/kikite.git
 cd kikite
 flutter pub get
+
+# Regenerate Drift database bindings when modifying persistence tables/queries
+dart run build_runner build --delete-conflicting-outputs
 ```
 
 Run or build for your target platform (pass `--dart-define=KIKITE_VERSION=x.y.z` to embed a release version):
 
 ```bash
 # Desktop
-flutter build linux --release --dart-define=KIKITE_VERSION=0.0.19
-flutter build macos --release --dart-define=KIKITE_VERSION=0.0.19
-flutter build windows --release --dart-define=KIKITE_VERSION=0.0.19
+flutter build linux --release --dart-define=KIKITE_VERSION=0.0.30
+flutter build macos --release --dart-define=KIKITE_VERSION=0.0.30
+flutter build windows --release --dart-define=KIKITE_VERSION=0.0.30
 
-# Mobile
-flutter build apk --release --dart-define=KIKITE_VERSION=0.0.19
-flutter build ios --release --no-codesign --dart-define=KIKITE_VERSION=0.0.19
+# Mobile (pass -PkikiteAllowDebugReleaseSigning=true via Gradle for local unsigned Android release builds)
+flutter build apk --release --split-per-abi --dart-define=KIKITE_VERSION=0.0.30
+flutter build ios --release --no-codesign --dart-define=KIKITE_VERSION=0.0.30
 
 # Web SPA
-flutter build web --release --dart-define=KIKITE_VERSION=0.0.19
+flutter build web --release --dart-define=KIKITE_VERSION=0.0.30
 ```
 
 ### Web Deployment (Standalone Docker)
@@ -191,6 +194,7 @@ flutter analyze
 flutter test
 ```
 
+- Contributor & agent guide: [`AGENTS.md`](AGENTS.md)
 - Privacy policy: [`PRIVACY.md`](PRIVACY.md)
 - Technical specification: [`docs/tech-spec.md`](docs/tech-spec.md)
 - Changelog: [`CHANGELOG.md`](CHANGELOG.md)

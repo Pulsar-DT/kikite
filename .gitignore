@@ -50,3 +50,11 @@ app.*.map.json
 # Local web deployment config (may contain server credentials).
 # Use web/settings.example.js as the template; this file is deployment-local.
 /web/settings.js
+
+# Android release signing secrets
+android/key.properties
+*.jks
+*.keystore
+
+# Local release/packaging output
+dist/
