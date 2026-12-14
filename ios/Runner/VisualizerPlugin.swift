@@ -221,7 +221,7 @@ final class VisualizerPlugin: NSObject, FlutterStreamHandler {
       }
     )
 
-    var tapOut: Unmanaged<MTAudioProcessingTap>?
+    var tapOut: MTAudioProcessingTap?
     let osStatus = MTAudioProcessingTapCreate(
       kCFAllocatorDefault,
       &callbacks,
@@ -231,7 +231,7 @@ final class VisualizerPlugin: NSObject, FlutterStreamHandler {
     guard osStatus == noErr, let created = tapOut else {
       return nil
     }
-    return created.takeRetainedValue()
+    return created
   }
 
   private func startTimerIfNeeded() {
