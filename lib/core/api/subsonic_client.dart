@@ -1528,6 +1528,49 @@ class SubsonicClient {
     return OnzokuLyricsTrace.fromJson(box);
   }
 
+  static Map<String, dynamic> _unwrapRawLyricsPayload(
+    Map<String, dynamic> env,
+  ) {
+    final nested = env['onzokuRawLyrics'] ?? env['lyrics'];
+    if (nested is Map<String, dynamic>) return nested;
+    return env;
+  }
+
+  Future<OnzokuRawLyrics> getOnzokuRawLyrics(String trackId) async {
+    final env = await _callOnzokuJson(
+      'GET',
+      'onzoku/lyrics/raw',
+      params: {'id': trackId},
+    );
+    return OnzokuRawLyrics.fromJson(_unwrapRawLyricsPayload(env));
+  }
+
+  Future<OnzokuRawLyrics> saveOnzokuLyrics({
+    required String trackId,
+    required String lrc,
+    String? lyricsfile,
+  }) async {
+    final env = await _callOnzokuJson(
+      'POST',
+      'onzoku/lyrics/save',
+      jsonBody: {
+        'id': trackId,
+        'lrc': lrc,
+        'lyricsfile': ?lyricsfile,
+      },
+    );
+    return OnzokuRawLyrics.fromJson(_unwrapRawLyricsPayload(env));
+  }
+
+  Future<OnzokuRawLyrics> refetchOnzokuLyrics(String trackId) async {
+    final env = await _callOnzokuJson(
+      'POST',
+      'onzoku/lyrics/refetch',
+      jsonBody: {'id': trackId},
+    );
+    return OnzokuRawLyrics.fromJson(_unwrapRawLyricsPayload(env));
+  }
+
   Future<OnzokuTranscodeList> listOnzokuTranscodeProfiles() async {
     final env = await call(
       'onzoku/transcodeProfile',

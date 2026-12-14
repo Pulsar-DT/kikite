@@ -2665,13 +2665,101 @@ final lyricsPreloaderProvider = Provider<void>((ref) {
   });
 });
 
-/// Session manual timing offset (ms) for lyrics sync, shared between `LyricsView` and the player header timing dialog.
-class LyricsTimingOffsetNotifier extends Notifier<int> {
-  @override
-  int build() => 0;
+const String _kLyricsOffsetsByTrack = 'lyrics.offsetsByTrack';
+const int _kMaxPersistedLyricsOffsets = 500;
 
-  void adjust(int deltaMs) => state = state + deltaMs;
-  void reset() => state = 0;
+/// Per-track persisted manual timing offset (ms) for lyrics sync, shared between
+/// `LyricsView` and the player header timing dialog. Automatically loads the
+/// saved offset whenever `playbackProvider.currentTrack` changes.
+class LyricsTimingOffsetNotifier extends Notifier<int> {
+  final Map<String, int> _offsetsByTrack = <String, int>{};
+  String _activeTrackId = '';
+  bool _loadedFromStorage = false;
+  bool _dirtyBeforeLoad = false;
+
+  @override
+  int build() {
+    _activeTrackId = ref.read(playbackProvider).currentTrack?.id ?? '';
+    ref.listen<String>(
+      playbackProvider.select((s) => s.currentTrack?.id ?? ''),
+      (prev, next) {
+        if (next == _activeTrackId) return;
+        _activeTrackId = next;
+        _dirtyBeforeLoad = false;
+        state = next.isEmpty ? 0 : (_offsetsByTrack[next] ?? 0);
+      },
+    );
+    if (!_loadedFromStorage) {
+      unawaited(_loadFromStorage());
+    }
+    return _activeTrackId.isEmpty ? 0 : (_offsetsByTrack[_activeTrackId] ?? 0);
+  }
+
+  Future<void> _loadFromStorage() async {
+    _loadedFromStorage = true;
+    try {
+      final settings = await ref.read(appDatabaseProvider).loadAllSettings();
+      final raw = settings[_kLyricsOffsetsByTrack];
+      if (!ref.mounted || raw == null || raw.isEmpty) return;
+      final decoded = jsonDecode(raw);
+      if (decoded is! Map) return;
+      for (final entry in decoded.entries) {
+        final key = entry.key?.toString() ?? '';
+        final val = entry.value;
+        if (key.isEmpty) continue;
+        final ms = val is num ? val.toInt() : int.tryParse('$val');
+        if (ms != null && ms != 0) {
+          _offsetsByTrack.putIfAbsent(key, () => ms);
+        }
+      }
+      _trimCap();
+      if (!_dirtyBeforeLoad && _activeTrackId.isNotEmpty) {
+        final loaded = _offsetsByTrack[_activeTrackId] ?? 0;
+        if (loaded != state) {
+          state = loaded;
+        }
+      }
+    } catch (_) {
+      // Ignore storage errors (e.g. uninitialized DB in isolated unit tests).
+    }
+  }
+
+  void _trimCap() {
+    while (_offsetsByTrack.length > _kMaxPersistedLyricsOffsets) {
+      _offsetsByTrack.remove(_offsetsByTrack.keys.first);
+    }
+  }
+
+  Future<void> _persist() async {
+    try {
+      await ref
+          .read(appDatabaseProvider)
+          .setSetting(_kLyricsOffsetsByTrack, jsonEncode(_offsetsByTrack));
+    } catch (_) {
+      // Ignore storage errors in isolated unit tests.
+    }
+  }
+
+  int offsetForTrack(String trackId) => _offsetsByTrack[trackId] ?? 0;
+
+  void setOffset(int ms) {
+    _dirtyBeforeLoad = true;
+    state = ms;
+    final tid = _activeTrackId;
+    if (tid.isNotEmpty) {
+      if (ms == 0) {
+        _offsetsByTrack.remove(tid);
+      } else {
+        _offsetsByTrack.remove(tid);
+        _offsetsByTrack[tid] = ms;
+        _trimCap();
+      }
+      unawaited(_persist());
+    }
+  }
+
+  void adjust(int deltaMs) => setOffset(state + deltaMs);
+  void reset() => setOffset(0);
 }
 
 final lyricsTimingOffsetProvider =

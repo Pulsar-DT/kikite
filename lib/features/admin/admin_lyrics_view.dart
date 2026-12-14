@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -649,6 +650,17 @@ class _TraceResultView extends StatelessWidget {
                 onPressed: () => onOpenRef(trace.ref),
                 icon: const Icon(LucideIcons.externalLink, size: 13),
                 label: const Text('Source page'),
+              ),
+            if (trace.id.isNotEmpty)
+              FilledButton.tonalIcon(
+                style: FilledButton.styleFrom(
+                  visualDensity: VisualDensity.compact,
+                ),
+                onPressed: () => context.push(
+                  '/lyrics-editor/${Uri.encodeComponent(trace.id)}',
+                ),
+                icon: const Icon(LucideIcons.slidersHorizontal, size: 13),
+                label: const Text('Open Editor'),
               ),
           ],
         ),

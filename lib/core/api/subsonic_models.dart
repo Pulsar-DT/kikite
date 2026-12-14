@@ -1989,6 +1989,67 @@ class OnzokuLyricsTrace {
   }
 }
 
+@immutable
+class OnzokuRawLyrics {
+  const OnzokuRawLyrics({
+    required this.trackId,
+    this.title = '',
+    this.artist = '',
+    this.source = '',
+    this.path = '',
+    this.lrc = '',
+    this.lyricsfile = '',
+    this.hasWordSync = false,
+    this.writable = false,
+  });
+
+  final String trackId;
+  final String title;
+  final String artist;
+  final String source;
+  final String path;
+  final String lrc;
+  final String lyricsfile;
+  final bool hasWordSync;
+  final bool writable;
+
+  OnzokuRawLyrics copyWith({
+    String? trackId,
+    String? title,
+    String? artist,
+    String? source,
+    String? path,
+    String? lrc,
+    String? lyricsfile,
+    bool? hasWordSync,
+    bool? writable,
+  }) => OnzokuRawLyrics(
+    trackId: trackId ?? this.trackId,
+    title: title ?? this.title,
+    artist: artist ?? this.artist,
+    source: source ?? this.source,
+    path: path ?? this.path,
+    lrc: lrc ?? this.lrc,
+    lyricsfile: lyricsfile ?? this.lyricsfile,
+    hasWordSync: hasWordSync ?? this.hasWordSync,
+    writable: writable ?? this.writable,
+  );
+
+  factory OnzokuRawLyrics.fromJson(Map<String, dynamic> json) {
+    return OnzokuRawLyrics(
+      trackId: _asString(json['trackId'] ?? json['id']),
+      title: _asString(json['title']),
+      artist: _asString(json['artist']),
+      source: _asString(json['source']),
+      path: _asString(json['path']),
+      lrc: _asString(json['lrc']),
+      lyricsfile: _asString(json['lyricsfile']),
+      hasWordSync: json['hasWordSync'] == true,
+      writable: json['writable'] == true,
+    );
+  }
+}
+
 String _asString(Object? value) => value == null ? '' : value.toString();
 
 int _asInt(Object? value) {

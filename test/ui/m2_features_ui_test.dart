@@ -231,8 +231,11 @@ void main() {
       await tester.tap(clockInPlayer);
       await tester.pumpAndSettle();
       expect(find.text('Lyrics options'), findsOneWidget);
-      expect(find.text('+50 ms'), findsOneWidget);
-      expect(find.text('-50 ms'), findsOneWidget);
+      expect(find.text('-1s'), findsOneWidget);
+      expect(find.text('-100ms'), findsOneWidget);
+      expect(find.text('+100ms'), findsOneWidget);
+      expect(find.text('+1s'), findsOneWidget);
+      expect(find.text('Open Synced Lyrics Editor'), findsOneWidget);
       await tester.tap(find.text('Done'));
       await tester.pumpAndSettle();
     },

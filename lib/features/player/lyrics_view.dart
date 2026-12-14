@@ -4,6 +4,7 @@ import 'dart:math' as math;
 import 'package:flutter/rendering.dart';
 import 'package:flutter/scheduler.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -24,17 +25,69 @@ Future<void> showLyricsOptionsDialog(
   );
 }
 
-class _LyricsOptionsDialog extends ConsumerWidget {
+class _LyricsOptionsDialog extends ConsumerStatefulWidget {
   const _LyricsOptionsDialog({required this.trackId});
 
   final String trackId;
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  ConsumerState<_LyricsOptionsDialog> createState() =>
+      _LyricsOptionsDialogState();
+}
+
+class _LyricsOptionsDialogState extends ConsumerState<_LyricsOptionsDialog> {
+  bool _refetching = false;
+  String? _statusMsg;
+  bool _statusIsError = false;
+
+  Future<void> _refetch() async {
+    final client = ref.read(subsonicClientProvider);
+    final srv = ref.read(activeServerProvider);
+    if (client == null || srv == null || _refetching) return;
+    setState(() {
+      _refetching = true;
+      _statusMsg = null;
+      _statusIsError = false;
+    });
+    try {
+      await client.refetchOnzokuLyrics(widget.trackId);
+      ref
+          .read(serverCacheProvider)
+          .invalidatePrefix(srv.id, 'lyrics::${widget.trackId}::');
+      ref.invalidate(trackLyricsProvider(widget.trackId));
+      if (!mounted) return;
+      setState(() {
+        _refetching = false;
+        _statusMsg = 'Lyrics re-fetched from server.';
+        _statusIsError = false;
+      });
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _refetching = false;
+        _statusMsg = 'Re-fetch failed: $e';
+        _statusIsError = true;
+      });
+    }
+  }
+
+  void _openEditor() {
+    final router = GoRouter.maybeOf(context);
+    Navigator.of(context).pop();
+    router?.push('/lyrics-editor/${Uri.encodeComponent(widget.trackId)}');
+  }
+
+  @override
+  Widget build(BuildContext context) {
     final c = context.colors;
     final offsetMs = ref.watch(lyricsTimingOffsetProvider);
     final sel = ref.watch(lyricsSelectionProvider);
-    final entries = ref.watch(trackLyricsProvider(trackId)).asData?.value ?? const [];
+    final srv = ref.watch(activeServerProvider);
+    final isOnzoku = srv?.isOnzoku ?? false;
+    final isOnzokuAdmin = srv?.canOpenAdmin ?? false;
+    final entries =
+        ref.watch(trackLyricsProvider(widget.trackId)).asData?.value ??
+        const [];
     final activeEntry = selectPreferredLyrics(
       entries,
       preferredLang: sel.lang,
@@ -42,39 +95,66 @@ class _LyricsOptionsDialog extends ConsumerWidget {
       preferredSource: sel.source,
     );
 
+    final compactBtnStyle = OutlinedButton.styleFrom(
+      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 6),
+      minimumSize: const Size(0, 32),
+      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+      visualDensity: VisualDensity.compact,
+    );
+
     return AlertDialog(
       backgroundColor: c.elevated,
       title: const Text('Lyrics options'),
       content: SizedBox(
-        width: 340,
+        width: 380,
         child: Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            Text(
-              'Timing offset',
-              style: TextStyle(
-                fontSize: 12.5,
-                fontWeight: FontWeight.w600,
-                color: c.dim,
-              ),
+            Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    'Timing offset (saved per track)',
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontSize: 12.5,
+                      fontWeight: FontWeight.w600,
+                      color: c.dim,
+                    ),
+                  ),
+                ),
+                if (offsetMs != 0) ...[
+                  const SizedBox(width: 8),
+                  Text(
+                    'Tap to reset',
+                    style: TextStyle(fontSize: 11, color: c.faint),
+                  ),
+                ],
+              ],
             ),
             const SizedBox(height: 8),
             Row(
-              mainAxisAlignment: MainAxisAlignment.spaceBetween,
               children: [
                 OutlinedButton(
-                  style: OutlinedButton.styleFrom(
-                    padding: const EdgeInsets.symmetric(horizontal: 12),
-                  ),
+                  style: compactBtnStyle,
                   onPressed: () =>
-                      ref.read(lyricsTimingOffsetProvider.notifier).adjust(-50),
-                  child: const Text('-50 ms'),
+                      ref.read(lyricsTimingOffsetProvider.notifier).adjust(-1000),
+                  child: const Text('-1s', style: TextStyle(fontSize: 12)),
                 ),
-                Flexible(
+                const SizedBox(width: 4),
+                OutlinedButton(
+                  style: compactBtnStyle,
+                  onPressed: () =>
+                      ref.read(lyricsTimingOffsetProvider.notifier).adjust(-100),
+                  child: const Text('-100ms', style: TextStyle(fontSize: 12)),
+                ),
+                Expanded(
                   child: TextButton(
                     style: TextButton.styleFrom(
-                      padding: const EdgeInsets.symmetric(horizontal: 8),
+                      padding: const EdgeInsets.symmetric(horizontal: 2),
+                      minimumSize: const Size(0, 32),
+                      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
                     ),
                     onPressed: offsetMs == 0
                         ? null
@@ -87,6 +167,7 @@ class _LyricsOptionsDialog extends ConsumerWidget {
                       overflow: TextOverflow.ellipsis,
                       style: TextStyle(
                         fontWeight: FontWeight.w700,
+                        fontSize: 12.5,
                         color: offsetMs == 0 ? c.dim : c.accent,
                         fontFeatures: const [FontFeature.tabularFigures()],
                       ),
@@ -94,12 +175,17 @@ class _LyricsOptionsDialog extends ConsumerWidget {
                   ),
                 ),
                 OutlinedButton(
-                  style: OutlinedButton.styleFrom(
-                    padding: const EdgeInsets.symmetric(horizontal: 12),
-                  ),
+                  style: compactBtnStyle,
                   onPressed: () =>
-                      ref.read(lyricsTimingOffsetProvider.notifier).adjust(50),
-                  child: const Text('+50 ms'),
+                      ref.read(lyricsTimingOffsetProvider.notifier).adjust(100),
+                  child: const Text('+100ms', style: TextStyle(fontSize: 12)),
+                ),
+                const SizedBox(width: 4),
+                OutlinedButton(
+                  style: compactBtnStyle,
+                  onPressed: () =>
+                      ref.read(lyricsTimingOffsetProvider.notifier).adjust(1000),
+                  child: const Text('+1s', style: TextStyle(fontSize: 12)),
                 ),
               ],
             ),
@@ -129,6 +215,47 @@ class _LyricsOptionsDialog extends ConsumerWidget {
                         source: v.source,
                       );
                 },
+              ),
+            ],
+            const SizedBox(height: AppTokens.spaceMd),
+            Divider(height: 1, color: c.line),
+            const SizedBox(height: AppTokens.spaceMd),
+            FilledButton.tonalIcon(
+              onPressed: isOnzoku ? _openEditor : null,
+              icon: const Icon(LucideIcons.slidersHorizontal, size: 15),
+              label: const Text('Open Synced Lyrics Editor'),
+            ),
+            if (!isOnzokuAdmin) ...[
+              const SizedBox(height: 6),
+              Text(
+                isOnzoku
+                    ? 'Read-only preview — admin permission is required to save edits.'
+                    : 'Synced Lyrics Editor requires an Onzoku server.',
+                style: TextStyle(fontSize: 11.5, color: c.dim),
+              ),
+            ],
+            if (isOnzokuAdmin) ...[
+              const SizedBox(height: 8),
+              OutlinedButton.icon(
+                onPressed: _refetching ? null : () => unawaited(_refetch()),
+                icon: _refetching
+                    ? const SizedBox(
+                        width: 14,
+                        height: 14,
+                        child: CircularProgressIndicator(strokeWidth: 2),
+                      )
+                    : const Icon(LucideIcons.refreshCw, size: 14),
+                label: Text(_refetching ? 'Re-fetching...' : 'Re-fetch lyrics'),
+              ),
+            ],
+            if (_statusMsg != null) ...[
+              const SizedBox(height: 8),
+              Text(
+                _statusMsg!,
+                style: TextStyle(
+                  fontSize: 12,
+                  color: _statusIsError ? c.err : c.ok,
+                ),
               ),
             ],
           ],
@@ -418,7 +545,6 @@ class _LyricsViewState extends ConsumerState<LyricsView>
           _scrollCtrl.jumpTo(0);
         }
         if (prevTrackId.isNotEmpty) {
-          ref.read(lyricsTimingOffsetProvider.notifier).reset();
           ref.read(lyricsSelectionProvider.notifier).clear();
         }
       });
@@ -505,6 +631,12 @@ class _LyricsViewState extends ConsumerState<LyricsView>
         }
 
         final sourceLabel = _prettyLyricsSource(entry.source);
+        final (syncLabel, syncIcon) = switch (prep.mode) {
+          LyricsMode.word => ('Word-synced', LucideIcons.sparkles),
+          LyricsMode.line => ('Line-synced', LucideIcons.captions),
+          LyricsMode.unsynced => ('Unsynced', LucideIcons.alignLeft),
+          LyricsMode.none => ('', LucideIcons.alignLeft),
+        };
         final footerFontSize = _lyricFontSize(
           context,
           isBg: false,
@@ -524,6 +656,33 @@ class _LyricsViewState extends ConsumerState<LyricsView>
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
+                if (syncLabel.isNotEmpty)
+                  Align(
+                    alignment: Alignment.centerLeft,
+                    child: Padding(
+                      padding: const EdgeInsets.only(bottom: 14),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Icon(
+                            syncIcon,
+                            size: 12.5,
+                            color: c.text.withValues(alpha: 0.42),
+                          ),
+                          const SizedBox(width: 6),
+                          Text(
+                            syncLabel,
+                            style: TextStyle(
+                              fontSize: 12,
+                              fontWeight: FontWeight.w500,
+                              letterSpacing: 0.2,
+                              color: c.text.withValues(alpha: 0.42),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
                 for (var idx = 0; idx < prep.lines.length; idx++)
                   RepaintBoundary(
                     child: ValueListenableBuilder<LineTickState?>(
