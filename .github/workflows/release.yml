@@ -226,8 +226,9 @@ jobs:
           cp assets/icons/kikite.png "build/linux/${{ matrix.bundle_arch }}/release/bundle/kikite.png"
           tar -czf "dist/kikite-v${ver}-linux-${{ matrix.arch }}.tar.gz" -C "build/linux/${{ matrix.bundle_arch }}/release/bundle" .
           rm -rf Kikite.AppDir
-          mkdir -p Kikite.AppDir/usr/bin
+          mkdir -p Kikite.AppDir/usr/bin Kikite.AppDir/usr/share/metainfo
           cp -r "build/linux/${{ matrix.bundle_arch }}/release/bundle/"* Kikite.AppDir/usr/bin/
+          cp linux/packaging/kikite.appdata.xml Kikite.AppDir/usr/share/metainfo/kikite.appdata.xml
           cat << 'EOF' > Kikite.AppDir/AppRun
           #!/bin/sh
           HERE="$(dirname "$(readlink -f "$0")")"
