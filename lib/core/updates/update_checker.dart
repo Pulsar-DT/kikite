@@ -172,7 +172,7 @@ class UpdateChecker {
 
   static const String defaultAppVersion = kAppVersion;
   static final Uri defaultLatestReleaseUri = Uri.parse(
-    'https://api.github.com/repos/RapidFuge/kikite/releases/latest',
+    'https://api.github.com/repos/Pulsar-DT/kikite/releases/latest',
   );
   static const Map<String, String> requestHeaders = {
     'Accept': 'application/vnd.github+json',

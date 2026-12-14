@@ -22,4 +22,4 @@ Kikite is a self-hosted music player client for Onzoku and OpenSubsonic-compatib
 
 ## Contact
 
-For privacy questions or issues, please open an issue on the [Kikite GitHub repository](https://github.com/RapidFuge/kikite).
+For privacy questions or issues, please open an issue on the [Kikite GitHub repository](https://github.com/Pulsar-DT/kikite).

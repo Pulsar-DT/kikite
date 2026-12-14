@@ -555,7 +555,7 @@ class DesktopUpdateService {
     this.currentVersion = defaultAppVersion,
   }) : _client = httpClient ?? http.Client();
 
-  static const String defaultRepo = 'rapidfuge/kikite';
+  static const String defaultRepo = 'Pulsar-DT/kikite';
   static const String defaultAppVersion = kAppVersion;
 
   final http.Client _client;

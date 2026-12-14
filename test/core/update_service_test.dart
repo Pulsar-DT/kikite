@@ -40,7 +40,7 @@ void main() {
       expect(
         detectInstallMethod(
           isLinuxOverride: true,
-          envOverride: const {'FLATPAK_ID': 'io.github.rapidfuge.kikite'},
+          envOverride: const {'FLATPAK_ID': 'io.github.pulsar_dt.kikite'},
           executablePathOverride: '/app/bin/kikite',
         ),
         KikiteInstallMethod.linuxPackageManager,
@@ -216,62 +216,62 @@ void main() {
     const release = DesktopReleaseInfo(
       tagName: 'v1.2.0',
       version: '1.2.0',
-      htmlUrl: 'https://github.com/rapidfuge/kikite/releases/tag/v1.2.0',
+      htmlUrl: 'https://github.com/Pulsar-DT/kikite/releases/tag/v1.2.0',
       releaseNotes: 'Release notes',
       assets: [
         DesktopReleaseAsset(
           name: 'kikite-v1.2.0-linux-x64.AppImage',
-          downloadUrl: 'https://github.com/rapidfuge/kikite/releases/download/v1.2.0/kikite-v1.2.0-linux-x64.AppImage',
+          downloadUrl: 'https://github.com/Pulsar-DT/kikite/releases/download/v1.2.0/kikite-v1.2.0-linux-x64.AppImage',
           sizeBytes: 100,
         ),
         DesktopReleaseAsset(
           name: 'kikite-v1.2.0-linux-arm64.AppImage',
-          downloadUrl: 'https://github.com/rapidfuge/kikite/releases/download/v1.2.0/kikite-v1.2.0-linux-arm64.AppImage',
+          downloadUrl: 'https://github.com/Pulsar-DT/kikite/releases/download/v1.2.0/kikite-v1.2.0-linux-arm64.AppImage',
           sizeBytes: 100,
         ),
         DesktopReleaseAsset(
           name: 'kikite-v1.2.0-linux-x64.tar.gz',
-          downloadUrl: 'https://github.com/rapidfuge/kikite/releases/download/v1.2.0/kikite-v1.2.0-linux-x64.tar.gz',
+          downloadUrl: 'https://github.com/Pulsar-DT/kikite/releases/download/v1.2.0/kikite-v1.2.0-linux-x64.tar.gz',
           sizeBytes: 100,
         ),
         DesktopReleaseAsset(
           name: 'kikite-v1.2.0-linux-arm64.tar.gz',
-          downloadUrl: 'https://github.com/rapidfuge/kikite/releases/download/v1.2.0/kikite-v1.2.0-linux-arm64.tar.gz',
+          downloadUrl: 'https://github.com/Pulsar-DT/kikite/releases/download/v1.2.0/kikite-v1.2.0-linux-arm64.tar.gz',
           sizeBytes: 100,
         ),
         DesktopReleaseAsset(
           name: 'kikite-v1.2.0-windows-x64.zip',
-          downloadUrl: 'https://github.com/rapidfuge/kikite/releases/download/v1.2.0/kikite-v1.2.0-windows-x64.zip',
+          downloadUrl: 'https://github.com/Pulsar-DT/kikite/releases/download/v1.2.0/kikite-v1.2.0-windows-x64.zip',
           sizeBytes: 100,
         ),
         DesktopReleaseAsset(
           name: 'kikite-v1.2.0-windows-x64-setup.exe',
-          downloadUrl: 'https://github.com/rapidfuge/kikite/releases/download/v1.2.0/kikite-v1.2.0-windows-x64-setup.exe',
+          downloadUrl: 'https://github.com/Pulsar-DT/kikite/releases/download/v1.2.0/kikite-v1.2.0-windows-x64-setup.exe',
           sizeBytes: 100,
         ),
         DesktopReleaseAsset(
           name: 'kikite-v1.2.0-macos.zip',
-          downloadUrl: 'https://github.com/rapidfuge/kikite/releases/download/v1.2.0/kikite-v1.2.0-macos.zip',
+          downloadUrl: 'https://github.com/Pulsar-DT/kikite/releases/download/v1.2.0/kikite-v1.2.0-macos.zip',
           sizeBytes: 100,
         ),
         DesktopReleaseAsset(
           name: 'kikite-v1.2.0-macos.dmg',
-          downloadUrl: 'https://github.com/rapidfuge/kikite/releases/download/v1.2.0/kikite-v1.2.0-macos.dmg',
+          downloadUrl: 'https://github.com/Pulsar-DT/kikite/releases/download/v1.2.0/kikite-v1.2.0-macos.dmg',
           sizeBytes: 100,
         ),
         DesktopReleaseAsset(
           name: 'kikite-v1.2.0-android-armv7.apk',
-          downloadUrl: 'https://github.com/rapidfuge/kikite/releases/download/v1.2.0/kikite-v1.2.0-android-armv7.apk',
+          downloadUrl: 'https://github.com/Pulsar-DT/kikite/releases/download/v1.2.0/kikite-v1.2.0-android-armv7.apk',
           sizeBytes: 100,
         ),
         DesktopReleaseAsset(
           name: 'kikite-v1.2.0-android-arm64.apk',
-          downloadUrl: 'https://github.com/rapidfuge/kikite/releases/download/v1.2.0/kikite-v1.2.0-android-arm64.apk',
+          downloadUrl: 'https://github.com/Pulsar-DT/kikite/releases/download/v1.2.0/kikite-v1.2.0-android-arm64.apk',
           sizeBytes: 100,
         ),
         DesktopReleaseAsset(
           name: 'SHA256SUMS.txt',
-          downloadUrl: 'https://github.com/rapidfuge/kikite/releases/download/v1.2.0/SHA256SUMS.txt',
+          downloadUrl: 'https://github.com/Pulsar-DT/kikite/releases/download/v1.2.0/SHA256SUMS.txt',
           sizeBytes: 64,
         ),
       ],
@@ -406,18 +406,18 @@ deadbeef  too-short.zip
       final validHash = sha256.convert(utf8.encode(validPayload)).toString();
       const asset = DesktopReleaseAsset(
         name: 'kikite-v1.2.0-linux-x64.AppImage',
-        downloadUrl: 'https://github.com/rapidfuge/kikite/releases/download/v1.2.0/kikite-v1.2.0-linux-x64.AppImage',
+        downloadUrl: 'https://github.com/Pulsar-DT/kikite/releases/download/v1.2.0/kikite-v1.2.0-linux-x64.AppImage',
         sizeBytes: 36,
       );
       const sumsAsset = DesktopReleaseAsset(
         name: 'SHA256SUMS.txt',
-        downloadUrl: 'https://github.com/rapidfuge/kikite/releases/download/v1.2.0/SHA256SUMS.txt',
+        downloadUrl: 'https://github.com/Pulsar-DT/kikite/releases/download/v1.2.0/SHA256SUMS.txt',
         sizeBytes: 120,
       );
       const release = DesktopReleaseInfo(
         tagName: 'v1.2.0',
         version: '1.2.0',
-        htmlUrl: 'https://github.com/rapidfuge/kikite/releases/tag/v1.2.0',
+        htmlUrl: 'https://github.com/Pulsar-DT/kikite/releases/tag/v1.2.0',
         releaseNotes: '',
         assets: [asset, sumsAsset],
       );

@@ -75,12 +75,12 @@ class AboutSettingsSection extends ConsumerWidget {
             SettingsActionRow(
               icon: LucideIcons.code,
               title: 'GitHub Repository',
-              subtitle: 'github.com/RapidFuge/kikite',
+              subtitle: 'github.com/Pulsar-DT/kikite',
               trailing: Icon(LucideIcons.externalLink, size: 15, color: c.dim),
               onTap: () => unawaited(
                 openSettingsExternalLink(
                   context,
-                  'https://github.com/RapidFuge/kikite',
+                  'https://github.com/Pulsar-DT/kikite',
                 ),
               ),
             ),
@@ -92,7 +92,7 @@ class AboutSettingsSection extends ConsumerWidget {
               onTap: () => unawaited(
                 openSettingsExternalLink(
                   context,
-                  'https://github.com/RapidFuge/kikite/releases',
+                  'https://github.com/Pulsar-DT/kikite/releases',
                 ),
               ),
             ),
@@ -104,7 +104,7 @@ class AboutSettingsSection extends ConsumerWidget {
               onTap: () => unawaited(
                 openSettingsExternalLink(
                   context,
-                  'https://github.com/RapidFuge/kikite/issues',
+                  'https://github.com/Pulsar-DT/kikite/issues',
                 ),
               ),
             ),

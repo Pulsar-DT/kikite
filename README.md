@@ -1,20 +1,20 @@
 <div align="center">
   <img src="assets/icons/kikite-github-icon.svg" alt="Kikite" width="84" height="84" />
   <h1>Kikite</h1>
-  <p><strong>A unified, cross-platform OpenSubsonic music player built with Flutter — designed for desktop, mobile, foldables, web, and the car, and the official companion frontend for <a href="https://github.com/RapidFuge/onzoku">Onzoku</a>.</strong></p>
+  <p><strong>A unified, cross-platform OpenSubsonic music player built with Flutter — designed for desktop, mobile, foldables, web, and the car, and the official companion frontend for <a href="https://github.com/Pulsar-DT/onzoku">Onzoku</a>.</strong></p>
 
   <p>
-    <a href="https://github.com/RapidFuge/onzoku"><img src="https://img.shields.io/badge/Companion%20Server-Onzoku-2dd4bf?style=flat-square&logo=go&logoColor=white" alt="Companion Server: Onzoku" /></a>
-    <a href="https://github.com/RapidFuge/kikite/releases"><img src="https://img.shields.io/github/v/release/RapidFuge/kikite?include_prereleases&style=flat-square&color=2dd4bf" alt="Release" /></a>
-    <a href="https://github.com/RapidFuge/kikite/actions/workflows/release.yml"><img src="https://img.shields.io/github/actions/workflow/status/RapidFuge/kikite/release.yml?style=flat-square&label=CI" alt="CI" /></a>
+    <a href="https://github.com/Pulsar-DT/onzoku"><img src="https://img.shields.io/badge/Companion%20Server-Onzoku-2dd4bf?style=flat-square&logo=go&logoColor=white" alt="Companion Server: Onzoku" /></a>
+    <a href="https://github.com/Pulsar-DT/kikite/releases"><img src="https://img.shields.io/github/v/release/Pulsar-DT/kikite?include_prereleases&style=flat-square&color=2dd4bf" alt="Release" /></a>
+    <a href="https://github.com/Pulsar-DT/kikite/actions/workflows/release.yml"><img src="https://img.shields.io/github/actions/workflow/status/Pulsar-DT/kikite/release.yml?style=flat-square&label=CI" alt="CI" /></a>
     <img src="https://img.shields.io/badge/Flutter-3.50%2B-02569B?style=flat-square&logo=flutter&logoColor=white" alt="Flutter" />
     <img src="https://img.shields.io/badge/platforms-Android%20%7C%20iOS%20%7C%20macOS%20%7C%20Linux%20%7C%20Windows%20%7C%20Web-2dd4bf?style=flat-square" alt="Platforms" />
     <img src="https://img.shields.io/badge/OpenSubsonic-1.16.1-2dd4bf?style=flat-square" alt="OpenSubsonic" />
-    <a href="LICENSE"><img src="https://img.shields.io/github/license/RapidFuge/kikite?style=flat-square" alt="License" /></a>
+    <a href="LICENSE"><img src="https://img.shields.io/github/license/Pulsar-DT/kikite?style=flat-square" alt="License" /></a>
   </p>
 
   <p>
-    <a href="https://github.com/RapidFuge/onzoku"><strong>Onzoku Server (Backend)</strong></a> •
+    <a href="https://github.com/Pulsar-DT/onzoku"><strong>Onzoku Server (Backend)</strong></a> •
     <a href="#showcase">Showcase</a> •
     <a href="#features">Features</a> •
     <a href="#downloads">Downloads</a> •
@@ -116,7 +116,7 @@
 
 ## Downloads
 
-Pre-built installers and packages are published automatically on [GitHub Releases](https://github.com/RapidFuge/kikite/releases):
+Pre-built installers and packages are published automatically on [GitHub Releases](https://github.com/Pulsar-DT/kikite/releases):
 
 | Platform | Package Format | Notes |
 |---|---|---|
@@ -125,7 +125,7 @@ Pre-built installers and packages are published automatically on [GitHub Release
 | **Linux** | `.AppImage` / `.tar.gz` | x86_64 & ARM64 AppImage & tarball (Wayland & X11 + `.desktop` deep-link installer) |
 | **Android** | `.apk` (`--split-per-abi`: `arm64` + `armv7`) | Includes Android Auto, Chromecast, Foldables & Shizuku/PackageInstaller self-updater |
 | **iOS** | `.ipa` | Includes Apple CarPlay & Siri support |
-| **Web** | Static SPA / Docker | Also **bundled out of the box** in [`ghcr.io/rapidfuge/onzoku`](https://github.com/RapidFuge/onzoku) |
+| **Web** | Static SPA / Docker | Also **bundled out of the box** in [`ghcr.io/pulsar-dt/onzoku`](https://github.com/Pulsar-DT/onzoku) |
 
 ---
 
@@ -149,7 +149,7 @@ Pre-built installers and packages are published automatically on [GitHub Release
 Requires **Flutter 3.50+** (Dart SDK `^3.14.0`).
 
 ```bash
-git clone https://github.com/RapidFuge/kikite.git
+git clone https://github.com/Pulsar-DT/kikite.git
 cd kikite
 flutter pub get
 
@@ -202,7 +202,7 @@ flutter test
 
 ## Companion Server
 
-Looking for a fast, self-hosted OpenSubsonic server with federated listen-along sessions, server-side Discord presence, a multi-worker sonic analyzer, real-time watching, smart playlists, EBU R128 ReplayGain, visual Beets tagging, and Kikite Web built in? Check out **[Onzoku](https://github.com/RapidFuge/onzoku)**.
+Looking for a fast, self-hosted OpenSubsonic server with federated listen-along sessions, server-side Discord presence, a multi-worker sonic analyzer, real-time watching, smart playlists, EBU R128 ReplayGain, visual Beets tagging, and Kikite Web built in? Check out **[Onzoku](https://github.com/Pulsar-DT/onzoku)**.
 
 ## License
 

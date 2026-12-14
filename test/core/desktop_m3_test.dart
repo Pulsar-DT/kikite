@@ -530,13 +530,13 @@ void main() {
       expect(compareSemver('1.2.0', '1.1.9'), greaterThan(0));
     });
 
-    test('uses rapidfuge/kikite and kAppVersion defaults', () {
+    test('uses Pulsar-DT/kikite and kAppVersion defaults', () {
       final svc = DesktopUpdateService();
-      expect(svc.repo, 'rapidfuge/kikite');
+      expect(svc.repo, 'Pulsar-DT/kikite');
       expect(svc.currentVersion, kAppVersion);
       expect(
         svc.latestReleaseUri.toString(),
-        'https://api.github.com/repos/rapidfuge/kikite/releases/latest',
+        'https://api.github.com/repos/Pulsar-DT/kikite/releases/latest',
       );
       svc.dispose();
     });
@@ -547,17 +547,17 @@ void main() {
           return http.Response(
             jsonEncode({
               'tag_name': 'v1.1.0',
-              'html_url': 'https://github.com/rapidfuge/kikite/releases/tag/v1.1.0',
+              'html_url': 'https://github.com/Pulsar-DT/kikite/releases/tag/v1.1.0',
               'body': '- Added M3 desktop polish',
               'assets': [
                 {
                   'name': 'Kikite-1.1.0-x86_64.AppImage',
-                  'browser_download_url': 'https://github.com/rapidfuge/kikite/releases/download/v1.1.0/Kikite.AppImage',
+                  'browser_download_url': 'https://github.com/Pulsar-DT/kikite/releases/download/v1.1.0/Kikite.AppImage',
                   'size': 11,
                 },
                 {
                   'name': 'Kikite-1.1.0-setup.exe',
-                  'browser_download_url': 'https://github.com/rapidfuge/kikite/releases/download/v1.1.0/Kikite.exe',
+                  'browser_download_url': 'https://github.com/Pulsar-DT/kikite/releases/download/v1.1.0/Kikite.exe',
                   'size': 11,
                 },
               ],

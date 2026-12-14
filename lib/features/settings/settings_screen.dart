@@ -549,7 +549,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
       ],
       _SettingSearchEntry(
         title: 'GitHub Repository',
-        subtitle: 'github.com/RapidFuge/kikite',
+        subtitle: 'github.com/Pulsar-DT/kikite',
         category: _SettingsCategory.about,
         icon: LucideIcons.code,
         keywords: 'github repository source code open source',
@@ -557,7 +557,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
         directAction: () => unawaited(
           openSettingsExternalLink(
             context,
-            'https://github.com/RapidFuge/kikite',
+            'https://github.com/Pulsar-DT/kikite',
           ),
         ),
       ),
@@ -571,7 +571,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
         directAction: () => unawaited(
           openSettingsExternalLink(
             context,
-            'https://github.com/RapidFuge/kikite/releases',
+            'https://github.com/Pulsar-DT/kikite/releases',
           ),
         ),
       ),
@@ -585,7 +585,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
         directAction: () => unawaited(
           openSettingsExternalLink(
             context,
-            'https://github.com/RapidFuge/kikite/issues',
+            'https://github.com/Pulsar-DT/kikite/issues',
           ),
         ),
       ),

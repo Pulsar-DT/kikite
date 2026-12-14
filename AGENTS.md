@@ -1,6 +1,6 @@
 # AGENTS.md — Kikite
 
-Kikite is a cross-platform Flutter OpenSubsonic music player (Desktop, Mobile, Web) and the official companion client for [Onzoku](https://github.com/RapidFuge/onzoku).
+Kikite is a cross-platform Flutter OpenSubsonic music player (Desktop, Mobile, Web) and the official companion client for [Onzoku](https://github.com/Pulsar-DT/onzoku).
 
 ## Repository Map
 
@@ -77,7 +77,7 @@ flutter test
 
 ## Release & Verification Rules
 
-- **Release order (Kikite before Onzoku):** When releasing both repos, always tag and release **Kikite first** and wait for its `docker_web` job to finish publishing `ghcr.io/rapidfuge/kikite:latest` before tagging Onzoku (Onzoku's release embeds the web UI from that image).
+- **Release order (Kikite before Onzoku):** When releasing both repos, always tag and release **Kikite first** and wait for its `docker_web` job to finish publishing `ghcr.io/pulsar-dt/kikite:latest` before tagging Onzoku (Onzoku's release embeds the web UI from that image). After pushing the web image, `docker_web` automatically dispatches a `kikite-web-updated` `repository_dispatch` event to `Pulsar-DT/onzoku` (when `ORG_DISPATCH_TOKEN` / `ACTIONS_TOKEN` is configured) to trigger an Onzoku Web UI rebuild.
 - **Never force-update git tags** — always increment `vX.Y.Z` for a new release.
 - Before tagging or merging:
   1. Verify `flutter analyze` passes with 0 issues.

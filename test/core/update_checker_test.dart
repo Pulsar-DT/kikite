@@ -38,7 +38,7 @@ void main() {
 
     Map<String, dynamic> releasePayload({
       String tagName = 'v1.2.0',
-      String htmlUrl = 'https://github.com/RapidFuge/kikite/releases/tag/v1.2.0',
+      String htmlUrl = 'https://github.com/Pulsar-DT/kikite/releases/tag/v1.2.0',
       String body = 'Bug fixes and offline improvements.',
       String publishedAt = '2026-06-01T10:00:00Z',
     }) => {
@@ -71,7 +71,7 @@ void main() {
       expect(result.latestRelease!.version, '1.2.0');
       expect(
         result.latestRelease!.htmlUrl,
-        'https://github.com/RapidFuge/kikite/releases/tag/v1.2.0',
+        'https://github.com/Pulsar-DT/kikite/releases/tag/v1.2.0',
       );
       expect(
         result.latestRelease!.releaseNotes,
@@ -84,7 +84,7 @@ void main() {
 
       expect(
         captured.url.toString(),
-        'https://api.github.com/repos/RapidFuge/kikite/releases/latest',
+        'https://api.github.com/repos/Pulsar-DT/kikite/releases/latest',
       );
       expect(captured.headers['Accept'], 'application/vnd.github+json');
       expect(captured.headers['User-Agent'], 'Kikite');

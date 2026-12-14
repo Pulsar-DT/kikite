@@ -14,7 +14,7 @@ class DiscordCoverResolver {
       _ownsClient = httpClient == null;
 
   static const String _userAgent =
-      'Kikite/$kAppVersion (https://github.com/rapidfuge/kikite)';
+      'Kikite/$kAppVersion (https://github.com/Pulsar-DT/kikite)';
 
   final http.Client _client;
   final bool _ownsClient;

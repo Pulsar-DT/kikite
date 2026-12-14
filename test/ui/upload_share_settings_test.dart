@@ -116,7 +116,7 @@ void main() {
             release: DesktopReleaseInfo(
               tagName: 'v1.1.0',
               version: '1.1.0',
-              htmlUrl: 'https://github.com/RapidFuge/kikite/releases/tag/v1.1.0',
+              htmlUrl: 'https://github.com/Pulsar-DT/kikite/releases/tag/v1.1.0',
               releaseNotes: 'Bug fixes',
               assets: [],
             ),
