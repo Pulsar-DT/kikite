@@ -850,3 +850,123 @@ class OnzokuRuntimeSettings {
     logLevel,
   );
 }
+
+// =============================================================================
+// Onzoku Sonic Analyzer Models
+// =============================================================================
+
+@immutable
+class SonicMoodCount {
+  const SonicMoodCount({required this.mood, required this.count});
+
+  final String mood;
+  final int count;
+
+  factory SonicMoodCount.fromJson(Map<String, dynamic> json) => SonicMoodCount(
+    mood: _asStr(json['mood']),
+    count: _asInt(json['count']),
+  );
+}
+
+@immutable
+class SonicLibraryStats {
+  const SonicLibraryStats({
+    this.analyzedCount = 0,
+    this.totalCount = 0,
+    this.avgBpm = 0.0,
+    this.minBpm = 0.0,
+    this.maxBpm = 0.0,
+    this.avgEnergy = 0.0,
+    this.avgBrightness = 0.0,
+    this.moodCounts = const [],
+  });
+
+  final int analyzedCount;
+  final int totalCount;
+  final double avgBpm;
+  final double minBpm;
+  final double maxBpm;
+  final double avgEnergy;
+  final double avgBrightness;
+  final List<SonicMoodCount> moodCounts;
+
+  factory SonicLibraryStats.fromJson(Map<String, dynamic> json) {
+    final rawMoods = json['moodCounts'] as List<dynamic>? ?? const [];
+    return SonicLibraryStats(
+      analyzedCount: _asInt(json['analyzedCount']),
+      totalCount: _asInt(json['totalCount']),
+      avgBpm: _asDouble(json['avgBpm']),
+      minBpm: _asDouble(json['minBpm']),
+      maxBpm: _asDouble(json['maxBpm']),
+      avgEnergy: _asDouble(json['avgEnergy']),
+      avgBrightness: _asDouble(json['avgBrightness']),
+      moodCounts: rawMoods
+          .whereType<Map<String, dynamic>>()
+          .map(SonicMoodCount.fromJson)
+          .where((m) => m.mood.isNotEmpty)
+          .toList(growable: false),
+    );
+  }
+}
+
+@immutable
+class OnzokuSonicStatus {
+  const OnzokuSonicStatus({
+    this.installed = false,
+    this.installing = false,
+    this.pythonAvailable = false,
+    this.ffmpegAvailable = false,
+    this.enabled = false,
+    this.autoAnalyze = false,
+    this.running = false,
+    this.analyzed = 0,
+    this.total = 0,
+    this.currentTrack = '',
+    this.lastError = '',
+    this.installLog = '',
+    this.workers = 1,
+    this.maxWorkers = 1,
+    this.stats,
+  });
+
+  final bool installed;
+  final bool installing;
+  final bool pythonAvailable;
+  final bool ffmpegAvailable;
+  final bool enabled;
+  final bool autoAnalyze;
+  final bool running;
+  final int analyzed;
+  final int total;
+  final String currentTrack;
+  final String lastError;
+  final String installLog;
+  final int workers;
+  final int maxWorkers;
+  final SonicLibraryStats? stats;
+
+  factory OnzokuSonicStatus.fromJson(Map<String, dynamic> j) {
+    final rawStats = j['stats'];
+    final maxW = _asInt(j['maxWorkers'], fallback: 1);
+    final w = _asInt(j['workers'], fallback: 1);
+    return OnzokuSonicStatus(
+      installed: _asBool(j['installed']),
+      installing: _asBool(j['installing']),
+      pythonAvailable: _asBool(j['pythonAvailable']),
+      ffmpegAvailable: _asBool(j['ffmpegAvailable']),
+      enabled: _asBool(j['enabled']),
+      autoAnalyze: _asBool(j['autoAnalyze']),
+      running: _asBool(j['running']),
+      analyzed: _asInt(j['analyzed']),
+      total: _asInt(j['total']),
+      currentTrack: _asStr(j['currentTrack']),
+      lastError: _asStr(j['lastError']),
+      installLog: _asStr(j['installLog']),
+      workers: w < 1 ? 1 : w,
+      maxWorkers: maxW < 1 ? 1 : maxW,
+      stats: rawStats is Map<String, dynamic>
+          ? SonicLibraryStats.fromJson(rawStats)
+          : null,
+    );
+  }
+}

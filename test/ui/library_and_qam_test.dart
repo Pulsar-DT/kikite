@@ -989,7 +989,6 @@ void main() {
                 },
                 'listenBrainz': {'linked': true, 'username': 'rapid'},
                 'listenBrainzSync': {'syncing': false, 'total': 2},
-                'audioMuse': {'linked': false, 'username': ''},
               },
             }),
           ),
@@ -1110,6 +1109,40 @@ void main() {
           200,
         );
       }
+      if (path.endsWith('onzoku/sonic/status')) {
+        return http.Response(
+          jsonEncode({
+            'sonicStatus': {
+              'installed': true,
+              'installing': false,
+              'pythonAvailable': true,
+              'ffmpegAvailable': true,
+              'enabled': true,
+              'autoAnalyze': true,
+              'running': false,
+              'analyzed': 1240,
+              'total': 1500,
+              'workers': 4,
+              'maxWorkers': 16,
+              'stats': {
+                'analyzedCount': 1240,
+                'totalCount': 1500,
+                'avgBpm': 118.4,
+                'minBpm': 64.0,
+                'maxBpm': 174.0,
+                'avgEnergy': 0.68,
+                'avgBrightness': 0.54,
+                'moodCounts': [
+                  {'mood': 'energetic', 'count': 520},
+                  {'mood': 'chill', 'count': 410},
+                  {'mood': 'melancholic', 'count': 310},
+                ],
+              },
+            },
+          }),
+          200,
+        );
+      }
       if (path.endsWith('onzoku/logs')) {
         return http.Response(
           jsonEncode(
@@ -1164,6 +1197,7 @@ void main() {
       'Keys',
       'Integrations',
       'Lyrics',
+      'Sonic',
       'Transcode',
       'Settings',
       'Logs',
@@ -1173,6 +1207,24 @@ void main() {
     }
 
     expect(find.textContaining('server listening on :4500'), findsOneWidget);
+
+    await tester.tap(find.text('Integrations'));
+    await tester.pumpAndSettle();
+    expect(find.text('ListenBrainz'), findsOneWidget);
+    expect(find.text('MusicBrainz enrichment'), findsOneWidget);
+    expect(find.textContaining('AudioMuse'), findsNothing);
+    expect(find.textContaining('Internal Sonic'), findsNothing);
+
+    await tester.tap(find.text('Sonic'));
+    await tester.pumpAndSettle();
+    expect(find.text('Sonic Analyzer'), findsOneWidget);
+    expect(find.textContaining('Internal'), findsNothing);
+    expect(find.text('4 of 16 cores'), findsOneWidget);
+    expect(find.text('Library Analysis Stats'), findsOneWidget);
+    expect(find.text('1,240 / 1,500 · 83%'), findsOneWidget);
+    expect(find.text('118 BPM'), findsOneWidget);
+    expect(find.text('Mood Distribution'), findsOneWidget);
+    expect(find.text('Energetic'), findsOneWidget);
 
     await tester.tap(find.text('Settings'));
     await tester.pumpAndSettle();
@@ -1199,6 +1251,96 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.textContaining('Winner: lrclib'), findsOneWidget);
     expect(find.textContaining('matched track'), findsOneWidget);
+  });
+
+  test('OnzokuSonicStatus and SonicLibraryStats parse JSON and updateSonicConfig sends workers', () async {
+    final parsed = OnzokuSonicStatus.fromJson({
+      'installed': true,
+      'installing': false,
+      'pythonAvailable': true,
+      'ffmpegAvailable': true,
+      'enabled': true,
+      'autoAnalyze': true,
+      'running': false,
+      'analyzed': 1240,
+      'total': 1500,
+      'currentTrack': '',
+      'lastError': '',
+      'installLog': 'pip install ok',
+      'workers': 4,
+      'maxWorkers': 16,
+      'stats': {
+        'analyzedCount': 1240,
+        'totalCount': 1500,
+        'avgBpm': 118.5,
+        'minBpm': 62,
+        'maxBpm': 180,
+        'avgEnergy': 0.72,
+        'avgBrightness': 0.45,
+        'moodCounts': [
+          {'mood': 'energetic', 'count': 600},
+          {'mood': 'calm', 'count': 400},
+          {'mood': '', 'count': 10},
+        ],
+      },
+    });
+
+    expect(parsed.installed, isTrue);
+    expect(parsed.workers, 4);
+    expect(parsed.maxWorkers, 16);
+    expect(parsed.installLog, 'pip install ok');
+    expect(parsed.stats, isNotNull);
+    expect(parsed.stats!.analyzedCount, 1240);
+    expect(parsed.stats!.totalCount, 1500);
+    expect(parsed.stats!.avgBpm, closeTo(118.5, 0.001));
+    expect(parsed.stats!.minBpm, closeTo(62.0, 0.001));
+    expect(parsed.stats!.maxBpm, closeTo(180.0, 0.001));
+    expect(parsed.stats!.avgEnergy, closeTo(0.72, 0.001));
+    expect(parsed.stats!.avgBrightness, closeTo(0.45, 0.001));
+    expect(parsed.stats!.moodCounts, hasLength(2));
+    expect(parsed.stats!.moodCounts.first.mood, 'energetic');
+    expect(parsed.stats!.moodCounts.first.count, 600);
+
+    final fallback = OnzokuSonicStatus.fromJson(const {});
+    expect(fallback.workers, 1);
+    expect(fallback.maxWorkers, 1);
+    expect(fallback.stats, isNull);
+
+    Map<String, dynamic>? sentBody;
+    const srv = ServerConfig(
+      id: 'srv-sonic',
+      name: 'Onzoku',
+      baseUrl: 'http://localhost:4500',
+      authMode: AuthMode.apiKey,
+      username: 'admin',
+      credential: 'key-1',
+      isActive: true,
+      isAdmin: true,
+    );
+    final mockHttp = MockClient((request) async {
+      sentBody = jsonDecode(request.body) as Map<String, dynamic>;
+      return http.Response(
+        jsonEncode({
+          'sonicStatus': {
+            'installed': true,
+            'enabled': true,
+            'autoAnalyze': false,
+            'workers': 8,
+            'maxWorkers': 16,
+          },
+        }),
+        200,
+      );
+    });
+    final client = SubsonicClient(srv, httpClient: mockHttp);
+    final updated = await client.updateSonicConfig(
+      enabled: true,
+      autoAnalyze: false,
+      workers: 8,
+    );
+    expect(sentBody, {'enabled': true, 'autoAnalyze': false, 'workers': 8});
+    expect(updated.workers, 8);
+    expect(updated.maxWorkers, 16);
   });
 
   testWidgets('ServerBrandIcon renders Onzoku asset vs generic server icon', (

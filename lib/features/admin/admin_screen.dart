@@ -15,6 +15,7 @@ import 'admin_logs_view.dart';
 import 'admin_lyrics_view.dart';
 import 'admin_overview_scan_views.dart';
 import 'admin_settings_view.dart';
+import 'admin_sonic_view.dart';
 import 'admin_tagger_view.dart';
 import 'admin_users_keys_views.dart';
 import 'admin_widgets.dart';
@@ -27,6 +28,7 @@ enum AdminArea {
   integrations('Integrations', LucideIcons.plug),
   lyrics('Lyrics', LucideIcons.micVocal),
   tagger('Tagger', LucideIcons.tags),
+  sonic('Sonic', LucideIcons.audioWaveform),
   transcode('Transcode', LucideIcons.slidersHorizontal),
   settings('Settings', LucideIcons.settings2),
   logs('Logs', LucideIcons.scrollText);
@@ -63,6 +65,7 @@ class _ServerAdminScreenState extends ConsumerState<ServerAdminScreen> {
   OnzokuLyricProviders _lyricProvidersConfig = const OnzokuLyricProviders();
   TaggerStatus? _taggerStatus;
   List<TaggerQueueItem> _taggerQueue = const [];
+  OnzokuSonicStatus? _sonicStatus;
   OnzokuTranscodeList? _transcode;
   OnzokuRuntimeSettings? _runtimeSettings;
   String _integrationsUser = '';
@@ -172,6 +175,7 @@ class _ServerAdminScreenState extends ConsumerState<ServerAdminScreen> {
     OnzokuLyricProviders? lyricProvidersConfig;
     TaggerStatus? taggerStatus;
     List<TaggerQueueItem>? taggerQueue;
+    OnzokuSonicStatus? sonicStatus;
     OnzokuTranscodeList? transcode;
     OnzokuRuntimeSettings? runtimeSettings;
 
@@ -222,6 +226,11 @@ class _ServerAdminScreenState extends ConsumerState<ServerAdminScreen> {
         areaErrors,
       ).then((v) => taggerQueue = v),
       _guardEndpoint(
+        AdminArea.sonic,
+        client.getSonicStatus,
+        areaErrors,
+      ).then((v) => sonicStatus = v),
+      _guardEndpoint(
         AdminArea.transcode,
         client.listOnzokuTranscodeProfiles,
         areaErrors,
@@ -246,6 +255,7 @@ class _ServerAdminScreenState extends ConsumerState<ServerAdminScreen> {
       }
       if (taggerStatus != null) _taggerStatus = taggerStatus;
       if (taggerQueue != null) _taggerQueue = taggerQueue!;
+      if (sonicStatus != null) _sonicStatus = sonicStatus;
       if (transcode != null) _transcode = transcode;
       if (runtimeSettings != null) _runtimeSettings = runtimeSettings;
       _areaErrors = areaErrors;
@@ -314,6 +324,15 @@ class _ServerAdminScreenState extends ConsumerState<ServerAdminScreen> {
         client: client,
         status: _taggerStatus,
         queue: _taggerQueue,
+        onRefresh: _loadAll,
+      ),
+      AdminArea.sonic => AdminSonicTab(
+        client: client,
+        status: _sonicStatus,
+        loading: _loading,
+        onStatusUpdated: (updated) {
+          if (mounted) setState(() => _sonicStatus = updated);
+        },
         onRefresh: _loadAll,
       ),
       AdminArea.transcode => AdminTranscodeTab(

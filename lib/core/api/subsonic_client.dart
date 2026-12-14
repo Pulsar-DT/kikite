@@ -775,7 +775,7 @@ class SubsonicClient {
     );
   }
 
-  /// Fetches similar tracks using AudioMuse sonic similarity if linked.
+  /// Fetches similar tracks using Onzoku Sonic Analyzer similarity.
   Future<List<Track>> getSonicSimilarTracks(
     String id, {
     int count = 30,
@@ -1367,23 +1367,6 @@ class SubsonicClient {
 
   Future<void> triggerMusicBrainzAlbumInfo() async {
     await call('onzoku/integrations/musicBrainz/albumInfo');
-  }
-
-  Future<void> linkAudioMuse({
-    required String url,
-    String apiToken = '',
-  }) async {
-    await call(
-      'onzoku/integrations/audiomuse/link',
-      params: {
-        'url': url,
-        if (apiToken.trim().isNotEmpty) 'apiToken': apiToken.trim(),
-      },
-    );
-  }
-
-  Future<void> unlinkAudioMuse() async {
-    await call('onzoku/integrations/audiomuse/unlink');
   }
 
   Future<OnzokuLyricProviders> getLyricProvidersConfig() async {
@@ -2045,7 +2028,7 @@ class SubsonicClient {
   }
 
   // ---------------------------------------------------------------------------
-  // Onzoku Internal Sonic Analyzer (Admin)
+  // Onzoku Sonic Analyzer (Admin)
   // ---------------------------------------------------------------------------
 
   OnzokuSonicStatus _parseSonicStatus(Map<String, dynamic> data) {
@@ -2053,33 +2036,38 @@ class SubsonicClient {
     return OnzokuSonicStatus.fromJson(box);
   }
 
-  /// Fetches internal Sonic Analyzer status and progress.
+  /// Fetches Sonic Analyzer status, progress, and library stats.
   Future<OnzokuSonicStatus> getSonicStatus() async {
     final data = await _callOnzokuJson('GET', 'onzoku/sonic/status');
     return _parseSonicStatus(data);
   }
 
-  /// Starts installing the internal Sonic Analyzer environment on the server.
+  /// Starts installing the Sonic Analyzer environment on the server.
   Future<OnzokuSonicStatus> installSonicAnalyzer() async {
     final data = await _callOnzokuJson('POST', 'onzoku/sonic/install');
     return _parseSonicStatus(data);
   }
 
-  /// Uninstalls the internal Sonic Analyzer environment on the server.
+  /// Uninstalls the Sonic Analyzer environment on the server.
   Future<OnzokuSonicStatus> uninstallSonicAnalyzer() async {
     final data = await _callOnzokuJson('POST', 'onzoku/sonic/uninstall');
     return _parseSonicStatus(data);
   }
 
-  /// Updates internal Sonic Analyzer configuration on the server.
+  /// Updates Sonic Analyzer configuration on the server.
   Future<OnzokuSonicStatus> updateSonicConfig({
     required bool enabled,
     required bool autoAnalyze,
+    int? workers,
   }) async {
     final data = await _callOnzokuJson(
       'POST',
       'onzoku/sonic/config',
-      jsonBody: {'enabled': enabled, 'autoAnalyze': autoAnalyze},
+      jsonBody: {
+        'enabled': enabled,
+        'autoAnalyze': autoAnalyze,
+        'workers': ?workers,
+      },
     );
     return _parseSonicStatus(data);
   }
