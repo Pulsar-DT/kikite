@@ -972,22 +972,18 @@ class SubsonicClient {
     );
 
     var sentBytes = 0;
-    final trackedStream = onProgress == null
+    final Stream<List<int>> trackedStream = onProgress == null
         ? sourceStream
-        : sourceStream.transform(
-            StreamTransformer<List<int>, List<int>>.fromHandlers(
-              handleData: (chunk, sink) {
-                sentBytes += chunk.length;
-                onProgress(
-                  sentBytes > totalLength && totalLength > 0
-                      ? totalLength
-                      : sentBytes,
-                  totalLength,
-                );
-                sink.add(chunk);
-              },
-            ),
-          );
+        : sourceStream.map<List<int>>((chunk) {
+            sentBytes += chunk.length;
+            onProgress(
+              sentBytes > totalLength && totalLength > 0
+                  ? totalLength
+                  : sentBytes,
+              totalLength,
+            );
+            return chunk;
+          });
 
     final req = http.MultipartRequest('POST', uri)
       ..files.add(
