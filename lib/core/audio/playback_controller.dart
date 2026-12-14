@@ -823,11 +823,13 @@ class PlaybackController {
     int startIndex = 0,
     bool shuffle = false,
     bool pickRandomStart = false,
+    bool autoPlay = true,
   }) => _playTracksInternal(
     tracks,
     startIndex: startIndex,
     shuffle: shuffle,
     pickRandomStart: pickRandomStart,
+    autoPlay: autoPlay,
     cancelActiveMix: true,
   );
 
@@ -836,6 +838,7 @@ class PlaybackController {
     int startIndex = 0,
     bool shuffle = false,
     bool pickRandomStart = false,
+    bool autoPlay = true,
     required bool cancelActiveMix,
   }) async {
     if (tracks.isEmpty) return;
@@ -852,7 +855,7 @@ class PlaybackController {
         'setQueue',
         trackIds: [for (final item in rawRemote.items) item.track.id],
         currentIndex: rawRemote.currentIndex,
-        playing: true,
+        playing: autoPlay,
         positionMs: 0,
         applyResponse: true,
       );
@@ -947,6 +950,9 @@ class PlaybackController {
         startIndex: nextQueue.currentIndex,
         repeatMode: nextQueue.repeatMode,
       );
+      if (!autoPlay) {
+        await cast.pause();
+      }
       _prefetchUpcomingCovers(nextQueue);
       _maybeAutoExtend();
       return;
@@ -958,17 +964,22 @@ class PlaybackController {
       () => _player.openPlaylist(
         sources,
         initialIndex: nextQueue.currentIndex,
-        play: true,
+        play: autoPlay,
       ),
     );
     _localPlayerHasQueue = true;
     _castQueueDirtyForLocal = false;
     _prefetchUpcomingCovers(nextQueue);
     _maybeAutoExtend();
-    _syncLocalPlayStartToSession(nextQueue, playing: true, position: Duration.zero);
+    _syncLocalPlayStartToSession(
+      nextQueue,
+      playing: autoPlay,
+      position: Duration.zero,
+    );
   }
 
-  Future<void> playTrack(Track track) => playTracks([track]);
+  Future<void> playTrack(Track track, {bool autoPlay = true}) =>
+      playTracks([track], autoPlay: autoPlay);
 
   Future<void> togglePlayPause() async {
     if (!_state.hasTrack) return;
@@ -2858,6 +2869,12 @@ class PlaybackController {
   }) async {
     final client = _getClient();
     if (client == null) return false;
+    if (_sharedSession?.state.session != null ||
+        _state.queue.items.any((item) => item.track.id.startsWith('fed:'))) {
+      // Never overwrite the user's personal server playQueue with a
+      // listen-along session queue (local or federated).
+      return false;
+    }
     final getPublicStreamUrl = _getPublicStreamUrl;
     if (getPublicStreamUrl != null &&
         _state.queue.items.any(

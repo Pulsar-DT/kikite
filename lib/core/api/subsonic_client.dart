@@ -2595,6 +2595,7 @@ class OnzokuDiscordPresenceConfig {
     this.showSessionParty = true,
     this.status = 'disabled',
     this.lastError = '',
+    this.connectedSince = 0,
   });
 
   final bool enabled;
@@ -2602,6 +2603,7 @@ class OnzokuDiscordPresenceConfig {
   final bool showSessionParty;
   final String status;
   final String lastError;
+  final int connectedSince;
 
   factory OnzokuDiscordPresenceConfig.fromJson(Map<String, dynamic> json) {
     final box =
@@ -2610,6 +2612,10 @@ class OnzokuDiscordPresenceConfig {
         json;
     final enabled = box['enabled'] == true;
     final rawStatus = (box['status'] as String?)?.trim() ?? '';
+    final rawConnectedSince = box['connectedSince'];
+    final connectedSince = rawConnectedSince is num
+        ? rawConnectedSince.toInt()
+        : int.tryParse('${rawConnectedSince ?? ''}') ?? 0;
     return OnzokuDiscordPresenceConfig(
       enabled: enabled,
       hasToken: box['hasToken'] == true,
@@ -2618,6 +2624,7 @@ class OnzokuDiscordPresenceConfig {
           ? rawStatus
           : (enabled ? 'idle' : 'disabled'),
       lastError: (box['lastError'] as String?)?.trim() ?? '',
+      connectedSince: connectedSince,
     );
   }
 }

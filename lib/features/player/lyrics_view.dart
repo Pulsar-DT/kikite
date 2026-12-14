@@ -632,13 +632,36 @@ class _LyricsViewState extends ConsumerState<LyricsView>
         );
       },
       data: (entries) {
+        final canManageOnzokuLyrics =
+            ref.watch(activeServerProvider)?.isOnzoku == true &&
+            !track.id.startsWith('fed:');
+        final onRefetch = canManageOnzokuLyrics && !_refetchingLyrics
+            ? () => unawaited(_onTapInlineRefetch(track.id))
+            : null;
+        final onEdit = canManageOnzokuLyrics
+            ? () {
+                final router = GoRouter.maybeOf(context);
+                if (router != null) {
+                  unawaited(
+                    router.push(
+                      '/lyrics-editor/${Uri.encodeComponent(track.id)}',
+                    ),
+                  );
+                }
+              }
+            : null;
+
         if (entries.isEmpty) {
           _clearLyricsCache();
           _syncTickerState(false, LyricsMode.none);
-          return const _LyricsEmptyState(
+          return _LyricsEmptyState(
             icon: LucideIcons.micOff,
             title: 'No lyrics found',
             subtitle: 'Neither local tags nor lyric providers returned text.',
+            onRefetch: onRefetch,
+            refetching: _refetchingLyrics,
+            refetchArmed: _refetchConfirmArmed,
+            onEdit: onEdit,
           );
         }
 
@@ -650,10 +673,14 @@ class _LyricsViewState extends ConsumerState<LyricsView>
         );
         if (entry == null || prep == null) {
           _syncTickerState(false, LyricsMode.none);
-          return const _LyricsEmptyState(
+          return _LyricsEmptyState(
             icon: LucideIcons.micOff,
             title: 'No lyrics found',
             subtitle: 'Neither local tags nor lyric providers returned text.',
+            onRefetch: onRefetch,
+            refetching: _refetchingLyrics,
+            refetchArmed: _refetchConfirmArmed,
+            onEdit: onEdit,
           );
         }
         _syncTickerState(playing, prep.mode);
@@ -667,18 +694,26 @@ class _LyricsViewState extends ConsumerState<LyricsView>
         );
 
         if (prep.instrumental && prep.lines.isEmpty) {
-          return const _LyricsEmptyState(
+          return _LyricsEmptyState(
             icon: LucideIcons.music,
             title: 'Instrumental',
             subtitle: 'Source marks this recording as instrumental.',
+            onRefetch: onRefetch,
+            refetching: _refetchingLyrics,
+            refetchArmed: _refetchConfirmArmed,
+            onEdit: onEdit,
           );
         }
 
         if (prep.mode == LyricsMode.none) {
-          return const _LyricsEmptyState(
+          return _LyricsEmptyState(
             icon: LucideIcons.micOff,
             title: 'No lyrics lines',
             subtitle: 'Empty lyrics payload returned by server.',
+            onRefetch: onRefetch,
+            refetching: _refetchingLyrics,
+            refetchArmed: _refetchConfirmArmed,
+            onEdit: onEdit,
           );
         }
 
@@ -780,7 +815,7 @@ class _LyricsViewState extends ConsumerState<LyricsView>
                             ),
                           ),
                         if (ref.watch(activeServerProvider)?.isOnzoku == true &&
-                            !track.id.startsWith('fed:'))
+                            !track.id.startsWith('fed:')) ...[
                           InkWell(
                             borderRadius: BorderRadius.circular(999),
                             onTap: _refetchingLyrics
@@ -844,6 +879,35 @@ class _LyricsViewState extends ConsumerState<LyricsView>
                               ),
                             ),
                           ),
+                          Tooltip(
+                            message: 'Edit synced lyrics',
+                            child: InkWell(
+                              key: const Key('lyrics-inline-edit-button'),
+                              borderRadius: BorderRadius.circular(999),
+                              onTap: () => GoRouter.maybeOf(context)?.push(
+                                '/lyrics-editor/${Uri.encodeComponent(track.id)}',
+                              ),
+                              child: Container(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 8,
+                                  vertical: 5,
+                                ),
+                                decoration: BoxDecoration(
+                                  color: c.text.withValues(alpha: 0.06),
+                                  borderRadius: BorderRadius.circular(999),
+                                  border: Border.all(
+                                    color: c.text.withValues(alpha: 0.12),
+                                  ),
+                                ),
+                                child: Icon(
+                                  LucideIcons.pencil,
+                                  size: 12,
+                                  color: c.text.withValues(alpha: 0.48),
+                                ),
+                              ),
+                            ),
+                          ),
+                        ],
                       ],
                     ),
                   ),
@@ -1315,12 +1379,20 @@ class _LyricsEmptyState extends StatelessWidget {
     required this.title,
     required this.subtitle,
     this.onRetry,
+    this.onRefetch,
+    this.refetching = false,
+    this.refetchArmed = false,
+    this.onEdit,
   });
 
   final IconData icon;
   final String title;
   final String subtitle;
   final VoidCallback? onRetry;
+  final VoidCallback? onRefetch;
+  final bool refetching;
+  final bool refetchArmed;
+  final VoidCallback? onEdit;
 
   @override
   Widget build(BuildContext context) {
@@ -1343,12 +1415,50 @@ class _LyricsEmptyState extends StatelessWidget {
                 fontSize: 12.5,
               ),
             ),
-            if (onRetry != null) ...[
+            if (onRetry != null ||
+                onRefetch != null ||
+                refetching ||
+                onEdit != null) ...[
               const SizedBox(height: AppTokens.spaceMd),
-              OutlinedButton.icon(
-                onPressed: onRetry,
-                icon: const Icon(LucideIcons.refreshCw, size: 15),
-                label: const Text('Retry'),
+              Wrap(
+                alignment: WrapAlignment.center,
+                spacing: AppTokens.spaceSm,
+                runSpacing: AppTokens.spaceSm,
+                children: [
+                  if (onRetry != null)
+                    OutlinedButton.icon(
+                      onPressed: onRetry,
+                      icon: const Icon(LucideIcons.refreshCw, size: 15),
+                      label: const Text('Retry'),
+                    ),
+                  if (onRefetch != null || refetching)
+                    OutlinedButton.icon(
+                      onPressed: refetching ? null : onRefetch,
+                      icon: refetching
+                          ? SizedBox(
+                              width: 14,
+                              height: 14,
+                              child: CircularProgressIndicator(
+                                strokeWidth: 1.8,
+                                color: c.accent,
+                              ),
+                            )
+                          : const Icon(LucideIcons.refreshCw, size: 15),
+                      label: Text(
+                        refetching
+                            ? 'Re-fetching...'
+                            : refetchArmed
+                            ? 'Tap again to re-fetch'
+                            : 'Re-fetch lyrics',
+                      ),
+                    ),
+                  if (onEdit != null)
+                    OutlinedButton.icon(
+                      onPressed: onEdit,
+                      icon: const Icon(LucideIcons.pencil, size: 15),
+                      label: const Text('Add / Edit lyrics'),
+                    ),
+                ],
               ),
             ],
           ],

@@ -7,6 +7,7 @@ import '../api/subsonic_auth.dart';
 import '../api/subsonic_client.dart';
 import '../api/subsonic_models.dart';
 import '../audio/playback_controller.dart';
+import '../routing/deep_link.dart';
 import '../sessions/shared_session_controller.dart';
 import 'desktop_media_controls.dart';
 import 'discord_cover_resolver.dart';
@@ -23,6 +24,7 @@ class DesktopIntegrationCoordinator {
     this.onRaiseRequested,
     this.onQuitRequested,
     this.onVolumeSaved,
+    this.onOpenUriRequested,
     DesktopMediaControls? mediaControls,
     LinuxMprisService? mpris,
     DesktopWakeLockService? wakeLock,
@@ -52,6 +54,7 @@ class DesktopIntegrationCoordinator {
   final Future<void> Function()? onRaiseRequested;
   final Future<void> Function()? onQuitRequested;
   final Future<void> Function(double volume01)? onVolumeSaved;
+  final Future<void> Function(String uri)? onOpenUriRequested;
 
   late final DesktopMediaControls _mediaControls;
   final DesktopWakeLockService _wakeLock;
@@ -190,7 +193,31 @@ class DesktopIntegrationCoordinator {
       },
       onRaise: onRaiseRequested,
       onQuit: onQuitRequested,
+      onOpenUri: handleOpenUri,
     );
+  }
+
+  /// Handles an inbound MPRIS `OpenUri` handoff URI.
+  Future<void> handleOpenUri(String uri) async {
+    final action = parseDeepLinkString(uri);
+    if (action is PlayTrackDeepLink) {
+      final client = getSubsonicClient?.call();
+      if (client != null) {
+        try {
+          final track = await client.getSong(action.trackId);
+          await controller.playTrack(track, autoPlay: action.autoPlay);
+          if (action.positionMs != null && action.positionMs! > 0) {
+            await controller.seek(Duration(milliseconds: action.positionMs!));
+          }
+        } catch (_) {
+          // Ignore malformed or unreachable track handoffs from D-Bus callers.
+        }
+        return;
+      }
+    }
+    if (action != null && onOpenUriRequested != null) {
+      await onOpenUriRequested!(uri);
+    }
   }
 
   void _onPlaybackState(

@@ -2507,10 +2507,19 @@ class _AppUpdatesTile extends ConsumerWidget {
     final state = ref.watch(updateBannerProvider);
     final res = state.result;
     final release = res?.latestRelease;
+    final installMethod = ref.watch(installMethodProvider);
+    final desktopUpdateState = ref.watch(desktopUpdateProvider);
 
     final String statusText;
     final Color statusColor;
-    if (state.checking) {
+    if (desktopUpdateState.downloading) {
+      final pct = (desktopUpdateState.downloadProgress * 100).round();
+      statusText = pct > 0 ? 'Downloading update ($pct%)…' : 'Downloading update…';
+      statusColor = c.accent;
+    } else if (desktopUpdateState.downloadError != null) {
+      statusText = desktopUpdateState.downloadError!;
+      statusColor = c.err;
+    } else if (state.checking) {
       statusText = 'Checking for updates…';
       statusColor = c.dim;
     } else if (res == null) {
@@ -2537,10 +2546,23 @@ class _AppUpdatesTile extends ConsumerWidget {
             children: [
               if (res?.updateAvailable == true &&
                   release != null &&
-                  release.htmlUrl.isNotEmpty)
+                  release.htmlUrl.isNotEmpty &&
+                  !desktopUpdateState.downloading)
                 FilledButton.tonal(
-                  onPressed: () => unawaited(_openUrl(release.htmlUrl)),
-                  child: const Text('Download'),
+                  onPressed: () {
+                    if (installMethod.supportsInAppSelfUpdate) {
+                      unawaited(
+                        ref
+                            .read(desktopUpdateProvider.notifier)
+                            .downloadAndApplyLatest(
+                              fallbackReleaseUrl: release.htmlUrl,
+                            ),
+                      );
+                    } else {
+                      unawaited(_openUrl(release.htmlUrl));
+                    }
+                  },
+                  child: Text(installMethod.updateActionLabel),
                 ),
               OutlinedButton(
                 onPressed: state.checking
@@ -2789,14 +2811,124 @@ class _ServerDiscordPresenceSectionState
     final statusLower = cfg.status.toLowerCase();
     final (statusLabel, statusColor) = switch (statusLower) {
       'connected' => ('Connected', c.ok),
-      'idle' => ('Idle', c.warn),
-      'error' => ('Error', c.err),
+      'connecting' => ('Connecting...', c.warn),
+      'idle' => ('Idle — waiting for playback', c.dim),
+      'auth_failed' => ('Token rejected', c.err),
+      'error' => ('Connection error', c.err),
       _ => ('Disabled', c.dim),
     };
+    final pillColor = _loading ? c.dim : statusColor;
 
     return SettingsEditorialList(
       subheading: 'Server-side Discord Presence (All Devices)',
       children: [
+        Padding(
+          padding: EdgeInsets.symmetric(horizontal: hPad, vertical: 10),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  Flexible(
+                    child: Wrap(
+                      crossAxisAlignment: WrapCrossAlignment.center,
+                      spacing: 10,
+                      runSpacing: 6,
+                      children: [
+                        Container(
+                          key: const Key('settings-server-discord-status-pill'),
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 10,
+                            vertical: 4,
+                          ),
+                          decoration: BoxDecoration(
+                            color: pillColor.withValues(alpha: 0.12),
+                            borderRadius: BorderRadius.circular(999),
+                            border: Border.all(
+                              color: pillColor.withValues(alpha: 0.32),
+                            ),
+                          ),
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Container(
+                                width: 7,
+                                height: 7,
+                                decoration: BoxDecoration(
+                                  color: pillColor,
+                                  shape: BoxShape.circle,
+                                ),
+                              ),
+                              const SizedBox(width: 7),
+                              Text(
+                                _loading ? 'Checking status...' : statusLabel,
+                                style: TextStyle(
+                                  color: pillColor,
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.w600,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                        if (!_loading && cfg.hasToken)
+                          Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Icon(
+                                LucideIcons.shieldCheck,
+                                size: 14,
+                                color: c.ok,
+                              ),
+                              const SizedBox(width: 4),
+                              Text(
+                                'Token saved (encrypted)',
+                                style: TextStyle(
+                                  color: c.ok,
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.w500,
+                                ),
+                              ),
+                            ],
+                          ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  IconButton(
+                    key: const Key('settings-server-discord-refresh-button'),
+                    tooltip: 'Refresh',
+                    visualDensity: VisualDensity.compact,
+                    onPressed: _loading || _saving
+                        ? null
+                        : () => unawaited(_load()),
+                    icon: _loading || _saving
+                        ? const SizedBox(
+                            width: 14,
+                            height: 14,
+                            child: CircularProgressIndicator(strokeWidth: 2),
+                          )
+                        : Icon(LucideIcons.refreshCw, size: 15, color: c.dim),
+                  ),
+                ],
+              ),
+              if (cfg.lastError.isNotEmpty) ...[
+                const SizedBox(height: 6),
+                Text(
+                  cfg.lastError,
+                  style: TextStyle(color: c.err, fontSize: 12),
+                ),
+              ],
+              if (_loadError != null && _loadError!.isNotEmpty) ...[
+                const SizedBox(height: 6),
+                Text(
+                  _loadError!,
+                  style: TextStyle(color: c.err, fontSize: 12),
+                ),
+              ],
+            ],
+          ),
+        ),
         SettingsToggleRow(
           key: const Key('settings-server-discord-enabled-switch'),
           icon: LucideIcons.radio,
@@ -2826,74 +2958,6 @@ class _ServerDiscordPresenceSectionState
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Row(
-                children: [
-                  Container(
-                    width: 8,
-                    height: 8,
-                    decoration: BoxDecoration(
-                      color: _loading ? c.dim : statusColor,
-                      shape: BoxShape.circle,
-                    ),
-                  ),
-                  const SizedBox(width: 8),
-                  Text(
-                    _loading ? 'Loading status…' : 'Status: $statusLabel',
-                    style: TextStyle(
-                      color: _loading ? c.dim : statusColor,
-                      fontSize: 12.5,
-                      fontWeight: FontWeight.w600,
-                    ),
-                  ),
-                  const SizedBox(width: 12),
-                  if (!_loading && cfg.hasToken)
-                    Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Icon(LucideIcons.shieldCheck, size: 14, color: c.ok),
-                        const SizedBox(width: 4),
-                        Text(
-                          'Token saved (encrypted)',
-                          style: TextStyle(
-                            color: c.ok,
-                            fontSize: 12,
-                            fontWeight: FontWeight.w500,
-                          ),
-                        ),
-                      ],
-                    ),
-                  const Spacer(),
-                  IconButton(
-                    tooltip: 'Refresh status',
-                    visualDensity: VisualDensity.compact,
-                    onPressed: _loading || _saving
-                        ? null
-                        : () => unawaited(_load()),
-                    icon: _loading || _saving
-                        ? const SizedBox(
-                            width: 14,
-                            height: 14,
-                            child: CircularProgressIndicator(strokeWidth: 2),
-                          )
-                        : Icon(LucideIcons.refreshCw, size: 15, color: c.dim),
-                  ),
-                ],
-              ),
-              if (cfg.lastError.isNotEmpty) ...[
-                const SizedBox(height: 6),
-                Text(
-                  cfg.lastError,
-                  style: TextStyle(color: c.err, fontSize: 12),
-                ),
-              ],
-              if (_loadError != null && _loadError!.isNotEmpty) ...[
-                const SizedBox(height: 6),
-                Text(
-                  _loadError!,
-                  style: TextStyle(color: c.err, fontSize: 12),
-                ),
-              ],
-              const SizedBox(height: 10),
               Row(
                 children: [
                   Expanded(

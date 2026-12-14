@@ -214,6 +214,22 @@ final routerProvider = Provider<GoRouter>((ref) {
             }
           }());
           return;
+        case PlayTrackDeepLink():
+          logNav('Deep link play-track -> ${action.trackId}');
+          router.go('/');
+          unawaited(() async {
+            final client = ref.read(subsonicClientProvider);
+            if (client == null) return;
+            try {
+              final track = await client.getSong(action.trackId);
+              final playback = ref.read(playbackControllerProvider);
+              await playback.playTrack(track, autoPlay: action.autoPlay);
+              if (action.positionMs != null && action.positionMs! > 0) {
+                await playback.seek(Duration(milliseconds: action.positionMs!));
+              }
+            } catch (_) {}
+          }());
+          return;
         case null:
           break;
       }

@@ -107,6 +107,7 @@ class MprisCommandHandlers {
     required this.onSetLoopStatus,
     this.onRaise,
     this.onQuit,
+    this.onOpenUri,
   });
 
   final Future<void> Function() onPlay;
@@ -122,6 +123,7 @@ class MprisCommandHandlers {
   final Future<void> Function(RepeatMode mode) onSetLoopStatus;
   final Future<void> Function()? onRaise;
   final Future<void> Function()? onQuit;
+  final Future<void> Function(String uri)? onOpenUri;
 }
 
 /// Converts a Kikite [Track] id into a spec-valid D-Bus object path.
@@ -163,6 +165,16 @@ Map<String, DBusValue> buildMprisMetadata(
       ? candidateArt
       : null;
 
+  final handoffUri = track.id.isNotEmpty
+      ? () {
+          final baseUri = 'kikite://track/${Uri.encodeComponent(track.id)}';
+          return snapshot.position > Duration.zero
+              ? '$baseUri?positionMs=${snapshot.position.inMilliseconds}'
+                    '&autoPlay=${snapshot.playing ? '1' : '0'}'
+              : baseUri;
+        }()
+      : null;
+
   final map = <String, DBusValue>{
     'mpris:trackid': mprisTrackObjectPath(track.id),
     'mpris:length': DBusInt64(durationUs),
@@ -172,6 +184,7 @@ Map<String, DBusValue> buildMprisMetadata(
     if (track.track > 0) 'xesam:trackNumber': DBusInt32(track.track),
     if (track.discNumber > 0) 'xesam:discNumber': DBusInt32(track.discNumber),
     if (safeArtUrl != null) 'mpris:artUrl': DBusString(safeArtUrl),
+    if (handoffUri != null) 'xesam:url': DBusString(handoffUri),
   };
   return map;
 }
@@ -190,6 +203,17 @@ class LinuxMprisService implements DesktopMediaControls {
   static const String objectPath = '/org/mpris/MediaPlayer2';
   static const String rootInterface = 'org.mpris.MediaPlayer2';
   static const String playerInterface = 'org.mpris.MediaPlayer2.Player';
+  static const List<String> supportedUriSchemes = ['kikite', 'onzoku'];
+  static const List<String> supportedMimeTypes = [
+    'audio/mpeg',
+    'audio/flac',
+    'audio/ogg',
+    'audio/mp4',
+    'audio/opus',
+    'audio/wav',
+    'x-scheme-handler/kikite',
+    'x-scheme-handler/onzoku',
+  ];
   static const int _maxCachedArtFiles = 20;
   static const int _maxArtBytes = 10 * 1024 * 1024;
 
@@ -212,6 +236,10 @@ class LinuxMprisService implements DesktopMediaControls {
   bool _disposed = false;
 
   bool get isRunning => _started;
+
+  /// Creates the underlying D-Bus object for unit testing without a live bus.
+  @visibleForTesting
+  DBusObject createDBusObjectForTesting() => _MprisDBusObject(this);
 
   /// Connects to the session D-Bus and exports the MPRIS2 interfaces.
   @override
@@ -271,7 +299,9 @@ class LinuxMprisService implements DesktopMediaControls {
     }
     if (prev.track?.id != next.track?.id ||
         prevArtUrl != nextArtUrl ||
-        prev.duration != next.duration) {
+        prev.duration != next.duration ||
+        prev.playbackStatus != next.playbackStatus ||
+        seeked) {
       changed['Metadata'] = DBusDict.stringVariant(
         buildMprisMetadata(next, resolvedArtUrl: nextArtUrl),
       );
@@ -644,6 +674,16 @@ class _MprisDBusObject extends DBusObject {
             ),
           ],
         ),
+        DBusIntrospectMethod(
+          'OpenUri',
+          args: [
+            DBusIntrospectArgument(
+              DBusSignature('s'),
+              DBusArgumentDirection.in_,
+              name: 'Uri',
+            ),
+          ],
+        ),
       ],
       properties: [
         DBusIntrospectProperty('PlaybackStatus', DBusSignature('s'), access: DBusPropertyAccess.read),
@@ -671,14 +711,12 @@ class _MprisDBusObject extends DBusObject {
     'HasTrackList': const DBusBoolean(false),
     'Identity': const DBusString('Kikite'),
     'DesktopEntry': const DBusString('kikite'),
-    'SupportedUriSchemes': DBusArray.string(const ['http', 'https']),
-    'SupportedMimeTypes': DBusArray.string(const [
-      'audio/mpeg',
-      'audio/flac',
-      'audio/ogg',
-      'audio/mp4',
-      'audio/wav',
-    ]),
+    'SupportedUriSchemes': DBusArray.string(
+      LinuxMprisService.supportedUriSchemes,
+    ),
+    'SupportedMimeTypes': DBusArray.string(
+      LinuxMprisService.supportedMimeTypes,
+    ),
   };
 
   Map<String, DBusValue> _playerProperties() {
@@ -830,7 +868,16 @@ class _MprisDBusObject extends DBusObject {
           }
           return DBusMethodSuccessResponse();
         case 'OpenUri':
-          return DBusMethodErrorResponse.notSupported();
+          if (methodCall.values.length != 1 ||
+              methodCall.values.first is! DBusString) {
+            return DBusMethodErrorResponse.invalidArgs();
+          }
+          final handler = _service.handlers.onOpenUri;
+          if (handler == null) {
+            return DBusMethodErrorResponse.notSupported();
+          }
+          await handler(methodCall.values.first.asString());
+          return DBusMethodSuccessResponse();
         default:
           return DBusMethodErrorResponse.unknownMethod();
       }

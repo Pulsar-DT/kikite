@@ -3622,6 +3622,10 @@ final desktopUpdateServiceProvider = Provider<DesktopUpdateService>((ref) {
   return svc;
 });
 
+final installMethodProvider = Provider<KikiteInstallMethod>(
+  (ref) => detectInstallMethod(),
+);
+
 @immutable
 class DesktopUpdateUiState {
   const DesktopUpdateUiState({
@@ -3678,14 +3682,31 @@ class DesktopUpdateNotifier extends Notifier<DesktopUpdateUiState> {
     state = state.copyWith(checkResult: res);
   }
 
-  /// Downloads the platform release artifact for the latest check result.
+  /// Downloads, SHA-256 verifies, and (where supported) applies the platform
+  /// release artifact for the latest check result.
   Future<void> downloadUpdate() async {
     final release = state.checkResult.release;
     if (release == null || state.downloading) return;
-    final asset = release.pickAssetForCurrentPlatform();
+    final installMethod = ref.read(installMethodProvider);
+    if (!installMethod.supportsDownload) {
+      if (release.htmlUrl.isNotEmpty) {
+        final opened = await DesktopUpdateService.openReleasePage(
+          release.htmlUrl,
+        );
+        if (!opened) {
+          await DesktopUpdateService.openExternalUrl(release.htmlUrl);
+        }
+      }
+      return;
+    }
+
+    final asset = release.pickAssetForCurrentPlatform(
+      installMethod: installMethod,
+    );
     if (asset == null) {
       state = state.copyWith(
-        downloadError: 'No matching installer asset found in release ${release.tagName}.',
+        downloadError:
+            'No matching installer asset found in release ${release.tagName}.',
       );
       return;
     }
@@ -3697,7 +3718,8 @@ class DesktopUpdateNotifier extends Notifier<DesktopUpdateUiState> {
     );
     try {
       final svc = ref.read(desktopUpdateServiceProvider);
-      final file = await svc.downloadAsset(
+      final file = await svc.downloadAndVerifyAsset(
+        release,
         asset,
         onProgress: (p) {
           if (!ref.mounted) return;
@@ -3710,6 +3732,19 @@ class DesktopUpdateNotifier extends Notifier<DesktopUpdateUiState> {
         downloadProgress: 1.0,
         downloadedFilePath: file.path,
       );
+      if (installMethod.supportsInAppSelfUpdate) {
+        final applied = await svc.applyDownloadedUpdate(
+          file,
+          installMethod: installMethod,
+        );
+        if (applied &&
+            (installMethod == KikiteInstallMethod.linuxAppImage ||
+                installMethod == KikiteInstallMethod.windowsInstaller) &&
+            !kIsWeb &&
+            !Platform.environment.containsKey('FLUTTER_TEST')) {
+          exit(0);
+        }
+      }
     } catch (e) {
       if (!ref.mounted) return;
       state = state.copyWith(
@@ -3717,6 +3752,41 @@ class DesktopUpdateNotifier extends Notifier<DesktopUpdateUiState> {
         downloadError: e.toString(),
       );
     }
+  }
+
+  /// Ensures release metadata is loaded, then downloads, verifies, and applies
+  /// the update (or opens [fallbackReleaseUrl] when in-app download is not
+  /// supported or no matching asset exists).
+  Future<void> downloadAndApplyLatest({String? fallbackReleaseUrl}) async {
+    final installMethod = ref.read(installMethodProvider);
+    if (!installMethod.supportsDownload) {
+      final url = fallbackReleaseUrl ?? state.checkResult.release?.htmlUrl ?? '';
+      if (url.isNotEmpty) {
+        final opened = await DesktopUpdateService.openReleasePage(url);
+        if (!opened) {
+          await DesktopUpdateService.openExternalUrl(url);
+        }
+      }
+      return;
+    }
+    if (state.checkResult.release == null) {
+      await checkForUpdates();
+      if (!ref.mounted) return;
+    }
+    final release = state.checkResult.release;
+    if (release == null ||
+        release.pickAssetForCurrentPlatform(installMethod: installMethod) ==
+            null) {
+      final url = fallbackReleaseUrl ?? release?.htmlUrl ?? '';
+      if (url.isNotEmpty) {
+        final opened = await DesktopUpdateService.openReleasePage(url);
+        if (!opened) {
+          await DesktopUpdateService.openExternalUrl(url);
+        }
+      }
+      return;
+    }
+    await downloadUpdate();
   }
 }
 

@@ -76,6 +76,132 @@ void main() {
         meta['mpris:artUrl'],
         const DBusString('https://onzoku.local/cover.jpg'),
       );
+      expect(
+        meta['xesam:url'],
+        const DBusString('kikite://track/tr-42'),
+      );
+    });
+
+    test('exports credential-free xesam:url with positionMs and autoPlay', () {
+      const track = Track(
+        id: 'tr:42/a',
+        title: 'Midnight',
+        artist: 'Artist A',
+        duration: 215,
+      );
+      final playingMeta = buildMprisMetadata(
+        const MprisPlayerSnapshot(
+          track: track,
+          playing: true,
+          position: Duration(milliseconds: 42500),
+          duration: Duration(seconds: 215),
+          artUrl:
+              'https://music.example.com/rest/getCoverArt?id=al-1&u=alice&t=secret&s=salt',
+        ),
+      );
+      expect(
+        playingMeta['xesam:url'],
+        const DBusString(
+          'kikite://track/tr%3A42%2Fa?positionMs=42500&autoPlay=1',
+        ),
+      );
+      expect(playingMeta.containsKey('mpris:artUrl'), isFalse);
+
+      final pausedMeta = buildMprisMetadata(
+        const MprisPlayerSnapshot(
+          track: track,
+          playing: false,
+          position: Duration(seconds: 10),
+          duration: Duration(seconds: 215),
+        ),
+      );
+      expect(
+        pausedMeta['xesam:url'],
+        const DBusString(
+          'kikite://track/tr%3A42%2Fa?positionMs=10000&autoPlay=0',
+        ),
+      );
+    });
+
+    test('exports MPRIS2 root properties and handles OpenUri method call', () async {
+      String? openedUri;
+      final service = LinuxMprisService(
+        handlers: MprisCommandHandlers(
+          onPlay: () async {},
+          onPause: () async {},
+          onPlayPause: () async {},
+          onStop: () async {},
+          onNext: () async {},
+          onPrevious: () async {},
+          onSeekBy: (_) async {},
+          onSetPosition: (_) async {},
+          onSetVolume: (_) async {},
+          onSetShuffle: (_) async {},
+          onSetLoopStatus: (_) async {},
+          onOpenUri: (uri) async => openedUri = uri,
+        ),
+      );
+      addTearDown(service.dispose);
+
+      final dbusObj = service.createDBusObjectForTesting();
+      final rootPropsResp = await dbusObj.getAllProperties(
+        LinuxMprisService.rootInterface,
+      );
+      expect(rootPropsResp, isA<DBusGetAllPropertiesResponse>());
+      final rootProps = (rootPropsResp as DBusGetAllPropertiesResponse)
+          .returnValues
+          .first
+          .asStringVariantDict();
+      expect(rootProps['DesktopEntry'], const DBusString('kikite'));
+      expect(rootProps['Identity'], const DBusString('Kikite'));
+      expect(
+        rootProps['SupportedUriSchemes'],
+        DBusArray.string(const ['kikite', 'onzoku']),
+      );
+      expect(
+        rootProps['SupportedMimeTypes'],
+        DBusArray.string(const [
+          'audio/mpeg',
+          'audio/flac',
+          'audio/ogg',
+          'audio/mp4',
+          'audio/opus',
+          'audio/wav',
+          'x-scheme-handler/kikite',
+          'x-scheme-handler/onzoku',
+        ]),
+      );
+
+      final introspected = dbusObj.introspect();
+      final playerIface = introspected.firstWhere(
+        (i) => i.name == LinuxMprisService.playerInterface,
+      );
+      expect(
+        playerIface.methods.any((m) => m.name == 'OpenUri'),
+        isTrue,
+      );
+
+      const handoffUri = 'kikite://track/tr-42?positionMs=30000&autoPlay=1';
+      final okResp = await dbusObj.handleMethodCall(
+        DBusMethodCall(
+          sender: ':1.99',
+          interface: LinuxMprisService.playerInterface,
+          name: 'OpenUri',
+          values: const [DBusString(handoffUri)],
+        ),
+      );
+      expect(okResp, isA<DBusMethodSuccessResponse>());
+      expect(openedUri, handoffUri);
+
+      final badResp = await dbusObj.handleMethodCall(
+        DBusMethodCall(
+          sender: ':1.99',
+          interface: LinuxMprisService.playerInterface,
+          name: 'OpenUri',
+          values: const [DBusInt64(123)],
+        ),
+      );
+      expect(badResp, isA<DBusMethodErrorResponse>());
     });
   });
 

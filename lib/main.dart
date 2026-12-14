@@ -139,6 +139,7 @@ class _KikiteAppState extends ConsumerState<KikiteApp> {
   String? _pendingDeepLinkRoute;
   JoinSessionDeepLink? _pendingSessionDeepLink;
   AddServerDeepLink? _pendingApiKeyDeepLink;
+  PlayTrackDeepLink? _pendingPlayTrackDeepLink;
 
   void _bindDeepLinks() {
     if (kIsWeb) {
@@ -233,6 +234,48 @@ class _KikiteAppState extends ConsumerState<KikiteApp> {
         }
         _pendingSessionDeepLink = null;
         unawaited(_handleJoinSessionDeepLink(action));
+      case PlayTrackDeepLink():
+        if (!srvState.loaded) {
+          _pendingPlayTrackDeepLink = action;
+          return;
+        }
+        _pendingPlayTrackDeepLink = null;
+        unawaited(_handlePlayTrackDeepLink(action));
+    }
+  }
+
+  Future<void> _handlePlayTrackDeepLink(PlayTrackDeepLink action) async {
+    if (!mounted) return;
+    final client = ref.read(subsonicClientProvider);
+    if (client == null) {
+      final ctx = rootNavigatorKey.currentContext;
+      if (ctx != null && ctx.mounted) {
+        ScaffoldMessenger.maybeOf(ctx)?.showSnackBar(
+          const SnackBar(
+            content: Text('Sign in to a server first to play this track.'),
+          ),
+        );
+      }
+      return;
+    }
+    try {
+      final track = await client.getSong(action.trackId);
+      if (!mounted) return;
+      final playback = ref.read(playbackControllerProvider);
+      await playback.playTrack(track, autoPlay: action.autoPlay);
+      if (action.positionMs != null && action.positionMs! > 0) {
+        await playback.seek(Duration(milliseconds: action.positionMs!));
+      }
+    } catch (_) {
+      if (!mounted) return;
+      final ctx = rootNavigatorKey.currentContext;
+      if (ctx != null && ctx.mounted) {
+        ScaffoldMessenger.maybeOf(ctx)?.showSnackBar(
+          const SnackBar(
+            content: Text('Could not load track from handoff link.'),
+          ),
+        );
+      }
     }
   }
 
@@ -468,6 +511,15 @@ class _KikiteAppState extends ConsumerState<KikiteApp> {
         WidgetsBinding.instance.addPostFrameCallback((_) {
           if (mounted) {
             _applyDeepLinkAction(pendingApiKey);
+          }
+        });
+      }
+      final pendingPlayTrack = _pendingPlayTrackDeepLink;
+      if (pendingPlayTrack != null && next.loaded) {
+        _pendingPlayTrackDeepLink = null;
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted) {
+            unawaited(_handlePlayTrackDeepLink(pendingPlayTrack));
           }
         });
       }

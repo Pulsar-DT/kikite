@@ -288,6 +288,7 @@ class _DesktopUpdaterTile extends ConsumerWidget {
     final hPad = SettingsLayoutScope.rowHorizontalPadding(context);
     final res = updateState.checkResult;
     final release = res.release;
+    final installMethod = ref.watch(installMethodProvider);
 
     final statusText = switch (res.status) {
       DesktopUpdateStatus.idle =>
@@ -309,26 +310,44 @@ class _DesktopUpdaterTile extends ConsumerWidget {
         children: [
           LayoutBuilder(
             builder: (context, constraints) {
+              final showPrimaryUpdateAction =
+                  res.status == DesktopUpdateStatus.updateAvailable &&
+                  !updateState.downloading &&
+                  (installMethod.supportsDownload ||
+                      (release != null && release.htmlUrl.isNotEmpty));
               final actions = Wrap(
                 spacing: 8,
                 runSpacing: 8,
                 children: [
-                  if (release != null && release.htmlUrl.isNotEmpty)
+                  if (release != null &&
+                      release.htmlUrl.isNotEmpty &&
+                      !(showPrimaryUpdateAction &&
+                          !installMethod.supportsDownload))
                     TextButton(
                       onPressed: () => unawaited(
                         DesktopUpdateService.openReleasePage(release.htmlUrl),
                       ),
                       child: const Text('Open release'),
                     ),
-                  if (res.status == DesktopUpdateStatus.updateAvailable &&
-                      !updateState.downloading)
+                  if (showPrimaryUpdateAction)
                     FilledButton.tonal(
-                      onPressed: () => unawaited(
-                        ref
-                            .read(desktopUpdateProvider.notifier)
-                            .downloadUpdate(),
-                      ),
-                      child: const Text('Download'),
+                      onPressed: () {
+                        if (installMethod.supportsDownload) {
+                          unawaited(
+                            ref
+                                .read(desktopUpdateProvider.notifier)
+                                .downloadUpdate(),
+                          );
+                        } else if (release != null &&
+                            release.htmlUrl.isNotEmpty) {
+                          unawaited(
+                            DesktopUpdateService.openReleasePage(
+                              release.htmlUrl,
+                            ),
+                          );
+                        }
+                      },
+                      child: Text(installMethod.updateActionLabel),
                     ),
                   OutlinedButton(
                     onPressed: res.status == DesktopUpdateStatus.checking

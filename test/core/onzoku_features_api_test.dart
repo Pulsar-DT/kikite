@@ -380,6 +380,7 @@ void main() {
                 'showSessionParty': true,
                 'status': 'connected',
                 'lastError': '',
+                'connectedSince': 1735000000,
               }),
               200,
             );
@@ -393,6 +394,7 @@ void main() {
                 'showSessionParty': lastPutBody!['showSessionParty'] ?? true,
                 'status': 'idle',
                 'lastError': '',
+                'connectedSince': 0,
               }),
               200,
             );
@@ -407,6 +409,7 @@ void main() {
       expect(initial.showSessionParty, isTrue);
       expect(initial.status, 'connected');
       expect(initial.lastError, isEmpty);
+      expect(initial.connectedSince, 1735000000);
 
       final updated = await client.updateOnzokuDiscordPresence(
         enabled: true,
@@ -420,6 +423,18 @@ void main() {
       });
       expect(updated.showSessionParty, isFalse);
       expect(updated.status, 'idle');
+      expect(updated.connectedSince, 0);
+
+      final authFailed = OnzokuDiscordPresenceConfig.fromJson({
+        'enabled': true,
+        'hasToken': true,
+        'status': 'auth_failed',
+        'lastError': '4004 Authentication failed',
+        'connectedSince': 0,
+      });
+      expect(authFailed.status, 'auth_failed');
+      expect(authFailed.lastError, '4004 Authentication failed');
+      expect(authFailed.connectedSince, 0);
 
       await client.deleteOnzokuDiscordPresence();
       expect(calls, [

@@ -84,6 +84,17 @@ class JoinSessionDeepLink extends DeepLinkAction {
   final String? server;
 }
 
+class PlayTrackDeepLink extends DeepLinkAction {
+  const PlayTrackDeepLink({
+    required this.trackId,
+    this.positionMs,
+    this.autoPlay = true,
+  });
+  final String trackId;
+  final int? positionMs;
+  final bool autoPlay;
+}
+
 /// Parses incoming `kikite://` / `kikitedev://` / `onzoku://` /
 /// `onzokudev://` URIs, as well as Web `https://host/?deeplink=...` wrappers,
 /// into in-app navigation targets.
@@ -242,6 +253,39 @@ DeepLinkAction? parseDeepLinkUri(Uri uri, {int depth = 0}) {
         }
       }
       return JoinSessionDeepLink(code: rawCode, server: validServer);
+    case 'track':
+    case 'play':
+      if (uri.path.contains('..') || segments.length > 1) {
+        return null;
+      }
+      final rawTrackId =
+          (segments.isNotEmpty
+                  ? segments.first
+                  : (uri.queryParameters['trackId'] ?? ''))
+              .trim();
+      if (rawTrackId.isEmpty ||
+          rawTrackId == '.' ||
+          rawTrackId == '..' ||
+          rawTrackId.contains('..') ||
+          rawTrackId.contains('/') ||
+          rawTrackId.contains(r'\')) {
+        return null;
+      }
+      int? positionMs;
+      final rawPos = uri.queryParameters['positionMs']?.trim();
+      if (rawPos != null && rawPos.isNotEmpty) {
+        final parsedPos = int.tryParse(rawPos);
+        if (parsedPos != null) {
+          positionMs = parsedPos < 0 ? 0 : parsedPos;
+        }
+      }
+      final rawAutoPlay = uri.queryParameters['autoPlay']?.trim().toLowerCase();
+      final autoPlay = rawAutoPlay != '0' && rawAutoPlay != 'false';
+      return PlayTrackDeepLink(
+        trackId: rawTrackId,
+        positionMs: positionMs,
+        autoPlay: autoPlay,
+      );
     case 'share':
       if (segments.isNotEmpty) {
         final shareId = Uri.encodeComponent(segments.first);
@@ -263,6 +307,10 @@ DeepLinkAction? parseDeepLinkUri(Uri uri, {int depth = 0}) {
 DeepLinkAction? parseDeepLinkString(String raw) {
   final trimmed = raw.trim();
   if (trimmed.isEmpty) return null;
+  final withoutQuery = trimmed.split('?').first.split('#').first;
+  if (RegExp(r'(^|/)\.\.(/|$)').hasMatch(withoutQuery)) {
+    return null;
+  }
   final uri = Uri.tryParse(trimmed);
   if (uri == null) return null;
   return parseDeepLinkUri(uri);

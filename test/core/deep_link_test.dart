@@ -123,5 +123,64 @@ void main() {
         isNull,
       );
     });
+
+    test('parses PlayTrackDeepLink for track and play hosts across scheme aliases', () {
+      final basic = parseDeepLinkString('kikite://track/tr-42');
+      expect(basic, isA<PlayTrackDeepLink>());
+      final pBasic = basic! as PlayTrackDeepLink;
+      expect(pBasic.trackId, 'tr-42');
+      expect(pBasic.positionMs, isNull);
+      expect(pBasic.autoPlay, isTrue);
+
+      final withPos = parseDeepLinkString(
+        'kikite://track/tr-42?positionMs=45000&autoPlay=1',
+      );
+      expect(withPos, isA<PlayTrackDeepLink>());
+      final pPos = withPos! as PlayTrackDeepLink;
+      expect(pPos.trackId, 'tr-42');
+      expect(pPos.positionMs, 45000);
+      expect(pPos.autoPlay, isTrue);
+
+      final pausedZero = parseDeepLinkString(
+        'onzoku://track/tr-99?positionMs=12000&autoPlay=0',
+      );
+      expect(pausedZero, isA<PlayTrackDeepLink>());
+      final pZero = pausedZero! as PlayTrackDeepLink;
+      expect(pZero.trackId, 'tr-99');
+      expect(pZero.positionMs, 12000);
+      expect(pZero.autoPlay, isFalse);
+
+      final pausedFalse = parseDeepLinkString(
+        'kikitedev://play?trackId=tr-7&positionMs=5000&autoPlay=false',
+      );
+      expect(pausedFalse, isA<PlayTrackDeepLink>());
+      final pFalse = pausedFalse! as PlayTrackDeepLink;
+      expect(pFalse.trackId, 'tr-7');
+      expect(pFalse.positionMs, 5000);
+      expect(pFalse.autoPlay, isFalse);
+
+      final negativeClamped = parseDeepLinkString(
+        'onzokudev://play?trackId=tr-8&positionMs=-500',
+      );
+      expect(negativeClamped, isA<PlayTrackDeepLink>());
+      final pNeg = negativeClamped! as PlayTrackDeepLink;
+      expect(pNeg.trackId, 'tr-8');
+      expect(pNeg.positionMs, 0);
+      expect(pNeg.autoPlay, isTrue);
+    });
+
+    test('rejects empty or path-traversal PlayTrackDeepLink URIs', () {
+      expect(parseDeepLinkString('kikite://track/'), isNull);
+      expect(parseDeepLinkString('kikite://track'), isNull);
+      expect(parseDeepLinkString('kikite://play'), isNull);
+      expect(parseDeepLinkString('kikite://play?trackId='), isNull);
+      expect(parseDeepLinkString('kikite://track/..'), isNull);
+      expect(parseDeepLinkString('kikite://track/.'), isNull);
+      expect(parseDeepLinkString('kikite://track/../secret'), isNull);
+      expect(parseDeepLinkString('kikite://track/a/b'), isNull);
+      expect(parseDeepLinkString('kikite://track/%2E%2E'), isNull);
+      expect(parseDeepLinkString('kikite://track/a%2Fb'), isNull);
+      expect(parseDeepLinkString('kikite://play?trackId=..%2Fsecret'), isNull);
+    });
   });
 }

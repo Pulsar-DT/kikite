@@ -489,6 +489,10 @@ class _AppShellState extends ConsumerState<AppShell> {
     final availableUpdate = kIsWeb
         ? null
         : ref.watch(updateBannerProvider.select((s) => s.availableRelease));
+    final installMethod = ref.watch(installMethodProvider);
+    final updateDownloading = ref.watch(
+      desktopUpdateProvider.select((s) => s.downloading),
+    );
 
     final useAmbience = _path == '/' || _path == '/home' || _isDetailRoute;
     final mobileTopPad =
@@ -511,16 +515,29 @@ class _AppShellState extends ConsumerState<AppShell> {
           if (availableUpdate != null)
             _UpdateBanner(
               version: availableUpdate.version,
-              onDownload: () => unawaited(() async {
-                final opened = await DesktopUpdateService.openReleasePage(
-                  availableUpdate.htmlUrl,
-                );
-                if (!opened) {
-                  await DesktopUpdateService.openExternalUrl(
-                    availableUpdate.htmlUrl,
-                  );
-                }
-              }()),
+              actionLabel: updateDownloading
+                  ? 'Downloading…'
+                  : installMethod.updateActionLabel,
+              onDownload: updateDownloading
+                  ? null
+                  : () => unawaited(() async {
+                      if (installMethod.supportsInAppSelfUpdate) {
+                        await ref
+                            .read(desktopUpdateProvider.notifier)
+                            .downloadAndApplyLatest(
+                              fallbackReleaseUrl: availableUpdate.htmlUrl,
+                            );
+                        return;
+                      }
+                      final opened = await DesktopUpdateService.openReleasePage(
+                        availableUpdate.htmlUrl,
+                      );
+                      if (!opened) {
+                        await DesktopUpdateService.openExternalUrl(
+                          availableUpdate.htmlUrl,
+                        );
+                      }
+                    }()),
               onDismiss: () => unawaited(
                 ref
                     .read(updateBannerProvider.notifier)
@@ -1518,12 +1535,14 @@ class _OfflineBanner extends StatelessWidget {
 class _UpdateBanner extends StatelessWidget {
   const _UpdateBanner({
     required this.version,
+    required this.actionLabel,
     required this.onDownload,
     required this.onDismiss,
   });
 
   final String version;
-  final VoidCallback onDownload;
+  final String actionLabel;
+  final VoidCallback? onDownload;
   final VoidCallback onDismiss;
 
   @override
@@ -1563,7 +1582,7 @@ class _UpdateBanner extends StatelessWidget {
           ),
           TextButton(
             onPressed: onDownload,
-            child: const Text('Download'),
+            child: Text(actionLabel),
           ),
           IconButton(
             tooltip: 'Dismiss',

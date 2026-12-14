@@ -1,15 +1,268 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:crypto/crypto.dart';
 import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
 import 'package:kikite/core/logging/app_logger.dart';
+import 'package:path/path.dart' as p;
 
 import '../version.dart';
 import '../web/web_platform.dart';
 
 void _logUpdateWarn(String message) {
   debugPrint(AppLogger.redactText('[update-service] WARN $message'));
+}
+
+/// How Kikite was installed on the current device, which determines whether
+/// in-app self-update is supported and which release artifact to pick.
+enum KikiteInstallMethod {
+  linuxAppImage,
+  linuxPackageManager,
+  linuxStandalone,
+  windowsInstaller,
+  windowsPortable,
+  macOsAppBundle,
+  macOsManaged,
+  androidSideload,
+  iosManaged,
+  web;
+
+  /// Whether this installation method supports 1-click in-app self-update
+  /// (atomic replace + relaunch, silent installer launch, or DMG open).
+  bool get supportsInAppSelfUpdate => switch (this) {
+    KikiteInstallMethod.linuxAppImage ||
+    KikiteInstallMethod.windowsInstaller ||
+    KikiteInstallMethod.macOsAppBundle => true,
+    KikiteInstallMethod.linuxPackageManager ||
+    KikiteInstallMethod.linuxStandalone ||
+    KikiteInstallMethod.windowsPortable ||
+    KikiteInstallMethod.macOsManaged ||
+    KikiteInstallMethod.androidSideload ||
+    KikiteInstallMethod.iosManaged ||
+    KikiteInstallMethod.web => false,
+  };
+
+  /// Whether this installation method can download a release artifact directly.
+  bool get supportsDownload => switch (this) {
+    KikiteInstallMethod.linuxAppImage ||
+    KikiteInstallMethod.linuxStandalone ||
+    KikiteInstallMethod.windowsInstaller ||
+    KikiteInstallMethod.windowsPortable ||
+    KikiteInstallMethod.macOsAppBundle ||
+    KikiteInstallMethod.androidSideload => true,
+    KikiteInstallMethod.linuxPackageManager ||
+    KikiteInstallMethod.macOsManaged ||
+    KikiteInstallMethod.iosManaged ||
+    KikiteInstallMethod.web => false,
+  };
+
+  /// Primary action button label shown in update banners and settings.
+  String get updateActionLabel => switch (this) {
+    KikiteInstallMethod.linuxAppImage => 'Download & Restart',
+    KikiteInstallMethod.windowsInstaller => 'Download & Install',
+    KikiteInstallMethod.macOsAppBundle => 'Download & Open DMG',
+    KikiteInstallMethod.linuxStandalone ||
+    KikiteInstallMethod.windowsPortable ||
+    KikiteInstallMethod.androidSideload => 'Download',
+    KikiteInstallMethod.linuxPackageManager ||
+    KikiteInstallMethod.macOsManaged ||
+    KikiteInstallMethod.iosManaged => 'View Release',
+    KikiteInstallMethod.web => 'Reload',
+  };
+}
+
+bool _isParentDirWritable(String filePath) {
+  try {
+    final parent = File(filePath).parent;
+    if (!parent.existsSync()) return false;
+    final probe = File(
+      p.join(
+        parent.path,
+        '.kikite_write_probe_${pid}_${DateTime.now().microsecondsSinceEpoch}',
+      ),
+    );
+    probe.writeAsBytesSync(const []);
+    probe.deleteSync();
+    return true;
+  } catch (_) {
+    return false;
+  }
+}
+
+/// Detects how Kikite is installed on the current platform.
+KikiteInstallMethod detectInstallMethod({
+  Map<String, String>? envOverride,
+  String? executablePathOverride,
+  bool? isWebOverride,
+  bool? isLinuxOverride,
+  bool? isWindowsOverride,
+  bool? isMacOsOverride,
+  bool? isAndroidOverride,
+  bool? isIosOverride,
+  bool? hasWindowsUninstallerOverride,
+  bool? isAppImageDirWritableOverride,
+}) {
+  final anyPlatformOverride =
+      isWebOverride != null ||
+      isLinuxOverride != null ||
+      isWindowsOverride != null ||
+      isMacOsOverride != null ||
+      isAndroidOverride != null ||
+      isIosOverride != null;
+
+  final isWeb = isWebOverride ?? (anyPlatformOverride ? false : kIsWeb);
+  if (isWeb) return KikiteInstallMethod.web;
+
+  final isLinux =
+      isLinuxOverride ?? (anyPlatformOverride ? false : Platform.isLinux);
+  final isWindows =
+      isWindowsOverride ?? (anyPlatformOverride ? false : Platform.isWindows);
+  final isMacOs =
+      isMacOsOverride ?? (anyPlatformOverride ? false : Platform.isMacOS);
+  final isAndroid =
+      isAndroidOverride ?? (anyPlatformOverride ? false : Platform.isAndroid);
+  final isIos =
+      isIosOverride ?? (anyPlatformOverride ? false : Platform.isIOS);
+
+  final env = envOverride ?? Platform.environment;
+  final execPath = (executablePathOverride ?? Platform.resolvedExecutable)
+      .trim();
+
+  if (isLinux) {
+    final flatpakId = (env['FLATPAK_ID'] ?? '').trim();
+    final snap = (env['SNAP'] ?? '').trim();
+    if (flatpakId.isNotEmpty || snap.isNotEmpty) {
+      return KikiteInstallMethod.linuxPackageManager;
+    }
+
+    final appImage = (env['APPIMAGE'] ?? '').trim();
+    if (appImage.isNotEmpty) {
+      final writable =
+          isAppImageDirWritableOverride ?? _isParentDirWritable(appImage);
+      return writable
+          ? KikiteInstallMethod.linuxAppImage
+          : KikiteInstallMethod.linuxStandalone;
+    }
+
+    if (execPath.startsWith('/usr/') ||
+        execPath.startsWith('/opt/') ||
+        execPath.startsWith('/nix/store/')) {
+      return KikiteInstallMethod.linuxPackageManager;
+    }
+    return KikiteInstallMethod.linuxStandalone;
+  }
+
+  if (isWindows) {
+    if (hasWindowsUninstallerOverride != null) {
+      return hasWindowsUninstallerOverride
+          ? KikiteInstallMethod.windowsInstaller
+          : KikiteInstallMethod.windowsPortable;
+    }
+    if (execPath.isNotEmpty) {
+      final parentDir = File(execPath).parent.path;
+      if (File(p.join(parentDir, '.portable')).existsSync()) {
+        return KikiteInstallMethod.windowsPortable;
+      }
+      if (File(p.join(parentDir, 'unins000.exe')).existsSync()) {
+        return KikiteInstallMethod.windowsInstaller;
+      }
+    }
+    return KikiteInstallMethod.windowsPortable;
+  }
+
+  if (isMacOs) {
+    if (execPath.startsWith('/opt/homebrew/') ||
+        execPath.startsWith('/usr/local/Caskroom/')) {
+      return KikiteInstallMethod.macOsManaged;
+    }
+    return KikiteInstallMethod.macOsAppBundle;
+  }
+
+  if (isAndroid) return KikiteInstallMethod.androidSideload;
+  if (isIos) return KikiteInstallMethod.iosManaged;
+  return KikiteInstallMethod.linuxStandalone;
+}
+
+/// Normalizes an architecture string (or `Platform.version`) to `'arm64'`,
+/// `'x64'`, or `''`.
+String _normalizeArch(String raw) {
+  final lower = raw.trim().toLowerCase();
+  if (lower.isEmpty) return '';
+  if (lower.contains('arm64') || lower.contains('aarch64')) return 'arm64';
+  if (lower.contains('x64') ||
+      lower.contains('x86_64') ||
+      lower.contains('amd64')) {
+    return 'x64';
+  }
+  return lower;
+}
+
+/// Detects the current CPU architecture from [Platform.version].
+String detectCurrentArch({String? versionOverride}) {
+  if (versionOverride != null) return _normalizeArch(versionOverride);
+  if (kIsWeb) return '';
+  return _normalizeArch(Platform.version);
+}
+
+bool _assetMatchesArch(String lowerName, String arch) {
+  if (arch == 'arm64') {
+    return lowerName.contains('arm64') || lowerName.contains('aarch64');
+  }
+  if (arch == 'x64') {
+    return lowerName.contains('x64') ||
+        lowerName.contains('x86_64') ||
+        lowerName.contains('amd64');
+  }
+  return false;
+}
+
+bool _assetHasConflictingArch(String lowerName, String arch) {
+  if (arch == 'arm64') {
+    return lowerName.contains('x64') ||
+        lowerName.contains('x86_64') ||
+        lowerName.contains('amd64') ||
+        lowerName.contains('armv7') ||
+        lowerName.contains('armeabi');
+  }
+  if (arch == 'x64') {
+    return lowerName.contains('arm64') ||
+        lowerName.contains('aarch64') ||
+        lowerName.contains('armv7') ||
+        lowerName.contains('armeabi');
+  }
+  return false;
+}
+
+final RegExp _sha256HexPattern = RegExp(r'^[a-fA-F0-9]{64}$');
+
+/// Parses a `SHA256SUMS.txt` file into a map of `filename -> lowercase hex`.
+Map<String, String> parseSha256Sums(String text) {
+  final result = <String, String>{};
+  for (final rawLine in const LineSplitter().convert(text)) {
+    final line = rawLine.trim();
+    if (line.isEmpty || line.startsWith('#')) continue;
+    final match = RegExp(r'^([a-fA-F0-9]{64})\s+[*]?(.+)$').firstMatch(line);
+    if (match == null) continue;
+    final hash = match.group(1)!.toLowerCase();
+    var filename = match.group(2)!.trim();
+    if (filename.startsWith('./')) {
+      filename = filename.substring(2);
+    }
+    if (filename.isEmpty) continue;
+    result[filename] = hash;
+  }
+  return result;
+}
+
+/// Computes the streaming SHA-256 digest of [file] and compares it against
+/// [expectedHex] (case-insensitive).
+Future<bool> verifyFileSha256(File file, String expectedHex) async {
+  final normalized = expectedHex.trim().toLowerCase();
+  if (!_sha256HexPattern.hasMatch(normalized)) return false;
+  if (!await file.exists()) return false;
+  final digest = await sha256.bind(file.openRead()).first;
+  return digest.toString().toLowerCase() == normalized;
 }
 
 /// Single downloadable artifact attached to a GitHub release.
@@ -43,28 +296,134 @@ class DesktopReleaseInfo {
   final String releaseNotes;
   final List<DesktopReleaseAsset> assets;
 
-  /// Picks the best matching desktop artifact for the active OS.
+  /// Returns the `SHA256SUMS.txt` release asset if published with this release.
+  DesktopReleaseAsset? get checksumsAsset {
+    for (final asset in assets) {
+      if (asset.name.toLowerCase() == 'sha256sums.txt') {
+        return asset;
+      }
+    }
+    return null;
+  }
+
+  /// Picks the best matching release artifact for the active OS, install
+  /// method, and CPU architecture.
   DesktopReleaseAsset? pickAssetForCurrentPlatform({
     bool? isLinuxOverride,
     bool? isWindowsOverride,
     bool? isMacOsOverride,
+    bool? isAndroidOverride,
+    KikiteInstallMethod? installMethod,
+    String? archOverride,
   }) {
     if (assets.isEmpty) return null;
-    final isLinux = isLinuxOverride ?? (!kIsWeb && Platform.isLinux);
-    final isWindows = isWindowsOverride ?? (!kIsWeb && Platform.isWindows);
-    final isMacOs = isMacOsOverride ?? (!kIsWeb && Platform.isMacOS);
 
-    final extensions = isLinux
-        ? const ['.appimage', '.tar.gz', '.deb']
-        : isWindows
-        ? const ['.exe', '.msi', '.zip']
-        : isMacOs
-        ? const ['.dmg', '.zip']
-        : const <String>[];
+    final List<String> extensions;
+    String targetArch;
 
+    if (installMethod != null) {
+      switch (installMethod) {
+        case KikiteInstallMethod.linuxAppImage:
+          extensions = const ['.appimage', '.tar.gz', '.deb'];
+          targetArch = archOverride != null
+              ? _normalizeArch(archOverride)
+              : detectCurrentArch();
+        case KikiteInstallMethod.linuxStandalone:
+          extensions = const ['.tar.gz', '.appimage', '.deb'];
+          targetArch = archOverride != null
+              ? _normalizeArch(archOverride)
+              : detectCurrentArch();
+        case KikiteInstallMethod.windowsInstaller:
+          extensions = const ['-setup.exe', '.exe', '.msi', '.zip'];
+          targetArch = archOverride != null
+              ? _normalizeArch(archOverride)
+              : detectCurrentArch();
+        case KikiteInstallMethod.windowsPortable:
+          extensions = const ['.zip', '-setup.exe', '.exe'];
+          targetArch = archOverride != null
+              ? _normalizeArch(archOverride)
+              : detectCurrentArch();
+        case KikiteInstallMethod.macOsAppBundle:
+          extensions = const ['.dmg', '.zip'];
+          targetArch = archOverride != null
+              ? _normalizeArch(archOverride)
+              : detectCurrentArch();
+        case KikiteInstallMethod.androidSideload:
+          extensions = const ['.apk'];
+          targetArch = archOverride != null
+              ? _normalizeArch(archOverride)
+              : (detectCurrentArch().isEmpty ? 'arm64' : detectCurrentArch());
+        case KikiteInstallMethod.linuxPackageManager:
+        case KikiteInstallMethod.macOsManaged:
+        case KikiteInstallMethod.iosManaged:
+        case KikiteInstallMethod.web:
+          return null;
+      }
+    } else {
+      final anyOverride =
+          isLinuxOverride != null ||
+          isWindowsOverride != null ||
+          isMacOsOverride != null ||
+          isAndroidOverride != null;
+      final isLinux =
+          isLinuxOverride ?? (anyOverride ? false : (!kIsWeb && Platform.isLinux));
+      final isWindows =
+          isWindowsOverride ??
+          (anyOverride ? false : (!kIsWeb && Platform.isWindows));
+      final isMacOs =
+          isMacOsOverride ?? (anyOverride ? false : (!kIsWeb && Platform.isMacOS));
+      final isAndroid =
+          isAndroidOverride ??
+          (anyOverride ? false : (!kIsWeb && Platform.isAndroid));
+
+      extensions = isLinux
+          ? const ['.appimage', '.tar.gz', '.deb']
+          : isWindows
+          ? const ['-setup.exe', '.exe', '.msi', '.zip']
+          : isMacOs
+          ? const ['.dmg', '.zip']
+          : isAndroid
+          ? const ['.apk']
+          : const <String>[];
+      targetArch = archOverride != null
+          ? _normalizeArch(archOverride)
+          : (isAndroid && detectCurrentArch().isEmpty
+                ? 'arm64'
+                : detectCurrentArch());
+    }
+
+    if (extensions.isEmpty) return null;
+
+    // Pass 1: exact extension + matching CPU architecture.
+    if (targetArch.isNotEmpty) {
+      for (final ext in extensions) {
+        for (final asset in assets) {
+          final lower = asset.name.toLowerCase();
+          if (lower.endsWith(ext) && _assetMatchesArch(lower, targetArch)) {
+            return asset;
+          }
+        }
+      }
+    }
+
+    // Pass 2: exact extension + arch-neutral (no conflicting arch in name).
     for (final ext in extensions) {
       for (final asset in assets) {
-        if (asset.name.toLowerCase().endsWith(ext)) return asset;
+        final lower = asset.name.toLowerCase();
+        if (lower.endsWith(ext) &&
+            (targetArch.isEmpty ||
+                !_assetHasConflictingArch(lower, targetArch))) {
+          return asset;
+        }
+      }
+    }
+
+    // Pass 3: fallback when arch was not explicitly constrained.
+    if (archOverride == null) {
+      for (final ext in extensions) {
+        for (final asset in assets) {
+          if (asset.name.toLowerCase().endsWith(ext)) return asset;
+        }
       }
     }
     return null;
@@ -305,6 +664,193 @@ class DesktopUpdateService {
       await sink.close();
     }
     return file;
+  }
+
+  Future<String> _downloadTextAsset(DesktopReleaseAsset asset) async {
+    final rawUrl = asset.downloadUrl.trim();
+    final downloadUri = Uri.tryParse(rawUrl);
+    if (downloadUri == null ||
+        !_isAllowedGitHubUri(downloadUri) ||
+        _hasControlChars(rawUrl)) {
+      throw ArgumentError.value(
+        asset.downloadUrl,
+        'asset.downloadUrl',
+        'Release checksums URL must be a valid https:// GitHub URL',
+      );
+    }
+    final resp = await _client
+        .get(
+          downloadUri,
+          headers: const {'User-Agent': 'Kikite-Updater/$defaultAppVersion'},
+        )
+        .timeout(const Duration(seconds: 15));
+    if (resp.statusCode < 200 || resp.statusCode >= 300) {
+      throw HttpException(
+        'Checksums download failed with HTTP ${resp.statusCode}',
+        uri: downloadUri,
+      );
+    }
+    return resp.body;
+  }
+
+  /// Downloads [asset] and, when [release] includes `SHA256SUMS.txt`, verifies
+  /// its SHA-256 digest before returning the downloaded file.
+  ///
+  /// Deletes the downloaded file and throws [StateError] on checksum mismatch.
+  Future<File> downloadAndVerifyAsset(
+    DesktopReleaseInfo release,
+    DesktopReleaseAsset asset, {
+    required void Function(double progress) onProgress,
+    Directory? destinationDir,
+  }) async {
+    final file = await downloadAsset(
+      asset,
+      onProgress: onProgress,
+      destinationDir: destinationDir,
+    );
+
+    final checksumsAsset = release.checksumsAsset;
+    if (checksumsAsset == null) {
+      return file;
+    }
+
+    try {
+      final sumsText = await _downloadTextAsset(checksumsAsset);
+      final sums = parseSha256Sums(sumsText);
+      final expected = sums[asset.name] ?? sums[p.basename(asset.name)];
+      if (expected == null) {
+        throw StateError(
+          'SHA-256 checksum mismatch: ${asset.name} not found in ${checksumsAsset.name}',
+        );
+      }
+      final valid = await verifyFileSha256(file, expected);
+      if (!valid) {
+        throw StateError(
+          'SHA-256 checksum mismatch for ${asset.name}',
+        );
+      }
+      return file;
+    } catch (_) {
+      try {
+        if (await file.exists()) {
+          await file.delete();
+        }
+      } catch (_) {}
+      rethrow;
+    }
+  }
+
+  static Future<Process> _defaultProcessStarter(
+    String executable,
+    List<String> arguments, {
+    ProcessStartMode mode = ProcessStartMode.normal,
+  }) => Process.start(executable, arguments, mode: mode);
+
+  /// Applies a downloaded update artifact according to [installMethod].
+  ///
+  /// - `linuxAppImage`: atomically replaces `$APPIMAGE` and launches the
+  ///   updated AppImage detached; returns `true` so the caller can exit.
+  /// - `windowsInstaller`: launches the Inno Setup installer silently with
+  ///   `/SILENT /CLOSEAPPLICATIONS /RESTARTAPPLICATIONS`; returns `true`.
+  /// - `macOsAppBundle`: opens the `.dmg`; returns `true`.
+  /// - Other downloadable methods: opens the downloaded file with the OS handler.
+  Future<bool> applyDownloadedUpdate(
+    File downloadedFile, {
+    KikiteInstallMethod? installMethod,
+    String? appImagePathOverride,
+    @visibleForTesting
+    Future<Process> Function(
+      String executable,
+      List<String> arguments, {
+      ProcessStartMode mode,
+    })?
+    processStarterOverride,
+  }) async {
+    if (kIsWeb || !await downloadedFile.exists()) {
+      return false;
+    }
+    final method = installMethod ?? detectInstallMethod();
+    final starter = processStarterOverride ?? _defaultProcessStarter;
+
+    switch (method) {
+      case KikiteInstallMethod.linuxAppImage:
+        final appImagePath =
+            (appImagePathOverride ?? Platform.environment['APPIMAGE'] ?? '')
+                .trim();
+        if (appImagePath.isEmpty || _hasControlChars(appImagePath)) {
+          return openDownloadedFile(downloadedFile.path);
+        }
+        final stagedPath = '$appImagePath.new';
+        final stagedFile = File(stagedPath);
+        try {
+          await downloadedFile.copy(stagedPath);
+          final chmod = await Process.run('chmod', ['+x', stagedPath]);
+          if (chmod.exitCode != 0) {
+            _logUpdateWarn(
+              'chmod +x on $stagedPath exited with code '
+              '${chmod.exitCode}: ${chmod.stderr}',
+            );
+            if (await stagedFile.exists()) {
+              await stagedFile.delete();
+            }
+            return false;
+          }
+          await stagedFile.rename(appImagePath);
+        } catch (e) {
+          _logUpdateWarn('Failed to replace AppImage at $appImagePath: $e');
+          try {
+            if (await stagedFile.exists()) {
+              await stagedFile.delete();
+            }
+          } catch (_) {}
+          return false;
+        }
+        if (downloadedFile.path != appImagePath) {
+          try {
+            await downloadedFile.delete();
+          } catch (_) {}
+        }
+        try {
+          await starter(
+            appImagePath,
+            const [],
+            mode: ProcessStartMode.detached,
+          );
+          return true;
+        } catch (e) {
+          _logUpdateWarn(
+            'Failed to relaunch updated AppImage $appImagePath: $e',
+          );
+          return false;
+        }
+
+      case KikiteInstallMethod.windowsInstaller:
+        try {
+          await starter(
+            downloadedFile.path,
+            const ['/SILENT', '/CLOSEAPPLICATIONS', '/RESTARTAPPLICATIONS'],
+            mode: ProcessStartMode.detached,
+          );
+          return true;
+        } catch (e) {
+          _logUpdateWarn(
+            'Failed to launch Windows installer ${downloadedFile.path}: $e',
+          );
+          return false;
+        }
+
+      case KikiteInstallMethod.macOsAppBundle:
+      case KikiteInstallMethod.linuxStandalone:
+      case KikiteInstallMethod.windowsPortable:
+      case KikiteInstallMethod.androidSideload:
+        return openDownloadedFile(downloadedFile.path);
+
+      case KikiteInstallMethod.linuxPackageManager:
+      case KikiteInstallMethod.macOsManaged:
+      case KikiteInstallMethod.iosManaged:
+      case KikiteInstallMethod.web:
+        return false;
+    }
   }
 
   /// Opens a verified HTTPS GitHub release URL in the desktop system browser.

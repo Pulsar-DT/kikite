@@ -946,6 +946,7 @@ class MediaKitPlayerService implements PlayerService {
     final normalized =
         deviceId.trim().isEmpty ? AudioOutputDevice.auto.id : deviceId.trim();
     _selectedAudioDeviceId = normalized;
+    if (kIsWeb) return;
     final device = _findAudioDevice(normalized, _player);
     _logInfo('[media_kit] Audio output device -> ${device.name}');
     await _player.setAudioDevice(device);
