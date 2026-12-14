@@ -122,20 +122,34 @@ class _AdminUsersTabState extends State<AdminUsersTab> {
           if (renamed) {
             await widget.onCurrentUserRenamed?.call(username);
           }
-          if (password.isNotEmpty && mounted) {
+          if (mounted) {
             try {
               final container = ProviderScope.containerOf(
                 context,
                 listen: false,
               );
               final activeSrv = container.read(activeServerProvider);
-              if (activeSrv != null && activeSrv.authMode != AuthMode.apiKey) {
-                await container.read(serversProvider.notifier).saveAndConnect(
-                  activeSrv.copyWith(
-                    username: renamed ? username : activeSrv.username,
-                    credential: password,
-                  ),
-                );
+              if (activeSrv != null) {
+                if (password.isNotEmpty &&
+                    activeSrv.authMode != AuthMode.apiKey) {
+                  await container.read(serversProvider.notifier).saveAndConnect(
+                    activeSrv.copyWith(
+                      username: renamed ? username : activeSrv.username,
+                      credential: password,
+                    ),
+                  );
+                }
+                final currentSrv =
+                    container.read(activeServerProvider) ?? activeSrv;
+                container
+                    .read(serverCacheProvider)
+                    .invalidateServer(currentSrv.id);
+                await container
+                    .read(appDatabaseProvider)
+                    .clearUiCacheForServer(currentSrv.id);
+                await container
+                    .read(serversProvider.notifier)
+                    .refreshActiveStatus(fullProbe: true);
               }
             } catch (_) {
               // Ignore when rendered outside ProviderScope in isolated tests.

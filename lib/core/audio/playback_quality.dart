@@ -129,6 +129,66 @@ enum ReplayGainMode {
   }
 }
 
+/// Allowed ReplayGain pre-amp adjustment range in dB.
+const double kReplayGainMinPreAmpDb = -12.0;
+const double kReplayGainMaxPreAmpDb = 12.0;
+
+/// Computes the effective ReplayGain adjustment in dB from [info].
+///
+/// - [ReplayGainMode.off]: always returns `0.0`.
+/// - [ReplayGainMode.track]: prefers track gain/peak, falling back to album.
+/// - [ReplayGainMode.album]: prefers album gain/peak, falling back to track.
+/// - [ReplayGainMode.auto]: uses album gain/peak when [preferAlbum] is true,
+///   otherwise track gain/peak.
+///
+/// Applies [preAmpDb], enforces an anti-clipping peak guard
+/// (`<= 20 * log10(1.0 / peak)`), and clamps the result to `[minDb, maxDb]`.
+double computeReplayGainDb(
+  ReplayGainInfo? info,
+  ReplayGainMode mode, {
+  bool preferAlbum = false,
+  double preAmpDb = 0.0,
+  double minDb = -30.0,
+  double maxDb = 12.0,
+}) {
+  if (mode == ReplayGainMode.off || info == null) return 0.0;
+
+  final useAlbum =
+      mode == ReplayGainMode.album ||
+      (mode == ReplayGainMode.auto && preferAlbum);
+
+  final double? gainDb;
+  final double? peak;
+  if (useAlbum) {
+    gainDb = info.albumGain ?? info.trackGain;
+    peak = info.albumGain != null
+        ? (info.albumPeak ?? info.trackPeak)
+        : (info.trackPeak ?? info.albumPeak);
+  } else {
+    gainDb = info.trackGain ?? info.albumGain;
+    peak = info.trackGain != null
+        ? (info.trackPeak ?? info.albumPeak)
+        : (info.albumPeak ?? info.trackPeak);
+  }
+
+  if (gainDb == null || !gainDb.isFinite) return 0.0;
+
+  final effectivePreAmp = preAmpDb.isFinite
+      ? preAmpDb.clamp(kReplayGainMinPreAmpDb, kReplayGainMaxPreAmpDb)
+      : 0.0;
+  var effectiveDb = gainDb + effectivePreAmp;
+  if (!effectiveDb.isFinite) return 0.0;
+
+  if (peak != null && peak.isFinite && peak > 0.0) {
+    final maxNoClipDb = 20.0 * math.log(1.0 / peak) / math.ln10;
+    if (maxNoClipDb.isFinite && effectiveDb > maxNoClipDb) {
+      effectiveDb = maxNoClipDb;
+    }
+  }
+
+  return effectiveDb.clamp(minDb, maxDb);
+}
+
 /// Computes a linear volume multiplier from ReplayGain metadata.
 ///
 /// - [ReplayGainMode.off]: always returns `1.0`.
@@ -168,7 +228,9 @@ double computeReplayGainScale(
 
   if (gainDb == null || !gainDb.isFinite) return 1.0;
 
-  final effectivePreAmp = preAmpDb.isFinite ? preAmpDb : 0.0;
+  final effectivePreAmp = preAmpDb.isFinite
+      ? preAmpDb.clamp(kReplayGainMinPreAmpDb, kReplayGainMaxPreAmpDb)
+      : 0.0;
   final effectiveDb = gainDb + effectivePreAmp;
   var scale = math.pow(10.0, effectiveDb / 20.0).toDouble();
   if (!scale.isFinite || scale < 0.0) return 1.0;

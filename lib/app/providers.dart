@@ -777,7 +777,9 @@ class SettingsNotifier extends Notifier<SettingsState> {
       audioQuality: AudioQualityPreset.fromId(userMap[_kQuality]),
       replayGainMode: ReplayGainMode.fromId(userMap[_kReplayGain]),
       replayGainPreAmpDb: rgPreAmpRaw.isFinite
-          ? rgPreAmpRaw.clamp(-6.0, 6.0).toDouble()
+          ? rgPreAmpRaw
+                .clamp(kReplayGainMinPreAmpDb, kReplayGainMaxPreAmpDb)
+                .toDouble()
           : 0.0,
       gaplessEnabled: userMap[_kGapless] != 'false',
       equalizerConfig: parsedEq,
@@ -1340,7 +1342,9 @@ class SettingsNotifier extends Notifier<SettingsState> {
   }
 
   Future<void> setReplayGainPreAmpDb(double db) async {
-    final clamped = db.isFinite ? db.clamp(-6.0, 6.0).toDouble() : 0.0;
+    final clamped = db.isFinite
+        ? db.clamp(kReplayGainMinPreAmpDb, kReplayGainMaxPreAmpDb).toDouble()
+        : 0.0;
     state = state.copyWith(replayGainPreAmpDb: clamped);
     await _persistUserSetting(_kReplayGainPreAmp, clamped.toStringAsFixed(1));
     if (!ref.mounted) return;
@@ -1711,6 +1715,7 @@ class ServersState {
     this.activeServer,
     this.loaded = false,
     this.reachable = true,
+    this.authError,
     this.scanStatus,
   });
 
@@ -1718,6 +1723,7 @@ class ServersState {
   final ServerConfig? activeServer;
   final bool loaded;
   final bool reachable;
+  final String? authError;
   final ScanStatus? scanStatus;
 
   ServersState copyWith({
@@ -1726,6 +1732,8 @@ class ServersState {
     bool clearActive = false,
     bool? loaded,
     bool? reachable,
+    String? authError,
+    bool clearAuthError = false,
     ScanStatus? scanStatus,
     bool clearScan = false,
   }) => ServersState(
@@ -1733,6 +1741,7 @@ class ServersState {
     activeServer: clearActive ? null : (activeServer ?? this.activeServer),
     loaded: loaded ?? this.loaded,
     reachable: reachable ?? this.reachable,
+    authError: clearAuthError ? null : (authError ?? this.authError),
     scanStatus: clearScan ? null : (scanStatus ?? this.scanStatus),
   );
 }
@@ -1845,6 +1854,7 @@ class ServersNotifier extends Notifier<ServersState> {
       clearActive: active == null,
       loaded: true,
       reachable: switched ? true : null,
+      clearAuthError: switched || active == null,
     );
     unawaited(
       AndroidMediaProviderBridge.setAllowedOrigins(
@@ -1965,8 +1975,8 @@ class ServersNotifier extends Notifier<ServersState> {
       if (!needsFullProbe) {
         await client.ping();
         if (!ref.mounted || state.activeServer?.id != srv.id) return;
-        if (!state.reachable) {
-          state = state.copyWith(reachable: true);
+        if (!state.reachable || state.authError != null) {
+          state = state.copyWith(reachable: true, clearAuthError: true);
         }
         return;
       }
@@ -1980,12 +1990,15 @@ class ServersNotifier extends Notifier<ServersState> {
       final updated = await _applyProbeToServer(latestSrv, probe);
       if (!ref.mounted || state.activeServer?.id != srv.id) return;
       final metaChanged = _serverMetadataChanged(latestSrv, updated);
+      if (fullProbe || metaChanged) {
+        ref.read(serverCacheProvider).invalidate(updated.id, 'supportsUpload');
+        ref.invalidate(uploadSupportedProvider);
+      }
       if (metaChanged) {
         final db = ref.read(appDatabaseProvider);
         await db.upsertServer(updated);
         if (!ref.mounted || state.activeServer?.id != srv.id) return;
         ref.read(serverCacheProvider).invalidatePrefix(updated.id, 'lyrics::');
-        ref.read(serverCacheProvider).invalidate(updated.id, 'supportsUpload');
         final updatedList = [
           for (final item in state.servers)
             item.id == updated.id ? updated : item,
@@ -2007,13 +2020,30 @@ class ServersNotifier extends Notifier<ServersState> {
       }
       if (!ref.mounted) return;
       if (state.activeServer?.id != srv.id) return;
-      state = state.copyWith(reachable: true, scanStatus: scan);
+      state = state.copyWith(
+        reachable: true,
+        clearAuthError: true,
+        scanStatus: scan,
+      );
       if (!wasReachable) {
         logger.info('[servers] Server "${srv.name}" is reachable again');
       }
     } on SubsonicException catch (e) {
-      if (e.isNetworkError && ref.mounted) {
-        if (state.activeServer?.id != srv.id) return;
+      if (!ref.mounted || state.activeServer?.id != srv.id) return;
+      if (e.isAuthError) {
+        clearSessionTokenCache(srv.id);
+        ref.read(serverCacheProvider).invalidateServer(srv.id);
+        state = state.copyWith(
+          reachable: false,
+          authError: e.message,
+          clearScan: true,
+        );
+        logger.warn(
+          '[servers] Authentication failed for "${srv.name}": ${e.message}',
+        );
+        return;
+      }
+      if (e.isNetworkError) {
         // Before declaring a previously reachable server offline/unreachable,
         // perform one quiet retry so transient mobile handoffs don't flash
         // "not connected".
@@ -2025,6 +2055,19 @@ class ServersNotifier extends Notifier<ServersState> {
             if (!ref.mounted || state.activeServer?.id != srv.id) return;
             return;
           } on SubsonicException catch (retryErr) {
+            if (retryErr.isAuthError) {
+              clearSessionTokenCache(srv.id);
+              ref.read(serverCacheProvider).invalidateServer(srv.id);
+              state = state.copyWith(
+                reachable: false,
+                authError: retryErr.message,
+                clearScan: true,
+              );
+              logger.warn(
+                '[servers] Authentication failed for "${srv.name}": ${retryErr.message}',
+              );
+              return;
+            }
             if (!retryErr.isNetworkError) return;
           }
         }
@@ -2044,8 +2087,8 @@ class ServersNotifier extends Notifier<ServersState> {
     ServerConfig draft, {
     bool reload = true,
   }) async {
-    final prevId = state.activeServer?.id;
-    final prevBaseUrl = state.activeServer?.baseUrl;
+    final prevServer = state.activeServer;
+    final prevId = prevServer?.id;
     final normalized = draft.copyWith(
       baseUrl: normalizeServerUrl(draft.baseUrl),
     );
@@ -2075,6 +2118,7 @@ class ServersNotifier extends Notifier<ServersState> {
     final db = ref.read(appDatabaseProvider);
     await db.upsertServer(verified);
     await db.setActiveServer(verified.id);
+    await db.clearUiCacheForServer(verified.id);
     if (!ref.mounted) return verified;
     if (prevId != null && prevId != verified.id) {
       ref.read(serverCacheProvider).invalidateServer(prevId);
@@ -2090,10 +2134,17 @@ class ServersNotifier extends Notifier<ServersState> {
       await load(force: true);
       if (!ref.mounted) return verified;
     }
-    if (!state.reachable) {
-      state = state.copyWith(reachable: true);
+    if (!state.reachable || state.authError != null) {
+      state = state.copyWith(reachable: true, clearAuthError: true);
     }
-    if (prevId == verified.id && prevBaseUrl != verified.baseUrl) {
+    final sameServerAuthOrUrlChanged =
+        prevServer != null &&
+        prevServer.id == verified.id &&
+        (prevServer.baseUrl != verified.baseUrl ||
+            prevServer.username != verified.username ||
+            prevServer.credential != verified.credential ||
+            prevServer.authMode != verified.authMode);
+    if (sameServerAuthOrUrlChanged) {
       await ref
           .read(playbackControllerProvider)
           .applyPlaybackPreferences(qualityChanged: true);
@@ -2159,14 +2210,17 @@ class ServersNotifier extends Notifier<ServersState> {
     if (!ref.mounted) return;
     final updated = srv.copyWith(username: trimmed);
     await db.upsertServer(updated);
+    await db.clearUiCacheForServer(srv.id);
     if (!ref.mounted) return;
     clearSessionTokenCache(srv.id);
+    ref.read(serverCacheProvider).invalidateServer(srv.id);
     final updatedList = [
       for (final item in state.servers) item.id == updated.id ? updated : item,
     ];
     state = state.copyWith(
       servers: updatedList,
       activeServer: updated,
+      clearAuthError: true,
     );
     ref.read(appLoggerProvider).info(
       '[servers] Updated active username for "${srv.name}": $oldUsername -> $trimmed',

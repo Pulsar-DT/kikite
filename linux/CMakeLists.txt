@@ -1,6 +1,6 @@
 # Project-level configuration.
 cmake_minimum_required(VERSION 3.13)
-project(runner LANGUAGES CXX)
+project(runner LANGUAGES C CXX)
 
 # The name of the executable created for the application. Change this to change
 # the on-disk name of your application.
@@ -74,6 +74,29 @@ set_target_properties(${BINARY_NAME}
 # them to the application.
 include(flutter/generated_plugins.cmake)
 
+# Build the libmpv shim that disables libmpv's embedded LuaJIT scripts before
+# mpv_initialize() runs (avoids AppImage libluajit-5.1 SIGSEGVs on track end).
+pkg_check_modules(MPV IMPORTED_TARGET mpv)
+if(NOT MPV_FOUND)
+  find_library(MPV_LIB NAMES mpv)
+endif()
+if(MPV_FOUND OR MPV_LIB)
+  add_library(kikite_mpv_shim SHARED "${CMAKE_CURRENT_SOURCE_DIR}/mpv_shim.c")
+  target_compile_options(kikite_mpv_shim PRIVATE -Wall -Werror)
+  target_link_options(kikite_mpv_shim PRIVATE -Wl,--no-as-needed)
+  if(MPV_FOUND)
+    target_link_libraries(kikite_mpv_shim PRIVATE
+      PkgConfig::MPV
+      ${CMAKE_DL_LIBS}
+    )
+  else()
+    target_link_libraries(kikite_mpv_shim PRIVATE
+      "${MPV_LIB}"
+      ${CMAKE_DL_LIBS}
+    )
+  endif()
+endif()
+
 
 # === Installation ===
 # By default, "installing" just makes a relocatable bundle in the build
@@ -105,6 +128,12 @@ foreach(bundled_library ${PLUGIN_BUNDLED_LIBRARIES})
     DESTINATION "${INSTALL_BUNDLE_LIB_DIR}"
     COMPONENT Runtime)
 endforeach(bundled_library)
+
+if(TARGET kikite_mpv_shim)
+  install(TARGETS kikite_mpv_shim
+    LIBRARY DESTINATION "${INSTALL_BUNDLE_LIB_DIR}"
+    COMPONENT Runtime)
+endif()
 
 # Copy the native assets provided by the hook/build.dart from all packages.
 set(NATIVE_ASSETS_DIR "${PROJECT_BUILD_DIR}native_assets/linux/")

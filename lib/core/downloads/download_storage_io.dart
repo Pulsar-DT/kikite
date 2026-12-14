@@ -342,3 +342,8 @@ Widget? buildLocalImage({
     errorBuilder: (_, _, _) => fallback,
   );
 }
+
+ImageProvider? localImageProvider(String path) {
+  if (path.isEmpty || path.startsWith('content://')) return null;
+  return FileImage(File(path));
+}

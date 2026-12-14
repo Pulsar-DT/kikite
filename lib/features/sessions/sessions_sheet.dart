@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
@@ -12,6 +13,8 @@ import '../../core/sessions/shared_session_controller.dart';
 import '../../core/sessions/shared_session_models.dart';
 import '../../core/theme/haptics.dart';
 import '../../core/theme/tokens.dart';
+import '../player/airplay_route_picker.dart';
+import '../player/cast_sheet.dart';
 
 /// Opens the Listening Sessions modal dialog (desktop/wide) or bottom sheet (mobile).
 Future<void> showSessionsSheet(BuildContext context, WidgetRef ref) {
@@ -245,6 +248,10 @@ class _SessionsSheetBodyState extends ConsumerState<_SessionsSheetBody> {
     final playbackTrack = ref.watch(
       playbackProvider.select((s) => s.currentTrack),
     );
+    final platform = defaultTargetPlatform;
+    final showAirPlay = isAirPlaySupported(platformOverride: platform);
+    final castState = ref.watch(castProvider);
+    final showCast = castState.isSupported;
     final session = state.session;
     final myDevice = state.myDevice;
     final sessionTrackId = session?.currentTrackId;
@@ -376,7 +383,7 @@ class _SessionsSheetBodyState extends ConsumerState<_SessionsSheetBody> {
                       trackSubtitle: currentTrackSubtitle,
                     ),
                     const SizedBox(height: AppTokens.spaceMd),
-                    const _SectionLabel('Audio outputs'),
+                    const _SectionLabel('Devices'),
                     const SizedBox(height: 6),
                     for (var i = 0; i < session.devices.length; i++) ...[
                       if (i > 0) Divider(height: 1, color: c.line),
@@ -395,17 +402,6 @@ class _SessionsSheetBodyState extends ConsumerState<_SessionsSheetBody> {
                                     AppHaptics.medium();
                                     unawaited(
                                       ctrl.selectOutputDevice(dev.deviceId),
-                                    );
-                                  }
-                                : null,
-                            onSelectAudioOutput: canSwitch
-                                ? (outputId) {
-                                    AppHaptics.light();
-                                    unawaited(
-                                      ctrl.selectOutputDevice(
-                                        dev.deviceId,
-                                        audioOutputId: outputId,
-                                      ),
                                     );
                                   }
                                 : null,
@@ -641,6 +637,137 @@ class _SessionsSheetBodyState extends ConsumerState<_SessionsSheetBody> {
                         ),
                       ),
                     ],
+                    const SizedBox(height: AppTokens.spaceMd),
+                    Divider(height: 1, color: c.line),
+                    const SizedBox(height: AppTokens.spaceMd),
+                  ],
+                  if (showAirPlay || showCast) ...[
+                    const _SectionLabel('Cast & AirPlay'),
+                    const SizedBox(height: 6),
+                    if (showAirPlay) ...[
+                      Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: AppTokens.spaceMd,
+                          vertical: AppTokens.spaceSm,
+                        ),
+                        decoration: BoxDecoration(
+                          color: c.card,
+                          borderRadius: BorderRadius.circular(
+                            AppTokens.radiusMd,
+                          ),
+                          border: Border.all(color: c.line),
+                        ),
+                        child: Row(
+                          children: [
+                            Icon(LucideIcons.airplay, size: 17, color: c.accent),
+                            const SizedBox(width: 12),
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  const Text(
+                                    'AirPlay',
+                                    style: TextStyle(
+                                      fontSize: 13.5,
+                                      fontWeight: FontWeight.w600,
+                                    ),
+                                  ),
+                                  Text(
+                                    'Stream to AirPlay speakers & Apple TV',
+                                    style: TextStyle(fontSize: 12, color: c.dim),
+                                  ),
+                                ],
+                              ),
+                            ),
+                            const SizedBox(width: 8),
+                            AirPlayRoutePicker(
+                              tintColor: c.text,
+                              activeTintColor: c.accent,
+                            ),
+                          ],
+                        ),
+                      ),
+                      if (showCast) const SizedBox(height: 8),
+                    ],
+                    if (showCast)
+                      InkWell(
+                        borderRadius: BorderRadius.circular(AppTokens.radiusMd),
+                        onTap: () {
+                          AppHaptics.light();
+                          unawaited(showCastSheet(context, ref));
+                        },
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: AppTokens.spaceMd,
+                            vertical: AppTokens.spaceSm,
+                          ),
+                          decoration: BoxDecoration(
+                            color: c.card,
+                            borderRadius: BorderRadius.circular(
+                              AppTokens.radiusMd,
+                            ),
+                            border: Border.all(
+                              color:
+                                  castState.isConnected ||
+                                      castState.isConnecting
+                                  ? c.accent.withValues(alpha: 0.4)
+                                  : c.line,
+                            ),
+                          ),
+                          child: Row(
+                            children: [
+                              Icon(
+                                LucideIcons.cast,
+                                size: 17,
+                                color:
+                                    castState.isConnected ||
+                                        castState.isConnecting
+                                    ? c.accent
+                                    : c.dim,
+                              ),
+                              const SizedBox(width: 12),
+                              Expanded(
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Text(
+                                      castState.connectedDevice?.name ??
+                                          'Chromecast',
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: TextStyle(
+                                        fontSize: 13.5,
+                                        fontWeight: FontWeight.w600,
+                                        color:
+                                            castState.isConnected ||
+                                                castState.isConnecting
+                                            ? c.accent
+                                            : c.text,
+                                      ),
+                                    ),
+                                    Text(
+                                      castState.isConnected
+                                          ? 'Connected · Tap to manage'
+                                          : (castState.isConnecting
+                                                ? 'Connecting…'
+                                                : 'Cast playback to a speaker or TV'),
+                                      style: TextStyle(
+                                        fontSize: 12,
+                                        color: c.dim,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                              Icon(
+                                LucideIcons.chevronRight,
+                                size: 15,
+                                color: c.dim,
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
                     const SizedBox(height: AppTokens.spaceMd),
                     Divider(height: 1, color: c.line),
                     const SizedBox(height: AppTokens.spaceMd),
@@ -965,14 +1092,12 @@ class _SessionDeviceRow extends StatelessWidget {
     required this.isSelf,
     required this.myUsername,
     required this.onSelectDevice,
-    required this.onSelectAudioOutput,
   });
 
   final SessionDevice device;
   final bool isSelf;
   final String myUsername;
   final VoidCallback? onSelectDevice;
-  final ValueChanged<String>? onSelectAudioOutput;
 
   IconData _platformIcon(String platform) => switch (platform.toLowerCase()) {
     'android' || 'ios' => LucideIcons.smartphone,
@@ -994,100 +1119,47 @@ class _SessionDeviceRow extends StatelessWidget {
       if (device.isOutputActive) 'Playing audio' else 'Remote control',
     ];
 
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        InkWell(
-          onTap: onSelectDevice,
-          child: Padding(
-            padding: const EdgeInsets.symmetric(vertical: 10),
-            child: Row(
-              children: [
-                Icon(
-                  _platformIcon(device.platform),
-                  size: 18,
-                  color: device.isOutputActive ? c.accent : c.dim,
-                ),
-                const SizedBox(width: 12),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        device.name,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(
-                          fontSize: 14,
-                          fontWeight: device.isOutputActive
-                              ? FontWeight.w700
-                              : FontWeight.w500,
-                          color: device.isOutputActive ? c.accent : c.text,
-                        ),
-                      ),
-                      const SizedBox(height: 1),
-                      Text(
-                        subtitleParts.join(' · '),
-                        style: TextStyle(fontSize: 12, color: c.dim),
-                      ),
-                    ],
-                  ),
-                ),
-                if (device.isOutputActive)
-                  Icon(LucideIcons.volume2, size: 16, color: c.accent),
-              ],
+    return InkWell(
+      onTap: onSelectDevice,
+      child: Padding(
+        padding: const EdgeInsets.symmetric(vertical: 10),
+        child: Row(
+          children: [
+            Icon(
+              _platformIcon(device.platform),
+              size: 18,
+              color: device.isOutputActive ? c.accent : c.dim,
             ),
-          ),
-        ),
-        if (device.audioOutputs.length > 1)
-          Padding(
-            padding: const EdgeInsets.only(left: 30, bottom: 8),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                for (final output in device.audioOutputs)
-                  InkWell(
-                    onTap: onSelectAudioOutput != null
-                        ? () => onSelectAudioOutput!(output.id)
-                        : null,
-                    child: Padding(
-                      padding: const EdgeInsets.symmetric(vertical: 5),
-                      child: Row(
-                        children: [
-                          Icon(
-                            device.activeOutputId == output.id
-                                ? LucideIcons.check
-                                : LucideIcons.speaker,
-                            size: 13,
-                            color: device.activeOutputId == output.id
-                                ? c.accent
-                                : c.faint,
-                          ),
-                          const SizedBox(width: 8),
-                          Expanded(
-                            child: Text(
-                              output.name,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: TextStyle(
-                                fontSize: 12.5,
-                                color: device.activeOutputId == output.id
-                                    ? c.text
-                                    : c.dim,
-                                fontWeight: device.activeOutputId == output.id
-                                    ? FontWeight.w600
-                                    : FontWeight.w400,
-                              ),
-                            ),
-                          ),
-                        ],
-                      ),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    device.name,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontSize: 14,
+                      fontWeight: device.isOutputActive
+                          ? FontWeight.w700
+                          : FontWeight.w500,
+                      color: device.isOutputActive ? c.accent : c.text,
                     ),
                   ),
-              ],
+                  const SizedBox(height: 1),
+                  Text(
+                    subtitleParts.join(' · '),
+                    style: TextStyle(fontSize: 12, color: c.dim),
+                  ),
+                ],
+              ),
             ),
-          ),
-      ],
+            if (device.isOutputActive)
+              Icon(LucideIcons.volume2, size: 16, color: c.accent),
+          ],
+        ),
+      ),
     );
   }
 }

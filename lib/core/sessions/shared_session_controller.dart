@@ -432,8 +432,14 @@ class SharedSessionController {
   bool _needsForceReconcile = false;
   bool _autoStartInFlight = false;
   bool _disposed = false;
-  String? _boundServerId;
+  String? _boundServerKey;
   Future<void> _commandTail = Future<void>.value();
+
+  static String? _serverIdentityKey(ServerConfig? server) {
+    if (server == null) return null;
+    return '${server.id}|${server.baseUrl}|${server.username}|'
+        '${server.credential}|${server.authMode.id}';
+  }
 
   /// Binds callbacks used to apply incoming session updates to `PlaybackController`.
   void bindPlaybackBridge({
@@ -466,8 +472,8 @@ class SharedSessionController {
   void syncServer(ServerConfig? server) {
     if (_disposed) return;
     final nextSupported = server?.supportsSharedSessions ?? false;
-    final nextServerId = server?.id;
-    if (_boundServerId != null && _boundServerId != nextServerId) {
+    final nextServerKey = _serverIdentityKey(server);
+    if (_boundServerKey != null && _boundServerKey != nextServerKey) {
       _disconnectSse();
       _stopHeartbeat();
       _trackCache.clear();
@@ -494,7 +500,7 @@ class SharedSessionController {
     } else if (_state.supported != nextSupported) {
       _emit(_state.copyWith(supported: nextSupported));
     }
-    _boundServerId = nextServerId;
+    _boundServerKey = nextServerKey;
   }
 
   /// Updates the persisted device identity (name and/or deviceId).
@@ -584,7 +590,7 @@ class SharedSessionController {
 
     cacheTracks(queue);
     _autoStartInFlight = true;
-    final startServerId = _boundServerId;
+    final startServerKey = _boundServerKey;
     try {
       final reqStartMs = _nowMs();
       final resp = await client.createSharedSession(
@@ -606,8 +612,8 @@ class SharedSessionController {
         requestStartMs: reqStartMs,
         requestEndMs: _nowMs(),
       );
-      if (_disposed || _state.isInSession || _boundServerId != startServerId) {
-        if (!_disposed && _boundServerId == startServerId) {
+      if (_disposed || _state.isInSession || _boundServerKey != startServerKey) {
+        if (!_disposed && _boundServerKey == startServerKey) {
           unawaited(
             client
                 .leaveSharedSession(

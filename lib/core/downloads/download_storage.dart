@@ -81,4 +81,7 @@ abstract final class DownloadStorage {
     filterQuality: filterQuality,
     fallback: fallback,
   );
+
+  static ImageProvider? localImageProvider(String path) =>
+      impl.localImageProvider(path);
 }

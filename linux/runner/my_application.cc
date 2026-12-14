@@ -1,8 +1,40 @@
 #include "my_application.h"
 
 #include <flutter_linux/flutter_linux.h>
+#include <glib/gstdio.h>
 
 #include "flutter/generated_plugin_registrant.h"
+
+static gchar* frameless_pref_path() {
+  const gchar* cfg_dir = g_get_user_config_dir();
+  if (cfg_dir == nullptr || cfg_dir[0] == '\0') {
+    return nullptr;
+  }
+  return g_build_filename(cfg_dir, "kikite", "frameless", nullptr);
+}
+
+static gboolean read_frameless_pref() {
+  g_autofree gchar* path = frameless_pref_path();
+  if (path == nullptr) {
+    return FALSE;
+  }
+  g_autofree gchar* contents = nullptr;
+  if (!g_file_get_contents(path, &contents, nullptr, nullptr) ||
+      contents == nullptr) {
+    return FALSE;
+  }
+  return contents[0] == '1';
+}
+
+static void write_frameless_pref(gboolean frameless) {
+  g_autofree gchar* path = frameless_pref_path();
+  if (path == nullptr) {
+    return;
+  }
+  g_autofree gchar* dir = g_path_get_dirname(path);
+  g_mkdir_with_parents(dir, 0700);
+  g_file_set_contents(path, frameless ? "1" : "0", 1, nullptr);
+}
 
 struct _MyApplication {
   GtkApplication parent_instance;
@@ -19,6 +51,45 @@ struct _MyApplication {
 };
 
 G_DEFINE_TYPE(MyApplication, my_application, GTK_TYPE_APPLICATION)
+
+struct WaylandRestoreSizeData {
+  MyApplication* app;
+  gint width;
+  gint height;
+  gboolean restored;
+};
+
+static gboolean wayland_nudge_resize_cb(gpointer user_data) {
+  WaylandRestoreSizeData* data = static_cast<WaylandRestoreSizeData*>(user_data);
+  MyApplication* self = data->app;
+  if (self == nullptr || self->main_window == nullptr) {
+    if (self != nullptr) {
+      g_object_unref(self);
+    }
+    g_free(data);
+    return G_SOURCE_REMOVE;
+  }
+  if (!data->restored) {
+    data->restored = TRUE;
+    if (data->width > 1 && data->height > 1) {
+      gtk_window_resize(self->main_window, data->width + 1, data->height);
+    }
+    if (self->view != nullptr) {
+      gtk_widget_queue_draw(GTK_WIDGET(self->view));
+    }
+    return G_SOURCE_CONTINUE;
+  }
+  if (data->width > 1 && data->height > 1) {
+    gtk_window_resize(self->main_window, data->width, data->height);
+  }
+  gtk_widget_queue_resize(GTK_WIDGET(self->main_window));
+  if (self->view != nullptr) {
+    gtk_widget_queue_draw(GTK_WIDGET(self->view));
+  }
+  g_object_unref(self);
+  g_free(data);
+  return G_SOURCE_REMOVE;
+}
 
 static gboolean view_button_press_cb(GtkWidget* widget,
                                      GdkEventButton* event,
@@ -139,22 +210,44 @@ static void window_method_call_cb(FlMethodChannel* channel,
       frameless = fl_value_get_bool(args);
     }
     self->is_frameless = frameless;
+    write_frameless_pref(frameless);
     gboolean was_decorated = gtk_window_get_decorated(self->main_window);
     gboolean want_decorated = !frameless;
     if (was_decorated != want_decorated) {
-      // Request the WM/compositor to drop or restore decorations directly
-      // without calling gtk_widget_hide/show: hiding a mapped GtkWindow on
-      // Wayland destroys FlView's underlying wl_surface/EGL surface and leaves
-      // a black screen until a resize/fullscreen forces surface recreation.
-      gtk_window_set_decorated(self->main_window, want_decorated);
-      GdkWindow* gdk_win = gtk_widget_get_window(GTK_WIDGET(self->main_window));
-      if (gdk_win != nullptr) {
-        gdk_window_set_decorations(
-            gdk_win, want_decorated ? GDK_DECOR_ALL : (GdkWMDecoration)0);
-      }
-      gtk_widget_queue_resize(GTK_WIDGET(self->main_window));
-      if (self->view != nullptr) {
-        gtk_widget_queue_draw(GTK_WIDGET(self->view));
+      GdkDisplay* display = gdk_display_get_default();
+      gboolean is_wayland =
+          display != nullptr &&
+          g_strcmp0(G_OBJECT_TYPE_NAME(display), "GdkWaylandDisplay") == 0;
+      gboolean is_mapped = gtk_widget_get_mapped(GTK_WIDGET(self->main_window));
+      if (is_wayland && is_mapped) {
+        // On Wayland (e.g. KDE KWin), GTK3's gdk_window_set_decorations is a
+        // no-op on already-mapped windows because xdg_toplevel_decoration is
+        // negotiated at map time. Re-map the window with the new decorated
+        // state, then nudge resize so FlView recreates its EGL surface cleanly.
+        gint width = 0;
+        gint height = 0;
+        gtk_window_get_size(self->main_window, &width, &height);
+        gtk_widget_hide(GTK_WIDGET(self->main_window));
+        gtk_window_set_decorated(self->main_window, want_decorated);
+        gtk_widget_show(GTK_WIDGET(self->main_window));
+        WaylandRestoreSizeData* data = g_new0(WaylandRestoreSizeData, 1);
+        data->app = MY_APPLICATION(g_object_ref(self));
+        data->width = width;
+        data->height = height;
+        data->restored = FALSE;
+        g_timeout_add(30, wayland_nudge_resize_cb, data);
+      } else {
+        gtk_window_set_decorated(self->main_window, want_decorated);
+        GdkWindow* gdk_win =
+            gtk_widget_get_window(GTK_WIDGET(self->main_window));
+        if (gdk_win != nullptr) {
+          gdk_window_set_decorations(
+              gdk_win, want_decorated ? GDK_DECOR_ALL : (GdkWMDecoration)0);
+        }
+        gtk_widget_queue_resize(GTK_WIDGET(self->main_window));
+        if (self->view != nullptr) {
+          gtk_widget_queue_draw(GTK_WIDGET(self->view));
+        }
       }
     }
     response = FL_METHOD_RESPONSE(
@@ -256,6 +349,10 @@ static void my_application_activate(GApplication* application) {
   // gtk_window_set_titlebar(window, GTK_WIDGET(header_bar));
 
   gtk_window_set_title(window, "kikite");
+  self->is_frameless = read_frameless_pref();
+  if (self->is_frameless) {
+    gtk_window_set_decorated(window, FALSE);
+  }
 
   g_autoptr(FlDartProject) project = fl_dart_project_new();
   fl_dart_project_set_dart_entrypoint_arguments(

@@ -10,6 +10,7 @@ import '../../app/providers.dart';
 import '../../core/api/subsonic_auth.dart';
 import '../../core/api/subsonic_models.dart';
 import '../../core/audio/playback_helpers.dart';
+import '../../core/downloads/download_storage.dart';
 import '../../core/mix/mix_engine.dart';
 import '../../core/theme/display_topology.dart';
 import '../../core/theme/haptics.dart';
@@ -29,17 +30,35 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
   String _lastHeroCoverKey = '';
   String _lastHeroSeedKey = '';
 
-  void _syncHeroAmbienceByCoverId(String coverId, ServerConfig? srv) {
+  void _syncHeroAmbienceByCoverId(
+    String coverId,
+    ServerConfig? srv, {
+    bool inBuild = false,
+  }) {
     if (coverId.isEmpty || srv == null) return;
     final key = '${srv.id}:$coverId';
     if (key == _lastHeroCoverKey) return;
     _lastHeroCoverKey = key;
 
+    final extractor = ref.read(ambienceExtractorProvider);
+    final cached = extractor.cached(key);
+    if (cached != null) {
+      if (inBuild) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted && _lastHeroCoverKey == key) {
+            ref.read(ambiencePaletteProvider.notifier).setPalette(cached);
+          }
+        });
+      } else {
+        ref.read(ambiencePaletteProvider.notifier).setPalette(cached);
+      }
+      return;
+    }
+
     final uri = buildCoverArtUri(srv, coverId, size: 128);
     if (uri == null) return;
     unawaited(
-      ref
-          .read(ambienceExtractorProvider)
+      extractor
           .extract(
             key,
             NetworkImage(uri.toString()),
@@ -114,12 +133,12 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
               final cid = t.coverArt.isNotEmpty
                   ? t.coverArt
                   : (t.albumId.isNotEmpty ? 'al-${t.albumId}' : t.id);
-              _syncHeroAmbienceByCoverId(cid, srv);
+              _syncHeroAmbienceByCoverId(cid, srv, inBuild: true);
             } else if (heroAlbum != null) {
               final cid = heroAlbum.coverArt.isNotEmpty
                   ? heroAlbum.coverArt
                   : heroAlbum.id;
-              _syncHeroAmbienceByCoverId(cid, srv);
+              _syncHeroAmbienceByCoverId(cid, srv, inBuild: true);
             }
           }
           final quickPicks = ref.watch(quickPicksProvider).asData?.value ?? const [];
@@ -398,10 +417,133 @@ class _HeroBannerState extends ConsumerState<_HeroBanner> {
   int _index = 0;
   bool _tickersEnabled = true;
   bool _disableAnimations = false;
+  String _lastPrefetchKey = '';
+  String? _lastPrefetchServerId;
+  final Set<String> _prefetchedAmbienceKeys = {};
 
   int get _slideCount => widget.songs.isNotEmpty
       ? widget.songs.length
       : (widget.fallbackAlbum != null ? 1 : 0);
+
+  static String _heroSongCoverId(Track t) => t.coverArt.isNotEmpty
+      ? t.coverArt
+      : (t.albumId.isNotEmpty ? 'al-${t.albumId}' : t.id);
+
+  void _scheduleAdjacentPrefetch({
+    required ServerConfig? srv,
+    required int bgBucket,
+    required int? thumbBucket,
+  }) {
+    if (srv == null || widget.songs.length <= 1) return;
+    final key =
+        '${srv.id}|$_index|${widget.songs.length}|$bgBucket|${thumbBucket ?? 0}|'
+        '${widget.songs.map((t) => '${t.id}:${t.coverArt}').join(',')}';
+    if (key == _lastPrefetchKey) return;
+    _lastPrefetchKey = key;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      _prefetchAdjacentSlides(
+        srv: srv,
+        bgBucket: bgBucket,
+        thumbBucket: thumbBucket,
+      );
+    });
+  }
+
+  void _prefetchAdjacentSlides({
+    required ServerConfig srv,
+    required int bgBucket,
+    required int? thumbBucket,
+  }) {
+    final n = widget.songs.length;
+    if (n <= 1) return;
+    final targets = <int>{
+      (_index + 1) % n,
+      (_index + 2) % n,
+      (_index - 1 + n) % n,
+    }..remove(_index);
+
+    if (_lastPrefetchServerId != srv.id) {
+      _lastPrefetchServerId = srv.id;
+      _prefetchedAmbienceKeys.clear();
+    }
+    final activeCover = _heroSongCoverId(widget.songs[_index]);
+    if (activeCover.isNotEmpty) {
+      _prefetchedAmbienceKeys.add('${srv.id}:$activeCover');
+    }
+    final extractor = ref.read(ambienceExtractorProvider);
+    for (final idx in targets) {
+      if (idx < 0 || idx >= n) continue;
+      final track = widget.songs[idx];
+      final coverId = _heroSongCoverId(track);
+      if (coverId.isEmpty) continue;
+
+      if (track.coverArt.isNotEmpty) {
+        unawaited(_warmCoverBucket(srv, coverId, bgBucket));
+      }
+      if (thumbBucket != null &&
+          (!track.coverArt.isNotEmpty || thumbBucket != bgBucket)) {
+        unawaited(_warmCoverBucket(srv, coverId, thumbBucket));
+      }
+
+      final ambienceKey = '${srv.id}:$coverId';
+      if (extractor.cached(ambienceKey) == null &&
+          _prefetchedAmbienceKeys.add(ambienceKey)) {
+        final uri = buildCoverArtUri(srv, coverId, size: 128);
+        if (uri != null) {
+          final localPath = ref
+              .read(downloadsProvider)
+              .localCoverPathFor(coverId);
+          final provider =
+              (localPath != null
+                  ? DownloadStorage.localImageProvider(localPath)
+                  : null) ??
+              NetworkImage(uri.toString());
+          unawaited(
+            extractor.extract(
+              ambienceKey,
+              provider,
+              imageUrl: uri.toString(),
+            ),
+          );
+        }
+      }
+    }
+  }
+
+  Future<void> _warmCoverBucket(
+    ServerConfig srv,
+    String coverId,
+    int bucketPx,
+  ) async {
+    if (!mounted) return;
+    final localPath = ref.read(downloadsProvider).localCoverPathFor(coverId);
+    ImageProvider? provider = localPath != null
+        ? DownloadStorage.localImageProvider(localPath)
+        : null;
+    if (provider == null) {
+      final uri = buildCoverArtUri(srv, coverId, size: bucketPx);
+      if (uri == null) return;
+      final diskCache = ref.read(coverDiskCacheProvider);
+      if (diskCache.isSupported) {
+        final path =
+            diskCache.getCachedPathSync(uri.toString(), bucketPx) ??
+            await diskCache.getOrFetch(uri, bucketPx);
+        if (!mounted || path == null) return;
+        provider = DownloadStorage.localImageProvider(path);
+      } else {
+        provider = NetworkImage(uri.toString());
+      }
+    }
+    if (!mounted || provider == null) return;
+    try {
+      await precacheImage(
+        ResizeImage(provider, width: bucketPx, height: bucketPx),
+        context,
+        onError: (_, _) {},
+      );
+    } catch (_) {}
+  }
 
   @override
   void initState() {
@@ -485,6 +627,18 @@ class _HeroBannerState extends ConsumerState<_HeroBanner> {
       builder: (context, constraints) {
         final isWide = constraints.maxWidth >= AppLayoutClass.compactMax;
         final bannerHeight = isWide ? 228.0 : 164.0;
+        final dpr = MediaQuery.devicePixelRatioOf(context);
+        final bgBucket = quantizeCoverBucketPx(
+          (constraints.maxWidth * dpr).round(),
+        );
+        final thumbBucket = isWide
+            ? quantizeCoverBucketPx((132.0 * dpr).round())
+            : null;
+        _scheduleAdjacentPrefetch(
+          srv: ref.read(activeServerProvider),
+          bgBucket: bgBucket,
+          thumbBucket: thumbBucket,
+        );
 
         return Column(
           mainAxisSize: MainAxisSize.min,

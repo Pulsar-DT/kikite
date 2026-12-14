@@ -1,7 +1,8 @@
 import 'dart:async';
 
 import 'package:flutter_test/flutter_test.dart';
-import 'package:kikite/core/api/subsonic_models.dart' show Track;
+import 'package:kikite/core/api/subsonic_models.dart'
+    show ReplayGainInfo, Track;
 import 'package:kikite/core/audio/media_kit_player_service.dart';
 import 'package:kikite/core/audio/playback_quality.dart';
 import 'package:kikite/core/audio/player_service.dart';
@@ -154,6 +155,12 @@ class _FakeDirectStreamPlayer implements Player {
   Duration duration;
   bool playing;
   bool buffering;
+  double? lastVolume;
+  int? lastJumpedIndex;
+  Completer<void>? moveGate;
+  int? staleIndexAfterMove;
+
+  List<Media> get medias => List<Media>.unmodifiable(_medias);
 
   @override
   PlatformPlayer? get platform => nativePlatform;
@@ -185,6 +192,49 @@ class _FakeDirectStreamPlayer implements Player {
   }
 
   @override
+  Future<void> add(Media media) async {
+    nativePlatform.events.add('add:${media.extras?['uid']}');
+    _medias.add(media);
+  }
+
+  @override
+  Future<void> move(int from, int to) async {
+    nativePlatform.events.add('move:$from->$to');
+    if (moveGate != null) {
+      await moveGate!.future;
+    }
+    final item = _medias.removeAt(from);
+    final insertAt = to > from ? to - 1 : to;
+    _medias.insert(insertAt.clamp(0, _medias.length), item);
+    if (staleIndexAfterMove != null) {
+      _index = staleIndexAfterMove!;
+    }
+  }
+
+  @override
+  Future<void> remove(int index) async {
+    nativePlatform.events.add('remove:$index');
+    _medias.removeAt(index);
+  }
+
+  @override
+  Future<void> jump(int index) async {
+    nativePlatform.events.add('jump:$index');
+    _index = index;
+    lastJumpedIndex = index;
+  }
+
+  @override
+  Future<void> play() async {
+    playing = true;
+  }
+
+  @override
+  Future<void> pause() async {
+    playing = false;
+  }
+
+  @override
   Future<void> stop() async {
     _medias.clear();
     _index = -1;
@@ -192,7 +242,10 @@ class _FakeDirectStreamPlayer implements Player {
   }
 
   @override
-  Future<void> setVolume(double volume) async {}
+  Future<void> setVolume(double volume) async {
+    lastVolume = volume;
+    nativePlatform.events.add('setVolume:${volume.toStringAsFixed(2)}');
+  }
 
   @override
   Future<void> setRate(double rate) async {}
@@ -367,6 +420,247 @@ void main() {
       fakePlayer.duration = const Duration(seconds: 240);
       await Future<void>.delayed(const Duration(milliseconds: 50));
       expect(native.getPropertyCalls, greaterThan(0));
+    });
+  });
+
+  group('MediaKitPlayerService.filterLinuxAudioDevices', () {
+    AudioOutputDevice dev(String id, [String? desc]) =>
+        AudioOutputDevice(id: id, description: desc ?? id, isAuto: id == 'auto');
+
+    test('keeps only auto and pipewire sinks when pipewire is present', () {
+      final raw = [
+        dev('auto', 'Default'),
+        dev('pipewire/alsa_output.pci-0000_00_1f.3.analog-stereo', 'Built-in'),
+        dev('pipewire/bluez_output.AA_BB', 'Headphones'),
+        dev('pulse/alsa_output.pci', 'Pulse Built-in'),
+        dev('alsa/default', 'ALSA Default'),
+        dev('alsa/lavrate', 'Lavrate'),
+        dev('jack', 'JACK'),
+      ];
+
+      final filtered = MediaKitPlayerService.filterLinuxAudioDevices(raw);
+      expect(
+        filtered.map((d) => d.id).toList(),
+        [
+          'auto',
+          'pipewire/alsa_output.pci-0000_00_1f.3.analog-stereo',
+          'pipewire/bluez_output.AA_BB',
+        ],
+      );
+    });
+
+    test('retains non-auto selectedId even if outside pipewire group', () {
+      final raw = [
+        dev('auto', 'Default'),
+        dev('pipewire/sink1', 'Sink 1'),
+        dev('alsa/hw:0,0', 'USB DAC'),
+      ];
+
+      final filtered = MediaKitPlayerService.filterLinuxAudioDevices(
+        raw,
+        selectedId: 'alsa/hw:0,0',
+      );
+      expect(
+        filtered.map((d) => d.id).toList(),
+        ['auto', 'pipewire/sink1', 'alsa/hw:0,0'],
+      );
+    });
+
+    test('falls back to pulse sinks when pipewire is absent', () {
+      final raw = [
+        dev('auto', 'Default'),
+        dev('pulse/sink-a', 'Pulse A'),
+        dev('alsa/default', 'ALSA Default'),
+        dev('openal', 'OpenAL'),
+      ];
+
+      final filtered = MediaKitPlayerService.filterLinuxAudioDevices(raw);
+      expect(filtered.map((d) => d.id).toList(), ['auto', 'pulse/sink-a']);
+    });
+
+    test('filters generic backends and virtual ALSA PCMs on ALSA-only hosts', () {
+      final raw = [
+        dev('auto', 'Default'),
+        dev('alsa/default', 'Default ALSA'),
+        dev('alsa/hw:CARD=DAC,DEV=0', 'USB DAC'),
+        dev('alsa/lavrate'),
+        dev('alsa/samplerate'),
+        dev('alsa/speexrate'),
+        dev('alsa/speex'),
+        dev('alsa/upmix'),
+        dev('alsa/vdownmix'),
+        dev('alsa/jack'),
+        dev('alsa/oss'),
+        dev('alsa/pipewire'),
+        dev('alsa/usbstream:CARD=DAC'),
+        dev('alsa/surround51:CARD=PCH'),
+        dev('alsa/iec958:CARD=PCH,DEV=0'),
+        dev('jack'),
+        dev('openal'),
+        dev('sdl'),
+        dev('sndio'),
+      ];
+
+      final filtered = MediaKitPlayerService.filterLinuxAudioDevices(raw);
+      expect(
+        filtered.map((d) => d.id).toList(),
+        ['auto', 'alsa/default', 'alsa/hw:CARD=DAC,DEV=0'],
+      );
+    });
+  });
+
+  group('MediaKitPlayerService linear volume-gain ReplayGain', () {
+    PlaybackTrackSource rgSource(
+      String id, {
+      double? trackGain,
+      double? trackPeak,
+    }) => PlaybackTrackSource(
+      uid: 'uid-$id',
+      track: Track(
+        id: id,
+        title: 'RG Track $id',
+        artist: 'Artist',
+        album: 'Album',
+        duration: 200,
+        replayGain: ReplayGainInfo(
+          trackGain: trackGain,
+          trackPeak: trackPeak,
+        ),
+      ),
+      uri: 'https://example.test/stream/$id',
+      quality: const ResolvedQuality(
+        source: PlaybackSource.stream,
+        effectiveFormat: 'flac',
+        effectiveBitrate: 0,
+        requestFormat: 'raw',
+        requestMaxBitRate: null,
+      ),
+    );
+
+    test('applies server ReplayGain via linear dB volume-gain instead of cubic volume', () async {
+      final native = _FakeNativePlayer();
+      final fakePlayer = _FakeDirectStreamPlayer(nativePlatform: native);
+      final service = MediaKitPlayerService(player: fakePlayer);
+      addTearDown(service.dispose);
+
+      await service.setVolume(0.8);
+      await service.setReplayGain(ReplayGainMode.track, preAmpDb: 0.0);
+      await service.openPlaylist(
+        [rgSource('1', trackGain: -7.5, trackPeak: 0.98)],
+        initialIndex: 0,
+        play: true,
+      );
+
+      expect(native.properties['replaygain'], 'no');
+      expect(native.properties['volume-gain'], '-7.50');
+      expect(fakePlayer.lastVolume, closeTo(80.0, 0.01));
+
+      // Widened preamp range (-12..+12 dB) works beyond old +6 dB cap.
+      await service.setReplayGain(ReplayGainMode.track, preAmpDb: 10.0);
+      // -7.5 + 10.0 = +2.5 dB, capped by peak 0.98 -> 20*log10(1/0.98) = +0.175 dB
+      expect(double.parse(native.properties['volume-gain']!), closeTo(0.18, 0.02));
+      expect(fakePlayer.lastVolume, closeTo(80.0, 0.01));
+
+      // Turning ReplayGain off resets volume-gain to 0.
+      await service.setReplayGain(ReplayGainMode.off);
+      expect(native.properties['replaygain'], 'no');
+      expect(native.properties['volume-gain'], '0');
+      expect(fakePlayer.lastVolume, closeTo(80.0, 0.01));
+    });
+
+    test('resets volume-gain to 0 when track lacks server ReplayGain metadata', () async {
+      final native = _FakeNativePlayer();
+      final fakePlayer = _FakeDirectStreamPlayer(nativePlatform: native);
+      final service = MediaKitPlayerService(player: fakePlayer);
+      addTearDown(service.dispose);
+
+      await service.setReplayGain(ReplayGainMode.track, preAmpDb: -10.0);
+      await service.openPlaylist(
+        [
+          rgSource('1', trackGain: -6.0, trackPeak: 1.0),
+          _losslessSource('2'),
+        ],
+        initialIndex: 0,
+        play: true,
+      );
+      expect(native.properties['volume-gain'], '-16.00');
+
+      await service.jumpToIndex(1);
+      expect(native.properties['volume-gain'], '0');
+      expect(native.properties['replaygain'], 'track');
+      expect(native.properties['replaygain-preamp'], '-10.0');
+    });
+  });
+
+  group('MediaKitPlayerService replaceSourceAt and serialized jumpToIndex', () {
+    test('replaceSourceAt removes old source even if playlist.index is stale', () async {
+      final native = _FakeNativePlayer();
+      final fakePlayer = _FakeDirectStreamPlayer(nativePlatform: native);
+      final service = MediaKitPlayerService(player: fakePlayer);
+      addTearDown(service.dispose);
+
+      await service.openPlaylist(
+        [_losslessSource('1'), _losslessSource('2'), _losslessSource('3')],
+        initialIndex: 0,
+        play: true,
+      );
+
+      // Simulate stale playlist.index pointing at index+1 (2) right after move.
+      fakePlayer.staleIndexAfterMove = 2;
+      final refreshed = PlaybackTrackSource(
+        uid: 'uid-2',
+        track: _losslessSource('2').track,
+        uri: 'https://example.test/stream/2?refreshed=1',
+        quality: _losslessSource('2').quality,
+      );
+
+      await service.replaceSourceAt(1, refreshed);
+
+      expect(fakePlayer.medias.length, 3);
+      expect(
+        fakePlayer.medias.map((m) => m.extras?['uid']).toList(),
+        ['uid-1', 'uid-2', 'uid-3'],
+      );
+      expect(fakePlayer.medias[1].uri, contains('refreshed=1'));
+    });
+
+    test('jumpToIndex serializes behind in-flight replaceSourceAt', () async {
+      final native = _FakeNativePlayer();
+      final fakePlayer = _FakeDirectStreamPlayer(nativePlatform: native);
+      final service = MediaKitPlayerService(player: fakePlayer);
+      addTearDown(service.dispose);
+
+      await service.openPlaylist(
+        [_losslessSource('1'), _losslessSource('2'), _losslessSource('3')],
+        initialIndex: 0,
+        play: true,
+      );
+
+      final gate = Completer<void>();
+      fakePlayer.moveGate = gate;
+
+      final refreshed = PlaybackTrackSource(
+        uid: 'uid-2',
+        track: _losslessSource('2').track,
+        uri: 'https://example.test/stream/2?refreshed=1',
+        quality: _losslessSource('2').quality,
+      );
+
+      final replaceFut = service.replaceSourceAt(1, refreshed);
+      final jumpFut = service.jumpToIndex(1);
+
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+      expect(fakePlayer.lastJumpedIndex, isNull);
+
+      gate.complete();
+      await Future.wait([replaceFut, jumpFut]);
+
+      final removeIdx = native.events.indexOf('remove:2');
+      final jumpIdx = native.events.indexOf('jump:1');
+      expect(removeIdx, greaterThanOrEqualTo(0));
+      expect(jumpIdx, greaterThan(removeIdx));
+      expect(fakePlayer.medias.length, 3);
+      expect(fakePlayer.lastJumpedIndex, 1);
     });
   });
 }

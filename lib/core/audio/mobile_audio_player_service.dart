@@ -829,7 +829,7 @@ class MobileAudioPlayerService implements PlayerService {
       '[mobile-audio] Player service bound (sharedHandler=${!_ownsHandler})',
     );
     _indexSub = _handler.indexStream.listen((event) {
-      if (_mutatingQueue) return;
+      if (_isMutatingQueue) return;
       if (_sources.length > KikiteMobileAudioHandler.maxQueueWindowSize &&
           (event.index < _handler.queueWindowStart + 5 ||
               event.index >= _handler.queueWindowEnd - 5)) {
@@ -936,7 +936,37 @@ class MobileAudioPlayerService implements PlayerService {
   int? _activeVisualizerSessionId;
   Future<void> _visualizerOpChain = Future<void>.value();
   int _visualizerGeneration = 0;
-  bool _mutatingQueue = false;
+  int _mutatingQueueDepth = 0;
+  Future<void> _mutationTail = Future<void>.value();
+
+  bool get _isMutatingQueue => _mutatingQueueDepth > 0;
+
+  /// Serializes all playlist-mutating and index-jumping operations on `_player`
+  /// so concurrent `just_audio` mutations never interleave or race.
+  Future<T> _runPlaylistMutation<T>(Future<T> Function() fn) {
+    final prev = _mutationTail;
+    final completer = Completer<void>();
+    _mutationTail = completer.future;
+
+    Future<T> run() async {
+      try {
+        await prev;
+      } catch (_) {
+        // Previous mutation failed; still run subsequent queued mutations.
+      }
+      _mutatingQueueDepth++;
+      try {
+        return await fn();
+      } finally {
+        _mutatingQueueDepth--;
+        if (!completer.isCompleted) {
+          completer.complete();
+        }
+      }
+    }
+
+    return run();
+  }
 
   ja.AudioPlayer get _player => _handler.player;
 
@@ -1091,6 +1121,20 @@ class MobileAudioPlayerService implements PlayerService {
     List<PlaybackTrackSource> sources, {
     int initialIndex = 0,
     bool play = true,
+  }) {
+    return _runPlaylistMutation(
+      () => _openPlaylistUnlocked(
+        sources,
+        initialIndex: initialIndex,
+        play: play,
+      ),
+    );
+  }
+
+  Future<void> _openPlaylistUnlocked(
+    List<PlaybackTrackSource> sources, {
+    int initialIndex = 0,
+    bool play = true,
   }) async {
     if (sources.isEmpty) {
       _sources.clear();
@@ -1152,177 +1196,196 @@ class MobileAudioPlayerService implements PlayerService {
   }
 
   @override
-  Future<void> appendSource(PlaybackTrackSource source) async {
-    _sources.add(source);
-    _handler.putSourceOffset(source.uid, source.startOffset);
-    await _player.addAudioSource(_handler.toAudioSource(source));
-    _handler.syncQueueMediaItems(_sources, currentIndex: currentIndex);
-  }
-
-  @override
-  Future<void> appendSources(List<PlaybackTrackSource> sources) async {
-    if (sources.isEmpty) return;
-    _sources.addAll(sources);
-    final audioSources = <ja.AudioSource>[];
-    for (final source in sources) {
+  Future<void> appendSource(PlaybackTrackSource source) {
+    return _runPlaylistMutation(() async {
+      _sources.add(source);
       _handler.putSourceOffset(source.uid, source.startOffset);
-      audioSources.add(_handler.toAudioSource(source));
-    }
-    await _player.addAudioSources(audioSources);
-    _handler.syncQueueMediaItems(_sources, currentIndex: currentIndex);
+      await _player.addAudioSource(_handler.toAudioSource(source));
+      _handler.syncQueueMediaItems(_sources, currentIndex: currentIndex);
+    });
   }
 
   @override
-  Future<void> insertSource(int index, PlaybackTrackSource source) async {
-    final len = _player.audioSources.length;
-    final clamped = index.clamp(0, len);
-    _sources.insert(clamped.clamp(0, _sources.length), source);
-    _handler.putSourceOffset(source.uid, source.startOffset);
-    await _player.insertAudioSource(clamped, _handler.toAudioSource(source));
-    _handler.syncQueueMediaItems(_sources, currentIndex: currentIndex);
+  Future<void> appendSources(List<PlaybackTrackSource> sources) {
+    if (sources.isEmpty) return Future<void>.value();
+    return _runPlaylistMutation(() async {
+      _sources.addAll(sources);
+      final audioSources = <ja.AudioSource>[];
+      for (final source in sources) {
+        _handler.putSourceOffset(source.uid, source.startOffset);
+        audioSources.add(_handler.toAudioSource(source));
+      }
+      await _player.addAudioSources(audioSources);
+      _handler.syncQueueMediaItems(_sources, currentIndex: currentIndex);
+    });
+  }
+
+  @override
+  Future<void> insertSource(int index, PlaybackTrackSource source) {
+    return _runPlaylistMutation(() async {
+      final len = _player.audioSources.length;
+      final clamped = index.clamp(0, len);
+      _sources.insert(clamped.clamp(0, _sources.length), source);
+      _handler.putSourceOffset(source.uid, source.startOffset);
+      await _player.insertAudioSource(clamped, _handler.toAudioSource(source));
+      _handler.syncQueueMediaItems(_sources, currentIndex: currentIndex);
+    });
   }
 
   @override
   Future<void> insertSources(
     int index,
     List<PlaybackTrackSource> sources,
-  ) async {
-    if (sources.isEmpty) return;
-    final len = _player.audioSources.length;
-    final clamped = index.clamp(0, len);
-    _sources.insertAll(clamped.clamp(0, _sources.length), sources);
-    final audioSources = <ja.AudioSource>[];
-    for (final source in sources) {
-      _handler.putSourceOffset(source.uid, source.startOffset);
-      audioSources.add(_handler.toAudioSource(source));
-    }
-    await _player.insertAudioSources(clamped, audioSources);
-    _handler.syncQueueMediaItems(_sources, currentIndex: currentIndex);
-  }
-
-  @override
-  Future<void> removeSourceAt(int index) async {
-    if (index < 0 || index >= _player.audioSources.length) return;
-    _handler.suppressOffsetSync = true;
-    try {
-      if (index < _sources.length) {
-        final removed = _sources.removeAt(index);
-        _handler.removeSourceOffset(removed.uid);
+  ) {
+    if (sources.isEmpty) return Future<void>.value();
+    return _runPlaylistMutation(() async {
+      final len = _player.audioSources.length;
+      final clamped = index.clamp(0, len);
+      _sources.insertAll(clamped.clamp(0, _sources.length), sources);
+      final audioSources = <ja.AudioSource>[];
+      for (final source in sources) {
+        _handler.putSourceOffset(source.uid, source.startOffset);
+        audioSources.add(_handler.toAudioSource(source));
       }
-      await _player.removeAudioSourceAt(index);
+      await _player.insertAudioSources(clamped, audioSources);
       _handler.syncQueueMediaItems(_sources, currentIndex: currentIndex);
-    } finally {
-      _handler.suppressOffsetSync = false;
-      _handler.resolveActiveOffsetFromPlayer();
-    }
+    });
   }
 
   @override
-  Future<void> moveSource(int oldIndex, int targetIndex) async {
-    final len = _player.audioSources.length;
-    if (oldIndex < 0 ||
-        oldIndex >= len ||
-        targetIndex < 0 ||
-        targetIndex >= len ||
-        oldIndex == targetIndex) {
-      return;
-    }
-    if (oldIndex < _sources.length && targetIndex < _sources.length) {
-      final moved = _sources.removeAt(oldIndex);
-      _sources.insert(targetIndex, moved);
-    }
-    await _player.moveAudioSource(oldIndex, targetIndex);
-    _handler.syncQueueMediaItems(_sources, currentIndex: currentIndex);
-    _syncOffsets();
-  }
-
-  @override
-  Future<void> clearAfter(int index) async {
-    final len = _player.audioSources.length;
-    if (index + 1 < len) {
-      if (index + 1 < _sources.length) {
-        for (var i = index + 1; i < _sources.length; i++) {
-          _handler.removeSourceOffset(_sources[i].uid);
+  Future<void> removeSourceAt(int index) {
+    return _runPlaylistMutation(() async {
+      if (index < 0 || index >= _player.audioSources.length) return;
+      _handler.suppressOffsetSync = true;
+      try {
+        if (index < _sources.length) {
+          final removed = _sources.removeAt(index);
+          _handler.removeSourceOffset(removed.uid);
         }
-        _sources.removeRange(index + 1, _sources.length);
+        await _player.removeAudioSourceAt(index);
+        _handler.syncQueueMediaItems(_sources, currentIndex: currentIndex);
+      } finally {
+        _handler.suppressOffsetSync = false;
+        _handler.resolveActiveOffsetFromPlayer();
       }
-      await _player.removeAudioSourceRange(index + 1, len);
+    });
+  }
+
+  @override
+  Future<void> moveSource(int oldIndex, int targetIndex) {
+    return _runPlaylistMutation(() async {
+      final len = _player.audioSources.length;
+      if (oldIndex < 0 ||
+          oldIndex >= len ||
+          targetIndex < 0 ||
+          targetIndex >= len ||
+          oldIndex == targetIndex) {
+        return;
+      }
+      if (oldIndex < _sources.length && targetIndex < _sources.length) {
+        final moved = _sources.removeAt(oldIndex);
+        _sources.insert(targetIndex, moved);
+      }
+      await _player.moveAudioSource(oldIndex, targetIndex);
       _handler.syncQueueMediaItems(_sources, currentIndex: currentIndex);
       _syncOffsets();
-    }
+    });
   }
 
   @override
-  Future<void> replaceSourceAt(int index, PlaybackTrackSource source) async {
-    final len = _player.audioSources.length;
-    if (index < 0 || index >= len) return;
-    if (index == currentIndex && playing) return;
-    if (index < _sources.length) {
-      final prev = _sources[index];
-      if (prev.uid != source.uid) {
-        _handler.removeSourceOffset(prev.uid);
+  Future<void> clearAfter(int index) {
+    return _runPlaylistMutation(() async {
+      final len = _player.audioSources.length;
+      if (index + 1 < len) {
+        if (index + 1 < _sources.length) {
+          for (var i = index + 1; i < _sources.length; i++) {
+            _handler.removeSourceOffset(_sources[i].uid);
+          }
+          _sources.removeRange(index + 1, _sources.length);
+        }
+        await _player.removeAudioSourceRange(index + 1, len);
+        _handler.syncQueueMediaItems(_sources, currentIndex: currentIndex);
+        _syncOffsets();
       }
-      _sources[index] = source;
-    }
-    _handler.putSourceOffset(source.uid, source.startOffset);
-    final next = _handler.toAudioSource(source);
-    await _player.insertAudioSource(index, next);
-    await _player.removeAudioSourceAt(index + 1);
-    _handler.syncQueueMediaItems(_sources, currentIndex: currentIndex);
-    _syncOffsets();
+    });
+  }
+
+  @override
+  Future<void> replaceSourceAt(int index, PlaybackTrackSource source) {
+    return _runPlaylistMutation(() async {
+      final len = _player.audioSources.length;
+      if (index < 0 || index >= len) return;
+      if (index == currentIndex && playing) return;
+      if (index < _sources.length) {
+        final prev = _sources[index];
+        if (prev.uid != source.uid) {
+          _handler.removeSourceOffset(prev.uid);
+        }
+        _sources[index] = source;
+      }
+      _handler.putSourceOffset(source.uid, source.startOffset);
+      final next = _handler.toAudioSource(source);
+      await _player.insertAudioSource(index, next);
+      await _player.removeAudioSourceAt(index + 1);
+      _handler.syncQueueMediaItems(_sources, currentIndex: currentIndex);
+      _syncOffsets();
+    });
   }
 
   @override
   Future<void> reconcileQueueKeepingCurrent(
     List<PlaybackTrackSource> nextSources,
     int nextCurrentIndex,
-  ) async {
-    final len = _player.audioSources.length;
-    final oldIdx = currentIndex;
-    if (len == 0 || oldIdx < 0 || oldIdx >= len || nextSources.isEmpty) {
-      await openPlaylist(nextSources, initialIndex: nextCurrentIndex);
-      return;
-    }
-    final safeNextIdx = nextCurrentIndex.clamp(0, nextSources.length - 1);
-    _mutatingQueue = true;
-    _handler.suppressOffsetSync = true;
-    try {
-      _sources
-        ..clear()
-        ..addAll(nextSources);
-      _syncOffsets(activeUid: nextSources[safeNextIdx].uid);
-      if (oldIdx + 1 < len) {
-        await _player.removeAudioSourceRange(oldIdx + 1, len);
+  ) {
+    return _runPlaylistMutation(() async {
+      final len = _player.audioSources.length;
+      final oldIdx = currentIndex;
+      if (len == 0 || oldIdx < 0 || oldIdx >= len || nextSources.isEmpty) {
+        await _openPlaylistUnlocked(
+          nextSources,
+          initialIndex: nextCurrentIndex,
+        );
+        return;
       }
-      if (oldIdx > 0) {
-        await _player.removeAudioSourceRange(0, oldIdx);
+      final safeNextIdx = nextCurrentIndex.clamp(0, nextSources.length - 1);
+      _handler.suppressOffsetSync = true;
+      try {
+        _sources
+          ..clear()
+          ..addAll(nextSources);
+        _syncOffsets(activeUid: nextSources[safeNextIdx].uid);
+        if (oldIdx + 1 < len) {
+          await _player.removeAudioSourceRange(oldIdx + 1, len);
+        }
+        if (oldIdx > 0) {
+          await _player.removeAudioSourceRange(0, oldIdx);
+        }
+        final mediaItems = [
+          for (final s in nextSources) _handler.toMediaItem(s),
+        ];
+        if (safeNextIdx > 0) {
+          await _player.insertAudioSources(0, [
+            for (var i = 0; i < safeNextIdx; i++)
+              _handler.toAudioSource(nextSources[i], item: mediaItems[i]),
+          ]);
+        }
+        if (safeNextIdx + 1 < nextSources.length) {
+          await _player.addAudioSources([
+            for (var i = safeNextIdx + 1; i < nextSources.length; i++)
+              _handler.toAudioSource(nextSources[i], item: mediaItems[i]),
+          ]);
+        }
+        _handler.syncQueueMediaItems(
+          nextSources,
+          currentIndex: safeNextIdx,
+          prebuiltItems: mediaItems,
+        );
+      } finally {
+        _handler.suppressOffsetSync = false;
+        _syncOffsets(activeUid: nextSources[safeNextIdx].uid);
+        await _applyEffectiveVolume(index: safeNextIdx);
       }
-      final mediaItems = [
-        for (final s in nextSources) _handler.toMediaItem(s),
-      ];
-      if (safeNextIdx > 0) {
-        await _player.insertAudioSources(0, [
-          for (var i = 0; i < safeNextIdx; i++)
-            _handler.toAudioSource(nextSources[i], item: mediaItems[i]),
-        ]);
-      }
-      if (safeNextIdx + 1 < nextSources.length) {
-        await _player.addAudioSources([
-          for (var i = safeNextIdx + 1; i < nextSources.length; i++)
-            _handler.toAudioSource(nextSources[i], item: mediaItems[i]),
-        ]);
-      }
-      _handler.syncQueueMediaItems(
-        nextSources,
-        currentIndex: safeNextIdx,
-        prebuiltItems: mediaItems,
-      );
-    } finally {
-      _mutatingQueue = false;
-      _handler.suppressOffsetSync = false;
-      _syncOffsets(activeUid: nextSources[safeNextIdx].uid);
-      await _applyEffectiveVolume(index: safeNextIdx);
-    }
+    });
   }
 
   @override
@@ -1333,148 +1396,167 @@ class MobileAudioPlayerService implements PlayerService {
     Duration? handoffAt,
     bool play = true,
     bool Function()? isCancelled,
-  }) async {
-    if (sources.isEmpty || isCancelled?.call() == true) return false;
-    final safeIdx = initialIndex.clamp(0, sources.length - 1);
-    _handler._logInfo(
-      '[mobile-audio] Handoff started '
-      '(index=$safeIdx/${sources.length}, pos=${streamPosition.inSeconds}s)',
-    );
-    final standby = ja.AudioPlayer(
-      audioLoadConfiguration: KikiteMobileAudioHandler.loadConfig,
-      handleInterruptions: false,
-      androidApplyAudioAttributes: true,
-      handleAudioSessionActivation: true,
-    );
-    try {
-      await standby.setLoopMode(_player.loopMode);
-      await standby.setVolume(0.0);
-      if ((_playbackSpeed - 1.0).abs() > 0.001) {
-        await standby.setSpeed(_playbackSpeed);
-      }
-      final mediaItems = [
-        for (final s in sources) _handler.toMediaItem(s),
-      ];
-      final audioSources = [
-        for (var i = 0; i < sources.length; i++)
-          _handler.toAudioSource(sources[i], item: mediaItems[i]),
-      ];
-      await standby
-          .setAudioSources(
-            audioSources,
-            initialIndex: safeIdx,
-            initialPosition: streamPosition,
-          )
-          .timeout(const Duration(seconds: 15));
-
-      if (standby.processingState != ja.ProcessingState.ready) {
-        await standby.processingStateStream
-            .firstWhere(
-              (s) =>
-                  s == ja.ProcessingState.ready ||
-                  s == ja.ProcessingState.completed ||
-                  isCancelled?.call() == true,
+  }) {
+    return _runPlaylistMutation(() async {
+      if (sources.isEmpty || isCancelled?.call() == true) return false;
+      final safeIdx = initialIndex.clamp(0, sources.length - 1);
+      _handler._logInfo(
+        '[mobile-audio] Handoff started '
+        '(index=$safeIdx/${sources.length}, pos=${streamPosition.inSeconds}s)',
+      );
+      final standby = ja.AudioPlayer(
+        audioLoadConfiguration: KikiteMobileAudioHandler.loadConfig,
+        handleInterruptions: false,
+        androidApplyAudioAttributes: true,
+        handleAudioSessionActivation: true,
+      );
+      try {
+        await standby.setLoopMode(_player.loopMode);
+        await standby.setVolume(0.0);
+        if ((_playbackSpeed - 1.0).abs() > 0.001) {
+          await standby.setSpeed(_playbackSpeed);
+        }
+        final mediaItems = [
+          for (final s in sources) _handler.toMediaItem(s),
+        ];
+        final audioSources = [
+          for (var i = 0; i < sources.length; i++)
+            _handler.toAudioSource(sources[i], item: mediaItems[i]),
+        ];
+        await standby
+            .setAudioSources(
+              audioSources,
+              initialIndex: safeIdx,
+              initialPosition: streamPosition,
             )
             .timeout(const Duration(seconds: 15));
-      }
-      if (isCancelled?.call() == true ||
-          standby.processingState == ja.ProcessingState.idle) {
-        _handler._logWarn(
-          '[mobile-audio] Handoff cancelled/idle before swap (index=$safeIdx)',
-        );
-        await standby.dispose();
-        return false;
-      }
 
-      if (handoffAt != null && play && _player.playing) {
-        final targetMargin = handoffAt - const Duration(milliseconds: 45);
-        final actualNow = position;
-        if (actualNow < targetMargin) {
-          final waitLimit =
-              (handoffAt - actualNow) + const Duration(milliseconds: 900);
-          await positionStream
+        if (standby.processingState != ja.ProcessingState.ready) {
+          await standby.processingStateStream
               .firstWhere(
-                (p) =>
-                    p >= targetMargin ||
-                    !_player.playing ||
+                (s) =>
+                    s == ja.ProcessingState.ready ||
+                    s == ja.ProcessingState.completed ||
                     isCancelled?.call() == true,
               )
-              .timeout(waitLimit, onTimeout: () => position);
-        } else if (sources[safeIdx].startOffset > Duration.zero &&
-            actualNow > handoffAt + const Duration(seconds: 2)) {
+              .timeout(const Duration(seconds: 15));
+        }
+        if (isCancelled?.call() == true ||
+            standby.processingState == ja.ProcessingState.idle) {
           _handler._logWarn(
-            '[mobile-audio] Aborting stale transcoded handoff '
-            '(actualNow=${actualNow.inMilliseconds}ms, '
-            'handoffAt=${handoffAt.inMilliseconds}ms, index=$safeIdx)',
+            '[mobile-audio] Handoff cancelled/idle before swap (index=$safeIdx)',
           );
-          await standby.stop();
           await standby.dispose();
           return false;
-        } else if (sources[safeIdx].startOffset == Duration.zero) {
-          final drift = actualNow - streamPosition;
-          if (drift > const Duration(milliseconds: 350)) {
-            await standby.seek(actualNow);
+        }
+
+        if (handoffAt != null && play && _player.playing) {
+          final targetMargin = handoffAt - const Duration(milliseconds: 45);
+          final actualNow = position;
+          if (actualNow < targetMargin) {
+            final waitLimit =
+                (handoffAt - actualNow) + const Duration(milliseconds: 900);
+            await positionStream
+                .firstWhere(
+                  (p) =>
+                      p >= targetMargin ||
+                      !_player.playing ||
+                      isCancelled?.call() == true,
+                )
+                .timeout(waitLimit, onTimeout: () => position);
+          } else if (sources[safeIdx].startOffset > Duration.zero &&
+              actualNow > handoffAt + const Duration(seconds: 2)) {
+            _handler._logWarn(
+              '[mobile-audio] Aborting stale transcoded handoff '
+              '(actualNow=${actualNow.inMilliseconds}ms, '
+              'handoffAt=${handoffAt.inMilliseconds}ms, index=$safeIdx)',
+            );
+            await standby.stop();
+            await standby.dispose();
+            return false;
+          } else if (sources[safeIdx].startOffset == Duration.zero) {
+            final drift = actualNow - streamPosition;
+            if (drift > const Duration(milliseconds: 350)) {
+              await standby.seek(actualNow);
+            }
           }
         }
-      }
 
-      if (isCancelled?.call() == true) {
-        _handler._logWarn(
-          '[mobile-audio] Handoff cancelled after wait (index=$safeIdx)',
+        if (isCancelled?.call() == true) {
+          _handler._logWarn(
+            '[mobile-audio] Handoff cancelled after wait (index=$safeIdx)',
+          );
+          await standby.dispose();
+          return false;
+        }
+
+        final activeStillPlaying = play && _player.playing;
+        _sources
+          ..clear()
+          ..addAll(sources);
+        await _handler.swapToPreparedPlayer(
+          standby,
+          List<PlaybackTrackSource>.unmodifiable(_sources),
+          activeIndex: safeIdx,
+          shouldPlay: activeStillPlaying,
+          prebuiltItems: mediaItems,
         );
-        await standby.dispose();
+        await _applyEffectiveVolume(index: safeIdx);
+        if (_visualizerEnabled && !kIsWeb && Platform.isAndroid) {
+          final gen = _visualizerGeneration;
+          unawaited(
+            _enqueueVisualizerOp(
+              () => _bindAndroidSessionForVisualizerLocked(gen),
+            ),
+          );
+        }
+        _handler._logInfo(
+          '[mobile-audio] Handoff completed -> swapped to standby player '
+          '(index=$safeIdx, play=$activeStillPlaying)',
+        );
+        return true;
+      } catch (e) {
+        _handler._logWarn('[mobile-audio] Handoff failed: $e');
+        unawaited(
+          standby.dispose().catchError((Object disposeErr) {
+            // Ignore teardown error from aborted standby player.
+            _handler._logWarn(
+              '[mobile-audio] Standby dispose failed: $disposeErr',
+            );
+          }),
+        );
         return false;
       }
-
-      final activeStillPlaying = play && _player.playing;
-      _sources
-        ..clear()
-        ..addAll(sources);
-      await _handler.swapToPreparedPlayer(
-        standby,
-        List<PlaybackTrackSource>.unmodifiable(_sources),
-        activeIndex: safeIdx,
-        shouldPlay: activeStillPlaying,
-        prebuiltItems: mediaItems,
-      );
-      await _applyEffectiveVolume(index: safeIdx);
-      if (_visualizerEnabled && !kIsWeb && Platform.isAndroid) {
-        final gen = _visualizerGeneration;
-        unawaited(
-          _enqueueVisualizerOp(
-            () => _bindAndroidSessionForVisualizerLocked(gen),
-          ),
-        );
-      }
-      _handler._logInfo(
-        '[mobile-audio] Handoff completed -> swapped to standby player '
-        '(index=$safeIdx, play=$activeStillPlaying)',
-      );
-      return true;
-    } catch (e) {
-      _handler._logWarn('[mobile-audio] Handoff failed: $e');
-      unawaited(
-        standby.dispose().catchError((Object disposeErr) {
-          // Ignore teardown error from aborted standby player.
-          _handler._logWarn(
-            '[mobile-audio] Standby dispose failed: $disposeErr',
-          );
-        }),
-      );
-      return false;
-    }
+    });
   }
 
   @override
-  Future<void> jumpToIndex(int index, {bool? play}) async {
-    if (index < 0 || index >= _player.audioSources.length) return;
-    await _applyEffectiveVolume(index: index);
-    await _player.seek(Duration.zero, index: index);
-    if (play == true && !_player.playing) {
-      unawaited(_player.play());
-    } else if (play == false && _player.playing) {
-      await _player.pause();
-    }
+  Future<void> jumpToIndex(int index, {bool? play}) {
+    return _runPlaylistMutation(() async {
+      if (index < 0 || index >= _player.audioSources.length) return;
+      if (_player.processingState == ja.ProcessingState.loading) {
+        try {
+          await _player.processingStateStream
+              .firstWhere((s) => s != ja.ProcessingState.loading)
+              .timeout(const Duration(milliseconds: 400));
+        } catch (_) {
+          // Proceed with seek even if loading did not settle within 400ms.
+        }
+      }
+      if (index < 0 || index >= _player.audioSources.length) return;
+      await _applyEffectiveVolume(index: index);
+      await _player.seek(Duration.zero, index: index);
+      if (_player.currentIndex != index &&
+          index >= 0 &&
+          index < _player.audioSources.length) {
+        await _player.seek(Duration.zero, index: index);
+      }
+      if (play == true && !_player.playing) {
+        unawaited(_player.play());
+      } else if (play == false && _player.playing) {
+        await _player.pause();
+      }
+    });
   }
 
   @override
@@ -1484,9 +1566,11 @@ class MobileAudioPlayerService implements PlayerService {
   Future<void> pause() => _player.pause();
 
   @override
-  Future<void> stop() async {
-    _handler._activeStartOffset = Duration.zero;
-    await _player.stop();
+  Future<void> stop() {
+    return _runPlaylistMutation(() async {
+      _handler._activeStartOffset = Duration.zero;
+      await _player.stop();
+    });
   }
 
   @override
@@ -1517,7 +1601,9 @@ class MobileAudioPlayerService implements PlayerService {
     bool preferAlbum = false,
   }) {
     _replayGainMode = mode;
-    _replayGainPreAmpDb = preAmpDb.isFinite ? preAmpDb.clamp(-6.0, 6.0) : 0.0;
+    _replayGainPreAmpDb = preAmpDb.isFinite
+        ? preAmpDb.clamp(kReplayGainMinPreAmpDb, kReplayGainMaxPreAmpDb)
+        : 0.0;
     _preferAlbumReplayGain = preferAlbum;
     _handler._logInfo(
       '[mobile-audio] ReplayGain -> mode=${mode.id}, '

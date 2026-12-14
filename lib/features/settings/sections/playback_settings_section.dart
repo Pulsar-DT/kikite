@@ -154,7 +154,10 @@ class PlaybackSettingsSection extends ConsumerWidget {
     final settings = ref.watch(settingsProvider);
     final onzokuProfiles =
         ref.watch(onzokuTranscodeProfilesProvider).asData?.value ?? const [];
-    final rawDb = settings.replayGainPreAmpDb.clamp(-6.0, 6.0);
+    final rawDb = settings.replayGainPreAmpDb.clamp(
+      kReplayGainMinPreAmpDb,
+      kReplayGainMaxPreAmpDb,
+    );
     final db = rawDb.abs() < 0.05 ? 0.0 : rawDb;
     final dbLabel = db > 0
         ? '+${db.toStringAsFixed(1)} dB'
@@ -240,9 +243,9 @@ class PlaybackSettingsSection extends ConsumerWidget {
                 ),
                 Slider(
                   value: db,
-                  min: -6.0,
-                  max: 6.0,
-                  divisions: 24,
+                  min: kReplayGainMinPreAmpDb,
+                  max: kReplayGainMaxPreAmpDb,
+                  divisions: 48,
                   label: dbLabel,
                   onChanged: (v) => ref
                       .read(settingsProvider.notifier)

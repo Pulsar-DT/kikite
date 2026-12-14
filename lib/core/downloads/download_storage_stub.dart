@@ -36,3 +36,5 @@ Widget? buildLocalImage({
   required FilterQuality filterQuality,
   required Widget fallback,
 }) => null;
+
+ImageProvider? localImageProvider(String path) => null;

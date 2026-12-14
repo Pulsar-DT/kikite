@@ -41,12 +41,19 @@ class MediaKitPlayerService implements PlayerService {
 
   static bool _initialized = false;
 
+  static void markInitialized() {
+    _initialized = true;
+  }
+
   static void ensureInitialized() {
     if (_initialized) return;
     if (!kIsWeb && Platform.isLinux) {
+      final exeDir = File(Platform.resolvedExecutable).parent.path;
+      final shimPath = '$exeDir/lib/libkikite_mpv_shim.so';
       final envPath = Platform.environment['LIBMPV_LIBRARY_PATH'];
       final user = Platform.environment['USER'] ?? '';
       final candidates = <String>[
+        shimPath,
         if (envPath != null && envPath.isNotEmpty) envPath,
         '/run/current-system/sw/lib/libmpv.so',
         '/run/current-system/sw/lib/libmpv.so.2',
@@ -345,7 +352,104 @@ class MediaKitPlayerService implements PlayerService {
   final StreamController<List<AudioOutputDevice>> _audioDevicesController =
       StreamController<List<AudioOutputDevice>>.broadcast();
 
-  static List<AudioOutputDevice> _mapAudioDevices(List<AudioDevice> raw) {
+  static const Set<String> _droppedGenericLinuxBackends = {
+    'jack',
+    'openal',
+    'sdl',
+    'sndio',
+  };
+
+  static const Set<String> _droppedVirtualAlsaDevices = {
+    'alsa/lavrate',
+    'alsa/samplerate',
+    'alsa/speexrate',
+    'alsa/speex',
+    'alsa/upmix',
+    'alsa/vdownmix',
+    'alsa/jack',
+    'alsa/oss',
+    'alsa/pipewire',
+  };
+
+  static bool _isDroppedAlsaOnlyDevice(String id) {
+    if (_droppedGenericLinuxBackends.contains(id)) return true;
+    for (final backend in _droppedGenericLinuxBackends) {
+      if (id.startsWith('$backend/')) return true;
+    }
+    if (_droppedVirtualAlsaDevices.contains(id)) return true;
+    if (id.startsWith('alsa/usbstream:') ||
+        id.startsWith('alsa/surround') ||
+        id.startsWith('alsa/iec958:')) {
+      return true;
+    }
+    return false;
+  }
+
+  /// Filters Linux libmpv audio device lists to present clean PipeWire,
+  /// PulseAudio, or real ALSA sinks without virtual PCM / generic backend noise.
+  @visibleForTesting
+  static List<AudioOutputDevice> filterLinuxAudioDevices(
+    List<AudioOutputDevice> raw, {
+    String? selectedId,
+  }) {
+    final normalizedSelected = (selectedId ?? '').trim();
+    final keepSelected = normalizedSelected.isNotEmpty &&
+        normalizedSelected != AudioOutputDevice.auto.id;
+
+    final deduped = <AudioOutputDevice>[];
+    final seen = <String>{};
+    AudioOutputDevice? autoDevice;
+    AudioOutputDevice? selectedDevice;
+
+    for (final d in raw) {
+      final id = d.id.trim();
+      if (id.isEmpty || !seen.add(id)) continue;
+      if (id == AudioOutputDevice.auto.id || d.isAuto) {
+        autoDevice ??= d;
+        continue;
+      }
+      if (keepSelected && id == normalizedSelected) {
+        selectedDevice = d;
+      }
+      deduped.add(d);
+    }
+
+    final hasPipeWire = deduped.any((d) => d.id.startsWith('pipewire/'));
+    final hasPulse =
+        !hasPipeWire && deduped.any((d) => d.id.startsWith('pulse/'));
+
+    final result = <AudioOutputDevice>[autoDevice ?? AudioOutputDevice.auto];
+    final addedIds = <String>{AudioOutputDevice.auto.id};
+
+    void addIfNew(AudioOutputDevice d) {
+      if (addedIds.add(d.id)) result.add(d);
+    }
+
+    if (hasPipeWire) {
+      for (final d in deduped) {
+        if (d.id.startsWith('pipewire/')) addIfNew(d);
+      }
+    } else if (hasPulse) {
+      for (final d in deduped) {
+        if (d.id.startsWith('pulse/')) addIfNew(d);
+      }
+    } else {
+      for (final d in deduped) {
+        if (!_isDroppedAlsaOnlyDevice(d.id)) addIfNew(d);
+      }
+    }
+
+    if (selectedDevice != null) {
+      addIfNew(selectedDevice);
+    }
+
+    return List<AudioOutputDevice>.unmodifiable(result);
+  }
+
+  static List<AudioOutputDevice> _mapAudioDevices(
+    List<AudioDevice> raw, {
+    String? selectedId,
+  }) {
     final mapped = <AudioOutputDevice>[AudioOutputDevice.auto];
     final seen = <String>{AudioOutputDevice.auto.id};
     for (final device in raw) {
@@ -360,6 +464,9 @@ class MediaKitPlayerService implements PlayerService {
           isAuto: false,
         ),
       );
+    }
+    if (!kIsWeb && Platform.isLinux) {
+      return filterLinuxAudioDevices(mapped, selectedId: selectedId);
     }
     return List<AudioOutputDevice>.unmodifiable(mapped);
   }
@@ -638,7 +745,9 @@ class MediaKitPlayerService implements PlayerService {
     _subs.add(
       target.stream.audioDevices.listen((devices) {
         if (!_audioDevicesController.isClosed) {
-          _audioDevicesController.add(_mapAudioDevices(devices));
+          _audioDevicesController.add(
+            _mapAudioDevices(devices, selectedId: _selectedAudioDeviceId),
+          );
         }
       }),
     );
@@ -700,8 +809,10 @@ class MediaKitPlayerService implements PlayerService {
   Stream<List<double>> get visualizerBandsStream => _visualizerController.stream;
 
   @override
-  List<AudioOutputDevice> get audioDevices =>
-      _mapAudioDevices(_player.state.audioDevices);
+  List<AudioOutputDevice> get audioDevices => _mapAudioDevices(
+    _player.state.audioDevices,
+    selectedId: _selectedAudioDeviceId,
+  );
 
   @override
   Stream<List<AudioOutputDevice>> get audioDevicesStream =>
@@ -974,9 +1085,11 @@ class MediaKitPlayerService implements PlayerService {
   @override
   Future<void> replaceSourceAt(int index, PlaybackTrackSource source) {
     return _runPlaylistMutation(() async {
-      final len = _player.state.playlist.medias.length;
+      final mediasBefore = _player.state.playlist.medias;
+      final len = mediasBefore.length;
       if (!isValidPlaylistIndex(index, len)) return;
       if (index == _player.state.playlist.index) return;
+      final oldUid = mediasBefore[index].extras?['uid'] as String?;
       if (index < _sources.length) {
         final prev = _sources[index];
         if (prev.uid != source.uid) {
@@ -997,9 +1110,10 @@ class MediaKitPlayerService implements PlayerService {
         await _player.move(fromIdx, moveTarget);
       }
       final removeIdx = index + 1;
-      final afterMoveLen = _player.state.playlist.medias.length;
-      if (isValidPlaylistIndex(removeIdx, afterMoveLen) &&
-          removeIdx != _player.state.playlist.index) {
+      final afterMoveMedias = _player.state.playlist.medias;
+      if (isValidPlaylistIndex(removeIdx, afterMoveMedias.length) &&
+          (oldUid == null ||
+              afterMoveMedias[removeIdx].extras?['uid'] == oldUid)) {
         await _player.remove(removeIdx);
       }
       _syncActiveOffset(force: true);
@@ -1261,18 +1375,21 @@ class MediaKitPlayerService implements PlayerService {
   }
 
   @override
-  Future<void> jumpToIndex(int index, {bool? play}) async {
-    if (index < 0 || index >= _player.state.playlist.medias.length) return;
-    _stopPositionInterpTimer();
-    _pendingSeek = true;
-    _lastEmittedPosition = null;
-    await _applyReplayGainAndVolume(index: index);
-    await _player.jump(index);
-    if (play == true && !_player.state.playing) {
-      await _player.play();
-    } else if (play == false && _player.state.playing) {
-      await _player.pause();
-    }
+  Future<void> jumpToIndex(int index, {bool? play}) {
+    return _runPlaylistMutation(() async {
+      if (index < 0 || index >= _player.state.playlist.medias.length) return;
+      _stopPositionInterpTimer();
+      _pendingSeek = true;
+      _lastEmittedPosition = null;
+      await _applyReplayGainAndVolume(index: index);
+      await _player.jump(index);
+      if (play == true && !_player.state.playing) {
+        await _player.play();
+      } else if (play == false && _player.state.playing) {
+        await _player.pause();
+      }
+      _syncActiveOffset(index: index, force: true);
+    });
   }
 
   @override
@@ -1877,11 +1994,30 @@ class MediaKitPlayerService implements PlayerService {
 
     if (_replayGainMode == ReplayGainMode.off) {
       await _setPlayerProperty(player, 'replaygain', 'no');
+      if (!kIsWeb) {
+        await _setPlayerProperty(player, 'volume-gain', '0');
+      }
       return;
     }
     if (track != null && track.replayGain.hasAny) {
       await _setPlayerProperty(player, 'replaygain', 'no');
+      if (!kIsWeb) {
+        final effectiveDb = computeReplayGainDb(
+          track.replayGain,
+          _replayGainMode,
+          preferAlbum: _preferAlbumReplayGain,
+          preAmpDb: _replayGainPreAmpDb,
+        );
+        await _setPlayerProperty(
+          player,
+          'volume-gain',
+          effectiveDb.toStringAsFixed(2),
+        );
+      }
       return;
+    }
+    if (!kIsWeb) {
+      await _setPlayerProperty(player, 'volume-gain', '0');
     }
     await _setPlayerProperty(player, 'replaygain', _nativeReplayGainMode);
     await _setPlayerProperty(
@@ -1903,6 +2039,9 @@ class MediaKitPlayerService implements PlayerService {
 
     if (_replayGainMode == ReplayGainMode.off) {
       await _setPlayerProperty(player, 'replaygain', 'no');
+      if (!kIsWeb) {
+        await _setPlayerProperty(player, 'volume-gain', '0');
+      }
       await player.setVolume(
         (_userVolume * _crossfadeMultiplier * 100.0).clamp(0.0, 100.0),
       );
@@ -1910,22 +2049,44 @@ class MediaKitPlayerService implements PlayerService {
     }
 
     if (track != null && track.replayGain.hasAny) {
-      final rgScale = computeReplayGainScale(
-        track.replayGain,
-        _replayGainMode,
-        preferAlbum: _preferAlbumReplayGain,
-        preAmpDb: _replayGainPreAmpDb,
-        maxScale: 2.0,
-      );
       await _setPlayerProperty(player, 'replaygain', 'no');
-      final maxVol = kIsWeb ? 100.0 : 200.0;
-      final effectiveVol =
-          (_userVolume * _crossfadeMultiplier * 100.0 * rgScale)
-              .clamp(0.0, maxVol);
-      await player.setVolume(effectiveVol);
+      if (!kIsWeb) {
+        // libmpv's `volume` property uses a cubic curve `(v/100)^3`, which
+        // would triple every negative ReplayGain dB if multiplied into volume.
+        // Apply server-provided ReplayGain via linear dB `volume-gain` instead.
+        final effectiveDb = computeReplayGainDb(
+          track.replayGain,
+          _replayGainMode,
+          preferAlbum: _preferAlbumReplayGain,
+          preAmpDb: _replayGainPreAmpDb,
+        );
+        await _setPlayerProperty(
+          player,
+          'volume-gain',
+          effectiveDb.toStringAsFixed(2),
+        );
+        await player.setVolume(
+          (_userVolume * _crossfadeMultiplier * 100.0).clamp(0.0, 100.0),
+        );
+      } else {
+        final rgScale = computeReplayGainScale(
+          track.replayGain,
+          _replayGainMode,
+          preferAlbum: _preferAlbumReplayGain,
+          preAmpDb: _replayGainPreAmpDb,
+          maxScale: 2.0,
+        );
+        final effectiveVol =
+            (_userVolume * _crossfadeMultiplier * 100.0 * rgScale)
+                .clamp(0.0, 100.0);
+        await player.setVolume(effectiveVol);
+      }
       return;
     }
 
+    if (!kIsWeb) {
+      await _setPlayerProperty(player, 'volume-gain', '0');
+    }
     await _setPlayerProperty(player, 'replaygain', _nativeReplayGainMode);
     await _setPlayerProperty(
       player,
@@ -1944,7 +2105,9 @@ class MediaKitPlayerService implements PlayerService {
     bool preferAlbum = false,
   }) {
     _replayGainMode = mode;
-    _replayGainPreAmpDb = preAmpDb.isFinite ? preAmpDb.clamp(-6.0, 6.0) : 0.0;
+    _replayGainPreAmpDb = preAmpDb.isFinite
+        ? preAmpDb.clamp(kReplayGainMinPreAmpDb, kReplayGainMaxPreAmpDb)
+        : 0.0;
     _preferAlbumReplayGain = preferAlbum;
     _logInfo(
       '[media_kit] ReplayGain -> mode=${mode.id}, '

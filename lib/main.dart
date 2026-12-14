@@ -7,6 +7,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:media_kit/media_kit.dart';
 
 import 'app/providers.dart';
 import 'app/router.dart';
@@ -34,6 +35,20 @@ Future<void> main(List<String> args) async {
   }
   if (!kIsWeb && (Platform.isAndroid || Platform.isIOS)) {
     await MobileAudioPlayerService.ensureInitialized();
+  } else if (!kIsWeb && Platform.isLinux) {
+    final exeDir = File(Platform.resolvedExecutable).parent.path;
+    final shimPath = '$exeDir/lib/libkikite_mpv_shim.so';
+    if (File(shimPath).existsSync()) {
+      try {
+        MediaKit.ensureInitialized(libmpv: shimPath);
+        MediaKitPlayerService.markInitialized();
+      } catch (e) {
+        debugPrint('[media_kit] mpv shim init failed ($shimPath): $e');
+        MediaKitPlayerService.ensureInitialized();
+      }
+    } else {
+      MediaKitPlayerService.ensureInitialized();
+    }
   } else {
     MediaKitPlayerService.ensureInitialized();
   }

@@ -363,6 +363,10 @@ class PlaybackController {
   final Set<String> _offsetSourceUids = {};
 
   int _suppressIndexSyncDepth = 0;
+  String? _pendingJumpTargetUid;
+  String? _pendingJumpPrevUid;
+  DateTime? _pendingJumpSetAt;
+  static const Duration _pendingJumpGuardWindow = Duration(seconds: 2);
   bool _recoveringError = false;
   bool _inRetryOpenPlaylist = false;
   String? _deferredRecoveryError;
@@ -1311,6 +1315,9 @@ class PlaybackController {
       return;
     }
     _pendingResumePos = null;
+    _pendingJumpTargetUid = null;
+    _pendingJumpPrevUid = null;
+    _pendingJumpSetAt = null;
     _resetCrossfade();
     final clamped = position < Duration.zero
         ? Duration.zero
@@ -2347,10 +2354,16 @@ class PlaybackController {
     _activeStartOffset = Duration.zero;
     _lastObservedPosition = Duration.zero;
     _pendingResumePos = null;
+    _pendingJumpTargetUid = null;
+    _pendingJumpPrevUid = null;
+    _pendingJumpSetAt = null;
     _resetCrossfade();
     _cancelStallWatchdog();
     final item = nextQueue.currentItem;
     if (item != null) {
+      _pendingJumpTargetUid = item.uid;
+      _pendingJumpPrevUid = prevUid != item.uid ? prevUid : null;
+      _pendingJumpSetAt = DateTime.now();
       if (!_isCasting) {
         final expectedQuality = _expectedQualityFor(item.track);
         final needsQualityRefresh = expectedQuality != null &&
@@ -2411,6 +2424,32 @@ class PlaybackController {
   void _onEngineIndexChanged(EngineIndexEvent event) {
     final nativeIndex = event.index;
     if (nativeIndex < 0 || nativeIndex >= _state.queue.items.length) return;
+    final pendingUid = _pendingJumpTargetUid;
+    final pendingPrevUid = _pendingJumpPrevUid;
+    final pendingAt = _pendingJumpSetAt;
+    if (pendingUid != null && pendingAt != null) {
+      if (DateTime.now().difference(pendingAt) < _pendingJumpGuardWindow) {
+        final eventUid = event.uid ?? _state.queue.items[nativeIndex].uid;
+        if (eventUid == pendingUid) {
+          _pendingJumpTargetUid = null;
+          _pendingJumpPrevUid = null;
+          _pendingJumpSetAt = null;
+        } else if (pendingPrevUid != null && eventUid == pendingPrevUid) {
+          // Ignore stale async engine index events for the previous track
+          // arriving right after an explicit queue jump.
+          return;
+        } else {
+          // Genuine advance/jump to a new track — clear the guard and accept.
+          _pendingJumpTargetUid = null;
+          _pendingJumpPrevUid = null;
+          _pendingJumpSetAt = null;
+        }
+      } else {
+        _pendingJumpTargetUid = null;
+        _pendingJumpPrevUid = null;
+        _pendingJumpSetAt = null;
+      }
+    }
     final activeUid = _state.queue.currentItem?.uid;
     if (event.uid != null && event.uid == activeUid) {
       return;
@@ -2442,6 +2481,9 @@ class PlaybackController {
     final nextQueue = _state.queue.copyWith(currentIndex: nextIndex);
     final item = nextQueue.currentItem;
     if (item != null) {
+      _pendingJumpTargetUid = null;
+      _pendingJumpPrevUid = null;
+      _pendingJumpSetAt = null;
       _scrobbleTracker.startTrack(item.track.id, _trackDuration(item.track));
       if (_resolvedQualityByUid[item.uid]?.source == PlaybackSource.download) {
         _onLocalTrackPlayed?.call(item.track.id);
@@ -4389,6 +4431,11 @@ class PlaybackController {
       );
       final usesTranscodeOffset = _usesTranscodeOffsetSeeking;
 
+      final isExplicitRemoteCommand =
+          (session.lastCommandDeviceId.isNotEmpty &&
+              session.lastCommandDeviceId != sessState?.deviceId) ||
+          session.isFederated ||
+          session.remoteDeviceCount > 0;
       if (session.playing && !_player.playing) {
         final drift = (_player.position - clampedPos).abs();
         if (usesTranscodeOffset) {
@@ -4425,28 +4472,35 @@ class PlaybackController {
           await _player.seek(clampedPos);
           _emit(_state.copyWith(position: clampedPos));
         }
-      } else if (session.playing && _player.playing && multiDeviceSync) {
+      } else if (session.playing &&
+          _player.playing &&
+          (multiDeviceSync || isExplicitRemoteCommand)) {
         final driftMs =
             (_player.position.inMilliseconds - clampedPos.inMilliseconds).abs();
         final now = DateTime.now();
         if (usesTranscodeOffset) {
+          final transcodeThresholdMs = isExplicitRemoteCommand ? 1000 : 3000;
           final transcodeCooldownElapsed =
+              isExplicitRemoteCommand ||
               _lastDriftSeekAt == null ||
               now.difference(_lastDriftSeekAt!) >=
                   const Duration(milliseconds: 5000);
-          if (driftMs >= 3000 && transcodeCooldownElapsed) {
+          if (driftMs >= transcodeThresholdMs && transcodeCooldownElapsed) {
             _lastDriftSeekAt = now;
             await _handleSeekBeforeOffset(clampedPos);
           }
         } else {
-          // Drift correction with 250ms threshold and 2.5s cooldown.
+          // Drift correction with 250ms threshold and 2.5s cooldown; explicit
+          // remote commands (e.g. seek from another device) apply immediately.
           final cooldownElapsed =
+              isExplicitRemoteCommand ||
               _lastDriftSeekAt == null ||
               now.difference(_lastDriftSeekAt!) >=
                   const Duration(milliseconds: 2500);
           if (driftMs > 250 && cooldownElapsed) {
             _lastDriftSeekAt = now;
             await _player.seek(clampedPos);
+            _emit(_state.copyWith(position: clampedPos));
             _schedulePostStartDriftCheck();
           }
         }

@@ -588,12 +588,14 @@ lines:
         await tester.pumpAndSettle();
 
         expect(container.read(ambiencePaletteProvider), same(palette0));
-        expect(extractor.keys, ['srv-1:cov-0']);
+        // Slide 0 is extracted immediately and adjacent slide 1 is prefetched.
+        expect(extractor.keys, ['srv-1:cov-0', 'srv-1:cov-1']);
 
         // Swipe hero carousel to slide 1.
         await tester.drag(find.byType(PageView), const Offset(-600, 0));
         await tester.pumpAndSettle();
-        expect(extractor.keys, ['srv-1:cov-0', 'srv-1:cov-1']);
+        final keysAfterSwipe = List<String>.from(extractor.keys);
+        expect(keysAfterSwipe.last, 'srv-1:cov-1');
 
         // Trigger a rebuild of HomeScreen while slide 1 extraction is in flight.
         rebuildTick.value++;
@@ -602,7 +604,7 @@ lines:
         await tester.pumpAndSettle();
 
         // Slide 0 must NOT have been re-synced on rebuild.
-        expect(extractor.keys, ['srv-1:cov-0', 'srv-1:cov-1']);
+        expect(extractor.keys, keysAfterSwipe);
 
         // Completing slide 1's extraction must apply palette1 (not be dropped).
         slide1Completer.complete(palette1);
