@@ -525,18 +525,20 @@ class _LyricsViewState extends ConsumerState<LyricsView>
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
                 for (var idx = 0; idx < prep.lines.length; idx++)
-                  ValueListenableBuilder<LineTickState?>(
-                    valueListenable: _notifierForLine(
-                      idx,
-                      idx < snap.lines.length ? snap.lines[idx] : null,
-                    ),
-                    builder: (_, lineState, _) => _LyricLineRow(
-                      key: _lineKeys.putIfAbsent(idx, GlobalKey.new),
-                      line: prep.lines[idx],
-                      state: lineState,
-                      isUnsynced: prep.mode == LyricsMode.unsynced,
-                      fullscreen: widget.fullscreen,
-                      onSeekMs: _seekToMs,
+                  RepaintBoundary(
+                    child: ValueListenableBuilder<LineTickState?>(
+                      valueListenable: _notifierForLine(
+                        idx,
+                        idx < snap.lines.length ? snap.lines[idx] : null,
+                      ),
+                      builder: (_, lineState, _) => _LyricLineRow(
+                        key: _lineKeys.putIfAbsent(idx, GlobalKey.new),
+                        line: prep.lines[idx],
+                        state: lineState,
+                        isUnsynced: prep.mode == LyricsMode.unsynced,
+                        fullscreen: widget.fullscreen,
+                        onSeekMs: _seekToMs,
+                      ),
                     ),
                   ),
                 if (sourceLabel.isNotEmpty)
@@ -559,35 +561,15 @@ class _LyricsViewState extends ConsumerState<LyricsView>
 
         return Stack(
           children: [
-            ShaderMask(
-              blendMode: BlendMode.dstIn,
-              shaderCallback: (bounds) {
-                final h = bounds.height;
-                final topStop = h > 0 ? (40.0 / h).clamp(0.0, 0.25) : 0.08;
-                final bottomStop =
-                    h > 0 ? (1.0 - 72.0 / h).clamp(0.75, 1.0) : 0.85;
-                return LinearGradient(
-                  begin: Alignment.topCenter,
-                  end: Alignment.bottomCenter,
-                  colors: const [
-                    Colors.transparent,
-                    Colors.black,
-                    Colors.black,
-                    Colors.transparent,
-                  ],
-                  stops: [0.0, topStop, bottomStop, 1.0],
-                ).createShader(bounds);
+            NotificationListener<UserScrollNotification>(
+              onNotification: (n) {
+                if (n.direction != ScrollDirection.idle &&
+                    prep.mode != LyricsMode.unsynced) {
+                  _pauseAutoScrollTemporarily();
+                }
+                return false;
               },
-              child: NotificationListener<UserScrollNotification>(
-                onNotification: (n) {
-                  if (n.direction != ScrollDirection.idle &&
-                      prep.mode != LyricsMode.unsynced) {
-                    _pauseAutoScrollTemporarily();
-                  }
-                  return false;
-                },
-                child: RepaintBoundary(child: scrollChild),
-              ),
+              child: scrollChild,
             ),
             if (!_autoScroll && prep.mode != LyricsMode.unsynced && !widget.hideToolbar)
               Positioned(
@@ -840,9 +822,10 @@ class _LyricColumnWidget extends StatelessWidget {
       );
     } else if (column.synthetic) {
       final cue = column.cues.first;
-      final st = cueStates.isNotEmpty ? cueStates.first : null;
-      final glow = st?.glowOpacity ?? 0.0;
       final litColor = c.isLight ? Colors.black : Colors.white;
+      // Line-synced lyrics rely on clean editorial contrast rather than a
+      // whole-line blur glow (reserving subtle glow strictly for word-synced
+      // karaoke sweeps).
       body = InkWell(
         borderRadius: BorderRadius.circular(8),
         onTap: () => onSeekMs(cue.start),
@@ -854,15 +837,7 @@ class _LyricColumnWidget extends StatelessWidget {
             style: baseStyle.copyWith(
               color: isActiveLine
                   ? litColor
-                  : c.text.withValues(alpha: isPastLine ? 0.48 : 0.34),
-              shadows: (isActiveLine && glow > 0.02)
-                  ? [
-                      Shadow(
-                        color: litColor.withValues(alpha: glow * 0.32),
-                        blurRadius: 12,
-                      ),
-                    ]
-                  : null,
+                  : c.text.withValues(alpha: isPastLine ? 0.48 : 0.32),
             ),
           ),
         ),
@@ -959,7 +934,10 @@ class _WordCueSpan extends StatelessWidget {
     if (isActiveLine && st != null && st.isCurrent) {
       final p = st.fillFraction.clamp(0.0, 1.0);
       final glow = st.glowOpacity;
-      final glowAlpha = isIdleColumn ? 0.0 : glow * p * 0.32;
+      // Quantize subtle glow alpha into 16 discrete steps so Skia's glyph blur
+      // cache hits across frames instead of re-rasterizing on every tick.
+      final rawGlow = isIdleColumn ? 0.0 : glow * p * 0.28;
+      final glowAlpha = (rawGlow * 16).round() / 16.0;
       final style = TextStyle(
         fontSize: fontSize,
         height: 1.38,
@@ -976,7 +954,7 @@ class _WordCueSpan extends StatelessWidget {
                   ? [
                       Shadow(
                         color: litColor.withValues(alpha: glowAlpha),
-                        blurRadius: 12,
+                        blurRadius: 10,
                       ),
                     ]
                   : null,
@@ -1002,14 +980,6 @@ class _WordCueSpan extends StatelessWidget {
           height: 1.38,
           fontWeight: fontWeight,
           color: sung ? litColor : dimColor,
-          shadows: sung && !isIdleColumn
-              ? [
-                  Shadow(
-                    color: litColor.withValues(alpha: 0.28),
-                    blurRadius: 10,
-                  ),
-                ]
-              : null,
         ),
       );
     }
