@@ -236,7 +236,11 @@ struct WindowsMediaControls::Impl {
       }
       if (SUCCEEDED(h_album.Set(album.c_str(),
                                 static_cast<UINT32>(album.size())))) {
-        music_props->put_AlbumTitle(h_album.Get());
+        Microsoft::WRL::ComPtr<ABI::Windows::Media::IMusicDisplayProperties2>
+            music_props2;
+        if (SUCCEEDED(music_props.As(&music_props2)) && music_props2) {
+          music_props2->put_AlbumTitle(h_album.Get());
+        }
       }
     }
 
