@@ -87,11 +87,11 @@ jobs:
           fi
       - run: |
           ver="${{ needs.meta.outputs.version }}"
-          flutter build apk --release --build-name="$ver" --dart-define=KIKITE_VERSION="$ver"
-          flutter build apk --release --split-per-abi --target-platform android-arm64 --build-name="$ver" --dart-define=KIKITE_VERSION="$ver"
+          export GRADLE_OPTS="-Dorg.gradle.daemon=false -Dorg.gradle.parallel=true -Dorg.gradle.caching=true -Xmx4g"
+          flutter build apk --release --split-per-abi --target-platform android-arm64,android-arm --build-name="$ver" --dart-define=KIKITE_VERSION="$ver"
           mkdir -p dist
-          cp build/app/outputs/flutter-apk/app-release.apk "dist/kikite-v${ver}-android.apk"
           cp build/app/outputs/flutter-apk/app-arm64-v8a-release.apk "dist/kikite-v${ver}-android-arm64.apk"
+          cp build/app/outputs/flutter-apk/app-armeabi-v7a-release.apk "dist/kikite-v${ver}-android-armv7.apk"
       - uses: actions/upload-artifact@v7
         with:
           name: dist-android
@@ -176,10 +176,22 @@ jobs:
           flutter-version: ${{ env.FLUTTER_VERSION }}
           channel: stable
           cache: true
+      - name: Cache Flutter (Linux ARM64)
+        if: matrix.arch == 'arm64'
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/flutter
+            ~/.pub-cache
+          key: flutter-linux-arm64-${{ env.FLUTTER_VERSION }}-${{ hashFiles('pubspec.lock') }}
+          restore-keys: |
+            flutter-linux-arm64-${{ env.FLUTTER_VERSION }}-
       - name: Install Flutter (Linux ARM64)
         if: matrix.arch == 'arm64'
         run: |
-          git clone --depth 1 --branch "${{ env.FLUTTER_VERSION }}" https://github.com/flutter/flutter.git "$HOME/flutter"
+          if [ ! -x "$HOME/flutter/bin/flutter" ]; then
+            git clone --depth 1 --branch "${{ env.FLUTTER_VERSION }}" https://github.com/flutter/flutter.git "$HOME/flutter"
+          fi
           echo "$HOME/flutter/bin" >> "$GITHUB_PATH"
           "$HOME/flutter/bin/flutter" --version
           "$HOME/flutter/bin/flutter" precache --linux
@@ -215,8 +227,12 @@ jobs:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v7
-      - shell: pwsh
-        run: choco install unzip -y
+      - name: Exclude build paths from Windows Defender
+        shell: pwsh
+        run: |
+          try {
+            Add-MpPreference -ExclusionPath $env:GITHUB_WORKSPACE, $env:RUNNER_TEMP, $env:LOCALAPPDATA, "C:\hostedtoolcache" -ErrorAction SilentlyContinue
+          } catch {}
       - uses: subosito/flutter-action@v2
         with:
           flutter-version: ${{ env.FLUTTER_VERSION }}
