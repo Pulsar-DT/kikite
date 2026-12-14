@@ -14,10 +14,10 @@ export 'workspace_style.dart';
 const String kWorkspaceLayoutsByAspectKey = 'workspace.layoutsByAspect';
 
 /// Current schema version for pre-installed default layout preset seeding.
-const int kCurrentSeededDefaultsVersion = 2;
+const int kCurrentSeededDefaultsVersion = 3;
 
 /// Aspect-ratio buckets that determine grid dimensions and isolate saved
-/// layouts between portrait phones, foldables/tablets, desktop, and ultrawide.
+/// layouts between portrait and landscape orientations.
 enum WorkspaceAspectBucket {
   portrait(
     id: 'portrait',
@@ -27,28 +27,12 @@ enum WorkspaceAspectBucket {
     defaultAspectWidth: 9,
     defaultAspectHeight: 16,
   ),
-  square(
-    id: 'square',
-    label: 'Tablet',
-    cols: 8,
-    rows: 10,
-    defaultAspectWidth: 3,
-    defaultAspectHeight: 4,
-  ),
   landscape(
     id: 'landscape',
     label: 'Landscape',
     cols: 12,
     rows: 8,
     defaultAspectWidth: 16,
-    defaultAspectHeight: 9,
-  ),
-  ultrawide(
-    id: 'ultrawide',
-    label: 'Ultrawide',
-    cols: 16,
-    rows: 8,
-    defaultAspectWidth: 21,
     defaultAspectHeight: 9,
   );
 
@@ -72,7 +56,8 @@ enum WorkspaceAspectBucket {
   String get aspectRatioLabel => '$defaultAspectWidth:$defaultAspectHeight';
   double get defaultAspectRatio => defaultAspectWidth / defaultAspectHeight;
 
-  /// Classifies canvas dimensions into one of the four aspect buckets.
+  /// Classifies canvas dimensions into portrait (`height > width`) or
+  /// landscape (`width >= height`).
   static WorkspaceAspectBucket fromSize(double width, double height) {
     if (!width.isFinite || !height.isFinite || height <= 0 || width <= 0) {
       return WorkspaceAspectBucket.landscape;
@@ -84,16 +69,19 @@ enum WorkspaceAspectBucket {
     if (!aspect.isFinite || aspect <= 0) {
       return WorkspaceAspectBucket.landscape;
     }
-    if (aspect < 0.85) return WorkspaceAspectBucket.portrait;
-    if (aspect < 1.35) return WorkspaceAspectBucket.square;
-    if (aspect < 2.1) return WorkspaceAspectBucket.landscape;
-    return WorkspaceAspectBucket.ultrawide;
+    return aspect < 1.0
+        ? WorkspaceAspectBucket.portrait
+        : WorkspaceAspectBucket.landscape;
   }
 
   static WorkspaceAspectBucket? fromId(String? id) {
     if (id == null) return null;
     for (final value in values) {
       if (value.id == id) return value;
+    }
+    // Backward compatibility for legacy 4-bucket IDs.
+    if (id == 'square' || id == 'ultrawide') {
+      return WorkspaceAspectBucket.landscape;
     }
     return null;
   }
@@ -585,6 +573,21 @@ class WorkspaceTile {
   );
 }
 
+/// Normalizes a default preset's tile list so every tile inherits the preset's
+/// transparent surface mode cleanly and renders borderless.
+List<WorkspaceTile> _transparentBorderlessTiles(List<WorkspaceTile> tiles) {
+  return List<WorkspaceTile>.unmodifiable(
+    tiles.map((tile) {
+      final nextCfg = Map<String, dynamic>.of(tile.config)
+        ..remove('bgStyle')
+        ..['showBorder'] = false;
+      return tile.copyWith(
+        config: Map<String, dynamic>.unmodifiable(nextCfg),
+      );
+    }),
+  );
+}
+
 /// Returns the tailored built-in tile list for [preset] in [bucket].
 List<WorkspaceTile> presetTilesFor(
   WorkspacePreset preset,
@@ -596,13 +599,9 @@ List<WorkspaceTile> presetTilesFor(
 
   switch (bucket) {
     case WorkspaceAspectBucket.portrait:
-      return _portraitPreset(effectivePreset);
-    case WorkspaceAspectBucket.square:
-      return _squarePreset(effectivePreset);
+      return _transparentBorderlessTiles(_portraitPreset(effectivePreset));
     case WorkspaceAspectBucket.landscape:
-      return _landscapePreset(effectivePreset);
-    case WorkspaceAspectBucket.ultrawide:
-      return _ultrawidePreset(effectivePreset);
+      return _transparentBorderlessTiles(_landscapePreset(effectivePreset));
   }
 }
 
@@ -947,303 +946,6 @@ List<WorkspaceTile> _portraitPreset(WorkspacePreset preset) {
             'buttonIcon': 'sliders',
             'buttonLabel': 'EQ',
           },
-        ),
-      ];
-  }
-}
-
-List<WorkspaceTile> _squarePreset(WorkspacePreset preset) {
-  // 8 cols × 10 rows
-  switch (preset) {
-    case WorkspacePreset.foobarStudio:
-    case WorkspacePreset.custom:
-      return const <WorkspaceTile>[
-        WorkspaceTile(
-          id: 'sq_foobar_library',
-          type: WorkspaceModuleType.library,
-          col: 0,
-          row: 0,
-          colSpan: 3,
-          rowSpan: 10,
-        ),
-        WorkspaceTile(
-          id: 'sq_foobar_artwork',
-          type: WorkspaceModuleType.artwork,
-          col: 3,
-          row: 0,
-          colSpan: 5,
-          rowSpan: 4,
-        ),
-        WorkspaceTile(
-          id: 'sq_foobar_transport',
-          type: WorkspaceModuleType.transport,
-          col: 3,
-          row: 4,
-          colSpan: 5,
-          rowSpan: 2,
-        ),
-        WorkspaceTile(
-          id: 'sq_foobar_queue',
-          type: WorkspaceModuleType.queue,
-          col: 3,
-          row: 6,
-          colSpan: 5,
-          rowSpan: 4,
-        ),
-      ];
-    case WorkspacePreset.lyricsFocus:
-      return const <WorkspaceTile>[
-        WorkspaceTile(
-          id: 'sq_lyrics_artwork',
-          type: WorkspaceModuleType.artwork,
-          col: 0,
-          row: 0,
-          colSpan: 4,
-          rowSpan: 4,
-        ),
-        WorkspaceTile(
-          id: 'sq_lyrics_transport',
-          type: WorkspaceModuleType.transport,
-          col: 0,
-          row: 4,
-          colSpan: 4,
-          rowSpan: 3,
-        ),
-        WorkspaceTile(
-          id: 'sq_lyrics_specs',
-          type: WorkspaceModuleType.audioSpecs,
-          col: 0,
-          row: 7,
-          colSpan: 4,
-          rowSpan: 3,
-        ),
-        WorkspaceTile(
-          id: 'sq_lyrics_main',
-          type: WorkspaceModuleType.lyrics,
-          col: 4,
-          row: 0,
-          colSpan: 4,
-          rowSpan: 8,
-        ),
-        WorkspaceTile(
-          id: 'sq_lyrics_vis',
-          type: WorkspaceModuleType.visualizer,
-          col: 4,
-          row: 8,
-          colSpan: 4,
-          rowSpan: 2,
-        ),
-      ];
-    case WorkspacePreset.audioEngineer:
-      return const <WorkspaceTile>[
-        WorkspaceTile(
-          id: 'sq_eng_artwork',
-          type: WorkspaceModuleType.artwork,
-          col: 0,
-          row: 0,
-          colSpan: 4,
-          rowSpan: 3,
-        ),
-        WorkspaceTile(
-          id: 'sq_eng_transport',
-          type: WorkspaceModuleType.transport,
-          col: 4,
-          row: 0,
-          colSpan: 4,
-          rowSpan: 3,
-        ),
-        WorkspaceTile(
-          id: 'sq_eng_specs',
-          type: WorkspaceModuleType.audioSpecs,
-          col: 0,
-          row: 3,
-          colSpan: 8,
-          rowSpan: 2,
-        ),
-        WorkspaceTile(
-          id: 'sq_eng_eq',
-          type: WorkspaceModuleType.equalizer,
-          col: 0,
-          row: 5,
-          colSpan: 5,
-          rowSpan: 3,
-        ),
-        WorkspaceTile(
-          id: 'sq_eng_vis',
-          type: WorkspaceModuleType.visualizer,
-          col: 0,
-          row: 8,
-          colSpan: 5,
-          rowSpan: 2,
-        ),
-        WorkspaceTile(
-          id: 'sq_eng_queue',
-          type: WorkspaceModuleType.queue,
-          col: 5,
-          row: 5,
-          colSpan: 3,
-          rowSpan: 5,
-        ),
-      ];
-    case WorkspacePreset.minimal:
-      return const <WorkspaceTile>[
-        WorkspaceTile(
-          id: 'sq_min_artwork',
-          type: WorkspaceModuleType.artwork,
-          col: 0,
-          row: 0,
-          colSpan: 5,
-          rowSpan: 6,
-        ),
-        WorkspaceTile(
-          id: 'sq_min_transport',
-          type: WorkspaceModuleType.transport,
-          col: 0,
-          row: 6,
-          colSpan: 5,
-          rowSpan: 4,
-        ),
-        WorkspaceTile(
-          id: 'sq_min_queue',
-          type: WorkspaceModuleType.queue,
-          col: 5,
-          row: 0,
-          colSpan: 3,
-          rowSpan: 10,
-        ),
-      ];
-    case WorkspacePreset.streamline:
-      return const <WorkspaceTile>[
-        WorkspaceTile(
-          id: 'sq_stream_artwork',
-          type: WorkspaceModuleType.artwork,
-          col: 0,
-          row: 0,
-          colSpan: 5,
-          rowSpan: 7,
-          config: <String, dynamic>{
-            'bgStyle': 'transparent',
-            'showBorder': false,
-          },
-        ),
-        WorkspaceTile(
-          id: 'sq_stream_queue',
-          type: WorkspaceModuleType.queue,
-          col: 5,
-          row: 0,
-          colSpan: 3,
-          rowSpan: 7,
-          config: <String, dynamic>{'bgStyle': 'translucent'},
-        ),
-        WorkspaceTile(
-          id: 'sq_stream_transport',
-          type: WorkspaceModuleType.transport,
-          col: 0,
-          row: 7,
-          colSpan: 6,
-          rowSpan: 3,
-        ),
-        WorkspaceTile(
-          id: 'sq_stream_btn_lyrics',
-          type: WorkspaceModuleType.layoutSwitch,
-          col: 6,
-          row: 7,
-          colSpan: 2,
-          rowSpan: 3,
-          config: <String, dynamic>{
-            'bgStyle': 'translucent',
-            'targetLayout': 'lyrics_focus',
-            'buttonIcon': 'mic',
-            'buttonLabel': 'Lyrics',
-          },
-        ),
-      ];
-    case WorkspacePreset.pocket:
-      return const <WorkspaceTile>[
-        WorkspaceTile(
-          id: 'sq_pocket_artwork',
-          type: WorkspaceModuleType.artwork,
-          col: 0,
-          row: 0,
-          colSpan: 8,
-          rowSpan: 4,
-          config: <String, dynamic>{
-            'bgStyle': 'transparent',
-            'showBorder': false,
-          },
-        ),
-        WorkspaceTile(
-          id: 'sq_pocket_transport',
-          type: WorkspaceModuleType.transport,
-          col: 0,
-          row: 4,
-          colSpan: 8,
-          rowSpan: 2,
-          config: <String, dynamic>{
-            'bgStyle': 'transparent',
-            'showBorder': false,
-          },
-        ),
-        WorkspaceTile(
-          id: 'sq_pocket_lyrics',
-          type: WorkspaceModuleType.lyrics,
-          col: 0,
-          row: 6,
-          colSpan: 4,
-          rowSpan: 4,
-          config: <String, dynamic>{'lyricsOnly': true},
-        ),
-        WorkspaceTile(
-          id: 'sq_pocket_queue',
-          type: WorkspaceModuleType.queue,
-          col: 4,
-          row: 6,
-          colSpan: 4,
-          rowSpan: 4,
-        ),
-      ];
-    case WorkspacePreset.deck:
-      return const <WorkspaceTile>[
-        WorkspaceTile(
-          id: 'sq_deck_artwork',
-          type: WorkspaceModuleType.artwork,
-          col: 0,
-          row: 0,
-          colSpan: 4,
-          rowSpan: 4,
-          config: <String, dynamic>{'titleStyle': 'overlay'},
-        ),
-        WorkspaceTile(
-          id: 'sq_deck_queue',
-          type: WorkspaceModuleType.queue,
-          col: 4,
-          row: 0,
-          colSpan: 4,
-          rowSpan: 4,
-        ),
-        WorkspaceTile(
-          id: 'sq_deck_transport',
-          type: WorkspaceModuleType.transport,
-          col: 0,
-          row: 4,
-          colSpan: 8,
-          rowSpan: 2,
-        ),
-        WorkspaceTile(
-          id: 'sq_deck_vis',
-          type: WorkspaceModuleType.visualizer,
-          col: 0,
-          row: 6,
-          colSpan: 4,
-          rowSpan: 4,
-        ),
-        WorkspaceTile(
-          id: 'sq_deck_specs',
-          type: WorkspaceModuleType.audioSpecs,
-          col: 4,
-          row: 6,
-          colSpan: 4,
-          rowSpan: 4,
         ),
       ];
   }
@@ -1596,393 +1298,6 @@ List<WorkspaceTile> _landscapePreset(WorkspacePreset preset) {
   }
 }
 
-List<WorkspaceTile> _ultrawidePreset(WorkspacePreset preset) {
-  // 16 cols × 8 rows
-  switch (preset) {
-    case WorkspacePreset.foobarStudio:
-    case WorkspacePreset.custom:
-      return const <WorkspaceTile>[
-        WorkspaceTile(
-          id: 'uw_foobar_library',
-          type: WorkspaceModuleType.library,
-          col: 0,
-          row: 0,
-          colSpan: 4,
-          rowSpan: 8,
-        ),
-        WorkspaceTile(
-          id: 'uw_foobar_artwork',
-          type: WorkspaceModuleType.artwork,
-          col: 4,
-          row: 0,
-          colSpan: 4,
-          rowSpan: 4,
-        ),
-        WorkspaceTile(
-          id: 'uw_foobar_transport',
-          type: WorkspaceModuleType.transport,
-          col: 4,
-          row: 4,
-          colSpan: 4,
-          rowSpan: 2,
-        ),
-        WorkspaceTile(
-          id: 'uw_foobar_vis',
-          type: WorkspaceModuleType.visualizer,
-          col: 4,
-          row: 6,
-          colSpan: 4,
-          rowSpan: 2,
-        ),
-        WorkspaceTile(
-          id: 'uw_foobar_lyrics',
-          type: WorkspaceModuleType.lyrics,
-          col: 8,
-          row: 0,
-          colSpan: 4,
-          rowSpan: 8,
-        ),
-        WorkspaceTile(
-          id: 'uw_foobar_queue',
-          type: WorkspaceModuleType.queue,
-          col: 12,
-          row: 0,
-          colSpan: 4,
-          rowSpan: 5,
-        ),
-        WorkspaceTile(
-          id: 'uw_foobar_specs',
-          type: WorkspaceModuleType.audioSpecs,
-          col: 12,
-          row: 5,
-          colSpan: 4,
-          rowSpan: 3,
-        ),
-      ];
-    case WorkspacePreset.lyricsFocus:
-      return const <WorkspaceTile>[
-        WorkspaceTile(
-          id: 'uw_lyrics_library',
-          type: WorkspaceModuleType.library,
-          col: 0,
-          row: 0,
-          colSpan: 3,
-          rowSpan: 8,
-        ),
-        WorkspaceTile(
-          id: 'uw_lyrics_artwork',
-          type: WorkspaceModuleType.artwork,
-          col: 3,
-          row: 0,
-          colSpan: 4,
-          rowSpan: 4,
-        ),
-        WorkspaceTile(
-          id: 'uw_lyrics_transport',
-          type: WorkspaceModuleType.transport,
-          col: 3,
-          row: 4,
-          colSpan: 4,
-          rowSpan: 2,
-        ),
-        WorkspaceTile(
-          id: 'uw_lyrics_specs',
-          type: WorkspaceModuleType.audioSpecs,
-          col: 3,
-          row: 6,
-          colSpan: 4,
-          rowSpan: 2,
-        ),
-        WorkspaceTile(
-          id: 'uw_lyrics_main',
-          type: WorkspaceModuleType.lyrics,
-          col: 7,
-          row: 0,
-          colSpan: 6,
-          rowSpan: 6,
-        ),
-        WorkspaceTile(
-          id: 'uw_lyrics_vis',
-          type: WorkspaceModuleType.visualizer,
-          col: 7,
-          row: 6,
-          colSpan: 6,
-          rowSpan: 2,
-        ),
-        WorkspaceTile(
-          id: 'uw_lyrics_queue',
-          type: WorkspaceModuleType.queue,
-          col: 13,
-          row: 0,
-          colSpan: 3,
-          rowSpan: 8,
-        ),
-      ];
-    case WorkspacePreset.audioEngineer:
-      return const <WorkspaceTile>[
-        WorkspaceTile(
-          id: 'uw_eng_library',
-          type: WorkspaceModuleType.library,
-          col: 0,
-          row: 0,
-          colSpan: 3,
-          rowSpan: 8,
-        ),
-        WorkspaceTile(
-          id: 'uw_eng_artwork',
-          type: WorkspaceModuleType.artwork,
-          col: 3,
-          row: 0,
-          colSpan: 4,
-          rowSpan: 3,
-        ),
-        WorkspaceTile(
-          id: 'uw_eng_transport',
-          type: WorkspaceModuleType.transport,
-          col: 3,
-          row: 3,
-          colSpan: 4,
-          rowSpan: 3,
-        ),
-        WorkspaceTile(
-          id: 'uw_eng_specs',
-          type: WorkspaceModuleType.audioSpecs,
-          col: 3,
-          row: 6,
-          colSpan: 4,
-          rowSpan: 2,
-        ),
-        WorkspaceTile(
-          id: 'uw_eng_eq',
-          type: WorkspaceModuleType.equalizer,
-          col: 7,
-          row: 0,
-          colSpan: 5,
-          rowSpan: 5,
-        ),
-        WorkspaceTile(
-          id: 'uw_eng_vis',
-          type: WorkspaceModuleType.visualizer,
-          col: 7,
-          row: 5,
-          colSpan: 5,
-          rowSpan: 3,
-        ),
-        WorkspaceTile(
-          id: 'uw_eng_queue',
-          type: WorkspaceModuleType.queue,
-          col: 12,
-          row: 0,
-          colSpan: 4,
-          rowSpan: 5,
-        ),
-        WorkspaceTile(
-          id: 'uw_eng_sessions',
-          type: WorkspaceModuleType.sessions,
-          col: 12,
-          row: 5,
-          colSpan: 4,
-          rowSpan: 3,
-        ),
-      ];
-    case WorkspacePreset.minimal:
-      return const <WorkspaceTile>[
-        WorkspaceTile(
-          id: 'uw_min_artwork',
-          type: WorkspaceModuleType.artwork,
-          col: 0,
-          row: 0,
-          colSpan: 6,
-          rowSpan: 5,
-        ),
-        WorkspaceTile(
-          id: 'uw_min_transport',
-          type: WorkspaceModuleType.transport,
-          col: 0,
-          row: 5,
-          colSpan: 6,
-          rowSpan: 3,
-        ),
-        WorkspaceTile(
-          id: 'uw_min_lyrics',
-          type: WorkspaceModuleType.lyrics,
-          col: 6,
-          row: 0,
-          colSpan: 5,
-          rowSpan: 8,
-        ),
-        WorkspaceTile(
-          id: 'uw_min_queue',
-          type: WorkspaceModuleType.queue,
-          col: 11,
-          row: 0,
-          colSpan: 5,
-          rowSpan: 8,
-        ),
-      ];
-    case WorkspacePreset.streamline:
-      return const <WorkspaceTile>[
-        WorkspaceTile(
-          id: 'uw_stream_artwork',
-          type: WorkspaceModuleType.artwork,
-          col: 0,
-          row: 0,
-          colSpan: 5,
-          rowSpan: 6,
-          config: <String, dynamic>{
-            'bgStyle': 'transparent',
-            'showBorder': false,
-          },
-        ),
-        WorkspaceTile(
-          id: 'uw_stream_lyrics',
-          type: WorkspaceModuleType.lyrics,
-          col: 5,
-          row: 0,
-          colSpan: 6,
-          rowSpan: 6,
-          config: <String, dynamic>{
-            'bgStyle': 'transparent',
-            'showBorder': false,
-            'lyricsOnly': true,
-          },
-        ),
-        WorkspaceTile(
-          id: 'uw_stream_queue',
-          type: WorkspaceModuleType.queue,
-          col: 11,
-          row: 0,
-          colSpan: 5,
-          rowSpan: 6,
-          config: <String, dynamic>{'bgStyle': 'translucent'},
-        ),
-        WorkspaceTile(
-          id: 'uw_stream_transport',
-          type: WorkspaceModuleType.transport,
-          col: 0,
-          row: 6,
-          colSpan: 16,
-          rowSpan: 2,
-        ),
-      ];
-    case WorkspacePreset.pocket:
-      return const <WorkspaceTile>[
-        WorkspaceTile(
-          id: 'uw_pocket_artwork',
-          type: WorkspaceModuleType.artwork,
-          col: 0,
-          row: 0,
-          colSpan: 5,
-          rowSpan: 5,
-          config: <String, dynamic>{
-            'bgStyle': 'transparent',
-            'showBorder': false,
-          },
-        ),
-        WorkspaceTile(
-          id: 'uw_pocket_transport',
-          type: WorkspaceModuleType.transport,
-          col: 0,
-          row: 5,
-          colSpan: 5,
-          rowSpan: 3,
-          config: <String, dynamic>{
-            'bgStyle': 'transparent',
-            'showBorder': false,
-          },
-        ),
-        WorkspaceTile(
-          id: 'uw_pocket_lyrics',
-          type: WorkspaceModuleType.lyrics,
-          col: 5,
-          row: 0,
-          colSpan: 6,
-          rowSpan: 8,
-          config: <String, dynamic>{
-            'bgStyle': 'translucent',
-            'lyricsOnly': true,
-          },
-        ),
-        WorkspaceTile(
-          id: 'uw_pocket_queue',
-          type: WorkspaceModuleType.queue,
-          col: 11,
-          row: 0,
-          colSpan: 5,
-          rowSpan: 6,
-        ),
-        WorkspaceTile(
-          id: 'uw_pocket_specs',
-          type: WorkspaceModuleType.audioSpecs,
-          col: 11,
-          row: 6,
-          colSpan: 5,
-          rowSpan: 2,
-        ),
-      ];
-    case WorkspacePreset.deck:
-      return const <WorkspaceTile>[
-        WorkspaceTile(
-          id: 'uw_deck_library',
-          type: WorkspaceModuleType.library,
-          col: 0,
-          row: 0,
-          colSpan: 3,
-          rowSpan: 8,
-        ),
-        WorkspaceTile(
-          id: 'uw_deck_artwork',
-          type: WorkspaceModuleType.artwork,
-          col: 3,
-          row: 0,
-          colSpan: 4,
-          rowSpan: 4,
-          config: <String, dynamic>{'titleStyle': 'overlay'},
-        ),
-        WorkspaceTile(
-          id: 'uw_deck_transport',
-          type: WorkspaceModuleType.transport,
-          col: 3,
-          row: 4,
-          colSpan: 4,
-          rowSpan: 2,
-        ),
-        WorkspaceTile(
-          id: 'uw_deck_vis',
-          type: WorkspaceModuleType.visualizer,
-          col: 3,
-          row: 6,
-          colSpan: 4,
-          rowSpan: 2,
-        ),
-        WorkspaceTile(
-          id: 'uw_deck_lyrics',
-          type: WorkspaceModuleType.lyrics,
-          col: 7,
-          row: 0,
-          colSpan: 5,
-          rowSpan: 8,
-        ),
-        WorkspaceTile(
-          id: 'uw_deck_queue',
-          type: WorkspaceModuleType.queue,
-          col: 12,
-          row: 0,
-          colSpan: 4,
-          rowSpan: 5,
-        ),
-        WorkspaceTile(
-          id: 'uw_deck_specs',
-          type: WorkspaceModuleType.audioSpecs,
-          col: 12,
-          row: 5,
-          colSpan: 4,
-          rowSpan: 3,
-        ),
-      ];
-  }
-}
-
 /// Returns the tailored tile list for the pre-installed `_Queue` sub-layout in
 /// [bucket] (artwork + queue + Back layout switch button).
 List<WorkspaceTile> _queueViewSubLayoutTiles(WorkspaceAspectBucket bucket) {
@@ -2021,34 +1336,6 @@ List<WorkspaceTile> _queueViewSubLayoutTiles(WorkspaceAspectBucket bucket) {
           rowSpan: 7,
         ),
       ];
-    case WorkspaceAspectBucket.square:
-      return const <WorkspaceTile>[
-        WorkspaceTile(
-          id: 'sq_qview_back',
-          type: WorkspaceModuleType.layoutSwitch,
-          col: 0,
-          row: 0,
-          colSpan: 2,
-          rowSpan: 1,
-          config: backConfig,
-        ),
-        WorkspaceTile(
-          id: 'sq_qview_artwork',
-          type: WorkspaceModuleType.artwork,
-          col: 0,
-          row: 1,
-          colSpan: 3,
-          rowSpan: 9,
-        ),
-        WorkspaceTile(
-          id: 'sq_qview_queue',
-          type: WorkspaceModuleType.queue,
-          col: 3,
-          row: 0,
-          colSpan: 5,
-          rowSpan: 10,
-        ),
-      ];
     case WorkspaceAspectBucket.landscape:
       return const <WorkspaceTile>[
         WorkspaceTile(
@@ -2077,34 +1364,6 @@ List<WorkspaceTile> _queueViewSubLayoutTiles(WorkspaceAspectBucket bucket) {
           rowSpan: 8,
         ),
       ];
-    case WorkspaceAspectBucket.ultrawide:
-      return const <WorkspaceTile>[
-        WorkspaceTile(
-          id: 'uw_qview_back',
-          type: WorkspaceModuleType.layoutSwitch,
-          col: 0,
-          row: 0,
-          colSpan: 2,
-          rowSpan: 1,
-          config: backConfig,
-        ),
-        WorkspaceTile(
-          id: 'uw_qview_artwork',
-          type: WorkspaceModuleType.artwork,
-          col: 0,
-          row: 1,
-          colSpan: 6,
-          rowSpan: 7,
-        ),
-        WorkspaceTile(
-          id: 'uw_qview_queue',
-          type: WorkspaceModuleType.queue,
-          col: 6,
-          row: 0,
-          colSpan: 10,
-          rowSpan: 8,
-        ),
-      ];
   }
 }
 
@@ -2123,6 +1382,7 @@ Map<WorkspaceAspectBucket, WorkspaceBucketLayout> _blankStarterBuckets() {
             row: 0,
             colSpan: 6,
             rowSpan: 7,
+            config: <String, dynamic>{'showBorder': false},
           ),
           WorkspaceTile(
             id: 'p_starter_transport',
@@ -2131,27 +1391,7 @@ Map<WorkspaceAspectBucket, WorkspaceBucketLayout> _blankStarterBuckets() {
             row: 7,
             colSpan: 6,
             rowSpan: 3,
-          ),
-        ],
-      ),
-      WorkspaceAspectBucket.square: const WorkspaceBucketLayout(
-        preset: WorkspacePreset.custom,
-        tiles: <WorkspaceTile>[
-          WorkspaceTile(
-            id: 'sq_starter_artwork',
-            type: WorkspaceModuleType.artwork,
-            col: 0,
-            row: 0,
-            colSpan: 8,
-            rowSpan: 6,
-          ),
-          WorkspaceTile(
-            id: 'sq_starter_transport',
-            type: WorkspaceModuleType.transport,
-            col: 0,
-            row: 6,
-            colSpan: 8,
-            rowSpan: 3,
+            config: <String, dynamic>{'showBorder': false},
           ),
         ],
       ),
@@ -2165,6 +1405,7 @@ Map<WorkspaceAspectBucket, WorkspaceBucketLayout> _blankStarterBuckets() {
             row: 0,
             colSpan: 6,
             rowSpan: 8,
+            config: <String, dynamic>{'showBorder': false},
           ),
           WorkspaceTile(
             id: 'l_starter_transport',
@@ -2173,27 +1414,7 @@ Map<WorkspaceAspectBucket, WorkspaceBucketLayout> _blankStarterBuckets() {
             row: 2,
             colSpan: 6,
             rowSpan: 4,
-          ),
-        ],
-      ),
-      WorkspaceAspectBucket.ultrawide: const WorkspaceBucketLayout(
-        preset: WorkspacePreset.custom,
-        tiles: <WorkspaceTile>[
-          WorkspaceTile(
-            id: 'uw_starter_artwork',
-            type: WorkspaceModuleType.artwork,
-            col: 0,
-            row: 0,
-            colSpan: 8,
-            rowSpan: 8,
-          ),
-          WorkspaceTile(
-            id: 'uw_starter_transport',
-            type: WorkspaceModuleType.transport,
-            col: 8,
-            row: 2,
-            colSpan: 8,
-            rowSpan: 4,
+            config: <String, dynamic>{'showBorder': false},
           ),
         ],
       ),
@@ -2261,45 +1482,6 @@ List<WorkspaceTile> _immersivePresetTiles(WorkspaceAspectBucket bucket) {
           config: queueBtnCfg,
         ),
       ];
-    case WorkspaceAspectBucket.square:
-      return const <WorkspaceTile>[
-        WorkspaceTile(
-          id: 'sq_imm_artwork',
-          type: WorkspaceModuleType.artwork,
-          col: 0,
-          row: 0,
-          colSpan: 8,
-          rowSpan: 6,
-          config: transparentCfg,
-        ),
-        WorkspaceTile(
-          id: 'sq_imm_transport',
-          type: WorkspaceModuleType.transport,
-          col: 0,
-          row: 6,
-          colSpan: 8,
-          rowSpan: 3,
-          config: transparentCfg,
-        ),
-        WorkspaceTile(
-          id: 'sq_imm_btn_lyrics',
-          type: WorkspaceModuleType.layoutSwitch,
-          col: 0,
-          row: 9,
-          colSpan: 4,
-          rowSpan: 1,
-          config: lyricsBtnCfg,
-        ),
-        WorkspaceTile(
-          id: 'sq_imm_btn_queue',
-          type: WorkspaceModuleType.layoutSwitch,
-          col: 4,
-          row: 9,
-          colSpan: 4,
-          rowSpan: 1,
-          config: queueBtnCfg,
-        ),
-      ];
     case WorkspaceAspectBucket.landscape:
       return const <WorkspaceTile>[
         WorkspaceTile(
@@ -2333,45 +1515,6 @@ List<WorkspaceTile> _immersivePresetTiles(WorkspaceAspectBucket bucket) {
           id: 'l_imm_btn_queue',
           type: WorkspaceModuleType.layoutSwitch,
           col: 9,
-          row: 6,
-          colSpan: 3,
-          rowSpan: 1,
-          config: queueBtnCfg,
-        ),
-      ];
-    case WorkspaceAspectBucket.ultrawide:
-      return const <WorkspaceTile>[
-        WorkspaceTile(
-          id: 'uw_imm_artwork',
-          type: WorkspaceModuleType.artwork,
-          col: 1,
-          row: 0,
-          colSpan: 6,
-          rowSpan: 8,
-          config: transparentCfg,
-        ),
-        WorkspaceTile(
-          id: 'uw_imm_transport',
-          type: WorkspaceModuleType.transport,
-          col: 8,
-          row: 1,
-          colSpan: 7,
-          rowSpan: 4,
-          config: transparentCfg,
-        ),
-        WorkspaceTile(
-          id: 'uw_imm_btn_lyrics',
-          type: WorkspaceModuleType.layoutSwitch,
-          col: 8,
-          row: 6,
-          colSpan: 3,
-          rowSpan: 1,
-          config: lyricsBtnCfg,
-        ),
-        WorkspaceTile(
-          id: 'uw_imm_btn_queue',
-          type: WorkspaceModuleType.layoutSwitch,
-          col: 12,
           row: 6,
           colSpan: 3,
           rowSpan: 1,
@@ -2443,41 +1586,6 @@ List<WorkspaceTile> _dockedSpecsPresetTiles(WorkspaceAspectBucket bucket) {
           config: queueBtnCfg,
         ),
       ];
-    case WorkspaceAspectBucket.square:
-      return const <WorkspaceTile>[
-        WorkspaceTile(
-          id: 'sq_docked_artwork',
-          type: WorkspaceModuleType.artwork,
-          col: 0,
-          row: 0,
-          colSpan: 4,
-          rowSpan: 5,
-        ),
-        WorkspaceTile(
-          id: 'sq_docked_queue',
-          type: WorkspaceModuleType.queue,
-          col: 4,
-          row: 0,
-          colSpan: 4,
-          rowSpan: 5,
-        ),
-        WorkspaceTile(
-          id: 'sq_docked_specs',
-          type: WorkspaceModuleType.audioSpecs,
-          col: 0,
-          row: 5,
-          colSpan: 8,
-          rowSpan: 2,
-        ),
-        WorkspaceTile(
-          id: 'sq_docked_transport',
-          type: WorkspaceModuleType.transport,
-          col: 0,
-          row: 7,
-          colSpan: 8,
-          rowSpan: 3,
-        ),
-      ];
     case WorkspaceAspectBucket.landscape:
       return const <WorkspaceTile>[
         WorkspaceTile(
@@ -2521,55 +1629,12 @@ List<WorkspaceTile> _dockedSpecsPresetTiles(WorkspaceAspectBucket bucket) {
           rowSpan: 8,
         ),
       ];
-    case WorkspaceAspectBucket.ultrawide:
-      return const <WorkspaceTile>[
-        WorkspaceTile(
-          id: 'uw_docked_artwork',
-          type: WorkspaceModuleType.artwork,
-          col: 0,
-          row: 0,
-          colSpan: 5,
-          rowSpan: 4,
-        ),
-        WorkspaceTile(
-          id: 'uw_docked_specs',
-          type: WorkspaceModuleType.audioSpecs,
-          col: 0,
-          row: 4,
-          colSpan: 5,
-          rowSpan: 2,
-        ),
-        WorkspaceTile(
-          id: 'uw_docked_lyrics',
-          type: WorkspaceModuleType.lyrics,
-          col: 5,
-          row: 0,
-          colSpan: 5,
-          rowSpan: 6,
-        ),
-        WorkspaceTile(
-          id: 'uw_docked_transport',
-          type: WorkspaceModuleType.transport,
-          col: 0,
-          row: 6,
-          colSpan: 10,
-          rowSpan: 2,
-        ),
-        WorkspaceTile(
-          id: 'uw_docked_queue',
-          type: WorkspaceModuleType.queue,
-          col: 10,
-          row: 0,
-          colSpan: 6,
-          rowSpan: 8,
-        ),
-      ];
   }
 }
 
 /// Returns the pre-installed starter layouts seeded as ordinary editable
-/// [SavedPlayerLayoutPreset]s with stable `saved:preset_*` IDs across all 4
-/// aspect buckets.
+/// [SavedPlayerLayoutPreset]s with stable `saved:preset_*` IDs across
+/// portrait and landscape buckets, all using transparent borderless tiles.
 List<SavedPlayerLayoutPreset> defaultSeededPlayerLayoutPresets() {
   Map<WorkspaceAspectBucket, WorkspaceBucketLayout> bucketsForPreset(
     WorkspacePreset preset,
@@ -2587,7 +1652,7 @@ List<SavedPlayerLayoutPreset> defaultSeededPlayerLayoutPresets() {
       for (final bucket in WorkspaceAspectBucket.values)
         bucket: WorkspaceBucketLayout(
           preset: WorkspacePreset.custom,
-          tiles: List<WorkspaceTile>.unmodifiable(builder(bucket)),
+          tiles: _transparentBorderlessTiles(builder(bucket)),
         ),
     },
   );
@@ -2610,13 +1675,16 @@ List<SavedPlayerLayoutPreset> defaultSeededPlayerLayoutPresets() {
       style: const WorkspaceStyleConfig(
         bgMode: WorkspaceBgMode.ambientGradient,
         accentMode: WorkspaceAccentMode.coverDominant,
-        surfaceMode: WorkspaceSurfaceMode.coverTinted,
+        surfaceMode: WorkspaceSurfaceMode.transparent,
       ),
     ),
     SavedPlayerLayoutPreset(
       id: 'saved:preset_foobar_studio',
       name: 'Studio',
       layoutsByBucket: bucketsForPreset(WorkspacePreset.foobarStudio),
+      style: const WorkspaceStyleConfig(
+        surfaceMode: WorkspaceSurfaceMode.transparent,
+      ),
     ),
     SavedPlayerLayoutPreset(
       id: 'saved:preset_streamline',
@@ -2625,7 +1693,7 @@ List<SavedPlayerLayoutPreset> defaultSeededPlayerLayoutPresets() {
       style: const WorkspaceStyleConfig(
         bgMode: WorkspaceBgMode.coverDominant,
         accentMode: WorkspaceAccentMode.coverDominant,
-        surfaceMode: WorkspaceSurfaceMode.coverTinted,
+        surfaceMode: WorkspaceSurfaceMode.transparent,
       ),
     ),
     SavedPlayerLayoutPreset(
@@ -2635,12 +1703,16 @@ List<SavedPlayerLayoutPreset> defaultSeededPlayerLayoutPresets() {
       style: const WorkspaceStyleConfig(
         bgMode: WorkspaceBgMode.ambientGradient,
         accentMode: WorkspaceAccentMode.coverDominant,
+        surfaceMode: WorkspaceSurfaceMode.transparent,
       ),
     ),
     SavedPlayerLayoutPreset(
       id: 'saved:preset_deck',
       name: 'Deck',
       layoutsByBucket: bucketsForPreset(WorkspacePreset.deck),
+      style: const WorkspaceStyleConfig(
+        surfaceMode: WorkspaceSurfaceMode.transparent,
+      ),
     ),
     SavedPlayerLayoutPreset(
       id: 'saved:preset_lyrics_focus',
@@ -2649,6 +1721,7 @@ List<SavedPlayerLayoutPreset> defaultSeededPlayerLayoutPresets() {
       style: const WorkspaceStyleConfig(
         bgMode: WorkspaceBgMode.ambientBlur,
         accentMode: WorkspaceAccentMode.coverDominant,
+        surfaceMode: WorkspaceSurfaceMode.transparent,
       ),
     ),
     SavedPlayerLayoutPreset(
@@ -2657,12 +1730,16 @@ List<SavedPlayerLayoutPreset> defaultSeededPlayerLayoutPresets() {
       layoutsByBucket: bucketsForPreset(WorkspacePreset.minimal),
       style: const WorkspaceStyleConfig(
         bgMode: WorkspaceBgMode.ambientBlur,
+        surfaceMode: WorkspaceSurfaceMode.transparent,
       ),
     ),
     SavedPlayerLayoutPreset(
       id: 'saved:preset_audio_engineer',
       name: 'Audio Engineer',
       layoutsByBucket: bucketsForPreset(WorkspacePreset.audioEngineer),
+      style: const WorkspaceStyleConfig(
+        surfaceMode: WorkspaceSurfaceMode.transparent,
+      ),
     ),
     SavedPlayerLayoutPreset(
       id: 'saved:preset_sub_lyrics',
@@ -2671,12 +1748,16 @@ List<SavedPlayerLayoutPreset> defaultSeededPlayerLayoutPresets() {
       style: const WorkspaceStyleConfig(
         bgMode: WorkspaceBgMode.ambientBlur,
         accentMode: WorkspaceAccentMode.coverDominant,
+        surfaceMode: WorkspaceSurfaceMode.transparent,
       ),
     ),
     SavedPlayerLayoutPreset(
       id: 'saved:preset_queue_view',
       name: '_Queue',
       layoutsByBucket: bucketsFromBuilder(_queueViewSubLayoutTiles),
+      style: const WorkspaceStyleConfig(
+        surfaceMode: WorkspaceSurfaceMode.transparent,
+      ),
     ),
   ]);
 }
@@ -3339,6 +2420,22 @@ class SavedPlayerLayoutPreset {
           bucketsMap[bucket] = parsed.copyWith(preset: WorkspacePreset.custom);
         }
       }
+      // Backward compatibility: if a legacy preset only stored `ultrawide` or
+      // `square` without `landscape`, fall back to it for `landscape`.
+      if (!bucketsMap.containsKey(WorkspaceAspectBucket.landscape)) {
+        final legacyEntry = rawBuckets['ultrawide'] ?? rawBuckets['square'];
+        if (legacyEntry is Map<String, dynamic>) {
+          final parsed = WorkspaceBucketLayout.fromJsonMap(
+            legacyEntry,
+            bucket: WorkspaceAspectBucket.landscape,
+          );
+          if (parsed != null) {
+            bucketsMap[WorkspaceAspectBucket.landscape] = parsed.copyWith(
+              preset: WorkspacePreset.custom,
+            );
+          }
+        }
+      }
     }
     if (bucketsMap.isEmpty) return null;
     for (final bucket in WorkspaceAspectBucket.values) {
@@ -3845,6 +2942,7 @@ WorkspaceLayoutState? decodeLayoutsByAspectJson(String raw) {
       seededDefaultsVersion: seededDefaultsVersion,
     );
     var parsedAny = false;
+    var parsedLandscape = false;
     for (final bucket in WorkspaceAspectBucket.values) {
       final entry = decoded[bucket.id];
       if (entry is! Map<String, dynamic>) continue;
@@ -3852,6 +2950,26 @@ WorkspaceLayoutState? decodeLayoutsByAspectJson(String raw) {
       if (layout != null) {
         state = state.withBucketLayout(bucket, layout, loaded: true);
         parsedAny = true;
+        if (bucket == WorkspaceAspectBucket.landscape) {
+          parsedLandscape = true;
+        }
+      }
+    }
+    if (!parsedLandscape) {
+      final legacyEntry = decoded['ultrawide'] ?? decoded['square'];
+      if (legacyEntry is Map<String, dynamic>) {
+        final layout = WorkspaceBucketLayout.fromJsonMap(
+          legacyEntry,
+          bucket: WorkspaceAspectBucket.landscape,
+        );
+        if (layout != null) {
+          state = state.withBucketLayout(
+            WorkspaceAspectBucket.landscape,
+            layout,
+            loaded: true,
+          );
+          parsedAny = true;
+        }
       }
     }
     final rawSaved = decoded['savedPresets'];
@@ -3948,38 +3066,67 @@ class WorkspaceLayoutNotifier extends Notifier<WorkspaceLayoutState> {
       );
     }
 
-    // Upgrading from v1 (v0.0.31) -> v2:
-    // 1. If `saved:preset_lyrics_focus` is still named `_Lyrics`, rename it
-    //    back to `Lyrics Focus` so it becomes a primary layout again and frees
-    //    the `_Lyrics` name for the dedicated `saved:preset_sub_lyrics` sub-layout.
-    final lyricsFocusIdx = merged.indexWhere(
-      (p) => p.id == 'saved:preset_lyrics_focus',
-    );
-    if (lyricsFocusIdx >= 0 &&
-        merged[lyricsFocusIdx].name.trim().toLowerCase() == '_lyrics') {
-      final hasLyricsFocusName = merged.any(
-        (p) => p.name.trim().toLowerCase() == 'lyrics focus',
+    if (parsed.seededDefaultsVersion < 2) {
+      // Upgrading from v1 (v0.0.31) -> v2:
+      // 1. If `saved:preset_lyrics_focus` is still named `_Lyrics`, rename it
+      //    back to `Lyrics Focus` so it becomes a primary layout again and frees
+      //    the `_Lyrics` name for the dedicated `saved:preset_sub_lyrics` sub-layout.
+      final lyricsFocusIdx = merged.indexWhere(
+        (p) => p.id == 'saved:preset_lyrics_focus',
       );
-      if (!hasLyricsFocusName) {
-        merged[lyricsFocusIdx] = merged[lyricsFocusIdx].copyWith(
-          name: 'Lyrics Focus',
+      if (lyricsFocusIdx >= 0 &&
+          merged[lyricsFocusIdx].name.trim().toLowerCase() == '_lyrics') {
+        final hasLyricsFocusName = merged.any(
+          (p) => p.name.trim().toLowerCase() == 'lyrics focus',
         );
+        if (!hasLyricsFocusName) {
+          merged[lyricsFocusIdx] = merged[lyricsFocusIdx].copyWith(
+            name: 'Lyrics Focus',
+          );
+        }
+      }
+
+      // 2. Merge ONLY the newly restored v2 defaults — never re-add v1 defaults
+      //    that the user intentionally deleted.
+      final existingIds = merged.map((p) => p.id).toSet();
+      final existingNames = merged.map((p) => p.name.toLowerCase()).toSet();
+      for (final preset in allDefaults) {
+        if (!_v2RestoredDefaultIds.contains(preset.id)) continue;
+        if (existingIds.contains(preset.id) ||
+            existingNames.contains(preset.name.toLowerCase())) {
+          continue;
+        }
+        merged.add(preset);
+        existingIds.add(preset.id);
+        existingNames.add(preset.name.toLowerCase());
       }
     }
 
-    // 2. Merge ONLY the newly restored v2 defaults — never re-add v1 defaults
-    //    that the user intentionally deleted.
-    final existingIds = merged.map((p) => p.id).toSet();
-    final existingNames = merged.map((p) => p.name.toLowerCase()).toSet();
-    for (final preset in allDefaults) {
-      if (!_v2RestoredDefaultIds.contains(preset.id)) continue;
-      if (existingIds.contains(preset.id) ||
-          existingNames.contains(preset.name.toLowerCase())) {
-        continue;
+    if (parsed.seededDefaultsVersion < 3) {
+      // Upgrading from v2 -> v3:
+      // Refresh pre-installed default presets to use transparent borderless
+      // tiles so they float cleanly over the layout background without
+      // clobbering user-created presets or custom tile arrangements.
+      final defaultIds = allDefaults.map((p) => p.id).toSet();
+      for (var i = 0; i < merged.length; i++) {
+        final preset = merged[i];
+        if (!defaultIds.contains(preset.id)) continue;
+        final nextBuckets = <WorkspaceAspectBucket, WorkspaceBucketLayout>{
+          for (final bucket in WorkspaceAspectBucket.values)
+            bucket: preset.layoutFor(bucket).copyWith(
+              tiles: _transparentBorderlessTiles(preset.layoutFor(bucket).tiles),
+            ),
+        };
+        merged[i] = preset.copyWith(
+          layoutsByBucket:
+              Map<WorkspaceAspectBucket, WorkspaceBucketLayout>.unmodifiable(
+                nextBuckets,
+              ),
+          style: preset.style.copyWith(
+            surfaceMode: WorkspaceSurfaceMode.transparent,
+          ),
+        );
       }
-      merged.add(preset);
-      existingIds.add(preset.id);
-      existingNames.add(preset.name.toLowerCase());
     }
 
     return (

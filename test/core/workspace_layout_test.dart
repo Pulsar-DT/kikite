@@ -14,34 +14,54 @@ import '../helpers/fake_player_service.dart';
 
 void main() {
   group('WorkspaceAspectBucket', () {
-    test('classifies portrait, square, landscape, and ultrawide sizes', () {
+    test('classifies portrait and landscape sizes without switching across windowed/maximized desktop', () {
+      expect(
+        WorkspaceAspectBucket.values,
+        equals([WorkspaceAspectBucket.portrait, WorkspaceAspectBucket.landscape]),
+      );
+
+      // Portrait (height > width)
       expect(
         WorkspaceAspectBucket.fromSize(390, 844),
+        WorkspaceAspectBucket.portrait,
+      );
+      expect(
+        WorkspaceAspectBucket.fromSize(768, 1024),
         WorkspaceAspectBucket.portrait,
       );
       expect(WorkspaceAspectBucket.portrait.cols, 6);
       expect(WorkspaceAspectBucket.portrait.rows, 12);
 
+      // Landscape (width >= height): square-ish windowed, standard, and ultrawide all stay landscape
       expect(
         WorkspaceAspectBucket.fromSize(900, 850),
-        WorkspaceAspectBucket.square,
+        WorkspaceAspectBucket.landscape,
       );
-      expect(WorkspaceAspectBucket.square.cols, 8);
-      expect(WorkspaceAspectBucket.square.rows, 10);
-
+      expect(
+        WorkspaceAspectBucket.fromSize(1000, 1000),
+        WorkspaceAspectBucket.landscape,
+      );
       expect(
         WorkspaceAspectBucket.fromSize(1280, 720),
+        WorkspaceAspectBucket.landscape,
+      );
+      expect(
+        WorkspaceAspectBucket.fromSize(2560, 1080),
         WorkspaceAspectBucket.landscape,
       );
       expect(WorkspaceAspectBucket.landscape.cols, 12);
       expect(WorkspaceAspectBucket.landscape.rows, 8);
 
+      // Legacy bucket IDs map cleanly without returning null.
       expect(
-        WorkspaceAspectBucket.fromSize(2560, 1080),
-        WorkspaceAspectBucket.ultrawide,
+        WorkspaceAspectBucket.fromId('square'),
+        WorkspaceAspectBucket.landscape,
       );
-      expect(WorkspaceAspectBucket.ultrawide.cols, 16);
-      expect(WorkspaceAspectBucket.ultrawide.rows, 8);
+      expect(
+        WorkspaceAspectBucket.fromId('ultrawide'),
+        WorkspaceAspectBucket.landscape,
+      );
+      expect(WorkspaceAspectBucket.fromId('unknown'), isNull);
     });
   });
 
@@ -692,16 +712,19 @@ void main() {
 
         final byId = {for (final p in seeded) p.id: p};
         expect(byId['saved:preset_immersive']!.style.bgMode, WorkspaceBgMode.ambientBlur);
-        expect(byId['saved:preset_immersive']!.style.surfaceMode, WorkspaceSurfaceMode.transparent);
         expect(byId['saved:preset_immersive']!.style.accentMode, WorkspaceAccentMode.coverDominant);
         expect(byId['saved:preset_docked_specs']!.style.bgMode, WorkspaceBgMode.ambientGradient);
-        expect(byId['saved:preset_docked_specs']!.style.surfaceMode, WorkspaceSurfaceMode.coverTinted);
         expect(byId['saved:preset_lyrics_focus']!.style.bgMode, WorkspaceBgMode.ambientBlur);
         expect(byId['saved:preset_streamline']!.style.bgMode, WorkspaceBgMode.coverDominant);
         expect(byId['saved:preset_pocket']!.style.bgMode, WorkspaceBgMode.ambientGradient);
         expect(byId['saved:preset_minimal']!.style.bgMode, WorkspaceBgMode.ambientBlur);
 
         for (final preset in seeded) {
+          expect(
+            preset.style.surfaceMode,
+            WorkspaceSurfaceMode.transparent,
+            reason: '${preset.id} must use transparent surface mode',
+          );
           for (final bucket in WorkspaceAspectBucket.values) {
             final layout = preset.layoutsByBucket[bucket];
             expect(
@@ -713,6 +736,17 @@ void main() {
             expect(tiles, isNotEmpty);
             for (var i = 0; i < tiles.length; i++) {
               final a = tiles[i];
+              expect(
+                a.showBorder,
+                isFalse,
+                reason: '${preset.id}/${bucket.id} tile ${a.id} must be borderless',
+              );
+              expect(
+                a.backgroundStyle,
+                'default',
+                reason:
+                    '${preset.id}/${bucket.id} tile ${a.id} must inherit preset transparent surface',
+              );
               expect(
                 a.isWithinBounds(cols: bucket.cols, rows: bucket.rows),
                 isTrue,
@@ -1323,10 +1357,145 @@ void main() {
         expect(migrated.savedPresetById('saved:preset_foobar_studio'), isNull);
         expect(migrated.savedPresetById('saved:preset_minimal'), isNull);
 
-        // Existing v1 presets kept intact.
-        expect(migrated.savedPresetById('saved:preset_pocket'), isNotNull);
+        // Existing v1 presets kept intact and upgraded to v3 transparent borderless defaults.
+        final pocket = migrated.savedPresetById('saved:preset_pocket');
+        expect(pocket, isNotNull);
+        expect(pocket!.style.surfaceMode, WorkspaceSurfaceMode.transparent);
+        expect(
+          pocket.layoutFor(WorkspaceAspectBucket.landscape).tiles.every(
+            (t) => !t.showBorder && t.backgroundStyle == 'default',
+          ),
+          isTrue,
+        );
         expect(migrated.savedPresetById('saved:preset_queue_view'), isNotNull);
       },
     );
+
+    test(
+      'v2 -> v3 migration makes default presets transparent borderless without modifying custom user presets',
+      () async {
+        final db = AppDatabase(NativeDatabase.memory());
+        addTearDown(db.close);
+
+        final opaqueBuckets = <WorkspaceAspectBucket, WorkspaceBucketLayout>{
+          WorkspaceAspectBucket.portrait: const WorkspaceBucketLayout(
+            preset: WorkspacePreset.custom,
+            tiles: <WorkspaceTile>[
+              WorkspaceTile(
+                id: 'p_tile',
+                type: WorkspaceModuleType.artwork,
+                col: 0,
+                row: 0,
+                colSpan: 6,
+                rowSpan: 6,
+                config: <String, dynamic>{'bgStyle': 'translucent'},
+              ),
+            ],
+          ),
+          WorkspaceAspectBucket.landscape: const WorkspaceBucketLayout(
+            preset: WorkspacePreset.custom,
+            tiles: <WorkspaceTile>[
+              WorkspaceTile(
+                id: 'l_tile',
+                type: WorkspaceModuleType.artwork,
+                col: 0,
+                row: 0,
+                colSpan: 6,
+                rowSpan: 6,
+                config: <String, dynamic>{'bgStyle': 'solid'},
+              ),
+            ],
+          ),
+        };
+
+        final v2State = WorkspaceLayoutState(
+          layoutsByBucket: opaqueBuckets,
+          savedPresets: <SavedPlayerLayoutPreset>[
+            SavedPlayerLayoutPreset(
+              id: 'saved:preset_docked_specs',
+              name: 'Docked + Specs',
+              layoutsByBucket: opaqueBuckets,
+              style: const WorkspaceStyleConfig(
+                bgMode: WorkspaceBgMode.ambientGradient,
+                surfaceMode: WorkspaceSurfaceMode.coverTinted,
+              ),
+            ),
+            SavedPlayerLayoutPreset(
+              id: 'saved:my_custom_layout',
+              name: 'My Custom Layout',
+              layoutsByBucket: opaqueBuckets,
+              style: const WorkspaceStyleConfig(
+                surfaceMode: WorkspaceSurfaceMode.theme,
+              ),
+            ),
+          ],
+          loaded: true,
+          seededDefaults: true,
+          seededDefaultsVersion: 2,
+        );
+        await db.setSetting(
+          kWorkspaceLayoutsByAspectKey,
+          encodeLayoutsByAspectJson(v2State),
+        );
+
+        final container = ProviderContainer(
+          overrides: [appDatabaseProvider.overrideWithValue(db)],
+        );
+        addTearDown(container.dispose);
+
+        container.listen(workspaceLayoutProvider, (_, _) {});
+        await Future<void>.delayed(const Duration(milliseconds: 30));
+
+        final migrated = container.read(workspaceLayoutProvider);
+        expect(migrated.seededDefaultsVersion, kCurrentSeededDefaultsVersion);
+
+        final docked = migrated.savedPresetById('saved:preset_docked_specs')!;
+        expect(docked.style.bgMode, WorkspaceBgMode.ambientGradient);
+        expect(docked.style.surfaceMode, WorkspaceSurfaceMode.transparent);
+        expect(
+          docked.layoutFor(WorkspaceAspectBucket.landscape).tiles.single.showBorder,
+          isFalse,
+        );
+        expect(
+          docked.layoutFor(WorkspaceAspectBucket.landscape).tiles.single.backgroundStyle,
+          'default',
+        );
+
+        // User-created custom preset must remain untouched.
+        final custom = migrated.savedPresetById('saved:my_custom_layout')!;
+        expect(custom.style.surfaceMode, WorkspaceSurfaceMode.theme);
+        expect(
+          custom.layoutFor(WorkspaceAspectBucket.landscape).tiles.single.showBorder,
+          isTrue,
+        );
+        expect(
+          custom.layoutFor(WorkspaceAspectBucket.landscape).tiles.single.backgroundStyle,
+          'solid',
+        );
+      },
+    );
+
+    test('decodeLayoutsByAspectJson gracefully reads legacy 4-bucket JSON', () {
+      const legacyJson = '''
+{
+  "portrait": {"preset": "custom", "tiles": [{"id": "p1", "type": "artwork", "col": 0, "row": 0, "colSpan": 6, "rowSpan": 6}]},
+  "square": {"preset": "custom", "tiles": [{"id": "sq1", "type": "artwork", "col": 0, "row": 0, "colSpan": 8, "rowSpan": 6}]},
+  "ultrawide": {"preset": "custom", "tiles": [{"id": "uw1", "type": "artwork", "col": 0, "row": 0, "colSpan": 16, "rowSpan": 8}]},
+  "seededDefaults": true,
+  "seededDefaultsVersion": 2
+}
+''';
+      final decoded = decodeLayoutsByAspectJson(legacyJson);
+      expect(decoded, isNotNull);
+      expect(
+        decoded!.layoutFor(WorkspaceAspectBucket.portrait).tiles.single.id,
+        'p1',
+      );
+      // Missing landscape fell back cleanly to legacy ultrawide, clamped to 12x8.
+      final landTile =
+          decoded.layoutFor(WorkspaceAspectBucket.landscape).tiles.single;
+      expect(landTile.id, 'uw1');
+      expect(landTile.colSpan, lessThanOrEqualTo(12));
+    });
   });
 }

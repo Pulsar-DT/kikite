@@ -83,10 +83,12 @@ void main() {
       expect(find.byType(DropdownButtonFormField<String>), findsNothing);
       expect(find.text('Custom'), findsNothing);
 
-      // Aspect ratio switcher pills are present.
-      for (final ratio in const ['9:16', '3:4', '16:9', '21:9']) {
+      // Aspect ratio switcher pills are present for Portrait (9:16) and Landscape (16:9) only.
+      for (final ratio in const ['9:16', '16:9']) {
         expect(find.text(ratio), findsOneWidget);
       }
+      expect(find.text('3:4'), findsNothing);
+      expect(find.text('21:9'), findsNothing);
 
       // Visual wireframe previews rendered for every seeded preset (9 primary + 2 sub = 11).
       expect(find.byType(LayoutWireframePreview), findsNWidgets(11));
@@ -260,7 +262,7 @@ void main() {
   );
 
   testWidgets(
-    'LayoutWireframePreview paints cleanly for all 4 aspect buckets',
+    'LayoutWireframePreview paints cleanly for both portrait and landscape buckets',
     (tester) async {
       await tester.pumpWidget(
         MaterialApp(
@@ -300,7 +302,10 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      expect(find.byType(LayoutWireframePreview), findsNWidgets(5));
+      expect(
+        find.byType(LayoutWireframePreview),
+        findsNWidgets(WorkspaceAspectBucket.values.length + 1),
+      );
       expect(find.byType(CustomPaint), findsWidgets);
       expect(tester.takeException(), isNull);
     },

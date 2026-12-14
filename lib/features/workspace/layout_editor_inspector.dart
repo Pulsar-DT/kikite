@@ -36,18 +36,14 @@ Color? parseTileHexColor(String? raw) {
 
 /// Short human-friendly name for each [WorkspaceAspectBucket] in the editor.
 String editorBucketShortLabel(WorkspaceAspectBucket bucket) => switch (bucket) {
-  WorkspaceAspectBucket.portrait => 'Phone',
-  WorkspaceAspectBucket.square => 'Tablet',
-  WorkspaceAspectBucket.landscape => 'Desktop',
-  WorkspaceAspectBucket.ultrawide => 'Wide',
+  WorkspaceAspectBucket.portrait => 'Portrait',
+  WorkspaceAspectBucket.landscape => 'Landscape',
 };
 
 /// Icon representing each [WorkspaceAspectBucket] in the editor.
 IconData editorBucketIcon(WorkspaceAspectBucket bucket) => switch (bucket) {
   WorkspaceAspectBucket.portrait => LucideIcons.smartphone,
-  WorkspaceAspectBucket.square => LucideIcons.tablet,
   WorkspaceAspectBucket.landscape => LucideIcons.monitor,
-  WorkspaceAspectBucket.ultrawide => LucideIcons.tv,
 };
 
 /// Canonical reference viewport size used when previewing a bucket whose aspect
@@ -55,9 +51,7 @@ IconData editorBucketIcon(WorkspaceAspectBucket bucket) => switch (bucket) {
 Size editorBucketReferenceSize(WorkspaceAspectBucket bucket) =>
     switch (bucket) {
       WorkspaceAspectBucket.portrait => const Size(390, 694),
-      WorkspaceAspectBucket.square => const Size(760, 760),
       WorkspaceAspectBucket.landscape => const Size(1280, 720),
-      WorkspaceAspectBucket.ultrawide => const Size(1680, 720),
     };
 
 /// Active tab in the desktop right-hand editor panel.
