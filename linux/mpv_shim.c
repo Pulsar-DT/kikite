@@ -21,9 +21,13 @@ int mpv_initialize(void *ctx) {
   }
 
   if (set_opt) {
+    set_opt(ctx, "config", "no");
+    set_opt(ctx, "osc", "no");
+    set_opt(ctx, "ytdl", "no");
     set_opt(ctx, "load-scripts", "no");
     set_opt(ctx, "load-select", "no");
-    set_opt(ctx, "ytdl", "no");
+    set_opt(ctx, "load-positioning", "no");
+    set_opt(ctx, "load-context-menu", "no");
     set_opt(ctx, "load-stats-overlay", "no");
     set_opt(ctx, "load-console", "no");
     set_opt(ctx, "load-auto-profiles", "no");
