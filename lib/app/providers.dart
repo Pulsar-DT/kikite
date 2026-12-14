@@ -2988,8 +2988,19 @@ Future<AmbiencePalette?> _extractTrackAmbience(Ref ref, Track track) async {
   final first = await extractor.extract(url, NetworkImage(url), imageUrl: url);
   if (first != null) return first;
   // Retry once after a short delay if the cover art load failed transiently or
-  // timed out on a slow connection, so the player UI still picks up the color.
-  await Future<void>.delayed(const Duration(seconds: 2));
+  // timed out on a slow connection, cancelling cleanly if disposed/skipped.
+  var disposed = false;
+  final retryCompleter = Completer<void>();
+  final retryTimer = Timer(const Duration(seconds: 2), () {
+    if (!retryCompleter.isCompleted) retryCompleter.complete();
+  });
+  ref.onDispose(() {
+    disposed = true;
+    retryTimer.cancel();
+    if (!retryCompleter.isCompleted) retryCompleter.complete();
+  });
+  await retryCompleter.future;
+  if (disposed) return null;
   return extractor.extract(url, NetworkImage(url), imageUrl: url);
 }
 
