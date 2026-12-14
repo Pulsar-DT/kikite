@@ -437,7 +437,6 @@ class _KikiteAppState extends ConsumerState<KikiteApp> {
       scrollBehavior: const MaterialScrollBehavior().copyWith(
         dragDevices: const {
           PointerDeviceKind.touch,
-          PointerDeviceKind.mouse,
           PointerDeviceKind.trackpad,
           PointerDeviceKind.stylus,
           PointerDeviceKind.unknown,

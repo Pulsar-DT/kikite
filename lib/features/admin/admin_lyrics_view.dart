@@ -606,9 +606,10 @@ class _TraceResultView extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final c = context.colors;
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
+    return SelectionArea(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
         Text(
           '${trace.title} — ${trace.artist}',
           style: TextStyle(
@@ -706,6 +707,7 @@ class _TraceResultView extends StatelessWidget {
               ),
             ),
       ],
+      ),
     );
   }
 }
