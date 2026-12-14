@@ -1,5 +1,5 @@
 <div align="center">
-  <img src="assets/icons/kikite.png" alt="Kikite" width="84" height="84" />
+  <img src="assets/icons/kikite-github-icon.svg" alt="Kikite" width="84" height="84" />
   <h1>Kikite</h1>
   <p><strong>A unified, cross-platform OpenSubsonic music player built with Flutter — designed for desktop, mobile, foldables, web, and the car, and the official companion frontend for <a href="https://github.com/RapidFuge/onzoku">Onzoku</a>.</strong></p>
 
@@ -34,8 +34,18 @@
 <table>
   <tr>
     <td width="50%">
-      <img src="docs/images/modular-sessions.jpg" alt="Modular Customizable Workspace & Federated Listen-Along Sessions" width="100%" />
-      <p align="center"><sub><strong>Modular Workspace &amp; Federated Sessions</strong> — Rearrangeable grid-snapped desktop panels saved per aspect ratio, plus real-time multi-device &amp; cross-server listen-along sessions with adaptive RTT-scheduled sync.</sub></p>
+      <img src="docs/images/player-layouts.jpg" alt="Built-in Player Layout Presets across Desktop & Mobile" width="100%" />
+      <p align="center"><sub><strong>Built-In Player Layout Presets</strong> — Switch seamlessly between <code>Streamline</code>, <code>Pocket</code>, <code>Deck</code>, <code>Immersive</code>, <code>Studio</code>, and more — each tailored for <code>9:16</code>, <code>1:1</code>, <code>16:9</code>, and <code>21:9</code> displays with a pull-out Up Next queue drawer.</sub></p>
+    </td>
+    <td width="50%">
+      <img src="docs/images/layout-editor.jpg" alt="Visual Player Layout Editor in Settings" width="100%" />
+      <p align="center"><sub><strong>Visual Player Layout Editor</strong> — Customize tiles, per-tile colors &amp; styles, composable Layout Switch &amp; Back buttons, <code>_</code>-prefixed sub-layouts, named CRUD presets synced to your account, and cycle-safe Base64 clipboard sharing.</sub></p>
+    </td>
+  </tr>
+  <tr>
+    <td width="50%">
+      <img src="docs/images/modular-sessions.jpg" alt="Federated Listen-Along Sessions & Live Synced Queue" width="100%" />
+      <p align="center"><sub><strong>Federated Listen-Along Sessions</strong> — Real-time multi-device &amp; cross-server listen-along sessions with NTP clock offset estimation, adaptive RTT-scheduled playback, synced queues, and Discord Join invites.</sub></p>
     </td>
     <td width="50%">
       <img src="docs/images/lyrics-editor.jpg" alt="Synced Lyrics Editor & Enhanced Now Playing" width="100%" />
@@ -82,7 +92,7 @@
 - **Streaming Uploads** — Stream single files, whole folders (preserving relative paths + `cover.jpg`/`.lrc`), and `.zip`/`.tar.*` archives directly from disk with live byte progress, cancel, and Beets album batching.
 
 ### Design, Themes & Adaptive Topologies
-- **Modular Rearrangeable Workspace** — foobar2000-inspired customizable grid workspace with resizable, draggable panels whose layouts are saved per screen aspect ratio.
+- **Unified Player Layouts & Visual Editor** — Configure your Now Playing experience in **Settings → Player Layout** with built-in presets (`Streamline`, `Pocket`, `Deck`, `Immersive`, `Docked + Specs`, `Studio`, `Lyrics Focus`, `Audio Engineer`, `Minimal`), per-tile styling (transparent/frosted/solid/accent/custom hex, borders, title overlay modes, lyrics-only view), composable **Layout Button** tiles (swap to any layout or pop back `N` levels), `_`-prefixed sub-layouts, full named preset CRUD synced to your account across devices, high-DPI aspect-ratio preview frames (`9:16`, `1:1`, `16:9`, `21:9`), cycle-safe Base64 clipboard import/export, and a pull-out Up Next queue drawer.
 - **8 Curated Multi-Tone Themes & Synced Per-User Preferences** — `Dark`, `Light`, `AMOLED`, `Midnight`, `Nordic`, `Espresso`, `Sakura`, and `Forest` palettes with 6 accent presets, dynamic cover-art ambience (`Blur`, `Gradient`, `Solid`, `None`), and automatic per-user preference sync on Onzoku while keeping hardware/device settings local.
 - **Adaptive Desktop & Mobile Settings** — Two-pane desktop settings layout and clean flat mobile settings list.
 - **Foldables & Unconventional Displays** — Native `MediaQuery.displayFeaturesOf` support for **Book mode** (hinge-aligned split panes in Expanded Player & Server Admin), **Tabletop / Flex mode** (top artwork/lyrics + bottom controls), ultra-narrow cover screens (`< 340dp`), and ultra-wide monitors (`>= 1920dp`).

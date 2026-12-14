@@ -444,4 +444,213 @@ void main() {
       },
     );
   });
+
+  group('Saved presets, base64 export/import, and per-tile config', () {
+    test('WorkspaceTile preserves per-tile config through JSON round-trip', () {
+      const tile = WorkspaceTile(
+        id: 'art_1',
+        type: WorkspaceModuleType.artwork,
+        col: 0,
+        row: 0,
+        colSpan: 4,
+        rowSpan: 4,
+        config: <String, dynamic>{
+          'bgStyle': 'custom',
+          'bgColor': '#1E2230',
+          'showBorder': false,
+          'titleStyle': 'overlay',
+        },
+      );
+      final roundTrip = WorkspaceTile.fromJson(tile.toJson(), cols: 12, rows: 8);
+      expect(roundTrip, equals(tile));
+      expect(roundTrip!.backgroundStyle, 'custom');
+      expect(roundTrip.customBgHex, '#1E2230');
+      expect(roundTrip.showBorder, isFalse);
+      expect(roundTrip.titleStyle, 'overlay');
+    });
+
+    test('Base64 preset export/import round-trips all buckets and tile config', () {
+      final customLayout = WorkspaceBucketLayout(
+        preset: WorkspacePreset.custom,
+        tiles: const <WorkspaceTile>[
+          WorkspaceTile(
+            id: 'lyr_only',
+            type: WorkspaceModuleType.lyrics,
+            col: 0,
+            row: 0,
+            colSpan: 12,
+            rowSpan: 8,
+            config: <String, dynamic>{
+              'bgStyle': 'transparent',
+              'showBorder': false,
+              'lyricsOnly': true,
+            },
+          ),
+        ],
+      );
+      final state = WorkspaceLayoutState.defaults(
+        loaded: true,
+      ).withBucketLayout(WorkspaceAspectBucket.landscape, customLayout);
+
+      final b64 = encodePlayerLayoutPresetBase64(
+        name: 'Pure Lyrics',
+        layoutsByBucket: state.layoutsByBucket,
+      );
+      expect(b64.startsWith(kPlayerLayoutBase64Prefix), isTrue);
+
+      final decoded = decodePlayerLayoutPresetBase64(b64);
+      expect(decoded, isNotNull);
+      expect(decoded!.name, 'Pure Lyrics');
+      final land = decoded.layoutFor(WorkspaceAspectBucket.landscape);
+      expect(land.tiles.length, 1);
+      expect(land.tiles.first.lyricsOnly, isTrue);
+      expect(land.tiles.first.backgroundStyle, 'transparent');
+      expect(land.tiles.first.showBorder, isFalse);
+
+      // Also works without the kikite-layout:v1: prefix.
+      final rawB64 = b64.substring(kPlayerLayoutBase64Prefix.length);
+      expect(decodePlayerLayoutPresetBase64(rawB64)?.name, 'Pure Lyrics');
+
+      // Rejects garbage gracefully.
+      expect(decodePlayerLayoutPresetBase64('not-valid!!!'), isNull);
+    });
+
+    test('Saved presets persist in encodeLayoutsByAspectJson and normalize', () {
+      final preset = SavedPlayerLayoutPreset(
+        id: SavedPlayerLayoutPreset.makeSavedPresetId('My Desk'),
+        name: 'My Desk',
+        layoutsByBucket: WorkspaceLayoutState.defaults(loaded: true).layoutsByBucket,
+      );
+      final state = WorkspaceLayoutState.defaults(
+        loaded: true,
+      ).withSavedPresets([preset]);
+      final encoded = encodeLayoutsByAspectJson(state);
+      final restored = decodeLayoutsByAspectJson(encoded);
+      expect(restored, isNotNull);
+      expect(restored!.savedPresets.length, 1);
+      expect(restored.savedPresets.first.id, 'saved:my_desk');
+      expect(restored.savedPresets.first.name, 'My Desk');
+      expect(normalizeExpandedPlayerLayout('saved:my_desk'), 'saved:my_desk');
+      expect(isModularPlayerLayout('saved:my_desk'), isTrue);
+      expect(
+        playerLayoutLabel('saved:my_desk', savedPresets: restored.savedPresets),
+        'My Desk',
+      );
+    });
+
+    test('Cyclic layoutSwitch presets export/import safely without looping and deduplicate by hash', () {
+      final baseBuckets = WorkspaceLayoutState.defaults(
+        loaded: true,
+      ).layoutsByBucket;
+
+      final presetA = SavedPlayerLayoutPreset(
+        id: 'saved:view_a',
+        name: 'View A',
+        layoutsByBucket: <WorkspaceAspectBucket, WorkspaceBucketLayout>{
+          ...baseBuckets,
+          WorkspaceAspectBucket.landscape: const WorkspaceBucketLayout(
+            preset: WorkspacePreset.custom,
+            tiles: <WorkspaceTile>[
+              WorkspaceTile(
+                id: 'btn_to_b',
+                type: WorkspaceModuleType.layoutSwitch,
+                col: 0,
+                row: 0,
+                colSpan: 2,
+                rowSpan: 1,
+                config: <String, dynamic>{
+                  'targetLayout': 'saved:view_b',
+                  'buttonIcon': 'mic',
+                },
+              ),
+            ],
+          ),
+        },
+      );
+      final presetB = SavedPlayerLayoutPreset(
+        id: 'saved:view_b',
+        name: 'View B',
+        layoutsByBucket: <WorkspaceAspectBucket, WorkspaceBucketLayout>{
+          ...baseBuckets,
+          WorkspaceAspectBucket.landscape: const WorkspaceBucketLayout(
+            preset: WorkspacePreset.custom,
+            tiles: <WorkspaceTile>[
+              WorkspaceTile(
+                id: 'btn_to_a',
+                type: WorkspaceModuleType.layoutSwitch,
+                col: 0,
+                row: 0,
+                colSpan: 2,
+                rowSpan: 1,
+                config: <String, dynamic>{'targetLayout': 'saved:view_a'},
+              ),
+              WorkspaceTile(
+                id: 'btn_back_2',
+                type: WorkspaceModuleType.layoutSwitch,
+                col: 2,
+                row: 0,
+                colSpan: 2,
+                rowSpan: 1,
+                config: <String, dynamic>{
+                  'targetLayout': kLayoutSwitchBackTarget,
+                  'backSteps': 2,
+                },
+              ),
+            ],
+          ),
+        },
+      );
+
+      final b64 = encodePlayerLayoutPresetBase64(
+        name: presetA.name,
+        layoutsByBucket: presetA.layoutsByBucket,
+        rootPresetId: presetA.id,
+        allSavedPresets: [presetA, presetB],
+      );
+      final bundle = decodePlayerLayoutPresetBundleBase64(b64);
+      expect(bundle, isNotNull);
+      expect(bundle!.primary.name, 'View A');
+      expect(bundle.dependencies.length, 1);
+      expect(bundle.dependencies.first.name, 'View B');
+      final backTile = bundle.dependencies.first
+          .layoutFor(WorkspaceAspectBucket.landscape)
+          .tiles
+          .last;
+      expect(backTile.targetLayoutId, kLayoutSwitchBackTarget);
+      expect(backTile.backSteps, 2);
+    });
+
+    test('_-prefixed sub-layouts sort to the bottom and CRUD preserves IDs on rename', () {
+      final base = WorkspaceLayoutState.defaults(loaded: true).layoutsByBucket;
+      final list = <SavedPlayerLayoutPreset>[
+        SavedPlayerLayoutPreset(
+          id: 'saved:_lyrics',
+          name: '_Lyrics',
+          layoutsByBucket: base,
+        ),
+        SavedPlayerLayoutPreset(
+          id: 'saved:main',
+          name: 'Main',
+          layoutsByBucket: base,
+        ),
+        SavedPlayerLayoutPreset(
+          id: 'saved:_eq',
+          name: '_EQ',
+          layoutsByBucket: base,
+        ),
+        SavedPlayerLayoutPreset(
+          id: 'saved:desk',
+          name: 'Desk',
+          layoutsByBucket: base,
+        ),
+      ];
+      final sorted = sortSavedPlayerLayoutPresets(list);
+      expect(
+        sorted.map((p) => p.name).toList(),
+        equals(['Main', 'Desk', '_Lyrics', '_EQ']),
+      );
+      expect(isSubLayoutName('_Lyrics'), isTrue);
+      expect(isSubLayoutName('Main'), isFalse);
+    });
+  });
 }

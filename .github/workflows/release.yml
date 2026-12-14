@@ -204,6 +204,7 @@ jobs:
           cp linux/packaging/kikite.desktop "build/linux/${{ matrix.bundle_arch }}/release/bundle/kikite.desktop"
           cp linux/packaging/install-desktop.sh "build/linux/${{ matrix.bundle_arch }}/release/bundle/install-desktop.sh"
           chmod +x "build/linux/${{ matrix.bundle_arch }}/release/bundle/install-desktop.sh"
+          cp assets/icons/kikite-github-icon.svg "build/linux/${{ matrix.bundle_arch }}/release/bundle/kikite.svg"
           cp assets/icons/kikite.png "build/linux/${{ matrix.bundle_arch }}/release/bundle/kikite.png"
           tar -czf "dist/kikite-v${ver}-linux-${{ matrix.arch }}.tar.gz" -C "build/linux/${{ matrix.bundle_arch }}/release/bundle" .
           rm -rf Kikite.AppDir
@@ -217,6 +218,7 @@ jobs:
           EOF
           chmod +x Kikite.AppDir/AppRun
           cp linux/packaging/kikite.desktop Kikite.AppDir/kikite.desktop
+          cp assets/icons/kikite-github-icon.svg Kikite.AppDir/kikite.svg
           cp assets/icons/kikite.png Kikite.AppDir/kikite.png
           cp assets/icons/kikite.png Kikite.AppDir/.DirIcon
           curl -fSL -o "${{ matrix.appimagetool }}" "https://github.com/AppImage/appimagetool/releases/download/continuous/${{ matrix.appimagetool }}"

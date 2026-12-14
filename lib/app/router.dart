@@ -215,6 +215,7 @@ final routerProvider = Provider<GoRouter>((ref) {
           loc == '/onboarding' ||
           loc.startsWith('/auth') ||
           loc == '/settings' ||
+          loc == '/player-layout' ||
           loc == '/logs';
 
       if (srvState.servers.isEmpty &&
@@ -398,11 +399,6 @@ final routerProvider = Provider<GoRouter>((ref) {
             builder: (_, _) => const StatsScreen(),
           ),
           GoRoute(
-            path: '/workspace',
-            pageBuilder: (_, _) =>
-                const NoTransitionPage(child: ModularWorkspaceScreen()),
-          ),
-          GoRoute(
             path: '/share/:id',
             builder: (_, state) => PublicShareScreen(
               shareId: state.pathParameters['id']!,
@@ -471,6 +467,16 @@ final routerProvider = Provider<GoRouter>((ref) {
         parentNavigatorKey: rootNavigatorKey,
         path: '/settings',
         builder: (_, _) => const SettingsScreen(),
+      ),
+      GoRoute(
+        parentNavigatorKey: rootNavigatorKey,
+        path: '/player-layout',
+        builder: (_, _) => const ModularWorkspaceScreen(initialEditMode: true),
+      ),
+      GoRoute(
+        parentNavigatorKey: rootNavigatorKey,
+        path: '/workspace',
+        redirect: (_, _) => '/player-layout',
       ),
       GoRoute(
         parentNavigatorKey: rootNavigatorKey,

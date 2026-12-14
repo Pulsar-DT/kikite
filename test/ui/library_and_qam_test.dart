@@ -1359,7 +1359,7 @@ void main() {
         ),
       ),
     );
-    expect(find.byType(Image), findsOneWidget);
+    expect(find.byType(OnzokuBrandMark), findsOneWidget);
     expect(find.byType(Icon), findsOneWidget);
   });
 

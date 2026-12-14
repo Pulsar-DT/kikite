@@ -22,9 +22,20 @@ fi
 
 XDG_DATA_HOME="${XDG_DATA_HOME:-$HOME/.local/share}"
 APP_DIR="$XDG_DATA_HOME/applications"
+SCALABLE_ICON_DIR="$XDG_DATA_HOME/icons/hicolor/scalable/apps"
 ICON_DIR="$XDG_DATA_HOME/icons/hicolor/256x256/apps"
 
-mkdir -p "$APP_DIR" "$ICON_DIR"
+mkdir -p "$APP_DIR" "$SCALABLE_ICON_DIR" "$ICON_DIR"
+
+for candidate in \
+  "$SCRIPT_DIR/kikite.svg" \
+  "$SCRIPT_DIR/../../assets/icons/kikite-github-icon.svg"
+do
+  if [ -f "$candidate" ]; then
+    cp "$candidate" "$SCALABLE_ICON_DIR/kikite.svg"
+    break
+  fi
+done
 
 for candidate in \
   "$SCRIPT_DIR/kikite.png" \

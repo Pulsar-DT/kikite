@@ -395,8 +395,6 @@ class _AppShellState extends ConsumerState<AppShell> {
     context.go(target);
   }
 
-  bool get _isWorkspaceRoute => _path.startsWith('/workspace');
-
   bool get _isDetailRoute =>
       _path.startsWith('/album/') ||
       _path.startsWith('/artist/') ||
@@ -405,7 +403,6 @@ class _AppShellState extends ConsumerState<AppShell> {
       _path.startsWith('/share/');
 
   String get _mobileTitle {
-    if (_isWorkspaceRoute) return 'Workspace';
     if (_path.startsWith('/album/')) return 'Album';
     if (_path.startsWith('/artist/')) return 'Artist';
     if (_path.startsWith('/playlist/')) return 'Playlist';
@@ -726,7 +723,7 @@ class _AppShellState extends ConsumerState<AppShell> {
           elevation: 0,
           scrolledUnderElevation: 0,
           surfaceTintColor: Colors.transparent,
-          leading: (_isDetailRoute || _isWorkspaceRoute)
+          leading: _isDetailRoute
               ? IconButton(
                   tooltip: 'Back',
                   onPressed: () {
@@ -804,12 +801,6 @@ class _AppShellState extends ConsumerState<AppShell> {
                       context.push('/auth');
                     case 'session':
                       unawaited(showSessionsSheet(context, ref));
-                    case 'workspace':
-                      if (_isWorkspaceRoute) {
-                        context.go('/');
-                      } else {
-                        context.push('/workspace');
-                      }
                     case 'settings':
                       context.push('/settings');
                   }
@@ -849,20 +840,6 @@ class _AppShellState extends ConsumerState<AppShell> {
                         ],
                       ),
                     ),
-                  PopupMenuItem<String>(
-                    value: 'workspace',
-                    child: Row(
-                      children: [
-                        Icon(
-                          LucideIcons.layoutGrid,
-                          size: 18,
-                          color: _isWorkspaceRoute ? c.accent : null,
-                        ),
-                        const SizedBox(width: 10),
-                        Text(_isWorkspaceRoute ? 'Leave workspace' : 'Workspace'),
-                      ],
-                    ),
-                  ),
                   const PopupMenuItem<String>(
                     value: 'settings',
                     child: Row(
@@ -912,21 +889,6 @@ class _AppShellState extends ConsumerState<AppShell> {
                         : null,
                   ),
                 ),
-              IconButton(
-                tooltip: 'Workspace',
-                onPressed: () {
-                  if (_isWorkspaceRoute) {
-                    context.go('/');
-                  } else {
-                    context.push('/workspace');
-                  }
-                },
-                icon: Icon(
-                  LucideIcons.layoutGrid,
-                  size: 20,
-                  color: _isWorkspaceRoute ? c.accent : null,
-                ),
-              ),
               IconButton(
                 tooltip: 'Settings',
                 onPressed: () => context.push('/settings'),
@@ -1932,12 +1894,6 @@ class _DesktopSidebar extends ConsumerWidget {
       icon: LucideIcons.download,
       route: '/downloads',
       isSelected: (p, _) => p.startsWith('/downloads'),
-    ),
-    _DesktopNavItem(
-      label: 'Workspace',
-      icon: LucideIcons.layoutGrid,
-      route: '/workspace',
-      isSelected: (p, _) => p.startsWith('/workspace'),
     ),
   ];
 

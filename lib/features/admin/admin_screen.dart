@@ -10,6 +10,7 @@ import '../../core/api/subsonic_client.dart';
 import '../../core/api/subsonic_models.dart';
 import '../../core/theme/display_topology.dart';
 import '../../core/theme/tokens.dart';
+import '../../core/theme/widgets.dart';
 import 'admin_integrations_transcode_views.dart';
 import 'admin_logs_view.dart';
 import 'admin_lyrics_view.dart';
@@ -401,12 +402,10 @@ class _ServerAdminScreenState extends ConsumerState<ServerAdminScreen> {
           ),
           title: Row(
             children: [
-              Image.asset(
-                'assets/icons/onzoku.png',
-                width: 20,
-                height: 20,
+              OnzokuBrandMark(
+                size: 20,
                 color: c.text,
-                filterQuality: FilterQuality.medium,
+                dotColor: c.accent,
               ),
               const SizedBox(width: 8),
               const Flexible(
@@ -503,12 +502,10 @@ class _ServerAdminScreenState extends ConsumerState<ServerAdminScreen> {
                     padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
                     child: Row(
                       children: [
-                        Image.asset(
-                          'assets/icons/onzoku.png',
-                          width: 20,
-                          height: 20,
+                        OnzokuBrandMark(
+                          size: 20,
                           color: c.text,
-                          filterQuality: FilterQuality.medium,
+                          dotColor: c.accent,
                         ),
                         const SizedBox(width: 8),
                         Flexible(

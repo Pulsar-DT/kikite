@@ -1709,6 +1709,83 @@ bool get isMobilePlatform =>
     (defaultTargetPlatform == TargetPlatform.android ||
         defaultTargetPlatform == TargetPlatform.iOS);
 
+/// Pure-vector Onzoku infinity-tape mark matching `onzoku-icon.svg`.
+class OnzokuBrandMark extends StatelessWidget {
+  const OnzokuBrandMark({
+    super.key,
+    this.size = 18,
+    this.color,
+    this.dotColor,
+  });
+
+  final double size;
+  final Color? color;
+  final Color? dotColor;
+
+  @override
+  Widget build(BuildContext context) {
+    final primary = color ?? IconTheme.of(context).color ?? Colors.white;
+    return SizedBox(
+      width: size,
+      height: size,
+      child: CustomPaint(
+        painter: _OnzokuBrandPainter(
+          primary: primary,
+          dotColor: dotColor ?? primary,
+        ),
+      ),
+    );
+  }
+}
+
+class _OnzokuBrandPainter extends CustomPainter {
+  const _OnzokuBrandPainter({required this.primary, required this.dotColor});
+
+  final Color primary;
+  final Color dotColor;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final s = size.width / 64.0;
+    canvas.save();
+    canvas.scale(s, s);
+
+    final stroke = Paint()
+      ..color = primary
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 7.6
+      ..strokeCap = StrokeCap.round
+      ..strokeJoin = StrokeJoin.round;
+
+    final path = Path()
+      ..moveTo(25.36, 40.35)
+      ..arcToPoint(
+        const Offset(19.00, 21.50),
+        radius: const Radius.circular(10.5),
+        largeArc: true,
+        clockwise: true,
+      )
+      ..cubicTo(26.50, 21.50, 37.50, 42.50, 45.00, 42.50)
+      ..arcToPoint(
+        const Offset(38.64, 23.65),
+        radius: const Radius.circular(10.5),
+        largeArc: true,
+        clockwise: false,
+      );
+    canvas.drawPath(path, stroke);
+
+    final dot = Paint()..color = dotColor;
+    canvas.drawCircle(const Offset(19, 32), 3.2, dot);
+    canvas.drawCircle(const Offset(45, 32), 3.2, dot);
+
+    canvas.restore();
+  }
+
+  @override
+  bool shouldRepaint(covariant _OnzokuBrandPainter old) =>
+      old.primary != primary || old.dotColor != dotColor;
+}
+
 /// Server identity icon: Onzoku mark for Onzoku backends, generic server icon otherwise.
 class ServerBrandIcon extends StatelessWidget {
   const ServerBrandIcon({
@@ -1726,17 +1803,7 @@ class ServerBrandIcon extends StatelessWidget {
   Widget build(BuildContext context) {
     final effectiveColor = color ?? IconTheme.of(context).color;
     if (isOnzoku) {
-      return Image.asset(
-        'assets/icons/onzoku.png',
-        width: size,
-        height: size,
-        fit: BoxFit.contain,
-        filterQuality: FilterQuality.medium,
-        color: effectiveColor,
-        colorBlendMode: BlendMode.srcIn,
-        errorBuilder: (_, _, _) =>
-            Icon(LucideIcons.server, size: size, color: effectiveColor),
-      );
+      return OnzokuBrandMark(size: size, color: effectiveColor);
     }
     return Icon(LucideIcons.server, size: size, color: effectiveColor);
   }

@@ -38,6 +38,8 @@ import '../core/persistence/app_database.dart';
 import '../core/persistence/theme_bootstrap_cache.dart';
 import '../core/platform/app_icon_service.dart';
 import '../core/sessions/shared_session_controller.dart';
+import '../features/workspace/workspace_layout.dart'
+    show normalizeExpandedPlayerLayout, normalizeSecondaryPlayerLayout;
 import '../core/theme/ambience.dart';
 import '../core/theme/tokens.dart';
 import '../core/updates/update_checker.dart' hide compareSemver;
@@ -183,6 +185,7 @@ class SettingsState {
     this.rightPanelOpen = false,
     this.rightPanelWidth = 340.0,
     this.expandedPlayerLayout = 'immersive',
+    this.expandedSecondaryLayout = 'lyrics_focus',
     this.expandedShowAudioSpecs = true,
     this.expandedShowBottomBar = false,
     this.expandedShowSidePanel = true,
@@ -242,6 +245,7 @@ class SettingsState {
   final bool rightPanelOpen;
   final double rightPanelWidth;
   final String expandedPlayerLayout;
+  final String expandedSecondaryLayout;
   final bool expandedShowAudioSpecs;
   final bool expandedShowBottomBar;
   final bool expandedShowSidePanel;
@@ -316,6 +320,7 @@ class SettingsState {
     bool? rightPanelOpen,
     double? rightPanelWidth,
     String? expandedPlayerLayout,
+    String? expandedSecondaryLayout,
     bool? expandedShowAudioSpecs,
     bool? expandedShowBottomBar,
     bool? expandedShowSidePanel,
@@ -389,6 +394,8 @@ class SettingsState {
     rightPanelOpen: rightPanelOpen ?? this.rightPanelOpen,
     rightPanelWidth: rightPanelWidth ?? this.rightPanelWidth,
     expandedPlayerLayout: expandedPlayerLayout ?? this.expandedPlayerLayout,
+    expandedSecondaryLayout:
+        expandedSecondaryLayout ?? this.expandedSecondaryLayout,
     expandedShowAudioSpecs:
         expandedShowAudioSpecs ?? this.expandedShowAudioSpecs,
     expandedShowBottomBar: expandedShowBottomBar ?? this.expandedShowBottomBar,
@@ -515,6 +522,7 @@ class SettingsNotifier extends Notifier<SettingsState> {
   static const _kRightPanelOpen = 'ui.rightPanelOpen';
   static const _kRightPanelWidth = 'ui.rightPanelWidth';
   static const _kExpandedPlayerLayout = 'player.expandedLayout';
+  static const _kExpandedSecondaryLayout = 'player.expandedSecondaryLayout';
   static const _kExpandedShowAudioSpecs = 'player.expandedShowAudioSpecs';
   static const _kExpandedShowBottomBar = 'player.expandedShowBottomBar';
   static const _kExpandedShowSidePanel = 'player.expandedShowSidePanel';
@@ -539,6 +547,7 @@ class SettingsNotifier extends Notifier<SettingsState> {
     _kRightPanelOpen,
     _kRightPanelWidth,
     _kExpandedPlayerLayout,
+    _kExpandedSecondaryLayout,
     _kExpandedShowAudioSpecs,
     _kExpandedShowBottomBar,
     _kExpandedShowSidePanel,
@@ -780,9 +789,10 @@ class SettingsNotifier extends Notifier<SettingsState> {
       rightPanelWidth: panelWidthRaw.isFinite
           ? panelWidthRaw.clamp(200.0, 800.0).toDouble()
           : 340.0,
-      expandedPlayerLayout: rawExpandedLayout == 'docked_specs'
-          ? 'docked_specs'
-          : 'immersive',
+      expandedPlayerLayout: normalizeExpandedPlayerLayout(rawExpandedLayout),
+      expandedSecondaryLayout: userMap.containsKey(_kExpandedSecondaryLayout)
+          ? normalizeSecondaryPlayerLayout(userMap[_kExpandedSecondaryLayout])
+          : 'lyrics_focus',
       expandedShowAudioSpecs: userMap[_kExpandedShowAudioSpecs] != 'false',
       expandedShowBottomBar: userMap[_kExpandedShowBottomBar] == 'true',
       expandedShowSidePanel: userMap[_kExpandedShowSidePanel] != 'false',
@@ -1037,6 +1047,7 @@ class SettingsNotifier extends Notifier<SettingsState> {
       _kRightPanelOpen: s.rightPanelOpen ? 'true' : 'false',
       _kRightPanelWidth: s.rightPanelWidth.toStringAsFixed(1),
       _kExpandedPlayerLayout: s.expandedPlayerLayout,
+      _kExpandedSecondaryLayout: s.expandedSecondaryLayout,
       _kExpandedShowAudioSpecs: s.expandedShowAudioSpecs ? 'true' : 'false',
       _kExpandedShowBottomBar: s.expandedShowBottomBar ? 'true' : 'false',
       _kExpandedShowSidePanel: s.expandedShowSidePanel ? 'true' : 'false',
@@ -1650,9 +1661,15 @@ class SettingsNotifier extends Notifier<SettingsState> {
   }
 
   Future<void> setExpandedPlayerLayout(String v) async {
-    final normalized = v == 'docked_specs' ? 'docked_specs' : 'immersive';
+    final normalized = normalizeExpandedPlayerLayout(v);
     state = state.copyWith(expandedPlayerLayout: normalized);
     await _persistUserSetting(_kExpandedPlayerLayout, normalized);
+  }
+
+  Future<void> setExpandedSecondaryLayout(String v) async {
+    final normalized = normalizeSecondaryPlayerLayout(v);
+    state = state.copyWith(expandedSecondaryLayout: normalized);
+    await _persistUserSetting(_kExpandedSecondaryLayout, normalized);
   }
 
   Future<void> setExpandedShowAudioSpecs(bool v) async {

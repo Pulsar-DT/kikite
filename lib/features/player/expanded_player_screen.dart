@@ -20,6 +20,8 @@ import '../../core/theme/tokens.dart';
 import '../../core/theme/widgets.dart';
 import '../sessions/sessions_sheet.dart';
 import '../shares/shares_sheet.dart';
+import '../workspace/modular_workspace_screen.dart';
+import '../workspace/workspace_layout.dart';
 import 'cast_sheet.dart';
 import 'lyrics_view.dart';
 import 'player_widgets.dart';
@@ -34,9 +36,11 @@ class ExpandedPlayerOverlay extends ConsumerStatefulWidget {
 
 class _ExpandedPlayerOverlayState extends ConsumerState<ExpandedPlayerOverlay> {
   static const _inactivityTimeout = Duration(seconds: 3);
+  static const _maxLayoutSwapDepth = 5;
 
   int? _compactSection; // null = cover, 0 = Queue, 1 = Lyrics
   late int _wideRightTab; // 0 = Queue, 1 = Lyrics
+  final List<String> _swappedLayoutStack = <String>[];
   bool _controlsVisible = true;
   Timer? _inactivityTimer;
   final ValueNotifier<double> _dragOffsetY = ValueNotifier(0);
@@ -124,9 +128,14 @@ class _ExpandedPlayerOverlayState extends ConsumerState<ExpandedPlayerOverlay> {
         }
       }
     });
-    final isDockedSpecs = layoutCfg.layout == 'docked_specs';
-    final showRightPanel = layoutCfg.showSidePanel;
-    final showBottomBar = layoutCfg.showBottomBar;
+    final isSwappedLayout = _swappedLayoutStack.isNotEmpty;
+    final effectiveLayoutId = isSwappedLayout
+        ? _swappedLayoutStack.last
+        : layoutCfg.layout;
+    final isModularLayout = isModularPlayerLayout(effectiveLayoutId);
+    final isDockedSpecs = effectiveLayoutId == 'docked_specs';
+    final showRightPanel = !isModularLayout && layoutCfg.showSidePanel;
+    final showBottomBar = !isModularLayout && layoutCfg.showBottomBar;
     final surface = ref.watch(playerSurfaceProvider);
     final fullscreen = surface == PlayerSurfaceMode.fullscreen;
     final track = ref.watch(playbackProvider.select((s) => s.currentTrack));
@@ -152,7 +161,8 @@ class _ExpandedPlayerOverlayState extends ConsumerState<ExpandedPlayerOverlay> {
     final showLyricsOptions =
         (topology.isBookMode && _wideRightTab == 1) ||
         (topology.isTabletopMode && _compactSection == 1) ||
-        (!topology.isBookMode &&
+        (!isModularLayout &&
+            !topology.isBookMode &&
             !topology.isTabletopMode &&
             ((isWide && _wideRightTab == 1 && showRightPanel) ||
                 (!isWide &&
@@ -205,6 +215,10 @@ class _ExpandedPlayerOverlayState extends ConsumerState<ExpandedPlayerOverlay> {
                 isSpeedLockedBySession: isSpeedLocked,
                 dynamicAccent: dynamicAccent,
                 onCollapse: () {
+                  if (_swappedLayoutStack.isNotEmpty) {
+                    setState(() => _swappedLayoutStack.removeLast());
+                    return;
+                  }
                   if (!isDockedSpecs &&
                       !topology.isBookMode &&
                       _compactSection != null &&
@@ -213,6 +227,19 @@ class _ExpandedPlayerOverlayState extends ConsumerState<ExpandedPlayerOverlay> {
                     return;
                   }
                   ref.read(playerSurfaceProvider.notifier).collapseToMini();
+                },
+                isSwappedLayout: isSwappedLayout,
+                primaryLayoutLabel: isSwappedLayout
+                    ? playerLayoutLabel(
+                        layoutCfg.layout,
+                        savedPresets: ref.watch(
+                          workspaceLayoutProvider.select((s) => s.savedPresets),
+                        ),
+                      )
+                    : '',
+                onReturnToPrimaryLayout: () {
+                  AppHaptics.selection();
+                  setState(() => _swappedLayoutStack.clear());
                 },
                 onToggleRightPanel: () => unawaited(
                   ref
@@ -226,8 +253,6 @@ class _ExpandedPlayerOverlayState extends ConsumerState<ExpandedPlayerOverlay> {
                     showLyricsOptionsDialog(context, ref, trackId: track.id),
                 onOpenQuality: () => showQualityPicker(context, ref),
                 onOpenSleepTimer: () => showSleepAndSpeedSheet(context, ref),
-                onOpenLayoutCustomizer: () =>
-                    _showLayoutCustomizerSheet(context),
               ),
             ],
           ),
@@ -296,7 +321,43 @@ class _ExpandedPlayerOverlayState extends ConsumerState<ExpandedPlayerOverlay> {
                 buildHeader(compactDragTarget: !isWide && !topology.isBookMode),
                 if (lastError != null) buildErrorBanner(),
                 Expanded(
-                  child: topology.isBookMode
+                  child: isModularLayout
+                      ? ModularWorkspaceScreen(
+                          key: ValueKey('modular-$effectiveLayoutId'),
+                          embeddedInPlayer: true,
+                          layoutIdOverride: effectiveLayoutId,
+                          onSwitchLayout: (targetId, {int backSteps = 1}) {
+                            setState(() {
+                              if (targetId == kLayoutSwitchBackTarget) {
+                                if (backSteps <= 0 ||
+                                    backSteps >= _swappedLayoutStack.length) {
+                                  _swappedLayoutStack.clear();
+                                } else {
+                                  _swappedLayoutStack.removeRange(
+                                    _swappedLayoutStack.length - backSteps,
+                                    _swappedLayoutStack.length,
+                                  );
+                                }
+                                return;
+                              }
+                              if (targetId == layoutCfg.layout) {
+                                _swappedLayoutStack.clear();
+                                return;
+                              }
+                              if (_swappedLayoutStack.isNotEmpty &&
+                                  _swappedLayoutStack.last == targetId) {
+                                _swappedLayoutStack.removeLast();
+                                return;
+                              }
+                              _swappedLayoutStack.add(targetId);
+                              while (_swappedLayoutStack.length >
+                                  _maxLayoutSwapDepth) {
+                                _swappedLayoutStack.removeAt(0);
+                              }
+                            });
+                          },
+                        )
+                      : topology.isBookMode
                       ? _BookModeBody(
                           topology: topology,
                           track: track,
@@ -401,6 +462,11 @@ class _ExpandedPlayerOverlayState extends ConsumerState<ExpandedPlayerOverlay> {
                                 },
                               )),
                 ),
+                if (isModularLayout)
+                  _ModularBottomDrawerBar(
+                    onOpenQueueDrawer: () =>
+                        unawaited(_showPulloutQueueDrawer(context)),
+                  ),
                 if (showBottomBar)
                   _DockedBottomTransportBar(
                     track: track,
@@ -463,7 +529,9 @@ class _PlayerHeader extends ConsumerWidget {
     required this.onOpenLyricsOptions,
     required this.onOpenQuality,
     required this.onOpenSleepTimer,
-    required this.onOpenLayoutCustomizer,
+    this.isSwappedLayout = false,
+    this.primaryLayoutLabel = '',
+    this.onReturnToPrimaryLayout,
   });
 
   final Track track;
@@ -482,7 +550,9 @@ class _PlayerHeader extends ConsumerWidget {
   final VoidCallback onOpenLyricsOptions;
   final VoidCallback onOpenQuality;
   final VoidCallback onOpenSleepTimer;
-  final VoidCallback onOpenLayoutCustomizer;
+  final bool isSwappedLayout;
+  final String primaryLayoutLabel;
+  final VoidCallback? onReturnToPrimaryLayout;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -541,8 +611,6 @@ class _PlayerHeader extends ConsumerWidget {
               unawaited(showSessionsSheet(context, ref));
             case 'quality':
               onOpenQuality();
-            case 'layout':
-              onOpenLayoutCustomizer();
           }
         },
         itemBuilder: (context) => [
@@ -591,16 +659,6 @@ class _PlayerHeader extends ConsumerWidget {
                 Icon(LucideIcons.audioLines, size: 17),
                 SizedBox(width: 10),
                 Text('Streaming quality'),
-              ],
-            ),
-          ),
-          const PopupMenuItem<String>(
-            value: 'layout',
-            child: Row(
-              children: [
-                Icon(LucideIcons.slidersHorizontal, size: 17),
-                SizedBox(width: 10),
-                Text('Customize layout'),
               ],
             ),
           ),
@@ -709,21 +767,22 @@ class _PlayerHeader extends ConsumerWidget {
                         color: c.text.withValues(alpha: 0.8),
                       ),
                     ),
-                    Tooltip(
-                      message: 'Customize layout',
-                      child: IconButton(
-                        visualDensity: VisualDensity.compact,
-                        constraints: compactIconConstraints,
-                        padding: compactIconPadding,
-                        style: compactIconStyle,
-                        onPressed: onOpenLayoutCustomizer,
-                        icon: Icon(
-                          LucideIcons.slidersHorizontal,
-                          size: 18,
-                          color: c.text.withValues(alpha: 0.8),
+                    if (isSwappedLayout && onReturnToPrimaryLayout != null)
+                      Tooltip(
+                        message: 'Back to $primaryLayoutLabel',
+                        child: IconButton(
+                          visualDensity: VisualDensity.compact,
+                          constraints: compactIconConstraints,
+                          padding: compactIconPadding,
+                          style: compactIconStyle,
+                          onPressed: onReturnToPrimaryLayout,
+                          icon: Icon(
+                            LucideIcons.undo2,
+                            size: 18,
+                            color: dynamicAccent,
+                          ),
                         ),
                       ),
-                    ),
                   ],
                 ],
               )
@@ -843,20 +902,21 @@ class _PlayerHeader extends ConsumerWidget {
                             color: c.text.withValues(alpha: 0.8),
                           ),
                         ),
-                        Tooltip(
-                          message: 'Customize layout',
-                          child: IconButton(
-                            constraints: compactIconConstraints,
-                            padding: compactIconPadding,
-                            style: compactIconStyle,
-                            onPressed: onOpenLayoutCustomizer,
-                            icon: Icon(
-                              LucideIcons.slidersHorizontal,
-                              size: 18,
-                              color: c.text.withValues(alpha: 0.8),
+                        if (isSwappedLayout && onReturnToPrimaryLayout != null)
+                          Tooltip(
+                            message: 'Back to $primaryLayoutLabel',
+                            child: IconButton(
+                              constraints: compactIconConstraints,
+                              padding: compactIconPadding,
+                              style: compactIconStyle,
+                              onPressed: onReturnToPrimaryLayout,
+                              icon: Icon(
+                                LucideIcons.undo2,
+                                size: 18,
+                                color: dynamicAccent,
+                              ),
                             ),
                           ),
-                        ),
                       ],
                       if (isWide) ...[
                         IconButton(
@@ -3226,395 +3286,122 @@ class _AutoExtendToggleButton extends ConsumerWidget {
   }
 }
 
-Future<void> _showLayoutCustomizerSheet(BuildContext context) async {
-  final width = MediaQuery.sizeOf(context).width;
-  if (width < AppLayoutClass.compactMax) {
-    await showModalBottomSheet<void>(
-      context: context,
-      isScrollControlled: true,
-      backgroundColor: context.colors.elevated,
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(18)),
-      ),
-      builder: (_) => const SafeArea(
-        child: SingleChildScrollView(child: _LayoutCustomizerSheet()),
-      ),
-    );
-  } else {
-    await showDialog<void>(
-      context: context,
-      builder: (_) => Dialog(
-        backgroundColor: context.colors.elevated,
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(AppTokens.radiusXl),
+Future<void> _showPulloutQueueDrawer(BuildContext context) async {
+  AppHaptics.selection();
+  await showModalBottomSheet<void>(
+    context: context,
+    isScrollControlled: true,
+    backgroundColor: Colors.transparent,
+    builder: (ctx) {
+      final c = ctx.colors;
+      return DraggableScrollableSheet(
+        initialChildSize: 0.62,
+        minChildSize: 0.35,
+        maxChildSize: 0.92,
+        expand: false,
+        builder: (ctx, scrollController) => Container(
+          decoration: BoxDecoration(
+            color: c.elevated,
+            borderRadius: const BorderRadius.vertical(
+              top: Radius.circular(AppTokens.radiusXl),
+            ),
+            border: Border(top: BorderSide(color: c.line)),
+          ),
+          child: SafeArea(
+            top: false,
+            child: Column(
+              children: [
+                Padding(
+                  padding: const EdgeInsets.only(top: 10, bottom: 6),
+                  child: Container(
+                    width: 40,
+                    height: 4,
+                    decoration: BoxDecoration(
+                      color: c.text.withValues(alpha: 0.28),
+                      borderRadius: BorderRadius.circular(999),
+                    ),
+                  ),
+                ),
+                const Expanded(child: QueuePanel()),
+              ],
+            ),
+          ),
         ),
-        child: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 440),
-          child: const SingleChildScrollView(child: _LayoutCustomizerSheet()),
-        ),
-      ),
-    );
-  }
+      );
+    },
+  );
 }
 
-class _LayoutCustomizerSheet extends ConsumerWidget {
-  const _LayoutCustomizerSheet();
+class _ModularBottomDrawerBar extends ConsumerWidget {
+  const _ModularBottomDrawerBar({
+    required this.onOpenQueueDrawer,
+  });
+
+  final VoidCallback onOpenQueueDrawer;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final c = context.colors;
-    final cfg = ref.watch(
-      settingsProvider.select(
-        (s) => (
-          layout: s.expandedPlayerLayout,
-          showAudioSpecs: s.expandedShowAudioSpecs,
-          showBottomBar: s.expandedShowBottomBar,
-          showSidePanel: s.expandedShowSidePanel,
-          defaultPanelTab: s.expandedDefaultPanelTab,
-          showVisualizer: s.expandedShowVisualizer,
-        ),
-      ),
+    final nextTitle = ref.watch(
+      playbackProvider.select((s) {
+        final q = s.queue;
+        final nextIdx = q.currentIndex + 1;
+        if (nextIdx >= 0 && nextIdx < q.items.length) {
+          return q.items[nextIdx].track.title;
+        }
+        return q.items.isEmpty ? null : '${q.items.length} in queue';
+      }),
     );
-    final notifier = ref.read(settingsProvider.notifier);
-    final isWide = MediaQuery.sizeOf(context).width >= 720;
-    final isDockedSpecs = cfg.layout == 'docked_specs';
-    final supportsWideOrDocked = isWide || isDockedSpecs;
 
-    return Padding(
-      padding: const EdgeInsets.all(AppTokens.spaceLg),
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Row(
-            children: [
-              Icon(LucideIcons.slidersHorizontal, size: 18, color: c.accent),
-              const SizedBox(width: 8),
-              Text(
-                'Customize layout',
-                style: Theme.of(context).textTheme.titleMedium,
-              ),
-              const Spacer(),
-              IconButton(
-                visualDensity: VisualDensity.compact,
-                tooltip: 'Close',
-                onPressed: () => Navigator.of(context).pop(),
-                icon: const Icon(LucideIcons.x, size: 18),
-              ),
-            ],
+    return GestureDetector(
+      behavior: HitTestBehavior.translucent,
+      onVerticalDragEnd: (details) {
+        if ((details.primaryVelocity ?? 0) < -180) {
+          onOpenQueueDrawer();
+        }
+      },
+      child: Container(
+        padding: const EdgeInsets.fromLTRB(14, 6, 14, 8),
+        decoration: BoxDecoration(
+          color: c.bg.withValues(alpha: 0.45),
+          border: Border(
+            top: BorderSide(color: c.line.withValues(alpha: 0.35)),
           ),
-          const SizedBox(height: AppTokens.spaceMd),
-          Text(
-            'Layout preset',
-            style: TextStyle(
-              fontSize: 12,
-              fontWeight: FontWeight.w600,
-              color: c.dim,
+        ),
+        child: InkWell(
+          borderRadius: BorderRadius.circular(999),
+          onTap: onOpenQueueDrawer,
+          child: Container(
+            padding: const EdgeInsets.symmetric(
+              horizontal: 12,
+              vertical: 7,
             ),
-          ),
-          const SizedBox(height: AppTokens.spaceSm),
-          Row(
-            children: [
-              Expanded(
-                child: _LayoutPresetCard(
-                  icon: LucideIcons.disc3,
-                  title: 'Immersive',
-                  subtitle: 'Centered large artwork',
-                  selected: cfg.layout != 'docked_specs',
-                  onTap: () {
-                    AppHaptics.selection();
-                    unawaited(notifier.setExpandedPlayerLayout('immersive'));
-                  },
-                ),
-              ),
-              const SizedBox(width: AppTokens.spaceSm),
-              Expanded(
-                child: _LayoutPresetCard(
-                  icon: LucideIcons.layoutGrid,
-                  title: 'Docked + Specs',
-                  subtitle: 'Horizontal cover & bottom bar',
-                  selected: cfg.layout == 'docked_specs',
-                  onTap: () {
-                    AppHaptics.selection();
-                    unawaited(notifier.setExpandedPlayerLayout('docked_specs'));
-                  },
-                ),
-              ),
-            ],
-          ),
-          const SizedBox(height: AppTokens.spaceMd),
-          Divider(color: c.line, height: 1),
-          const SizedBox(height: AppTokens.spaceSm),
-          _LayoutToggleRow(
-            title: 'Inline audio specs',
-            subtitle: 'Year, codec, bitrate & file info',
-            value: cfg.showAudioSpecs,
-            onChanged: (v) {
-              AppHaptics.selection();
-              unawaited(notifier.setExpandedShowAudioSpecs(v));
-            },
-          ),
-          _LayoutToggleRow(
-            title: 'Persistent bottom bar',
-            subtitle: supportsWideOrDocked
-                ? 'Anchor transport controls at the bottom'
-                : 'Available on wide screens or Docked + Specs layout',
-            value: cfg.showBottomBar,
-            enabled: supportsWideOrDocked,
-            onChanged: (v) {
-              AppHaptics.selection();
-              unawaited(notifier.setExpandedShowBottomBar(v));
-            },
-          ),
-          _LayoutToggleRow(
-            title: 'Queue / Lyrics panel',
-            subtitle: supportsWideOrDocked
-                ? 'Show split Queue & Lyrics panel'
-                : 'Available on wide screens or Docked + Specs layout',
-            value: cfg.showSidePanel,
-            enabled: supportsWideOrDocked,
-            onChanged: (v) {
-              AppHaptics.selection();
-              unawaited(notifier.setExpandedShowSidePanel(v));
-            },
-          ),
-          _LayoutToggleRow(
-            title: 'Ambient visualizer',
-            subtitle: 'Subtle animated bars synced to playback',
-            value: cfg.showVisualizer,
-            onChanged: (v) {
-              AppHaptics.selection();
-              unawaited(notifier.setExpandedShowVisualizer(v));
-            },
-          ),
-          const SizedBox(height: AppTokens.spaceSm),
-          Divider(color: c.line, height: 1),
-          const SizedBox(height: AppTokens.spaceMd),
-          Opacity(
-            opacity: supportsWideOrDocked ? 1.0 : 0.48,
+            decoration: BoxDecoration(
+              color: c.elevated.withValues(alpha: 0.55),
+              borderRadius: BorderRadius.circular(999),
+              border: Border.all(color: c.line.withValues(alpha: 0.45)),
+            ),
             child: Row(
+              mainAxisSize: MainAxisSize.min,
               children: [
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        'Default side panel tab',
-                        style: TextStyle(
-                          fontSize: 13,
-                          fontWeight: FontWeight.w600,
-                          color: c.text,
-                        ),
-                      ),
-                      if (!supportsWideOrDocked) ...[
-                        const SizedBox(height: 1),
-                        Text(
-                          'Wide screens or Docked + Specs only',
-                          style: TextStyle(fontSize: 11.5, color: c.dim),
-                        ),
-                      ],
-                    ],
-                  ),
-                ),
-                _DefaultTabChip(
-                  icon: LucideIcons.micVocal,
-                  label: 'Lyrics',
-                  selected: cfg.defaultPanelTab == 'lyrics',
-                  onTap: supportsWideOrDocked
-                      ? () {
-                          AppHaptics.selection();
-                          unawaited(
-                            notifier.setExpandedDefaultPanelTab('lyrics'),
-                          );
-                        }
-                      : null,
-                ),
+                Icon(LucideIcons.chevronUp, size: 14, color: c.dim),
                 const SizedBox(width: 6),
-                _DefaultTabChip(
-                  icon: LucideIcons.listMusic,
-                  label: 'Queue',
-                  selected: cfg.defaultPanelTab != 'lyrics',
-                  onTap: supportsWideOrDocked
-                      ? () {
-                          AppHaptics.selection();
-                          unawaited(
-                            notifier.setExpandedDefaultPanelTab('queue'),
-                          );
-                        }
-                      : null,
+                Icon(LucideIcons.listMusic, size: 14, color: c.accent),
+                const SizedBox(width: 6),
+                Expanded(
+                  child: Text(
+                    nextTitle == null ? 'Up Next' : 'Up Next · $nextTitle',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontSize: 12,
+                      fontWeight: FontWeight.w500,
+                      color: c.text,
+                    ),
+                  ),
                 ),
               ],
             ),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-class _LayoutPresetCard extends StatelessWidget {
-  const _LayoutPresetCard({
-    required this.icon,
-    required this.title,
-    required this.subtitle,
-    required this.selected,
-    required this.onTap,
-  });
-
-  final IconData icon;
-  final String title;
-  final String subtitle;
-  final bool selected;
-  final VoidCallback onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    final c = context.colors;
-    return Material(
-      color: selected ? c.accentDim : c.card,
-      borderRadius: BorderRadius.circular(AppTokens.radiusMd),
-      child: InkWell(
-        borderRadius: BorderRadius.circular(AppTokens.radiusMd),
-        onTap: onTap,
-        child: Container(
-          padding: const EdgeInsets.all(12),
-          decoration: BoxDecoration(
-            borderRadius: BorderRadius.circular(AppTokens.radiusMd),
-            border: Border.all(
-              color: selected ? c.accent : c.line,
-              width: selected ? 1.5 : 1,
-            ),
-          ),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Icon(icon, size: 18, color: selected ? c.accent : c.dim),
-              const SizedBox(height: 8),
-              Text(
-                title,
-                style: TextStyle(
-                  fontSize: 13.5,
-                  fontWeight: FontWeight.w700,
-                  color: selected ? c.accent : c.text,
-                ),
-              ),
-              const SizedBox(height: 2),
-              Text(
-                subtitle,
-                maxLines: 2,
-                overflow: TextOverflow.ellipsis,
-                style: TextStyle(fontSize: 11.5, color: c.dim),
-              ),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-class _LayoutToggleRow extends StatelessWidget {
-  const _LayoutToggleRow({
-    required this.title,
-    required this.subtitle,
-    required this.value,
-    required this.onChanged,
-    this.enabled = true,
-  });
-
-  final String title;
-  final String subtitle;
-  final bool value;
-  final ValueChanged<bool> onChanged;
-  final bool enabled;
-
-  @override
-  Widget build(BuildContext context) {
-    final c = context.colors;
-    return Opacity(
-      opacity: enabled ? 1.0 : 0.48,
-      child: InkWell(
-        borderRadius: BorderRadius.circular(AppTokens.radiusSm),
-        onTap: enabled ? () => onChanged(!value) : null,
-        child: Padding(
-          padding: const EdgeInsets.symmetric(vertical: 6, horizontal: 2),
-          child: Row(
-            children: [
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      title,
-                      style: TextStyle(
-                        fontSize: 13.5,
-                        fontWeight: FontWeight.w600,
-                        color: c.text,
-                      ),
-                    ),
-                    const SizedBox(height: 1),
-                    Text(
-                      subtitle,
-                      style: TextStyle(fontSize: 11.5, color: c.dim),
-                    ),
-                  ],
-                ),
-              ),
-              const SizedBox(width: 10),
-              Switch.adaptive(
-                value: value,
-                onChanged: enabled ? onChanged : null,
-              ),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-class _DefaultTabChip extends StatelessWidget {
-  const _DefaultTabChip({
-    required this.icon,
-    required this.label,
-    required this.selected,
-    required this.onTap,
-  });
-
-  final IconData icon;
-  final String label;
-  final bool selected;
-  final VoidCallback? onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    final c = context.colors;
-    return Material(
-      color: selected ? c.accentDim : c.card,
-      borderRadius: BorderRadius.circular(999),
-      child: InkWell(
-        borderRadius: BorderRadius.circular(999),
-        onTap: onTap,
-        child: Container(
-          padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 6),
-          decoration: BoxDecoration(
-            borderRadius: BorderRadius.circular(999),
-            border: Border.all(color: selected ? c.accent : c.line),
-          ),
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Icon(icon, size: 13, color: selected ? c.accent : c.dim),
-              const SizedBox(width: 5),
-              Text(
-                label,
-                style: TextStyle(
-                  fontSize: 12,
-                  fontWeight: FontWeight.w600,
-                  color: selected ? c.accent : c.text,
-                ),
-              ),
-            ],
           ),
         ),
       ),
