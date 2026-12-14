@@ -635,5 +635,39 @@ void main() {
       await sseController.close();
       client.close();
     });
+
+    test('defaultSessionDeviceName prefers sanitized hostname and falls back cleanly', () {
+      expect(sanitizeDeviceHostname('rain-desktop'), 'rain-desktop');
+      expect(sanitizeDeviceHostname('MacBook-Pro.local'), 'MacBook-Pro');
+      expect(sanitizeDeviceHostname('localhost'), isNull);
+      expect(sanitizeDeviceHostname('localhost.localdomain'), isNull);
+      expect(sanitizeDeviceHostname('  '), isNull);
+
+      expect(
+        defaultSessionDeviceName(
+          hostnameOverride: 'studio-workstation',
+          isLinuxOverride: true,
+        ),
+        'studio-workstation',
+      );
+      expect(
+        defaultSessionDeviceName(
+          hostnameOverride: 'Rain-MBP.local',
+          isMacOsOverride: true,
+        ),
+        'Rain-MBP',
+      );
+      expect(
+        defaultSessionDeviceName(
+          hostnameOverride: 'localhost',
+          isAndroidOverride: true,
+        ),
+        'Android',
+      );
+      expect(
+        defaultSessionDeviceName(isWebOverride: true),
+        'Web',
+      );
+    });
   });
 }

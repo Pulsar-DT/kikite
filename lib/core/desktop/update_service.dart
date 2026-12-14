@@ -3,6 +3,7 @@ import 'dart:io';
 
 import 'package:crypto/crypto.dart';
 import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
 import 'package:http/http.dart' as http;
 import 'package:kikite/core/logging/app_logger.dart';
 import 'package:path/path.dart' as p;
@@ -29,16 +30,17 @@ enum KikiteInstallMethod {
   web;
 
   /// Whether this installation method supports 1-click in-app self-update
-  /// (atomic replace + relaunch, silent installer launch, or DMG open).
+  /// (atomic replace + relaunch, silent installer launch, DMG open, or
+  /// Android Shizuku / PackageInstaller install).
   bool get supportsInAppSelfUpdate => switch (this) {
     KikiteInstallMethod.linuxAppImage ||
     KikiteInstallMethod.windowsInstaller ||
-    KikiteInstallMethod.macOsAppBundle => true,
+    KikiteInstallMethod.macOsAppBundle ||
+    KikiteInstallMethod.androidSideload => true,
     KikiteInstallMethod.linuxPackageManager ||
     KikiteInstallMethod.linuxStandalone ||
     KikiteInstallMethod.windowsPortable ||
     KikiteInstallMethod.macOsManaged ||
-    KikiteInstallMethod.androidSideload ||
     KikiteInstallMethod.iosManaged ||
     KikiteInstallMethod.web => false,
   };
@@ -60,11 +62,11 @@ enum KikiteInstallMethod {
   /// Primary action button label shown in update banners and settings.
   String get updateActionLabel => switch (this) {
     KikiteInstallMethod.linuxAppImage => 'Download & Restart',
-    KikiteInstallMethod.windowsInstaller => 'Download & Install',
+    KikiteInstallMethod.windowsInstaller ||
+    KikiteInstallMethod.androidSideload => 'Download & Install',
     KikiteInstallMethod.macOsAppBundle => 'Download & Open DMG',
     KikiteInstallMethod.linuxStandalone ||
-    KikiteInstallMethod.windowsPortable ||
-    KikiteInstallMethod.androidSideload => 'Download',
+    KikiteInstallMethod.windowsPortable => 'Download',
     KikiteInstallMethod.linuxPackageManager ||
     KikiteInstallMethod.macOsManaged ||
     KikiteInstallMethod.iosManaged => 'View Release',
@@ -185,11 +187,17 @@ KikiteInstallMethod detectInstallMethod({
 }
 
 /// Normalizes an architecture string (or `Platform.version`) to `'arm64'`,
-/// `'x64'`, or `''`.
+/// `'armv7'`, `'x64'`, or `''`.
 String _normalizeArch(String raw) {
   final lower = raw.trim().toLowerCase();
   if (lower.isEmpty) return '';
   if (lower.contains('arm64') || lower.contains('aarch64')) return 'arm64';
+  if (lower.contains('armv7') ||
+      lower.contains('armeabi') ||
+      lower.contains('android_arm"') ||
+      lower.contains('linux_arm"')) {
+    return 'armv7';
+  }
   if (lower.contains('x64') ||
       lower.contains('x86_64') ||
       lower.contains('amd64')) {
@@ -209,6 +217,9 @@ bool _assetMatchesArch(String lowerName, String arch) {
   if (arch == 'arm64') {
     return lowerName.contains('arm64') || lowerName.contains('aarch64');
   }
+  if (arch == 'armv7') {
+    return lowerName.contains('armv7') || lowerName.contains('armeabi');
+  }
   if (arch == 'x64') {
     return lowerName.contains('x64') ||
         lowerName.contains('x86_64') ||
@@ -224,6 +235,13 @@ bool _assetHasConflictingArch(String lowerName, String arch) {
         lowerName.contains('amd64') ||
         lowerName.contains('armv7') ||
         lowerName.contains('armeabi');
+  }
+  if (arch == 'armv7') {
+    return lowerName.contains('arm64') ||
+        lowerName.contains('aarch64') ||
+        lowerName.contains('x64') ||
+        lowerName.contains('x86_64') ||
+        lowerName.contains('amd64');
   }
   if (arch == 'x64') {
     return lowerName.contains('arm64') ||
@@ -845,10 +863,16 @@ class DesktopUpdateService {
           return false;
         }
 
+      case KikiteInstallMethod.androidSideload:
+        final res = await AndroidUpdaterBridge.installApk(downloadedFile.path);
+        if (!res.ok) {
+          throw StateError(res.message);
+        }
+        return true;
+
       case KikiteInstallMethod.macOsAppBundle:
       case KikiteInstallMethod.linuxStandalone:
       case KikiteInstallMethod.windowsPortable:
-      case KikiteInstallMethod.androidSideload:
         return openDownloadedFile(downloadedFile.path);
 
       case KikiteInstallMethod.linuxPackageManager:
@@ -906,6 +930,9 @@ class DesktopUpdateService {
           safeUrl,
         ]);
         return true;
+      }
+      if (Platform.isAndroid) {
+        return await AndroidUpdaterBridge.openExternalUrl(safeUrl);
       }
     } catch (e) {
       _logUpdateWarn('Failed to launch external URL $safeUrl: $e');
@@ -972,4 +999,108 @@ class DesktopUpdateService {
   }
 
   void dispose() => _client.close();
+}
+
+/// Snapshot of Shizuku availability and permission on Android.
+@immutable
+class AndroidShizukuStatus {
+  const AndroidShizukuStatus({
+    required this.available,
+    required this.authorized,
+  });
+
+  final bool available;
+  final bool authorized;
+}
+
+/// Result returned by Android's two-tier APK installer.
+@immutable
+class AndroidApkInstallResult {
+  const AndroidApkInstallResult({
+    required this.ok,
+    required this.method,
+    required this.message,
+  });
+
+  final bool ok;
+  final String method;
+  final String message;
+}
+
+/// Platform channel bridge for Android's Shizuku + PackageInstaller updater.
+class AndroidUpdaterBridge {
+  static const MethodChannel _channel = MethodChannel('kikite/android_updater');
+
+  static Future<AndroidShizukuStatus> getShizukuStatus() async {
+    if (kIsWeb || !Platform.isAndroid) {
+      return const AndroidShizukuStatus(available: false, authorized: false);
+    }
+    try {
+      final raw = await _channel.invokeMapMethod<String, dynamic>(
+        'getShizukuStatus',
+      );
+      return AndroidShizukuStatus(
+        available: raw?['available'] == true,
+        authorized: raw?['authorized'] == true,
+      );
+    } catch (_) {
+      return const AndroidShizukuStatus(available: false, authorized: false);
+    }
+  }
+
+  static Future<bool> requestShizukuPermission() async {
+    if (kIsWeb || !Platform.isAndroid) return false;
+    try {
+      return await _channel.invokeMethod<bool>('requestShizukuPermission') ??
+          false;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  static Future<AndroidApkInstallResult> installApk(
+    String apkPath, {
+    bool preferShizuku = true,
+  }) async {
+    if (kIsWeb || !Platform.isAndroid) {
+      return const AndroidApkInstallResult(
+        ok: false,
+        method: 'error',
+        message: 'Android APK installation is only supported on Android.',
+      );
+    }
+    try {
+      final raw = await _channel.invokeMapMethod<String, dynamic>(
+        'installApk',
+        <String, dynamic>{
+          'apkPath': apkPath,
+          'preferShizuku': preferShizuku,
+        },
+      );
+      return AndroidApkInstallResult(
+        ok: raw?['ok'] == true,
+        method: (raw?['method'] as String?) ?? 'error',
+        message: (raw?['message'] as String?) ?? 'Failed to install APK.',
+      );
+    } catch (e) {
+      return AndroidApkInstallResult(
+        ok: false,
+        method: 'error',
+        message: e.toString(),
+      );
+    }
+  }
+
+  static Future<bool> openExternalUrl(String url) async {
+    if (kIsWeb || !Platform.isAndroid) return false;
+    try {
+      return await _channel.invokeMethod<bool>(
+            'openExternalUrl',
+            <String, dynamic>{'url': url},
+          ) ??
+          false;
+    } catch (_) {
+      return false;
+    }
+  }
 }

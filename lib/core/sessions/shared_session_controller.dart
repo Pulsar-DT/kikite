@@ -3,6 +3,7 @@ import 'dart:io';
 import 'dart:math';
 
 import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
 
 import '../api/subsonic_client.dart';
 import '../api/subsonic_models.dart';
@@ -34,15 +35,130 @@ String defaultSessionPlatform() {
   return 'unknown';
 }
 
-/// Sensible human-readable default device name for the current platform.
-String defaultSessionDeviceName() {
-  if (kIsWeb) return 'Web';
-  if (Platform.isLinux) return 'Linux Desktop';
-  if (Platform.isMacOS) return 'macOS';
-  if (Platform.isWindows) return 'Windows';
-  if (Platform.isAndroid) return 'Android';
-  if (Platform.isIOS) return 'iOS';
+const MethodChannel _deviceInfoChannel = MethodChannel('kikite/device_info');
+
+String? _cachedNativeDeviceName;
+
+String _fallbackPlatformDeviceName({
+  bool? isWebOverride,
+  bool? isLinuxOverride,
+  bool? isMacOsOverride,
+  bool? isWindowsOverride,
+  bool? isAndroidOverride,
+  bool? isIosOverride,
+}) {
+  final anyOverride =
+      isWebOverride != null ||
+      isLinuxOverride != null ||
+      isMacOsOverride != null ||
+      isWindowsOverride != null ||
+      isAndroidOverride != null ||
+      isIosOverride != null;
+  if (isWebOverride ?? (anyOverride ? false : kIsWeb)) return 'Web';
+  if (isLinuxOverride ?? (anyOverride ? false : Platform.isLinux)) {
+    return 'Linux Desktop';
+  }
+  if (isMacOsOverride ?? (anyOverride ? false : Platform.isMacOS)) {
+    return 'macOS';
+  }
+  if (isWindowsOverride ?? (anyOverride ? false : Platform.isWindows)) {
+    return 'Windows';
+  }
+  if (isAndroidOverride ?? (anyOverride ? false : Platform.isAndroid)) {
+    return 'Android';
+  }
+  if (isIosOverride ?? (anyOverride ? false : Platform.isIOS)) return 'iOS';
   return 'Kikite';
+}
+
+/// Normalizes a raw hostname / OS device name, returning `null` for generic
+/// placeholders like `localhost` or `unknown`.
+String? sanitizeDeviceHostname(String? raw) {
+  if (raw == null) return null;
+  var name = raw.trim();
+  if (name.isEmpty) return null;
+  if (name.toLowerCase().endsWith('.local') && name.length > 6) {
+    name = name.substring(0, name.length - 6).trim();
+  }
+  final lower = name.toLowerCase();
+  if (lower.isEmpty ||
+      lower == 'localhost' ||
+      lower == 'localhost.localdomain' ||
+      lower == '127.0.0.1' ||
+      lower == '::1' ||
+      lower == 'unknown') {
+    return null;
+  }
+  return name;
+}
+
+/// Sensible human-readable default device name for the current platform.
+///
+/// Prefers the machine's hostname on desktop (and any cached native device name
+/// resolved on Android/iOS), falling back to a platform label when unavailable.
+String defaultSessionDeviceName({
+  String? hostnameOverride,
+  bool? isWebOverride,
+  bool? isLinuxOverride,
+  bool? isMacOsOverride,
+  bool? isWindowsOverride,
+  bool? isAndroidOverride,
+  bool? isIosOverride,
+}) {
+  final anyOverride =
+      isWebOverride != null ||
+      isLinuxOverride != null ||
+      isMacOsOverride != null ||
+      isWindowsOverride != null ||
+      isAndroidOverride != null ||
+      isIosOverride != null;
+  final isWeb = isWebOverride ?? (anyOverride ? false : kIsWeb);
+  if (isWeb) return 'Web';
+
+  if (hostnameOverride == null && _cachedNativeDeviceName != null) {
+    return _cachedNativeDeviceName!;
+  }
+
+  String? rawHost = hostnameOverride;
+  if (rawHost == null) {
+    try {
+      rawHost = Platform.localHostname;
+    } catch (_) {
+      rawHost = null;
+    }
+  }
+  final sanitized = sanitizeDeviceHostname(rawHost);
+  if (sanitized != null) return sanitized;
+
+  return _fallbackPlatformDeviceName(
+    isWebOverride: isWebOverride,
+    isLinuxOverride: isLinuxOverride,
+    isMacOsOverride: isMacOsOverride,
+    isWindowsOverride: isWindowsOverride,
+    isAndroidOverride: isAndroidOverride,
+    isIosOverride: isIosOverride,
+  );
+}
+
+/// Asynchronously resolves the OS-configured device name on Android/iOS
+/// (e.g. `Settings.Global.DEVICE_NAME` / `Build.MODEL` on Android,
+/// `UIDevice.current.name` on iOS) and caches it for [defaultSessionDeviceName].
+Future<String> resolvePlatformDeviceName() async {
+  if (kIsWeb) return 'Web';
+  if (_cachedNativeDeviceName != null) return _cachedNativeDeviceName!;
+  if (Platform.isAndroid || Platform.isIOS) {
+    try {
+      final raw = await _deviceInfoChannel.invokeMethod<String>('getDeviceName');
+      final sanitized = sanitizeDeviceHostname(raw);
+      if (sanitized != null) {
+        _cachedNativeDeviceName = sanitized;
+        return sanitized;
+      }
+    } catch (_) {
+      // MissingPluginException in tests or older builds: fall through.
+    }
+  }
+  return defaultSessionDeviceName();
 }
 
 /// Converts local OS [AudioOutputDevice] descriptors into Onzoku wire models.

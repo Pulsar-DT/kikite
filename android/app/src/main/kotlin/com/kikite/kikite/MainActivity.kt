@@ -8,6 +8,7 @@ import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
 import android.provider.MediaStore
+import android.provider.Settings
 import android.view.Display
 import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
@@ -22,10 +23,12 @@ class MainActivity : AudioServiceActivity() {
     private val deepLinkChannel = "kikite/deeplink"
     private val appIconChannel = "kikite/app_icon"
     private val castPermissionsChannel = "com.kikite.kikite/cast_permissions"
+    private val deviceInfoChannel = "kikite/device_info"
     private val reqNearbyWifiDevices = 4102
     private var methodChannel: MethodChannel? = null
     private var storageFolderPlugin: StorageFolderPlugin? = null
     private var visualizerPlugin: VisualizerPlugin? = null
+    private var androidUpdaterPlugin: AndroidUpdaterPlugin? = null
     private var initialLink: String? = null
     private var pendingVoiceSearch: String? = null
     private var activeEngine: FlutterEngine? = null
@@ -121,13 +124,41 @@ class MainActivity : AudioServiceActivity() {
                 result.notImplemented()
             }
         }
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, deviceInfoChannel).setMethodCallHandler { call, result ->
+            if (call.method == "getDeviceName") {
+                result.success(resolveAndroidDeviceName())
+            } else {
+                result.notImplemented()
+            }
+        }
         storageFolderPlugin?.dispose()
         storageFolderPlugin = StorageFolderPlugin(this, flutterEngine.dartExecutor.binaryMessenger)
         visualizerPlugin?.dispose()
         visualizerPlugin = VisualizerPlugin(flutterEngine.dartExecutor.binaryMessenger)
+        androidUpdaterPlugin?.dispose()
+        androidUpdaterPlugin = AndroidUpdaterPlugin(this, flutterEngine.dartExecutor.binaryMessenger)
+    }
+
+    private fun resolveAndroidDeviceName(): String {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N_MR1) {
+            try {
+                val configured = Settings.Global.getString(
+                    contentResolver,
+                    Settings.Global.DEVICE_NAME,
+                )?.trim()
+                if (!configured.isNullOrEmpty() && !configured.equals("localhost", ignoreCase = true)) {
+                    return configured
+                }
+            } catch (_: Throwable) {
+            }
+        }
+        val model = Build.MODEL?.trim().orEmpty()
+        return if (model.isNotEmpty()) model else "Android"
     }
 
     override fun onDestroy() {
+        androidUpdaterPlugin?.dispose()
+        androidUpdaterPlugin = null
         visualizerPlugin?.dispose()
         visualizerPlugin = null
         storageFolderPlugin?.dispose()

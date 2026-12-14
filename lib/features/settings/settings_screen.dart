@@ -2616,26 +2616,114 @@ class _AppUpdatesTile extends ConsumerWidget {
             ],
           );
 
-          if (constraints.maxWidth >= 520) {
-            return Row(
+          final Widget mainRow = constraints.maxWidth >= 520
+              ? Row(
+                  children: [
+                    Expanded(child: infoRow),
+                    const SizedBox(width: 16),
+                    actions,
+                  ],
+                )
+              : Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    infoRow,
+                    const SizedBox(height: 10),
+                    actions,
+                  ],
+                );
+
+          if (!kIsWeb && defaultTargetPlatform == TargetPlatform.android) {
+            return Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                Expanded(child: infoRow),
-                const SizedBox(width: 16),
-                actions,
+                mainRow,
+                const SizedBox(height: 10),
+                const _AndroidShizukuStatusRow(),
               ],
             );
           }
-
-          return Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              infoRow,
-              const SizedBox(height: 10),
-              actions,
-            ],
-          );
+          return mainRow;
         },
       ),
+    );
+  }
+}
+
+class _AndroidShizukuStatusRow extends StatefulWidget {
+  const _AndroidShizukuStatusRow();
+
+  @override
+  State<_AndroidShizukuStatusRow> createState() =>
+      _AndroidShizukuStatusRowState();
+}
+
+class _AndroidShizukuStatusRowState extends State<_AndroidShizukuStatusRow> {
+  AndroidShizukuStatus? _status;
+  bool _requesting = false;
+
+  @override
+  void initState() {
+    super.initState();
+    unawaited(_refresh());
+  }
+
+  Future<void> _refresh() async {
+    final s = await AndroidUpdaterBridge.getShizukuStatus();
+    if (!mounted) return;
+    setState(() => _status = s);
+  }
+
+  Future<void> _authorize() async {
+    if (_requesting) return;
+    setState(() => _requesting = true);
+    try {
+      await AndroidUpdaterBridge.requestShizukuPermission();
+    } finally {
+      if (mounted) {
+        setState(() => _requesting = false);
+        await _refresh();
+      }
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.colors;
+    final s = _status;
+    final String label;
+    final Color color;
+    if (s == null) {
+      label = 'Checking Shizuku status…';
+      color = c.dim;
+    } else if (s.available && s.authorized) {
+      label = 'Shizuku authorized — silent in-app updates ready';
+      color = c.ok;
+    } else if (s.available) {
+      label = 'Shizuku detected — authorize for silent in-app updates';
+      color = c.accent;
+    } else {
+      label = 'Using standard Android installer (Shizuku not running)';
+      color = c.dim;
+    }
+
+    return Row(
+      children: [
+        const SizedBox(width: 32),
+        Expanded(
+          child: Text(
+            label,
+            style: TextStyle(color: color, fontSize: 12),
+          ),
+        ),
+        if (s != null && s.available && !s.authorized) ...[
+          const SizedBox(width: 8),
+          OutlinedButton(
+            onPressed: _requesting ? null : () => unawaited(_authorize()),
+            child: Text(_requesting ? 'Requesting…' : 'Authorize Shizuku'),
+          ),
+        ],
+      ],
     );
   }
 }

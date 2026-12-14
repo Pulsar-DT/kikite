@@ -825,6 +825,11 @@ class SettingsNotifier extends Notifier<SettingsState> {
     final sessionDeviceName = rawSessionDeviceName.isEmpty
         ? defaultSessionDeviceName()
         : rawSessionDeviceName;
+    if (rawSessionDeviceName.isEmpty &&
+        !kIsWeb &&
+        (Platform.isAndroid || Platform.isIOS)) {
+      unawaited(_resolveNativeDeviceNameIfUnset(gen));
+    }
 
     final deviceUpdated = state.copyWith(
       dynamicAppIcon: dynamicAppIcon,
@@ -1346,9 +1351,23 @@ class SettingsNotifier extends Notifier<SettingsState> {
     await ref.read(playbackControllerProvider).setAudioDevice(normalized);
   }
 
+  Future<void> _resolveNativeDeviceNameIfUnset(int gen) async {
+    final resolved = await resolvePlatformDeviceName();
+    if (!ref.mounted || gen != _scopeGeneration) return;
+    final map = await ref.read(appDatabaseProvider).loadAllSettings();
+    final stored = (map[_kSessionDeviceName] ?? '').trim();
+    if (!ref.mounted || gen != _scopeGeneration || stored.isNotEmpty) return;
+    if (resolved != state.sessionDeviceName) {
+      state = state.copyWith(sessionDeviceName: resolved);
+    }
+  }
+
   Future<void> setSessionDeviceName(String name) async {
     final trimmed = name.trim();
-    final effective = trimmed.isEmpty ? defaultSessionDeviceName() : trimmed;
+    final effective = trimmed.isEmpty
+        ? await resolvePlatformDeviceName()
+        : trimmed;
+    if (!ref.mounted) return;
     state = state.copyWith(sessionDeviceName: effective);
     await _persistDeviceSetting(_kSessionDeviceName, trimmed);
   }

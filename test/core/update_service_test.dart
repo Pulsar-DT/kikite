@@ -186,10 +186,12 @@ void main() {
       expect(KikiteInstallMethod.macOsAppBundle.supportsInAppSelfUpdate, isTrue);
       expect(KikiteInstallMethod.macOsAppBundle.updateActionLabel, 'Download & Open DMG');
 
+      expect(KikiteInstallMethod.androidSideload.supportsInAppSelfUpdate, isTrue);
+      expect(KikiteInstallMethod.androidSideload.updateActionLabel, 'Download & Install');
+
       for (final m in const [
         KikiteInstallMethod.linuxStandalone,
         KikiteInstallMethod.windowsPortable,
-        KikiteInstallMethod.androidSideload,
       ]) {
         expect(m.supportsInAppSelfUpdate, isFalse);
         expect(m.updateActionLabel, 'Download');

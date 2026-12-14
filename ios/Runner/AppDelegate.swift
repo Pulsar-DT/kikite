@@ -59,6 +59,18 @@ import UniformTypeIdentifiers
     if let registrar = registry.registrar(forPlugin: "KikiteChannels") {
       let messenger = registrar.messenger()
 
+      let deviceInfoChannel = FlutterMethodChannel(
+        name: "kikite/device_info",
+        binaryMessenger: messenger
+      )
+      deviceInfoChannel.setMethodCallHandler { call, result in
+        if call.method == "getDeviceName" {
+          result(UIDevice.current.name)
+        } else {
+          result(FlutterMethodNotImplemented)
+        }
+      }
+
       let linkChannel = FlutterMethodChannel(
         name: "kikite/deeplink",
         binaryMessenger: messenger
