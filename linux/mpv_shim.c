@@ -5,16 +5,38 @@
 typedef int (*mpv_set_option_string_fn)(void *ctx, const char *name, const char *data);
 typedef int (*mpv_initialize_fn)(void *ctx);
 
+static void *resolve_mpv_symbol(const char *symbol) {
+  void *sym = dlsym(RTLD_NEXT, symbol);
+  if (sym) {
+    return sym;
+  }
+  static void *fallback_handle = NULL;
+  if (!fallback_handle) {
+    fallback_handle = dlopen("libmpv.so.2", RTLD_LAZY | RTLD_NOLOAD);
+    if (!fallback_handle) {
+      fallback_handle = dlopen("libmpv.so.2", RTLD_LAZY | RTLD_LOCAL);
+    }
+    if (!fallback_handle) {
+      fallback_handle = dlopen("libmpv.so.1", RTLD_LAZY | RTLD_LOCAL);
+    }
+    if (!fallback_handle) {
+      fallback_handle = dlopen("libmpv.so", RTLD_LAZY | RTLD_LOCAL);
+    }
+  }
+  return fallback_handle ? dlsym(fallback_handle, symbol) : NULL;
+}
+
 /*
  * Intercepts mpv_initialize before libmpv boots its embedded LuaJIT scripting
  * engine. Bundled AppImage builds can otherwise SIGSEGV inside
- * libluajit-5.1.so.2 (lua/select, lua/ytdl_hook) on track end/skip.
+ * libluajit-5.1.so.2 (lua/select, lua/ytdl_hook, lua/positioning, etc.) when
+ * LuaJIT interacts with libflutter_linux_gtk.so's exported symbols.
  */
 int mpv_initialize(void *ctx) {
   mpv_set_option_string_fn set_opt =
-      (mpv_set_option_string_fn)dlsym(RTLD_NEXT, "mpv_set_option_string");
+      (mpv_set_option_string_fn)resolve_mpv_symbol("mpv_set_option_string");
   mpv_initialize_fn real_init =
-      (mpv_initialize_fn)dlsym(RTLD_NEXT, "mpv_initialize");
+      (mpv_initialize_fn)resolve_mpv_symbol("mpv_initialize");
 
   if (!real_init) {
     return -20; /* MPV_ERROR_GENERIC */
@@ -32,6 +54,9 @@ int mpv_initialize(void *ctx) {
     set_opt(ctx, "load-console", "no");
     set_opt(ctx, "load-auto-profiles", "no");
     set_opt(ctx, "load-commands", "no");
+    set_opt(ctx, "input-builtin-bindings", "no");
+    set_opt(ctx, "input-builtin-dragging", "no");
+    set_opt(ctx, "input-builtin-drag-and-drop", "no");
   }
 
   return real_init(ctx);
