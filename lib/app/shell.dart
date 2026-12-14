@@ -624,14 +624,12 @@ class _AppShellState extends ConsumerState<AppShell> {
         ],
       );
 
-      final desktopBody = useAmbience
-          ? AmbienceBackdrop(
-              style: shellSettings.ambienceStyle,
-              palette: palette,
-              isDesktop: true,
-              child: desktopMainArea,
-            )
-          : desktopMainArea;
+      final desktopBody = AmbienceBackdrop(
+        style: useAmbience ? shellSettings.ambienceStyle : AmbienceStyle.none,
+        palette: useAmbience ? palette : null,
+        isDesktop: true,
+        child: desktopMainArea,
+      );
 
       shellScaffold = Scaffold(
         backgroundColor: c.bg,
@@ -704,14 +702,12 @@ class _AppShellState extends ConsumerState<AppShell> {
           shellSettings.desktopCustomTitleBar && DesktopWindow.isSupported;
       final isNarrowMobile = width < 430;
       final keyboardOpen = MediaQuery.viewInsetsOf(context).bottom > 0;
-      final mobileBody = useAmbience
-          ? AmbienceBackdrop(
-              style: shellSettings.ambienceStyle,
-              palette: palette,
-              isDesktop: false,
-              child: contentWithBanner,
-            )
-          : contentWithBanner;
+      final mobileBody = AmbienceBackdrop(
+        style: useAmbience ? shellSettings.ambienceStyle : AmbienceStyle.none,
+        palette: useAmbience ? palette : null,
+        isDesktop: false,
+        child: contentWithBanner,
+      );
 
       final overlayStyle = _systemOverlayStyle(c.isLight);
       final mobileScaffold = Scaffold(

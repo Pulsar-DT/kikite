@@ -109,6 +109,13 @@ class MediaKitPlayerService implements PlayerService {
   bool _visualizerEnabled = false;
   bool _pollingVisualizer = false;
   Timer? _visualizerTimer;
+  bool _playing = false;
+  bool _buffering = false;
+  Timer? _positionInterpTimer;
+  final Stopwatch _positionInterpClock = Stopwatch();
+  Duration _positionAnchor = Duration.zero;
+  Duration? _lastEmittedPosition;
+  bool _pendingSeek = false;
   int? _lastLoggedPlaylistIndex;
   Future<void> Function(Duration position)? _onSeekBeforeOffset;
 
@@ -385,11 +392,101 @@ class MediaKitPlayerService implements PlayerService {
     }
   }
 
+  static const Duration _positionInterpInterval = Duration(milliseconds: 60);
+  static const Duration _backwardsJitterThreshold = Duration(milliseconds: 40);
+
+  Duration _clampTrackPosition(Duration pos) {
+    if (pos < Duration.zero) return Duration.zero;
+    final maxDur = duration;
+    if (maxDur > Duration.zero && pos > maxDur) return maxDur;
+    return pos;
+  }
+
+  Duration _currentInterpolatedPosition() {
+    if (!_playing || _buffering || !_positionInterpClock.isRunning) {
+      return _clampTrackPosition(_positionAnchor);
+    }
+    final elapsedUs =
+        (_positionInterpClock.elapsedMicroseconds * _playbackSpeed).round();
+    return _clampTrackPosition(
+      _positionAnchor + Duration(microseconds: elapsedUs),
+    );
+  }
+
+  void _anchorPosition(Duration pos, {bool resetLastEmitted = false}) {
+    _positionAnchor = _clampTrackPosition(pos);
+    _positionInterpClock.reset();
+    if (_playing && !_buffering) {
+      _positionInterpClock.start();
+    } else {
+      _positionInterpClock.stop();
+    }
+    if (resetLastEmitted) {
+      _lastEmittedPosition = null;
+    }
+  }
+
+  void _syncPositionInterpTimer() {
+    final shouldRun =
+        _playing &&
+        !_buffering &&
+        !_suppressStreamEvents &&
+        !_positionController.isClosed;
+    if (shouldRun) {
+      if (!_positionInterpClock.isRunning) {
+        _positionInterpClock
+          ..reset()
+          ..start();
+      }
+      _positionInterpTimer ??= Timer.periodic(
+        _positionInterpInterval,
+        (_) => _emitInterpolatedPosition(),
+      );
+    } else {
+      _stopPositionInterpTimer();
+    }
+  }
+
+  void _stopPositionInterpTimer() {
+    _positionInterpTimer?.cancel();
+    _positionInterpTimer = null;
+    _positionInterpClock.stop();
+  }
+
+  void _emitInterpolatedPosition() {
+    if (_suppressStreamEvents ||
+        _positionController.isClosed ||
+        !_playing ||
+        _buffering) {
+      if (!_playing || _buffering) {
+        _stopPositionInterpTimer();
+      }
+      return;
+    }
+    final pos = _currentInterpolatedPosition();
+    final last = _lastEmittedPosition;
+    if (last != null && pos < last) {
+      return;
+    }
+    _lastEmittedPosition = pos;
+    _positionController.add(pos);
+  }
+
   void _bindPlayer(Player target) {
+    _stopPositionInterpTimer();
     for (final s in _subs) {
       unawaited(s.cancel());
     }
     _subs.clear();
+
+    _playing = target.state.playing;
+    _buffering = target.state.buffering;
+    _pendingSeek = true;
+    _anchorPosition(
+      target.state.position + _activeStartOffset,
+      resetLastEmitted: true,
+    );
+    _syncPositionInterpTimer();
 
     _subs.add(
       target.stream.playlist.listen((playlist) {
@@ -403,6 +500,9 @@ class MediaKitPlayerService implements PlayerService {
         if (playlist.index != _lastLoggedPlaylistIndex &&
             playlist.medias.isNotEmpty) {
           _lastLoggedPlaylistIndex = playlist.index;
+          _stopPositionInterpTimer();
+          _pendingSeek = true;
+          _anchorPosition(_activeStartOffset, resetLastEmitted: true);
           _logInfo(
             '[media_kit] Playlist index transition -> '
             '${playlist.index}/${playlist.medias.length}'
@@ -419,6 +519,14 @@ class MediaKitPlayerService implements PlayerService {
     );
     _subs.add(
       target.stream.playing.listen((v) {
+        _playing = v;
+        if (v) {
+          _anchorPosition(_player.state.position + _activeStartOffset);
+          _syncPositionInterpTimer();
+        } else {
+          _stopPositionInterpTimer();
+          _lastEmittedPosition = null;
+        }
         if (!_playingController.isClosed) _playingController.add(v);
         if (kIsWeb) {
           _webVisualizer.setPlaying(v);
@@ -439,8 +547,23 @@ class MediaKitPlayerService implements PlayerService {
     );
     _subs.add(
       target.stream.position.listen((pos) {
-        if (!_suppressStreamEvents && !_positionController.isClosed) {
-          _positionController.add(pos + _activeStartOffset);
+        if (_suppressStreamEvents || _positionController.isClosed) return;
+        final nextPos = _clampTrackPosition(pos + _activeStartOffset);
+        final allowBackwards = _pendingSeek || !_playing || _buffering;
+        _pendingSeek = false;
+        final last = _lastEmittedPosition;
+        final isMinorBackwardsJitter =
+            !allowBackwards &&
+            last != null &&
+            nextPos < last &&
+            (last - nextPos) < _backwardsJitterThreshold;
+        _anchorPosition(nextPos);
+        if (_playing && !_buffering) {
+          _syncPositionInterpTimer();
+        }
+        if (!isMinorBackwardsJitter) {
+          _lastEmittedPosition = nextPos;
+          _positionController.add(nextPos);
         }
       }),
     );
@@ -462,11 +585,22 @@ class MediaKitPlayerService implements PlayerService {
     );
     _subs.add(
       target.stream.buffering.listen((v) {
+        _buffering = v;
+        if (v) {
+          _stopPositionInterpTimer();
+          _lastEmittedPosition = null;
+        } else {
+          _anchorPosition(_player.state.position + _activeStartOffset);
+          _syncPositionInterpTimer();
+        }
         if (!_bufferingController.isClosed) _bufferingController.add(v);
       }),
     );
     _subs.add(
       target.stream.completed.listen((v) {
+        if (v) {
+          _stopPositionInterpTimer();
+        }
         if (!_completedController.isClosed) _completedController.add(v);
       }),
     );
@@ -614,12 +748,21 @@ class MediaKitPlayerService implements PlayerService {
     bool play = true,
   }) async {
     if (sources.isEmpty) {
+      _stopPositionInterpTimer();
+      _playing = false;
+      _buffering = false;
+      _pendingSeek = true;
+      _positionAnchor = Duration.zero;
+      _lastEmittedPosition = null;
       _sources.clear();
       _offsetByUid.clear();
       _activeStartOffset = Duration.zero;
       await _player.stop();
       return;
     }
+    _stopPositionInterpTimer();
+    _pendingSeek = true;
+    _lastEmittedPosition = null;
     final safeIdx = initialIndex.clamp(0, sources.length - 1);
     final switchingOffset =
         _activeStartOffset > Duration.zero ||
@@ -656,8 +799,12 @@ class MediaKitPlayerService implements PlayerService {
       await _applyReplayGainAndVolume(index: safeIdx);
       if (switchingOffset) {
         _suppressStreamEvents = false;
-        if (!_positionController.isClosed) _positionController.add(position);
+        final pos = position;
+        _anchorPosition(pos, resetLastEmitted: true);
+        _lastEmittedPosition = pos;
+        if (!_positionController.isClosed) _positionController.add(pos);
         if (!_bufferController.isClosed) _bufferController.add(buffer);
+        _syncPositionInterpTimer();
       }
     }
   }
@@ -1076,6 +1223,9 @@ class MediaKitPlayerService implements PlayerService {
   @override
   Future<void> jumpToIndex(int index, {bool? play}) async {
     if (index < 0 || index >= _player.state.playlist.medias.length) return;
+    _stopPositionInterpTimer();
+    _pendingSeek = true;
+    _lastEmittedPosition = null;
     await _applyReplayGainAndVolume(index: index);
     await _player.jump(index);
     if (play == true && !_player.state.playing) {
@@ -1094,6 +1244,12 @@ class MediaKitPlayerService implements PlayerService {
   @override
   Future<void> stop() {
     return _runPlaylistMutation(() async {
+      _stopPositionInterpTimer();
+      _playing = false;
+      _buffering = false;
+      _pendingSeek = true;
+      _positionAnchor = Duration.zero;
+      _lastEmittedPosition = null;
       _sources.clear();
       _offsetByUid.clear();
       _activeStartOffset = Duration.zero;
@@ -1103,6 +1259,9 @@ class MediaKitPlayerService implements PlayerService {
 
   @override
   Future<void> seek(Duration position) async {
+    _pendingSeek = true;
+    final targetPos = position.isNegative ? Duration.zero : position;
+    _anchorPosition(targetPos, resetLastEmitted: true);
     if (_activeStartOffset > Duration.zero ||
         _player.state.duration <= Duration.zero) {
       final hook = _onSeekBeforeOffset;
@@ -1113,7 +1272,7 @@ class MediaKitPlayerService implements PlayerService {
       await _player.seek(Duration.zero);
       return;
     }
-    await _player.seek(position.isNegative ? Duration.zero : position);
+    await _player.seek(targetPos);
   }
 
   @override
@@ -1242,6 +1401,9 @@ class MediaKitPlayerService implements PlayerService {
   @override
   Future<void> setPlaybackSpeed(double speed) {
     final clamped = speed.isFinite ? speed.clamp(0.5, 2.0) : 1.0;
+    if (_playing && !_buffering) {
+      _anchorPosition(_currentInterpolatedPosition());
+    }
     _playbackSpeed = clamped;
     _logInfo('[media_kit] Playback speed -> ${clamped.toStringAsFixed(2)}x');
     return _player.setRate(clamped);
@@ -1764,6 +1926,7 @@ class MediaKitPlayerService implements PlayerService {
 
   @override
   Future<void> dispose() async {
+    _stopPositionInterpTimer();
     _stopVisualizerTimer();
     _webVisualizer.dispose();
     if (_visualizerEnabled || _equalizerConfig.isActive) {

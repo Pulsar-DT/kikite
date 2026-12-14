@@ -1,0 +1,619 @@
+import 'package:material_ui/material_ui.dart';
+
+import '../../core/theme/ambience.dart';
+import '../../core/theme/tokens.dart';
+
+/// Background rendering mode for a modular workspace preset.
+enum WorkspaceBgMode {
+  theme('theme', 'Theme'),
+  ambientBlur('ambient_blur', 'Ambient Blur'),
+  ambientGradient('ambient_gradient', 'Ambient Gradient'),
+  coverDominant('cover_dominant', 'Cover Dominant'),
+  coverSecondary('cover_secondary', 'Cover Secondary'),
+  staticColor('static_color', 'Static Color');
+
+  const WorkspaceBgMode(this.id, this.label);
+
+  final String id;
+  final String label;
+
+  static WorkspaceBgMode fromId(String? id) {
+    if (id == null) return WorkspaceBgMode.theme;
+    for (final value in values) {
+      if (value.id == id) return value;
+    }
+    return WorkspaceBgMode.theme;
+  }
+}
+
+/// Surface / card coloring mode for tiles inside a modular workspace preset.
+enum WorkspaceSurfaceMode {
+  theme('theme', 'Theme'),
+  coverTinted('cover_tinted', 'Cover Tinted'),
+  transparent('transparent', 'Transparent'),
+  staticColor('static_color', 'Static Color');
+
+  const WorkspaceSurfaceMode(this.id, this.label);
+
+  final String id;
+  final String label;
+
+  static WorkspaceSurfaceMode fromId(String? id) {
+    if (id == null) return WorkspaceSurfaceMode.theme;
+    for (final value in values) {
+      if (value.id == id) return value;
+    }
+    return WorkspaceSurfaceMode.theme;
+  }
+}
+
+/// Accent coloring mode for interactive controls inside a modular workspace preset.
+enum WorkspaceAccentMode {
+  theme('theme', 'Theme'),
+  coverDominant('cover_dominant', 'Cover Dominant'),
+  coverSecondary('cover_secondary', 'Cover Secondary'),
+  staticColor('static_color', 'Static Color');
+
+  const WorkspaceAccentMode(this.id, this.label);
+
+  final String id;
+  final String label;
+
+  static WorkspaceAccentMode fromId(String? id) {
+    if (id == null) return WorkspaceAccentMode.theme;
+    for (final value in values) {
+      if (value.id == id) return value;
+    }
+    return WorkspaceAccentMode.theme;
+  }
+}
+
+/// Foreground (text & icon) coloring mode for a modular workspace preset.
+enum WorkspaceForegroundMode {
+  auto('auto', 'Auto Contrast'),
+  theme('theme', 'Theme'),
+  staticColor('static_color', 'Static Color');
+
+  const WorkspaceForegroundMode(this.id, this.label);
+
+  final String id;
+  final String label;
+
+  static WorkspaceForegroundMode fromId(String? id) {
+    if (id == null) return WorkspaceForegroundMode.auto;
+    for (final value in values) {
+      if (value.id == id) return value;
+    }
+    return WorkspaceForegroundMode.auto;
+  }
+}
+
+/// Safely parses a hex color string (`#RGB`, `#RRGGBB`, or `#AARRGGBB`, with
+/// optional `#` or `0x` prefix). Returns `null` if invalid.
+Color? parseWorkspaceHexColor(String? hex) {
+  if (hex == null) return null;
+  var cleaned = hex.trim();
+  if (cleaned.isEmpty) return null;
+  if (cleaned.startsWith('#')) {
+    cleaned = cleaned.substring(1);
+  } else if (cleaned.startsWith('0x') || cleaned.startsWith('0X')) {
+    cleaned = cleaned.substring(2);
+  }
+  if (cleaned.length == 3) {
+    final r = cleaned[0];
+    final g = cleaned[1];
+    final b = cleaned[2];
+    cleaned = 'FF$r$r$g$g$b$b';
+  } else if (cleaned.length == 6) {
+    cleaned = 'FF$cleaned';
+  } else if (cleaned.length != 8) {
+    return null;
+  }
+  final parsed = int.tryParse(cleaned, radix: 16);
+  if (parsed == null) return null;
+  return Color(parsed);
+}
+
+String? _normalizeHex(String? raw) {
+  if (raw == null) return null;
+  final trimmed = raw.trim();
+  return trimmed.isEmpty ? null : trimmed;
+}
+
+/// Per-preset coloring and ambience configuration for a [SavedPlayerLayoutPreset].
+@immutable
+class WorkspaceStyleConfig {
+  const WorkspaceStyleConfig({
+    this.bgMode = WorkspaceBgMode.theme,
+    this.bgHex,
+    this.bgScrim = defaultBgScrim,
+    this.surfaceMode = WorkspaceSurfaceMode.theme,
+    this.surfaceHex,
+    this.accentMode = WorkspaceAccentMode.theme,
+    this.accentHex,
+    this.foregroundMode = WorkspaceForegroundMode.auto,
+    this.foregroundHex,
+  });
+
+  static const double defaultBgScrim = 0.45;
+  static const double minBgScrim = 0.0;
+  static const double maxBgScrim = 0.9;
+
+  final WorkspaceBgMode bgMode;
+  final String? bgHex;
+  final double bgScrim;
+  final WorkspaceSurfaceMode surfaceMode;
+  final String? surfaceHex;
+  final WorkspaceAccentMode accentMode;
+  final String? accentHex;
+  final WorkspaceForegroundMode foregroundMode;
+  final String? foregroundHex;
+
+  double get clampedBgScrim => bgScrim.clamp(minBgScrim, maxBgScrim);
+
+  /// True when all fields equal their default values.
+  bool get isDefault =>
+      bgMode == WorkspaceBgMode.theme &&
+      _normalizeHex(bgHex) == null &&
+      (clampedBgScrim - defaultBgScrim).abs() < 0.0001 &&
+      surfaceMode == WorkspaceSurfaceMode.theme &&
+      _normalizeHex(surfaceHex) == null &&
+      accentMode == WorkspaceAccentMode.theme &&
+      _normalizeHex(accentHex) == null &&
+      foregroundMode == WorkspaceForegroundMode.auto &&
+      _normalizeHex(foregroundHex) == null;
+
+  /// Concise human-readable summary label for preset cards and pickers.
+  String get summaryLabel {
+    switch (bgMode) {
+      case WorkspaceBgMode.ambientBlur:
+        return 'Ambient Blur';
+      case WorkspaceBgMode.ambientGradient:
+        return 'Ambient Gradient';
+      case WorkspaceBgMode.coverDominant:
+        return 'Cover Dominant';
+      case WorkspaceBgMode.coverSecondary:
+        return 'Cover Secondary';
+      case WorkspaceBgMode.staticColor:
+        return 'Custom Color';
+      case WorkspaceBgMode.theme:
+        if (accentMode == WorkspaceAccentMode.coverDominant ||
+            accentMode == WorkspaceAccentMode.coverSecondary) {
+          return 'Cover Accent';
+        }
+        if (accentMode == WorkspaceAccentMode.staticColor ||
+            surfaceMode == WorkspaceSurfaceMode.staticColor ||
+            foregroundMode == WorkspaceForegroundMode.staticColor) {
+          return 'Custom Color';
+        }
+        if (surfaceMode == WorkspaceSurfaceMode.coverTinted) {
+          return 'Cover Tinted';
+        }
+        if (surfaceMode == WorkspaceSurfaceMode.transparent) {
+          return 'Transparent';
+        }
+        return 'Theme';
+    }
+  }
+
+  WorkspaceStyleConfig copyWith({
+    WorkspaceBgMode? bgMode,
+    String? bgHex,
+    bool clearBgHex = false,
+    double? bgScrim,
+    WorkspaceSurfaceMode? surfaceMode,
+    String? surfaceHex,
+    bool clearSurfaceHex = false,
+    WorkspaceAccentMode? accentMode,
+    String? accentHex,
+    bool clearAccentHex = false,
+    WorkspaceForegroundMode? foregroundMode,
+    String? foregroundHex,
+    bool clearForegroundHex = false,
+  }) {
+    final nextScrim = (bgScrim ?? this.bgScrim).clamp(minBgScrim, maxBgScrim);
+    return WorkspaceStyleConfig(
+      bgMode: bgMode ?? this.bgMode,
+      bgHex: clearBgHex ? null : _normalizeHex(bgHex ?? this.bgHex),
+      bgScrim: nextScrim,
+      surfaceMode: surfaceMode ?? this.surfaceMode,
+      surfaceHex: clearSurfaceHex
+          ? null
+          : _normalizeHex(surfaceHex ?? this.surfaceHex),
+      accentMode: accentMode ?? this.accentMode,
+      accentHex: clearAccentHex
+          ? null
+          : _normalizeHex(accentHex ?? this.accentHex),
+      foregroundMode: foregroundMode ?? this.foregroundMode,
+      foregroundHex: clearForegroundHex
+          ? null
+          : _normalizeHex(foregroundHex ?? this.foregroundHex),
+    );
+  }
+
+  /// Compact JSON map omitting default and null fields.
+  Map<String, dynamic> toJson() {
+    final map = <String, dynamic>{};
+    if (bgMode != WorkspaceBgMode.theme) {
+      map['bgMode'] = bgMode.id;
+    }
+    final normBg = _normalizeHex(bgHex);
+    if (normBg != null) {
+      map['bgHex'] = normBg;
+    }
+    final scrim = clampedBgScrim;
+    if ((scrim - defaultBgScrim).abs() >= 0.0001) {
+      map['bgScrim'] = double.parse(scrim.toStringAsFixed(3));
+    }
+    if (surfaceMode != WorkspaceSurfaceMode.theme) {
+      map['surfaceMode'] = surfaceMode.id;
+    }
+    final normSurf = _normalizeHex(surfaceHex);
+    if (normSurf != null) {
+      map['surfaceHex'] = normSurf;
+    }
+    if (accentMode != WorkspaceAccentMode.theme) {
+      map['accentMode'] = accentMode.id;
+    }
+    final normAcc = _normalizeHex(accentHex);
+    if (normAcc != null) {
+      map['accentHex'] = normAcc;
+    }
+    if (foregroundMode != WorkspaceForegroundMode.auto) {
+      map['foregroundMode'] = foregroundMode.id;
+    }
+    final normFg = _normalizeHex(foregroundHex);
+    if (normFg != null) {
+      map['foregroundHex'] = normFg;
+    }
+    return map;
+  }
+
+  static WorkspaceStyleConfig fromJson(Object? raw) {
+    if (raw is! Map<String, dynamic>) return const WorkspaceStyleConfig();
+    final rawScrim = raw['bgScrim'];
+    double scrim = defaultBgScrim;
+    if (rawScrim is num && rawScrim.isFinite) {
+      scrim = rawScrim.toDouble().clamp(minBgScrim, maxBgScrim);
+    } else if (rawScrim is String) {
+      final parsed = double.tryParse(rawScrim.trim());
+      if (parsed != null && parsed.isFinite) {
+        scrim = parsed.clamp(minBgScrim, maxBgScrim);
+      }
+    }
+    return WorkspaceStyleConfig(
+      bgMode: WorkspaceBgMode.fromId(
+        raw['bgMode'] is String ? raw['bgMode'] as String : null,
+      ),
+      bgHex: _normalizeHex(
+        raw['bgHex'] is String ? raw['bgHex'] as String : null,
+      ),
+      bgScrim: scrim,
+      surfaceMode: WorkspaceSurfaceMode.fromId(
+        raw['surfaceMode'] is String ? raw['surfaceMode'] as String : null,
+      ),
+      surfaceHex: _normalizeHex(
+        raw['surfaceHex'] is String ? raw['surfaceHex'] as String : null,
+      ),
+      accentMode: WorkspaceAccentMode.fromId(
+        raw['accentMode'] is String ? raw['accentMode'] as String : null,
+      ),
+      accentHex: _normalizeHex(
+        raw['accentHex'] is String ? raw['accentHex'] as String : null,
+      ),
+      foregroundMode: WorkspaceForegroundMode.fromId(
+        raw['foregroundMode'] is String
+            ? raw['foregroundMode'] as String
+            : null,
+      ),
+      foregroundHex: _normalizeHex(
+        raw['foregroundHex'] is String ? raw['foregroundHex'] as String : null,
+      ),
+    );
+  }
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is WorkspaceStyleConfig &&
+          other.bgMode == bgMode &&
+          _normalizeHex(other.bgHex) == _normalizeHex(bgHex) &&
+          (other.clampedBgScrim - clampedBgScrim).abs() < 0.0001 &&
+          other.surfaceMode == surfaceMode &&
+          _normalizeHex(other.surfaceHex) == _normalizeHex(surfaceHex) &&
+          other.accentMode == accentMode &&
+          _normalizeHex(other.accentHex) == _normalizeHex(accentHex) &&
+          other.foregroundMode == foregroundMode &&
+          _normalizeHex(other.foregroundHex) == _normalizeHex(foregroundHex);
+
+  @override
+  int get hashCode => Object.hash(
+    bgMode,
+    _normalizeHex(bgHex),
+    (clampedBgScrim * 1000).round(),
+    surfaceMode,
+    _normalizeHex(surfaceHex),
+    accentMode,
+    _normalizeHex(accentHex),
+    foregroundMode,
+    _normalizeHex(foregroundHex),
+  );
+}
+
+/// Resolved runtime colors and ambience rendering instructions derived from a
+/// base [AppColors], a preset's [WorkspaceStyleConfig], and the current track's
+/// [AmbiencePalette].
+@immutable
+class ResolvedWorkspaceTheme {
+  const ResolvedWorkspaceTheme({
+    required this.colors,
+    required this.ambienceStyle,
+    required this.solidBackgroundColor,
+    required this.scrimOpacity,
+    required this.previewSwatchColor,
+  });
+
+  final AppColors colors;
+  final AmbienceStyle? ambienceStyle;
+  final Color? solidBackgroundColor;
+  final double scrimOpacity;
+  final Color? previewSwatchColor;
+}
+
+Color _legibleCoverAccent(Color source, bool isLight) {
+  final hsl = HSLColor.fromColor(source);
+  final sat = hsl.saturation < 0.08 ? 0.14 : hsl.saturation.clamp(0.42, 0.90);
+  final light = isLight
+      ? hsl.lightness.clamp(0.28, 0.48)
+      : hsl.lightness.clamp(0.54, 0.74);
+  return hsl.withSaturation(sat).withLightness(light).toColor();
+}
+
+/// Pure resolver combining the app's base [AppColors], a preset's
+/// [WorkspaceStyleConfig], and the active track's [AmbiencePalette].
+ResolvedWorkspaceTheme resolveWorkspaceTheme({
+  required AppColors base,
+  required WorkspaceStyleConfig style,
+  required AmbiencePalette? palette,
+}) {
+  final scrim = style.clampedBgScrim;
+
+  Color? previewSwatchColor;
+  if (style.bgMode == WorkspaceBgMode.staticColor) {
+    previewSwatchColor = parseWorkspaceHexColor(style.bgHex);
+  } else if (style.accentMode == WorkspaceAccentMode.staticColor) {
+    previewSwatchColor = parseWorkspaceHexColor(style.accentHex);
+  } else if (style.surfaceMode == WorkspaceSurfaceMode.staticColor) {
+    previewSwatchColor = parseWorkspaceHexColor(style.surfaceHex);
+  }
+
+  if (style.isDefault) {
+    return ResolvedWorkspaceTheme(
+      colors: base,
+      ambienceStyle: null,
+      solidBackgroundColor: base.bg,
+      scrimOpacity: scrim,
+      previewSwatchColor: null,
+    );
+  }
+
+  // 1. Resolve background mode, ambience style, and effective background color.
+  final AmbienceStyle? ambienceStyle;
+  final Color? solidBackgroundColor;
+  final Color effectiveBg;
+
+  switch (style.bgMode) {
+    case WorkspaceBgMode.theme:
+      ambienceStyle = null;
+      effectiveBg = base.bg;
+      solidBackgroundColor = base.bg;
+    case WorkspaceBgMode.ambientBlur:
+      ambienceStyle = AmbienceStyle.blur;
+      solidBackgroundColor = null;
+      effectiveBg = palette != null
+          ? Color.alphaBlend(
+              Colors.black.withValues(alpha: scrim),
+              palette.primary,
+            )
+          : base.bg;
+    case WorkspaceBgMode.ambientGradient:
+      ambienceStyle = AmbienceStyle.gradient;
+      solidBackgroundColor = null;
+      if (palette != null) {
+        final blended =
+            Color.lerp(palette.primary, palette.secondary, 0.35) ??
+            palette.primary;
+        effectiveBg = Color.alphaBlend(
+          Colors.black.withValues(alpha: scrim),
+          blended,
+        );
+      } else {
+        effectiveBg = base.bg;
+      }
+    case WorkspaceBgMode.coverDominant:
+      ambienceStyle = null;
+      effectiveBg = palette != null
+          ? Color.alphaBlend(
+              Colors.black.withValues(alpha: scrim),
+              palette.primary,
+            )
+          : base.bg;
+      solidBackgroundColor = effectiveBg;
+    case WorkspaceBgMode.coverSecondary:
+      ambienceStyle = null;
+      effectiveBg = palette != null
+          ? Color.alphaBlend(
+              Colors.black.withValues(alpha: scrim),
+              palette.secondary,
+            )
+          : base.bg;
+      solidBackgroundColor = effectiveBg;
+    case WorkspaceBgMode.staticColor:
+      ambienceStyle = null;
+      effectiveBg = parseWorkspaceHexColor(style.bgHex) ?? base.bg;
+      solidBackgroundColor = effectiveBg;
+  }
+
+  // 2. Resolve foreground & effective brightness.
+  final Color text;
+  final Color dim;
+  final Color faint;
+  final bool isLight;
+
+  switch (style.foregroundMode) {
+    case WorkspaceForegroundMode.auto:
+      if (style.bgMode == WorkspaceBgMode.theme) {
+        text = base.text;
+        dim = base.dim;
+        faint = base.faint;
+        isLight = base.isLight;
+      } else {
+        isLight = effectiveBg.computeLuminance() > 0.45;
+        text = isLight ? const Color(0xFF121318) : const Color(0xFFF8F9FA);
+        dim = isLight ? const Color(0xFF474A57) : const Color(0xFFC4C7D4);
+        faint = isLight ? const Color(0xFF6B6F80) : const Color(0xFF9398AA);
+      }
+    case WorkspaceForegroundMode.theme:
+      text = base.text;
+      dim = base.dim;
+      faint = base.faint;
+      isLight = base.isLight;
+    case WorkspaceForegroundMode.staticColor:
+      final parsedFg = parseWorkspaceHexColor(style.foregroundHex);
+      if (parsedFg != null) {
+        text = parsedFg;
+        dim = parsedFg.withValues(alpha: 0.72);
+        faint = parsedFg.withValues(alpha: 0.50);
+        isLight = parsedFg.computeLuminance() < 0.45;
+      } else {
+        text = base.text;
+        dim = base.dim;
+        faint = base.faint;
+        isLight = base.isLight;
+      }
+  }
+
+  // 3. Resolve surfaces (elevated, card, line).
+  final Color elevated;
+  final Color card;
+  final Color line;
+
+  switch (style.surfaceMode) {
+    case WorkspaceSurfaceMode.theme:
+      if (style.bgMode == WorkspaceBgMode.theme || isLight == base.isLight) {
+        elevated = base.elevated;
+        card = base.card;
+        line = base.line;
+      } else {
+        elevated = isLight
+            ? Colors.white.withValues(alpha: 0.72)
+            : Colors.black.withValues(alpha: 0.42);
+        card = isLight
+            ? Colors.white.withValues(alpha: 0.85)
+            : Colors.black.withValues(alpha: 0.52);
+        line = isLight
+            ? Colors.black.withValues(alpha: 0.12)
+            : Colors.white.withValues(alpha: 0.14);
+      }
+    case WorkspaceSurfaceMode.coverTinted:
+      final tintSource = palette?.primary ?? base.accent;
+      final baseSurface = isLight ? Colors.white : const Color(0xFF101116);
+      elevated =
+          (Color.lerp(baseSurface, tintSource, isLight ? 0.14 : 0.24) ??
+                  baseSurface)
+              .withValues(alpha: 0.76);
+      card =
+          (Color.lerp(baseSurface, tintSource, isLight ? 0.10 : 0.18) ??
+                  baseSurface)
+              .withValues(alpha: 0.68);
+      line =
+          (Color.lerp(
+                    isLight ? Colors.black : Colors.white,
+                    tintSource,
+                    0.35,
+                  ) ??
+                  tintSource)
+              .withValues(alpha: isLight ? 0.16 : 0.22);
+    case WorkspaceSurfaceMode.transparent:
+      elevated = (isLight ? Colors.white : Colors.black).withValues(
+        alpha: 0.16,
+      );
+      card = Colors.transparent;
+      line = (isLight ? Colors.black : Colors.white).withValues(alpha: 0.14);
+    case WorkspaceSurfaceMode.staticColor:
+      final parsedSurf = parseWorkspaceHexColor(style.surfaceHex);
+      if (parsedSurf != null) {
+        card = parsedSurf;
+        elevated =
+            Color.lerp(
+              parsedSurf,
+              isLight ? Colors.white : Colors.black,
+              0.12,
+            ) ??
+            parsedSurf;
+        line =
+            Color.lerp(
+              parsedSurf,
+              isLight ? Colors.black : Colors.white,
+              0.18,
+            ) ??
+            parsedSurf;
+      } else {
+        elevated = base.elevated;
+        card = base.card;
+        line = base.line;
+      }
+  }
+
+  // 4. Resolve accent & derived accent tokens.
+  final Color accent;
+  final Color accentDim;
+  final Color accentLine;
+  final Color onAccent;
+
+  switch (style.accentMode) {
+    case WorkspaceAccentMode.theme:
+      accent = base.accent;
+      accentDim = base.accentDim;
+      accentLine = base.accentLine;
+      onAccent = base.onAccent;
+    case WorkspaceAccentMode.coverDominant:
+      accent = palette != null ? palette.controlsColor(isLight) : base.accent;
+      accentDim = accent.withValues(alpha: 0.15);
+      accentLine = accent.withValues(alpha: 0.40);
+      onAccent = AppAccent.onAccentFor(accent);
+    case WorkspaceAccentMode.coverSecondary:
+      accent = palette != null
+          ? _legibleCoverAccent(palette.secondary, isLight)
+          : base.accent;
+      accentDim = accent.withValues(alpha: 0.15);
+      accentLine = accent.withValues(alpha: 0.40);
+      onAccent = AppAccent.onAccentFor(accent);
+    case WorkspaceAccentMode.staticColor:
+      accent = parseWorkspaceHexColor(style.accentHex) ?? base.accent;
+      accentDim = accent.withValues(alpha: 0.15);
+      accentLine = accent.withValues(alpha: 0.40);
+      onAccent = AppAccent.onAccentFor(accent);
+  }
+
+  return ResolvedWorkspaceTheme(
+    colors: base.copyWith(
+      bg: effectiveBg,
+      elevated: elevated,
+      card: card,
+      line: line,
+      text: text,
+      dim: dim,
+      faint: faint,
+      accent: accent,
+      accentDim: accentDim,
+      accentLine: accentLine,
+      onAccent: onAccent,
+      isLight: isLight,
+    ),
+    ambienceStyle: ambienceStyle,
+    solidBackgroundColor: solidBackgroundColor,
+    scrimOpacity: scrim,
+    previewSwatchColor: previewSwatchColor,
+  );
+}

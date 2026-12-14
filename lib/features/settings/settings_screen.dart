@@ -16,12 +16,14 @@ import '../../core/theme/tokens.dart';
 import '../../core/theme/widgets.dart';
 import '../../core/updates/update_checker.dart' hide compareSemver;
 import '../downloads/downloads_screen.dart';
+import '../workspace/workspace_layout.dart';
 import 'sections/about_settings_section.dart';
 import 'sections/advanced_settings_section.dart';
 import 'sections/appearance_settings_section.dart';
 import 'sections/discord_settings_section.dart';
 import 'sections/downloads_settings_section.dart';
 import 'sections/playback_settings_section.dart';
+import 'sections/player_layouts_settings_section.dart';
 import 'sections/server_settings_section.dart';
 import 'settings_widgets.dart';
 
@@ -34,9 +36,14 @@ enum _SettingsCategory {
   ),
   appearance(
     label: 'Appearance',
-    description:
-        'Theme, accent palette, ambience, player layouts, and window chrome.',
+    description: 'Theme, accent palette, ambience, and window chrome.',
     icon: LucideIcons.palette,
+  ),
+  playerLayouts(
+    label: 'Player Layouts',
+    description:
+        'Presets, sub-layouts, aspect ratios, colors, sharing, and player display options.',
+    icon: LucideIcons.layoutGrid,
   ),
   playback(
     label: 'Playback & Audio',
@@ -139,6 +146,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
   List<_SettingsCategory> _availableCategories(ServerConfig? srv) => [
     _SettingsCategory.server,
     _SettingsCategory.appearance,
+    _SettingsCategory.playerLayouts,
     _SettingsCategory.playback,
     if (DownloadStorage.isSupported) _SettingsCategory.downloads,
     if (srv?.isOnzoku == true || isDesktopOS) _SettingsCategory.discord,
@@ -151,6 +159,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
     SettingsState settings,
     ServersState srvState,
     DownloadsState dl,
+    List<SavedPlayerLayoutPreset> savedPresets,
   ) {
     final srv = srvState.activeServer;
     return switch (cat) {
@@ -162,6 +171,10 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                   : srv.name),
       _SettingsCategory.appearance =>
         '${settings.themeMode.label} · ${settings.accent.label}',
+      _SettingsCategory.playerLayouts => playerLayoutLabel(
+        settings.expandedPlayerLayout,
+        savedPresets: savedPresets,
+      ),
       _SettingsCategory.playback =>
         '${settings.serverTranscodeProfile?.label ?? settings.audioQuality.label}${settings.gaplessEnabled ? ' · Gapless' : ''}',
       _SettingsCategory.downloads =>
@@ -182,6 +195,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
     return switch (cat) {
       _SettingsCategory.server => const ServerSettingsSection(),
       _SettingsCategory.appearance => const AppearanceSettingsSection(),
+      _SettingsCategory.playerLayouts => const PlayerLayoutsSettingsSection(),
       _SettingsCategory.playback => const PlaybackSettingsSection(),
       _SettingsCategory.downloads => const DownloadsSettingsSection(),
       _SettingsCategory.discord => const DiscordSettingsSection(),
@@ -291,11 +305,11 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
       ),
       const _SettingSearchEntry(
         title: 'Player layouts & presets',
-        subtitle: 'Presets, sub-layouts, base64 sharing & visual editor',
-        category: _SettingsCategory.appearance,
+        subtitle: 'Presets, sub-layouts, aspect ratios, colors & base64 sharing',
+        category: _SettingsCategory.playerLayouts,
         icon: LucideIcons.layoutGrid,
         keywords:
-            'player layout presets modular editor workspace custom export import base64',
+            'player layout presets modular editor workspace custom export import base64 aspect ratio colors sub-layouts',
       ),
       if (!kIsWeb && defaultTargetPlatform == TargetPlatform.android)
         const _SettingSearchEntry(
@@ -876,6 +890,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
     SettingsState settings,
     ServersState srvState,
     DownloadsState dl,
+    List<SavedPlayerLayoutPreset> savedPresets,
   ) {
     final c = context.colors;
     final srv = srvState.activeServer;
@@ -944,7 +959,13 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                       key: Key('settings-hub-cat-${cat.name}'),
                       icon: cat.icon,
                       title: cat.label,
-                      subtitle: _categorySubtitle(cat, settings, srvState, dl),
+                      subtitle: _categorySubtitle(
+                        cat,
+                        settings,
+                        srvState,
+                        dl,
+                        savedPresets,
+                      ),
                       onTap: () => _openMobileCategory(cat),
                     ),
                 ],
@@ -961,13 +982,22 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
     final settings = ref.watch(settingsProvider);
     final srvState = ref.watch(serversProvider);
     final dl = ref.watch(downloadsProvider);
+    final savedPresets = ref.watch(
+      workspaceLayoutProvider.select((s) => s.savedPresets),
+    );
 
     return LayoutBuilder(
       builder: (context, constraints) {
         if (constraints.maxWidth >= 840) {
           return _buildDesktopLayout(context, constraints.maxWidth, srvState);
         }
-        return _buildMobileLayout(context, settings, srvState, dl);
+        return _buildMobileLayout(
+          context,
+          settings,
+          srvState,
+          dl,
+          savedPresets,
+        );
       },
     );
   }

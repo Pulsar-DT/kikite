@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:kikite/app/providers.dart';
 import 'package:kikite/core/persistence/app_database.dart';
+import 'package:kikite/core/theme/ambience.dart';
 import 'package:kikite/core/theme/app_theme.dart';
 import 'package:kikite/core/theme/tokens.dart';
 import 'package:kikite/features/workspace/modular_workspace_screen.dart';
@@ -320,8 +321,8 @@ void main() {
         await tester.pumpAndSettle();
         expect(find.byKey(const ValueKey('tile_l_foobar_library')), findsNothing);
 
-        // Add Equalizer module from the desktop Modules palette.
-        await tester.tap(find.text('Modules'));
+        // Add Equalizer module from the desktop Add palette.
+        await tester.tap(find.text('Add'));
         await tester.pumpAndSettle();
         await tester.tap(find.text('10-Band Equalizer').first);
         await tester.pumpAndSettle();
@@ -669,22 +670,36 @@ void main() {
 
   group('Unified seeded defaults, CRUD, and smart grid helpers', () {
     test(
-      'defaultSeededPlayerLayoutPresets contains all 8 starter presets with valid non-overlapping tiles across all buckets',
+      'defaultSeededPlayerLayoutPresets contains all 11 starter presets with valid non-overlapping tiles across all buckets',
       () {
         final seeded = defaultSeededPlayerLayoutPresets();
         expect(
           seeded.map((p) => (p.id, p.name)).toList(),
           equals([
+            ('saved:preset_immersive', 'Immersive'),
+            ('saved:preset_docked_specs', 'Docked + Specs'),
             ('saved:preset_foobar_studio', 'Studio'),
             ('saved:preset_streamline', 'Streamline'),
             ('saved:preset_pocket', 'Pocket'),
             ('saved:preset_deck', 'Deck'),
+            ('saved:preset_lyrics_focus', 'Lyrics Focus'),
             ('saved:preset_minimal', 'Minimal'),
             ('saved:preset_audio_engineer', 'Audio Engineer'),
-            ('saved:preset_lyrics_focus', '_Lyrics'),
+            ('saved:preset_sub_lyrics', '_Lyrics'),
             ('saved:preset_queue_view', '_Queue'),
           ]),
         );
+
+        final byId = {for (final p in seeded) p.id: p};
+        expect(byId['saved:preset_immersive']!.style.bgMode, WorkspaceBgMode.ambientBlur);
+        expect(byId['saved:preset_immersive']!.style.surfaceMode, WorkspaceSurfaceMode.transparent);
+        expect(byId['saved:preset_immersive']!.style.accentMode, WorkspaceAccentMode.coverDominant);
+        expect(byId['saved:preset_docked_specs']!.style.bgMode, WorkspaceBgMode.ambientGradient);
+        expect(byId['saved:preset_docked_specs']!.style.surfaceMode, WorkspaceSurfaceMode.coverTinted);
+        expect(byId['saved:preset_lyrics_focus']!.style.bgMode, WorkspaceBgMode.ambientBlur);
+        expect(byId['saved:preset_streamline']!.style.bgMode, WorkspaceBgMode.coverDominant);
+        expect(byId['saved:preset_pocket']!.style.bgMode, WorkspaceBgMode.ambientGradient);
+        expect(byId['saved:preset_minimal']!.style.bgMode, WorkspaceBgMode.ambientBlur);
 
         for (final preset in seeded) {
           for (final bucket in WorkspaceAspectBucket.values) {
@@ -1032,6 +1047,285 @@ void main() {
           afterReplace.any((t) => t.type == WorkspaceModuleType.equalizer),
           isTrue,
         );
+      },
+    );
+  });
+
+  group('WorkspaceStyleConfig, resolveWorkspaceTheme, and v1->v2 migration', () {
+    test('parseWorkspaceHexColor parses #RGB, #RRGGBB, #AARRGGBB and rejects invalid', () {
+      expect(parseWorkspaceHexColor('#abc'), const Color(0xFFAABBCC));
+      expect(parseWorkspaceHexColor('#12131A'), const Color(0xFF12131A));
+      expect(parseWorkspaceHexColor('0x80123456'), const Color(0x80123456));
+      expect(parseWorkspaceHexColor(''), isNull);
+      expect(parseWorkspaceHexColor('#12345'), isNull);
+      expect(parseWorkspaceHexColor('#GGGGGG'), isNull);
+      expect(parseWorkspaceHexColor(null), isNull);
+    });
+
+    test('WorkspaceStyleConfig JSON round-trip omits defaults and preserves custom fields', () {
+      const def = WorkspaceStyleConfig();
+      expect(def.isDefault, isTrue);
+      expect(def.toJson(), isEmpty);
+      expect(def.summaryLabel, 'Theme');
+      expect(WorkspaceStyleConfig.fromJson(const <String, dynamic>{}), equals(def));
+
+      const custom = WorkspaceStyleConfig(
+        bgMode: WorkspaceBgMode.staticColor,
+        bgHex: '#12131A',
+        bgScrim: 0.65,
+        surfaceMode: WorkspaceSurfaceMode.coverTinted,
+        accentMode: WorkspaceAccentMode.staticColor,
+        accentHex: '#FF4081',
+        foregroundMode: WorkspaceForegroundMode.theme,
+      );
+      expect(custom.isDefault, isFalse);
+      expect(custom.summaryLabel, 'Custom Color');
+
+      final json = custom.toJson();
+      expect(json.containsKey('surfaceHex'), isFalse);
+      expect(json.containsKey('foregroundHex'), isFalse);
+      expect(json['bgMode'], 'static_color');
+      expect(json['bgHex'], '#12131A');
+      expect(json['bgScrim'], 0.65);
+
+      final roundTrip = WorkspaceStyleConfig.fromJson(json);
+      expect(roundTrip, equals(custom));
+    });
+
+    test('SavedPlayerLayoutPreset omits default style in JSON and preserves custom style in base64 export/import', () {
+      final baseBuckets = <WorkspaceAspectBucket, WorkspaceBucketLayout>{
+        for (final entry
+            in WorkspaceLayoutState.defaults(loaded: true).layoutsByBucket.entries)
+          entry.key: entry.value.copyWith(preset: WorkspacePreset.custom),
+      };
+
+      final defaultPreset = SavedPlayerLayoutPreset(
+        id: 'saved:default_styled',
+        name: 'Default Styled',
+        layoutsByBucket: baseBuckets,
+      );
+      expect(defaultPreset.toJson().containsKey('style'), isFalse);
+
+      const customStyle = WorkspaceStyleConfig(
+        bgMode: WorkspaceBgMode.ambientBlur,
+        bgScrim: 0.3,
+        surfaceMode: WorkspaceSurfaceMode.transparent,
+        accentMode: WorkspaceAccentMode.coverDominant,
+      );
+      final styledPreset = defaultPreset.copyWith(style: customStyle);
+      expect(styledPreset.toJson().containsKey('style'), isTrue);
+      expect(styledPreset.contentHash, isNot(defaultPreset.contentHash));
+
+      final fromJson = SavedPlayerLayoutPreset.fromJson(styledPreset.toJson());
+      expect(fromJson, equals(styledPreset));
+      expect(fromJson!.style, equals(customStyle));
+
+      final b64 = encodePlayerLayoutPresetBase64(
+        name: styledPreset.name,
+        layoutsByBucket: styledPreset.layoutsByBucket,
+        style: styledPreset.style,
+        rootPresetId: styledPreset.id,
+      );
+      final decoded = decodePlayerLayoutPresetBase64(b64);
+      expect(decoded, isNotNull);
+      expect(decoded!.style, equals(customStyle));
+    });
+
+    test('resolveWorkspaceTheme resolves theme, ambientBlur, coverDominant, staticColor, and auto-contrast', () {
+      final baseDark = AppColors.from(AppThemeMode.dark, AppAccent.teal);
+      const palette = AmbiencePalette(
+        Color(0xFF1E3A8A),
+        Color(0xFFF59E0B),
+      );
+
+      // 1. Default theme mode returns base untouched.
+      final resDefault = resolveWorkspaceTheme(
+        base: baseDark,
+        style: const WorkspaceStyleConfig(),
+        palette: palette,
+      );
+      expect(resDefault.colors.bg, baseDark.bg);
+      expect(resDefault.colors.accent, baseDark.accent);
+      expect(resDefault.ambienceStyle, isNull);
+      expect(resDefault.solidBackgroundColor, baseDark.bg);
+      expect(resDefault.previewSwatchColor, isNull);
+
+      // 2. Ambient blur with coverDominant accent and transparent surfaces.
+      final resBlur = resolveWorkspaceTheme(
+        base: baseDark,
+        style: const WorkspaceStyleConfig(
+          bgMode: WorkspaceBgMode.ambientBlur,
+          bgScrim: 0.5,
+          surfaceMode: WorkspaceSurfaceMode.transparent,
+          accentMode: WorkspaceAccentMode.coverDominant,
+        ),
+        palette: palette,
+      );
+      expect(resBlur.ambienceStyle, AmbienceStyle.blur);
+      expect(resBlur.solidBackgroundColor, isNull);
+      expect(resBlur.scrimOpacity, 0.5);
+      expect(resBlur.colors.card, Colors.transparent);
+      expect(resBlur.colors.isLight, isFalse);
+      expect(resBlur.colors.accent, isNot(baseDark.accent));
+      expect(resBlur.colors.onAccent, AppAccent.onAccentFor(resBlur.colors.accent));
+
+      // 3. Cover dominant solid background.
+      final resDominant = resolveWorkspaceTheme(
+        base: baseDark,
+        style: const WorkspaceStyleConfig(
+          bgMode: WorkspaceBgMode.coverDominant,
+          bgScrim: 0.0,
+          accentMode: WorkspaceAccentMode.coverSecondary,
+        ),
+        palette: palette,
+      );
+      expect(resDominant.ambienceStyle, isNull);
+      expect(resDominant.solidBackgroundColor, palette.primary);
+      expect(resDominant.colors.bg, palette.primary);
+
+      // 4. Bright static color triggers dark auto-contrast foreground.
+      final resBright = resolveWorkspaceTheme(
+        base: baseDark,
+        style: const WorkspaceStyleConfig(
+          bgMode: WorkspaceBgMode.staticColor,
+          bgHex: '#F4F6FA',
+          accentMode: WorkspaceAccentMode.staticColor,
+          accentHex: '#FFEE58',
+          foregroundMode: WorkspaceForegroundMode.auto,
+        ),
+        palette: palette,
+      );
+      expect(resBright.solidBackgroundColor, const Color(0xFFF4F6FA));
+      expect(resBright.previewSwatchColor, const Color(0xFFF4F6FA));
+      expect(resBright.colors.isLight, isTrue);
+      expect(resBright.colors.text.computeLuminance(), lessThan(0.1));
+      // Yellow accent must pair with dark onAccent text.
+      expect(resBright.colors.onAccent.computeLuminance(), lessThan(0.1));
+
+      // 5. Dark static color triggers light auto-contrast foreground.
+      final resDarkStatic = resolveWorkspaceTheme(
+        base: AppColors.from(AppThemeMode.light, AppAccent.teal),
+        style: const WorkspaceStyleConfig(
+          bgMode: WorkspaceBgMode.staticColor,
+          bgHex: '#0D1017',
+          foregroundMode: WorkspaceForegroundMode.auto,
+        ),
+        palette: palette,
+      );
+      expect(resDarkStatic.colors.isLight, isFalse);
+      expect(resDarkStatic.colors.text.computeLuminance(), greaterThan(0.8));
+    });
+
+    test('activePresetFor matches legacy built-in IDs and updateSavedPresetStyle persists', () async {
+      final db = AppDatabase(NativeDatabase.memory());
+      addTearDown(db.close);
+      final container = ProviderContainer(
+        overrides: [appDatabaseProvider.overrideWithValue(db)],
+      );
+      addTearDown(container.dispose);
+
+      container.listen(workspaceLayoutProvider, (_, _) {});
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+
+      final state = container.read(workspaceLayoutProvider);
+      expect(state.activePresetFor('immersive')?.id, 'saved:preset_immersive');
+      expect(state.activePresetFor('docked_specs')?.id, 'saved:preset_docked_specs');
+      expect(state.activePresetFor('saved:preset_immersive')?.id, 'saved:preset_immersive');
+
+      const newStyle = WorkspaceStyleConfig(
+        bgMode: WorkspaceBgMode.staticColor,
+        bgHex: '#181A24',
+        accentMode: WorkspaceAccentMode.staticColor,
+        accentHex: '#38BDF8',
+      );
+      final ok = container
+          .read(workspaceLayoutProvider.notifier)
+          .updateSavedPresetStyle('saved:preset_immersive', newStyle);
+      expect(ok, isTrue);
+      await Future<void>.delayed(const Duration(milliseconds: 30));
+
+      final container2 = ProviderContainer(
+        overrides: [appDatabaseProvider.overrideWithValue(db)],
+      );
+      addTearDown(container2.dispose);
+      container2.listen(workspaceLayoutProvider, (_, _) {});
+      await Future<void>.delayed(const Duration(milliseconds: 30));
+
+      final reloaded = container2.read(workspaceLayoutProvider);
+      expect(reloaded.activeStyleFor('immersive'), equals(newStyle));
+    });
+
+    test(
+      'seededDefaultsVersion v1->v2 migration adds Immersive, Docked + Specs, _Lyrics and renames _Lyrics->Lyrics Focus without re-adding deleted v1 presets',
+      () async {
+        final db = AppDatabase(NativeDatabase.memory());
+        addTearDown(db.close);
+
+        // Simulate a v0.0.31 (v1) user who had seededDefaults: true (no version field),
+        // kept Pocket + _Lyrics (saved:preset_lyrics_focus) + _Queue, and intentionally
+        // deleted Studio and Minimal.
+        final baseBuckets = WorkspaceLayoutState.defaults(
+          loaded: true,
+        ).layoutsByBucket;
+        final v1Presets = <SavedPlayerLayoutPreset>[
+          SavedPlayerLayoutPreset(
+            id: 'saved:preset_pocket',
+            name: 'Pocket',
+            layoutsByBucket: baseBuckets,
+          ),
+          SavedPlayerLayoutPreset(
+            id: 'saved:preset_lyrics_focus',
+            name: '_Lyrics',
+            layoutsByBucket: baseBuckets,
+          ),
+          SavedPlayerLayoutPreset(
+            id: 'saved:preset_queue_view',
+            name: '_Queue',
+            layoutsByBucket: baseBuckets,
+          ),
+        ];
+        final v1State = WorkspaceLayoutState(
+          layoutsByBucket: baseBuckets,
+          savedPresets: v1Presets,
+          loaded: true,
+          seededDefaults: true,
+          seededDefaultsVersion: 1,
+        );
+        await db.setSetting(
+          kWorkspaceLayoutsByAspectKey,
+          encodeLayoutsByAspectJson(v1State),
+        );
+
+        final container = ProviderContainer(
+          overrides: [appDatabaseProvider.overrideWithValue(db)],
+        );
+        addTearDown(container.dispose);
+
+        container.listen(workspaceLayoutProvider, (_, _) {});
+        await Future<void>.delayed(const Duration(milliseconds: 30));
+
+        final migrated = container.read(workspaceLayoutProvider);
+        expect(migrated.seededDefaults, isTrue);
+        expect(migrated.seededDefaultsVersion, kCurrentSeededDefaultsVersion);
+
+        // Newly restored v2 defaults must be present.
+        expect(migrated.savedPresetById('saved:preset_immersive'), isNotNull);
+        expect(migrated.savedPresetById('saved:preset_docked_specs'), isNotNull);
+        expect(migrated.savedPresetById('saved:preset_sub_lyrics')?.name, '_Lyrics');
+
+        // Existing saved:preset_lyrics_focus renamed back from '_Lyrics' -> 'Lyrics Focus'.
+        expect(
+          migrated.savedPresetById('saved:preset_lyrics_focus')?.name,
+          'Lyrics Focus',
+        );
+
+        // User-deleted v1 presets must NOT be re-added!
+        expect(migrated.savedPresetById('saved:preset_foobar_studio'), isNull);
+        expect(migrated.savedPresetById('saved:preset_minimal'), isNull);
+
+        // Existing v1 presets kept intact.
+        expect(migrated.savedPresetById('saved:preset_pocket'), isNotNull);
+        expect(migrated.savedPresetById('saved:preset_queue_view'), isNotNull);
       },
     );
   });

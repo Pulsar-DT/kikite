@@ -80,23 +80,42 @@ void main() {
         // Category hub rows are visible.
         expect(find.text('Server & Account'), findsOneWidget);
         expect(find.text('Appearance'), findsOneWidget);
+        expect(
+          find.byKey(const Key('settings-hub-cat-playerLayouts')),
+          findsOneWidget,
+        );
+        expect(find.text('Player Layouts'), findsOneWidget);
         expect(find.text('Playback & Audio'), findsOneWidget);
         expect(find.text('Discord'), findsOneWidget);
         expect(find.text('Advanced'), findsOneWidget);
         expect(find.text('About & Updates'), findsOneWidget);
 
-        // Tapping a category pushes its dedicated sub-page.
+        // Tapping Appearance pushes its dedicated sub-page without Player layouts.
         await tester.tap(find.text('Appearance'));
         await tester.pumpAndSettle();
         expect(find.text('Theme'), findsOneWidget);
         expect(find.text('Accent color'), findsOneWidget);
         expect(find.text('Background ambience'), findsOneWidget);
+        expect(find.text('Player layouts & presets'), findsNothing);
 
         // Back button pops cleanly back to the Category Hub.
         await tester.tap(find.byTooltip('Back'));
         await tester.pumpAndSettle();
         expect(find.text('Server & Account'), findsOneWidget);
         expect(find.text('Server admin'), findsOneWidget);
+
+        // Tapping Player Layouts pushes its dedicated top-level sub-page.
+        await tester.tap(
+          find.byKey(const Key('settings-hub-cat-playerLayouts')),
+        );
+        await tester.pumpAndSettle();
+        expect(find.text('9:16'), findsOneWidget);
+        expect(find.text('16:9'), findsOneWidget);
+        expect(find.text('Layouts'), findsOneWidget);
+
+        await tester.tap(find.byTooltip('Back'));
+        await tester.pumpAndSettle();
+        expect(find.text('Server & Account'), findsOneWidget);
       },
     );
 
@@ -207,6 +226,19 @@ void main() {
         );
         await tester.pumpAndSettle();
         expect(find.text('Theme'), findsOneWidget);
+        expect(find.text('Player layouts & presets'), findsNothing);
+
+        // Player Layouts is a top-level category in the desktop rail.
+        final railPlayerLayouts = find.descendant(
+          of: find.byKey(const Key('settings-desktop-rail')),
+          matching: find.text('Player Layouts'),
+        );
+        expect(railPlayerLayouts, findsOneWidget);
+        await tester.tap(railPlayerLayouts);
+        await tester.pumpAndSettle();
+        expect(find.text('16:9'), findsOneWidget);
+        expect(find.text('Layouts'), findsOneWidget);
+        expect(find.text('Sub-layouts (_)'), findsOneWidget);
 
         await tester.tap(
           find.descendant(

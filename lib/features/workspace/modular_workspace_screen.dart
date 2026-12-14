@@ -13,6 +13,7 @@ import '../../core/api/subsonic_models.dart';
 import '../../core/audio/equalizer.dart';
 import '../../core/audio/playback_controller.dart';
 import '../../core/audio/queue_engine.dart';
+import '../../core/theme/ambience.dart';
 import '../../core/theme/haptics.dart';
 import '../../core/theme/tokens.dart';
 import '../../core/theme/widgets.dart';
@@ -32,6 +33,7 @@ class ModularWorkspaceScreen extends ConsumerStatefulWidget {
     this.initialEditMode = false,
     this.layoutIdOverride,
     this.editingPresetId,
+    this.initialBucket,
     this.onSwitchLayout,
   });
 
@@ -51,6 +53,10 @@ class ModularWorkspaceScreen extends ConsumerStatefulWidget {
   /// `/player-layout?id=saved:...`).
   final String? editingPresetId;
 
+  /// Optional initial aspect-ratio bucket to open in the layout editor (e.g.
+  /// from `/player-layout?bucket=portrait`).
+  final WorkspaceAspectBucket? initialBucket;
+
   /// Invoked when a [WorkspaceModuleType.layoutSwitch] tile is tapped in the
   /// player.
   final void Function(String targetLayoutId, {int backSteps})? onSwitchLayout;
@@ -66,7 +72,8 @@ class _ModularWorkspaceScreenState
 
   late bool _editMode = widget.initialEditMode && !widget.embeddedInPlayer;
   bool _livePreview = false;
-  WorkspaceAspectBucket? _selectedBucket;
+  late WorkspaceAspectBucket? _selectedBucket = widget.initialBucket;
+  WorkspaceStyleConfig _fallbackDraftStyle = const WorkspaceStyleConfig();
 
   // Local draft & undo/redo state for direct layout editing (non-embedded).
   String? _editingPresetId;
@@ -86,6 +93,15 @@ class _ModularWorkspaceScreenState
   String? _selectedTileId;
   final ValueNotifier<WorkspaceTile?> _selectedTileNotifier =
       ValueNotifier<WorkspaceTile?>(null);
+  final ValueNotifier<WorkspaceStyleConfig> _styleNotifier =
+      ValueNotifier<WorkspaceStyleConfig>(const WorkspaceStyleConfig());
+  final ValueNotifier<WorkspaceBucketLayout> _bucketLayoutNotifier =
+      ValueNotifier<WorkspaceBucketLayout>(
+        WorkspaceBucketLayout.preset(
+          WorkspacePreset.foobarStudio,
+          WorkspaceAspectBucket.landscape,
+        ),
+      );
   bool _desktopPanelOpen = true;
   LayoutEditorPanelTab _desktopPanelTab = LayoutEditorPanelTab.modules;
 
@@ -101,6 +117,8 @@ class _ModularWorkspaceScreenState
   @override
   void dispose() {
     _selectedTileNotifier.dispose();
+    _styleNotifier.dispose();
+    _bucketLayoutNotifier.dispose();
     super.dispose();
   }
 
@@ -463,11 +481,19 @@ class _ModularWorkspaceScreenState
               setDialogState(() => errorText = 'Enter a layout name.');
               return;
             }
+            final activeStyle = _editingPresetId != null
+                ? (ref
+                          .read(workspaceLayoutProvider)
+                          .savedPresetById(_editingPresetId)
+                          ?.style ??
+                      const WorkspaceStyleConfig())
+                : _fallbackDraftStyle;
             created = ref
                 .read(workspaceLayoutProvider.notifier)
                 .createLayoutPreset(
                   name: name,
                   buckets: _draftBuckets,
+                  style: activeStyle,
                   isSubLayout: isSubLayout,
                 );
             Navigator.of(ctx).pop();
@@ -671,7 +697,59 @@ class _ModularWorkspaceScreenState
     }
   }
 
-  Color _resolveTileBackground(WorkspaceTile tile, AppColors c) {
+  void _updatePresetStyle(WorkspaceStyleConfig nextStyle) {
+    if (_editingPresetId != null) {
+      ref
+          .read(workspaceLayoutProvider.notifier)
+          .updateSavedPresetStyle(_editingPresetId!, nextStyle);
+    } else {
+      setState(() => _fallbackDraftStyle = nextStyle);
+    }
+    _styleNotifier.value = nextStyle;
+  }
+
+  void _updateBucketAspectRatio(
+    WorkspaceAspectBucket bucket,
+    int? width,
+    int? height,
+  ) {
+    final valid = width != null && height != null && width > 0 && height > 0;
+    final current = _draftLayoutFor(bucket);
+    final updated = valid
+        ? current.copyWith(
+            customAspectWidth: width.clamp(1, 64),
+            customAspectHeight: height.clamp(1, 64),
+          )
+        : current.copyWith(clearCustomAspect: true);
+    final nextMap = Map<WorkspaceAspectBucket, WorkspaceBucketLayout>.of(
+      _draftBuckets,
+    )..[bucket] = updated;
+    final wasDirty = _isDirty;
+    setState(() {
+      _draftBuckets = nextMap;
+      if (!wasDirty) {
+        _savedHash = layoutBucketsContentHash(_draftBuckets);
+        _isDirty = false;
+      } else {
+        _isDirty = layoutBucketsContentHash(_draftBuckets) != _savedHash;
+      }
+    });
+    _bucketLayoutNotifier.value = updated;
+    ref
+        .read(workspaceLayoutProvider.notifier)
+        .updateBucketAspectRatio(
+          bucket,
+          width,
+          height,
+          presetId: _editingPresetId,
+        );
+  }
+
+  Color _resolveTileBackground(
+    WorkspaceTile tile,
+    AppColors c,
+    WorkspaceSurfaceMode surfaceMode,
+  ) {
     switch (tile.backgroundStyle) {
       case 'transparent':
         return Colors.transparent;
@@ -686,8 +764,65 @@ class _ModularWorkspaceScreenState
         return parseTileHexColor(tile.customBgHex) ??
             (widget.embeddedInPlayer ? c.bg.withValues(alpha: 0.42) : c.bg);
       default:
-        return widget.embeddedInPlayer ? c.bg.withValues(alpha: 0.42) : c.bg;
+        switch (surfaceMode) {
+          case WorkspaceSurfaceMode.transparent:
+            return Colors.transparent;
+          case WorkspaceSurfaceMode.coverTinted:
+          case WorkspaceSurfaceMode.staticColor:
+            return c.card;
+          case WorkspaceSurfaceMode.theme:
+            return widget.embeddedInPlayer
+                ? c.bg.withValues(alpha: 0.42)
+                : c.bg;
+        }
     }
+  }
+
+  Widget _wrapWorkspaceCanvasThemeAndBackdrop({
+    required BuildContext context,
+    required AppColors baseColors,
+    required WorkspaceStyleConfig activeStyle,
+    required ResolvedWorkspaceTheme resolvedTheme,
+    required AmbiencePalette? palette,
+    required bool isDesktopLayout,
+    required Widget child,
+  }) {
+    Widget content = child;
+    if (resolvedTheme.ambienceStyle != null) {
+      content = AmbienceBackdrop(
+        style: resolvedTheme.ambienceStyle!,
+        palette:
+            palette ?? AmbiencePalette(baseColors.accent, baseColors.elevated),
+        isDesktop: isDesktopLayout,
+        fullBleed: true,
+        child: Stack(
+          fit: StackFit.expand,
+          children: [
+            if (resolvedTheme.scrimOpacity > 0)
+              IgnorePointer(
+                child: ColoredBox(
+                  color: Colors.black.withValues(
+                    alpha: resolvedTheme.scrimOpacity,
+                  ),
+                ),
+              ),
+            content,
+          ],
+        ),
+      );
+    } else if (resolvedTheme.solidBackgroundColor != null &&
+        (!widget.embeddedInPlayer ||
+            activeStyle.bgMode != WorkspaceBgMode.theme)) {
+      content = ColoredBox(
+        color: resolvedTheme.solidBackgroundColor!,
+        child: content,
+      );
+    }
+
+    return Theme(
+      data: Theme.of(context).copyWith(extensions: [resolvedTheme.colors]),
+      child: content,
+    );
   }
 
   @override
@@ -699,9 +834,16 @@ class _ModularWorkspaceScreenState
     );
     final activePlayerLayoutId =
         widget.layoutIdOverride ?? watchedPlayerLayoutId;
+    final palette = ref.watch(playerAmbiencePaletteProvider).asData?.value;
 
     // Fast path for embedded player mode.
     if (widget.embeddedInPlayer) {
+      final activeStyle = layoutState.activeStyleFor(activePlayerLayoutId);
+      final resolvedTheme = resolveWorkspaceTheme(
+        base: c,
+        style: activeStyle,
+        palette: palette,
+      );
       return LayoutBuilder(
         builder: (context, constraints) {
           final w = math.max(1.0, constraints.maxWidth);
@@ -723,21 +865,47 @@ class _ModularWorkspaceScreenState
           } else {
             bucketLayout = layoutState.layoutFor(bucket);
           }
-          return _buildGridCanvas(
+          final isDesktopLayout = w >= 900;
+          return _wrapWorkspaceCanvasThemeAndBackdrop(
             context: context,
-            bucket: bucket,
-            layout: bucketLayout,
-            width: w,
-            height: h,
-            isEditingCanvas: false,
-            isDesktopLayout: w >= 900,
-            savedPresets: layoutState.savedPresets,
+            baseColors: c,
+            activeStyle: activeStyle,
+            resolvedTheme: resolvedTheme,
+            palette: palette,
+            isDesktopLayout: isDesktopLayout,
+            child: _buildGridCanvas(
+              context: context,
+              bucket: bucket,
+              layout: bucketLayout,
+              width: w,
+              height: h,
+              isEditingCanvas: false,
+              isDesktopLayout: isDesktopLayout,
+              savedPresets: layoutState.savedPresets,
+              activeStyle: activeStyle,
+              resolvedColors: resolvedTheme.colors,
+            ),
           );
         },
       );
     }
 
     _syncDraftFromState(layoutState, activePlayerLayoutId);
+
+    final activeStyle = _editingPresetId != null
+        ? (layoutState.savedPresetById(_editingPresetId)?.style ??
+              const WorkspaceStyleConfig())
+        : _fallbackDraftStyle;
+    final resolvedTheme = resolveWorkspaceTheme(
+      base: c,
+      style: activeStyle,
+      palette: palette,
+    );
+    if (_styleNotifier.value != activeStyle) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _styleNotifier.value = activeStyle;
+      });
+    }
 
     final editorBody = LayoutBuilder(
       builder: (context, outerConstraints) {
@@ -755,12 +923,14 @@ class _ModularWorkspaceScreenState
         );
         final autoBucket = WorkspaceAspectBucket.fromSize(availW, availH);
         final bucket = _selectedBucket ?? autoBucket;
-        final useScaledFrame = bucket != autoBucket;
-        final refSize = editorBucketReferenceSize(bucket);
-        final canvasW = useScaledFrame ? refSize.width : availW;
-        final canvasH = useScaledFrame ? refSize.height : availH;
 
         final bucketLayout = _draftLayoutFor(bucket);
+        final targetAspect = bucketLayout.effectiveAspectRatio(bucket);
+        if (_bucketLayoutNotifier.value != bucketLayout) {
+          WidgetsBinding.instance.addPostFrameCallback((_) {
+            if (mounted) _bucketLayoutNotifier.value = bucketLayout;
+          });
+        }
         final selectedTile = _selectedTileId == null
             ? null
             : bucketLayout.tiles
@@ -786,24 +956,56 @@ class _ModularWorkspaceScreenState
           }
         }
 
-        Widget canvasWidget = _buildGridCanvas(
-          context: context,
-          bucket: bucket,
-          layout: bucketLayout,
-          width: canvasW,
-          height: canvasH,
-          isEditingCanvas: isEditingCanvas,
-          isDesktopLayout: isDesktop,
-          savedPresets: layoutState.savedPresets,
+        final framedCanvas = Center(
+          child: AspectRatio(
+            aspectRatio: targetAspect,
+            child: Container(
+              decoration: BoxDecoration(
+                color: c.bg,
+                border: Border.all(
+                  color: _livePreview ? c.line : c.accentLine,
+                  width: _livePreview ? 1 : 2,
+                ),
+                borderRadius: BorderRadius.circular(12),
+              ),
+              clipBehavior: Clip.antiAlias,
+              child: LayoutBuilder(
+                builder: (context, canvasConstraints) {
+                  final cw = math.max(1.0, canvasConstraints.maxWidth);
+                  final ch = math.max(1.0, canvasConstraints.maxHeight);
+                  return _wrapWorkspaceCanvasThemeAndBackdrop(
+                    context: context,
+                    baseColors: c,
+                    activeStyle: activeStyle,
+                    resolvedTheme: resolvedTheme,
+                    palette: palette,
+                    isDesktopLayout: isDesktop,
+                    child: _buildGridCanvas(
+                      context: context,
+                      bucket: bucket,
+                      layout: bucketLayout,
+                      width: cw,
+                      height: ch,
+                      isEditingCanvas: isEditingCanvas,
+                      isDesktopLayout: isDesktop,
+                      savedPresets: layoutState.savedPresets,
+                      activeStyle: activeStyle,
+                      resolvedColors: resolvedTheme.colors,
+                    ),
+                  );
+                },
+              ),
+            ),
+          ),
         );
 
-        if (useScaledFrame) {
-          canvasWidget = ColoredBox(
-            color: c.shellSurface,
-            child: Padding(
-              padding: const EdgeInsets.all(14),
-              child: Column(
-                children: [
+        final Widget canvasWidget = ColoredBox(
+          color: c.shellSurface,
+          child: Padding(
+            padding: EdgeInsets.all(_livePreview ? 8 : 14),
+            child: Column(
+              children: [
+                if (!_livePreview)
                   Padding(
                     padding: const EdgeInsets.only(bottom: 8),
                     child: Container(
@@ -826,7 +1028,7 @@ class _ModularWorkspaceScreenState
                           ),
                           const SizedBox(width: 6),
                           Text(
-                            '${editorBucketShortLabel(bucket)} · ${bucket.gridBadge} (${refSize.width.round()}×${refSize.height.round()})',
+                            '${editorBucketShortLabel(bucket)} · ${bucketLayout.aspectLabel(bucket)} · ${bucket.gridBadge}',
                             style: TextStyle(
                               fontSize: 11,
                               fontWeight: FontWeight.w500,
@@ -837,32 +1039,11 @@ class _ModularWorkspaceScreenState
                       ),
                     ),
                   ),
-                  Expanded(
-                    child: Center(
-                      child: FittedBox(
-                        fit: BoxFit.contain,
-                        child: Container(
-                          width: canvasW,
-                          height: canvasH,
-                          decoration: BoxDecoration(
-                            color: c.bg,
-                            border: Border.all(
-                              color: _livePreview ? c.line : c.accentLine,
-                              width: _livePreview ? 1 : 2,
-                            ),
-                            borderRadius: BorderRadius.circular(12),
-                          ),
-                          clipBehavior: Clip.antiAlias,
-                          child: canvasWidget,
-                        ),
-                      ),
-                    ),
-                  ),
-                ],
-              ),
+                Expanded(child: framedCanvas),
+              ],
             ),
-          );
-        }
+          ),
+        );
 
         final mainWorkspace = Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -874,6 +1055,7 @@ class _ModularWorkspaceScreenState
                 presetName: _editingPresetName,
                 editingPresetId: _editingPresetId,
                 savedPresets: layoutState.savedPresets,
+                draftBuckets: _draftBuckets,
                 isDirty: _isDirty,
                 bucket: bucket,
                 canUndo: _undoStack.isNotEmpty,
@@ -927,8 +1109,13 @@ class _ModularWorkspaceScreenState
                           onCollapse: () =>
                               setState(() => _desktopPanelOpen = false),
                           bucket: bucket,
+                          currentBucketLayout: bucketLayout,
                           selectedTile: selectedTile,
                           savedPresets: layoutState.savedPresets,
+                          style: activeStyle,
+                          onUpdateStyle: _updatePresetStyle,
+                          onUpdateBucketAspectRatio: (w, h) =>
+                              _updateBucketAspectRatio(bucket, w, h),
                           onUpdateGeometry: ({col, row, colSpan, rowSpan}) {
                             if (selectedTile != null) {
                               _updateTileGeometry(
@@ -1019,12 +1206,28 @@ class _ModularWorkspaceScreenState
                     onAddModule: (type) => _addModule(context, bucket, type),
                   ),
                 ),
+                onOpenColors: () {
+                  _styleNotifier.value = activeStyle;
+                  _bucketLayoutNotifier.value = bucketLayout;
+                  unawaited(
+                    showMobileStyleInspectorSheet(
+                      context: context,
+                      bucket: bucket,
+                      styleNotifier: _styleNotifier,
+                      bucketLayoutNotifier: _bucketLayoutNotifier,
+                      onUpdateStyle: _updatePresetStyle,
+                      onUpdateBucketAspectRatio: (w, h) =>
+                          _updateBucketAspectRatio(bucket, w, h),
+                    ),
+                  );
+                },
                 onInspectSelected: selectedTile == null
                     ? null
                     : () => unawaited(
                         _openMobileInspector(
                           context,
                           bucket,
+                          bucketLayout,
                           layoutState.savedPresets,
                         ),
                       ),
@@ -1104,6 +1307,7 @@ class _ModularWorkspaceScreenState
   Future<void> _openMobileInspector(
     BuildContext context,
     WorkspaceAspectBucket bucket,
+    WorkspaceBucketLayout currentBucketLayout,
     List<SavedPlayerLayoutPreset> savedPresets,
   ) async {
     _syncSelectedNotifier(bucket);
@@ -1112,6 +1316,7 @@ class _ModularWorkspaceScreenState
       context: context,
       tileNotifier: _selectedTileNotifier,
       bucket: bucket,
+      currentBucketLayout: currentBucketLayout,
       savedPresets: savedPresets,
       onUpdateGeometry: ({col, row, colSpan, rowSpan}) {
         final id = _selectedTileId;
@@ -1150,8 +1355,10 @@ class _ModularWorkspaceScreenState
     required bool isEditingCanvas,
     required bool isDesktopLayout,
     required List<SavedPlayerLayoutPreset> savedPresets,
+    required WorkspaceStyleConfig activeStyle,
+    required AppColors resolvedColors,
   }) {
-    final c = context.colors;
+    final c = resolvedColors;
     final cellW = width / bucket.cols;
     final cellH = height / bucket.rows;
     final displayTiles =
@@ -1244,6 +1451,8 @@ class _ModularWorkspaceScreenState
                 isEditingCanvas: isEditingCanvas,
                 isDesktopLayout: isDesktopLayout,
                 savedPresets: savedPresets,
+                activeStyle: activeStyle,
+                resolvedColors: resolvedColors,
               ),
             if (isEditingCanvas && _isResizing && _previewTile != null)
               Positioned(
@@ -1276,8 +1485,10 @@ class _ModularWorkspaceScreenState
     required bool isEditingCanvas,
     required bool isDesktopLayout,
     required List<SavedPlayerLayoutPreset> savedPresets,
+    required WorkspaceStyleConfig activeStyle,
+    required AppColors resolvedColors,
   }) {
-    final c = context.colors;
+    final c = resolvedColors;
     final isInteracting = _activeTileId == tile.id;
     final isSelected = isEditingCanvas && _selectedTileId == tile.id;
     final displayTile = (isInteracting && _isResizing && _previewTile != null)
@@ -1294,7 +1505,7 @@ class _ModularWorkspaceScreenState
       tile: tile,
       onSwitchLayout: widget.onSwitchLayout,
     );
-    final tileBg = _resolveTileBackground(tile, c);
+    final tileBg = _resolveTileBackground(tile, c, activeStyle.surfaceMode);
     final isBlurBg = tile.backgroundStyle == 'blur';
     final borderColor = widget.embeddedInPlayer
         ? c.line.withValues(alpha: 0.35)
@@ -1458,6 +1669,7 @@ class _ModularWorkspaceScreenState
                                       _openMobileInspector(
                                         context,
                                         bucket,
+                                        layout,
                                         savedPresets,
                                       ),
                                     );
@@ -1644,6 +1856,7 @@ class _EditorTopBar extends StatelessWidget {
     required this.presetName,
     required this.editingPresetId,
     required this.savedPresets,
+    required this.draftBuckets,
     required this.isDirty,
     required this.bucket,
     required this.canUndo,
@@ -1667,6 +1880,7 @@ class _EditorTopBar extends StatelessWidget {
   final String presetName;
   final String? editingPresetId;
   final List<SavedPlayerLayoutPreset> savedPresets;
+  final Map<WorkspaceAspectBucket, WorkspaceBucketLayout> draftBuckets;
   final bool isDirty;
   final WorkspaceAspectBucket bucket;
   final bool canUndo;
@@ -1792,14 +2006,25 @@ class _EditorTopBar extends StatelessWidget {
             Expanded(child: titleChip),
           const SizedBox(width: 6),
           if (isDesktop) ...[
-            const Spacer(),
-            _DesktopBucketSegmented(
+            Expanded(
+              child: Center(
+                child: SingleChildScrollView(
+                  scrollDirection: Axis.horizontal,
+                  child: _DesktopBucketSegmented(
+                    selected: bucket,
+                    draftBuckets: draftBuckets,
+                    onSelect: onSelectBucket,
+                  ),
+                ),
+              ),
+            ),
+            const SizedBox(width: 6),
+          ] else ...[
+            _MobileBucketPill(
               selected: bucket,
+              draftBuckets: draftBuckets,
               onSelect: onSelectBucket,
             ),
-            const Spacer(),
-          ] else ...[
-            _MobileBucketPill(selected: bucket, onSelect: onSelectBucket),
             const SizedBox(width: 2),
           ],
           if (!editMode)
@@ -1959,10 +2184,12 @@ class _EditorTopBar extends StatelessWidget {
 class _DesktopBucketSegmented extends StatelessWidget {
   const _DesktopBucketSegmented({
     required this.selected,
+    required this.draftBuckets,
     required this.onSelect,
   });
 
   final WorkspaceAspectBucket selected;
+  final Map<WorkspaceAspectBucket, WorkspaceBucketLayout> draftBuckets;
   final ValueChanged<WorkspaceAspectBucket> onSelect;
 
   @override
@@ -1984,7 +2211,7 @@ class _DesktopBucketSegmented extends StatelessWidget {
               borderRadius: BorderRadius.circular(AppTokens.radiusSm - 2),
               onTap: () => onSelect(b),
               child: Container(
-                padding: const EdgeInsets.symmetric(horizontal: 9),
+                padding: const EdgeInsets.symmetric(horizontal: 6),
                 alignment: Alignment.center,
                 decoration: BoxDecoration(
                   color: selected == b ? c.elevated : Colors.transparent,
@@ -1998,7 +2225,7 @@ class _DesktopBucketSegmented extends StatelessWidget {
                       size: 13,
                       color: selected == b ? c.accent : c.dim,
                     ),
-                    const SizedBox(width: 5),
+                    const SizedBox(width: 3),
                     Text(
                       editorBucketShortLabel(b),
                       style: TextStyle(
@@ -2007,6 +2234,17 @@ class _DesktopBucketSegmented extends StatelessWidget {
                             ? FontWeight.w600
                             : FontWeight.w500,
                         color: selected == b ? c.text : c.dim,
+                      ),
+                    ),
+                    const SizedBox(width: 3),
+                    Text(
+                      draftBuckets[b]?.aspectLabel(b) ?? b.aspectRatioLabel,
+                      style: TextStyle(
+                        fontSize: 10,
+                        fontFeatures: const [FontFeature.tabularFigures()],
+                        color: selected == b
+                            ? c.accent.withValues(alpha: 0.9)
+                            : c.faint,
                       ),
                     ),
                   ],
@@ -2022,15 +2260,20 @@ class _DesktopBucketSegmented extends StatelessWidget {
 class _MobileBucketPill extends StatelessWidget {
   const _MobileBucketPill({
     required this.selected,
+    required this.draftBuckets,
     required this.onSelect,
   });
 
   final WorkspaceAspectBucket selected;
+  final Map<WorkspaceAspectBucket, WorkspaceBucketLayout> draftBuckets;
   final ValueChanged<WorkspaceAspectBucket> onSelect;
 
   @override
   Widget build(BuildContext context) {
     final c = context.colors;
+    final selectedAspect =
+        draftBuckets[selected]?.aspectLabel(selected) ??
+        selected.aspectRatioLabel;
     return PopupMenuButton<WorkspaceAspectBucket>(
       tooltip: 'Switch screen size bucket',
       color: c.elevated,
@@ -2048,7 +2291,7 @@ class _MobileBucketPill extends StatelessWidget {
                 ),
                 const SizedBox(width: 8),
                 Text(
-                  '${editorBucketShortLabel(b)} (${b.gridBadge})',
+                  '${editorBucketShortLabel(b)} · ${draftBuckets[b]?.aspectLabel(b) ?? b.aspectRatioLabel}',
                   style: TextStyle(
                     fontSize: 12,
                     fontWeight: selected == b
@@ -2075,10 +2318,11 @@ class _MobileBucketPill extends StatelessWidget {
             Icon(editorBucketIcon(selected), size: 12, color: c.accent),
             const SizedBox(width: 4),
             Text(
-              editorBucketShortLabel(selected),
+              selectedAspect,
               style: TextStyle(
-                fontSize: 11,
+                fontSize: 10.5,
                 fontWeight: FontWeight.w600,
+                fontFeatures: const [FontFeature.tabularFigures()],
                 color: c.text,
               ),
             ),
@@ -2095,12 +2339,14 @@ class _MobileEditorBottomBar extends StatelessWidget {
   const _MobileEditorBottomBar({
     required this.selectedTile,
     required this.onAddModule,
+    required this.onOpenColors,
     required this.onInspectSelected,
     required this.onDeleteSelected,
   });
 
   final WorkspaceTile? selectedTile;
   final VoidCallback onAddModule;
+  final VoidCallback onOpenColors;
   final VoidCallback? onInspectSelected;
   final VoidCallback? onDeleteSelected;
 
@@ -2109,7 +2355,7 @@ class _MobileEditorBottomBar extends StatelessWidget {
     final c = context.colors;
     return Container(
       height: 52,
-      padding: const EdgeInsets.symmetric(horizontal: 10),
+      padding: const EdgeInsets.symmetric(horizontal: 8),
       decoration: BoxDecoration(
         color: c.shellSurface,
         border: Border(top: BorderSide(color: c.line)),
@@ -2119,17 +2365,30 @@ class _MobileEditorBottomBar extends StatelessWidget {
           FilledButton.tonalIcon(
             style: FilledButton.styleFrom(
               visualDensity: VisualDensity.compact,
-              padding: const EdgeInsets.symmetric(horizontal: 12),
+              padding: const EdgeInsets.symmetric(horizontal: 10),
             ),
             onPressed: onAddModule,
             icon: const Icon(LucideIcons.plus, size: 14),
-            label: const Text('Add module', style: TextStyle(fontSize: 12)),
+            label: const Text('Add', style: TextStyle(fontSize: 12)),
           ),
-          const SizedBox(width: 8),
+          const SizedBox(width: 6),
+          OutlinedButton.icon(
+            style: OutlinedButton.styleFrom(
+              visualDensity: VisualDensity.compact,
+              padding: const EdgeInsets.symmetric(horizontal: 9),
+              side: BorderSide(color: c.line),
+              foregroundColor: c.text,
+            ),
+            onPressed: onOpenColors,
+            icon: Icon(LucideIcons.palette, size: 14, color: c.accent),
+            label: const Text('Colors', style: TextStyle(fontSize: 12)),
+          ),
+          const SizedBox(width: 6),
           Expanded(
             child: OutlinedButton.icon(
               style: OutlinedButton.styleFrom(
                 visualDensity: VisualDensity.compact,
+                padding: const EdgeInsets.symmetric(horizontal: 8),
                 side: BorderSide(
                   color: selectedTile != null ? c.accentLine : c.line,
                 ),
@@ -2143,8 +2402,8 @@ class _MobileEditorBottomBar extends StatelessWidget {
               ),
               label: Text(
                 selectedTile != null
-                    ? 'Inspect ${selectedTile!.type.label}'
-                    : 'Tap a tile to inspect',
+                    ? selectedTile!.type.label
+                    : 'Inspect tile',
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
                 style: const TextStyle(fontSize: 12),
@@ -2152,10 +2411,12 @@ class _MobileEditorBottomBar extends StatelessWidget {
             ),
           ),
           if (onDeleteSelected != null) ...[
-            const SizedBox(width: 4),
+            const SizedBox(width: 2),
             IconButton(
               tooltip: 'Delete selected tile',
               visualDensity: VisualDensity.compact,
+              constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
+              padding: EdgeInsets.zero,
               onPressed: onDeleteSelected,
               icon: Icon(LucideIcons.trash2, size: 16, color: c.err),
             ),

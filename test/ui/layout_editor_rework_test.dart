@@ -49,7 +49,7 @@ Widget _buildTestApp({
 
 void main() {
   testWidgets(
-    'PlayerLayoutsSettingsScreen renders pre-installed layouts as cards, separates sub-layouts, and omits Custom',
+    'PlayerLayoutsSettingsScreen renders restored default layouts as compact rows, aspect switcher, separates sub-layouts, and omits Custom',
     (tester) async {
       tester.view.physicalSize = const Size(1280, 1200);
       tester.view.devicePixelRatio = 1.0;
@@ -68,7 +68,9 @@ void main() {
           GoRoute(
             path: '/player-layout',
             builder: (_, state) => Scaffold(
-              body: Text('Editor:${state.uri.queryParameters['id'] ?? ''}'),
+              body: Text(
+                'Editor:${state.uri.queryParameters['id'] ?? ''}:${state.uri.queryParameters['bucket'] ?? ''}',
+              ),
             ),
           ),
         ],
@@ -81,16 +83,24 @@ void main() {
       expect(find.byType(DropdownButtonFormField<String>), findsNothing);
       expect(find.text('Custom'), findsNothing);
 
-      // Visual wireframe previews rendered for every seeded preset (6 primary + 2 sub = 8).
-      expect(find.byType(LayoutWireframePreview), findsNWidgets(8));
+      // Aspect ratio switcher pills are present.
+      for (final ratio in const ['9:16', '3:4', '16:9', '21:9']) {
+        expect(find.text(ratio), findsOneWidget);
+      }
+
+      // Visual wireframe previews rendered for every seeded preset (9 primary + 2 sub = 11).
+      expect(find.byType(LayoutWireframePreview), findsNWidgets(11));
 
       // Primary layouts appear above the Sub-layouts (_) section header.
       final subHeaderY = tester.getTopLeft(find.text('Sub-layouts (_)')).dy;
       for (final name in const [
+        'Immersive',
+        'Docked + Specs',
         'Studio',
         'Streamline',
         'Pocket',
         'Deck',
+        'Lyrics Focus',
         'Minimal',
         'Audio Engineer',
       ]) {
@@ -108,7 +118,42 @@ void main() {
         expect(tester.getTopLeft(find.text(subName)).dy, greaterThan(subHeaderY));
       }
 
-      // Player Display Options preserved cleanly.
+      // Switching aspect bucket updates the edit route bucket parameter.
+      await tester.tap(find.byKey(const Key('layout-aspect-pill-portrait')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('Edit layout').first);
+      await tester.pumpAndSettle();
+      expect(
+        find.text('Editor:saved:preset_immersive:portrait'),
+        findsOneWidget,
+      );
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'PlayerLayoutsSettingsScreen preserves Player Display Options',
+    (tester) async {
+      tester.view.physicalSize = const Size(1280, 1200);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      final db = await _seedDb();
+      addTearDown(db.close);
+
+      final router = GoRouter(
+        routes: [
+          GoRoute(
+            path: '/',
+            builder: (_, _) => const PlayerLayoutsSettingsScreen(),
+          ),
+        ],
+      );
+
+      await tester.pumpWidget(_buildTestApp(db: db, router: router));
+      await tester.pumpAndSettle();
+
       expect(find.text('PLAYER DISPLAY OPTIONS'), findsOneWidget);
       expect(find.text('Show ambient visualizer'), findsOneWidget);
       expect(tester.takeException(), isNull);
@@ -144,14 +189,14 @@ void main() {
       await tester.pumpWidget(_buildTestApp(db: db, router: router));
       await tester.pumpAndSettle();
 
-      await tester.tap(find.text('New layout'));
+      await tester.tap(find.text('New'));
       await tester.pumpAndSettle();
 
       await tester.enterText(find.byType(TextField), 'Vinyl Desk');
       await tester.tap(find.text('Create'));
       await tester.pumpAndSettle();
 
-      // Immediately navigated to /player-layout?id=saved:vinyl_desk.
+      // Immediately navigated to /player-layout?id=saved:vinyl_desk&bucket=...
       expect(find.text('Editor:saved:vinyl_desk'), findsOneWidget);
       expect(tester.takeException(), isNull);
     },
@@ -184,22 +229,22 @@ void main() {
       await tester.pumpWidget(_buildTestApp(db: db, router: router));
       await tester.pumpAndSettle();
 
-      expect(find.text('Studio'), findsOneWidget);
+      expect(find.text('Immersive'), findsOneWidget);
 
-      // Open overflow menu on the first card (Studio) and delete it.
+      // Open overflow menu on the first row (Immersive) and delete it.
       await tester.tap(find.byTooltip('Layout options').first);
       await tester.pumpAndSettle();
       await tester.tap(find.text('Delete'));
       await tester.pumpAndSettle();
 
-      expect(find.text('Studio'), findsNothing);
+      expect(find.text('Immersive'), findsNothing);
       expect(find.text('Undo'), findsOneWidget);
 
-      // Restore defaults brings Studio back and shows SnackBar feedback.
+      // Restore defaults brings Immersive back and shows SnackBar feedback.
       await tester.tap(find.text('Restore defaults'));
       await tester.pumpAndSettle();
 
-      expect(find.text('Studio'), findsOneWidget);
+      expect(find.text('Immersive'), findsOneWidget);
       expect(find.text('Restored 1 default layout'), findsOneWidget);
 
       // Calling Restore defaults again reports all defaults are present.

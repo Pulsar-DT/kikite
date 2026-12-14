@@ -418,6 +418,14 @@ class SharedSessionController {
   int _lastAppliedRevision = -1;
   String? _lastAppliedSessionId;
   bool? _lastAppliedOutputActive;
+  String? _lastAppliedPlaybackFingerprint;
+
+  static String _playbackFingerprint(SharedSession s) {
+    final trackId = s.currentTrackId ?? '';
+    return '${s.id}|$trackId|${s.queue.length}|${s.queue.join(",")}|'
+        '${s.currentIndex}|${s.playing}|${s.shuffle}|${s.repeatMode}|'
+        '${s.positionMs}|${s.positionUpdatedAtMs}|${s.startAtMs}';
+  }
   bool _isApplyingSession = false;
   SharedSession? _pendingApplySession;
   bool _pendingApplyForce = false;
@@ -469,6 +477,7 @@ class SharedSessionController {
       _lastAppliedRevision = -1;
       _lastAppliedSessionId = null;
       _lastAppliedOutputActive = null;
+      _lastAppliedPlaybackFingerprint = null;
       _pendingApplySession = null;
       _pendingApplyForce = false;
       _needsForceReconcile = false;
@@ -613,6 +622,7 @@ class SharedSessionController {
       _lastAppliedSessionId = resp.session.id;
       _lastAppliedRevision = resp.session.revision;
       _lastAppliedOutputActive = resp.session.deviceById(_state.deviceId)?.isOutputActive;
+      _lastAppliedPlaybackFingerprint = _playbackFingerprint(resp.session);
       _emit(_state.copyWith(session: resp.session, clearError: true));
       _connectSse(resp.session.id);
       _startHeartbeat();
@@ -700,6 +710,7 @@ class SharedSessionController {
         _lastAppliedRevision = -1;
         _lastAppliedSessionId = null;
         _lastAppliedOutputActive = null;
+        _lastAppliedPlaybackFingerprint = null;
         try {
           await client.leaveSharedSession(
             sessionId: prevId,
@@ -732,6 +743,7 @@ class SharedSessionController {
     _lastAppliedRevision = -1;
     _lastAppliedSessionId = null;
     _lastAppliedOutputActive = null;
+    _lastAppliedPlaybackFingerprint = null;
     _pendingApplySession = null;
     _pendingApplyForce = false;
     _needsForceReconcile = false;
@@ -924,6 +936,7 @@ class SharedSessionController {
         if (resp.session.revision > _lastAppliedRevision) {
           _lastAppliedRevision = resp.session.revision;
         }
+        _lastAppliedPlaybackFingerprint = _playbackFingerprint(resp.session);
       }
       return resp.session;
     } catch (e) {
@@ -1189,6 +1202,7 @@ class SharedSessionController {
     _lastAppliedRevision = -1;
     _lastAppliedSessionId = null;
     _lastAppliedOutputActive = null;
+    _lastAppliedPlaybackFingerprint = null;
     _pendingApplySession = null;
     _pendingApplyForce = false;
     _needsForceReconcile = false;
@@ -1315,6 +1329,18 @@ class SharedSessionController {
       if (session.revision > _lastAppliedRevision) {
         _lastAppliedRevision = session.revision;
       }
+      _lastAppliedPlaybackFingerprint = _playbackFingerprint(session);
+      return;
+    }
+
+    final fingerprint = _playbackFingerprint(session);
+    if (!force &&
+        !sessionChanged &&
+        !outputModeChanged &&
+        _lastAppliedPlaybackFingerprint == fingerprint) {
+      if (session.revision > _lastAppliedRevision) {
+        _lastAppliedRevision = session.revision;
+      }
       return;
     }
 
@@ -1333,6 +1359,7 @@ class SharedSessionController {
     _lastAppliedSessionId = session.id;
     _lastAppliedRevision = session.revision;
     _lastAppliedOutputActive = isOutputActive;
+    _lastAppliedPlaybackFingerprint = fingerprint;
 
     final cb = _onApplyRemoteSession;
     if (cb != null) {

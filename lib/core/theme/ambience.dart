@@ -446,17 +446,31 @@ class _AmbienceBackdropState extends State<AmbienceBackdrop>
     with SingleTickerProviderStateMixin {
   late final AnimationController _fadeCtrl;
   AmbiencePalette? _fromPalette;
+  AmbienceStyle _fromStyle = AmbienceStyle.none;
   AmbiencePalette? _toPalette;
+  AmbienceStyle _toStyle = AmbienceStyle.none;
+
+  static bool _isActive(AmbienceStyle style, AmbiencePalette? palette) =>
+      style != AmbienceStyle.none && palette != null;
 
   @override
   void initState() {
     super.initState();
+    _toStyle = widget.style;
     _toPalette = _ownPalette(widget.palette);
     _fadeCtrl = AnimationController(
       vsync: this,
       duration: AppTokens.ambienceFade,
       value: 1.0,
-    );
+    )..addStatusListener(_onFadeStatus);
+  }
+
+  void _onFadeStatus(AnimationStatus status) {
+    if (status == AnimationStatus.completed) {
+      _disposePaletteImage(_fromPalette);
+      _fromPalette = null;
+      _fromStyle = AmbienceStyle.none;
+    }
   }
 
   @override
@@ -464,16 +478,22 @@ class _AmbienceBackdropState extends State<AmbienceBackdrop>
     super.didUpdateWidget(oldWidget);
     if (!_samePalette(oldWidget.palette, widget.palette) ||
         oldWidget.style != widget.style) {
+      final wasActive = _isActive(_toStyle, _toPalette);
+      final willBeActive = _isActive(widget.style, widget.palette);
+
+      if (!wasActive && !willBeActive) {
+        _disposePaletteImage(_toPalette);
+        _toPalette = _ownPalette(widget.palette);
+        _toStyle = widget.style;
+        return;
+      }
+
       _disposePaletteImage(_fromPalette);
       _fromPalette = _toPalette;
+      _fromStyle = _toStyle;
       _toPalette = _ownPalette(widget.palette);
-      if (_fromPalette == null || _toPalette == null) {
-        _disposePaletteImage(_fromPalette);
-        _fromPalette = null;
-        _fadeCtrl.value = 1.0;
-      } else {
-        _fadeCtrl.forward(from: 0.0);
-      }
+      _toStyle = widget.style;
+      _fadeCtrl.forward(from: 0.0);
     }
   }
 
@@ -504,6 +524,7 @@ class _AmbienceBackdropState extends State<AmbienceBackdrop>
 
   @override
   void dispose() {
+    _fadeCtrl.removeStatusListener(_onFadeStatus);
     _disposePaletteImage(_fromPalette);
     _fromPalette = null;
     _disposePaletteImage(_toPalette);
@@ -515,10 +536,6 @@ class _AmbienceBackdropState extends State<AmbienceBackdrop>
   @override
   Widget build(BuildContext context) {
     final c = context.colors;
-    final p = _toPalette;
-    if (widget.style == AmbienceStyle.none || p == null) {
-      return widget.child;
-    }
 
     return Stack(
       children: [
@@ -528,13 +545,21 @@ class _AmbienceBackdropState extends State<AmbienceBackdrop>
               child: AnimatedBuilder(
                 animation: _fadeCtrl,
                 builder: (context, _) {
+                  final toActive = _isActive(_toStyle, _toPalette);
+                  if (_fadeCtrl.isCompleted && !toActive) {
+                    return const SizedBox.shrink();
+                  }
                   final t = Curves.easeOutCubic.transform(_fadeCtrl.value);
                   final from = _fadeCtrl.isCompleted ? null : _fromPalette;
+                  final fromStyle = _fadeCtrl.isCompleted
+                      ? AmbienceStyle.none
+                      : _fromStyle;
                   return CustomPaint(
                     painter: _BackdropCrossfadePainter(
-                      style: widget.style,
+                      fromStyle: fromStyle,
+                      toStyle: _toStyle,
                       from: from,
-                      to: p,
+                      to: _toPalette,
                       progress: t,
                       bg: c.bg,
                       isLight: c.isLight,
@@ -559,7 +584,8 @@ class _AmbienceBackdropState extends State<AmbienceBackdrop>
 /// without `Opacity` / `AnimatedSwitcher` offscreen 4K buffer allocations.
 class _BackdropCrossfadePainter extends CustomPainter {
   const _BackdropCrossfadePainter({
-    required this.style,
+    required this.fromStyle,
+    required this.toStyle,
     required this.from,
     required this.to,
     required this.progress,
@@ -569,14 +595,18 @@ class _BackdropCrossfadePainter extends CustomPainter {
     required this.fullBleed,
   });
 
-  final AmbienceStyle style;
+  final AmbienceStyle fromStyle;
+  final AmbienceStyle toStyle;
   final AmbiencePalette? from;
-  final AmbiencePalette to;
+  final AmbiencePalette? to;
   final double progress;
   final Color bg;
   final bool isLight;
   final bool isDesktop;
   final bool fullBleed;
+
+  bool get _fromActive => from != null && fromStyle != AmbienceStyle.none;
+  bool get _toActive => to != null && toStyle != AmbienceStyle.none;
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -584,11 +614,35 @@ class _BackdropCrossfadePainter extends CustomPainter {
     final rect = Offset.zero & size;
     final washStrength = isLight ? 0.36 : (fullBleed ? 0.88 : 0.70);
 
-    if (from != null && progress < 1.0) {
-      _paintPalette(canvas, rect, from!, 1.0 - progress, washStrength);
-      _paintPalette(canvas, rect, to, progress, washStrength);
-    } else {
-      _paintPalette(canvas, rect, to, 1.0, washStrength);
+    final fromActive = _fromActive;
+    final toActive = _toActive;
+    if (!fromActive && !toActive) return;
+
+    if (fromActive && toActive && progress < 1.0) {
+      if (fromStyle == toStyle &&
+          (toStyle == AmbienceStyle.gradient ||
+              toStyle == AmbienceStyle.solid)) {
+        final blended = AmbiencePalette(
+          Color.lerp(from!.primary, to!.primary, progress)!,
+          Color.lerp(from!.secondary, to!.secondary, progress)!,
+        );
+        _paintPalette(canvas, rect, toStyle, blended, 1.0, washStrength);
+      } else {
+        _paintPalette(canvas, rect, fromStyle, from!, 1.0, washStrength);
+        _paintPalette(canvas, rect, toStyle, to!, progress, washStrength);
+      }
+    } else if (toActive) {
+      final alpha = progress < 1.0 ? progress : 1.0;
+      _paintPalette(canvas, rect, toStyle, to!, alpha, washStrength);
+    } else if (fromActive && progress < 1.0) {
+      _paintPalette(
+        canvas,
+        rect,
+        fromStyle,
+        from!,
+        1.0 - progress,
+        washStrength,
+      );
     }
 
     // Scrim overlay
@@ -598,27 +652,42 @@ class _BackdropCrossfadePainter extends CustomPainter {
         Paint()..color = bg.withValues(alpha: isLight ? 0.60 : 0.48),
       );
     } else {
-      // Smooth cosine-eased scrim matching _SmoothCosineScrim
-      final topFade = isLight ? 0.48 : 0.14;
-      final midFade = isLight ? 0.84 : 0.64;
-      final gradient = LinearGradient(
-        begin: Alignment.topCenter,
-        end: Alignment.bottomCenter,
-        stops: const [0.0, 0.35, 0.72, 1.0],
-        colors: [
-          bg.withValues(alpha: topFade),
-          bg.withValues(alpha: midFade),
-          bg.withValues(alpha: isLight ? 0.96 : 0.92),
-          bg,
-        ],
-      );
-      canvas.drawRect(rect, Paint()..shader = gradient.createShader(rect));
+      _paintCosineScrim(canvas, rect);
     }
+  }
+
+  void _paintCosineScrim(Canvas canvas, Rect rect) {
+    final minAlpha = isLight
+        ? (isDesktop ? 0.52 : 0.46)
+        : (isDesktop ? 0.22 : 0.16);
+    final fadeEnd = isDesktop ? 0.78 : 0.86;
+
+    const curveStops = 24;
+    final stops = <double>[];
+    final colors = <Color>[];
+    for (var i = 0; i < curveStops; i++) {
+      final t = i / (curveStops - 1);
+      final eased = 0.5 - 0.5 * math.cos(math.pi * t);
+      final alpha = minAlpha + (1.0 - minAlpha) * eased;
+      stops.add(t * fadeEnd);
+      colors.add(bg.withValues(alpha: alpha));
+    }
+    stops.add(1.0);
+    colors.add(bg);
+
+    final gradient = LinearGradient(
+      begin: Alignment.topCenter,
+      end: Alignment.bottomCenter,
+      stops: stops,
+      colors: colors,
+    );
+    canvas.drawRect(rect, Paint()..shader = gradient.createShader(rect));
   }
 
   void _paintPalette(
     Canvas canvas,
     Rect rect,
+    AmbienceStyle style,
     AmbiencePalette p,
     double alpha,
     double washStrength,
@@ -687,10 +756,12 @@ class _BackdropCrossfadePainter extends CustomPainter {
 
   @override
   bool shouldRepaint(covariant _BackdropCrossfadePainter oldDelegate) {
-    return oldDelegate.style != style ||
+    return oldDelegate.fromStyle != fromStyle ||
+        oldDelegate.toStyle != toStyle ||
         oldDelegate.progress != progress ||
         oldDelegate.bg != bg ||
         oldDelegate.isLight != isLight ||
+        oldDelegate.isDesktop != isDesktop ||
         oldDelegate.fullBleed != fullBleed ||
         !_AmbienceBackdropState._samePalette(oldDelegate.from, from) ||
         !_AmbienceBackdropState._samePalette(oldDelegate.to, to);

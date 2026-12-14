@@ -25,6 +25,7 @@ import '../features/settings/settings_screen.dart';
 import '../features/shares/public_share_screen.dart';
 import '../features/stats/stats_screen.dart';
 import '../features/workspace/modular_workspace_screen.dart';
+import '../features/workspace/workspace_layout.dart';
 import 'providers.dart';
 import 'shell.dart';
 
@@ -476,6 +477,9 @@ final routerProvider = Provider<GoRouter>((ref) {
         builder: (_, state) => ModularWorkspaceScreen(
           initialEditMode: true,
           editingPresetId: state.uri.queryParameters['id'],
+          initialBucket: WorkspaceAspectBucket.fromId(
+            state.uri.queryParameters['bucket'],
+          ),
         ),
       ),
       GoRoute(

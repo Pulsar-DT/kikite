@@ -1,6 +1,8 @@
 import 'dart:async';
+import 'dart:io';
 import 'dart:math' as math;
 
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:material_ui/material_ui.dart';
@@ -12,6 +14,7 @@ import '../../../core/audio/playback_controller.dart';
 import '../../../core/audio/playback_quality.dart';
 import '../../../core/audio/player_service.dart';
 import '../../../core/desktop/desktop_shortcuts.dart';
+import '../../../core/mobile/battery_optimization_service.dart';
 import '../../../core/sessions/shared_session_controller.dart';
 import '../../../core/theme/tokens.dart';
 import '../../../core/theme/widgets.dart';
@@ -426,6 +429,7 @@ class PlaybackSettingsSection extends ConsumerWidget {
                   .setKeepScreenOnWhilePlaying(v),
             ),
           ),
+          if (!kIsWeb && Platform.isAndroid) const _BatteryOptimizationRow(),
         ],
         if (isDesktopOS)
           SettingsToggleRow(
@@ -451,6 +455,64 @@ class PlaybackSettingsSection extends ConsumerWidget {
           onTap: () => showSleepTimerDialog(context, ref),
         ),
       ],
+    );
+  }
+}
+
+class _BatteryOptimizationRow extends StatefulWidget {
+  const _BatteryOptimizationRow();
+
+  @override
+  State<_BatteryOptimizationRow> createState() =>
+      _BatteryOptimizationRowState();
+}
+
+class _BatteryOptimizationRowState extends State<_BatteryOptimizationRow>
+    with WidgetsBindingObserver {
+  bool? _isExempt;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    unawaited(_refreshStatus());
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) {
+      unawaited(_refreshStatus());
+    }
+  }
+
+  Future<void> _refreshStatus() async {
+    final exempt = await BatteryOptimizationService.isExempt();
+    if (!mounted) return;
+    setState(() => _isExempt = exempt);
+  }
+
+  Future<void> _onTap() async {
+    await BatteryOptimizationService.requestExemption();
+    await _refreshStatus();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final exempt = _isExempt ?? false;
+    return SettingsActionRow(
+      key: const Key('settings-battery-optimization-row'),
+      icon: LucideIcons.batteryCharging,
+      title: 'Disable battery optimization',
+      subtitle: exempt
+          ? 'Unrestricted — protected from background kills'
+          : 'Optimized — tap to prevent Android from killing playback in the background',
+      onTap: () => unawaited(_onTap()),
     );
   }
 }

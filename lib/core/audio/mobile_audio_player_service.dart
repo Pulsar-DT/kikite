@@ -270,6 +270,7 @@ class KikiteMobileAudioHandler extends asvc.BaseAudioHandler
 
     _playerSubs.add(
       target.positionStream.listen((pos) {
+        if (target.processingState == ja.ProcessingState.idle) return;
         if (!suppressStreamEvents && !_positionController.isClosed) {
           _positionController.add(pos + _activeStartOffset);
         }
@@ -654,6 +655,13 @@ class KikiteMobileAudioHandler extends asvc.BaseAudioHandler
     await super.stop();
   }
 
+  @override
+  Future<void> onTaskRemoved() async {
+    if (!_player.playing) {
+      await stop();
+    }
+  }
+
   Future<void> seekLocal(Duration position) async {
     final hasKnownDur = (_player.duration ?? Duration.zero) > Duration.zero;
     if (_activeStartOffset > Duration.zero || !hasKnownDur) {
@@ -874,7 +882,7 @@ class MobileAudioPlayerService implements PlayerService {
           androidNotificationIcon: 'drawable/ic_stat_kikite',
           notificationColor: Color(0xFF2DD4BF),
           androidNotificationOngoing: false,
-          androidStopForegroundOnPause: true,
+          androidStopForegroundOnPause: false,
         ),
       );
       _sharedHandler?.bindAudioSession(session);
@@ -1096,9 +1104,7 @@ class MobileAudioPlayerService implements PlayerService {
     final prevOffset = _handler._activeStartOffset;
     final nextOffset = sources[safeIdx].startOffset;
     final switchingOffset = prevOffset > Duration.zero || nextOffset > Duration.zero;
-    if (switchingOffset) {
-      _handler.suppressStreamEvents = true;
-    }
+    _handler.suppressStreamEvents = true;
     _handler.suppressOffsetSync = true;
     try {
       if (switchingOffset) {
@@ -1138,8 +1144,8 @@ class MobileAudioPlayerService implements PlayerService {
     } finally {
       _handler.suppressOffsetSync = false;
       _handler.resolveActiveOffsetFromPlayer(index: safeIdx);
+      _handler.suppressStreamEvents = false;
       if (switchingOffset) {
-        _handler.suppressStreamEvents = false;
         _handler.emitActivePositionSnapshot();
       }
     }
@@ -1382,9 +1388,10 @@ class MobileAudioPlayerService implements PlayerService {
 
       if (handoffAt != null && play && _player.playing) {
         final targetMargin = handoffAt - const Duration(milliseconds: 45);
-        if (position < targetMargin) {
+        final actualNow = position;
+        if (actualNow < targetMargin) {
           final waitLimit =
-              (handoffAt - position) + const Duration(milliseconds: 900);
+              (handoffAt - actualNow) + const Duration(milliseconds: 900);
           await positionStream
               .firstWhere(
                 (p) =>
@@ -1393,10 +1400,20 @@ class MobileAudioPlayerService implements PlayerService {
                     isCancelled?.call() == true,
               )
               .timeout(waitLimit, onTimeout: () => position);
+        } else if (sources[safeIdx].startOffset > Duration.zero &&
+            actualNow > handoffAt + const Duration(seconds: 2)) {
+          _handler._logWarn(
+            '[mobile-audio] Aborting stale transcoded handoff '
+            '(actualNow=${actualNow.inMilliseconds}ms, '
+            'handoffAt=${handoffAt.inMilliseconds}ms, index=$safeIdx)',
+          );
+          await standby.stop();
+          await standby.dispose();
+          return false;
         } else if (sources[safeIdx].startOffset == Duration.zero) {
-          final drift = position - streamPosition;
+          final drift = actualNow - streamPosition;
           if (drift > const Duration(milliseconds: 350)) {
-            await standby.seek(position);
+            await standby.seek(actualNow);
           }
         }
       }

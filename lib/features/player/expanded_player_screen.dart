@@ -162,6 +162,15 @@ class _ExpandedPlayerOverlayState extends ConsumerState<ExpandedPlayerOverlay> {
         ? _swappedLayoutStack.last
         : layoutCfg.layout;
     final isModularLayout = isModularPlayerLayout(effectiveLayoutId);
+    final modularBgMode = isModularLayout
+        ? ref.watch(
+            workspaceLayoutProvider.select(
+              (s) => s.activeStyleFor(effectiveLayoutId).bgMode,
+            ),
+          )
+        : WorkspaceBgMode.theme;
+    final usePlayerAmbience =
+        !isModularLayout || modularBgMode == WorkspaceBgMode.theme;
     final isDockedSpecs = effectiveLayoutId == 'docked_specs';
     final showRightPanel = !isModularLayout && layoutCfg.showSidePanel;
     final showBottomBar = !isModularLayout && layoutCfg.showBottomBar;
@@ -543,7 +552,9 @@ class _ExpandedPlayerOverlayState extends ConsumerState<ExpandedPlayerOverlay> {
               child: Material(
                 color: c.bg,
                 child: AmbienceBackdrop(
-                  style: layoutCfg.ambienceStyle,
+                  style: usePlayerAmbience
+                      ? layoutCfg.ambienceStyle
+                      : AmbienceStyle.none,
                   palette: palette,
                   isDesktop: width > AppLayoutClass.mediumMax,
                   fullBleed: true,

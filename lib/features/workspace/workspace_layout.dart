@@ -6,9 +6,15 @@ import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../app/providers.dart';
+import 'workspace_style.dart';
+
+export 'workspace_style.dart';
 
 /// KvSettings key for persisting per-aspect-ratio workspace layouts as JSON.
 const String kWorkspaceLayoutsByAspectKey = 'workspace.layoutsByAspect';
+
+/// Current schema version for pre-installed default layout preset seeding.
+const int kCurrentSeededDefaultsVersion = 2;
 
 /// Aspect-ratio buckets that determine grid dimensions and isolate saved
 /// layouts between portrait phones, foldables/tablets, desktop, and ultrawide.
@@ -18,24 +24,32 @@ enum WorkspaceAspectBucket {
     label: 'Portrait',
     cols: 6,
     rows: 12,
+    defaultAspectWidth: 9,
+    defaultAspectHeight: 16,
   ),
   square(
     id: 'square',
-    label: 'Tablet / Square',
+    label: 'Tablet',
     cols: 8,
     rows: 10,
+    defaultAspectWidth: 3,
+    defaultAspectHeight: 4,
   ),
   landscape(
     id: 'landscape',
     label: 'Landscape',
     cols: 12,
     rows: 8,
+    defaultAspectWidth: 16,
+    defaultAspectHeight: 9,
   ),
   ultrawide(
     id: 'ultrawide',
     label: 'Ultrawide',
     cols: 16,
     rows: 8,
+    defaultAspectWidth: 21,
+    defaultAspectHeight: 9,
   );
 
   const WorkspaceAspectBucket({
@@ -43,14 +57,20 @@ enum WorkspaceAspectBucket {
     required this.label,
     required this.cols,
     required this.rows,
+    required this.defaultAspectWidth,
+    required this.defaultAspectHeight,
   });
 
   final String id;
   final String label;
   final int cols;
   final int rows;
+  final int defaultAspectWidth;
+  final int defaultAspectHeight;
 
   String get gridBadge => '$cols×$rows';
+  String get aspectRatioLabel => '$defaultAspectWidth:$defaultAspectHeight';
+  double get defaultAspectRatio => defaultAspectWidth / defaultAspectHeight;
 
   /// Classifies canvas dimensions into one of the four aspect buckets.
   static WorkspaceAspectBucket fromSize(double width, double height) {
@@ -2181,6 +2201,372 @@ Map<WorkspaceAspectBucket, WorkspaceBucketLayout> _blankStarterBuckets() {
   );
 }
 
+List<WorkspaceTile> _immersivePresetTiles(WorkspaceAspectBucket bucket) {
+  const transparentCfg = <String, dynamic>{
+    'bgStyle': 'transparent',
+    'showBorder': false,
+  };
+  const lyricsBtnCfg = <String, dynamic>{
+    'bgStyle': 'translucent',
+    'showBorder': false,
+    'targetLayout': 'saved:preset_sub_lyrics',
+    'buttonIcon': 'mic',
+    'buttonLabel': 'Lyrics',
+  };
+  const queueBtnCfg = <String, dynamic>{
+    'bgStyle': 'translucent',
+    'showBorder': false,
+    'targetLayout': 'saved:preset_queue_view',
+    'buttonIcon': 'list',
+    'buttonLabel': 'Queue',
+  };
+
+  switch (bucket) {
+    case WorkspaceAspectBucket.portrait:
+      return const <WorkspaceTile>[
+        WorkspaceTile(
+          id: 'p_imm_artwork',
+          type: WorkspaceModuleType.artwork,
+          col: 0,
+          row: 0,
+          colSpan: 6,
+          rowSpan: 7,
+          config: transparentCfg,
+        ),
+        WorkspaceTile(
+          id: 'p_imm_transport',
+          type: WorkspaceModuleType.transport,
+          col: 0,
+          row: 7,
+          colSpan: 6,
+          rowSpan: 3,
+          config: transparentCfg,
+        ),
+        WorkspaceTile(
+          id: 'p_imm_btn_lyrics',
+          type: WorkspaceModuleType.layoutSwitch,
+          col: 0,
+          row: 10,
+          colSpan: 3,
+          rowSpan: 1,
+          config: lyricsBtnCfg,
+        ),
+        WorkspaceTile(
+          id: 'p_imm_btn_queue',
+          type: WorkspaceModuleType.layoutSwitch,
+          col: 3,
+          row: 10,
+          colSpan: 3,
+          rowSpan: 1,
+          config: queueBtnCfg,
+        ),
+      ];
+    case WorkspaceAspectBucket.square:
+      return const <WorkspaceTile>[
+        WorkspaceTile(
+          id: 'sq_imm_artwork',
+          type: WorkspaceModuleType.artwork,
+          col: 0,
+          row: 0,
+          colSpan: 8,
+          rowSpan: 6,
+          config: transparentCfg,
+        ),
+        WorkspaceTile(
+          id: 'sq_imm_transport',
+          type: WorkspaceModuleType.transport,
+          col: 0,
+          row: 6,
+          colSpan: 8,
+          rowSpan: 3,
+          config: transparentCfg,
+        ),
+        WorkspaceTile(
+          id: 'sq_imm_btn_lyrics',
+          type: WorkspaceModuleType.layoutSwitch,
+          col: 0,
+          row: 9,
+          colSpan: 4,
+          rowSpan: 1,
+          config: lyricsBtnCfg,
+        ),
+        WorkspaceTile(
+          id: 'sq_imm_btn_queue',
+          type: WorkspaceModuleType.layoutSwitch,
+          col: 4,
+          row: 9,
+          colSpan: 4,
+          rowSpan: 1,
+          config: queueBtnCfg,
+        ),
+      ];
+    case WorkspaceAspectBucket.landscape:
+      return const <WorkspaceTile>[
+        WorkspaceTile(
+          id: 'l_imm_artwork',
+          type: WorkspaceModuleType.artwork,
+          col: 0,
+          row: 0,
+          colSpan: 6,
+          rowSpan: 8,
+          config: transparentCfg,
+        ),
+        WorkspaceTile(
+          id: 'l_imm_transport',
+          type: WorkspaceModuleType.transport,
+          col: 6,
+          row: 1,
+          colSpan: 6,
+          rowSpan: 4,
+          config: transparentCfg,
+        ),
+        WorkspaceTile(
+          id: 'l_imm_btn_lyrics',
+          type: WorkspaceModuleType.layoutSwitch,
+          col: 6,
+          row: 6,
+          colSpan: 3,
+          rowSpan: 1,
+          config: lyricsBtnCfg,
+        ),
+        WorkspaceTile(
+          id: 'l_imm_btn_queue',
+          type: WorkspaceModuleType.layoutSwitch,
+          col: 9,
+          row: 6,
+          colSpan: 3,
+          rowSpan: 1,
+          config: queueBtnCfg,
+        ),
+      ];
+    case WorkspaceAspectBucket.ultrawide:
+      return const <WorkspaceTile>[
+        WorkspaceTile(
+          id: 'uw_imm_artwork',
+          type: WorkspaceModuleType.artwork,
+          col: 1,
+          row: 0,
+          colSpan: 6,
+          rowSpan: 8,
+          config: transparentCfg,
+        ),
+        WorkspaceTile(
+          id: 'uw_imm_transport',
+          type: WorkspaceModuleType.transport,
+          col: 8,
+          row: 1,
+          colSpan: 7,
+          rowSpan: 4,
+          config: transparentCfg,
+        ),
+        WorkspaceTile(
+          id: 'uw_imm_btn_lyrics',
+          type: WorkspaceModuleType.layoutSwitch,
+          col: 8,
+          row: 6,
+          colSpan: 3,
+          rowSpan: 1,
+          config: lyricsBtnCfg,
+        ),
+        WorkspaceTile(
+          id: 'uw_imm_btn_queue',
+          type: WorkspaceModuleType.layoutSwitch,
+          col: 12,
+          row: 6,
+          colSpan: 3,
+          rowSpan: 1,
+          config: queueBtnCfg,
+        ),
+      ];
+  }
+}
+
+List<WorkspaceTile> _dockedSpecsPresetTiles(WorkspaceAspectBucket bucket) {
+  const lyricsBtnCfg = <String, dynamic>{
+    'bgStyle': 'translucent',
+    'showBorder': false,
+    'targetLayout': 'saved:preset_sub_lyrics',
+    'buttonIcon': 'mic',
+    'buttonLabel': 'Lyrics',
+  };
+  const queueBtnCfg = <String, dynamic>{
+    'bgStyle': 'translucent',
+    'showBorder': false,
+    'targetLayout': 'saved:preset_queue_view',
+    'buttonIcon': 'list',
+    'buttonLabel': 'Queue',
+  };
+
+  switch (bucket) {
+    case WorkspaceAspectBucket.portrait:
+      return const <WorkspaceTile>[
+        WorkspaceTile(
+          id: 'p_docked_artwork',
+          type: WorkspaceModuleType.artwork,
+          col: 0,
+          row: 0,
+          colSpan: 6,
+          rowSpan: 5,
+        ),
+        WorkspaceTile(
+          id: 'p_docked_specs',
+          type: WorkspaceModuleType.audioSpecs,
+          col: 0,
+          row: 5,
+          colSpan: 6,
+          rowSpan: 2,
+        ),
+        WorkspaceTile(
+          id: 'p_docked_transport',
+          type: WorkspaceModuleType.transport,
+          col: 0,
+          row: 7,
+          colSpan: 6,
+          rowSpan: 3,
+        ),
+        WorkspaceTile(
+          id: 'p_docked_btn_lyrics',
+          type: WorkspaceModuleType.layoutSwitch,
+          col: 0,
+          row: 10,
+          colSpan: 3,
+          rowSpan: 1,
+          config: lyricsBtnCfg,
+        ),
+        WorkspaceTile(
+          id: 'p_docked_btn_queue',
+          type: WorkspaceModuleType.layoutSwitch,
+          col: 3,
+          row: 10,
+          colSpan: 3,
+          rowSpan: 1,
+          config: queueBtnCfg,
+        ),
+      ];
+    case WorkspaceAspectBucket.square:
+      return const <WorkspaceTile>[
+        WorkspaceTile(
+          id: 'sq_docked_artwork',
+          type: WorkspaceModuleType.artwork,
+          col: 0,
+          row: 0,
+          colSpan: 4,
+          rowSpan: 5,
+        ),
+        WorkspaceTile(
+          id: 'sq_docked_queue',
+          type: WorkspaceModuleType.queue,
+          col: 4,
+          row: 0,
+          colSpan: 4,
+          rowSpan: 5,
+        ),
+        WorkspaceTile(
+          id: 'sq_docked_specs',
+          type: WorkspaceModuleType.audioSpecs,
+          col: 0,
+          row: 5,
+          colSpan: 8,
+          rowSpan: 2,
+        ),
+        WorkspaceTile(
+          id: 'sq_docked_transport',
+          type: WorkspaceModuleType.transport,
+          col: 0,
+          row: 7,
+          colSpan: 8,
+          rowSpan: 3,
+        ),
+      ];
+    case WorkspaceAspectBucket.landscape:
+      return const <WorkspaceTile>[
+        WorkspaceTile(
+          id: 'l_docked_artwork',
+          type: WorkspaceModuleType.artwork,
+          col: 0,
+          row: 0,
+          colSpan: 4,
+          rowSpan: 4,
+        ),
+        WorkspaceTile(
+          id: 'l_docked_specs',
+          type: WorkspaceModuleType.audioSpecs,
+          col: 0,
+          row: 4,
+          colSpan: 4,
+          rowSpan: 2,
+        ),
+        WorkspaceTile(
+          id: 'l_docked_lyrics',
+          type: WorkspaceModuleType.lyrics,
+          col: 4,
+          row: 0,
+          colSpan: 4,
+          rowSpan: 6,
+        ),
+        WorkspaceTile(
+          id: 'l_docked_transport',
+          type: WorkspaceModuleType.transport,
+          col: 0,
+          row: 6,
+          colSpan: 8,
+          rowSpan: 2,
+        ),
+        WorkspaceTile(
+          id: 'l_docked_queue',
+          type: WorkspaceModuleType.queue,
+          col: 8,
+          row: 0,
+          colSpan: 4,
+          rowSpan: 8,
+        ),
+      ];
+    case WorkspaceAspectBucket.ultrawide:
+      return const <WorkspaceTile>[
+        WorkspaceTile(
+          id: 'uw_docked_artwork',
+          type: WorkspaceModuleType.artwork,
+          col: 0,
+          row: 0,
+          colSpan: 5,
+          rowSpan: 4,
+        ),
+        WorkspaceTile(
+          id: 'uw_docked_specs',
+          type: WorkspaceModuleType.audioSpecs,
+          col: 0,
+          row: 4,
+          colSpan: 5,
+          rowSpan: 2,
+        ),
+        WorkspaceTile(
+          id: 'uw_docked_lyrics',
+          type: WorkspaceModuleType.lyrics,
+          col: 5,
+          row: 0,
+          colSpan: 5,
+          rowSpan: 6,
+        ),
+        WorkspaceTile(
+          id: 'uw_docked_transport',
+          type: WorkspaceModuleType.transport,
+          col: 0,
+          row: 6,
+          colSpan: 10,
+          rowSpan: 2,
+        ),
+        WorkspaceTile(
+          id: 'uw_docked_queue',
+          type: WorkspaceModuleType.queue,
+          col: 10,
+          row: 0,
+          colSpan: 6,
+          rowSpan: 8,
+        ),
+      ];
+  }
+}
+
 /// Returns the pre-installed starter layouts seeded as ordinary editable
 /// [SavedPlayerLayoutPreset]s with stable `saved:preset_*` IDs across all 4
 /// aspect buckets.
@@ -2194,7 +2580,39 @@ List<SavedPlayerLayoutPreset> defaultSeededPlayerLayoutPresets() {
     },
   );
 
+  Map<WorkspaceAspectBucket, WorkspaceBucketLayout> bucketsFromBuilder(
+    List<WorkspaceTile> Function(WorkspaceAspectBucket) builder,
+  ) => Map<WorkspaceAspectBucket, WorkspaceBucketLayout>.unmodifiable(
+    <WorkspaceAspectBucket, WorkspaceBucketLayout>{
+      for (final bucket in WorkspaceAspectBucket.values)
+        bucket: WorkspaceBucketLayout(
+          preset: WorkspacePreset.custom,
+          tiles: List<WorkspaceTile>.unmodifiable(builder(bucket)),
+        ),
+    },
+  );
+
   return List<SavedPlayerLayoutPreset>.unmodifiable(<SavedPlayerLayoutPreset>[
+    SavedPlayerLayoutPreset(
+      id: 'saved:preset_immersive',
+      name: 'Immersive',
+      layoutsByBucket: bucketsFromBuilder(_immersivePresetTiles),
+      style: const WorkspaceStyleConfig(
+        bgMode: WorkspaceBgMode.ambientBlur,
+        accentMode: WorkspaceAccentMode.coverDominant,
+        surfaceMode: WorkspaceSurfaceMode.transparent,
+      ),
+    ),
+    SavedPlayerLayoutPreset(
+      id: 'saved:preset_docked_specs',
+      name: 'Docked + Specs',
+      layoutsByBucket: bucketsFromBuilder(_dockedSpecsPresetTiles),
+      style: const WorkspaceStyleConfig(
+        bgMode: WorkspaceBgMode.ambientGradient,
+        accentMode: WorkspaceAccentMode.coverDominant,
+        surfaceMode: WorkspaceSurfaceMode.coverTinted,
+      ),
+    ),
     SavedPlayerLayoutPreset(
       id: 'saved:preset_foobar_studio',
       name: 'Studio',
@@ -2204,11 +2622,20 @@ List<SavedPlayerLayoutPreset> defaultSeededPlayerLayoutPresets() {
       id: 'saved:preset_streamline',
       name: 'Streamline',
       layoutsByBucket: bucketsForPreset(WorkspacePreset.streamline),
+      style: const WorkspaceStyleConfig(
+        bgMode: WorkspaceBgMode.coverDominant,
+        accentMode: WorkspaceAccentMode.coverDominant,
+        surfaceMode: WorkspaceSurfaceMode.coverTinted,
+      ),
     ),
     SavedPlayerLayoutPreset(
       id: 'saved:preset_pocket',
       name: 'Pocket',
       layoutsByBucket: bucketsForPreset(WorkspacePreset.pocket),
+      style: const WorkspaceStyleConfig(
+        bgMode: WorkspaceBgMode.ambientGradient,
+        accentMode: WorkspaceAccentMode.coverDominant,
+      ),
     ),
     SavedPlayerLayoutPreset(
       id: 'saved:preset_deck',
@@ -2216,9 +2643,21 @@ List<SavedPlayerLayoutPreset> defaultSeededPlayerLayoutPresets() {
       layoutsByBucket: bucketsForPreset(WorkspacePreset.deck),
     ),
     SavedPlayerLayoutPreset(
+      id: 'saved:preset_lyrics_focus',
+      name: 'Lyrics Focus',
+      layoutsByBucket: bucketsForPreset(WorkspacePreset.lyricsFocus),
+      style: const WorkspaceStyleConfig(
+        bgMode: WorkspaceBgMode.ambientBlur,
+        accentMode: WorkspaceAccentMode.coverDominant,
+      ),
+    ),
+    SavedPlayerLayoutPreset(
       id: 'saved:preset_minimal',
       name: 'Minimal',
       layoutsByBucket: bucketsForPreset(WorkspacePreset.minimal),
+      style: const WorkspaceStyleConfig(
+        bgMode: WorkspaceBgMode.ambientBlur,
+      ),
     ),
     SavedPlayerLayoutPreset(
       id: 'saved:preset_audio_engineer',
@@ -2226,25 +2665,18 @@ List<SavedPlayerLayoutPreset> defaultSeededPlayerLayoutPresets() {
       layoutsByBucket: bucketsForPreset(WorkspacePreset.audioEngineer),
     ),
     SavedPlayerLayoutPreset(
-      id: 'saved:preset_lyrics_focus',
+      id: 'saved:preset_sub_lyrics',
       name: '_Lyrics',
       layoutsByBucket: bucketsForPreset(WorkspacePreset.lyricsFocus),
+      style: const WorkspaceStyleConfig(
+        bgMode: WorkspaceBgMode.ambientBlur,
+        accentMode: WorkspaceAccentMode.coverDominant,
+      ),
     ),
     SavedPlayerLayoutPreset(
       id: 'saved:preset_queue_view',
       name: '_Queue',
-      layoutsByBucket:
-          Map<WorkspaceAspectBucket, WorkspaceBucketLayout>.unmodifiable(
-            <WorkspaceAspectBucket, WorkspaceBucketLayout>{
-              for (final bucket in WorkspaceAspectBucket.values)
-                bucket: WorkspaceBucketLayout(
-                  preset: WorkspacePreset.custom,
-                  tiles: List<WorkspaceTile>.unmodifiable(
-                    _queueViewSubLayoutTiles(bucket),
-                  ),
-                ),
-            },
-          ),
+      layoutsByBucket: bucketsFromBuilder(_queueViewSubLayoutTiles),
     ),
   ]);
 }
@@ -2656,6 +3088,8 @@ class WorkspaceBucketLayout {
   const WorkspaceBucketLayout({
     required this.preset,
     required this.tiles,
+    this.customAspectWidth,
+    this.customAspectHeight,
   });
 
   factory WorkspaceBucketLayout.preset(
@@ -2668,13 +3102,53 @@ class WorkspaceBucketLayout {
 
   final WorkspacePreset preset;
   final List<WorkspaceTile> tiles;
+  final int? customAspectWidth;
+  final int? customAspectHeight;
+
+  bool get hasCustomAspect =>
+      customAspectWidth != null &&
+      customAspectHeight != null &&
+      customAspectWidth! > 0 &&
+      customAspectHeight! > 0;
+
+  int effectiveAspectWidth(WorkspaceAspectBucket bucket) =>
+      hasCustomAspect ? customAspectWidth! : bucket.defaultAspectWidth;
+
+  int effectiveAspectHeight(WorkspaceAspectBucket bucket) =>
+      hasCustomAspect ? customAspectHeight! : bucket.defaultAspectHeight;
+
+  double effectiveAspectRatio(WorkspaceAspectBucket bucket) =>
+      effectiveAspectWidth(bucket) / effectiveAspectHeight(bucket);
+
+  String aspectLabel(WorkspaceAspectBucket bucket) =>
+      '${effectiveAspectWidth(bucket)}:${effectiveAspectHeight(bucket)}';
+
+  /// Returns true when [other] has the same target aspect ratio as this layout
+  /// in [bucket] (used to ensure linked layouts share the same aspect ratio).
+  bool hasSameAspectAs(
+    WorkspaceBucketLayout other,
+    WorkspaceAspectBucket bucket,
+  ) {
+    final a = effectiveAspectRatio(bucket);
+    final b = other.effectiveAspectRatio(bucket);
+    return (a - b).abs() < 0.02;
+  }
 
   WorkspaceBucketLayout copyWith({
     WorkspacePreset? preset,
     List<WorkspaceTile>? tiles,
+    int? customAspectWidth,
+    int? customAspectHeight,
+    bool clearCustomAspect = false,
   }) => WorkspaceBucketLayout(
     preset: preset ?? this.preset,
     tiles: tiles != null ? List<WorkspaceTile>.unmodifiable(tiles) : this.tiles,
+    customAspectWidth: clearCustomAspect
+        ? null
+        : (customAspectWidth ?? this.customAspectWidth),
+    customAspectHeight: clearCustomAspect
+        ? null
+        : (customAspectHeight ?? this.customAspectHeight),
   );
 
   Map<String, dynamic> toJson(WorkspaceAspectBucket bucket) => <String, dynamic>{
@@ -2683,6 +3157,8 @@ class WorkspaceBucketLayout {
     'cols': bucket.cols,
     'rows': bucket.rows,
     'preset': preset.id,
+    if (hasCustomAspect) 'aspectW': customAspectWidth,
+    if (hasCustomAspect) 'aspectH': customAspectHeight,
     'tiles': tiles.map((t) => t.toJson()).toList(growable: false),
   };
 
@@ -2698,12 +3174,19 @@ class WorkspaceBucketLayout {
     final preset = WorkspacePreset.fromId(
       rawPreset is String ? rawPreset : null,
     );
+    final rawW = WorkspaceTile._asInt(decoded['aspectW']);
+    final rawH = WorkspaceTile._asInt(decoded['aspectH']);
+    final validCustom = rawW != null && rawH != null && rawW > 0 && rawH > 0;
+    final customW = validCustom ? rawW.clamp(1, 64) : null;
+    final customH = validCustom ? rawH.clamp(1, 64) : null;
 
     if (rawTiles.isEmpty) {
       if (!allowEmpty) return null;
       return WorkspaceBucketLayout(
         preset: preset,
         tiles: const <WorkspaceTile>[],
+        customAspectWidth: customW,
+        customAspectHeight: customH,
       );
     }
 
@@ -2729,8 +3212,29 @@ class WorkspaceBucketLayout {
     return WorkspaceBucketLayout(
       preset: preset,
       tiles: List<WorkspaceTile>.unmodifiable(parsed),
+      customAspectWidth: customW,
+      customAspectHeight: customH,
     );
   }
+
+  @override
+  bool operator ==(Object other) {
+    if (identical(this, other)) return true;
+    if (other is! WorkspaceBucketLayout) return false;
+    if (other.preset != preset ||
+        other.customAspectWidth != customAspectWidth ||
+        other.customAspectHeight != customAspectHeight ||
+        other.tiles.length != tiles.length) {
+      return false;
+    }
+    for (var i = 0; i < tiles.length; i++) {
+      if (other.tiles[i] != tiles[i]) return false;
+    }
+    return true;
+  }
+
+  @override
+  int get hashCode => Object.hash(preset, Object.hashAll(tiles));
 }
 
 /// A user-saved custom player layout preset covering all aspect-ratio buckets.
@@ -2740,19 +3244,22 @@ class SavedPlayerLayoutPreset {
     required this.id,
     required this.name,
     required this.layoutsByBucket,
+    this.style = const WorkspaceStyleConfig(),
   });
 
   final String id;
   final String name;
   final Map<WorkspaceAspectBucket, WorkspaceBucketLayout> layoutsByBucket;
+  final WorkspaceStyleConfig style;
 
   WorkspaceBucketLayout layoutFor(WorkspaceAspectBucket bucket) =>
       layoutsByBucket[bucket] ??
       WorkspaceBucketLayout.preset(WorkspacePreset.foobarStudio, bucket);
 
-  /// Deterministic content hash of all aspect-bucket tile layouts for
+  /// Deterministic content hash of all aspect-bucket tile layouts and style for
   /// cycle-safe export/import deduplication.
-  String get contentHash => layoutBucketsContentHash(layoutsByBucket);
+  String get contentHash =>
+      layoutBucketsContentHash(layoutsByBucket, style: style);
 
   /// Returns a copy with any `layoutSwitch` tile `targetLayout` IDs remapped
   /// through [idRemap].
@@ -2795,10 +3302,12 @@ class SavedPlayerLayoutPreset {
     String? id,
     String? name,
     Map<WorkspaceAspectBucket, WorkspaceBucketLayout>? layoutsByBucket,
+    WorkspaceStyleConfig? style,
   }) => SavedPlayerLayoutPreset(
     id: id ?? this.id,
     name: name ?? this.name,
     layoutsByBucket: layoutsByBucket ?? this.layoutsByBucket,
+    style: style ?? this.style,
   );
 
   Map<String, dynamic> toJson() => <String, dynamic>{
@@ -2808,6 +3317,7 @@ class SavedPlayerLayoutPreset {
       for (final bucket in WorkspaceAspectBucket.values)
         bucket.id: layoutFor(bucket).toJson(bucket),
     },
+    if (!style.isDefault) 'style': style.toJson(),
   };
 
   static SavedPlayerLayoutPreset? fromJson(Map<String, dynamic> json) {
@@ -2843,8 +3353,32 @@ class SavedPlayerLayoutPreset {
       layoutsByBucket: Map<WorkspaceAspectBucket, WorkspaceBucketLayout>.unmodifiable(
         bucketsMap,
       ),
+      style: WorkspaceStyleConfig.fromJson(json['style']),
     );
   }
+
+  @override
+  bool operator ==(Object other) {
+    if (identical(this, other)) return true;
+    if (other is! SavedPlayerLayoutPreset) return false;
+    if (other.id != id || other.name != name || other.style != style) {
+      return false;
+    }
+    for (final bucket in WorkspaceAspectBucket.values) {
+      if (other.layoutFor(bucket) != layoutFor(bucket)) return false;
+    }
+    return true;
+  }
+
+  @override
+  int get hashCode => Object.hash(
+    id,
+    name,
+    style,
+    Object.hashAll(
+      WorkspaceAspectBucket.values.map((b) => layoutFor(b)),
+    ),
+  );
 
   static String makeSavedPresetId(String name, {int? disambiguator}) {
     final slug = name
@@ -2865,6 +3399,7 @@ class WorkspaceLayoutState {
     this.savedPresets = const <SavedPlayerLayoutPreset>[],
     this.loaded = false,
     this.seededDefaults = false,
+    this.seededDefaultsVersion = 0,
   });
 
   factory WorkspaceLayoutState.defaults({bool loaded = false}) =>
@@ -2881,12 +3416,14 @@ class WorkspaceLayoutState {
         savedPresets: defaultSeededPlayerLayoutPresets(),
         loaded: loaded,
         seededDefaults: true,
+        seededDefaultsVersion: kCurrentSeededDefaultsVersion,
       );
 
   final Map<WorkspaceAspectBucket, WorkspaceBucketLayout> layoutsByBucket;
   final List<SavedPlayerLayoutPreset> savedPresets;
   final bool loaded;
   final bool seededDefaults;
+  final int seededDefaultsVersion;
 
   WorkspaceBucketLayout layoutFor(WorkspaceAspectBucket bucket) =>
       layoutsByBucket[bucket] ??
@@ -2900,11 +3437,30 @@ class WorkspaceLayoutState {
     return null;
   }
 
+  /// Resolves the active [SavedPlayerLayoutPreset] for a settings layout ID,
+  /// matching both direct `saved:*` IDs and legacy built-in IDs such as
+  /// `'immersive'` (`saved:preset_immersive`) or `'docked_specs'`
+  /// (`saved:preset_docked_specs`).
+  SavedPlayerLayoutPreset? activePresetFor(String? activeLayoutId) {
+    if (activeLayoutId == null) return null;
+    final trimmed = activeLayoutId.trim();
+    if (trimmed.isEmpty) return null;
+    final direct = savedPresetById(trimmed);
+    if (direct != null) return direct;
+    return savedPresetById('${kSavedPlayerLayoutPrefix}preset_$trimmed');
+  }
+
+  /// Returns the [WorkspaceStyleConfig] of the preset matching [activeLayoutId],
+  /// or default style if no saved preset matches.
+  WorkspaceStyleConfig activeStyleFor(String? activeLayoutId) =>
+      activePresetFor(activeLayoutId)?.style ?? const WorkspaceStyleConfig();
+
   WorkspaceLayoutState withBucketLayout(
     WorkspaceAspectBucket bucket,
     WorkspaceBucketLayout layout, {
     bool? loaded,
     bool? seededDefaults,
+    int? seededDefaultsVersion,
   }) {
     final next = Map<WorkspaceAspectBucket, WorkspaceBucketLayout>.of(
       layoutsByBucket,
@@ -2917,6 +3473,8 @@ class WorkspaceLayoutState {
       savedPresets: savedPresets,
       loaded: loaded ?? this.loaded,
       seededDefaults: seededDefaults ?? this.seededDefaults,
+      seededDefaultsVersion:
+          seededDefaultsVersion ?? this.seededDefaultsVersion,
     );
   }
 
@@ -2925,6 +3483,7 @@ class WorkspaceLayoutState {
     List<SavedPlayerLayoutPreset>? savedPresets,
     bool? loaded,
     bool? seededDefaults,
+    int? seededDefaultsVersion,
   }) {
     final normalized = <WorkspaceAspectBucket, WorkspaceBucketLayout>{
       for (final bucket in WorkspaceAspectBucket.values)
@@ -2942,6 +3501,8 @@ class WorkspaceLayoutState {
       ),
       loaded: loaded ?? this.loaded,
       seededDefaults: seededDefaults ?? this.seededDefaults,
+      seededDefaultsVersion:
+          seededDefaultsVersion ?? this.seededDefaultsVersion,
     );
   }
 
@@ -2949,11 +3510,13 @@ class WorkspaceLayoutState {
     List<SavedPlayerLayoutPreset> nextPresets, {
     bool? loaded,
     bool? seededDefaults,
+    int? seededDefaultsVersion,
   }) => WorkspaceLayoutState(
     layoutsByBucket: layoutsByBucket,
     savedPresets: List<SavedPlayerLayoutPreset>.unmodifiable(nextPresets),
     loaded: loaded ?? this.loaded,
     seededDefaults: seededDefaults ?? this.seededDefaults,
+    seededDefaultsVersion: seededDefaultsVersion ?? this.seededDefaultsVersion,
   );
 }
 
@@ -2983,11 +3546,13 @@ WorkspaceBucketLayout? decodeLayoutJson(
   }
 }
 
-/// Deterministic canonical content hash of a preset's aspect-bucket layouts,
-/// used to deduplicate presets and prevent cycles during base64 export/import.
+/// Deterministic canonical content hash of a preset's aspect-bucket layouts and
+/// optional non-default style, used to deduplicate presets and prevent cycles
+/// during base64 export/import.
 String layoutBucketsContentHash(
-  Map<WorkspaceAspectBucket, WorkspaceBucketLayout> layoutsByBucket,
-) {
+  Map<WorkspaceAspectBucket, WorkspaceBucketLayout> layoutsByBucket, {
+  WorkspaceStyleConfig style = const WorkspaceStyleConfig(),
+}) {
   final canonical = jsonEncode(<String, dynamic>{
     for (final bucket in WorkspaceAspectBucket.values)
       bucket.id: (layoutsByBucket[bucket] ??
@@ -2996,6 +3561,7 @@ String layoutBucketsContentHash(
                 bucket,
               ))
           .toJson(bucket),
+    if (!style.isDefault) 'style': style.toJson(),
   });
   // 64-bit FNV-1a (split into two 32-bit lanes for JS/Wasm safety).
   var h1 = 0x811c9dc5;
@@ -3026,6 +3592,7 @@ class DecodedPlayerLayoutBundle {
 /// infinite cycles (e.g. A -> B -> A) and duplicates.
 List<SavedPlayerLayoutPreset> _collectReferencedSavedPresets({
   required Map<WorkspaceAspectBucket, WorkspaceBucketLayout> rootBuckets,
+  WorkspaceStyleConfig rootStyle = const WorkspaceStyleConfig(),
   String? rootId,
   required List<SavedPlayerLayoutPreset> allSavedPresets,
 }) {
@@ -3034,7 +3601,9 @@ List<SavedPlayerLayoutPreset> _collectReferencedSavedPresets({
     for (final p in allSavedPresets) p.id: p,
   };
   final visitedIds = <String>{?rootId};
-  final visitedHashes = <String>{layoutBucketsContentHash(rootBuckets)};
+  final visitedHashes = <String>{
+    layoutBucketsContentHash(rootBuckets, style: rootStyle),
+  };
   final result = <SavedPlayerLayoutPreset>[];
   final queue = <Map<WorkspaceAspectBucket, WorkspaceBucketLayout>>[rootBuckets];
 
@@ -3066,12 +3635,14 @@ List<SavedPlayerLayoutPreset> _collectReferencedSavedPresets({
 String encodePlayerLayoutPresetBase64({
   required String name,
   required Map<WorkspaceAspectBucket, WorkspaceBucketLayout> layoutsByBucket,
+  WorkspaceStyleConfig style = const WorkspaceStyleConfig(),
   String? rootPresetId,
   List<SavedPlayerLayoutPreset> allSavedPresets =
       const <SavedPlayerLayoutPreset>[],
 }) {
   final deps = _collectReferencedSavedPresets(
     rootBuckets: layoutsByBucket,
+    rootStyle: style,
     rootId: rootPresetId,
     allSavedPresets: allSavedPresets,
   );
@@ -3080,7 +3651,8 @@ String encodePlayerLayoutPresetBase64({
     if (rootPresetId != null && isSavedPlayerLayoutId(rootPresetId))
       'id': rootPresetId,
     'name': name.trim().isEmpty ? 'Custom Layout' : name.trim(),
-    'hash': layoutBucketsContentHash(layoutsByBucket),
+    'hash': layoutBucketsContentHash(layoutsByBucket, style: style),
+    if (!style.isDefault) 'style': style.toJson(),
     'buckets': <String, dynamic>{
       for (final bucket in WorkspaceAspectBucket.values)
         bucket.id: (layoutsByBucket[bucket] ??
@@ -3193,6 +3765,7 @@ DecodedPlayerLayoutBundle? decodePlayerLayoutPresetBundleBase64(
       layoutsByBucket: Map<WorkspaceAspectBucket, WorkspaceBucketLayout>.unmodifiable(
         bucketsMap,
       ),
+      style: WorkspaceStyleConfig.fromJson(decoded['style']),
     );
 
     final deps = <SavedPlayerLayoutPreset>[];
@@ -3241,6 +3814,7 @@ String encodeLayoutsByAspectJson(WorkspaceLayoutState state) {
     if (state.savedPresets.isNotEmpty)
       'savedPresets': state.savedPresets.map((p) => p.toJson()).toList(),
     'seededDefaults': state.seededDefaults,
+    'seededDefaultsVersion': state.seededDefaultsVersion,
   };
   return jsonEncode(map);
 }
@@ -3252,6 +3826,15 @@ WorkspaceLayoutState? decodeLayoutsByAspectJson(String raw) {
     final decoded = jsonDecode(raw);
     if (decoded is! Map<String, dynamic>) return null;
     final seededDefaults = decoded['seededDefaults'] == true;
+    final rawSeededVersion = decoded['seededDefaultsVersion'];
+    final int seededDefaultsVersion;
+    if (rawSeededVersion is int) {
+      seededDefaultsVersion = rawSeededVersion;
+    } else if (rawSeededVersion is num) {
+      seededDefaultsVersion = rawSeededVersion.round();
+    } else {
+      seededDefaultsVersion = seededDefaults ? 1 : 0;
+    }
     var state = WorkspaceLayoutState(
       layoutsByBucket: WorkspaceLayoutState.defaults(
         loaded: true,
@@ -3259,6 +3842,7 @@ WorkspaceLayoutState? decodeLayoutsByAspectJson(String raw) {
       savedPresets: const <SavedPlayerLayoutPreset>[],
       loaded: true,
       seededDefaults: seededDefaults,
+      seededDefaultsVersion: seededDefaultsVersion,
     );
     var parsedAny = false;
     for (final bucket in WorkspaceAspectBucket.values) {
@@ -3322,14 +3906,73 @@ class WorkspaceLayoutNotifier extends Notifier<WorkspaceLayoutState> {
     return WorkspaceLayoutState.defaults(loaded: false);
   }
 
+  static const Set<String> _v2RestoredDefaultIds = <String>{
+    'saved:preset_immersive',
+    'saved:preset_docked_specs',
+    'saved:preset_sub_lyrics',
+  };
+
   (WorkspaceLayoutState, bool) _seedDefaultsIfNeeded(
     WorkspaceLayoutState parsed,
   ) {
-    if (parsed.seededDefaults) return (parsed, false);
+    if (parsed.seededDefaults &&
+        parsed.seededDefaultsVersion >= kCurrentSeededDefaultsVersion) {
+      return (parsed, false);
+    }
+
     final merged = List<SavedPlayerLayoutPreset>.of(parsed.savedPresets);
+    final allDefaults = defaultSeededPlayerLayoutPresets();
+
+    if (!parsed.seededDefaults) {
+      // Brand new or legacy unseeded state: seed all defaults without
+      // duplicating existing presets.
+      final existingIds = merged.map((p) => p.id).toSet();
+      final existingNames = merged.map((p) => p.name.toLowerCase()).toSet();
+      for (final preset in allDefaults) {
+        if (existingIds.contains(preset.id) ||
+            existingNames.contains(preset.name.toLowerCase())) {
+          continue;
+        }
+        merged.add(preset);
+        existingIds.add(preset.id);
+        existingNames.add(preset.name.toLowerCase());
+      }
+      return (
+        parsed.withSavedPresets(
+          merged,
+          loaded: true,
+          seededDefaults: true,
+          seededDefaultsVersion: kCurrentSeededDefaultsVersion,
+        ),
+        true,
+      );
+    }
+
+    // Upgrading from v1 (v0.0.31) -> v2:
+    // 1. If `saved:preset_lyrics_focus` is still named `_Lyrics`, rename it
+    //    back to `Lyrics Focus` so it becomes a primary layout again and frees
+    //    the `_Lyrics` name for the dedicated `saved:preset_sub_lyrics` sub-layout.
+    final lyricsFocusIdx = merged.indexWhere(
+      (p) => p.id == 'saved:preset_lyrics_focus',
+    );
+    if (lyricsFocusIdx >= 0 &&
+        merged[lyricsFocusIdx].name.trim().toLowerCase() == '_lyrics') {
+      final hasLyricsFocusName = merged.any(
+        (p) => p.name.trim().toLowerCase() == 'lyrics focus',
+      );
+      if (!hasLyricsFocusName) {
+        merged[lyricsFocusIdx] = merged[lyricsFocusIdx].copyWith(
+          name: 'Lyrics Focus',
+        );
+      }
+    }
+
+    // 2. Merge ONLY the newly restored v2 defaults — never re-add v1 defaults
+    //    that the user intentionally deleted.
     final existingIds = merged.map((p) => p.id).toSet();
     final existingNames = merged.map((p) => p.name.toLowerCase()).toSet();
-    for (final preset in defaultSeededPlayerLayoutPresets()) {
+    for (final preset in allDefaults) {
+      if (!_v2RestoredDefaultIds.contains(preset.id)) continue;
       if (existingIds.contains(preset.id) ||
           existingNames.contains(preset.name.toLowerCase())) {
         continue;
@@ -3338,8 +3981,14 @@ class WorkspaceLayoutNotifier extends Notifier<WorkspaceLayoutState> {
       existingIds.add(preset.id);
       existingNames.add(preset.name.toLowerCase());
     }
+
     return (
-      parsed.withSavedPresets(merged, loaded: true, seededDefaults: true),
+      parsed.withSavedPresets(
+        merged,
+        loaded: true,
+        seededDefaults: true,
+        seededDefaultsVersion: kCurrentSeededDefaultsVersion,
+      ),
       true,
     );
   }
@@ -3606,6 +4255,7 @@ class WorkspaceLayoutNotifier extends Notifier<WorkspaceLayoutState> {
   SavedPlayerLayoutPreset createLayoutPreset({
     required String name,
     Map<WorkspaceAspectBucket, WorkspaceBucketLayout>? buckets,
+    WorkspaceStyleConfig style = const WorkspaceStyleConfig(),
     bool isSubLayout = false,
   }) {
     var trimmed = name.trim();
@@ -3637,6 +4287,7 @@ class WorkspaceLayoutNotifier extends Notifier<WorkspaceLayoutState> {
           Map<WorkspaceAspectBucket, WorkspaceBucketLayout>.unmodifiable(
             normalizedBuckets,
           ),
+      style: style,
     );
     final nextList = <SavedPlayerLayoutPreset>[...state.savedPresets, created];
     final next = state.withSavedPresets(nextList, loaded: true);
@@ -3645,12 +4296,13 @@ class WorkspaceLayoutNotifier extends Notifier<WorkspaceLayoutState> {
     return created;
   }
 
-  /// Updates an existing saved layout preset's [name] and/or [buckets] in
-  /// place, persisting immediately and syncing to Onzoku.
+  /// Updates an existing saved layout preset's [name], [buckets], and/or [style]
+  /// in place, persisting immediately and syncing to Onzoku.
   bool updateSavedPreset(
     String presetId, {
     String? name,
     Map<WorkspaceAspectBucket, WorkspaceBucketLayout>? buckets,
+    WorkspaceStyleConfig? style,
   }) {
     final idx = state.savedPresets.indexWhere((p) => p.id == presetId);
     if (idx < 0) return false;
@@ -3671,9 +4323,25 @@ class WorkspaceLayoutNotifier extends Notifier<WorkspaceLayoutState> {
     final updated = existing.copyWith(
       name: nextName,
       layoutsByBucket: nextBuckets,
+      style: style,
     );
     final nextList = List<SavedPlayerLayoutPreset>.of(state.savedPresets);
     nextList[idx] = updated;
+    final next = state.withSavedPresets(nextList, loaded: true);
+    state = next;
+    unawaited(_persist(next));
+    return true;
+  }
+
+  /// Updates a saved preset's [WorkspaceStyleConfig] and persists immediately.
+  bool updateSavedPresetStyle(String presetId, WorkspaceStyleConfig style) {
+    final idx = state.savedPresets.indexWhere((p) => p.id == presetId);
+    if (idx < 0) return false;
+    final existing = state.savedPresets[idx];
+    if (existing.style == style) return true;
+    _loadGeneration++;
+    final nextList = List<SavedPlayerLayoutPreset>.of(state.savedPresets);
+    nextList[idx] = existing.copyWith(style: style);
     final next = state.withSavedPresets(nextList, loaded: true);
     state = next;
     unawaited(_persist(next));
@@ -3698,12 +4366,15 @@ class WorkspaceLayoutNotifier extends Notifier<WorkspaceLayoutState> {
       existingNames.add(preset.name.toLowerCase());
       restored++;
     }
-    if (restored > 0 || !state.seededDefaults) {
+    if (restored > 0 ||
+        !state.seededDefaults ||
+        state.seededDefaultsVersion < kCurrentSeededDefaultsVersion) {
       _loadGeneration++;
       final next = state.withSavedPresets(
         nextList,
         loaded: true,
         seededDefaults: true,
+        seededDefaultsVersion: kCurrentSeededDefaultsVersion,
       );
       state = next;
       unawaited(_persist(next));
@@ -3837,6 +4508,7 @@ class WorkspaceLayoutNotifier extends Notifier<WorkspaceLayoutState> {
       return encodePlayerLayoutPresetBase64(
         name: name ?? saved.name,
         layoutsByBucket: saved.layoutsByBucket,
+        style: saved.style,
         rootPresetId: saved.id,
         allSavedPresets: state.savedPresets,
       );
@@ -3944,6 +4616,61 @@ class WorkspaceLayoutNotifier extends Notifier<WorkspaceLayoutState> {
     state = next;
     unawaited(_persist(next));
     return finalPrimary;
+  }
+
+  /// Updates the optional custom aspect ratio ([width]:[height]) for [bucket]
+  /// (and syncs it to [presetId] if provided). Pass null for [width]/[height]
+  /// to reset to the bucket's default aspect ratio (`9:16`, `3:4`, `16:9`, `21:9`).
+  void updateBucketAspectRatio(
+    WorkspaceAspectBucket bucket,
+    int? width,
+    int? height, {
+    String? presetId,
+  }) {
+    final valid = width != null && height != null && width > 0 && height > 0;
+    final current = state.layoutFor(bucket);
+    final updatedBucket = valid
+        ? current.copyWith(
+            customAspectWidth: width.clamp(1, 64),
+            customAspectHeight: height.clamp(1, 64),
+          )
+        : current.copyWith(clearCustomAspect: true);
+
+    var nextPresets = state.savedPresets;
+    if (presetId != null) {
+      final idx = state.savedPresets.indexWhere((p) => p.id == presetId);
+      if (idx >= 0) {
+        final target = state.savedPresets[idx];
+        final targetBucket = target.layoutFor(bucket);
+        final updatedTargetBucket = valid
+            ? targetBucket.copyWith(
+                customAspectWidth: width.clamp(1, 64),
+                customAspectHeight: height.clamp(1, 64),
+              )
+            : targetBucket.copyWith(clearCustomAspect: true);
+        final updatedMap = Map<WorkspaceAspectBucket, WorkspaceBucketLayout>.of(
+          target.layoutsByBucket,
+        )..[bucket] = updatedTargetBucket;
+        nextPresets = List<SavedPlayerLayoutPreset>.of(state.savedPresets);
+        nextPresets[idx] = target.copyWith(
+          layoutsByBucket:
+              Map<WorkspaceAspectBucket, WorkspaceBucketLayout>.unmodifiable(
+                updatedMap,
+              ),
+        );
+      }
+    }
+
+    _loadGeneration++;
+    final next = state
+        .withBucketLayout(
+          bucket,
+          updatedBucket,
+          loaded: true,
+        )
+        .withSavedPresets(nextPresets, loaded: true);
+    state = next;
+    unawaited(_persist(next));
   }
 }
 

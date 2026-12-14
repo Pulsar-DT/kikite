@@ -1,12 +1,16 @@
 package com.kikite.kikite
 
 import android.Manifest
+import android.annotation.SuppressLint
 import android.app.SearchManager
 import android.content.ComponentName
+import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.os.PowerManager
 import android.provider.MediaStore
 import android.provider.Settings
 import android.view.Display
@@ -27,6 +31,7 @@ class MainActivity : AudioServiceActivity() {
     private val castPermissionsChannel = "com.kikite.kikite/cast_permissions"
     private val mediaArtChannel = "com.kikite.kikite/media_art"
     private val deviceInfoChannel = "kikite/device_info"
+    private val batteryChannel = "com.kikite.kikite/battery"
     private val reqNearbyWifiDevices = 4102
     private var methodChannel: MethodChannel? = null
     private var storageFolderPlugin: StorageFolderPlugin? = null
@@ -157,12 +162,51 @@ class MainActivity : AudioServiceActivity() {
                 result.notImplemented()
             }
         }
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, batteryChannel).setMethodCallHandler { call, result ->
+            when (call.method) {
+                "isIgnoringBatteryOptimizations" -> {
+                    result.success(isIgnoringBatteryOptimizations())
+                }
+                "requestIgnoreBatteryOptimizations" -> {
+                    result.success(requestIgnoreBatteryOptimizations())
+                }
+                else -> result.notImplemented()
+            }
+        }
         storageFolderPlugin?.dispose()
         storageFolderPlugin = StorageFolderPlugin(this, flutterEngine.dartExecutor.binaryMessenger)
         visualizerPlugin?.dispose()
         visualizerPlugin = VisualizerPlugin(this, flutterEngine.dartExecutor.binaryMessenger)
         androidUpdaterPlugin?.dispose()
         androidUpdaterPlugin = AndroidUpdaterPlugin(this, flutterEngine.dartExecutor.binaryMessenger)
+    }
+
+    private fun isIgnoringBatteryOptimizations(): Boolean {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M) return true
+        val pm = getSystemService(Context.POWER_SERVICE) as? PowerManager ?: return true
+        return pm.isIgnoringBatteryOptimizations(packageName)
+    }
+
+    @SuppressLint("BatteryLife")
+    private fun requestIgnoreBatteryOptimizations(): Boolean {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M) return true
+        if (isIgnoringBatteryOptimizations()) return true
+        return try {
+            val intent = Intent(
+                Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
+                Uri.parse("package:$packageName"),
+            )
+            startActivity(intent)
+            true
+        } catch (_: Throwable) {
+            try {
+                val fallback = Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)
+                startActivity(fallback)
+                true
+            } catch (_: Throwable) {
+                false
+            }
+        }
     }
 
     private fun resolveAndroidDeviceName(): String {

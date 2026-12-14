@@ -2,14 +2,12 @@ import 'dart:async';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:go_router/go_router.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../../app/providers.dart';
 import '../../../core/desktop/desktop_shortcuts.dart';
 import '../../../core/theme/tokens.dart';
-import '../../workspace/workspace_layout.dart';
 import '../settings_widgets.dart';
 
 class AppearanceSettingsSection extends ConsumerWidget {
@@ -222,25 +220,6 @@ class AppearanceSettingsSection extends ConsumerWidget {
             onChanged: (v) =>
                 ref.read(settingsProvider.notifier).setDynamicAppIcon(v),
           ),
-        Builder(
-          builder: (context) {
-            final savedPresets = ref.watch(
-              workspaceLayoutProvider.select((s) => s.savedPresets),
-            );
-            final activeName = playerLayoutLabel(
-              settings.expandedPlayerLayout,
-              savedPresets: savedPresets,
-            );
-            return SettingsActionRow(
-              icon: LucideIcons.layoutGrid,
-              iconColor: context.colors.accent,
-              title: 'Player layouts & presets',
-              subtitle:
-                  'Active: $activeName — presets, sub-layouts, base64 sharing & visual editor',
-              onTap: () => context.push('/player-layouts'),
-            );
-          },
-        ),
       ],
     );
   }

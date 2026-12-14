@@ -1,0 +1,466 @@
+import 'dart:async';
+
+import 'package:flutter/gestures.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:kikite/app/providers.dart';
+import 'package:kikite/core/api/subsonic_models.dart' hide Playlist;
+import 'package:kikite/core/audio/media_kit_player_service.dart';
+import 'package:kikite/core/audio/playback_controller.dart';
+import 'package:kikite/core/audio/queue_engine.dart';
+import 'package:kikite/core/theme/app_theme.dart';
+import 'package:kikite/core/theme/tokens.dart';
+import 'package:kikite/features/player/lyrics_view.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:media_kit/media_kit.dart' hide Track;
+
+class _StaticLyricsTimingOffsetNotifier extends LyricsTimingOffsetNotifier {
+  @override
+  int build() => 0;
+}
+
+class _MutablePlaybackNotifier extends PlaybackNotifier {
+  _MutablePlaybackNotifier(this._initial);
+
+  final PlaybackState _initial;
+
+  @override
+  PlaybackState build() => _initial;
+
+  void update(PlaybackState next) {
+    state = next;
+  }
+}
+
+class _FakePlayerStream implements PlayerStream {
+  final playlistCtrl = StreamController<Playlist>.broadcast();
+  final playingCtrl = StreamController<bool>.broadcast();
+  final completedCtrl = StreamController<bool>.broadcast();
+  final positionCtrl = StreamController<Duration>.broadcast();
+  final durationCtrl = StreamController<Duration>.broadcast();
+  final volumeCtrl = StreamController<double>.broadcast();
+  final rateCtrl = StreamController<double>.broadcast();
+  final pitchCtrl = StreamController<double>.broadcast();
+  final bufferingCtrl = StreamController<bool>.broadcast();
+  final bufferCtrl = StreamController<Duration>.broadcast();
+  final playlistModeCtrl = StreamController<PlaylistMode>.broadcast();
+  final audioBitrateCtrl = StreamController<double?>.broadcast();
+  final audioDeviceCtrl = StreamController<AudioDevice>.broadcast();
+  final audioDevicesCtrl = StreamController<List<AudioDevice>>.broadcast();
+  final errorCtrl = StreamController<String>.broadcast();
+
+  @override
+  Stream<Playlist> get playlist => playlistCtrl.stream;
+  @override
+  Stream<bool> get playing => playingCtrl.stream;
+  @override
+  Stream<bool> get completed => completedCtrl.stream;
+  @override
+  Stream<Duration> get position => positionCtrl.stream;
+  @override
+  Stream<Duration> get duration => durationCtrl.stream;
+  @override
+  Stream<double> get volume => volumeCtrl.stream;
+  @override
+  Stream<double> get rate => rateCtrl.stream;
+  @override
+  Stream<double> get pitch => pitchCtrl.stream;
+  @override
+  Stream<bool> get buffering => bufferingCtrl.stream;
+  @override
+  Stream<Duration> get buffer => bufferCtrl.stream;
+  @override
+  Stream<PlaylistMode> get playlistMode => playlistModeCtrl.stream;
+  @override
+  Stream<double?> get audioBitrate => audioBitrateCtrl.stream;
+  @override
+  Stream<AudioDevice> get audioDevice => audioDeviceCtrl.stream;
+  @override
+  Stream<List<AudioDevice>> get audioDevices => audioDevicesCtrl.stream;
+  @override
+  Stream<String> get error => errorCtrl.stream;
+
+  Future<void> close() async {
+    await playlistCtrl.close();
+    await playingCtrl.close();
+    await completedCtrl.close();
+    await positionCtrl.close();
+    await durationCtrl.close();
+    await volumeCtrl.close();
+    await rateCtrl.close();
+    await pitchCtrl.close();
+    await bufferingCtrl.close();
+    await bufferCtrl.close();
+    await playlistModeCtrl.close();
+    await audioBitrateCtrl.close();
+    await audioDeviceCtrl.close();
+    await audioDevicesCtrl.close();
+    await errorCtrl.close();
+  }
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
+class _FakePlayer implements Player {
+  _FakePlayer({Duration duration = const Duration(seconds: 60)})
+    : _state = PlayerState(duration: duration);
+
+  final _FakePlayerStream _stream = _FakePlayerStream();
+  PlayerState _state;
+
+  @override
+  PlayerState get state => _state;
+
+  @override
+  PlayerStream get stream => _stream;
+
+  @override
+  PlatformPlayer? get platform => null;
+
+  void emitPlaying(bool playing) {
+    _state = _state.copyWith(playing: playing);
+    _stream.playingCtrl.add(playing);
+  }
+
+  void emitBuffering(bool buffering) {
+    _state = _state.copyWith(buffering: buffering);
+    _stream.bufferingCtrl.add(buffering);
+  }
+
+  void emitPosition(Duration pos) {
+    _state = _state.copyWith(position: pos);
+    _stream.positionCtrl.add(pos);
+  }
+
+  @override
+  Future<void> seek(Duration position) async {
+    emitPosition(position);
+  }
+
+  @override
+  Future<void> setRate(double rate) async {
+    _state = _state.copyWith(rate: rate);
+    _stream.rateCtrl.add(rate);
+  }
+
+  @override
+  Future<void> pause() async {
+    emitPlaying(false);
+  }
+
+  @override
+  Future<void> stop() async {
+    emitPlaying(false);
+    emitPosition(Duration.zero);
+  }
+
+  @override
+  Future<void> dispose() async {
+    await _stream.close();
+  }
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
+Track _testTrack() => const Track(
+  id: 'track-desktop-lyrics',
+  title: 'Desktop Lyrics Track',
+  artist: 'Test Artist',
+  album: 'Test Album',
+  duration: 180,
+);
+
+List<StructuredLyrics> _lineSyncedLyrics() => const [
+  StructuredLyrics(
+    lang: 'en',
+    synced: true,
+    source: 'lrclib',
+    lines: [
+      LyricLine(start: 0, end: 500, value: 'First lyric line'),
+      LyricLine(start: 500, end: 1000, value: 'Second lyric line'),
+      LyricLine(start: 1000, end: 2500, value: 'Third lyric line'),
+      LyricLine(start: 2500, end: 4000, value: 'Fourth lyric line'),
+    ],
+  ),
+];
+
+bool _isLineHighlighted(WidgetTester tester, String lineText) {
+  final textWidget = tester.widget<Text>(find.text(lineText));
+  final color = textWidget.style?.color;
+  return color != null && color.a >= 0.99;
+}
+
+void main() {
+  group('LyricsView desktop responsiveness', () {
+    testWidgets(
+      'activates ticker for line-synced lyrics and interpolates >350ms without freezing',
+      (tester) async {
+        final track = _testTrack();
+        final queue = QueueState(
+          items: [QueueItem(uid: 'q1', track: track)],
+          currentIndex: 0,
+        );
+        final notifier = _MutablePlaybackNotifier(
+          PlaybackState(
+            queue: queue,
+            playing: true,
+            position: Duration.zero,
+            duration: const Duration(seconds: 180),
+          ),
+        );
+        var nowUs = 0;
+
+        await tester.pumpWidget(
+          ProviderScope(
+            overrides: [
+              playbackProvider.overrideWith(() => notifier),
+              lyricsTimingOffsetProvider.overrideWith(
+                _StaticLyricsTimingOffsetNotifier.new,
+              ),
+              activeServerProvider.overrideWithValue(null),
+              trackLyricsProvider(
+                track.id,
+              ).overrideWith((_) async => _lineSyncedLyrics()),
+            ],
+            child: MaterialApp(
+              theme: buildAppTheme(AppThemeMode.dark, AppAccent.purple),
+              home: Scaffold(
+                body: SizedBox(
+                  width: 800,
+                  height: 600,
+                  child: LyricsView(clockUs: () => nowUs),
+                ),
+              ),
+            ),
+          ),
+        );
+        await tester.pump();
+
+        expect(find.text('Line-synced'), findsOneWidget);
+        expect(_isLineHighlighted(tester, 'First lyric line'), isTrue);
+        expect(_isLineHighlighted(tester, 'Second lyric line'), isFalse);
+
+        // Advance fake clock by 600 ms (> old 350 ms clamp) with NO new
+        // playbackProvider position update. Line-synced ticker must still
+        // advance the active line smoothly.
+        nowUs = 600 * 1000;
+        await tester.pump(const Duration(milliseconds: 16));
+
+        expect(_isLineHighlighted(tester, 'First lyric line'), isFalse);
+        expect(_isLineHighlighted(tester, 'Second lyric line'), isTrue);
+
+        // Advance to 1100 ms (still within 1200 ms clamp) with no position
+        // event -> third line becomes active.
+        nowUs = 1100 * 1000;
+        await tester.pump(const Duration(milliseconds: 16));
+
+        expect(_isLineHighlighted(tester, 'Second lyric line'), isFalse);
+        expect(_isLineHighlighted(tester, 'Third lyric line'), isTrue);
+
+        // Stop playback so ticker cleanly stops before teardown.
+        notifier.update(notifier.state.copyWith(playing: false));
+        await tester.pump();
+      },
+    );
+
+    testWidgets(
+      'ignores minor <60ms backwards position jitter while allowing real backwards seeks',
+      (tester) async {
+        final track = _testTrack();
+        final queue = QueueState(
+          items: [QueueItem(uid: 'q1', track: track)],
+          currentIndex: 0,
+        );
+        final notifier = _MutablePlaybackNotifier(
+          PlaybackState(
+            queue: queue,
+            playing: true,
+            position: const Duration(milliseconds: 980),
+            duration: const Duration(seconds: 180),
+          ),
+        );
+        var nowUs = 0;
+
+        await tester.pumpWidget(
+          ProviderScope(
+            overrides: [
+              playbackProvider.overrideWith(() => notifier),
+              lyricsTimingOffsetProvider.overrideWith(
+                _StaticLyricsTimingOffsetNotifier.new,
+              ),
+              activeServerProvider.overrideWithValue(null),
+              trackLyricsProvider(
+                track.id,
+              ).overrideWith((_) async => _lineSyncedLyrics()),
+            ],
+            child: MaterialApp(
+              theme: buildAppTheme(AppThemeMode.dark, AppAccent.purple),
+              home: Scaffold(
+                body: SizedBox(
+                  width: 800,
+                  height: 600,
+                  child: LyricsView(clockUs: () => nowUs),
+                ),
+              ),
+            ),
+          ),
+        );
+        await tester.pump();
+
+        // Advance 40 ms -> interpolated position is 1020 ms (Third lyric line).
+        nowUs = 40 * 1000;
+        await tester.pump(const Duration(milliseconds: 16));
+        expect(_isLineHighlighted(tester, 'Third lyric line'), isTrue);
+
+        // Emit a minor 35 ms backwards jitter (985 ms < 1020 ms, diff = 35 ms < 60 ms).
+        // Must NOT snap back to Second lyric line.
+        notifier.update(
+          notifier.state.copyWith(position: const Duration(milliseconds: 985)),
+        );
+        await tester.pump(const Duration(milliseconds: 16));
+        expect(_isLineHighlighted(tester, 'Third lyric line'), isTrue);
+
+        // Emit a real backwards seek to 100 ms -> must immediately jump back
+        // to First lyric line.
+        notifier.update(
+          notifier.state.copyWith(position: const Duration(milliseconds: 100)),
+        );
+        await tester.pump(const Duration(milliseconds: 16));
+        expect(_isLineHighlighted(tester, 'First lyric line'), isTrue);
+
+        notifier.update(notifier.state.copyWith(playing: false));
+        await tester.pump();
+      },
+    );
+
+    testWidgets(
+      'PointerScrollEvent pauses auto-scroll and shows Follow chip on desktop',
+      (tester) async {
+        final track = _testTrack();
+        final queue = QueueState(
+          items: [QueueItem(uid: 'q1', track: track)],
+          currentIndex: 0,
+        );
+        final notifier = _MutablePlaybackNotifier(
+          PlaybackState(
+            queue: queue,
+            playing: false,
+            position: Duration.zero,
+            duration: const Duration(seconds: 180),
+          ),
+        );
+
+        await tester.pumpWidget(
+          ProviderScope(
+            overrides: [
+              playbackProvider.overrideWith(() => notifier),
+              lyricsTimingOffsetProvider.overrideWith(
+                _StaticLyricsTimingOffsetNotifier.new,
+              ),
+              activeServerProvider.overrideWithValue(null),
+              trackLyricsProvider(
+                track.id,
+              ).overrideWith((_) async => _lineSyncedLyrics()),
+            ],
+            child: MaterialApp(
+              theme: buildAppTheme(AppThemeMode.dark, AppAccent.purple),
+              home: const Scaffold(
+                body: SizedBox(width: 800, height: 600, child: LyricsView()),
+              ),
+            ),
+          ),
+        );
+        await tester.pump();
+
+        expect(find.text('Follow'), findsNothing);
+
+        final scrollViewCenter = tester.getCenter(
+          find.byType(SingleChildScrollView),
+        );
+        final mouse = TestPointer(1, PointerDeviceKind.mouse);
+        await tester.sendEventToBinding(mouse.hover(scrollViewCenter));
+        await tester.sendEventToBinding(mouse.scroll(const Offset(0, 80)));
+        await tester.pump();
+
+        expect(find.text('Follow'), findsOneWidget);
+
+        // Tap Follow to cancel the auto-resume timer cleanly before test end.
+        await tester.tap(find.text('Follow'));
+        await tester.pump();
+        expect(find.text('Follow'), findsNothing);
+      },
+    );
+  });
+
+  group('MediaKitPlayerService position interpolation', () {
+    test(
+      'emits periodic interpolated positions while playing and stops on pause/buffering',
+      () async {
+        final fakePlayer = _FakePlayer(duration: const Duration(seconds: 30));
+        final service = MediaKitPlayerService(player: fakePlayer);
+        addTearDown(service.dispose);
+
+        final emitted = <Duration>[];
+        final sub = service.positionStream.listen(emitted.add);
+        addTearDown(sub.cancel);
+
+        fakePlayer.emitPosition(const Duration(seconds: 1));
+        fakePlayer.emitPlaying(true);
+
+        await Future<void>.delayed(const Duration(milliseconds: 200));
+        expect(emitted.length, greaterThanOrEqualTo(3));
+        expect(emitted.last, greaterThan(const Duration(milliseconds: 1100)));
+
+        // Buffering stops interpolation.
+        fakePlayer.emitBuffering(true);
+        final countOnBuffer = emitted.length;
+        await Future<void>.delayed(const Duration(milliseconds: 140));
+        expect(emitted.length, countOnBuffer);
+
+        // Resuming from buffering restarts interpolation.
+        fakePlayer.emitBuffering(false);
+        await Future<void>.delayed(const Duration(milliseconds: 140));
+        expect(emitted.length, greaterThan(countOnBuffer));
+
+        // Pause stops interpolation.
+        fakePlayer.emitPlaying(false);
+        final countOnPause = emitted.length;
+        await Future<void>.delayed(const Duration(milliseconds: 140));
+        expect(emitted.length, countOnPause);
+      },
+    );
+
+    test(
+      'suppresses <40ms backwards jitter while playing but emits real seeks',
+      () async {
+        final fakePlayer = _FakePlayer(duration: const Duration(seconds: 30));
+        final service = MediaKitPlayerService(player: fakePlayer);
+        addTearDown(service.dispose);
+
+        final emitted = <Duration>[];
+        final sub = service.positionStream.listen(emitted.add);
+        addTearDown(sub.cancel);
+
+        fakePlayer.emitPosition(const Duration(seconds: 5));
+        fakePlayer.emitPlaying(true);
+
+        await Future<void>.delayed(const Duration(milliseconds: 90));
+        final latest = emitted.last;
+        expect(latest, greaterThan(const Duration(seconds: 5)));
+
+        // Minor 20 ms backwards jitter should not be emitted.
+        final jitterPos = latest - const Duration(milliseconds: 20);
+        fakePlayer.emitPosition(jitterPos);
+        await Future<void>.delayed(const Duration(milliseconds: 10));
+        expect(emitted.last, greaterThanOrEqualTo(latest));
+
+        // Real seek backwards should always emit.
+        await service.seek(const Duration(seconds: 2));
+        await Future<void>.delayed(const Duration(milliseconds: 10));
+        expect(emitted.last, const Duration(seconds: 2));
+      },
+    );
+  });
+}

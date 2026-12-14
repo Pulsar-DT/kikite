@@ -1,3 +1,5 @@
+import 'package:flutter/foundation.dart' show ValueListenable;
+import 'package:flutter/services.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -59,10 +61,10 @@ Size editorBucketReferenceSize(WorkspaceAspectBucket bucket) =>
     };
 
 /// Active tab in the desktop right-hand editor panel.
-enum LayoutEditorPanelTab { inspector, modules }
+enum LayoutEditorPanelTab { inspector, modules, colors }
 
 /// Collapsible 300px desktop side panel switching between the live Tile
-/// Inspector and the Add Module palette.
+/// Inspector, the Add Module palette, and Preset Colors & Aspect Ratio.
 class LayoutEditorSidePanel extends StatelessWidget {
   const LayoutEditorSidePanel({
     super.key,
@@ -70,8 +72,12 @@ class LayoutEditorSidePanel extends StatelessWidget {
     required this.onSelectTab,
     required this.onCollapse,
     required this.bucket,
+    required this.currentBucketLayout,
     required this.selectedTile,
     required this.savedPresets,
+    required this.style,
+    required this.onUpdateStyle,
+    required this.onUpdateBucketAspectRatio,
     required this.onUpdateGeometry,
     required this.onUpdateConfig,
     required this.onAddModule,
@@ -83,8 +89,12 @@ class LayoutEditorSidePanel extends StatelessWidget {
   final ValueChanged<LayoutEditorPanelTab> onSelectTab;
   final VoidCallback onCollapse;
   final WorkspaceAspectBucket bucket;
+  final WorkspaceBucketLayout currentBucketLayout;
   final WorkspaceTile? selectedTile;
   final List<SavedPlayerLayoutPreset> savedPresets;
+  final WorkspaceStyleConfig style;
+  final ValueChanged<WorkspaceStyleConfig> onUpdateStyle;
+  final void Function(int? width, int? height) onUpdateBucketAspectRatio;
   final void Function({int? col, int? row, int? colSpan, int? rowSpan})
   onUpdateGeometry;
   final ValueChanged<Map<String, dynamic>> onUpdateConfig;
@@ -124,18 +134,24 @@ class LayoutEditorSidePanel extends StatelessWidget {
                     child: Row(
                       children: [
                         _PanelTabPill(
-                          label: 'Inspector',
+                          label: 'Tile',
                           icon: LucideIcons.slidersHorizontal,
                           selected: activeTab == LayoutEditorPanelTab.inspector,
                           onTap: () =>
                               onSelectTab(LayoutEditorPanelTab.inspector),
                         ),
                         _PanelTabPill(
-                          label: 'Modules',
+                          label: 'Add',
                           icon: LucideIcons.plus,
                           selected: activeTab == LayoutEditorPanelTab.modules,
                           onTap: () =>
                               onSelectTab(LayoutEditorPanelTab.modules),
+                        ),
+                        _PanelTabPill(
+                          label: 'Colors',
+                          icon: LucideIcons.palette,
+                          selected: activeTab == LayoutEditorPanelTab.colors,
+                          onTap: () => onSelectTab(LayoutEditorPanelTab.colors),
                         ),
                       ],
                     ),
@@ -157,22 +173,34 @@ class LayoutEditorSidePanel extends StatelessWidget {
             ),
           ),
           Expanded(
-            child: activeTab == LayoutEditorPanelTab.inspector
-                ? (selectedTile == null
-                      ? _EmptyInspectorPlaceholder(
-                          onBrowseModules: () =>
-                              onSelectTab(LayoutEditorPanelTab.modules),
-                        )
-                      : LayoutTileInspectorContent(
-                          bucket: bucket,
-                          tile: selectedTile!,
-                          savedPresets: savedPresets,
-                          onUpdateGeometry: onUpdateGeometry,
-                          onUpdateConfig: onUpdateConfig,
-                          onDuplicateTile: onDuplicateTile,
-                          onDeleteTile: onDeleteTile,
-                        ))
-                : LayoutModulePaletteContent(onAddModule: onAddModule),
+            child: switch (activeTab) {
+              LayoutEditorPanelTab.inspector =>
+                selectedTile == null
+                    ? _EmptyInspectorPlaceholder(
+                        onBrowseModules: () =>
+                            onSelectTab(LayoutEditorPanelTab.modules),
+                      )
+                    : LayoutTileInspectorContent(
+                        bucket: bucket,
+                        currentBucketLayout: currentBucketLayout,
+                        tile: selectedTile!,
+                        savedPresets: savedPresets,
+                        onUpdateGeometry: onUpdateGeometry,
+                        onUpdateConfig: onUpdateConfig,
+                        onDuplicateTile: onDuplicateTile,
+                        onDeleteTile: onDeleteTile,
+                      ),
+              LayoutEditorPanelTab.modules => LayoutModulePaletteContent(
+                onAddModule: onAddModule,
+              ),
+              LayoutEditorPanelTab.colors => LayoutStyleInspectorContent(
+                bucket: bucket,
+                bucketLayout: currentBucketLayout,
+                style: style,
+                onUpdateStyle: onUpdateStyle,
+                onUpdateBucketAspectRatio: onUpdateBucketAspectRatio,
+              ),
+            },
           ),
         ],
       ),
@@ -210,13 +238,13 @@ class _PanelTabPill extends StatelessWidget {
             borderRadius: BorderRadius.circular(AppTokens.radiusSm - 2),
           ),
           child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 6),
+            padding: const EdgeInsets.symmetric(horizontal: 4),
             child: Row(
               mainAxisAlignment: MainAxisAlignment.center,
               mainAxisSize: MainAxisSize.min,
               children: [
                 Icon(icon, size: 12, color: selected ? c.accent : c.dim),
-                const SizedBox(width: 4),
+                const SizedBox(width: 3),
                 Flexible(
                   child: Text(
                     label,
@@ -375,6 +403,7 @@ class LayoutTileInspectorContent extends StatefulWidget {
   const LayoutTileInspectorContent({
     super.key,
     required this.bucket,
+    required this.currentBucketLayout,
     required this.tile,
     required this.savedPresets,
     required this.onUpdateGeometry,
@@ -385,6 +414,7 @@ class LayoutTileInspectorContent extends StatefulWidget {
   });
 
   final WorkspaceAspectBucket bucket;
+  final WorkspaceBucketLayout currentBucketLayout;
   final WorkspaceTile tile;
   final List<SavedPlayerLayoutPreset> savedPresets;
   final void Function({int? col, int? row, int? colSpan, int? rowSpan})
@@ -457,7 +487,25 @@ class _LayoutTileInspectorContentState
     final c = context.colors;
     final tile = widget.tile;
     final bucket = widget.bucket;
+    final currentBucketLayout = widget.currentBucketLayout;
     final sortedSaved = sortSavedPlayerLayoutPresets(widget.savedPresets);
+    final matchingSaved = sortedSaved
+        .where(
+          (p) => p.layoutFor(bucket).hasSameAspectAs(
+            currentBucketLayout,
+            bucket,
+          ),
+        )
+        .toList(growable: false);
+    final defaultBucketMatches = const WorkspaceBucketLayout(
+      preset: WorkspacePreset.foobarStudio,
+      tiles: <WorkspaceTile>[],
+    ).hasSameAspectAs(currentBucketLayout, bucket);
+    final matchingBuiltIns = defaultBucketMatches
+        ? kAllPlayerLayoutIds
+              .where((id) => id != WorkspacePreset.custom.id)
+              .toList(growable: false)
+        : const <String>[];
     final rawBgStyle = tile.backgroundStyle;
     final effectiveBgStyle = rawBgStyle == 'translucent' ? 'blur' : rawBgStyle;
     final artFit = tile.config['artFit'] is String
@@ -468,15 +516,17 @@ class _LayoutTileInspectorContentState
         : 'left';
     final karaokeEnabled = tile.config['karaoke'] != false;
 
-    final validTargetIds = <String>[
-      kLayoutSwitchBackTarget,
-      ...kAllPlayerLayoutIds,
-      for (final p in sortedSaved) p.id,
+    final validSwitchTargets = <String>[
+      for (final p in matchingSaved) p.id,
+      ...matchingBuiltIns,
     ];
-    final currentTarget = validTargetIds.contains(tile.targetLayoutId)
+    final isBackAction = tile.targetLayoutId == kLayoutSwitchBackTarget;
+    final dropdownTarget = validSwitchTargets.contains(tile.targetLayoutId)
         ? tile.targetLayoutId
-        : 'lyrics_focus';
-    final isBackAction = currentTarget == kLayoutSwitchBackTarget;
+        : (validSwitchTargets.isNotEmpty ? validSwitchTargets.first : null);
+    final currentTarget = isBackAction
+        ? kLayoutSwitchBackTarget
+        : (dropdownTarget ?? tile.targetLayoutId);
 
     return ListView(
       controller: widget.scrollController,
@@ -835,8 +885,8 @@ class _LayoutTileInspectorContentState
                 onSelected: (_) {
                   AppHaptics.selection();
                   if (isBackAction) {
-                    final fallback = sortedSaved.isNotEmpty
-                        ? sortedSaved.first.id
+                    final fallback = validSwitchTargets.isNotEmpty
+                        ? validSwitchTargets.first
                         : 'lyrics_focus';
                     _patchConfig(<String, dynamic>{
                       'targetLayout': fallback,
@@ -863,70 +913,78 @@ class _LayoutTileInspectorContentState
           ),
           const SizedBox(height: 8),
           if (!isBackAction) ...[
-            DropdownButtonFormField<String>(
-              initialValue: currentTarget,
-              isExpanded: true,
-              dropdownColor: c.elevated,
-              style: TextStyle(fontSize: 12, color: c.text),
-              decoration: InputDecoration(
-                labelText: 'Target layout',
-                isDense: true,
-                filled: true,
-                fillColor: c.bg,
-                border: OutlineInputBorder(
-                  borderSide: BorderSide(color: c.line),
+            if (validSwitchTargets.isNotEmpty)
+              DropdownButtonFormField<String>(
+                key: ValueKey(
+                  'target_${tile.id}_${bucket.id}_${currentBucketLayout.aspectLabel(bucket)}_$dropdownTarget',
                 ),
-              ),
-              items: [
-                for (final saved in sortedSaved)
-                  DropdownMenuItem<String>(
-                    value: saved.id,
-                    child: Row(
-                      children: [
-                        Expanded(
-                          child: Text(
-                            saved.name,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: isSubLayoutName(saved.name)
-                                ? TextStyle(color: c.dim)
-                                : null,
-                          ),
-                        ),
-                        if (isSubLayoutName(saved.name))
-                          Container(
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 4,
-                              vertical: 1,
-                            ),
-                            decoration: BoxDecoration(
-                              color: c.bg,
-                              borderRadius: BorderRadius.circular(3),
-                              border: Border.all(color: c.line),
-                            ),
-                            child: Text(
-                              'SUB',
-                              style: TextStyle(fontSize: 9, color: c.dim),
-                            ),
-                          ),
-                      ],
-                    ),
+                initialValue: dropdownTarget,
+                isExpanded: true,
+                dropdownColor: c.elevated,
+                style: TextStyle(fontSize: 12, color: c.text),
+                decoration: InputDecoration(
+                  labelText: 'Target layout',
+                  isDense: true,
+                  filled: true,
+                  fillColor: c.bg,
+                  border: OutlineInputBorder(
+                    borderSide: BorderSide(color: c.line),
                   ),
-                for (final id in kAllPlayerLayoutIds)
-                  if (id != WorkspacePreset.custom.id)
+                ),
+                items: [
+                  for (final saved in matchingSaved)
+                    DropdownMenuItem<String>(
+                      value: saved.id,
+                      child: Row(
+                        children: [
+                          Expanded(
+                            child: Text(
+                              saved.name,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: isSubLayoutName(saved.name)
+                                  ? TextStyle(color: c.dim)
+                                  : null,
+                            ),
+                          ),
+                          if (isSubLayoutName(saved.name))
+                            Container(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 4,
+                                vertical: 1,
+                              ),
+                              decoration: BoxDecoration(
+                                color: c.bg,
+                                borderRadius: BorderRadius.circular(3),
+                                border: Border.all(color: c.line),
+                              ),
+                              child: Text(
+                                'SUB',
+                                style: TextStyle(fontSize: 9, color: c.dim),
+                              ),
+                            ),
+                        ],
+                      ),
+                    ),
+                  for (final id in matchingBuiltIns)
                     DropdownMenuItem<String>(
                       value: id,
                       child: Text(playerLayoutLabel(id)),
                     ),
-              ],
-              onChanged: (v) {
-                if (v != null) {
-                  _patchConfig(<String, dynamic>{
-                    'targetLayout': v,
-                    'backSteps': null,
-                  });
-                }
-              },
+                ],
+                onChanged: (v) {
+                  if (v != null) {
+                    _patchConfig(<String, dynamic>{
+                      'targetLayout': v,
+                      'backSteps': null,
+                    });
+                  }
+                },
+              ),
+            const SizedBox(height: 6),
+            Text(
+              'Only layouts matching ${currentBucketLayout.aspectLabel(bucket)} can be linked.',
+              style: TextStyle(fontSize: 10.5, color: c.dim),
             ),
           ] else ...[
             _SectionLabel('Back Steps'),
@@ -1054,6 +1112,7 @@ Future<void> showMobileTileInspectorSheet({
   required BuildContext context,
   required ValueNotifier<WorkspaceTile?> tileNotifier,
   required WorkspaceAspectBucket bucket,
+  required WorkspaceBucketLayout currentBucketLayout,
   required List<SavedPlayerLayoutPreset> savedPresets,
   required void Function({int? col, int? row, int? colSpan, int? rowSpan})
   onUpdateGeometry,
@@ -1105,6 +1164,7 @@ Future<void> showMobileTileInspectorSheet({
                 Expanded(
                   child: LayoutTileInspectorContent(
                     bucket: bucket,
+                    currentBucketLayout: currentBucketLayout,
                     tile: tile,
                     savedPresets: savedPresets,
                     scrollController: scrollController,
@@ -1185,6 +1245,691 @@ Future<void> showMobileModulePaletteSheet({
               ),
             ),
           ],
+        );
+      },
+    ),
+  );
+}
+
+/// Live preset color, ambience, and aspect-ratio inspector used in both the
+/// desktop side panel ("Colors" tab) and mobile non-blocking bottom sheet.
+class LayoutStyleInspectorContent extends StatefulWidget {
+  const LayoutStyleInspectorContent({
+    super.key,
+    required this.bucket,
+    required this.bucketLayout,
+    required this.style,
+    required this.onUpdateStyle,
+    required this.onUpdateBucketAspectRatio,
+    this.scrollController,
+  });
+
+  final WorkspaceAspectBucket bucket;
+  final WorkspaceBucketLayout bucketLayout;
+  final WorkspaceStyleConfig style;
+  final ValueChanged<WorkspaceStyleConfig> onUpdateStyle;
+  final void Function(int? width, int? height) onUpdateBucketAspectRatio;
+  final ScrollController? scrollController;
+
+  @override
+  State<LayoutStyleInspectorContent> createState() =>
+      _LayoutStyleInspectorContentState();
+}
+
+class _LayoutStyleInspectorContentState
+    extends State<LayoutStyleInspectorContent> {
+  static const List<String> _bgSwatches = <String>[
+    '#0E1016',
+    '#141824',
+    '#1C1326',
+    '#0E201E',
+    '#241612',
+    '#000000',
+    '#F4F5F8',
+  ];
+
+  static const List<String> _surfaceSwatches = <String>[
+    '#181B24',
+    '#212636',
+    '#2A1E36',
+    '#142B28',
+    '#301F18',
+    '#121212',
+    '#FFFFFF',
+  ];
+
+  static const List<String> _accentSwatches = <String>[
+    '#2DD4BF',
+    '#60A5FA',
+    '#A78BFA',
+    '#F472B6',
+    '#FB923C',
+    '#FACC15',
+    '#4ADE80',
+  ];
+
+  static const List<String> _fgSwatches = <String>[
+    '#F8F9FA',
+    '#E2E8F0',
+    '#FDE68A',
+    '#A7F3D0',
+    '#121318',
+    '#27272A',
+  ];
+
+  late final TextEditingController _bgHexCtrl;
+  late final TextEditingController _surfaceHexCtrl;
+  late final TextEditingController _accentHexCtrl;
+  late final TextEditingController _fgHexCtrl;
+  late final TextEditingController _aspectWCtrl;
+  late final TextEditingController _aspectHCtrl;
+
+  @override
+  void initState() {
+    super.initState();
+    _bgHexCtrl = TextEditingController(text: widget.style.bgHex ?? '#141824');
+    _surfaceHexCtrl = TextEditingController(
+      text: widget.style.surfaceHex ?? '#181B24',
+    );
+    _accentHexCtrl = TextEditingController(
+      text: widget.style.accentHex ?? '#2DD4BF',
+    );
+    _fgHexCtrl = TextEditingController(
+      text: widget.style.foregroundHex ?? '#F8F9FA',
+    );
+    _aspectWCtrl = TextEditingController(
+      text: '${widget.bucketLayout.effectiveAspectWidth(widget.bucket)}',
+    );
+    _aspectHCtrl = TextEditingController(
+      text: '${widget.bucketLayout.effectiveAspectHeight(widget.bucket)}',
+    );
+  }
+
+  @override
+  void didUpdateWidget(covariant LayoutStyleInspectorContent oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.style.bgHex != widget.style.bgHex &&
+        widget.style.bgHex != null &&
+        _bgHexCtrl.text.trim() != widget.style.bgHex) {
+      _bgHexCtrl.text = widget.style.bgHex!;
+    }
+    if (oldWidget.style.surfaceHex != widget.style.surfaceHex &&
+        widget.style.surfaceHex != null &&
+        _surfaceHexCtrl.text.trim() != widget.style.surfaceHex) {
+      _surfaceHexCtrl.text = widget.style.surfaceHex!;
+    }
+    if (oldWidget.style.accentHex != widget.style.accentHex &&
+        widget.style.accentHex != null &&
+        _accentHexCtrl.text.trim() != widget.style.accentHex) {
+      _accentHexCtrl.text = widget.style.accentHex!;
+    }
+    if (oldWidget.style.foregroundHex != widget.style.foregroundHex &&
+        widget.style.foregroundHex != null &&
+        _fgHexCtrl.text.trim() != widget.style.foregroundHex) {
+      _fgHexCtrl.text = widget.style.foregroundHex!;
+    }
+    final oldW = oldWidget.bucketLayout.effectiveAspectWidth(oldWidget.bucket);
+    final oldH = oldWidget.bucketLayout.effectiveAspectHeight(oldWidget.bucket);
+    final newW = widget.bucketLayout.effectiveAspectWidth(widget.bucket);
+    final newH = widget.bucketLayout.effectiveAspectHeight(widget.bucket);
+    if (oldWidget.bucket != widget.bucket || oldW != newW) {
+      if (int.tryParse(_aspectWCtrl.text.trim()) != newW) {
+        _aspectWCtrl.text = '$newW';
+      }
+    }
+    if (oldWidget.bucket != widget.bucket || oldH != newH) {
+      if (int.tryParse(_aspectHCtrl.text.trim()) != newH) {
+        _aspectHCtrl.text = '$newH';
+      }
+    }
+  }
+
+  @override
+  void dispose() {
+    _bgHexCtrl.dispose();
+    _surfaceHexCtrl.dispose();
+    _accentHexCtrl.dispose();
+    _fgHexCtrl.dispose();
+    _aspectWCtrl.dispose();
+    _aspectHCtrl.dispose();
+    super.dispose();
+  }
+
+  void _applyCustomAspect() {
+    final w = int.tryParse(_aspectWCtrl.text.trim());
+    final h = int.tryParse(_aspectHCtrl.text.trim());
+    if (w != null && h != null && w > 0 && h > 0) {
+      widget.onUpdateBucketAspectRatio(w.clamp(1, 64), h.clamp(1, 64));
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.colors;
+    final style = widget.style;
+    final bucket = widget.bucket;
+    final bucketLayout = widget.bucketLayout;
+    final showScrimSlider =
+        style.bgMode == WorkspaceBgMode.ambientBlur ||
+        style.bgMode == WorkspaceBgMode.ambientGradient ||
+        style.bgMode == WorkspaceBgMode.coverDominant ||
+        style.bgMode == WorkspaceBgMode.coverSecondary;
+
+    return ListView(
+      controller: widget.scrollController,
+      padding: const EdgeInsets.fromLTRB(12, 10, 12, 24),
+      children: [
+        Row(
+          children: [
+            Icon(LucideIcons.palette, size: 15, color: c.accent),
+            const SizedBox(width: 6),
+            Expanded(
+              child: Text(
+                'Preset Colors',
+                style: TextStyle(
+                  fontSize: 13,
+                  fontWeight: FontWeight.w600,
+                  color: c.text,
+                ),
+              ),
+            ),
+            if (!style.isDefault)
+              TextButton(
+                style: TextButton.styleFrom(
+                  visualDensity: VisualDensity.compact,
+                  padding: const EdgeInsets.symmetric(horizontal: 8),
+                  minimumSize: const Size(0, 26),
+                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                ),
+                onPressed: () {
+                  AppHaptics.selection();
+                  widget.onUpdateStyle(const WorkspaceStyleConfig());
+                },
+                child: const Text('Reset', style: TextStyle(fontSize: 11)),
+              ),
+          ],
+        ),
+        const SizedBox(height: 10),
+
+        // 1. Background
+        const _SectionLabel('Background'),
+        const SizedBox(height: 6),
+        Wrap(
+          spacing: 6,
+          runSpacing: 6,
+          children: [
+            for (final mode in WorkspaceBgMode.values)
+              ChoiceChip(
+                label: Text(mode.label, style: const TextStyle(fontSize: 11)),
+                visualDensity: VisualDensity.compact,
+                selected: style.bgMode == mode,
+                onSelected: (_) {
+                  AppHaptics.selection();
+                  if (mode == WorkspaceBgMode.staticColor) {
+                    final hex =
+                        parseWorkspaceHexColor(_bgHexCtrl.text) != null
+                        ? _bgHexCtrl.text.trim()
+                        : _bgSwatches.first;
+                    widget.onUpdateStyle(
+                      style.copyWith(bgMode: mode, bgHex: hex),
+                    );
+                  } else {
+                    widget.onUpdateStyle(style.copyWith(bgMode: mode));
+                  }
+                },
+              ),
+          ],
+        ),
+        if (style.bgMode == WorkspaceBgMode.staticColor) ...[
+          const SizedBox(height: 8),
+          _StyleColorPickerBlock(
+            swatches: _bgSwatches,
+            currentHex: style.bgHex,
+            controller: _bgHexCtrl,
+            onPickHex: (hex) => widget.onUpdateStyle(
+              style.copyWith(bgMode: WorkspaceBgMode.staticColor, bgHex: hex),
+            ),
+          ),
+        ],
+        if (showScrimSlider) ...[
+          const SizedBox(height: 8),
+          Row(
+            children: [
+              Text(
+                'Scrim / Intensity',
+                style: TextStyle(fontSize: 11, color: c.dim),
+              ),
+              const Spacer(),
+              Text(
+                '${(style.clampedBgScrim * 100).round()}%',
+                style: TextStyle(
+                  fontSize: 11,
+                  fontWeight: FontWeight.w600,
+                  fontFeatures: const [FontFeature.tabularFigures()],
+                  color: c.text,
+                ),
+              ),
+            ],
+          ),
+          SliderTheme(
+            data: SliderTheme.of(context).copyWith(
+              trackHeight: 3,
+              thumbShape: const RoundSliderThumbShape(enabledThumbRadius: 6),
+              overlayShape: const RoundSliderOverlayShape(overlayRadius: 12),
+            ),
+            child: Slider(
+              min: WorkspaceStyleConfig.minBgScrim,
+              max: WorkspaceStyleConfig.maxBgScrim,
+              divisions: 18,
+              value: style.clampedBgScrim,
+              onChanged: (v) => widget.onUpdateStyle(style.copyWith(bgScrim: v)),
+            ),
+          ),
+        ],
+        const SizedBox(height: 14),
+
+        // 2. Surfaces / Panels
+        const _SectionLabel('Surfaces & Panels'),
+        const SizedBox(height: 6),
+        Wrap(
+          spacing: 6,
+          runSpacing: 6,
+          children: [
+            for (final mode in WorkspaceSurfaceMode.values)
+              ChoiceChip(
+                label: Text(mode.label, style: const TextStyle(fontSize: 11)),
+                visualDensity: VisualDensity.compact,
+                selected: style.surfaceMode == mode,
+                onSelected: (_) {
+                  AppHaptics.selection();
+                  if (mode == WorkspaceSurfaceMode.staticColor) {
+                    final hex =
+                        parseWorkspaceHexColor(_surfaceHexCtrl.text) != null
+                        ? _surfaceHexCtrl.text.trim()
+                        : _surfaceSwatches.first;
+                    widget.onUpdateStyle(
+                      style.copyWith(surfaceMode: mode, surfaceHex: hex),
+                    );
+                  } else {
+                    widget.onUpdateStyle(style.copyWith(surfaceMode: mode));
+                  }
+                },
+              ),
+          ],
+        ),
+        if (style.surfaceMode == WorkspaceSurfaceMode.staticColor) ...[
+          const SizedBox(height: 8),
+          _StyleColorPickerBlock(
+            swatches: _surfaceSwatches,
+            currentHex: style.surfaceHex,
+            controller: _surfaceHexCtrl,
+            onPickHex: (hex) => widget.onUpdateStyle(
+              style.copyWith(
+                surfaceMode: WorkspaceSurfaceMode.staticColor,
+                surfaceHex: hex,
+              ),
+            ),
+          ),
+        ],
+        const SizedBox(height: 14),
+
+        // 3. Accent & Buttons
+        const _SectionLabel('Accent & Buttons'),
+        const SizedBox(height: 6),
+        Wrap(
+          spacing: 6,
+          runSpacing: 6,
+          children: [
+            for (final mode in WorkspaceAccentMode.values)
+              ChoiceChip(
+                label: Text(mode.label, style: const TextStyle(fontSize: 11)),
+                visualDensity: VisualDensity.compact,
+                selected: style.accentMode == mode,
+                onSelected: (_) {
+                  AppHaptics.selection();
+                  if (mode == WorkspaceAccentMode.staticColor) {
+                    final hex =
+                        parseWorkspaceHexColor(_accentHexCtrl.text) != null
+                        ? _accentHexCtrl.text.trim()
+                        : _accentSwatches.first;
+                    widget.onUpdateStyle(
+                      style.copyWith(accentMode: mode, accentHex: hex),
+                    );
+                  } else {
+                    widget.onUpdateStyle(style.copyWith(accentMode: mode));
+                  }
+                },
+              ),
+          ],
+        ),
+        if (style.accentMode == WorkspaceAccentMode.staticColor) ...[
+          const SizedBox(height: 8),
+          _StyleColorPickerBlock(
+            swatches: _accentSwatches,
+            currentHex: style.accentHex,
+            controller: _accentHexCtrl,
+            onPickHex: (hex) => widget.onUpdateStyle(
+              style.copyWith(
+                accentMode: WorkspaceAccentMode.staticColor,
+                accentHex: hex,
+              ),
+            ),
+          ),
+        ],
+        const SizedBox(height: 14),
+
+        // 4. Text & Icons
+        const _SectionLabel('Text & Icons'),
+        const SizedBox(height: 6),
+        Wrap(
+          spacing: 6,
+          runSpacing: 6,
+          children: [
+            for (final mode in WorkspaceForegroundMode.values)
+              ChoiceChip(
+                label: Text(mode.label, style: const TextStyle(fontSize: 11)),
+                visualDensity: VisualDensity.compact,
+                selected: style.foregroundMode == mode,
+                onSelected: (_) {
+                  AppHaptics.selection();
+                  if (mode == WorkspaceForegroundMode.staticColor) {
+                    final hex =
+                        parseWorkspaceHexColor(_fgHexCtrl.text) != null
+                        ? _fgHexCtrl.text.trim()
+                        : _fgSwatches.first;
+                    widget.onUpdateStyle(
+                      style.copyWith(foregroundMode: mode, foregroundHex: hex),
+                    );
+                  } else {
+                    widget.onUpdateStyle(style.copyWith(foregroundMode: mode));
+                  }
+                },
+              ),
+          ],
+        ),
+        if (style.foregroundMode == WorkspaceForegroundMode.staticColor) ...[
+          const SizedBox(height: 8),
+          _StyleColorPickerBlock(
+            swatches: _fgSwatches,
+            currentHex: style.foregroundHex,
+            controller: _fgHexCtrl,
+            onPickHex: (hex) => widget.onUpdateStyle(
+              style.copyWith(
+                foregroundMode: WorkspaceForegroundMode.staticColor,
+                foregroundHex: hex,
+              ),
+            ),
+          ),
+        ],
+
+        // 5. Canvas Aspect Ratio
+        const SizedBox(height: 16),
+        Divider(height: 1, color: c.line),
+        const SizedBox(height: 12),
+        Row(
+          children: [
+            const _SectionLabel('Canvas Aspect Ratio'),
+            const Spacer(),
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+              decoration: BoxDecoration(
+                color: c.bg,
+                borderRadius: BorderRadius.circular(6),
+                border: Border.all(color: c.line),
+              ),
+              child: Text(
+                bucketLayout.aspectLabel(bucket),
+                style: TextStyle(
+                  fontSize: 10.5,
+                  fontWeight: FontWeight.w600,
+                  fontFeatures: const [FontFeature.tabularFigures()],
+                  color: bucketLayout.hasCustomAspect ? c.accent : c.text,
+                ),
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: 4),
+        Text(
+          '${editorBucketShortLabel(bucket)} default: ${bucket.aspectRatioLabel} (${bucket.gridBadge} grid)',
+          style: TextStyle(fontSize: 10.5, color: c.dim),
+        ),
+        const SizedBox(height: 8),
+        Row(
+          children: [
+            Expanded(
+              child: TextField(
+                controller: _aspectWCtrl,
+                keyboardType: TextInputType.number,
+                inputFormatters: [
+                  FilteringTextInputFormatter.digitsOnly,
+                  LengthLimitingTextInputFormatter(2),
+                ],
+                textAlign: TextAlign.center,
+                style: TextStyle(
+                  fontSize: 12,
+                  fontWeight: FontWeight.w600,
+                  fontFeatures: const [FontFeature.tabularFigures()],
+                  color: c.text,
+                ),
+                decoration: InputDecoration(
+                  labelText: 'W',
+                  isDense: true,
+                  filled: true,
+                  fillColor: c.bg,
+                  contentPadding: const EdgeInsets.symmetric(
+                    horizontal: 8,
+                    vertical: 8,
+                  ),
+                  border: OutlineInputBorder(
+                    borderSide: BorderSide(color: c.line),
+                  ),
+                ),
+                onChanged: (_) => _applyCustomAspect(),
+                onSubmitted: (_) => _applyCustomAspect(),
+              ),
+            ),
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 6),
+              child: Text(
+                ':',
+                style: TextStyle(
+                  fontSize: 14,
+                  fontWeight: FontWeight.w700,
+                  color: c.dim,
+                ),
+              ),
+            ),
+            Expanded(
+              child: TextField(
+                controller: _aspectHCtrl,
+                keyboardType: TextInputType.number,
+                inputFormatters: [
+                  FilteringTextInputFormatter.digitsOnly,
+                  LengthLimitingTextInputFormatter(2),
+                ],
+                textAlign: TextAlign.center,
+                style: TextStyle(
+                  fontSize: 12,
+                  fontWeight: FontWeight.w600,
+                  fontFeatures: const [FontFeature.tabularFigures()],
+                  color: c.text,
+                ),
+                decoration: InputDecoration(
+                  labelText: 'H',
+                  isDense: true,
+                  filled: true,
+                  fillColor: c.bg,
+                  contentPadding: const EdgeInsets.symmetric(
+                    horizontal: 8,
+                    vertical: 8,
+                  ),
+                  border: OutlineInputBorder(
+                    borderSide: BorderSide(color: c.line),
+                  ),
+                ),
+                onChanged: (_) => _applyCustomAspect(),
+                onSubmitted: (_) => _applyCustomAspect(),
+              ),
+            ),
+            const SizedBox(width: 8),
+            OutlinedButton(
+              style: OutlinedButton.styleFrom(
+                visualDensity: VisualDensity.compact,
+                padding: const EdgeInsets.symmetric(horizontal: 10),
+                side: BorderSide(color: c.line),
+                foregroundColor: bucketLayout.hasCustomAspect ? c.text : c.faint,
+              ),
+              onPressed: bucketLayout.hasCustomAspect
+                  ? () {
+                      AppHaptics.selection();
+                      widget.onUpdateBucketAspectRatio(null, null);
+                    }
+                  : null,
+              child: const Text('Reset', style: TextStyle(fontSize: 11)),
+            ),
+          ],
+        ),
+      ],
+    );
+  }
+}
+
+class _StyleColorPickerBlock extends StatelessWidget {
+  const _StyleColorPickerBlock({
+    required this.swatches,
+    required this.currentHex,
+    required this.controller,
+    required this.onPickHex,
+  });
+
+  final List<String> swatches;
+  final String? currentHex;
+  final TextEditingController controller;
+  final ValueChanged<String> onPickHex;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.colors;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Wrap(
+          spacing: 8,
+          runSpacing: 8,
+          children: [
+            for (final hex in swatches)
+              InkWell(
+                borderRadius: BorderRadius.circular(14),
+                onTap: () {
+                  AppHaptics.selection();
+                  controller.text = hex;
+                  onPickHex(hex);
+                },
+                child: Container(
+                  width: 24,
+                  height: 24,
+                  decoration: BoxDecoration(
+                    color: parseWorkspaceHexColor(hex),
+                    shape: BoxShape.circle,
+                    border: Border.all(
+                      color:
+                          (currentHex ?? '').toUpperCase() == hex.toUpperCase()
+                          ? c.accent
+                          : c.line,
+                      width:
+                          (currentHex ?? '').toUpperCase() == hex.toUpperCase()
+                          ? 2
+                          : 1,
+                    ),
+                  ),
+                ),
+              ),
+          ],
+        ),
+        const SizedBox(height: 8),
+        TextField(
+          controller: controller,
+          style: TextStyle(
+            fontSize: 12,
+            fontFamily: 'monospace',
+            color: c.text,
+          ),
+          decoration: InputDecoration(
+            labelText: 'Hex color (#RRGGBB)',
+            isDense: true,
+            filled: true,
+            fillColor: c.bg,
+            border: OutlineInputBorder(borderSide: BorderSide(color: c.line)),
+          ),
+          onChanged: (val) {
+            if (parseWorkspaceHexColor(val) != null) {
+              onPickHex(val.trim());
+            }
+          },
+        ),
+      ],
+    );
+  }
+}
+
+/// Non-blocking mobile bottom sheet for editing preset colors & aspect ratio.
+Future<void> showMobileStyleInspectorSheet({
+  required BuildContext context,
+  required WorkspaceAspectBucket bucket,
+  required ValueListenable<WorkspaceStyleConfig> styleNotifier,
+  required ValueListenable<WorkspaceBucketLayout> bucketLayoutNotifier,
+  required ValueChanged<WorkspaceStyleConfig> onUpdateStyle,
+  required void Function(int? width, int? height) onUpdateBucketAspectRatio,
+}) {
+  return showModalBottomSheet<void>(
+    context: context,
+    barrierColor: Colors.black26,
+    isScrollControlled: true,
+    useSafeArea: true,
+    backgroundColor: context.colors.elevated,
+    shape: const RoundedRectangleBorder(
+      borderRadius: BorderRadius.vertical(top: Radius.circular(14)),
+    ),
+    builder: (sheetCtx) => DraggableScrollableSheet(
+      expand: false,
+      initialChildSize: 0.56,
+      minChildSize: 0.34,
+      maxChildSize: 0.88,
+      builder: (ctx, scrollController) {
+        final c = ctx.colors;
+        return ValueListenableBuilder<WorkspaceStyleConfig>(
+          valueListenable: styleNotifier,
+          builder: (ctx, style, _) {
+            return ValueListenableBuilder<WorkspaceBucketLayout>(
+              valueListenable: bucketLayoutNotifier,
+              builder: (ctx, bucketLayout, _) {
+                return Column(
+                  children: [
+                    const SizedBox(height: 8),
+                    Container(
+                      width: 36,
+                      height: 4,
+                      decoration: BoxDecoration(
+                        color: c.line,
+                        borderRadius: BorderRadius.circular(2),
+                      ),
+                    ),
+                    Expanded(
+                      child: LayoutStyleInspectorContent(
+                        bucket: bucket,
+                        bucketLayout: bucketLayout,
+                        style: style,
+                        scrollController: scrollController,
+                        onUpdateStyle: onUpdateStyle,
+                        onUpdateBucketAspectRatio: onUpdateBucketAspectRatio,
+                      ),
+                    ),
+                  ],
+                );
+              },
+            );
+          },
         );
       },
     ),

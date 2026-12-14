@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:math' as math;
 
+import 'package:flutter/gestures.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/scheduler.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -290,10 +291,12 @@ class LyricsView extends ConsumerStatefulWidget {
     super.key,
     this.hideToolbar = false,
     this.fullscreen = false,
+    @visibleForTesting this.clockUs,
   });
 
   final bool hideToolbar;
   final bool fullscreen;
+  final int Function()? clockUs;
 
   @override
   ConsumerState<LyricsView> createState() => _LyricsViewState();
@@ -321,6 +324,9 @@ class _LyricsViewState extends ConsumerState<LyricsView>
   int _lastPlayingSyncUs = 0;
   Duration _lastPlayingSyncPos = Duration.zero;
   bool _wasPlaying = false;
+  bool _wasBuffering = false;
+
+  int _nowUs() => widget.clockUs?.call() ?? _syncClock.elapsedMicroseconds;
 
   final List<ValueNotifier<LineTickState?>> _pendingDisposeNotifiers = [];
   bool _refetchConfirmArmed = false;
@@ -432,9 +438,10 @@ class _LyricsViewState extends ConsumerState<LyricsView>
   }
 
   void _syncTickerState(bool playing, LyricsMode mode) {
-    final shouldTick = playing && mode == LyricsMode.word;
+    final shouldTick =
+        playing && (mode == LyricsMode.word || mode == LyricsMode.line);
     if (shouldTick && !_ticker.isActive) {
-      _lastPlayingSyncUs = _syncClock.elapsedMicroseconds;
+      _lastPlayingSyncUs = _nowUs();
       _lastPlayingSyncPos = ref.read(playbackProvider).position;
       _ticker.start();
     } else if (!shouldTick && _ticker.isActive) {
@@ -445,10 +452,11 @@ class _LyricsViewState extends ConsumerState<LyricsView>
 
   double _interpolatedPositionMs() {
     final pb = ref.read(playbackProvider);
-    if (!pb.playing) return pb.position.inMicroseconds / 1000.0;
-    final deltaMs =
-        (_syncClock.elapsedMicroseconds - _lastPlayingSyncUs) / 1000.0;
-    final clampedDelta = deltaMs.clamp(0.0, 350.0);
+    if (!pb.playing || pb.buffering) {
+      return pb.position.inMicroseconds / 1000.0;
+    }
+    final deltaMs = (_nowUs() - _lastPlayingSyncUs) / 1000.0;
+    final clampedDelta = deltaMs.clamp(0.0, 1200.0);
     return _lastPlayingSyncPos.inMicroseconds / 1000.0 +
         clampedDelta * pb.playbackSpeed;
   }
@@ -577,7 +585,7 @@ class _LyricsViewState extends ConsumerState<LyricsView>
     final wasPlaying = ref.read(playbackProvider).playing;
     await ctrl.seek(Duration(milliseconds: ms));
     if (!mounted) return;
-    _lastPlayingSyncUs = _syncClock.elapsedMicroseconds;
+    _lastPlayingSyncUs = _nowUs();
     _lastPlayingSyncPos = Duration(milliseconds: ms);
     if (!wasPlaying) {
       await ctrl.togglePlayPause();
@@ -591,13 +599,25 @@ class _LyricsViewState extends ConsumerState<LyricsView>
     final c = context.colors;
     final track = ref.watch(playbackProvider.select((s) => s.currentTrack));
     final playing = ref.watch(playbackProvider.select((s) => s.playing));
+    final buffering = ref.watch(playbackProvider.select((s) => s.buffering));
     final manualOffsetMs = ref.watch(lyricsTimingOffsetProvider);
     final sel = ref.watch(lyricsSelectionProvider);
 
     ref.listen<Duration>(
       playbackProvider.select((s) => s.position),
       (_, nextPos) {
-        _lastPlayingSyncUs = _syncClock.elapsedMicroseconds;
+        final pb = ref.read(playbackProvider);
+        final sameTrack =
+            pb.currentTrack?.id == _trackId && _trackId.isNotEmpty;
+        if (pb.playing && !pb.buffering && sameTrack) {
+          final interpMs = _interpolatedPositionMs();
+          final nextMs = nextPos.inMicroseconds / 1000.0;
+          final behindMs = interpMs - nextMs;
+          if (behindMs > 0.0 && behindMs < 60.0) {
+            return;
+          }
+        }
+        _lastPlayingSyncUs = _nowUs();
         _lastPlayingSyncPos = nextPos;
         if (!playing || !_ticker.isActive) {
           _recomputeSnapshot(fromTicker: false);
@@ -624,7 +644,7 @@ class _LyricsViewState extends ConsumerState<LyricsView>
       final prevTrackId = _trackId;
       _trackId = track.id;
       _lastFocusIndex = -2;
-      _lastPlayingSyncUs = _syncClock.elapsedMicroseconds;
+      _lastPlayingSyncUs = _nowUs();
       _lastPlayingSyncPos = ref.read(playbackProvider).position;
       _clearLyricsCache();
       _lineKeys.clear();
@@ -647,9 +667,10 @@ class _LyricsViewState extends ConsumerState<LyricsView>
       });
     }
 
-    if (playing != _wasPlaying) {
-      _lastPlayingSyncUs = _syncClock.elapsedMicroseconds;
+    if (playing != _wasPlaying || buffering != _wasBuffering) {
+      _lastPlayingSyncUs = _nowUs();
       _lastPlayingSyncPos = ref.read(playbackProvider).position;
+      _wasBuffering = buffering;
     }
 
     final lyricsAsync = ref.watch(trackLyricsProvider(track.id));
@@ -960,15 +981,23 @@ class _LyricsViewState extends ConsumerState<LyricsView>
 
         return Stack(
           children: [
-            NotificationListener<UserScrollNotification>(
-              onNotification: (n) {
-                if (n.direction != ScrollDirection.idle &&
+            Listener(
+              onPointerSignal: (event) {
+                if (event is PointerScrollEvent &&
                     prep.mode != LyricsMode.unsynced) {
                   _pauseAutoScrollTemporarily();
                 }
-                return false;
               },
-              child: scrollChild,
+              child: NotificationListener<UserScrollNotification>(
+                onNotification: (n) {
+                  if (n.direction != ScrollDirection.idle &&
+                      prep.mode != LyricsMode.unsynced) {
+                    _pauseAutoScrollTemporarily();
+                  }
+                  return false;
+                },
+                child: scrollChild,
+              ),
             ),
             if (!_autoScroll && prep.mode != LyricsMode.unsynced && !widget.hideToolbar)
               Positioned(

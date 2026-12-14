@@ -17,6 +17,7 @@ class LayoutWireframePreview extends StatelessWidget {
     this.isActive = false,
     this.accentColor,
     this.aspectRatio,
+    this.style,
   });
 
   final WorkspaceBucketLayout layout;
@@ -24,18 +25,59 @@ class LayoutWireframePreview extends StatelessWidget {
   final bool isActive;
   final Color? accentColor;
   final double? aspectRatio;
+  final WorkspaceStyleConfig? style;
 
   @override
   Widget build(BuildContext context) {
     final c = context.colors;
-    final effectiveAccent = accentColor ?? c.accent;
-    final effectiveAspect = aspectRatio ?? (bucket.cols / bucket.rows);
+    final hasCustomStyle = style != null && !style!.isDefault;
+    final resolved = hasCustomStyle
+        ? resolveWorkspaceTheme(base: c, style: style!, palette: null)
+        : null;
+    final effectiveAccent = accentColor ?? resolved?.colors.accent ?? c.accent;
+    final effectiveAspect = aspectRatio ?? layout.effectiveAspectRatio(bucket);
+
+    Color bgColor = c.bg.withValues(alpha: c.isLight ? 0.85 : 0.92);
+    Gradient? bgGradient;
+    if (hasCustomStyle && resolved != null) {
+      switch (style!.bgMode) {
+        case WorkspaceBgMode.staticColor:
+          if (resolved.solidBackgroundColor != null) {
+            bgColor = resolved.solidBackgroundColor!;
+          }
+        case WorkspaceBgMode.ambientBlur:
+        case WorkspaceBgMode.ambientGradient:
+          bgGradient = LinearGradient(
+            begin: Alignment.topLeft,
+            end: Alignment.bottomRight,
+            colors: [
+              effectiveAccent.withValues(alpha: c.isLight ? 0.22 : 0.34),
+              c.secondary.withValues(alpha: c.isLight ? 0.18 : 0.28),
+              bgColor,
+            ],
+          );
+        case WorkspaceBgMode.coverDominant:
+        case WorkspaceBgMode.coverSecondary:
+          bgColor =
+              Color.lerp(
+                bgColor,
+                style!.bgMode == WorkspaceBgMode.coverSecondary
+                    ? c.secondary
+                    : effectiveAccent,
+                c.isLight ? 0.16 : 0.26,
+              ) ??
+              bgColor;
+        case WorkspaceBgMode.theme:
+          break;
+      }
+    }
 
     return AspectRatio(
       aspectRatio: effectiveAspect,
       child: DecoratedBox(
         decoration: BoxDecoration(
-          color: c.bg.withValues(alpha: c.isLight ? 0.85 : 0.92),
+          color: bgColor,
+          gradient: bgGradient,
           borderRadius: BorderRadius.circular(AppTokens.radiusMd),
           border: Border.all(
             color: isActive
@@ -56,9 +98,9 @@ class LayoutWireframePreview extends StatelessWidget {
               tertiary: c.tertiary,
               ok: c.ok,
               warn: c.warn,
-              dim: c.dim,
-              line: c.line,
-              isLight: c.isLight,
+              dim: resolved?.colors.dim ?? c.dim,
+              line: resolved?.colors.line ?? c.line,
+              isLight: resolved?.colors.isLight ?? c.isLight,
             ),
             child: const SizedBox.expand(),
           ),

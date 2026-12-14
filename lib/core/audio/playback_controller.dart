@@ -692,21 +692,30 @@ class PlaybackController {
 
     _subs.add(
       _player.positionStream.listen((pos) {
-        if (_isCasting || _isRemoteSessionControlling || _reanchoringSeek) return;
-        final pending = _pendingResumePos;
-        if (pending != null && pos < pending) {
-          if (_state.playing &&
-              pending.inSeconds > 0 &&
-              _isCurrentTrackTranscoded() &&
-              _canUseTranscodeOffset()) {
-            _pendingResumePos = null;
-            final clamped =
-                _state.duration > Duration.zero && pending > _state.duration
-                    ? _state.duration
-                    : pending;
-            unawaited(_handleSeekBeforeOffset(clamped));
-          }
+        if (_isCasting ||
+            _isRemoteSessionControlling ||
+            _reanchoringSeek ||
+            _recoveringError) {
           return;
+        }
+        final pending = _pendingResumePos;
+        if (pending != null) {
+          if (pos >= pending - const Duration(milliseconds: 250)) {
+            _pendingResumePos = null;
+          } else {
+            if (_state.playing &&
+                pending.inSeconds > 0 &&
+                _isCurrentTrackTranscoded() &&
+                _canUseTranscodeOffset()) {
+              _pendingResumePos = null;
+              final clamped =
+                  _state.duration > Duration.zero && pending > _state.duration
+                      ? _state.duration
+                      : pending;
+              unawaited(_handleSeekBeforeOffset(clamped));
+            }
+            return;
+          }
         }
         final prevPos = _lastObservedPosition;
         _lastObservedPosition = pos;
@@ -975,6 +984,7 @@ class PlaybackController {
       if (position > Duration.zero) {
         try {
           await _player.seek(position);
+          _pendingResumePos = null;
         } catch (e) {
           _logger?.warn('[cast] Local resume seek failed: $e');
         }
@@ -2694,6 +2704,8 @@ class PlaybackController {
 
     if (_retryCount < _maxRetries) {
       _recoveringError = true;
+      final resumePos =
+          _state.position > Duration.zero ? _state.position : Duration.zero;
       Object? retryError;
       try {
         var attempt = _retryCount + 1;
@@ -2710,8 +2722,6 @@ class PlaybackController {
         if (_disposed || _state.queue.currentItem?.uid != activeItem.uid) {
           return;
         }
-        final resumePos =
-            _state.position > Duration.zero ? _state.position : Duration.zero;
         final resumeSec = resumePos.inSeconds > 0 ? resumePos.inSeconds : null;
         final refreshed = _buildSource(activeItem, timeOffsetSeconds: resumeSec);
         if (refreshed != null) {
@@ -3861,6 +3871,7 @@ class PlaybackController {
     if (_disposed ||
         _applyingSharedSession ||
         _reanchoringSeek ||
+        _state.buffering ||
         _scheduledPlayTimer?.isActive == true) {
       return;
     }

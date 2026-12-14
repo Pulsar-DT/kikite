@@ -28,6 +28,12 @@ import UniformTypeIdentifiers
   ) -> Bool {
     AppDelegate.shared = self
     configureAudioSession()
+    NotificationCenter.default.addObserver(
+      self,
+      selector: #selector(handleMediaServicesWereReset),
+      name: AVAudioSession.mediaServicesWereResetNotification,
+      object: AVAudioSession.sharedInstance()
+    )
 
     if let url = launchOptions?[.url] as? URL {
       pendingInitialLink = url.absoluteString
@@ -386,6 +392,11 @@ import UniformTypeIdentifiers
     } catch {
       NSLog("Kikite AppDelegate: failed to configure AVAudioSession: \(error.localizedDescription)")
     }
+  }
+
+  @objc private func handleMediaServicesWereReset() {
+    NSLog("Kikite AppDelegate: AVAudioSession media services were reset; reconfiguring audio session")
+    configureAudioSession()
   }
 
   private static func mapMediaType(_ type: INMediaItemType?) -> String {
