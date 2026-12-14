@@ -1179,7 +1179,7 @@ String _prettyLyricsSource(String raw) {
   if (s == 'sidecar' ||
       s == 'stored:sidecar' ||
       s.startsWith('stored:sidecar:')) {
-    return 'Saved lyrics file';
+    return 'Local lyrics file';
   }
   if (s == 'embedded' ||
       s == 'stored:embedded' ||
