@@ -296,6 +296,8 @@ class _ServerAdminScreenState extends ConsumerState<ServerAdminScreen> {
         libraries: _libraries,
         currentUsername: srv.username,
         onRefresh: _loadAll,
+        onCurrentUserRenamed: (newUsername) =>
+            ref.read(serversProvider.notifier).updateActiveUsername(newUsername),
       ),
       AdminArea.keys => AdminKeysTab(
         client: client,

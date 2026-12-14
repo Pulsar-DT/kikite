@@ -8,7 +8,9 @@ import 'package:go_router/go_router.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../core/api/subsonic_auth.dart';
 import '../core/api/subsonic_models.dart';
+import '../core/audio/playback_controller.dart';
 import '../core/desktop/desktop_shortcuts.dart';
 import '../core/desktop/update_service.dart';
 import '../core/desktop/window_controls.dart';
@@ -16,6 +18,7 @@ import '../core/theme/ambience.dart';
 import '../core/theme/haptics.dart';
 import '../core/theme/tokens.dart';
 import '../core/theme/widgets.dart';
+import '../core/web/web_media_session.dart';
 import '../features/player/cast_sheet.dart';
 import '../features/player/expanded_player_screen.dart';
 import '../features/player/lyrics_view.dart';
@@ -205,6 +208,7 @@ class AppShell extends ConsumerStatefulWidget {
 class _AppShellState extends ConsumerState<AppShell> {
   bool _sidebarCollapsed = false;
   double? _draggingPanelWidth;
+  WebMediaSessionBridge? _webMediaSession;
 
   Uri get _uri => Uri.tryParse(widget.location) ?? Uri(path: widget.location);
   String get _path => _uri.path.isEmpty ? '/' : _uri.path;
@@ -213,16 +217,76 @@ class _AppShellState extends ConsumerState<AppShell> {
   void initState() {
     super.initState();
     HardwareKeyboard.instance.addHandler(_handleShellKeyEvent);
+    if (kIsWeb) {
+      _webMediaSession = WebMediaSessionBridge(
+        onPlay: () {
+          final ctrl = ref.read(playbackControllerProvider);
+          if (!ctrl.state.playing && ctrl.state.currentTrack != null) {
+            unawaited(ctrl.togglePlayPause());
+          }
+        },
+        onPause: () {
+          final ctrl = ref.read(playbackControllerProvider);
+          if (ctrl.state.playing) {
+            unawaited(ctrl.togglePlayPause());
+          }
+        },
+        onPrevious: () =>
+            unawaited(ref.read(playbackControllerProvider).previous()),
+        onNext: () => unawaited(ref.read(playbackControllerProvider).next()),
+        onSeekTo: (pos) =>
+            unawaited(ref.read(playbackControllerProvider).seek(pos)),
+        onSeekBackward: (offset) {
+          final ctrl = ref.read(playbackControllerProvider);
+          final target = ctrl.state.position - offset;
+          unawaited(ctrl.seek(target < Duration.zero ? Duration.zero : target));
+        },
+        onSeekForward: (offset) {
+          final ctrl = ref.read(playbackControllerProvider);
+          final target = ctrl.state.position + offset;
+          final dur = ctrl.state.duration;
+          final clamped = (dur > Duration.zero && target > dur) ? dur : target;
+          unawaited(ctrl.seek(clamped));
+        },
+      );
+    }
     final initialLoc = widget.location;
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) {
         ref.read(desktopNavHistoryProvider.notifier).recordLocation(initialLoc);
+        if (kIsWeb) {
+          _syncWebMediaSession(ref.read(playbackProvider));
+        }
       }
     });
   }
 
+  void _syncWebMediaSession(PlaybackState s) {
+    final bridge = _webMediaSession;
+    if (bridge == null) return;
+    final track = s.currentTrack;
+    String? coverUrl;
+    if (track != null && track.coverArt.isNotEmpty) {
+      coverUrl = buildCoverArtUri(
+        ref.read(activeServerProvider),
+        track.coverArt,
+        size: 512,
+      )?.toString();
+    }
+    bridge.update(
+      track: track,
+      playing: s.playing,
+      position: s.position,
+      duration: s.duration,
+      playbackRate: s.playbackSpeed,
+      coverArtUrl: coverUrl,
+    );
+  }
+
   @override
   void dispose() {
+    _webMediaSession?.dispose();
+    _webMediaSession = null;
     HardwareKeyboard.instance.removeHandler(_handleShellKeyEvent);
     super.dispose();
   }
@@ -396,6 +460,11 @@ class _AppShellState extends ConsumerState<AppShell> {
       nextTrackAmbiencePreloaderProvider,
       (_, _) {},
     );
+    if (kIsWeb) {
+      ref.listen<PlaybackState>(playbackProvider, (_, next) {
+        _syncWebMediaSession(next);
+      });
+    }
     final castInfo = ref.watch(
       castProvider.select(
         (s) => (

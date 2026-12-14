@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart';
 import 'package:kikite/core/logging/app_logger.dart';
@@ -83,6 +84,43 @@ class DiscordRpcConfig {
     activityType,
     showTimestamps,
     imagePriority,
+  );
+}
+
+/// Active listening session metadata attached to Discord Rich Presence.
+@immutable
+class DiscordSessionInfo {
+  const DiscordSessionInfo({
+    required this.sessionId,
+    required this.listenerCount,
+    this.isFederated = false,
+    this.inviteUrl,
+    this.remoteServerHost,
+  });
+
+  final String sessionId;
+  final int listenerCount;
+  final bool isFederated;
+  final String? inviteUrl;
+  final String? remoteServerHost;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is DiscordSessionInfo &&
+          other.sessionId == sessionId &&
+          other.listenerCount == listenerCount &&
+          other.isFederated == isFederated &&
+          other.inviteUrl == inviteUrl &&
+          other.remoteServerHost == remoteServerHost;
+
+  @override
+  int get hashCode => Object.hash(
+    sessionId,
+    listenerCount,
+    isFederated,
+    inviteUrl,
+    remoteServerHost,
   );
 }
 
@@ -304,6 +342,7 @@ class DiscordRpcService {
     required Duration position,
     required Duration duration,
     String? artUrl,
+    DiscordSessionInfo? session,
   }) async {
     if (_disposed || kIsWeb) return;
     if (!config.enabled) {
@@ -336,6 +375,7 @@ class DiscordRpcService {
       position: position,
       duration: duration,
       artUrl: artUrl,
+      session: session,
     );
     final sig = jsonEncode(activity);
     if (sig == _lastSentSignature) return;
@@ -348,6 +388,26 @@ class DiscordRpcService {
     });
   }
 
+  /// Exposed for unit tests to verify the Discord `SET_ACTIVITY` payload.
+  @visibleForTesting
+  Map<String, dynamic> buildActivityPayload({
+    required DiscordRpcConfig config,
+    required Track track,
+    required bool playing,
+    required Duration position,
+    required Duration duration,
+    String? artUrl,
+    DiscordSessionInfo? session,
+  }) => _buildActivityPayload(
+    config: config,
+    track: track,
+    playing: playing,
+    position: position,
+    duration: duration,
+    artUrl: artUrl,
+    session: session,
+  );
+
   Map<String, dynamic> _buildActivityPayload({
     required DiscordRpcConfig config,
     required Track track,
@@ -355,6 +415,7 @@ class DiscordRpcService {
     required Duration position,
     required Duration duration,
     String? artUrl,
+    DiscordSessionInfo? session,
   }) {
     final artistText = track.formattedArtist.trim().isNotEmpty
         ? track.formattedArtist.trim()
@@ -393,6 +454,28 @@ class DiscordRpcService {
       assets['small_image'] = 'paused';
       assets['small_text'] = 'Paused';
     }
+
+    final hasParty =
+        session != null && (session.listenerCount > 1 || session.isFederated);
+    if (hasParty) {
+      final count = math.max(1, session.listenerCount);
+      activity['party'] = {
+        'id': session.sessionId,
+        'size': [count, math.max(count, 2)],
+      };
+      if (playing) {
+        assets['small_text'] = session.isFederated
+            ? 'Federated Listen-Along'
+            : 'Listening together';
+      }
+      final inviteUrl = session.inviteUrl;
+      if (inviteUrl != null && inviteUrl.startsWith('https://')) {
+        activity['buttons'] = [
+          {'label': 'Join Listen-Along', 'url': inviteUrl},
+        ];
+      }
+    }
+
     activity['assets'] = assets;
     return activity;
   }

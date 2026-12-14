@@ -1395,20 +1395,60 @@ WorkspaceLayoutState? decodeLayoutsByAspectJson(String raw) {
 }
 
 /// Riverpod notifier managing per-aspect-bucket Modular Workspace layouts and
-/// persisting them to [KvSettings] under [kWorkspaceLayoutsByAspectKey].
+/// persisting them to [KvSettings] scoped per user under
+/// [kWorkspaceLayoutsByAspectKey].
 class WorkspaceLayoutNotifier extends Notifier<WorkspaceLayoutState> {
   int _idCounter = 0;
+  int _loadGeneration = 0;
 
   @override
   WorkspaceLayoutState build() {
+    ref.listen<({String id, String username})?>(
+      activeServerProvider.select(
+        (s) => s == null || s.id.trim().isEmpty || s.username.trim().isEmpty
+            ? null
+            : (id: s.id.trim(), username: s.username.trim()),
+      ),
+      (prev, next) {
+        if (prev != next) {
+          unawaited(_loadFromDb());
+        }
+      },
+    );
+    final settingsNotifier = ref.read(settingsProvider.notifier);
+    settingsNotifier.registerWorkspaceLayoutSync(_applySyncedJson);
+    ref.onDispose(() {
+      settingsNotifier.registerWorkspaceLayoutSync(null);
+    });
     unawaited(_loadFromDb());
     return WorkspaceLayoutState.defaults(loaded: false);
   }
 
+  void _applySyncedJson(String raw) {
+    if (!ref.mounted || raw.isEmpty) return;
+    final parsed = decodeLayoutsByAspectJson(raw);
+    if (parsed != null) {
+      state = parsed;
+    }
+  }
+
   Future<void> _loadFromDb() async {
+    final gen = ++_loadGeneration;
     try {
+      final srv = ref.read(activeServerProvider);
       final settings = await ref.read(appDatabaseProvider).loadAllSettings();
-      final raw = settings[kWorkspaceLayoutsByAspectKey];
+      if (!ref.mounted || gen != _loadGeneration) return;
+      final scopedKey = scopedUserSettingKey(
+        srv?.id,
+        srv?.username,
+        kWorkspaceLayoutsByAspectKey,
+      );
+      var raw = settings[scopedKey];
+      if ((raw == null || raw.isEmpty) &&
+          scopedKey != kWorkspaceLayoutsByAspectKey &&
+          settings[kLegacyUserPrefsMigratedKey] != 'true') {
+        raw = settings[kWorkspaceLayoutsByAspectKey];
+      }
       if (raw != null && raw.isNotEmpty) {
         final parsed = decodeLayoutsByAspectJson(raw);
         if (parsed != null) {
@@ -1419,20 +1459,23 @@ class WorkspaceLayoutNotifier extends Notifier<WorkspaceLayoutState> {
     } catch (_) {
       // Fall back to default presets if DB is unavailable.
     }
-    state = WorkspaceLayoutState(
-      layoutsByBucket: state.layoutsByBucket,
-      loaded: true,
-    );
+    if (!ref.mounted || gen != _loadGeneration) return;
+    state = WorkspaceLayoutState.defaults(loaded: true);
   }
 
   Future<void> _persist(WorkspaceLayoutState next) async {
     try {
+      final srv = ref.read(activeServerProvider);
+      final key = scopedUserSettingKey(
+        srv?.id,
+        srv?.username,
+        kWorkspaceLayoutsByAspectKey,
+      );
       await ref
           .read(appDatabaseProvider)
-          .setSetting(
-            kWorkspaceLayoutsByAspectKey,
-            encodeLayoutsByAspectJson(next),
-          );
+          .setSetting(key, encodeLayoutsByAspectJson(next));
+      if (!ref.mounted) return;
+      ref.read(settingsProvider.notifier).notifyUserPreferenceChanged();
     } catch (_) {
       // Ignore persistence failures on closed/ephemeral DBs.
     }

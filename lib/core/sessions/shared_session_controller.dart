@@ -238,10 +238,15 @@ class SharedSessionController {
   Timer? _reconnectTimer;
   Timer? _heartbeatTimer;
   int _reconnectAttempts = 0;
+  final List<({int rttMs, int offsetMs})> _httpClockSamples = [];
   bool _hasClockSample = false;
   int _lastAppliedRevision = -1;
   String? _lastAppliedSessionId;
   bool? _lastAppliedOutputActive;
+  bool _isApplyingSession = false;
+  SharedSession? _pendingApplySession;
+  bool _pendingApplyForce = false;
+  bool _needsForceReconcile = false;
   bool _autoStartInFlight = false;
   bool _disposed = false;
   String? _boundServerId;
@@ -282,9 +287,14 @@ class SharedSessionController {
       _disconnectSse();
       _stopHeartbeat();
       _trackCache.clear();
+      _httpClockSamples.clear();
+      _hasClockSample = false;
       _lastAppliedRevision = -1;
       _lastAppliedSessionId = null;
       _lastAppliedOutputActive = null;
+      _pendingApplySession = null;
+      _pendingApplyForce = false;
+      _needsForceReconcile = false;
       _emit(
         _state.copyWith(
           supported: nextSupported,
@@ -337,8 +347,13 @@ class SharedSessionController {
     }
     _emit(_state.copyWith(loadingSessions: true, clearError: true));
     try {
+      final reqStartMs = _nowMs();
       final resp = await client.listSharedSessions();
-      _recordClockSample(resp.serverNowMs);
+      _recordClockSample(
+        resp.serverNowMs,
+        requestStartMs: reqStartMs,
+        requestEndMs: _nowMs(),
+      );
       // Pre-warm track metadata for each session's current track.
       final currentIds = <String>{
         for (final s in resp.sessions)
@@ -384,6 +399,7 @@ class SharedSessionController {
     cacheTracks(queue);
     _autoStartInFlight = true;
     try {
+      final reqStartMs = _nowMs();
       final resp = await client.createSharedSession(
         deviceId: _state.deviceId,
         deviceName: _state.deviceName,
@@ -398,7 +414,11 @@ class SharedSessionController {
         repeatMode: repeatMode,
         volume: volume,
       );
-      _recordClockSample(resp.serverNowMs);
+      _recordClockSample(
+        resp.serverNowMs,
+        requestStartMs: reqStartMs,
+        requestEndMs: _nowMs(),
+      );
       if (_disposed) return;
       _lastAppliedSessionId = resp.session.id;
       _lastAppliedRevision = resp.session.revision;
@@ -461,6 +481,7 @@ class SharedSessionController {
 
     _emit(_state.copyWith(clearError: true));
     try {
+      final reqStartMs = _nowMs();
       final resp = await client.joinSharedSession(
         sessionId: cleanId,
         joinCode: cleanCode,
@@ -471,7 +492,11 @@ class SharedSessionController {
         audioOutputs: _getAudioOutputs(),
         activeOutputId: _getActiveOutputId(),
       );
-      _recordClockSample(resp.serverNowMs);
+      _recordClockSample(
+        resp.serverNowMs,
+        requestStartMs: reqStartMs,
+        requestEndMs: _nowMs(),
+      );
       if (_disposed) return false;
 
       // Leave previous session only after the new join succeeds and targets a different session.
@@ -516,6 +541,9 @@ class SharedSessionController {
     _lastAppliedRevision = -1;
     _lastAppliedSessionId = null;
     _lastAppliedOutputActive = null;
+    _pendingApplySession = null;
+    _pendingApplyForce = false;
+    _needsForceReconcile = false;
 
     if (current != null) {
       final client = _getClient();
@@ -574,6 +602,7 @@ class SharedSessionController {
     if (sess == null || client == null || _disposed) return null;
 
     try {
+      final reqStartMs = _nowMs();
       final resp = await client.sendSharedSessionCommand(
         sessionId: sess.id,
         command: command,
@@ -599,7 +628,11 @@ class SharedSessionController {
         audioOutputs: audioOutputs,
         activeOutputId: activeOutputId,
       );
-      _recordClockSample(resp.serverNowMs);
+      _recordClockSample(
+        resp.serverNowMs,
+        requestStartMs: reqStartMs,
+        requestEndMs: _nowMs(),
+      );
       if (_disposed) return null;
       _emit(_state.copyWith(session: resp.session, clearError: true));
       if (applyResponse) {
@@ -613,7 +646,7 @@ class SharedSessionController {
       return resp.session;
     } catch (e) {
       _logger?.warn('[sessions] Command "$command" failed: $e');
-      if (e is SubsonicException && e.code == 404) {
+      if (e is SubsonicException && (e.code == 404 || e.code == 70)) {
         // Session no longer exists on server.
         _handleSessionClosed();
       }
@@ -698,14 +731,17 @@ class SharedSessionController {
       case SessionSseEventType.snapshot:
         final sess = event.session;
         if (sess != null) {
+          _needsForceReconcile = false;
           _emit(_state.copyWith(session: sess, sseConnected: true, clearError: true));
           await _applyIncomingSession(sess, force: true);
         }
       case SessionSseEventType.state:
         final sess = event.session;
         if (sess != null) {
+          final forceReconcile = _needsForceReconcile;
+          _needsForceReconcile = false;
           _emit(_state.copyWith(session: sess, sseConnected: true, clearError: true));
-          await _applyIncomingSession(sess);
+          await _applyIncomingSession(sess, force: forceReconcile);
         }
       case SessionSseEventType.ping:
         if (!_state.sseConnected) {
@@ -722,6 +758,7 @@ class SharedSessionController {
     if (client == null || _disposed) return;
 
     _reconnectAttempts = 0;
+    _needsForceReconcile = false;
     _openSseAttempt(client, sessionId);
   }
 
@@ -748,6 +785,7 @@ class SharedSessionController {
 
   void _scheduleSseReconnect(String sessionId) {
     if (_disposed || _state.session?.id != sessionId) return;
+    _needsForceReconcile = true;
     _emit(_state.copyWith(sseConnected: false));
     _reconnectTimer?.cancel();
     final delaySec = min(10, 1 << min(_reconnectAttempts, 4));
@@ -788,6 +826,9 @@ class SharedSessionController {
     _lastAppliedRevision = -1;
     _lastAppliedSessionId = null;
     _lastAppliedOutputActive = null;
+    _pendingApplySession = null;
+    _pendingApplyForce = false;
+    _needsForceReconcile = false;
     if (!_disposed) {
       _emit(
         _state.copyWith(
@@ -799,12 +840,40 @@ class SharedSessionController {
     }
   }
 
-  void _recordClockSample(int serverNowMs) {
+  void _recordClockSample(
+    int serverNowMs, {
+    int? requestStartMs,
+    int? requestEndMs,
+  }) {
     if (serverNowMs <= 0) return;
+    if (requestStartMs != null) {
+      final endMs = requestEndMs ?? _nowMs();
+      final rttMs = max(0, endMs - requestStartMs);
+      final sampleOffset = serverNowMs - (requestStartMs + rttMs ~/ 2);
+      _httpClockSamples.add((rttMs: rttMs, offsetMs: sampleOffset));
+      if (_httpClockSamples.length > 8) {
+        _httpClockSamples.removeAt(0);
+      }
+      var best = _httpClockSamples.first;
+      for (final sample in _httpClockSamples) {
+        if (sample.rttMs < best.rttMs) {
+          best = sample;
+        }
+      }
+      _hasClockSample = true;
+      if (best.offsetMs != _state.serverClockOffsetMs) {
+        _emit(_state.copyWith(serverClockOffsetMs: best.offsetMs));
+      }
+      return;
+    }
+
+    // SSE events have no RTT measurement: only seed when no HTTP sample exists,
+    // or blend with a very small weight if we only have SSE samples so far.
+    if (_httpClockSamples.isNotEmpty) return;
     final sampleOffset = serverNowMs - _nowMs();
     final nextOffset = !_hasClockSample
         ? sampleOffset
-        : (_state.serverClockOffsetMs * 0.8 + sampleOffset * 0.2).round();
+        : (_state.serverClockOffsetMs * 0.9 + sampleOffset * 0.1).round();
     _hasClockSample = true;
     if (nextOffset != _state.serverClockOffsetMs) {
       _emit(_state.copyWith(serverClockOffsetMs: nextOffset));
@@ -816,9 +885,50 @@ class SharedSessionController {
     bool force = false,
   }) async {
     if (_disposed) return;
+    if (_isApplyingSession) {
+      final pending = _pendingApplySession;
+      if (pending == null ||
+          pending.id != session.id ||
+          session.revision >= pending.revision) {
+        _pendingApplySession = session;
+      }
+      _pendingApplyForce = _pendingApplyForce || force;
+      return;
+    }
+
+    _isApplyingSession = true;
+    SharedSession? current = session;
+    bool currentForce = force;
+    try {
+      while (current != null && !_disposed) {
+        final target = current;
+        final targetForce = currentForce;
+        current = null;
+        currentForce = false;
+
+        await _applySessionOnce(target, force: targetForce);
+
+        if (_pendingApplySession != null && !_disposed) {
+          current = _pendingApplySession;
+          currentForce = _pendingApplyForce;
+          _pendingApplySession = null;
+          _pendingApplyForce = false;
+        }
+      }
+    } finally {
+      _isApplyingSession = false;
+    }
+  }
+
+  Future<void> _applySessionOnce(
+    SharedSession session, {
+    required bool force,
+  }) async {
+    if (_disposed || _state.session?.id != session.id) return;
     final myDev = session.deviceById(_state.deviceId);
     final isOutputActive = myDev?.isOutputActive ?? true;
-    final outputModeChanged = _lastAppliedOutputActive != null &&
+    final outputModeChanged =
+        _lastAppliedOutputActive != null &&
         _lastAppliedOutputActive != isOutputActive;
     final sessionChanged = _lastAppliedSessionId != session.id;
 
@@ -829,13 +939,21 @@ class SharedSessionController {
       return;
     }
 
+    final resolvedTracks = await _resolveTracks(session.queue);
+    if (_disposed || _state.session?.id != session.id) return;
+
+    // If a newer revision for the same session arrived while resolving tracks,
+    // skip applying this stale snapshot so the outer loop applies the latest.
+    final pending = _pendingApplySession;
+    if (pending != null &&
+        pending.id == session.id &&
+        pending.revision > session.revision) {
+      return;
+    }
+
     _lastAppliedSessionId = session.id;
     _lastAppliedRevision = session.revision;
     _lastAppliedOutputActive = isOutputActive;
-
-    final resolvedTracks = await _resolveTracks(session.queue);
-    if (_disposed || _state.session?.id != session.id) return;
-    if (session.revision < _lastAppliedRevision) return;
 
     final cb = _onApplyRemoteSession;
     if (cb != null) {
@@ -909,6 +1027,8 @@ class SharedSessionController {
     _disposed = true;
     _disconnectSse();
     _stopHeartbeat();
+    _pendingApplySession = null;
+    _pendingApplyForce = false;
     _onApplyRemoteSession = null;
     _onSessionLeft = null;
     unawaited(_stateCtrl.close());

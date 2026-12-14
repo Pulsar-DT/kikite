@@ -37,7 +37,7 @@ class VisualizerPlugin(messenger: BinaryMessenger) :
         private const val BAND_COUNT = 24
         private const val MIN_HZ = 40.0
         private const val MAX_HZ = 16000.0
-        private const val MIN_EMIT_INTERVAL_MS = 24L
+        private const val MIN_EMIT_INTERVAL_MS = 16L
     }
 
     private val methodChannel = MethodChannel(messenger, CTRL_CHANNEL)
@@ -101,7 +101,7 @@ class VisualizerPlugin(messenger: BinaryMessenger) :
             v.enabled = false
             val range = Visualizer.getCaptureSizeRange()
             val maxSize = if (range.size >= 2) range[1] else 1024
-            val captureSize = maxSize.coerceAtMost(1024).coerceAtLeast(128)
+            val captureSize = maxSize.coerceAtMost(512).coerceAtLeast(128)
             v.captureSize = captureSize
 
             val rate = Visualizer.getMaxCaptureRate()

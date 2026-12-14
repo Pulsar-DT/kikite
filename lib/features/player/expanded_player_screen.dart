@@ -498,6 +498,12 @@ class _PlayerHeader extends ConsumerWidget {
         ),
       ),
     );
+    final (sessionsSupported, isRemoteControlling, sessionHighlightActive) =
+        ref.watch(
+          sharedSessionProvider.select(
+            (s) => (s.supported, s.isRemoteControlling, s.isHighlightActive),
+          ),
+        );
 
     final compactIconConstraints = !isWide
         ? const BoxConstraints(minWidth: 36, minHeight: 36)
@@ -701,6 +707,24 @@ class _PlayerHeader extends ConsumerWidget {
                         compact: !isWide,
                         onTap: onOpenSleepTimer,
                       ),
+                      if (sessionsSupported)
+                        IconButton(
+                          tooltip: 'Listening Sessions',
+                          constraints: compactIconConstraints,
+                          padding: compactIconPadding,
+                          style: compactIconStyle,
+                          onPressed: () =>
+                              unawaited(showSessionsSheet(context, ref)),
+                          icon: Icon(
+                            isRemoteControlling
+                                ? LucideIcons.monitorSpeaker
+                                : LucideIcons.users,
+                            size: 18,
+                            color: sessionHighlightActive
+                                ? dynamicAccent
+                                : c.text.withValues(alpha: 0.8),
+                          ),
+                        ),
                       IconButton(
                         tooltip: 'Streaming quality',
                         constraints: compactIconConstraints,

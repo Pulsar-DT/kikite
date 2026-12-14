@@ -117,7 +117,7 @@ class MediaKitPlayerService implements PlayerService {
   ///
   /// Channels 1 & 2 carry the untouched stereo dry signal (passed through at
   /// the end by `pan=stereo|c0=c0|c1=c1`), while channels 3..10 carry the 8
-  /// band-filtered mono sidechains measured by `astats` every 25 ms.
+  /// band-filtered mono sidechains measured by `astats` every 16 ms.
   static const String _multiBandFilter =
       '@astats:lavfi=[asplit=2[dry][ana];'
       '[ana]aformat=channel_layouts=mono,asplit=8[s0][s1][s2][s3][s4][s5][s6][s7];'
@@ -131,15 +131,15 @@ class MediaKitPlayerService implements PlayerService {
       '[s7]highpass=f=9500:p=2[b7];'
       '[dry]aformat=channel_layouts=stereo[d2];'
       '[d2][b0][b1][b2][b3][b4][b5][b6][b7]amerge=inputs=9,'
-      'astats=metadata=1:reset=1:length=0.025:'
+      'astats=metadata=1:reset=1:length=0.016:'
       'measure_perchannel=RMS_level+Peak_level:'
       'measure_overall=RMS_level+Peak_level,'
       'pan=stereo|c0=c0|c1=c1]';
   static const String _spectralFilter =
-      '@astats:lavfi=[astats=metadata=1:reset=1:length=0.025,'
+      '@astats:lavfi=[astats=metadata=1:reset=1:length=0.016,'
       'aspectralstats=win_size=1024:measure=centroid+spread+rolloff+flux+flatness]';
   static const String _astatsOnlyFilter =
-      '@astats:lavfi=[astats=metadata=1:reset=1:length=0.025]';
+      '@astats:lavfi=[astats=metadata=1:reset=1:length=0.016]';
   String _activeVisualizerFilter = _multiBandFilter;
   int _emptyVisualizerPolls = 0;
   final VisualizerEnvelopeState _visualizerEnvelope = VisualizerEnvelopeState();
@@ -341,7 +341,8 @@ class MediaKitPlayerService implements PlayerService {
       }),
     );
     _subs.add(
-      target.stream.audioBitrate.listen((kbps) {
+      target.stream.audioBitrate.listen((bps) {
+        final kbps = (bps != null && bps > 0) ? bps / 1000.0 : null;
         if (!_bitrateController.isClosed) _bitrateController.add(kbps);
       }),
     );
@@ -981,6 +982,7 @@ class MediaKitPlayerService implements PlayerService {
     }
     if (_visualizerEnabled == enabled) return;
     _visualizerEnabled = enabled;
+    await _setPlayerProperty(_player, 'audio-buffer', enabled ? '0.045' : '0.2');
     if (enabled) {
       _activeVisualizerFilter = _multiBandFilter;
       _emptyVisualizerPolls = 0;
@@ -1004,7 +1006,7 @@ class MediaKitPlayerService implements PlayerService {
   void _startVisualizerTimer() {
     _visualizerTimer?.cancel();
     _visualizerTimer = Timer.periodic(
-      const Duration(milliseconds: 25),
+      const Duration(milliseconds: 16),
       (_) => unawaited(_pollVisualizerSample()),
     );
   }

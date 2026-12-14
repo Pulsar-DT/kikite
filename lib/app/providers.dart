@@ -395,6 +395,60 @@ class SettingsState {
   );
 }
 
+/// Marker stored in KvSettings once legacy unscoped per-user keys have been
+/// migrated into the first signed-in user's scope.
+const String kLegacyUserPrefsMigratedKey = '__legacy_user_prefs_migrated';
+
+/// KvSettings key for modular workspace layouts (shared with
+/// `lib/features/workspace/workspace_layout.dart`).
+const String kWorkspaceLayoutsSettingKey = 'workspace.layoutsByAspect';
+
+/// Builds a locally scoped KvSettings key for a user on a specific server:
+/// `u.<serverId>.<username>.<key>`.
+/// Falls back to unscoped [key] when no server/user is active.
+String scopedUserSettingKey(String? serverId, String? username, String key) {
+  final sid = serverId?.trim() ?? '';
+  final user = username?.trim() ?? '';
+  if (sid.isEmpty || user.isEmpty) return key;
+  return 'u.$sid.$user.$key';
+}
+
+/// Prefix for all locally scoped KvSettings keys belonging to a user on a
+/// specific server (`u.<serverId>.<username>.`).
+String userSettingScopePrefix(String serverId, String username) =>
+    'u.${serverId.trim()}.${username.trim()}.';
+
+/// Migrates all locally scoped per-user settings (including workspace layouts)
+/// from [oldUsername] to [newUsername] on [serverId] directly in [db].
+Future<void> migrateUserSettingsScope(
+  AppDatabase db,
+  String serverId,
+  String oldUsername,
+  String newUsername,
+) async {
+  final sid = serverId.trim();
+  final oldU = oldUsername.trim();
+  final newU = newUsername.trim();
+  if (sid.isEmpty || oldU.isEmpty || newU.isEmpty || oldU == newU) return;
+  final all = await db.loadAllSettings();
+  final oldPrefix = userSettingScopePrefix(sid, oldU);
+  final newPrefix = userSettingScopePrefix(sid, newU);
+  for (final entry in all.entries) {
+    if (!entry.key.startsWith(oldPrefix)) continue;
+    final suffix = entry.key.substring(oldPrefix.length);
+    await db.setSetting('$newPrefix$suffix', entry.value);
+    await db.deleteSetting(entry.key);
+  }
+}
+
+/// Factory for creating short-lived [SubsonicClient] instances used by
+/// [SettingsNotifier] for Onzoku user preference sync without introducing a
+/// circular dependency with [subsonicClientProvider].
+final userPreferencesClientFactoryProvider =
+    Provider<SubsonicClient Function(ServerConfig)>(
+      (ref) => (srv) => SubsonicClient(srv, logger: ref.read(appLoggerProvider)),
+    );
+
 class SettingsNotifier extends Notifier<SettingsState> {
   static const _kTheme = 'appearance.theme';
   static const _kSessionDeviceId = 'sessions.deviceId';
@@ -454,11 +508,51 @@ class SettingsNotifier extends Notifier<SettingsState> {
   static const _kExpandedDefaultPanelTab = 'player.expandedDefaultPanelTab';
   static const _kExpandedShowVisualizer = 'player.expandedShowVisualizer';
 
+  /// Per-user synced preference keys managed by [SettingsNotifier].
+  /// All other keys remain device-local and are never synced across devices.
+  static const Set<String> userScopedKeys = <String>{
+    _kTheme,
+    _kAccent,
+    _kAmbience,
+    _kQuality,
+    _kReplayGain,
+    _kReplayGainPreAmp,
+    _kGapless,
+    _kEqualizerConfig,
+    _kCrossfadeSeconds,
+    _kAutoExtend,
+    _kShowDesktopTopSearchBar,
+    _kLibraryTableView,
+    _kRightPanelOpen,
+    _kRightPanelWidth,
+    _kExpandedPlayerLayout,
+    _kExpandedShowAudioSpecs,
+    _kExpandedShowBottomBar,
+    _kExpandedShowSidePanel,
+    _kExpandedDefaultPanelTab,
+    _kExpandedShowVisualizer,
+  };
+
+  /// All per-user keys eligible for legacy unscoped migration and Onzoku sync.
+  static const Set<String> allSyncedUserKeys = <String>{
+    ...userScopedKeys,
+    kWorkspaceLayoutsSettingKey,
+  };
+
+  /// Debounce window before pushing modified per-user preferences to Onzoku.
+  @visibleForTesting
+  static Duration syncPushDebounce = const Duration(milliseconds: 600);
+
   bool _hasLiveNetworkCondition = false;
   bool _hasUserVolume = false;
+  Timer? _syncPushTimer;
+  int _scopeGeneration = 0;
+  ({String id, String username})? _activeScope;
+  ({String id, String username})? _lastSyncedScope;
   void Function(double)? _onVolumeLoaded;
   void Function(SettingsState)? _onPlaybackSettingsLoaded;
   void Function(SettingsState)? _onDownloadSettingsLoaded;
+  void Function(String)? _onWorkspaceLayoutSynced;
 
   void registerVolumeSync(void Function(double)? cb) {
     _onVolumeLoaded = cb;
@@ -472,26 +566,102 @@ class SettingsNotifier extends Notifier<SettingsState> {
     _onDownloadSettingsLoaded = cb;
   }
 
+  void registerWorkspaceLayoutSync(void Function(String)? cb) {
+    _onWorkspaceLayoutSynced = cb;
+  }
+
   @override
   SettingsState build() {
+    ref.onDispose(() {
+      _syncPushTimer?.cancel();
+      _syncPushTimer = null;
+    });
+    ref.listen<ServerConfig?>(activeServerProvider, _handleActiveServerChanged);
     unawaited(_load());
     return const SettingsState();
   }
 
-  Future<void> _load() async {
-    final db = ref.read(appDatabaseProvider);
-    final map = await db.loadAllSettings();
-    if (!ref.mounted) return;
-    final volRaw = double.tryParse(map[_kVolume] ?? '') ?? 1.0;
-    final rgPreAmpRaw = double.tryParse(map[_kReplayGainPreAmp] ?? '') ?? 0.0;
-    final capMbRaw = int.tryParse(map[_kDownloadCapMb] ?? '') ?? 4096;
-    final offlineMaxBytesRaw =
-        int.tryParse(map[_kOfflineMaxStorageBytes] ?? '') ?? 0;
-    final rawAudioDeviceId = (map[_kAudioDeviceId] ?? '').trim();
+  ServerConfig? _activeUserServer() {
+    final srv = ref.read(activeServerProvider);
+    if (srv == null) return null;
+    if (srv.id.trim().isEmpty || srv.username.trim().isEmpty) return null;
+    return srv;
+  }
+
+  ({String id, String username})? _scopeFor(ServerConfig? srv) {
+    if (srv == null) return null;
+    final sid = srv.id.trim();
+    final user = srv.username.trim();
+    if (sid.isEmpty || user.isEmpty) return null;
+    return (id: sid, username: user);
+  }
+
+  void _handleActiveServerChanged(ServerConfig? prev, ServerConfig? next) {
+    final nextScope = _scopeFor(next);
+    if (nextScope != _activeScope) {
+      _activeScope = nextScope;
+      _lastSyncedScope = null;
+      _syncPushTimer?.cancel();
+      _syncPushTimer = null;
+      final gen = ++_scopeGeneration;
+      unawaited(_reloadUserScopeAndSync(next, gen));
+      return;
+    }
+    if (next != null &&
+        next.isOnzoku &&
+        nextScope != null &&
+        _lastSyncedScope != nextScope) {
+      unawaited(_pullFromOnzoku(next, _scopeGeneration));
+    }
+  }
+
+  Future<Map<String, String>> _resolveUserScopedMap(
+    AppDatabase db,
+    Map<String, String> all,
+    ServerConfig? srv,
+  ) async {
+    final scope = _scopeFor(srv);
+    if (scope == null) {
+      return <String, String>{
+        for (final k in userScopedKeys)
+          if (all.containsKey(k)) k: all[k]!,
+      };
+    }
+    final prefix = userSettingScopePrefix(scope.id, scope.username);
+    final userMap = <String, String>{};
+    for (final entry in all.entries) {
+      if (entry.key.startsWith(prefix)) {
+        userMap[entry.key.substring(prefix.length)] = entry.value;
+      }
+    }
+    if (userMap.isEmpty && all[kLegacyUserPrefsMigratedKey] != 'true') {
+      final legacyPresent = <String, String>{
+        for (final k in allSyncedUserKeys)
+          if (all.containsKey(k)) k: all[k]!,
+      };
+      if (legacyPresent.isNotEmpty) {
+        for (final entry in legacyPresent.entries) {
+          await db.setSetting('$prefix${entry.key}', entry.value);
+          await db.deleteSetting(entry.key);
+          if (userScopedKeys.contains(entry.key)) {
+            userMap[entry.key] = entry.value;
+          }
+        }
+        await db.setSetting(kLegacyUserPrefsMigratedKey, 'true');
+      }
+    }
+    return userMap;
+  }
+
+  SettingsState _applyUserSettingsMap(
+    SettingsState base,
+    Map<String, String> userMap,
+  ) {
+    final rgPreAmpRaw = double.tryParse(userMap[_kReplayGainPreAmp] ?? '') ?? 0.0;
     final crossfadeRaw =
-        (int.tryParse(map[_kCrossfadeSeconds] ?? '') ?? 0).clamp(0, 12);
+        (int.tryParse(userMap[_kCrossfadeSeconds] ?? '') ?? 0).clamp(0, 12);
     EqualizerConfig parsedEq = const EqualizerConfig.flat();
-    final rawEq = map[_kEqualizerConfig];
+    final rawEq = userMap[_kEqualizerConfig];
     if (rawEq != null && rawEq.trim().isNotEmpty) {
       try {
         final decoded = jsonDecode(rawEq);
@@ -500,33 +670,77 @@ class SettingsNotifier extends Notifier<SettingsState> {
         }
       } catch (_) {}
     }
+    final panelWidthRaw =
+        double.tryParse(userMap[_kRightPanelWidth] ?? '') ?? 340.0;
+    final rawExpandedLayout = (userMap[_kExpandedPlayerLayout] ?? '').trim();
+    final rawExpandedTab = (userMap[_kExpandedDefaultPanelTab] ?? '').trim();
+    return base.copyWith(
+      themeMode: AppThemeMode.fromId(userMap[_kTheme]),
+      accent: AppAccent.fromId(userMap[_kAccent]),
+      ambienceStyle: AmbienceStyle.fromId(userMap[_kAmbience]),
+      audioQuality: AudioQualityPreset.fromId(userMap[_kQuality]),
+      replayGainMode: ReplayGainMode.fromId(userMap[_kReplayGain]),
+      replayGainPreAmpDb: rgPreAmpRaw.isFinite
+          ? rgPreAmpRaw.clamp(-6.0, 6.0).toDouble()
+          : 0.0,
+      gaplessEnabled: userMap[_kGapless] != 'false',
+      equalizerConfig: parsedEq,
+      crossfadeSeconds: crossfadeRaw,
+      autoExtendEnabled: userMap[_kAutoExtend] == 'true',
+      showDesktopTopSearchBar: userMap[_kShowDesktopTopSearchBar] != 'false',
+      libraryTableView: userMap[_kLibraryTableView] == 'true',
+      rightPanelOpen: userMap[_kRightPanelOpen] == 'true',
+      rightPanelWidth: panelWidthRaw.isFinite
+          ? panelWidthRaw.clamp(200.0, 800.0).toDouble()
+          : 340.0,
+      expandedPlayerLayout: rawExpandedLayout == 'docked_specs'
+          ? 'docked_specs'
+          : 'immersive',
+      expandedShowAudioSpecs: userMap[_kExpandedShowAudioSpecs] != 'false',
+      expandedShowBottomBar: userMap[_kExpandedShowBottomBar] == 'true',
+      expandedShowSidePanel: userMap[_kExpandedShowSidePanel] != 'false',
+      expandedDefaultPanelTab: rawExpandedTab == 'queue' ? 'queue' : 'lyrics',
+      expandedShowVisualizer: userMap[_kExpandedShowVisualizer] == 'true',
+    );
+  }
+
+  Future<void> _load() async {
+    final gen = _scopeGeneration;
+    final db = ref.read(appDatabaseProvider);
+    final map = await db.loadAllSettings();
+    if (!ref.mounted) return;
+    final srv = _activeUserServer();
+    final userMap = await _resolveUserScopedMap(db, map, srv);
+    if (!ref.mounted) return;
+    if (gen == _scopeGeneration) {
+      _activeScope = _scopeFor(srv);
+    }
+
+    final volRaw = double.tryParse(map[_kVolume] ?? '') ?? 1.0;
+    final capMbRaw = int.tryParse(map[_kDownloadCapMb] ?? '') ?? 4096;
+    final offlineMaxBytesRaw =
+        int.tryParse(map[_kOfflineMaxStorageBytes] ?? '') ?? 0;
+    final rawAudioDeviceId = (map[_kAudioDeviceId] ?? '').trim();
     final rawDismissedUpdate = (map[_kDismissedUpdateVersion] ?? '').trim();
     final lastUpdateCheckRaw = int.tryParse(map[_kLastUpdateCheckMs] ?? '');
     final displayRaw = int.tryParse(map[_kDiscordDisplay] ?? '') ?? 0;
     final activityRaw = int.tryParse(map[_kDiscordActivityType] ?? '') ?? 2;
     final rawClientId = (map[_kDiscordClientId] ?? '').trim();
-    final accent = AppAccent.fromId(map[_kAccent]);
     final dynamicAppIcon = map[_kDynamicAppIcon] == 'true';
-    final panelWidthRaw = double.tryParse(map[_kRightPanelWidth] ?? '') ?? 340.0;
-    final rawExpandedLayout = (map[_kExpandedPlayerLayout] ?? '').trim();
-    final rawExpandedTab = (map[_kExpandedDefaultPanelTab] ?? '').trim();
     final rawCustomRootUri = (map[_kDownloadsCustomRootUri] ?? '').trim();
     final rawCustomRootLabel = (map[_kDownloadsCustomRootLabel] ?? '').trim();
     var sessionDeviceId = (map[_kSessionDeviceId] ?? '').trim();
     if (sessionDeviceId.isEmpty) {
       sessionDeviceId = generateSessionDeviceId();
-      unawaited(_persistSetting(_kSessionDeviceId, sessionDeviceId));
+      unawaited(_persistDeviceSetting(_kSessionDeviceId, sessionDeviceId));
     }
     final rawSessionDeviceName = (map[_kSessionDeviceName] ?? '').trim();
     final sessionDeviceName = rawSessionDeviceName.isEmpty
         ? defaultSessionDeviceName()
         : rawSessionDeviceName;
-    state = SettingsState(
-      themeMode: AppThemeMode.fromId(map[_kTheme]),
-      accent: accent,
+
+    final deviceUpdated = state.copyWith(
       dynamicAppIcon: dynamicAppIcon,
-      ambienceStyle: AmbienceStyle.fromId(map[_kAmbience]),
-      audioQuality: AudioQualityPreset.fromId(map[_kQuality]),
       mobileAudioQuality: map.containsKey(_kMobileQuality)
           ? AudioQualityPreset.fromId(map[_kMobileQuality])
           : AudioQualityPreset.opus192,
@@ -536,19 +750,11 @@ class SettingsNotifier extends Notifier<SettingsState> {
       mobileServerTranscodeProfile: TranscodeProfileSelection.tryDecode(
         map[_kMobileServerTranscodeProfile],
       ),
-      replayGainMode: ReplayGainMode.fromId(map[_kReplayGain]),
-      replayGainPreAmpDb: rgPreAmpRaw.isFinite
-          ? rgPreAmpRaw.clamp(-6.0, 6.0).toDouble()
-          : 0.0,
-      gaplessEnabled: map[_kGapless] != 'false',
       audioDeviceId: rawAudioDeviceId.isEmpty ? 'auto' : rawAudioDeviceId,
-      equalizerConfig: parsedEq,
-      crossfadeSeconds: crossfadeRaw,
       adaptiveQuality: map[_kAdaptiveQuality] == 'true',
       networkCondition: _hasLiveNetworkCondition
           ? state.networkCondition
           : NetworkCondition.fromId(map[_kNetworkCondition]),
-      autoExtendEnabled: map[_kAutoExtend] == 'true',
       volume: _hasUserVolume ? state.volume : volRaw.clamp(0.0, 1.0),
       downloadCapMb: capMbRaw < 0 ? 0 : capMbRaw,
       offlineMaxStorageBytes: offlineMaxBytesRaw < 0 ? 0 : offlineMaxBytesRaw,
@@ -584,34 +790,27 @@ class SettingsNotifier extends Notifier<SettingsState> {
       extIndexBasedQueue: map[_kExtIndexBasedQueue] != 'false',
       extPlaybackReport: map[_kExtPlaybackReport] != 'false',
       extTranscodeOffset: map[_kExtTranscodeOffset] != 'false',
-      showDesktopTopSearchBar: map[_kShowDesktopTopSearchBar] != 'false',
-      libraryTableView: map[_kLibraryTableView] == 'true',
-      rightPanelOpen: map[_kRightPanelOpen] == 'true',
-      rightPanelWidth: panelWidthRaw.isFinite
-          ? panelWidthRaw.clamp(200.0, 800.0).toDouble()
-          : 340.0,
-      expandedPlayerLayout: rawExpandedLayout == 'docked_specs'
-          ? 'docked_specs'
-          : 'immersive',
-      expandedShowAudioSpecs: map[_kExpandedShowAudioSpecs] != 'false',
-      expandedShowBottomBar: map[_kExpandedShowBottomBar] == 'true',
-      expandedShowSidePanel: map[_kExpandedShowSidePanel] != 'false',
-      expandedDefaultPanelTab:
-          rawExpandedTab == 'queue' ? 'queue' : 'lyrics',
-      expandedShowVisualizer: map[_kExpandedShowVisualizer] == 'true',
       sessionDeviceId: sessionDeviceId,
       sessionDeviceName: sessionDeviceName,
       loaded: true,
     );
+
+    state = gen == _scopeGeneration
+        ? _applyUserSettingsMap(deviceUpdated, userMap)
+        : deviceUpdated;
+
     unawaited(
       AppIconService.syncLauncherIcon(
-        enabled: dynamicAppIcon,
-        accent: accent,
+        enabled: state.dynamicAppIcon,
+        accent: state.accent,
       ),
     );
     _onVolumeLoaded?.call(state.volume);
     _onPlaybackSettingsLoaded?.call(state);
     _onDownloadSettingsLoaded?.call(state);
+    if (gen == _scopeGeneration && srv != null && srv.isOnzoku) {
+      unawaited(_pullFromOnzoku(srv, gen));
+    }
     if (!kIsWeb &&
         Platform.isIOS &&
         !Platform.environment.containsKey('FLUTTER_TEST') &&
@@ -626,21 +825,213 @@ class SettingsNotifier extends Notifier<SettingsState> {
             downloadsCustomRootUri: resolved.uri,
             downloadsCustomRootLabel: resolved.label,
           );
-          await _persistSetting(_kDownloadsCustomRootUri, resolved.uri);
-          await _persistSetting(_kDownloadsCustomRootLabel, resolved.label);
+          await _persistDeviceSetting(_kDownloadsCustomRootUri, resolved.uri);
+          await _persistDeviceSetting(
+            _kDownloadsCustomRootLabel,
+            resolved.label,
+          );
         }
       }());
     }
   }
 
+  Future<void> _reloadUserScopeAndSync(ServerConfig? srv, int gen) async {
+    try {
+      final db = ref.read(appDatabaseProvider);
+      final all = await db.loadAllSettings();
+      if (!ref.mounted || gen != _scopeGeneration) return;
+      final userMap = await _resolveUserScopedMap(db, all, srv);
+      if (!ref.mounted || gen != _scopeGeneration) return;
+      state = _applyUserSettingsMap(state, userMap);
+      if (state.dynamicAppIcon) {
+        unawaited(
+          AppIconService.syncLauncherIcon(
+            enabled: true,
+            accent: state.accent,
+          ),
+        );
+      }
+      _onPlaybackSettingsLoaded?.call(state);
+      if (srv != null && srv.isOnzoku) {
+        await _pullFromOnzoku(srv, gen);
+      }
+    } catch (_) {
+      // Ignore errors on ephemeral/closed DBs.
+    }
+  }
+
+  /// Migrates all locally scoped per-user settings (including workspace
+  /// layouts) from [oldUsername] to [newUsername] on [serverId].
+  Future<void> migrateUserScope(
+    String serverId,
+    String oldUsername,
+    String newUsername,
+  ) => migrateUserSettingsScope(
+    ref.read(appDatabaseProvider),
+    serverId,
+    oldUsername,
+    newUsername,
+  );
+
+  /// Schedules a debounced Onzoku preferences push (called by per-user
+  /// setters and [WorkspaceLayoutNotifier]).
+  void notifyUserPreferenceChanged() {
+    _schedulePushToOnzoku();
+  }
+
+  void _schedulePushToOnzoku() {
+    final srv = _activeUserServer();
+    if (srv == null || !srv.isOnzoku) return;
+    final gen = _scopeGeneration;
+    _syncPushTimer?.cancel();
+    _syncPushTimer = Timer(syncPushDebounce, () {
+      _syncPushTimer = null;
+      unawaited(_pushToOnzokuNow(srv, gen));
+    });
+  }
+
+  Future<Map<String, dynamic>> _collectCurrentUserPreferences(
+    ServerConfig srv,
+  ) async {
+    final s = state;
+    final prefs = <String, dynamic>{
+      _kTheme: s.themeMode.id,
+      _kAccent: s.accent.id,
+      _kAmbience: s.ambienceStyle.id,
+      _kQuality: s.audioQuality.id,
+      _kReplayGain: s.replayGainMode.id,
+      _kReplayGainPreAmp: s.replayGainPreAmpDb.toStringAsFixed(1),
+      _kGapless: s.gaplessEnabled ? 'true' : 'false',
+      _kEqualizerConfig: jsonEncode(s.equalizerConfig.toJson()),
+      _kCrossfadeSeconds: '${s.crossfadeSeconds}',
+      _kAutoExtend: s.autoExtendEnabled ? 'true' : 'false',
+      _kShowDesktopTopSearchBar: s.showDesktopTopSearchBar ? 'true' : 'false',
+      _kLibraryTableView: s.libraryTableView ? 'true' : 'false',
+      _kRightPanelOpen: s.rightPanelOpen ? 'true' : 'false',
+      _kRightPanelWidth: s.rightPanelWidth.toStringAsFixed(1),
+      _kExpandedPlayerLayout: s.expandedPlayerLayout,
+      _kExpandedShowAudioSpecs: s.expandedShowAudioSpecs ? 'true' : 'false',
+      _kExpandedShowBottomBar: s.expandedShowBottomBar ? 'true' : 'false',
+      _kExpandedShowSidePanel: s.expandedShowSidePanel ? 'true' : 'false',
+      _kExpandedDefaultPanelTab: s.expandedDefaultPanelTab,
+      _kExpandedShowVisualizer: s.expandedShowVisualizer ? 'true' : 'false',
+    };
+    try {
+      final all = await ref.read(appDatabaseProvider).loadAllSettings();
+      final wsKey = scopedUserSettingKey(
+        srv.id,
+        srv.username,
+        kWorkspaceLayoutsSettingKey,
+      );
+      final wsRaw = all[wsKey];
+      if (wsRaw != null && wsRaw.isNotEmpty) {
+        prefs[kWorkspaceLayoutsSettingKey] = wsRaw;
+      }
+    } catch (_) {
+      // Best-effort workspace layout inclusion.
+    }
+    return prefs;
+  }
+
+  Future<void> _pullFromOnzoku(ServerConfig srv, int gen) async {
+    final scope = _scopeFor(srv);
+    if (scope == null || !srv.isOnzoku) return;
+    final client = ref.read(userPreferencesClientFactoryProvider)(srv);
+    try {
+      final res = await client.getOnzokuUserPreferences();
+      if (!ref.mounted || gen != _scopeGeneration) return;
+      _lastSyncedScope = scope;
+      if (res.preferences.isNotEmpty) {
+        final db = ref.read(appDatabaseProvider);
+        final prefix = userSettingScopePrefix(scope.id, scope.username);
+        final appliedStrings = <String, String>{};
+        String? syncedWorkspaceJson;
+        for (final entry in res.preferences.entries) {
+          final key = entry.key;
+          if (!allSyncedUserKeys.contains(key)) continue;
+          final rawVal = entry.value;
+          if (rawVal == null) continue;
+          final strVal = rawVal is String
+              ? rawVal
+              : (rawVal is Map || rawVal is List)
+                  ? jsonEncode(rawVal)
+                  : '$rawVal';
+          await db.setSetting('$prefix$key', strVal);
+          if (key == kWorkspaceLayoutsSettingKey) {
+            syncedWorkspaceJson = strVal;
+          } else if (userScopedKeys.contains(key)) {
+            appliedStrings[key] = strVal;
+          }
+        }
+        if (!ref.mounted || gen != _scopeGeneration) return;
+        if (appliedStrings.isNotEmpty) {
+          final all = await db.loadAllSettings();
+          if (!ref.mounted || gen != _scopeGeneration) return;
+          final mergedUserMap = <String, String>{};
+          for (final entry in all.entries) {
+            if (entry.key.startsWith(prefix)) {
+              mergedUserMap[entry.key.substring(prefix.length)] = entry.value;
+            }
+          }
+          state = _applyUserSettingsMap(state, mergedUserMap);
+          if (state.dynamicAppIcon) {
+            unawaited(
+              AppIconService.syncLauncherIcon(
+                enabled: true,
+                accent: state.accent,
+              ),
+            );
+          }
+          _onPlaybackSettingsLoaded?.call(state);
+        }
+        if (syncedWorkspaceJson != null) {
+          _onWorkspaceLayoutSynced?.call(syncedWorkspaceJson);
+        }
+      } else {
+        // First time on server for this user: seed server with local preferences.
+        final localPrefs = await _collectCurrentUserPreferences(srv);
+        if (!ref.mounted || gen != _scopeGeneration) return;
+        await client.updateOnzokuUserPreferences(localPrefs, merge: false);
+      }
+    } catch (_) {
+      // Swallow offline/transient sync errors cleanly.
+    } finally {
+      client.close();
+    }
+  }
+
+  Future<void> _pushToOnzokuNow(ServerConfig srv, int gen) async {
+    if (!ref.mounted || gen != _scopeGeneration) return;
+    final client = ref.read(userPreferencesClientFactoryProvider)(srv);
+    try {
+      final prefs = await _collectCurrentUserPreferences(srv);
+      if (!ref.mounted || gen != _scopeGeneration) return;
+      await client.updateOnzokuUserPreferences(prefs, merge: false);
+    } catch (_) {
+      // Swallow offline/transient sync errors cleanly.
+    } finally {
+      client.close();
+    }
+  }
+
+  Future<void> _persistUserSetting(String key, String value) async {
+    final srv = _activeUserServer();
+    final scoped = scopedUserSettingKey(srv?.id, srv?.username, key);
+    await ref.read(appDatabaseProvider).setSetting(scoped, value);
+    _schedulePushToOnzoku();
+  }
+
+  Future<void> _persistDeviceSetting(String key, String value) =>
+      ref.read(appDatabaseProvider).setSetting(key, value);
+
   Future<void> setTheme(AppThemeMode mode) async {
     state = state.copyWith(themeMode: mode);
-    await ref.read(appDatabaseProvider).setSetting(_kTheme, mode.id);
+    await _persistUserSetting(_kTheme, mode.id);
   }
 
   Future<void> setAccent(AppAccent accent) async {
     state = state.copyWith(accent: accent);
-    await ref.read(appDatabaseProvider).setSetting(_kAccent, accent.id);
+    await _persistUserSetting(_kAccent, accent.id);
     if (!ref.mounted) return;
     if (state.dynamicAppIcon) {
       await AppIconService.syncLauncherIcon(enabled: true, accent: accent);
@@ -649,9 +1040,7 @@ class SettingsNotifier extends Notifier<SettingsState> {
 
   Future<void> setDynamicAppIcon(bool enabled) async {
     state = state.copyWith(dynamicAppIcon: enabled);
-    await ref
-        .read(appDatabaseProvider)
-        .setSetting(_kDynamicAppIcon, enabled ? 'true' : 'false');
+    await _persistDeviceSetting(_kDynamicAppIcon, enabled ? 'true' : 'false');
     if (!ref.mounted) return;
     await AppIconService.syncLauncherIcon(
       enabled: enabled,
@@ -661,7 +1050,7 @@ class SettingsNotifier extends Notifier<SettingsState> {
 
   Future<void> setAmbienceStyle(AmbienceStyle style) async {
     state = state.copyWith(ambienceStyle: style);
-    await ref.read(appDatabaseProvider).setSetting(_kAmbience, style.id);
+    await _persistUserSetting(_kAmbience, style.id);
   }
 
   Future<void> setAudioQuality(AudioQualityPreset preset) async {
@@ -669,9 +1058,8 @@ class SettingsNotifier extends Notifier<SettingsState> {
       audioQuality: preset,
       clearServerTranscodeProfile: true,
     );
-    final db = ref.read(appDatabaseProvider);
-    await db.setSetting(_kQuality, preset.id);
-    await db.deleteSetting(_kServerTranscodeProfile);
+    await _persistUserSetting(_kQuality, preset.id);
+    await ref.read(appDatabaseProvider).deleteSetting(_kServerTranscodeProfile);
     if (!ref.mounted) return;
     await ref
         .read(playbackControllerProvider)
@@ -730,7 +1118,7 @@ class SettingsNotifier extends Notifier<SettingsState> {
 
   Future<void> setReplayGainMode(ReplayGainMode mode) async {
     state = state.copyWith(replayGainMode: mode);
-    await ref.read(appDatabaseProvider).setSetting(_kReplayGain, mode.id);
+    await _persistUserSetting(_kReplayGain, mode.id);
     if (!ref.mounted) return;
     await ref.read(playbackControllerProvider).applyPlaybackPreferences();
   }
@@ -738,18 +1126,14 @@ class SettingsNotifier extends Notifier<SettingsState> {
   Future<void> setReplayGainPreAmpDb(double db) async {
     final clamped = db.isFinite ? db.clamp(-6.0, 6.0).toDouble() : 0.0;
     state = state.copyWith(replayGainPreAmpDb: clamped);
-    await ref
-        .read(appDatabaseProvider)
-        .setSetting(_kReplayGainPreAmp, clamped.toStringAsFixed(1));
+    await _persistUserSetting(_kReplayGainPreAmp, clamped.toStringAsFixed(1));
     if (!ref.mounted) return;
     await ref.read(playbackControllerProvider).applyPlaybackPreferences();
   }
 
   Future<void> setGaplessEnabled(bool enabled) async {
     state = state.copyWith(gaplessEnabled: enabled);
-    await ref
-        .read(appDatabaseProvider)
-        .setSetting(_kGapless, enabled ? 'true' : 'false');
+    await _persistUserSetting(_kGapless, enabled ? 'true' : 'false');
     if (!ref.mounted) return;
     await ref.read(playbackControllerProvider).applyPlaybackPreferences();
   }
@@ -757,7 +1141,7 @@ class SettingsNotifier extends Notifier<SettingsState> {
   Future<void> setAudioDeviceId(String deviceId) async {
     final normalized = deviceId.trim().isEmpty ? 'auto' : deviceId.trim();
     state = state.copyWith(audioDeviceId: normalized);
-    await _persistSetting(_kAudioDeviceId, normalized);
+    await _persistDeviceSetting(_kAudioDeviceId, normalized);
     if (!ref.mounted) return;
     await ref.read(playbackControllerProvider).setAudioDevice(normalized);
   }
@@ -766,12 +1150,12 @@ class SettingsNotifier extends Notifier<SettingsState> {
     final trimmed = name.trim();
     final effective = trimmed.isEmpty ? defaultSessionDeviceName() : trimmed;
     state = state.copyWith(sessionDeviceName: effective);
-    await _persistSetting(_kSessionDeviceName, trimmed);
+    await _persistDeviceSetting(_kSessionDeviceName, trimmed);
   }
 
   Future<void> setEqualizerConfig(EqualizerConfig config) async {
     state = state.copyWith(equalizerConfig: config);
-    await _persistSetting(_kEqualizerConfig, jsonEncode(config.toJson()));
+    await _persistUserSetting(_kEqualizerConfig, jsonEncode(config.toJson()));
     if (!ref.mounted) return;
     await ref.read(playbackControllerProvider).setEqualizer(config);
   }
@@ -779,16 +1163,14 @@ class SettingsNotifier extends Notifier<SettingsState> {
   Future<void> setCrossfadeSeconds(int seconds) async {
     final clamped = seconds.clamp(0, 12);
     state = state.copyWith(crossfadeSeconds: clamped);
-    await _persistSetting(_kCrossfadeSeconds, '$clamped');
+    await _persistUserSetting(_kCrossfadeSeconds, '$clamped');
     if (!ref.mounted) return;
     await ref.read(playbackControllerProvider).setCrossfadeSeconds(clamped);
   }
 
   Future<void> setAdaptiveQuality(bool enabled) async {
     state = state.copyWith(adaptiveQuality: enabled);
-    await ref
-        .read(appDatabaseProvider)
-        .setSetting(_kAdaptiveQuality, enabled ? 'true' : 'false');
+    await _persistDeviceSetting(_kAdaptiveQuality, enabled ? 'true' : 'false');
     if (!ref.mounted) return;
     await ref
         .read(playbackControllerProvider)
@@ -799,9 +1181,7 @@ class SettingsNotifier extends Notifier<SettingsState> {
     _hasLiveNetworkCondition = true;
     state = state.copyWith(networkCondition: condition);
     if (condition != NetworkCondition.offline) {
-      await ref
-          .read(appDatabaseProvider)
-          .setSetting(_kNetworkCondition, condition.id);
+      await _persistDeviceSetting(_kNetworkCondition, condition.id);
     }
     if (!ref.mounted) return;
     await ref
@@ -811,18 +1191,14 @@ class SettingsNotifier extends Notifier<SettingsState> {
 
   Future<void> setAutoExtendEnabled(bool enabled) async {
     state = state.copyWith(autoExtendEnabled: enabled);
-    await ref
-        .read(appDatabaseProvider)
-        .setSetting(_kAutoExtend, enabled ? 'true' : 'false');
+    await _persistUserSetting(_kAutoExtend, enabled ? 'true' : 'false');
   }
 
   Future<void> setVolume(double volume01) async {
     _hasUserVolume = true;
     final clamped = volume01.clamp(0.0, 1.0);
     state = state.copyWith(volume: clamped);
-    await ref
-        .read(appDatabaseProvider)
-        .setSetting(_kVolume, clamped.toStringAsFixed(2));
+    await _persistDeviceSetting(_kVolume, clamped.toStringAsFixed(2));
   }
 
   Future<void> setDownloadCapMb(int mb) async {
@@ -930,7 +1306,7 @@ class SettingsNotifier extends Notifier<SettingsState> {
   }
 
   Future<void> _persistSetting(String key, String value) =>
-      ref.read(appDatabaseProvider).setSetting(key, value);
+      _persistDeviceSetting(key, value);
 
   Future<void> setWakeLockEnabled(bool enabled) async {
     state = state.copyWith(wakeLockEnabled: enabled);
@@ -1035,55 +1411,55 @@ class SettingsNotifier extends Notifier<SettingsState> {
 
   Future<void> setShowDesktopTopSearchBar(bool v) async {
     state = state.copyWith(showDesktopTopSearchBar: v);
-    await _persistSetting(_kShowDesktopTopSearchBar, v ? 'true' : 'false');
+    await _persistUserSetting(_kShowDesktopTopSearchBar, v ? 'true' : 'false');
   }
 
   Future<void> setLibraryTableView(bool v) async {
     state = state.copyWith(libraryTableView: v);
-    await _persistSetting(_kLibraryTableView, v ? 'true' : 'false');
+    await _persistUserSetting(_kLibraryTableView, v ? 'true' : 'false');
   }
 
   Future<void> setRightPanelOpen(bool v) async {
     state = state.copyWith(rightPanelOpen: v);
-    await _persistSetting(_kRightPanelOpen, v ? 'true' : 'false');
+    await _persistUserSetting(_kRightPanelOpen, v ? 'true' : 'false');
   }
 
   Future<void> setRightPanelWidth(double v) async {
     final clamped = v.isFinite ? v.clamp(200.0, 800.0).toDouble() : 340.0;
     state = state.copyWith(rightPanelWidth: clamped);
-    await _persistSetting(_kRightPanelWidth, clamped.toStringAsFixed(1));
+    await _persistUserSetting(_kRightPanelWidth, clamped.toStringAsFixed(1));
   }
 
   Future<void> setExpandedPlayerLayout(String v) async {
     final normalized = v == 'docked_specs' ? 'docked_specs' : 'immersive';
     state = state.copyWith(expandedPlayerLayout: normalized);
-    await _persistSetting(_kExpandedPlayerLayout, normalized);
+    await _persistUserSetting(_kExpandedPlayerLayout, normalized);
   }
 
   Future<void> setExpandedShowAudioSpecs(bool v) async {
     state = state.copyWith(expandedShowAudioSpecs: v);
-    await _persistSetting(_kExpandedShowAudioSpecs, v ? 'true' : 'false');
+    await _persistUserSetting(_kExpandedShowAudioSpecs, v ? 'true' : 'false');
   }
 
   Future<void> setExpandedShowBottomBar(bool v) async {
     state = state.copyWith(expandedShowBottomBar: v);
-    await _persistSetting(_kExpandedShowBottomBar, v ? 'true' : 'false');
+    await _persistUserSetting(_kExpandedShowBottomBar, v ? 'true' : 'false');
   }
 
   Future<void> setExpandedShowSidePanel(bool v) async {
     state = state.copyWith(expandedShowSidePanel: v);
-    await _persistSetting(_kExpandedShowSidePanel, v ? 'true' : 'false');
+    await _persistUserSetting(_kExpandedShowSidePanel, v ? 'true' : 'false');
   }
 
   Future<void> setExpandedDefaultPanelTab(String v) async {
     final normalized = v == 'queue' ? 'queue' : 'lyrics';
     state = state.copyWith(expandedDefaultPanelTab: normalized);
-    await _persistSetting(_kExpandedDefaultPanelTab, normalized);
+    await _persistUserSetting(_kExpandedDefaultPanelTab, normalized);
   }
 
   Future<void> setExpandedShowVisualizer(bool v) async {
     state = state.copyWith(expandedShowVisualizer: v);
-    await _persistSetting(_kExpandedShowVisualizer, v ? 'true' : 'false');
+    await _persistUserSetting(_kExpandedShowVisualizer, v ? 'true' : 'false');
   }
 }
 
@@ -1460,6 +1836,33 @@ class ServersNotifier extends Notifier<ServersState> {
     ref.read(lyricsSelectionProvider.notifier).clear();
     ref.read(lyricsTimingOffsetProvider.notifier).reset();
     await load(force: true);
+  }
+
+  /// Updates the active server's stored username after a self-rename on the
+  /// server, migrates local per-user settings scope, clears cached auth tokens,
+  /// and updates state immediately so subsequent API calls stay authenticated.
+  Future<void> updateActiveUsername(String newUsername) async {
+    final trimmed = newUsername.trim();
+    final srv = state.activeServer;
+    if (srv == null || trimmed.isEmpty || trimmed == srv.username) return;
+    final oldUsername = srv.username;
+    final db = ref.read(appDatabaseProvider);
+    await migrateUserSettingsScope(db, srv.id, oldUsername, trimmed);
+    if (!ref.mounted) return;
+    final updated = srv.copyWith(username: trimmed);
+    await db.upsertServer(updated);
+    if (!ref.mounted) return;
+    clearSessionTokenCache(srv.id);
+    final updatedList = [
+      for (final item in state.servers) item.id == updated.id ? updated : item,
+    ];
+    state = state.copyWith(
+      servers: updatedList,
+      activeServer: updated,
+    );
+    ref.read(appLoggerProvider).info(
+      '[servers] Updated active username for "${srv.name}": $oldUsername -> $trimmed',
+    );
   }
 
   Future<void> removeServer(String serverId) async {
@@ -3061,8 +3464,25 @@ final desktopCoordinatorProvider = Provider<DesktopIntegrationCoordinator>((ref)
     );
   }
 
+  void syncSession(SharedSessionState s) {
+    final info = DesktopIntegrationCoordinator.buildDiscordSessionInfo(
+      s,
+      ref.read(activeServerProvider),
+    );
+    unawaited(coordinator.updateSession(info));
+  }
+
   syncSettings(ref.read(settingsProvider));
+  syncSession(ref.read(sharedSessionProvider));
   ref.listen<SettingsState>(settingsProvider, (_, next) => syncSettings(next));
+  ref.listen<SharedSessionState>(
+    sharedSessionProvider,
+    (_, next) => syncSession(next),
+  );
+  ref.listen<ServerConfig?>(
+    activeServerProvider,
+    (_, _) => syncSession(ref.read(sharedSessionProvider)),
+  );
   unawaited(coordinator.start());
   ref.onDispose(() {
     unawaited(coordinator.dispose());

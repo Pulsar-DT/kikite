@@ -19,6 +19,7 @@ Future<void> showSessionsSheet(BuildContext context, WidgetRef ref) {
   if (isWide) {
     return showDialog<void>(
       context: context,
+      useRootNavigator: true,
       builder: (ctx) => Dialog(
         backgroundColor: ctx.colors.elevated,
         shape: RoundedRectangleBorder(
@@ -33,6 +34,7 @@ Future<void> showSessionsSheet(BuildContext context, WidgetRef ref) {
   }
   return showModalBottomSheet<void>(
     context: context,
+    useRootNavigator: true,
     isScrollControlled: true,
     backgroundColor: context.colors.elevated,
     shape: const RoundedRectangleBorder(
@@ -61,8 +63,12 @@ class SessionStatusStrip extends ConsumerWidget {
     final c = context.colors;
     final ctrl = ref.read(sharedSessionControllerProvider);
     final isRemote = s.isRemoteControlling;
-    final remoteName = s.primaryRemoteOutputDevice?.name ?? s.session?.name ?? 'device';
-    final count = s.session?.devices.length ?? 0;
+    final session = s.session;
+    final remoteName = s.primaryRemoteOutputDevice?.name ?? session?.name ?? 'device';
+    final count = session?.totalListenerCount ?? 0;
+    final isFederated = session?.isFederated ?? false;
+    final remoteServerHost = session?.remoteServerHost;
+    final countLabel = count == 1 ? '1 listener' : '$count listeners';
 
     return Material(
       color: c.accent.withValues(alpha: 0.12),
@@ -78,23 +84,35 @@ class SessionStatusStrip extends ConsumerWidget {
           child: Row(
             children: [
               Icon(
-                isRemote ? LucideIcons.monitorSpeaker : LucideIcons.users,
+                isRemote
+                    ? LucideIcons.monitorSpeaker
+                    : (isFederated ? LucideIcons.globe : LucideIcons.users),
                 size: 14,
                 color: c.accent,
               ),
               const SizedBox(width: 8),
               Expanded(
-                child: Text(
-                  isRemote
-                      ? 'Controlling "$remoteName"'
-                      : 'Listening together ($count devices)',
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
-                    fontSize: 12,
-                    fontWeight: FontWeight.w600,
-                    color: c.accent,
-                  ),
+                child: Row(
+                  children: [
+                    Flexible(
+                      child: Text(
+                        isRemote
+                            ? 'Controlling "$remoteName"'
+                            : 'Listening together ($countLabel)',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontSize: 12,
+                          fontWeight: FontWeight.w600,
+                          color: c.accent,
+                        ),
+                      ),
+                    ),
+                    if (isFederated && remoteServerHost != null) ...[
+                      const SizedBox(width: 8),
+                      _FederatedHostBadge(host: remoteServerHost),
+                    ],
+                  ],
                 ),
               ),
               if (isRemote)
@@ -251,19 +269,50 @@ class _SessionsSheetBodyState extends ConsumerState<_SessionsSheetBody> {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   mainAxisSize: MainAxisSize.min,
                   children: [
-                    Text(
-                      'Listening session',
-                      style: Theme.of(context).textTheme.titleMedium,
+                    Row(
+                      children: [
+                        Flexible(
+                          child: Text(
+                            'Listening session',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: Theme.of(context).textTheme.titleMedium,
+                          ),
+                        ),
+                        if (session != null && session.totalListenerCount > 1) ...[
+                          const SizedBox(width: 8),
+                          Text(
+                            '${session.totalListenerCount} listening',
+                            style: TextStyle(
+                              fontSize: 12,
+                              fontWeight: FontWeight.w500,
+                              color: c.dim,
+                            ),
+                          ),
+                        ],
+                      ],
                     ),
                     if (session != null &&
                         session.isFederated &&
-                        session.remoteHost.isNotEmpty)
-                      Text(
-                        'Hosted on ${session.remoteHost}',
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(fontSize: 12, color: c.dim),
+                        session.remoteServerHost != null) ...[
+                      const SizedBox(height: 3),
+                      Row(
+                        children: [
+                          _FederatedHostBadge(host: session.remoteServerHost!),
+                          if (session.remoteDeviceCount > 0) ...[
+                            const SizedBox(width: 8),
+                            Flexible(
+                              child: Text(
+                                '${session.remoteDeviceCount} remote',
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(fontSize: 11.5, color: c.dim),
+                              ),
+                            ),
+                          ],
+                        ],
                       ),
+                    ],
                   ],
                 ),
               ),
@@ -629,6 +678,45 @@ class _SessionsSheetBodyState extends ConsumerState<_SessionsSheetBody> {
                     ),
                   ],
                 ],
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _FederatedHostBadge extends StatelessWidget {
+  const _FederatedHostBadge({required this.host});
+
+  final String host;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.colors;
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+      decoration: BoxDecoration(
+        color: c.accent.withValues(alpha: 0.14),
+        borderRadius: BorderRadius.circular(AppTokens.radiusSm),
+        border: Border.all(color: c.accent.withValues(alpha: 0.3)),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(LucideIcons.globe, size: 11, color: c.accent),
+          const SizedBox(width: 4),
+          ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 160),
+            child: Text(
+              host,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                fontSize: 11,
+                fontWeight: FontWeight.w600,
+                color: c.accent,
               ),
             ),
           ),

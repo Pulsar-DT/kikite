@@ -1360,14 +1360,18 @@ class SubsonicClient {
 
   Future<void> updateUser({
     required String username,
+    String? newUsername,
     String? password,
     String? email,
     int? maxBitRate,
     Map<String, bool> roles = const {},
     List<int>? musicFolderIds,
   }) async {
+    final trimmedNewUsername = newUsername?.trim();
     final params = <String, String>{
       'username': username,
+      if (trimmedNewUsername != null && trimmedNewUsername.isNotEmpty)
+        'newUsername': trimmedNewUsername,
       if (password != null && password.isNotEmpty) 'password': password,
       if (email != null) 'email': email.trim(),
       if (maxBitRate != null) 'maxBitRate': '$maxBitRate',
@@ -1848,9 +1852,9 @@ class SubsonicClient {
     return utf8.decode(resp.bodyBytes, allowMalformed: true);
   }
 
-  /// Sends a GET, POST, or DELETE request to an Onzoku JSON extension endpoint
-  /// (`/rest/<endpoint>`), supporting both raw JSON and `subsonic-response`
-  /// envelopes cleanly.
+  /// Sends a GET, POST, PUT, or DELETE request to an Onzoku JSON extension
+  /// endpoint (`/rest/<endpoint>`), supporting both raw JSON and
+  /// `subsonic-response` envelopes cleanly.
   Future<Map<String, dynamic>> _callOnzokuJson(
     String method,
     String endpoint, {
@@ -1878,6 +1882,16 @@ class SubsonicClient {
       if (upper == 'POST') {
         resp = await _http
             .post(
+              uri,
+              headers: jsonBody != null
+                  ? const {'Content-Type': 'application/json; charset=utf-8'}
+                  : null,
+              body: jsonBody != null ? jsonEncode(jsonBody) : null,
+            )
+            .timeout(timeout);
+      } else if (upper == 'PUT') {
+        resp = await _http
+            .put(
               uri,
               headers: jsonBody != null
                   ? const {'Content-Type': 'application/json; charset=utf-8'}
@@ -1985,6 +1999,84 @@ class SubsonicClient {
     }
 
     return decoded;
+  }
+
+  // ---------------------------------------------------------------------------
+  // Onzoku User Preferences
+  // ---------------------------------------------------------------------------
+
+  /// Fetches synced per-user preferences from Onzoku
+  /// (`GET /rest/onzoku/user/preferences`).
+  Future<({Map<String, dynamic> preferences, int updatedAt})>
+  getOnzokuUserPreferences() async {
+    final data = await _callOnzokuJson('GET', 'onzoku/user/preferences');
+    final box = data['userPreferences'] is Map<String, dynamic>
+        ? data['userPreferences'] as Map<String, dynamic>
+        : data;
+    final rawPrefs = box['preferences'];
+    final prefs = rawPrefs is Map
+        ? Map<String, dynamic>.from(rawPrefs)
+        : <String, dynamic>{};
+    final rawUpdated = box['updatedAt'];
+    final updatedAt = rawUpdated is num
+        ? rawUpdated.toInt()
+        : (rawUpdated is String ? int.tryParse(rawUpdated) ?? 0 : 0);
+    return (preferences: prefs, updatedAt: updatedAt);
+  }
+
+  /// Updates synced per-user preferences on Onzoku
+  /// (`PUT /rest/onzoku/user/preferences`).
+  Future<void> updateOnzokuUserPreferences(
+    Map<String, dynamic> preferences, {
+    bool merge = false,
+  }) async {
+    await _callOnzokuJson(
+      'PUT',
+      'onzoku/user/preferences',
+      jsonBody: <String, dynamic>{
+        'preferences': preferences,
+        'merge': merge,
+      },
+    );
+  }
+
+  // ---------------------------------------------------------------------------
+  // Onzoku Server-Side Discord Presence
+  // ---------------------------------------------------------------------------
+
+  /// Fetches the current user's server-side Discord Presence configuration
+  /// (`GET /rest/onzoku/user/discord-presence`).
+  Future<OnzokuDiscordPresenceConfig> getOnzokuDiscordPresence() async {
+    final data = await _callOnzokuJson('GET', 'onzoku/user/discord-presence');
+    return OnzokuDiscordPresenceConfig.fromJson(data);
+  }
+
+  /// Updates the current user's server-side Discord Presence configuration
+  /// (`PUT /rest/onzoku/user/discord-presence`).
+  Future<OnzokuDiscordPresenceConfig> updateOnzokuDiscordPresence({
+    bool? enabled,
+    String? token,
+    bool clearToken = false,
+    bool? showSessionParty,
+  }) async {
+    final body = <String, dynamic>{
+      'enabled': ?enabled,
+      'token': ?token,
+      if (clearToken) 'clearToken': true,
+      'showSessionParty': ?showSessionParty,
+    };
+    final data = await _callOnzokuJson(
+      'PUT',
+      'onzoku/user/discord-presence',
+      jsonBody: body,
+    );
+    return OnzokuDiscordPresenceConfig.fromJson(data);
+  }
+
+  /// Deletes the current user's server-side Discord Presence token and disables
+  /// presence (`DELETE /rest/onzoku/user/discord-presence`).
+  Future<void> deleteOnzokuDiscordPresence() async {
+    await _callOnzokuJson('DELETE', 'onzoku/user/discord-presence');
   }
 
   // ---------------------------------------------------------------------------
@@ -2488,4 +2580,40 @@ String _encodeQuery(
         '${Uri.encodeQueryComponent(e.key)}=${Uri.encodeQueryComponent(v)}',
   ];
   return parts.join('&');
+}
+
+/// Per-user server-side Discord Rich Presence configuration returned by Onzoku
+/// (`/rest/onzoku/user/discord-presence`).
+class OnzokuDiscordPresenceConfig {
+  const OnzokuDiscordPresenceConfig({
+    this.enabled = false,
+    this.hasToken = false,
+    this.showSessionParty = true,
+    this.status = 'disabled',
+    this.lastError = '',
+  });
+
+  final bool enabled;
+  final bool hasToken;
+  final bool showSessionParty;
+  final String status;
+  final String lastError;
+
+  factory OnzokuDiscordPresenceConfig.fromJson(Map<String, dynamic> json) {
+    final box =
+        (json['discordPresence'] ?? json['onzokuDiscordPresence'])
+            as Map<String, dynamic>? ??
+        json;
+    final enabled = box['enabled'] == true;
+    final rawStatus = (box['status'] as String?)?.trim() ?? '';
+    return OnzokuDiscordPresenceConfig(
+      enabled: enabled,
+      hasToken: box['hasToken'] == true,
+      showSessionParty: box['showSessionParty'] != false,
+      status: rawStatus.isNotEmpty
+          ? rawStatus
+          : (enabled ? 'idle' : 'disabled'),
+      lastError: (box['lastError'] as String?)?.trim() ?? '',
+    );
+  }
 }

@@ -1,10 +1,14 @@
 [Desktop Entry]
 Type=Application
 Name=Kikite
-Comment=Unified OpenSubsonic music player
+GenericName=Music Player
+Comment=Unified OpenSubsonic & Onzoku music player
 Exec=kikite %u
 Icon=kikite
 Categories=AudioVideo;Audio;Player;
+Keywords=music;audio;subsonic;opensubsonic;onzoku;player;
 Terminal=false
+StartupNotify=true
+SingleMainWindow=true
 StartupWMClass=com.kikite.kikite
 MimeType=x-scheme-handler/kikite;x-scheme-handler/kikitedev;x-scheme-handler/onzoku;x-scheme-handler/onzokudev;

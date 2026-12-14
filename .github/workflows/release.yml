@@ -201,6 +201,10 @@ jobs:
           ver="${{ needs.meta.outputs.version }}"
           flutter build linux --release --build-name="$ver" --dart-define=KIKITE_VERSION="$ver"
           mkdir -p dist
+          cp linux/packaging/kikite.desktop "build/linux/${{ matrix.bundle_arch }}/release/bundle/kikite.desktop"
+          cp linux/packaging/install-desktop.sh "build/linux/${{ matrix.bundle_arch }}/release/bundle/install-desktop.sh"
+          chmod +x "build/linux/${{ matrix.bundle_arch }}/release/bundle/install-desktop.sh"
+          cp assets/icons/kikite.png "build/linux/${{ matrix.bundle_arch }}/release/bundle/kikite.png"
           tar -czf "dist/kikite-v${ver}-linux-${{ matrix.arch }}.tar.gz" -C "build/linux/${{ matrix.bundle_arch }}/release/bundle" .
           rm -rf Kikite.AppDir
           mkdir -p Kikite.AppDir/usr/bin

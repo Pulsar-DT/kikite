@@ -7,6 +7,7 @@ import '../api/subsonic_auth.dart';
 import '../api/subsonic_client.dart';
 import '../api/subsonic_models.dart';
 import '../audio/playback_controller.dart';
+import '../sessions/shared_session_controller.dart';
 import 'desktop_media_controls.dart';
 import 'discord_cover_resolver.dart';
 import 'discord_rpc_service.dart';
@@ -62,6 +63,7 @@ class DesktopIntegrationCoordinator {
   StreamSubscription<PlaybackState>? _playbackSub;
   bool _wakeLockEnabled = false;
   DiscordRpcConfig _discordConfig = const DiscordRpcConfig();
+  DiscordSessionInfo? _discordSession;
   Duration _lastPosition = Duration.zero;
   String? _lastTrackId;
   bool _lastPlaying = false;
@@ -102,6 +104,42 @@ class DesktopIntegrationCoordinator {
     final state = controller.state;
     await _wakeLock.setActive(wakeLockEnabled && state.playing);
     await _syncDiscord(state, force: true);
+  }
+
+  /// Derives Discord Rich Presence session info from the active listening session.
+  static DiscordSessionInfo? buildDiscordSessionInfo(
+    SharedSessionState state,
+    ServerConfig? activeServer,
+  ) {
+    final s = state.session;
+    if (s == null) return null;
+    final count = s.totalListenerCount;
+    if (count <= 1 && !s.isFederated) return null;
+    String? inviteUrl;
+    if (s.allowOthers && s.joinCode.isNotEmpty) {
+      final rawBase = (s.isFederated && s.remoteServer.isNotEmpty)
+          ? s.remoteServer
+          : (activeServer?.baseUrl ?? '');
+      final base = normalizeServerUrl(rawBase);
+      if (base.startsWith('https://')) {
+        inviteUrl = '$base/session/${Uri.encodeComponent(s.joinCode)}';
+      }
+    }
+    return DiscordSessionInfo(
+      sessionId: s.id,
+      listenerCount: count,
+      isFederated: s.isFederated,
+      inviteUrl: inviteUrl,
+      remoteServerHost: s.remoteServerHost,
+    );
+  }
+
+  /// Updates the active listening session info and refreshes Discord Rich Presence.
+  Future<void> updateSession(DiscordSessionInfo? session) async {
+    if (_discordSession == session) return;
+    _discordSession = session;
+    if (!_enabled || _disposed) return;
+    await _syncDiscord(controller.state, force: true);
   }
 
   MprisCommandHandlers _buildMprisHandlers() {
@@ -250,6 +288,7 @@ class DesktopIntegrationCoordinator {
       position: current.position,
       duration: current.duration,
       artUrl: resolvedArt,
+      session: _discordSession,
     );
   }
 

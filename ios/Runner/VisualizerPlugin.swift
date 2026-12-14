@@ -21,8 +21,8 @@ final class VisualizerPlugin: NSObject, FlutterStreamHandler {
 
   private static let ctrlChannelName = "kikite/visualizer_ctrl"
   private static let eventChannelName = "kikite/visualizer"
-  private static let fftSize = 1024
-  private static let log2n: vDSP_Length = 10
+  private static let fftSize = 512
+  private static let log2n: vDSP_Length = 9
   private static let bandCount = 24
   private static let minHz: Float = 40.0
   private static let maxHz: Float = 16000.0
@@ -237,7 +237,7 @@ final class VisualizerPlugin: NSObject, FlutterStreamHandler {
   private func startTimerIfNeeded() {
     guard timer == nil else { return }
     let t = DispatchSource.makeTimerSource(queue: analysisQueue)
-    t.schedule(deadline: .now() + .milliseconds(25), repeating: .milliseconds(25))
+    t.schedule(deadline: .now() + .milliseconds(16), repeating: .milliseconds(16), leeway: .milliseconds(2))
     t.setEventHandler { [weak self] in
       self?.emitFftBands()
     }

@@ -23,6 +23,10 @@ class ScrobbleTracker {
     seconds: 30,
   );
 
+  /// Returns true when [trackId] refers to a federated proxy track (`fed:...`)
+  /// which does not exist on the local peer server and must not be scrobbled locally.
+  static bool isFederatedTrackId(String trackId) => trackId.startsWith('fed:');
+
   /// Computes the submission threshold `min(duration / 2, 240s)`.
   static Duration thresholdFor(Duration duration) {
     if (duration <= Duration.zero) {
@@ -64,7 +68,7 @@ class ScrobbleTracker {
     required Duration position,
     Duration? wallDelta,
   }) {
-    if (_trackId.isEmpty || !playing) {
+    if (_trackId.isEmpty || isFederatedTrackId(_trackId) || !playing) {
       _lastReportedPosition = position;
       return const ScrobbleEvents();
     }

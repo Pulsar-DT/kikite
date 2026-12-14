@@ -363,4 +363,70 @@ void main() {
       ]);
     });
   });
+
+  group('Onzoku Server-Side Discord Presence API', () {
+    test('get, update, and delete discord-presence config', () async {
+      final calls = <String>[];
+      Map<String, dynamic>? lastPutBody;
+      final client = SubsonicClient(
+        _testServer,
+        httpClient: MockClient((req) async {
+          calls.add('${req.method} ${req.url.path}');
+          if (req.method == 'GET') {
+            return http.Response(
+              jsonEncode({
+                'enabled': true,
+                'hasToken': true,
+                'showSessionParty': true,
+                'status': 'connected',
+                'lastError': '',
+              }),
+              200,
+            );
+          }
+          if (req.method == 'PUT') {
+            lastPutBody = jsonDecode(req.body) as Map<String, dynamic>;
+            return http.Response(
+              jsonEncode({
+                'enabled': lastPutBody!['enabled'] ?? true,
+                'hasToken': lastPutBody!['clearToken'] == true ? false : true,
+                'showSessionParty': lastPutBody!['showSessionParty'] ?? true,
+                'status': 'idle',
+                'lastError': '',
+              }),
+              200,
+            );
+          }
+          return http.Response(jsonEncode({'ok': true}), 200);
+        }),
+      );
+
+      final initial = await client.getOnzokuDiscordPresence();
+      expect(initial.enabled, isTrue);
+      expect(initial.hasToken, isTrue);
+      expect(initial.showSessionParty, isTrue);
+      expect(initial.status, 'connected');
+      expect(initial.lastError, isEmpty);
+
+      final updated = await client.updateOnzokuDiscordPresence(
+        enabled: true,
+        token: 'secret-token',
+        showSessionParty: false,
+      );
+      expect(lastPutBody, {
+        'enabled': true,
+        'token': 'secret-token',
+        'showSessionParty': false,
+      });
+      expect(updated.showSessionParty, isFalse);
+      expect(updated.status, 'idle');
+
+      await client.deleteOnzokuDiscordPresence();
+      expect(calls, [
+        'GET /rest/onzoku/user/discord-presence',
+        'PUT /rest/onzoku/user/discord-presence',
+        'DELETE /rest/onzoku/user/discord-presence',
+      ]);
+    });
+  });
 }

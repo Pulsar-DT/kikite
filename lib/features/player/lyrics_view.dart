@@ -309,6 +309,9 @@ class _LyricsViewState extends ConsumerState<LyricsView>
   bool _wasPlaying = false;
 
   final List<ValueNotifier<LineTickState?>> _pendingDisposeNotifiers = [];
+  bool _refetchConfirmArmed = false;
+  bool _refetchingLyrics = false;
+  Timer? _refetchConfirmTimer;
 
   @override
   void initState() {
@@ -320,6 +323,7 @@ class _LyricsViewState extends ConsumerState<LyricsView>
   void dispose() {
     _ticker.dispose();
     _scrollResumeTimer?.cancel();
+    _refetchConfirmTimer?.cancel();
     _scrollCtrl.dispose();
     for (final n in _lineNotifiers.values) {
       n.dispose();
@@ -498,6 +502,44 @@ class _LyricsViewState extends ConsumerState<LyricsView>
     );
   }
 
+  Future<void> _onTapInlineRefetch(String trackId) async {
+    if (_refetchingLyrics) return;
+    if (!_refetchConfirmArmed) {
+      AppHaptics.selection();
+      _refetchConfirmTimer?.cancel();
+      setState(() => _refetchConfirmArmed = true);
+      _refetchConfirmTimer = Timer(const Duration(seconds: 4), () {
+        if (mounted && _refetchConfirmArmed) {
+          setState(() => _refetchConfirmArmed = false);
+        }
+      });
+      return;
+    }
+    _refetchConfirmTimer?.cancel();
+    final client = ref.read(subsonicClientProvider);
+    final srv = ref.read(activeServerProvider);
+    if (client == null || srv == null || !srv.isOnzoku) return;
+    AppHaptics.light();
+    setState(() {
+      _refetchConfirmArmed = false;
+      _refetchingLyrics = true;
+    });
+    try {
+      await client.refetchOnzokuLyrics(trackId);
+      ref
+          .read(serverCacheProvider)
+          .invalidatePrefix(srv.id, 'lyrics::$trackId::');
+      ref.invalidate(trackLyricsProvider(trackId));
+      _clearLyricsCache();
+    } catch (_) {
+      // Leave existing lyrics visible on transient error.
+    } finally {
+      if (mounted) {
+        setState(() => _refetchingLyrics = false);
+      }
+    }
+  }
+
   Future<void> _seekToMs(int ms) async {
     AppHaptics.selection();
     final ctrl = ref.read(playbackControllerProvider);
@@ -551,6 +593,10 @@ class _LyricsViewState extends ConsumerState<LyricsView>
       _clearLineNotifiers();
       _scrollResumeTimer?.cancel();
       _scrollResumeTimer = null;
+      _refetchConfirmTimer?.cancel();
+      _refetchConfirmTimer = null;
+      _refetchConfirmArmed = false;
+      _refetchingLyrics = false;
       _autoScroll = true;
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (!mounted) return;
@@ -713,17 +759,92 @@ class _LyricsViewState extends ConsumerState<LyricsView>
                       ),
                     ),
                   ),
-                if (sourceLabel.isNotEmpty)
+                if (sourceLabel.isNotEmpty ||
+                    (ref.watch(activeServerProvider)?.isOnzoku == true &&
+                        !track.id.startsWith('fed:')))
                   Padding(
                     padding: const EdgeInsets.only(top: 28, bottom: 16),
-                    child: Text(
-                      'Provided by $sourceLabel',
-                      style: TextStyle(
-                        fontSize: footerFontSize.clamp(12.0, 22.0),
-                        fontWeight: FontWeight.w500,
-                        height: 1.4,
-                        color: c.text.withValues(alpha: 0.34),
-                      ),
+                    child: Wrap(
+                      crossAxisAlignment: WrapCrossAlignment.center,
+                      spacing: 10,
+                      runSpacing: 6,
+                      children: [
+                        if (sourceLabel.isNotEmpty)
+                          Text(
+                            'Provided by $sourceLabel',
+                            style: TextStyle(
+                              fontSize: footerFontSize.clamp(12.0, 22.0),
+                              fontWeight: FontWeight.w500,
+                              height: 1.4,
+                              color: c.text.withValues(alpha: 0.34),
+                            ),
+                          ),
+                        if (ref.watch(activeServerProvider)?.isOnzoku == true &&
+                            !track.id.startsWith('fed:'))
+                          InkWell(
+                            borderRadius: BorderRadius.circular(999),
+                            onTap: _refetchingLyrics
+                                ? null
+                                : () => unawaited(_onTapInlineRefetch(track.id)),
+                            child: AnimatedContainer(
+                              duration: const Duration(milliseconds: 160),
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 9,
+                                vertical: 4,
+                              ),
+                              decoration: BoxDecoration(
+                                color: _refetchConfirmArmed
+                                    ? c.accent.withValues(alpha: 0.16)
+                                    : c.text.withValues(alpha: 0.06),
+                                borderRadius: BorderRadius.circular(999),
+                                border: Border.all(
+                                  color: _refetchConfirmArmed
+                                      ? c.accent.withValues(alpha: 0.5)
+                                      : c.text.withValues(alpha: 0.12),
+                                ),
+                              ),
+                              child: Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  if (_refetchingLyrics)
+                                    SizedBox(
+                                      width: 11,
+                                      height: 11,
+                                      child: CircularProgressIndicator(
+                                        strokeWidth: 1.6,
+                                        color: c.accent,
+                                      ),
+                                    )
+                                  else
+                                    Icon(
+                                      LucideIcons.refreshCw,
+                                      size: 11.5,
+                                      color: _refetchConfirmArmed
+                                          ? c.accent
+                                          : c.text.withValues(alpha: 0.48),
+                                    ),
+                                  const SizedBox(width: 5),
+                                  Text(
+                                    _refetchingLyrics
+                                        ? 'Re-fetching...'
+                                        : _refetchConfirmArmed
+                                        ? 'Tap again to re-fetch'
+                                        : 'Re-fetch',
+                                    style: TextStyle(
+                                      fontSize: 11.5,
+                                      fontWeight: _refetchConfirmArmed
+                                          ? FontWeight.w600
+                                          : FontWeight.w500,
+                                      color: _refetchConfirmArmed
+                                          ? c.accent
+                                          : c.text.withValues(alpha: 0.48),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ),
+                      ],
                     ),
                   ),
               ],

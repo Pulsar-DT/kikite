@@ -29,6 +29,7 @@ class AdminUsersTab extends StatefulWidget {
     required this.libraries,
     required this.currentUsername,
     required this.onRefresh,
+    this.onCurrentUserRenamed,
   });
 
   final SubsonicClient client;
@@ -36,6 +37,7 @@ class AdminUsersTab extends StatefulWidget {
   final List<OnzokuLibraryItem> libraries;
   final String currentUsername;
   final Future<void> Function() onRefresh;
+  final Future<void> Function(String newUsername)? onCurrentUserRenamed;
 
   @override
   State<AdminUsersTab> createState() => _AdminUsersTabState();
@@ -46,6 +48,7 @@ class _AdminUsersTabState extends State<AdminUsersTab> {
   bool _busy = false;
 
   Future<void> _openUserDialog([SubsonicUser? existing]) async {
+    final isOnzoku = widget.client.server.isOnzoku;
     final userCtrl = TextEditingController(text: existing?.username ?? '');
     final passCtrl = TextEditingController();
     final emailCtrl = TextEditingController(text: existing?.email ?? '');
@@ -83,7 +86,7 @@ class _AdminUsersTabState extends State<AdminUsersTab> {
                 children: [
                   TextField(
                     controller: userCtrl,
-                    enabled: existing == null,
+                    enabled: existing == null || isOnzoku,
                     decoration: const InputDecoration(labelText: 'Username'),
                   ),
                   const SizedBox(height: 10),
@@ -178,10 +181,12 @@ class _AdminUsersTabState extends State<AdminUsersTab> {
     final password = passCtrl.text;
     final email = emailCtrl.text.trim();
     final maxBitRate = int.tryParse(bitRateCtrl.text.trim());
-    userCtrl.dispose();
-    passCtrl.dispose();
-    emailCtrl.dispose();
-    bitRateCtrl.dispose();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      userCtrl.dispose();
+      passCtrl.dispose();
+      emailCtrl.dispose();
+      bitRateCtrl.dispose();
+    });
 
     if (saved != true || username.isEmpty) return;
     if (existing == null && password.isEmpty) {
@@ -203,14 +208,19 @@ class _AdminUsersTabState extends State<AdminUsersTab> {
           musicFolderIds: selectedFolders.toList(),
         );
       } else {
+        final renamed = username != existing.username;
         await widget.client.updateUser(
           username: existing.username,
+          newUsername: renamed ? username : null,
           password: password.isEmpty ? null : password,
           email: email,
           maxBitRate: maxBitRate ?? 0,
           roles: roles,
           musicFolderIds: selectedFolders.toList(),
         );
+        if (renamed && existing.username == widget.currentUsername) {
+          await widget.onCurrentUserRenamed?.call(username);
+        }
       }
       await widget.onRefresh();
     } catch (e) {

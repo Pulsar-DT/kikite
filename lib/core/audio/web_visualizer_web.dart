@@ -25,8 +25,8 @@ class WebAudioVisualizer {
 
   static const int _bandCount = 24;
   static const int _fftSize = 512;
-  static const double _smoothingTimeConstant = 0.35;
-  static const Duration _pollInterval = Duration(milliseconds: 25);
+  static const double _smoothingTimeConstant = 0.15;
+  static const Duration _pollInterval = Duration(milliseconds: 16);
 
   static final List<double> _zeroBands = List<double>.unmodifiable(
     List<double>.filled(_bandCount, 0.0),

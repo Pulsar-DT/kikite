@@ -39,7 +39,7 @@ enum _SettingsCategory {
     description: 'Manage connected servers, library scans, uploads, shares, and admin tools.',
     icon: LucideIcons.server,
     keywords:
-        'servers account url api token onzoku switch sign out logout shares links open kikite app native desktop admin scan upload',
+        'servers account url api token onzoku switch sign out logout shares links open kikite app native desktop admin scan upload discord presence gateway',
   ),
   appearance(
     label: 'Appearance',
@@ -654,8 +654,11 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
     final c = context.colors;
     final srv = srvState.activeServer;
 
-    return SettingsEditorialList(
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
+        SettingsEditorialList(
+          children: [
         SettingsActionRow(
           leading: ServerBrandIcon(
             isOnzoku: srv?.isOnzoku == true,
@@ -801,6 +804,9 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
               }
             },
           ),
+          ],
+        ),
+        if (srv != null && srv.isOnzoku) const _ServerDiscordPresenceSection(),
       ],
     );
   }
@@ -2633,5 +2639,331 @@ Future<void> _editSessionDeviceName(
   ctrl.dispose();
   if (saved != null) {
     await ref.read(settingsProvider.notifier).setSessionDeviceName(saved);
+  }
+}
+
+class _ServerDiscordPresenceSection extends ConsumerStatefulWidget {
+  const _ServerDiscordPresenceSection();
+
+  @override
+  ConsumerState<_ServerDiscordPresenceSection> createState() =>
+      _ServerDiscordPresenceSectionState();
+}
+
+class _ServerDiscordPresenceSectionState
+    extends ConsumerState<_ServerDiscordPresenceSection> {
+  final TextEditingController _tokenCtrl = TextEditingController();
+  OnzokuDiscordPresenceConfig? _config;
+  bool _loading = true;
+  bool _saving = false;
+  bool _obscureToken = true;
+  String? _loadError;
+  String? _loadedServerId;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) unawaited(_load());
+    });
+  }
+
+  @override
+  void dispose() {
+    _tokenCtrl.dispose();
+    super.dispose();
+  }
+
+  Future<void> _load() async {
+    final srv = ref.read(activeServerProvider);
+    final client = ref.read(subsonicClientProvider);
+    _loadedServerId = srv?.id;
+    if (srv == null || !srv.isOnzoku || client == null) {
+      if (mounted) {
+        setState(() {
+          _loading = false;
+          _config = null;
+        });
+      }
+      return;
+    }
+    if (mounted) {
+      setState(() {
+        _loading = true;
+        _loadError = null;
+      });
+    }
+    try {
+      final cfg = await client.getOnzokuDiscordPresence();
+      if (!mounted) return;
+      setState(() {
+        _config = cfg;
+        _loading = false;
+      });
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _loading = false;
+        _loadError = e is SubsonicException ? e.message : '$e';
+      });
+    }
+  }
+
+  Future<void> _update({
+    bool? enabled,
+    String? token,
+    bool clearToken = false,
+    bool? showSessionParty,
+  }) async {
+    final client = ref.read(subsonicClientProvider);
+    if (client == null || _saving) return;
+    setState(() {
+      _saving = true;
+      _loadError = null;
+    });
+    try {
+      final updated = await client.updateOnzokuDiscordPresence(
+        enabled: enabled,
+        token: token,
+        clearToken: clearToken,
+        showSessionParty: showSessionParty,
+      );
+      if (!mounted) return;
+      if (token != null) {
+        _tokenCtrl.clear();
+      }
+      setState(() {
+        _config = updated;
+        _saving = false;
+      });
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _saving = false;
+        _loadError = e is SubsonicException ? e.message : '$e';
+      });
+    }
+  }
+
+  Future<void> _removeToken() async {
+    final client = ref.read(subsonicClientProvider);
+    if (client == null || _saving) return;
+    setState(() {
+      _saving = true;
+      _loadError = null;
+    });
+    try {
+      await client.deleteOnzokuDiscordPresence();
+      if (!mounted) return;
+      _tokenCtrl.clear();
+      setState(() {
+        _config = OnzokuDiscordPresenceConfig(
+          enabled: false,
+          hasToken: false,
+          showSessionParty: _config?.showSessionParty ?? true,
+          status: 'disabled',
+        );
+        _saving = false;
+      });
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _saving = false;
+        _loadError = e is SubsonicException ? e.message : '$e';
+      });
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.colors;
+    final hPad = SettingsLayoutScope.rowHorizontalPadding(context);
+    final srv = ref.watch(activeServerProvider);
+    if (srv != null && srv.id != _loadedServerId) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) unawaited(_load());
+      });
+    }
+
+    final cfg = _config ?? const OnzokuDiscordPresenceConfig();
+    final statusLower = cfg.status.toLowerCase();
+    final (statusLabel, statusColor) = switch (statusLower) {
+      'connected' => ('Connected', c.ok),
+      'idle' => ('Idle', c.warn),
+      'error' => ('Error', c.err),
+      _ => ('Disabled', c.dim),
+    };
+
+    return SettingsEditorialList(
+      subheading: 'Server-side Discord Presence (All Devices)',
+      children: [
+        SettingsToggleRow(
+          key: const Key('settings-server-discord-enabled-switch'),
+          icon: LucideIcons.radio,
+          iconColor: cfg.enabled ? c.accent : c.dim,
+          title: 'Enable server-side Discord Presence',
+          subtitle:
+              'Updates your Discord status from Web, Mobile, and Desktop via Onzoku',
+          value: cfg.enabled,
+          onChanged: _loading || _saving
+              ? null
+              : (v) => unawaited(_update(enabled: v)),
+        ),
+        SettingsToggleRow(
+          key: const Key('settings-server-discord-party-switch'),
+          icon: LucideIcons.users,
+          iconColor: cfg.showSessionParty && cfg.enabled ? c.accent : c.dim,
+          title: 'Show Listen-Along party size',
+          subtitle:
+              'Include active Listening Session participant count in Discord',
+          value: cfg.showSessionParty,
+          onChanged: _loading || _saving
+              ? null
+              : (v) => unawaited(_update(showSessionParty: v)),
+        ),
+        Padding(
+          padding: EdgeInsets.symmetric(horizontal: hPad, vertical: 14),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  Container(
+                    width: 8,
+                    height: 8,
+                    decoration: BoxDecoration(
+                      color: _loading ? c.dim : statusColor,
+                      shape: BoxShape.circle,
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  Text(
+                    _loading ? 'Loading status…' : 'Status: $statusLabel',
+                    style: TextStyle(
+                      color: _loading ? c.dim : statusColor,
+                      fontSize: 12.5,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                  const SizedBox(width: 12),
+                  if (!_loading && cfg.hasToken)
+                    Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Icon(LucideIcons.shieldCheck, size: 14, color: c.ok),
+                        const SizedBox(width: 4),
+                        Text(
+                          'Token saved (encrypted)',
+                          style: TextStyle(
+                            color: c.ok,
+                            fontSize: 12,
+                            fontWeight: FontWeight.w500,
+                          ),
+                        ),
+                      ],
+                    ),
+                  const Spacer(),
+                  IconButton(
+                    tooltip: 'Refresh status',
+                    visualDensity: VisualDensity.compact,
+                    onPressed: _loading || _saving
+                        ? null
+                        : () => unawaited(_load()),
+                    icon: _loading || _saving
+                        ? const SizedBox(
+                            width: 14,
+                            height: 14,
+                            child: CircularProgressIndicator(strokeWidth: 2),
+                          )
+                        : Icon(LucideIcons.refreshCw, size: 15, color: c.dim),
+                  ),
+                ],
+              ),
+              if (cfg.lastError.isNotEmpty) ...[
+                const SizedBox(height: 6),
+                Text(
+                  cfg.lastError,
+                  style: TextStyle(color: c.err, fontSize: 12),
+                ),
+              ],
+              if (_loadError != null && _loadError!.isNotEmpty) ...[
+                const SizedBox(height: 6),
+                Text(
+                  _loadError!,
+                  style: TextStyle(color: c.err, fontSize: 12),
+                ),
+              ],
+              const SizedBox(height: 10),
+              Row(
+                children: [
+                  Expanded(
+                    child: TextField(
+                      key: const Key('settings-server-discord-token-field'),
+                      controller: _tokenCtrl,
+                      obscureText: _obscureToken,
+                      enabled: !_saving,
+                      autocorrect: false,
+                      enableSuggestions: false,
+                      decoration: InputDecoration(
+                        isDense: true,
+                        hintText: cfg.hasToken
+                            ? 'Enter new Discord user token to replace'
+                            : 'Paste Discord user token',
+                        suffixIcon: IconButton(
+                          tooltip: _obscureToken ? 'Show token' : 'Hide token',
+                          onPressed: () =>
+                              setState(() => _obscureToken = !_obscureToken),
+                          icon: Icon(
+                            _obscureToken
+                                ? LucideIcons.eye
+                                : LucideIcons.eyeOff,
+                            size: 16,
+                          ),
+                        ),
+                      ),
+                      onSubmitted: (val) {
+                        final trimmed = val.trim();
+                        if (trimmed.isNotEmpty) {
+                          unawaited(_update(token: trimmed));
+                        }
+                      },
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  FilledButton(
+                    onPressed: _saving
+                        ? null
+                        : () {
+                            final trimmed = _tokenCtrl.text.trim();
+                            if (trimmed.isEmpty) return;
+                            unawaited(_update(token: trimmed));
+                          },
+                    child: const Text('Save'),
+                  ),
+                  if (cfg.hasToken) ...[
+                    const SizedBox(width: 8),
+                    OutlinedButton(
+                      style: OutlinedButton.styleFrom(
+                        foregroundColor: c.err,
+                        side: BorderSide(color: c.err.withValues(alpha: 0.45)),
+                      ),
+                      onPressed: _saving ? null : () => unawaited(_removeToken()),
+                      child: const Text('Remove'),
+                    ),
+                  ],
+                ],
+              ),
+              const SizedBox(height: 8),
+              Text(
+                'Updates your Discord profile from any device (Web, Mobile, Desktop) '
+                'using an unofficial Discord Gateway connection maintained by your '
+                'Onzoku server. Your token is stored encrypted at rest.',
+                style: TextStyle(color: c.dim, fontSize: 11.5, height: 1.35),
+              ),
+            ],
+          ),
+        ),
+      ],
+    );
   }
 }

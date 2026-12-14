@@ -225,6 +225,7 @@ class SharedSession {
     this.updatedAtMs = 0,
     this.remoteServer = '',
     this.isFederated = false,
+    this.remoteDeviceCount = 0,
   });
 
   final String id;
@@ -246,6 +247,17 @@ class SharedSession {
   final int updatedAtMs;
   final String remoteServer;
   final bool isFederated;
+  final int remoteDeviceCount;
+
+  /// Total active listeners across local devices and (when federated) remote host devices.
+  int get totalListenerCount =>
+      devices.length + (isFederated ? remoteDeviceCount : 0);
+
+  /// Parsed host (and non-default port) of [remoteServer], or `null` when absent.
+  String? get remoteServerHost {
+    final host = remoteHost;
+    return host.isEmpty ? null : host;
+  }
 
   /// Human-readable host (and non-default port) of [remoteServer] for UI subtitles.
   String get remoteHost {
@@ -316,8 +328,32 @@ class SharedSession {
       updatedAtMs: _asInt(json['updatedAtMs']),
       remoteServer: _asString(json['remoteServer']),
       isFederated: json['isFederated'] == true,
+      remoteDeviceCount: _asInt(json['remoteDeviceCount']),
     );
   }
+
+  Map<String, dynamic> toJson() => {
+    'id': id,
+    'name': name,
+    'ownerUsername': ownerUsername,
+    'joinCode': joinCode,
+    'allowOthers': allowOthers,
+    'guestAccess': guestAccess.wireValue,
+    'revision': revision,
+    'queue': queue,
+    'currentIndex': currentIndex,
+    'playing': playing,
+    'positionMs': positionMs,
+    'positionUpdatedAtMs': positionUpdatedAtMs,
+    'shuffle': shuffle,
+    'repeatMode': repeatMode,
+    'devices': [for (final d in devices) d.toJson()],
+    'createdAtMs': createdAtMs,
+    'updatedAtMs': updatedAtMs,
+    'remoteServer': remoteServer,
+    'isFederated': isFederated,
+    'remoteDeviceCount': remoteDeviceCount,
+  };
 
   SharedSession copyWith({
     String? id,
@@ -339,6 +375,7 @@ class SharedSession {
     int? updatedAtMs,
     String? remoteServer,
     bool? isFederated,
+    int? remoteDeviceCount,
   }) => SharedSession(
     id: id ?? this.id,
     name: name ?? this.name,
@@ -359,6 +396,7 @@ class SharedSession {
     updatedAtMs: updatedAtMs ?? this.updatedAtMs,
     remoteServer: remoteServer ?? this.remoteServer,
     isFederated: isFederated ?? this.isFederated,
+    remoteDeviceCount: remoteDeviceCount ?? this.remoteDeviceCount,
   );
 
   @override
@@ -382,6 +420,7 @@ class SharedSession {
         other.updatedAtMs == updatedAtMs &&
         other.remoteServer == remoteServer &&
         other.isFederated == isFederated &&
+        other.remoteDeviceCount == remoteDeviceCount &&
         listEquals(other.queue, queue) &&
         listEquals(other.devices, devices);
   }
@@ -407,6 +446,7 @@ class SharedSession {
     updatedAtMs,
     remoteServer,
     isFederated,
+    remoteDeviceCount,
   );
 }
 
