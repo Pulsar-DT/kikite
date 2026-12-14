@@ -137,6 +137,9 @@ class _ExpandedPlayerOverlayState extends ConsumerState<ExpandedPlayerOverlay> {
     final playbackSpeed = ref.watch(
       playbackProvider.select((s) => s.playbackSpeed),
     );
+    final isSpeedLocked = ref.watch(
+      playbackProvider.select((s) => s.isPlaybackSpeedLockedBySession),
+    );
     final paletteAsync = ref.watch(playerAmbiencePaletteProvider);
     final palette =
         paletteAsync.asData?.value ?? AmbiencePalette(c.accent, c.elevated);
@@ -199,6 +202,7 @@ class _ExpandedPlayerOverlayState extends ConsumerState<ExpandedPlayerOverlay> {
                 showLyricsOptions: showLyricsOptions,
                 sleepTimerActive: sleepTimerActive,
                 playbackSpeed: playbackSpeed,
+                isSpeedLockedBySession: isSpeedLocked,
                 dynamicAccent: dynamicAccent,
                 onCollapse: () {
                   if (!isDockedSpecs &&
@@ -451,6 +455,7 @@ class _PlayerHeader extends ConsumerWidget {
     required this.showLyricsOptions,
     required this.sleepTimerActive,
     required this.playbackSpeed,
+    required this.isSpeedLockedBySession,
     required this.dynamicAccent,
     required this.onCollapse,
     required this.onToggleRightPanel,
@@ -469,6 +474,7 @@ class _PlayerHeader extends ConsumerWidget {
   final bool showLyricsOptions;
   final bool sleepTimerActive;
   final double playbackSpeed;
+  final bool isSpeedLockedBySession;
   final Color dynamicAccent;
   final VoidCallback onCollapse;
   final VoidCallback onToggleRightPanel;
@@ -697,6 +703,7 @@ class _PlayerHeader extends ConsumerWidget {
                         ),
                       _SpeedPillButton(
                         speed: playbackSpeed,
+                        lockedBySession: isSpeedLockedBySession,
                         accentColor: dynamicAccent,
                         onTap: onOpenSleepTimer,
                       ),
@@ -3855,6 +3862,7 @@ class _AmbientVisualizerBarState extends ConsumerState<_AmbientVisualizerBar>
   @override
   Widget build(BuildContext context) {
     final playing = ref.watch(playbackProvider.select((s) => s.playing));
+    ref.watch(activeServerProvider.select((s) => s?.isOnzoku));
     final ctrl = ref.read(playbackControllerProvider);
     _disableAnimations = MediaQuery.disableAnimationsOf(context);
     _bindVisualizer(ctrl);
@@ -4790,18 +4798,22 @@ class _SpeedPillButton extends StatelessWidget {
     required this.speed,
     required this.accentColor,
     required this.onTap,
+    this.lockedBySession = false,
   });
 
   final double speed;
   final Color accentColor;
   final VoidCallback onTap;
+  final bool lockedBySession;
 
   @override
   Widget build(BuildContext context) {
     final c = context.colors;
-    final isCustom = (speed - 1.0).abs() > 0.01;
+    final isCustom = !lockedBySession && (speed - 1.0).abs() > 0.01;
     return Tooltip(
-      message: 'Playback speed (${formatPlaybackSpeed(speed)})',
+      message: lockedBySession
+          ? 'Locked to 1.0× during multi-device session'
+          : 'Playback speed (${formatPlaybackSpeed(speed)})',
       child: Material(
         color: isCustom
             ? accentColor.withValues(alpha: 0.18)
@@ -4822,16 +4834,31 @@ class _SpeedPillButton extends StatelessWidget {
           },
           child: Padding(
             padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-            child: Text(
-              formatPlaybackSpeed(speed),
-              style: TextStyle(
-                fontSize: 11.5,
-                fontWeight: FontWeight.w700,
-                color: isCustom
-                    ? accentColor
-                    : c.text.withValues(alpha: 0.85),
-                fontFeatures: const [FontFeature.tabularFigures()],
-              ),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                if (lockedBySession) ...[
+                  Icon(
+                    LucideIcons.lock,
+                    size: 11,
+                    color: c.text.withValues(alpha: 0.65),
+                  ),
+                  const SizedBox(width: 4),
+                ],
+                Text(
+                  formatPlaybackSpeed(speed),
+                  style: TextStyle(
+                    fontSize: 11.5,
+                    fontWeight: FontWeight.w700,
+                    color: isCustom
+                        ? accentColor
+                        : c.text.withValues(
+                            alpha: lockedBySession ? 0.65 : 0.85,
+                          ),
+                    fontFeatures: const [FontFeature.tabularFigures()],
+                  ),
+                ),
+              ],
             ),
           ),
         ),
@@ -4950,13 +4977,15 @@ class _SleepAndSpeedSheet extends ConsumerWidget {
         (s) => (
           sleepTimer: s.sleepTimer,
           playbackSpeed: s.playbackSpeed,
+          isSpeedLocked: s.isPlaybackSpeedLockedBySession,
         ),
       ),
     );
     final ctrl = ref.read(playbackControllerProvider);
     final sleepTimer = pb.sleepTimer;
     final speed = pb.playbackSpeed;
-    final isCustomSpeed = (speed - 1.0).abs() > 0.01;
+    final isSpeedLocked = pb.isSpeedLocked;
+    final isCustomSpeed = !isSpeedLocked && (speed - 1.0).abs() > 0.01;
 
     return SafeArea(
       top: false,
@@ -5035,6 +5064,24 @@ class _SleepAndSpeedSheet extends ConsumerWidget {
                 ],
               ],
             ),
+            if (isSpeedLocked) ...[
+              const SizedBox(height: 6),
+              Row(
+                children: [
+                  Icon(LucideIcons.lock, size: 13, color: c.dim),
+                  const SizedBox(width: 6),
+                  Expanded(
+                    child: Text(
+                      'Locked to 1.0× during multi-device session',
+                      style: TextStyle(
+                        fontSize: 12,
+                        color: c.dim,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ],
             const SizedBox(height: 12),
             Wrap(
               spacing: 8,
@@ -5044,6 +5091,7 @@ class _SleepAndSpeedSheet extends ConsumerWidget {
                   _SheetOptionChip(
                     label: formatPlaybackSpeed(preset),
                     selected: (speed - preset).abs() < 0.01,
+                    enabled: !isSpeedLocked,
                     onTap: () {
                       AppHaptics.selection();
                       unawaited(ctrl.setPlaybackSpeed(preset));
@@ -5145,33 +5193,38 @@ class _SheetOptionChip extends StatelessWidget {
     required this.label,
     required this.selected,
     required this.onTap,
+    this.enabled = true,
   });
 
   final String label;
   final bool selected;
   final VoidCallback onTap;
+  final bool enabled;
 
   @override
   Widget build(BuildContext context) {
     final c = context.colors;
-    return Material(
-      color: selected ? c.accentDim : c.card,
-      shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(AppTokens.radiusMd),
-        side: BorderSide(color: selected ? c.accent : c.line),
-      ),
-      clipBehavior: Clip.antiAlias,
-      child: InkWell(
-        onTap: onTap,
-        child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 8),
-          child: Text(
-            label,
-            style: TextStyle(
-              fontSize: 12.5,
-              fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
-              color: selected ? c.accent : c.text,
-              fontFeatures: const [FontFeature.tabularFigures()],
+    return Opacity(
+      opacity: enabled ? 1.0 : 0.45,
+      child: Material(
+        color: selected ? c.accentDim : c.card,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(AppTokens.radiusMd),
+          side: BorderSide(color: selected ? c.accent : c.line),
+        ),
+        clipBehavior: Clip.antiAlias,
+        child: InkWell(
+          onTap: enabled ? onTap : null,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 8),
+            child: Text(
+              label,
+              style: TextStyle(
+                fontSize: 12.5,
+                fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
+                color: selected ? c.accent : c.text,
+                fontFeatures: const [FontFeature.tabularFigures()],
+              ),
             ),
           ),
         ),

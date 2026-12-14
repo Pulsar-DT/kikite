@@ -40,11 +40,13 @@ class WebAudioVisualizer {
   JSObject? _analyser;
   JSObject? _attachedElement;
   JSUint8Array? _freqBuffer;
+  JSFunction? _gestureResumeHandler;
   Timer? _timer;
   bool _enabled = false;
   bool _playing = false;
   bool _attachFailed = false;
   bool _disposed = false;
+  bool _gestureResumeHooked = false;
 
   bool get isAttached => _attachedElement != null && _analyser != null;
 
@@ -70,6 +72,9 @@ class WebAudioVisualizer {
       _onBands(_zeroBands);
       return;
     }
+    if (!isAttached) {
+      prepareMediaElements();
+    }
     if (playing) {
       _ensureAttachedAndStart();
     } else {
@@ -91,16 +96,22 @@ class WebAudioVisualizer {
   }
 
   void prepareMediaElements() {
-    if (_disposed || !_isServerCorsSafe()) return;
+    if (_disposed) return;
+    final serverCorsSafe = _isServerCorsSafe();
     for (final el in _mediaKitElements()) {
       final existingCors = (el['crossOrigin'] as JSString?)?.toDart ?? '';
-      if (existingCors.isEmpty) {
+      if (existingCors.isNotEmpty) continue;
+      final effectiveSrc = _effectiveSrcFor(el);
+      if (serverCorsSafe ||
+          effectiveSrc.isEmpty ||
+          _isSameOriginUrl(effectiveSrc)) {
         el['crossOrigin'] = 'anonymous'.toJS;
       }
     }
   }
 
   void detach() {
+    _removeGestureResumeHook();
     _attachedElement = null;
     _analyser = null;
     _audioCtx = null;
@@ -159,6 +170,48 @@ class WebAudioVisualizer {
     return result;
   }
 
+  String _effectiveSrcFor(JSObject el) {
+    final currentSrc = (el['currentSrc'] as JSString?)?.toDart.trim() ?? '';
+    if (currentSrc.isNotEmpty) return currentSrc;
+    final src = (el['src'] as JSString?)?.toDart.trim() ?? '';
+    if (src.isNotEmpty) return src;
+    try {
+      final sourceEl = el.callMethod<JSObject?>(
+        'querySelector'.toJS,
+        'source'.toJS,
+      );
+      if (sourceEl != null) {
+        final sourceSrc = (sourceEl['src'] as JSString?)?.toDart.trim() ?? '';
+        if (sourceSrc.isNotEmpty) return sourceSrc;
+      }
+    } catch (_) {
+      // Ignore DOM query errors on detached/mock elements.
+    }
+    return '';
+  }
+
+  bool _isSameOriginUrl(String effective) {
+    if (effective.startsWith('blob:') ||
+        effective.startsWith('data:') ||
+        effective.startsWith('/')) {
+      return true;
+    }
+    final loc = globalContext['location'] as JSObject?;
+    final origin = (loc?['origin'] as JSString?)?.toDart ?? '';
+    if (origin.isNotEmpty) {
+      final mediaUri = Uri.tryParse(effective);
+      final pageUri = Uri.tryParse(origin);
+      if (mediaUri != null &&
+          pageUri != null &&
+          mediaUri.scheme == pageUri.scheme &&
+          mediaUri.host == pageUri.host &&
+          mediaUri.port == pageUri.port) {
+        return true;
+      }
+    }
+    return false;
+  }
+
   ({JSObject? playing, JSObject? fallback}) _pickFromElements(
     List<JSObject> elements,
   ) {
@@ -167,9 +220,7 @@ class WebAudioVisualizer {
       // Skip hidden muted preloader elements.
       final muted = (el['muted'] as JSBoolean?)?.toDart ?? false;
       if (muted) continue;
-      final currentSrc = (el['currentSrc'] as JSString?)?.toDart ?? '';
-      final src = (el['src'] as JSString?)?.toDart ?? '';
-      final hasSrc = currentSrc.trim().isNotEmpty || src.trim().isNotEmpty;
+      final hasSrc = _effectiveSrcFor(el).isNotEmpty;
       final paused = (el['paused'] as JSBoolean?)?.toDart ?? true;
       if (hasSrc && !paused) {
         return (playing: el, fallback: fallback ?? el);
@@ -202,28 +253,9 @@ class WebAudioVisualizer {
   }
 
   bool _isElementCorsSafe(JSObject el) {
-    final currentSrc = (el['currentSrc'] as JSString?)?.toDart ?? '';
-    final src = (el['src'] as JSString?)?.toDart ?? '';
-    final effective = currentSrc.trim().isNotEmpty ? currentSrc.trim() : src.trim();
+    final effective = _effectiveSrcFor(el);
     if (effective.isEmpty) return _isServerCorsSafe();
-    if (effective.startsWith('blob:') ||
-        effective.startsWith('data:') ||
-        effective.startsWith('/')) {
-      return true;
-    }
-    final loc = globalContext['location'] as JSObject?;
-    final origin = (loc?['origin'] as JSString?)?.toDart ?? '';
-    if (origin.isNotEmpty) {
-      final mediaUri = Uri.tryParse(effective);
-      final pageUri = Uri.tryParse(origin);
-      if (mediaUri != null &&
-          pageUri != null &&
-          mediaUri.scheme == pageUri.scheme &&
-          mediaUri.host == pageUri.host &&
-          mediaUri.port == pageUri.port) {
-        return true;
-      }
-    }
+    if (_isSameOriginUrl(effective)) return true;
     return _isServerCorsSafe();
   }
 
@@ -311,7 +343,61 @@ class WebAudioVisualizer {
       } catch (_) {
         // Autoplay gesture policy may defer resume until user interaction.
       }
+      _installGestureResumeHook();
+    } else if (state == 'running') {
+      _removeGestureResumeHook();
     }
+  }
+
+  void _installGestureResumeHook() {
+    if (_disposed || _gestureResumeHooked) return;
+    final win = globalContext['window'] as JSObject?;
+    if (win == null) return;
+    _gestureResumeHooked = true;
+    final handler = (JSAny? _) {
+      _removeGestureResumeHook();
+      final ctx = _audioCtx;
+      if (ctx == null || _disposed) return;
+      try {
+        ctx.callMethod<JSAny?>('resume'.toJS);
+      } catch (_) {}
+    }.toJS;
+    _gestureResumeHandler = handler;
+    try {
+      win.callMethod<JSAny?>(
+        'addEventListener'.toJS,
+        'pointerdown'.toJS,
+        handler,
+      );
+      win.callMethod<JSAny?>(
+        'addEventListener'.toJS,
+        'keydown'.toJS,
+        handler,
+      );
+    } catch (_) {
+      _gestureResumeHooked = false;
+      _gestureResumeHandler = null;
+    }
+  }
+
+  void _removeGestureResumeHook() {
+    final handler = _gestureResumeHandler;
+    _gestureResumeHandler = null;
+    _gestureResumeHooked = false;
+    if (handler == null) return;
+    try {
+      final win = globalContext['window'] as JSObject?;
+      win?.callMethod<JSAny?>(
+        'removeEventListener'.toJS,
+        'pointerdown'.toJS,
+        handler,
+      );
+      win?.callMethod<JSAny?>(
+        'removeEventListener'.toJS,
+        'keydown'.toJS,
+        handler,
+      );
+    } catch (_) {}
   }
 
   void _poll() {
@@ -385,6 +471,7 @@ class WebAudioVisualizer {
   void dispose() {
     _disposed = true;
     _stopTimer();
+    _removeGestureResumeHook();
     _audioCtx = null;
     _analyser = null;
     _attachedElement = null;

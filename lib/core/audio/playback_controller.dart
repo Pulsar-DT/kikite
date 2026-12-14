@@ -35,6 +35,7 @@ class PlaybackState {
     this.buffer = Duration.zero,
     this.volume = 1.0,
     this.playbackSpeed = 1.0,
+    this.isPlaybackSpeedLockedBySession = false,
     this.effectiveQuality,
     this.measuredAudioBitrate,
     this.lastError,
@@ -52,6 +53,7 @@ class PlaybackState {
   final Duration buffer;
   final double volume;
   final double playbackSpeed;
+  final bool isPlaybackSpeedLockedBySession;
   final ResolvedQuality? effectiveQuality;
   final double? measuredAudioBitrate;
   final String? lastError;
@@ -77,6 +79,7 @@ class PlaybackState {
     Duration? buffer,
     double? volume,
     double? playbackSpeed,
+    bool? isPlaybackSpeedLockedBySession,
     ResolvedQuality? effectiveQuality,
     double? measuredAudioBitrate,
     String? lastError,
@@ -95,6 +98,8 @@ class PlaybackState {
     buffer: buffer ?? this.buffer,
     volume: volume ?? this.volume,
     playbackSpeed: playbackSpeed ?? this.playbackSpeed,
+    isPlaybackSpeedLockedBySession:
+        isPlaybackSpeedLockedBySession ?? this.isPlaybackSpeedLockedBySession,
     effectiveQuality: clearEffectiveQuality
         ? null
         : (effectiveQuality ?? this.effectiveQuality),
@@ -261,12 +266,49 @@ class PlaybackController {
     await _syncEffectiveVolumeMultiplierAsync();
   }
 
-  /// Current playback speed (`0.5`..`2.0`, default `1.0`).
+  /// User's chosen playback speed (`0.5`..`2.0`, default `1.0`), preserved
+  /// while multi-device shared sessions temporarily lock effective speed to `1.0x`.
+  double _userPlaybackSpeed = 1.0;
+
+  /// Effective playback speed (`0.5`..`2.0`, default `1.0`).
   double get playbackSpeed => _state.playbackSpeed;
+
+  /// True when an active multi-device shared session (`totalListenerCount > 1`)
+  /// locks playback speed to `1.0x`.
+  bool get isPlaybackSpeedLockedBySession =>
+      _state.isPlaybackSpeedLockedBySession;
+
+  bool get _shouldLockPlaybackSpeed =>
+      (_sharedSession?.state.session?.totalListenerCount ?? 0) > 1;
+
+  Future<void> _syncSessionPlaybackSpeedLock() async {
+    if (_disposed) return;
+    final shouldLock = _shouldLockPlaybackSpeed;
+    final targetSpeed = shouldLock ? 1.0 : _userPlaybackSpeed;
+    final stateChanged =
+        _state.isPlaybackSpeedLockedBySession != shouldLock ||
+        (_state.playbackSpeed - targetSpeed).abs() >= 1e-6;
+    if (stateChanged) {
+      _emit(
+        _state.copyWith(
+          playbackSpeed: targetSpeed,
+          isPlaybackSpeedLockedBySession: shouldLock,
+        ),
+      );
+      if (!_isCasting) {
+        await _player.setPlaybackSpeed(targetSpeed);
+      }
+    }
+  }
 
   /// Sets playback speed clamped to `0.5x`..`2.0x`.
   Future<void> setPlaybackSpeed(double speed) async {
     final clamped = speed.isFinite ? speed.clamp(0.5, 2.0) : 1.0;
+    if (_shouldLockPlaybackSpeed) {
+      await _syncSessionPlaybackSpeedLock();
+      return;
+    }
+    _userPlaybackSpeed = clamped;
     if ((clamped - _state.playbackSpeed).abs() < 1e-6) return;
     _logger?.info('[player] Playback speed -> ${clamped.toStringAsFixed(2)}x');
     _emit(_state.copyWith(playbackSpeed: clamped));
@@ -321,6 +363,7 @@ class PlaybackController {
   Timer? _stallWatchdogTimer;
   Duration _stallLastPos = Duration.zero;
   SharedSessionController? _sharedSession;
+  StreamSubscription<SharedSessionState>? _sharedSessionSub;
   bool _applyingSharedSession = false;
   Timer? _remoteSessionPosTimer;
   Timer? _sharedSessionDriftTimer;
@@ -340,6 +383,8 @@ class PlaybackController {
   /// session sync and remote-control mode.
   void attachSharedSession(SharedSessionController? session) {
     if (identical(_sharedSession, session)) return;
+    unawaited(_sharedSessionSub?.cancel());
+    _sharedSessionSub = null;
     _sharedSession?.unbindPlaybackBridge();
     _remoteSessionPosTimer?.cancel();
     _remoteSessionPosTimer = null;
@@ -349,6 +394,12 @@ class PlaybackController {
       onApplyRemoteSession: _applySharedSessionState,
       onSessionLeft: _onSharedSessionLeft,
     );
+    if (session != null) {
+      _sharedSessionSub = session.stream.listen((_) {
+        unawaited(_syncSessionPlaybackSpeedLock());
+      });
+    }
+    unawaited(_syncSessionPlaybackSpeedLock());
   }
 
   static String _repeatModeToWire(RepeatMode mode) => switch (mode) {
@@ -2340,8 +2391,9 @@ class PlaybackController {
     await _player.setRepeatMode(_state.queue.repeatMode);
     await _syncReplayGain();
     await _player.setGapless(_getGaplessEnabled());
-    if ((_state.playbackSpeed - 1.0).abs() > 0.001) {
-      await _player.setPlaybackSpeed(_state.playbackSpeed);
+    final effectiveSpeed = _shouldLockPlaybackSpeed ? 1.0 : _userPlaybackSpeed;
+    if ((effectiveSpeed - 1.0).abs() > 0.001 || _shouldLockPlaybackSpeed) {
+      await _player.setPlaybackSpeed(effectiveSpeed);
     }
   }
 
@@ -3328,6 +3380,7 @@ class PlaybackController {
     _latestAppliedSessionRev = session.revision;
     _applyingSharedSession = true;
     try {
+      await _syncSessionPlaybackSpeedLock();
       final serverNow =
           _sharedSession?.currentEstimatedServerNowMs() ?? estimatedServerNowMs;
       final waitMs = session.startAtMs > 0 ? (session.startAtMs - serverNow) : 0;
@@ -3646,6 +3699,7 @@ class PlaybackController {
     if (!_player.playing && _state.playing) {
       _emit(_state.copyWith(playing: false));
     }
+    unawaited(_syncSessionPlaybackSpeedLock());
   }
 
   Future<void> dispose() async {
@@ -3654,6 +3708,8 @@ class PlaybackController {
     _remoteSessionPosTimer?.cancel();
     _remoteSessionPosTimer = null;
     _cancelSharedSessionDriftTimers();
+    await _sharedSessionSub?.cancel();
+    _sharedSessionSub = null;
     _sharedSession?.unbindPlaybackBridge();
     _sharedSession = null;
     if (kIsWeb) {

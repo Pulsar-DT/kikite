@@ -9,6 +9,7 @@ import 'package:kikite/app/providers.dart';
 import 'package:kikite/core/api/subsonic_client.dart';
 import 'package:kikite/core/api/subsonic_models.dart';
 import 'package:kikite/core/persistence/app_database.dart';
+import 'package:kikite/core/persistence/theme_bootstrap_cache.dart';
 import 'package:kikite/core/theme/app_theme.dart';
 import 'package:kikite/core/theme/tokens.dart';
 import 'package:kikite/features/admin/admin_users_keys_views.dart';
@@ -391,6 +392,147 @@ void main() {
           isTrue,
         );
         expect(remoteByUser['bob']?['appearance.theme'], 'dark');
+      },
+    );
+  });
+
+  group('Boot appearance cache & startup race prevention', () {
+    test(
+      'hydrates synchronously from initialBootAppearanceProvider and _load() with srv == null never clobbers boot theme',
+      () async {
+        final db = AppDatabase(NativeDatabase.memory());
+        addTearDown(db.close);
+        // Simulate migrated DB: scoped keys exist for Alice, no unscoped appearance.* keys.
+        await db.setSetting(kLegacyUserPrefsMigratedKey, 'true');
+        await db.setSetting(
+          scopedUserSettingKey(
+            _aliceServer.id,
+            _aliceServer.username,
+            'appearance.theme',
+          ),
+          'light',
+        );
+        await db.setSetting(
+          scopedUserSettingKey(
+            _aliceServer.id,
+            _aliceServer.username,
+            'appearance.accent',
+          ),
+          'pink',
+        );
+        await db.setSetting(
+          scopedUserSettingKey(
+            _aliceServer.id,
+            _aliceServer.username,
+            'appearance.ambience',
+          ),
+          'gradient',
+        );
+        await db.setSetting(
+          scopedUserSettingKey(
+            _aliceServer.id,
+            _aliceServer.username,
+            'player.expandedShowVisualizer',
+          ),
+          'true',
+        );
+
+        final activeServerCtrl = NotifierProvider<
+          _TestActiveServerNotifier,
+          ServerConfig?
+        >(() => _TestActiveServerNotifier(null));
+
+        final container = ProviderContainer(
+          overrides: [
+            appDatabaseProvider.overrideWithValue(db),
+            initialBootAppearanceProvider.overrideWithValue(
+              const BootAppearanceCache(
+                themeId: 'light',
+                accentId: 'pink',
+                ambienceId: 'gradient',
+                showVisualizer: true,
+              ),
+            ),
+            activeServerProvider.overrideWith(
+              (ref) => ref.watch(activeServerCtrl),
+            ),
+          ],
+        );
+        addTearDown(container.dispose);
+
+        // Frame 0 (synchronous, before _load() finishes): already hydrated!
+        final sub = container.listen(settingsProvider, (_, _) {});
+        addTearDown(sub.close);
+        final initial = sub.read();
+        expect(initial.themeMode, AppThemeMode.light);
+        expect(initial.accent, AppAccent.pink);
+        expect(initial.ambienceStyle, AmbienceStyle.gradient);
+        expect(initial.expandedShowVisualizer, isTrue);
+
+        // Let _load() complete while activeServerProvider is still null.
+        await Future<void>.delayed(const Duration(milliseconds: 40));
+        final afterNullLoad = container.read(settingsProvider);
+        expect(afterNullLoad.loaded, isTrue);
+        expect(afterNullLoad.themeMode, AppThemeMode.light);
+        expect(afterNullLoad.accent, AppAccent.pink);
+        expect(afterNullLoad.ambienceStyle, AmbienceStyle.gradient);
+        expect(afterNullLoad.expandedShowVisualizer, isTrue);
+
+        // Once ServersNotifier resolves activeServerProvider -> Alice loads and mirrors boot.* keys.
+        container.read(activeServerCtrl.notifier).setServer(_aliceServer);
+        await Future<void>.delayed(const Duration(milliseconds: 40));
+        final afterAlice = container.read(settingsProvider);
+        expect(afterAlice.themeMode, AppThemeMode.light);
+        expect(afterAlice.accent, AppAccent.pink);
+        expect(afterAlice.ambienceStyle, AmbienceStyle.gradient);
+        expect(afterAlice.expandedShowVisualizer, isTrue);
+
+        final allSettings = await db.loadAllSettings();
+        expect(allSettings['boot.theme'], 'light');
+        expect(allSettings['boot.accent'], 'pink');
+        expect(allSettings['boot.ambience'], 'gradient');
+        expect(allSettings['boot.showVisualizer'], 'true');
+      },
+    );
+
+    test(
+      'falls back to boot.* mirror keys in DB during _load() when srv == null and sync boot cache is empty',
+      () async {
+        final db = AppDatabase(NativeDatabase.memory());
+        addTearDown(db.close);
+        await db.setSetting(kLegacyUserPrefsMigratedKey, 'true');
+        await db.setSetting('boot.theme', 'amoled');
+        await db.setSetting('boot.accent', 'orange');
+        await db.setSetting('boot.ambience', 'none');
+        await db.setSetting('boot.showVisualizer', 'true');
+
+        final activeServerCtrl = NotifierProvider<
+          _TestActiveServerNotifier,
+          ServerConfig?
+        >(() => _TestActiveServerNotifier(null));
+
+        final container = ProviderContainer(
+          overrides: [
+            appDatabaseProvider.overrideWithValue(db),
+            initialBootAppearanceProvider.overrideWithValue(
+              const BootAppearanceCache(),
+            ),
+            activeServerProvider.overrideWith(
+              (ref) => ref.watch(activeServerCtrl),
+            ),
+          ],
+        );
+        addTearDown(container.dispose);
+
+        container.listen(settingsProvider, (_, _) {});
+        await Future<void>.delayed(const Duration(milliseconds: 40));
+
+        final loaded = container.read(settingsProvider);
+        expect(loaded.loaded, isTrue);
+        expect(loaded.themeMode, AppThemeMode.amoled);
+        expect(loaded.accent, AppAccent.orange);
+        expect(loaded.ambienceStyle, AmbienceStyle.none);
+        expect(loaded.expandedShowVisualizer, isTrue);
       },
     );
   });

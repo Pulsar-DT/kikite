@@ -32,8 +32,8 @@ class MediaKitPlayerService implements PlayerService {
       logWarn: _logWarn,
     );
     _logInfo('[media_kit] Player initialized (injected=$_injectedPlayer)');
-    if (kIsWeb && _isActiveServerCorsSafe()) {
-      _webVisualizer.prepareMediaElements();
+    if (kIsWeb) {
+      unawaited(_prepareWebMediaElements(_player));
     }
     _bindPlayer(_player);
     unawaited(_configureNetworkProperties(_player));
@@ -150,6 +150,14 @@ class MediaKitPlayerService implements PlayerService {
   bool _isActiveServerCorsSafe() {
     final srv = _getActiveServer?.call();
     return srv?.isOnzoku == true;
+  }
+
+  Future<void> _prepareWebMediaElements(Player target) async {
+    if (!kIsWeb) return;
+    try {
+      await target.platform?.waitForPlayerInitialization;
+    } catch (_) {}
+    _webVisualizer.prepareMediaElements();
   }
 
   void _logInfo(String message) {
@@ -488,8 +496,8 @@ class MediaKitPlayerService implements PlayerService {
         sources.map(_toMedia).toList(growable: false),
         index: safeIdx,
       );
-      if (kIsWeb && _isActiveServerCorsSafe()) {
-        _webVisualizer.prepareMediaElements();
+      if (kIsWeb) {
+        await _prepareWebMediaElements(_player);
       }
       await _player.open(playlist, play: play);
       if ((_playbackSpeed - 1.0).abs() > 0.001) {
@@ -716,8 +724,8 @@ class MediaKitPlayerService implements PlayerService {
         sources.map(_toMedia).toList(growable: false),
         index: safeIdx,
       );
-      if (kIsWeb && _isActiveServerCorsSafe()) {
-        _webVisualizer.prepareMediaElements();
+      if (kIsWeb) {
+        await _prepareWebMediaElements(standby);
       }
       await standby.open(playlist, play: false).timeout(const Duration(seconds: 15));
 

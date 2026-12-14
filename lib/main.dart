@@ -18,6 +18,8 @@ import 'core/audio/mobile_audio_player_service.dart';
 import 'core/desktop/desktop_shortcuts.dart';
 import 'core/desktop/window_controls.dart';
 import 'core/logging/global_error_hooks.dart';
+import 'core/persistence/app_database.dart';
+import 'core/persistence/theme_bootstrap_cache.dart';
 import 'core/routing/deep_link.dart';
 import 'core/theme/app_theme.dart';
 import 'core/theme/tokens.dart';
@@ -36,7 +38,47 @@ Future<void> main(List<String> args) async {
     MediaKitPlayerService.ensureInitialized();
   }
   PaintingBinding.instance.imageCache.maximumSizeBytes = 128 << 20;
-  final container = ProviderContainer();
+  AppDatabase? preloadedDb;
+  var preloadedBootCache = const BootAppearanceCache();
+  if (!kIsWeb) {
+    final db = AppDatabase();
+    preloadedDb = db;
+    try {
+      final map = await db
+          .loadAllSettings()
+          .timeout(const Duration(milliseconds: 300));
+      String? pick(String primary, String fallback) {
+        final a = (map[primary] ?? '').trim();
+        if (a.isNotEmpty) return a;
+        final b = (map[fallback] ?? '').trim();
+        return b.isEmpty ? null : b;
+      }
+
+      final rawViz = pick(
+        'boot.showVisualizer',
+        'player.expandedShowVisualizer',
+      );
+      preloadedBootCache = BootAppearanceCache(
+        themeId: pick('boot.theme', 'appearance.theme'),
+        accentId: pick('boot.accent', 'appearance.accent'),
+        ambienceId: pick('boot.ambience', 'appearance.ambience'),
+        showVisualizer: rawViz == null ? null : rawViz == 'true',
+      );
+    } catch (_) {
+      // Never stall startup if local SQLite read times out or fails.
+    }
+  }
+  final container = ProviderContainer(
+    overrides: [
+      if (preloadedDb != null) ...[
+        appDatabaseProvider.overrideWith((ref) {
+          ref.onDispose(preloadedDb!.close);
+          return preloadedDb;
+        }),
+        initialBootAppearanceProvider.overrideWithValue(preloadedBootCache),
+      ],
+    ],
+  );
   final logger = container.read(appLoggerProvider);
   attachLoggerErrorHooks(logger);
   final audioInitErr = MobileAudioPlayerService.lastInitError;

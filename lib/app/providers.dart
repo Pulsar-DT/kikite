@@ -34,6 +34,7 @@ import '../core/mobile/android_auto_service.dart';
 import '../core/mobile/carplay_service.dart';
 import '../core/mobile/mobile_wake_lock_service.dart';
 import '../core/persistence/app_database.dart';
+import '../core/persistence/theme_bootstrap_cache.dart';
 import '../core/platform/app_icon_service.dart';
 import '../core/sessions/shared_session_controller.dart';
 import '../core/theme/ambience.dart';
@@ -44,6 +45,10 @@ import '../core/web/web_settings.dart';
 /// Core singletons initialized before runApp or overridden in widget tests.
 final webSettingsProvider = Provider<WebRuntimeSettings>(
   (_) => loadWebRuntimeSettings(),
+);
+
+final initialBootAppearanceProvider = Provider<BootAppearanceCache>(
+  (ref) => readBootAppearanceSync(),
 );
 
 final appDatabaseProvider = Provider<AppDatabase>(
@@ -450,6 +455,11 @@ final userPreferencesClientFactoryProvider =
     );
 
 class SettingsNotifier extends Notifier<SettingsState> {
+  static const _kBootTheme = 'boot.theme';
+  static const _kBootAccent = 'boot.accent';
+  static const _kBootAmbience = 'boot.ambience';
+  static const _kBootShowVisualizer = 'boot.showVisualizer';
+
   static const _kTheme = 'appearance.theme';
   static const _kSessionDeviceId = 'sessions.deviceId';
   static const _kSessionDeviceName = 'sessions.deviceName';
@@ -545,6 +555,7 @@ class SettingsNotifier extends Notifier<SettingsState> {
 
   bool _hasLiveNetworkCondition = false;
   bool _hasUserVolume = false;
+  BootAppearanceCache _bootAppearance = const BootAppearanceCache();
   Timer? _syncPushTimer;
   int _scopeGeneration = 0;
   ({String id, String username})? _activeScope;
@@ -577,8 +588,15 @@ class SettingsNotifier extends Notifier<SettingsState> {
       _syncPushTimer = null;
     });
     ref.listen<ServerConfig?>(activeServerProvider, _handleActiveServerChanged);
+    final boot = ref.read(initialBootAppearanceProvider);
+    _bootAppearance = boot;
     unawaited(_load());
-    return const SettingsState();
+    return SettingsState(
+      themeMode: AppThemeMode.fromId(boot.themeId),
+      accent: AppAccent.fromId(boot.accentId),
+      ambienceStyle: AmbienceStyle.fromId(boot.ambienceId),
+      expandedShowVisualizer: boot.showVisualizer ?? false,
+    );
   }
 
   ServerConfig? _activeUserServer() {
@@ -655,8 +673,10 @@ class SettingsNotifier extends Notifier<SettingsState> {
 
   SettingsState _applyUserSettingsMap(
     SettingsState base,
-    Map<String, String> userMap,
-  ) {
+    Map<String, String> userMap, {
+    bool preserveAppearanceWhenUnset = false,
+    Map<String, String>? bootFallbackMap,
+  }) {
     final rgPreAmpRaw = double.tryParse(userMap[_kReplayGainPreAmp] ?? '') ?? 0.0;
     final crossfadeRaw =
         (int.tryParse(userMap[_kCrossfadeSeconds] ?? '') ?? 0).clamp(0, 12);
@@ -674,10 +694,53 @@ class SettingsNotifier extends Notifier<SettingsState> {
         double.tryParse(userMap[_kRightPanelWidth] ?? '') ?? 340.0;
     final rawExpandedLayout = (userMap[_kExpandedPlayerLayout] ?? '').trim();
     final rawExpandedTab = (userMap[_kExpandedDefaultPanelTab] ?? '').trim();
+
+    final bootTheme = (bootFallbackMap?[_kBootTheme] ?? '').trim();
+    final bootAccent = (bootFallbackMap?[_kBootAccent] ?? '').trim();
+    final bootAmbience = (bootFallbackMap?[_kBootAmbience] ?? '').trim();
+    final bootViz = (bootFallbackMap?[_kBootShowVisualizer] ?? '').trim();
+
+    final resolvedTheme = userMap.containsKey(_kTheme)
+        ? AppThemeMode.fromId(userMap[_kTheme])
+        : (preserveAppearanceWhenUnset
+              ? (_bootAppearance.themeId != null
+                    ? base.themeMode
+                    : (bootTheme.isNotEmpty
+                          ? AppThemeMode.fromId(bootTheme)
+                          : base.themeMode))
+              : AppThemeMode.fromId(null));
+    final resolvedAccent = userMap.containsKey(_kAccent)
+        ? AppAccent.fromId(userMap[_kAccent])
+        : (preserveAppearanceWhenUnset
+              ? (_bootAppearance.accentId != null
+                    ? base.accent
+                    : (bootAccent.isNotEmpty
+                          ? AppAccent.fromId(bootAccent)
+                          : base.accent))
+              : AppAccent.fromId(null));
+    final resolvedAmbience = userMap.containsKey(_kAmbience)
+        ? AmbienceStyle.fromId(userMap[_kAmbience])
+        : (preserveAppearanceWhenUnset
+              ? (_bootAppearance.ambienceId != null
+                    ? base.ambienceStyle
+                    : (bootAmbience.isNotEmpty
+                          ? AmbienceStyle.fromId(bootAmbience)
+                          : base.ambienceStyle))
+              : AmbienceStyle.fromId(null));
+    final resolvedShowVisualizer = userMap.containsKey(_kExpandedShowVisualizer)
+        ? userMap[_kExpandedShowVisualizer] == 'true'
+        : (preserveAppearanceWhenUnset
+              ? (_bootAppearance.showVisualizer != null
+                    ? base.expandedShowVisualizer
+                    : (bootViz.isNotEmpty
+                          ? bootViz == 'true'
+                          : base.expandedShowVisualizer))
+              : false);
+
     return base.copyWith(
-      themeMode: AppThemeMode.fromId(userMap[_kTheme]),
-      accent: AppAccent.fromId(userMap[_kAccent]),
-      ambienceStyle: AmbienceStyle.fromId(userMap[_kAmbience]),
+      themeMode: resolvedTheme,
+      accent: resolvedAccent,
+      ambienceStyle: resolvedAmbience,
       audioQuality: AudioQualityPreset.fromId(userMap[_kQuality]),
       replayGainMode: ReplayGainMode.fromId(userMap[_kReplayGain]),
       replayGainPreAmpDb: rgPreAmpRaw.isFinite
@@ -700,7 +763,7 @@ class SettingsNotifier extends Notifier<SettingsState> {
       expandedShowBottomBar: userMap[_kExpandedShowBottomBar] == 'true',
       expandedShowSidePanel: userMap[_kExpandedShowSidePanel] != 'false',
       expandedDefaultPanelTab: rawExpandedTab == 'queue' ? 'queue' : 'lyrics',
-      expandedShowVisualizer: userMap[_kExpandedShowVisualizer] == 'true',
+      expandedShowVisualizer: resolvedShowVisualizer,
     );
   }
 
@@ -796,8 +859,17 @@ class SettingsNotifier extends Notifier<SettingsState> {
     );
 
     state = gen == _scopeGeneration
-        ? _applyUserSettingsMap(deviceUpdated, userMap)
+        ? _applyUserSettingsMap(
+            deviceUpdated,
+            userMap,
+            preserveAppearanceWhenUnset: srv == null,
+            bootFallbackMap: map,
+          )
         : deviceUpdated;
+
+    if (gen == _scopeGeneration && srv != null) {
+      unawaited(_persistBootAppearance(state));
+    }
 
     unawaited(
       AppIconService.syncLauncherIcon(
@@ -843,6 +915,9 @@ class SettingsNotifier extends Notifier<SettingsState> {
       final userMap = await _resolveUserScopedMap(db, all, srv);
       if (!ref.mounted || gen != _scopeGeneration) return;
       state = _applyUserSettingsMap(state, userMap);
+      if (srv != null) {
+        unawaited(_persistBootAppearance(state));
+      }
       if (state.dynamicAppIcon) {
         unawaited(
           AppIconService.syncLauncherIcon(
@@ -974,6 +1049,7 @@ class SettingsNotifier extends Notifier<SettingsState> {
             }
           }
           state = _applyUserSettingsMap(state, mergedUserMap);
+          unawaited(_persistBootAppearance(state));
           if (state.dynamicAppIcon) {
             unawaited(
               AppIconService.syncLauncherIcon(
@@ -1014,6 +1090,27 @@ class SettingsNotifier extends Notifier<SettingsState> {
     }
   }
 
+  Future<void> _persistBootAppearance(SettingsState s) async {
+    writeBootAppearanceSync(
+      themeId: s.themeMode.id,
+      accentId: s.accent.id,
+      ambienceId: s.ambienceStyle.id,
+      showVisualizer: s.expandedShowVisualizer,
+    );
+    try {
+      final db = ref.read(appDatabaseProvider);
+      await db.setSetting(_kBootTheme, s.themeMode.id);
+      await db.setSetting(_kBootAccent, s.accent.id);
+      await db.setSetting(_kBootAmbience, s.ambienceStyle.id);
+      await db.setSetting(
+        _kBootShowVisualizer,
+        s.expandedShowVisualizer ? 'true' : 'false',
+      );
+    } catch (_) {
+      // Best-effort boot mirror persistence.
+    }
+  }
+
   Future<void> _persistUserSetting(String key, String value) async {
     final srv = _activeUserServer();
     final scoped = scopedUserSettingKey(srv?.id, srv?.username, key);
@@ -1026,11 +1123,13 @@ class SettingsNotifier extends Notifier<SettingsState> {
 
   Future<void> setTheme(AppThemeMode mode) async {
     state = state.copyWith(themeMode: mode);
+    await _persistBootAppearance(state);
     await _persistUserSetting(_kTheme, mode.id);
   }
 
   Future<void> setAccent(AppAccent accent) async {
     state = state.copyWith(accent: accent);
+    await _persistBootAppearance(state);
     await _persistUserSetting(_kAccent, accent.id);
     if (!ref.mounted) return;
     if (state.dynamicAppIcon) {
@@ -1050,6 +1149,7 @@ class SettingsNotifier extends Notifier<SettingsState> {
 
   Future<void> setAmbienceStyle(AmbienceStyle style) async {
     state = state.copyWith(ambienceStyle: style);
+    await _persistBootAppearance(state);
     await _persistUserSetting(_kAmbience, style.id);
   }
 
@@ -1459,6 +1559,7 @@ class SettingsNotifier extends Notifier<SettingsState> {
 
   Future<void> setExpandedShowVisualizer(bool v) async {
     state = state.copyWith(expandedShowVisualizer: v);
+    await _persistBootAppearance(state);
     await _persistUserSetting(_kExpandedShowVisualizer, v ? 'true' : 'false');
   }
 }

@@ -127,6 +127,8 @@ class _FakePlayerService implements PlayerService {
   Duration _duration = const Duration(seconds: 240);
   int _index = 0;
   double _volume = 1.0;
+  double playbackSpeed = 1.0;
+  final List<double> speedHistory = [];
   RepeatMode _repeatMode = RepeatMode.off;
   final List<Duration> seekHistory = [];
 
@@ -286,7 +288,10 @@ class _FakePlayerService implements PlayerService {
   @override
   Future<void> setCrossfadeMultiplier(double multiplier) async {}
   @override
-  Future<void> setPlaybackSpeed(double speed) async {}
+  Future<void> setPlaybackSpeed(double speed) async {
+    playbackSpeed = speed;
+    speedHistory.add(speed);
+  }
   @override
   Future<void> setVisualizerEnabled(bool enabled) async {}
   @override
@@ -1236,6 +1241,185 @@ void main() {
         expect(ctrl.lastMeasuredRttMs, 40);
 
         ctrl.dispose();
+        await sseController.close();
+        client.close();
+      },
+    );
+
+    test(
+      'locks playback speed to 1.0x when multi-device session has totalListenerCount > 1 and restores user speed on drop/leave',
+      () async {
+        final sseController = StreamController<SessionSseEvent>.broadcast();
+        final server = _onzokuServer();
+        final player = _FakePlayerService();
+
+        SharedSession buildSession({
+          required int revision,
+          required List<SessionDevice> devices,
+        }) => SharedSession(
+          id: 'sess-speed-lock',
+          name: 'Living Room',
+          ownerUsername: 'alice',
+          joinCode: 'SPD123',
+          allowOthers: true,
+          revision: revision,
+          queue: const ['t1', 't2'],
+          currentIndex: 0,
+          playing: true,
+          positionMs: 1000,
+          positionUpdatedAtMs: 1000000,
+          shuffle: false,
+          repeatMode: 'off',
+          devices: devices,
+          createdAtMs: 900000,
+          updatedAtMs: 1000000,
+        );
+
+        const localDev = SessionDevice(
+          deviceId: 'dev-local',
+          name: 'Linux Desktop',
+          platform: 'linux',
+          username: 'alice',
+          activeOutputId: 'auto',
+          isOutputActive: true,
+          volume: 1.0,
+          lastSeenMs: 1000000,
+        );
+        const peerDev = SessionDevice(
+          deviceId: 'dev-phone',
+          name: 'Phone',
+          platform: 'android',
+          username: 'bob',
+          activeOutputId: 'auto',
+          isOutputActive: true,
+          volume: 1.0,
+          lastSeenMs: 1000000,
+        );
+
+        final soloSession = buildSession(revision: 1, devices: const [localDev]);
+        final multiSession = buildSession(
+          revision: 2,
+          devices: const [localDev, peerDev],
+        );
+        final backToSoloSession = buildSession(
+          revision: 3,
+          devices: const [localDev],
+        );
+
+        final mockHttp = MockClient((req) async {
+          if (req.url.path.endsWith('/rest/onzoku/sessions/join')) {
+            return http.Response(
+              jsonEncode({
+                'session': _sessionToJson(soloSession),
+                'serverNowMs': 1000000,
+              }),
+              200,
+            );
+          }
+          if (req.url.path.endsWith('/rest/onzoku/sessions/leave')) {
+            return http.Response(jsonEncode({'ok': true}), 200);
+          }
+          return http.Response('{}', 404);
+        });
+
+        final client = SubsonicClient(server, httpClient: mockHttp);
+        final sessionCtrl = SharedSessionController(
+          getServer: () => server,
+          getClient: () => client,
+          isOnline: () => true,
+          getAudioOutputs: () => const [],
+          getActiveOutputId: () => 'auto',
+          deviceId: 'dev-local',
+          deviceName: 'Linux Desktop',
+          platform: 'linux',
+          nowMs: () => 1000000,
+          openEvents: (_, _, _) => sseController.stream,
+        );
+        sessionCtrl.cacheTracks(const [
+          Track(id: 't1', title: 'Track 1', duration: 240),
+          Track(id: 't2', title: 'Track 2', duration: 240),
+        ]);
+
+        final playback = PlaybackController(
+          player: player,
+          getServer: () => server,
+          getClient: () => client,
+          getQualityPreset: () => AudioQualityPreset.max,
+          getReplayGainMode: () => ReplayGainMode.off,
+          getGaplessEnabled: () => true,
+        );
+        playback.attachSharedSession(sessionCtrl);
+
+        // User chooses 1.5x speed before joining.
+        await playback.setPlaybackSpeed(1.5);
+        expect(playback.playbackSpeed, closeTo(1.5, 0.001));
+        expect(playback.isPlaybackSpeedLockedBySession, isFalse);
+        expect(player.playbackSpeed, closeTo(1.5, 0.001));
+
+        // Join solo session (totalListenerCount == 1): speed remains 1.5x.
+        final joined = await sessionCtrl.joinSession(joinCode: 'SPD123');
+        expect(joined, isTrue);
+        await Future<void>.delayed(const Duration(milliseconds: 25));
+        expect(playback.isPlaybackSpeedLockedBySession, isFalse);
+        expect(playback.playbackSpeed, closeTo(1.5, 0.001));
+        expect(player.playbackSpeed, closeTo(1.5, 0.001));
+
+        // Second device joins (totalListenerCount == 2): locked to 1.0x!
+        await sessionCtrl.handleSseEvent(
+          SessionSseEvent(
+            type: SessionSseEventType.state,
+            session: multiSession,
+            serverNowMs: 1000050,
+          ),
+        );
+        await Future<void>.delayed(const Duration(milliseconds: 25));
+        expect(playback.isPlaybackSpeedLockedBySession, isTrue);
+        expect(playback.playbackSpeed, closeTo(1.0, 0.001));
+        expect(player.playbackSpeed, closeTo(1.0, 0.001));
+
+        // Attempting to change speed while locked is ignored and does not clobber saved user speed.
+        await playback.setPlaybackSpeed(2.0);
+        expect(playback.isPlaybackSpeedLockedBySession, isTrue);
+        expect(playback.playbackSpeed, closeTo(1.0, 0.001));
+        expect(player.playbackSpeed, closeTo(1.0, 0.001));
+
+        // Peer leaves (totalListenerCount drops back to 1): restores saved 1.5x speed!
+        await sessionCtrl.handleSseEvent(
+          SessionSseEvent(
+            type: SessionSseEventType.state,
+            session: backToSoloSession,
+            serverNowMs: 1000100,
+          ),
+        );
+        await Future<void>.delayed(const Duration(milliseconds: 25));
+        expect(playback.isPlaybackSpeedLockedBySession, isFalse);
+        expect(playback.playbackSpeed, closeTo(1.5, 0.001));
+        expect(player.playbackSpeed, closeTo(1.5, 0.001));
+
+        // Peer re-joins (locked to 1.0x), then local device leaves session -> restores 1.5x!
+        await sessionCtrl.handleSseEvent(
+          SessionSseEvent(
+            type: SessionSseEventType.state,
+            session: buildSession(
+              revision: 4,
+              devices: const [localDev, peerDev],
+            ),
+            serverNowMs: 1000150,
+          ),
+        );
+        await Future<void>.delayed(const Duration(milliseconds: 25));
+        expect(playback.isPlaybackSpeedLockedBySession, isTrue);
+        expect(player.playbackSpeed, closeTo(1.0, 0.001));
+
+        await sessionCtrl.leaveSession();
+        await Future<void>.delayed(const Duration(milliseconds: 25));
+        expect(playback.isPlaybackSpeedLockedBySession, isFalse);
+        expect(playback.playbackSpeed, closeTo(1.5, 0.001));
+        expect(player.playbackSpeed, closeTo(1.5, 0.001));
+
+        await playback.dispose();
+        sessionCtrl.dispose();
+        await player.dispose();
         await sseController.close();
         client.close();
       },
