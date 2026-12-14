@@ -14,6 +14,7 @@ import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
 import androidx.core.view.WindowCompat
 import com.ryanheise.audioservice.AudioServiceActivity
+import com.ryanheise.audioservice.AudioServicePlugin
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
 import java.lang.ref.WeakReference
@@ -46,10 +47,15 @@ class MainActivity : AudioServiceActivity() {
     )
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        AudioServicePlugin.getFlutterEngine(this)
         super.onCreate(savedInstanceState)
         WindowCompat.setDecorFitsSystemWindows(window, false)
         enableHighRefreshRate()
     }
+
+    override fun getCachedEngineId(): String = AudioServicePlugin.getFlutterEngineId()
+
+    override fun shouldDestroyEngineWithHost(): Boolean = false
 
     private fun enableHighRefreshRate() {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M) return

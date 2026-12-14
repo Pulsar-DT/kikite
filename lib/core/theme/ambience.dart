@@ -4,6 +4,7 @@ import 'dart:math' as math;
 import 'dart:typed_data';
 import 'dart:ui' as ui;
 
+import 'package:flutter/foundation.dart' show debugPrint, kDebugMode;
 import 'package:material_ui/material_ui.dart';
 
 import 'tokens.dart';
@@ -212,7 +213,10 @@ class AmbienceExtractor {
       );
       _store(key, palette);
       return palette;
-    } catch (_) {
+    } catch (e) {
+      if (kDebugMode) {
+        debugPrint('AmbienceExtractor($key) failed: $e');
+      }
       return null;
     } finally {
       detach();

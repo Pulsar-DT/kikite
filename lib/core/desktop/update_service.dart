@@ -1110,10 +1110,75 @@ class AndroidShizukuStatus {
   const AndroidShizukuStatus({
     required this.available,
     required this.authorized,
+    this.shouldShowRationale = false,
+    this.version = -1,
   });
 
   final bool available;
   final bool authorized;
+  final bool shouldShowRationale;
+  final int version;
+
+  factory AndroidShizukuStatus.fromMap(Map<Object?, Object?>? raw) {
+    if (raw == null) {
+      return const AndroidShizukuStatus(available: false, authorized: false);
+    }
+    final rawVersion = raw['version'];
+    final version = rawVersion is num ? rawVersion.toInt() : -1;
+    return AndroidShizukuStatus(
+      available: raw['available'] == true,
+      authorized: raw['authorized'] == true,
+      shouldShowRationale: raw['shouldShowRationale'] == true,
+      version: version,
+    );
+  }
+}
+
+/// Outcome of requesting Shizuku permission on Android.
+@immutable
+class ShizukuPermissionRequestResult {
+  const ShizukuPermissionRequestResult({
+    required this.granted,
+    required this.status,
+    this.message = '',
+  });
+
+  final bool granted;
+  final String status;
+  final String message;
+
+  bool get isRationaleRequired => status == 'rationale_required';
+  bool get isTimeout => status == 'timeout';
+  bool get isDenied => status == 'denied';
+  bool get isUnavailable => status == 'unavailable';
+  bool get isError => status == 'error';
+
+  factory ShizukuPermissionRequestResult.fromRaw(Object? raw) {
+    if (raw is bool) {
+      return ShizukuPermissionRequestResult(
+        granted: raw,
+        status: raw ? 'granted' : 'denied',
+      );
+    }
+    if (raw is Map) {
+      final granted = raw['granted'] == true;
+      final rawStatus = raw['status']?.toString().trim() ?? '';
+      final status = rawStatus.isNotEmpty
+          ? rawStatus
+          : (granted ? 'granted' : 'denied');
+      final message = raw['message']?.toString().trim() ?? '';
+      return ShizukuPermissionRequestResult(
+        granted: granted,
+        status: status,
+        message: message,
+      );
+    }
+    return const ShizukuPermissionRequestResult(
+      granted: false,
+      status: 'error',
+      message: 'Unexpected Shizuku permission response.',
+    );
+  }
 }
 
 /// Result returned by Android's two-tier APK installer.
@@ -1137,21 +1202,22 @@ class AndroidUpdaterBridge {
       StreamController<AndroidShizukuStatus>.broadcast();
   static bool _handlerInstalled = false;
 
+  @visibleForTesting
+  static bool? isAndroidOverride;
+
+  static bool get _isAndroid =>
+      isAndroidOverride ?? (!kIsWeb && Platform.isAndroid);
+
   /// Broadcast stream of Shizuku binder availability/authorization updates
   /// pushed from Android when the Shizuku binder arrives or disconnects.
   static Stream<AndroidShizukuStatus> get shizukuStatusStream {
-    if (!kIsWeb && Platform.isAndroid && !_handlerInstalled) {
+    if (_isAndroid && !_handlerInstalled) {
       _handlerInstalled = true;
       _channel.setMethodCallHandler((call) async {
         if (call.method == 'onShizukuBinderChanged') {
           final args = call.arguments;
           if (args is Map) {
-            _shizukuController.add(
-              AndroidShizukuStatus(
-                available: args['available'] == true,
-                authorized: args['authorized'] == true,
-              ),
-            );
+            _shizukuController.add(AndroidShizukuStatus.fromMap(args));
           }
         }
       });
@@ -1160,27 +1226,46 @@ class AndroidUpdaterBridge {
   }
 
   static Future<AndroidShizukuStatus> getShizukuStatus() async {
-    if (kIsWeb || !Platform.isAndroid) {
+    if (!_isAndroid) {
       return const AndroidShizukuStatus(available: false, authorized: false);
     }
     try {
       final raw = await _channel.invokeMapMethod<String, dynamic>(
         'getShizukuStatus',
       );
-      return AndroidShizukuStatus(
-        available: raw?['available'] == true,
-        authorized: raw?['authorized'] == true,
-      );
+      return AndroidShizukuStatus.fromMap(raw);
     } catch (_) {
       return const AndroidShizukuStatus(available: false, authorized: false);
     }
   }
 
-  static Future<bool> requestShizukuPermission() async {
-    if (kIsWeb || !Platform.isAndroid) return false;
+  static Future<ShizukuPermissionRequestResult>
+  requestShizukuPermission() async {
+    if (!_isAndroid) {
+      return const ShizukuPermissionRequestResult(
+        granted: false,
+        status: 'unavailable',
+        message: 'Shizuku is only supported on Android.',
+      );
+    }
     try {
-      return await _channel.invokeMethod<bool>('requestShizukuPermission') ??
-          false;
+      final raw = await _channel.invokeMethod<dynamic>(
+        'requestShizukuPermission',
+      );
+      return ShizukuPermissionRequestResult.fromRaw(raw);
+    } catch (e) {
+      return ShizukuPermissionRequestResult(
+        granted: false,
+        status: 'error',
+        message: e.toString(),
+      );
+    }
+  }
+
+  static Future<bool> openShizukuApp() async {
+    if (!_isAndroid) return false;
+    try {
+      return await _channel.invokeMethod<bool>('openShizukuApp') ?? false;
     } catch (_) {
       return false;
     }
@@ -1190,7 +1275,7 @@ class AndroidUpdaterBridge {
     String apkPath, {
     bool preferShizuku = true,
   }) async {
-    if (kIsWeb || !Platform.isAndroid) {
+    if (!_isAndroid) {
       return const AndroidApkInstallResult(
         ok: false,
         method: 'error',
@@ -1220,7 +1305,7 @@ class AndroidUpdaterBridge {
   }
 
   static Future<bool> openExternalUrl(String url) async {
-    if (kIsWeb || !Platform.isAndroid) return false;
+    if (!_isAndroid) return false;
     try {
       return await _channel.invokeMethod<bool>(
             'openExternalUrl',

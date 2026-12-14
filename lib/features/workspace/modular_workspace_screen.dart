@@ -620,9 +620,13 @@ class _ModularWorkspaceScreenState
                 activeLayoutId: activePlayerLayoutId,
                 savedPresets: layoutState.savedPresets,
                 editMode: _editMode,
-                onBack: Navigator.of(context).canPop()
-                    ? () => Navigator.of(context).pop()
-                    : null,
+                onBack: () {
+                  if (Navigator.of(context).canPop()) {
+                    Navigator.of(context).pop();
+                  } else {
+                    context.go('/settings');
+                  }
+                },
                 onSelectPresetId: (id) {
                   AppHaptics.selection();
                   if (_activeTileId != null || _previewTile != null) {

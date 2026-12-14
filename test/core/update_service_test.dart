@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:crypto/crypto.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
@@ -634,6 +635,131 @@ deadbeef  too-short.zip
       } finally {
         await tmpDir.delete(recursive: true);
       }
+    });
+  });
+
+  group('AndroidUpdaterBridge (Shizuku)', () {
+    const channel = MethodChannel('kikite/android_updater');
+
+    setUp(() {
+      TestWidgetsFlutterBinding.ensureInitialized();
+      AndroidUpdaterBridge.isAndroidOverride = true;
+    });
+
+    tearDown(() {
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(channel, null);
+      AndroidUpdaterBridge.isAndroidOverride = null;
+    });
+
+    test('getShizukuStatus exposes shouldShowRationale and version', () async {
+      const defaults = AndroidShizukuStatus(available: true, authorized: false);
+      expect(defaults.shouldShowRationale, isFalse);
+      expect(defaults.version, -1);
+
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(channel, (call) async {
+            expect(call.method, 'getShizukuStatus');
+            return <String, Object?>{
+              'available': true,
+              'authorized': false,
+              'shouldShowRationale': true,
+              'version': 13,
+            };
+          });
+
+      final status = await AndroidUpdaterBridge.getShizukuStatus();
+      expect(status.available, isTrue);
+      expect(status.authorized, isFalse);
+      expect(status.shouldShowRationale, isTrue);
+      expect(status.version, 13);
+    });
+
+    test('requestShizukuPermission parses structured outcomes and legacy bool', () async {
+      Future<ShizukuPermissionRequestResult> invokeWith(
+        Future<Object?> Function(MethodCall call) handler,
+      ) async {
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+            .setMockMethodCallHandler(channel, handler);
+        return AndroidUpdaterBridge.requestShizukuPermission();
+      }
+
+      final granted = await invokeWith(
+        (_) async => <String, Object?>{
+          'granted': true,
+          'status': 'granted',
+          'message': 'Shizuku permission granted.',
+        },
+      );
+      expect(granted.granted, isTrue);
+      expect(granted.status, 'granted');
+      expect(granted.message, 'Shizuku permission granted.');
+
+      final rationale = await invokeWith(
+        (_) async => <String, Object?>{
+          'granted': false,
+          'status': 'rationale_required',
+          'message':
+              'Shizuku permission was previously denied. Open Shizuku → Authorized applications to allow Kikite.',
+        },
+      );
+      expect(rationale.granted, isFalse);
+      expect(rationale.isRationaleRequired, isTrue);
+      expect(rationale.message, contains('Authorized applications'));
+
+      final timeout = await invokeWith(
+        (_) async => <String, Object?>{
+          'granted': false,
+          'status': 'timeout',
+          'message': 'Shizuku permission prompt timed out.',
+        },
+      );
+      expect(timeout.granted, isFalse);
+      expect(timeout.isTimeout, isTrue);
+      expect(timeout.message, contains('timed out'));
+
+      final mapError = await invokeWith(
+        (_) async => <String, Object?>{
+          'granted': false,
+          'status': 'error',
+          'message': 'Binder failure',
+        },
+      );
+      expect(mapError.granted, isFalse);
+      expect(mapError.isError, isTrue);
+      expect(mapError.message, 'Binder failure');
+
+      final thrownError = await invokeWith(
+        (_) async => throw PlatformException(code: 'ERR', message: 'IPC failed'),
+      );
+      expect(thrownError.granted, isFalse);
+      expect(thrownError.isError, isTrue);
+      expect(thrownError.message, contains('IPC failed'));
+
+      final legacyTrue = await invokeWith((_) async => true);
+      expect(legacyTrue.granted, isTrue);
+      expect(legacyTrue.status, 'granted');
+
+      final legacyFalse = await invokeWith((_) async => false);
+      expect(legacyFalse.granted, isFalse);
+      expect(legacyFalse.isDenied, isTrue);
+    });
+
+    test('openShizukuApp invokes channel and handles success/failure', () async {
+      var callCount = 0;
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(channel, (call) async {
+            expect(call.method, 'openShizukuApp');
+            callCount++;
+            if (callCount == 1) return true;
+            if (callCount == 2) return false;
+            throw PlatformException(code: 'NO_ACTIVITY');
+          });
+
+      expect(await AndroidUpdaterBridge.openShizukuApp(), isTrue);
+      expect(await AndroidUpdaterBridge.openShizukuApp(), isFalse);
+      expect(await AndroidUpdaterBridge.openShizukuApp(), isFalse);
+      expect(callCount, 3);
     });
   });
 }

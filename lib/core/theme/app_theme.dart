@@ -63,6 +63,14 @@ ThemeData _buildAppThemeUncached(AppThemeMode mode, AppAccent accent) {
   return base.copyWith(
     dividerColor: c.line,
     cardColor: c.card,
+    // Avoid PredictiveBackPageTransitionsBuilder on Android, which can hijack
+    // back gestures for hidden ShellRoute pages behind ExpandedPlayerOverlay.
+    pageTransitionsTheme: PageTransitionsTheme(
+      builders: {
+        ...base.pageTransitionsTheme.builders,
+        TargetPlatform.android: const FadeForwardsPageTransitionsBuilder(),
+      },
+    ),
     textTheme: base.textTheme.copyWith(
       headlineMedium: TextStyle(
         fontFamily: 'Inter',

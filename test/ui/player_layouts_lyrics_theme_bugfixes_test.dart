@@ -6,11 +6,17 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:kikite/app/providers.dart';
 import 'package:kikite/app/router.dart';
+import 'package:kikite/core/api/subsonic_models.dart';
+import 'package:kikite/core/audio/playback_controller.dart';
+import 'package:kikite/core/audio/queue_engine.dart';
+import 'package:kikite/core/downloads/download_manager.dart';
+import 'package:kikite/core/mix/mix_engine.dart';
 import 'package:kikite/core/persistence/app_database.dart';
 import 'package:kikite/core/theme/ambience.dart';
 import 'package:kikite/core/theme/app_theme.dart';
 import 'package:kikite/core/theme/tokens.dart';
 import 'package:kikite/core/theme/widgets.dart';
+import 'package:kikite/features/home/home_screen.dart';
 import 'package:kikite/features/lyrics/lrc_editor_model.dart';
 import 'package:kikite/features/player/expanded_player_screen.dart';
 import 'package:kikite/features/player/player_widgets.dart';
@@ -50,6 +56,69 @@ Future<ui.Image> _makeSolidImage(int w, int h) async {
   final img = await picture.toImage(w, h);
   picture.dispose();
   return img;
+}
+
+class _StubAmbienceExtractor extends AmbienceExtractor {
+  _StubAmbienceExtractor(this._handler);
+
+  final Future<AmbiencePalette?> Function(
+    String key,
+    ImageProvider provider,
+    String? imageUrl,
+  )
+  _handler;
+
+  final List<String> keys = [];
+
+  @override
+  Future<AmbiencePalette?> extract(
+    String key,
+    ImageProvider provider, {
+    String? imageUrl,
+  }) {
+    keys.add(key);
+    return _handler(key, provider, imageUrl);
+  }
+}
+
+class _StaticPlaybackNotifier extends PlaybackNotifier {
+  _StaticPlaybackNotifier(this._state);
+  final PlaybackState _state;
+
+  @override
+  PlaybackState build() => _state;
+}
+
+class _StaticDownloadsNotifier extends DownloadsNotifier {
+  _StaticDownloadsNotifier(this._state);
+  final DownloadsState _state;
+
+  @override
+  DownloadsState build() => _state;
+}
+
+class _StaticHomeFeedNotifier extends HomeFeedNotifier {
+  _StaticHomeFeedNotifier(this._data);
+  final HomeFeedData _data;
+
+  @override
+  Future<HomeFeedData> build() async => _data;
+}
+
+class _StaticQuickPicksNotifier extends QuickPicksNotifier {
+  _StaticQuickPicksNotifier(this._picks);
+  final List<QuickPick> _picks;
+
+  @override
+  Future<List<QuickPick>> build() async => _picks;
+}
+
+class _StaticStarredNotifier extends StarredNotifier {
+  _StaticStarredNotifier(this._result);
+  final SearchResult _result;
+
+  @override
+  Future<SearchResult> build() async => _result;
 }
 
 void main() {
@@ -283,6 +352,264 @@ lines:
       expect(result, isNull);
       expect(extractor.cached('track-1'), isNull);
     });
+
+    test(
+      'playerAmbiencePaletteProvider falls back to network when local cover file fails',
+      () async {
+        const srv = ServerConfig(
+          id: 'srv-1',
+          name: 'Test Server',
+          baseUrl: 'https://music.example.com',
+          authMode: AuthMode.apiKey,
+          credential: 'secret-key',
+          isActive: true,
+        );
+        const track = Track(
+          id: 't-1',
+          title: 'Track One',
+          artist: 'Artist',
+          album: 'Album',
+          coverArt: 'cov-1',
+        );
+        const networkPalette = AmbiencePalette(
+          Color(0xFF112233),
+          Color(0xFF445566),
+        );
+        final extractor = _StubAmbienceExtractor((key, provider, imageUrl) async {
+          if (key.startsWith('file::')) {
+            expect(provider, isA<FileImage>());
+            return null;
+          }
+          expect(provider, isA<NetworkImage>());
+          return networkPalette;
+        });
+        addTearDown(extractor.dispose);
+
+        final downloads = DownloadsState.precomputed(
+          serverId: srv.id,
+          tracks: {
+            track.id: OfflineTrackEntry(
+              track: track,
+              status: DownloadTaskStatus.completed,
+              localPath: '/nonexistent/t-1.flac',
+              coverPath: '/nonexistent/deleted-cover.jpg',
+              lyricsJson: null,
+              qualityPreset: 'original',
+              format: 'flac',
+              bitRate: 0,
+              fileBytes: 1024,
+              bytesReceived: 1024,
+              totalBytes: 1024,
+              addedAt: DateTime(2026),
+              lastPlayedAt: DateTime(2026),
+              completedAt: DateTime(2026),
+            ),
+          },
+        );
+        final playbackState = PlaybackState(
+          queue: QueueState(
+            items: [const QueueItem(uid: 'u-1', track: track)],
+            currentIndex: 0,
+          ),
+        );
+
+        final container = ProviderContainer(
+          overrides: [
+            activeServerProvider.overrideWithValue(srv),
+            playbackProvider.overrideWith(
+              () => _StaticPlaybackNotifier(playbackState),
+            ),
+            downloadsProvider.overrideWith(
+              () => _StaticDownloadsNotifier(downloads),
+            ),
+            ambienceExtractorProvider.overrideWithValue(extractor),
+          ],
+        );
+        addTearDown(container.dispose);
+
+        final palette = await container.read(
+          playerAmbiencePaletteProvider.future,
+        );
+        expect(palette, same(networkPalette));
+        expect(extractor.keys.length, 2);
+        expect(extractor.keys.first, 'file::/nonexistent/deleted-cover.jpg');
+        expect(extractor.keys.last, contains('/rest/getCoverArt.view'));
+        expect(extractor.keys.last, contains('id=cov-1'));
+      },
+    );
+
+    test(
+      'playerAmbiencePaletteProvider resolves public share cover URI when no server is active',
+      () async {
+        const track = Track(
+          id: 't-share',
+          title: 'Shared Track',
+          artist: 'Artist',
+          album: 'Album',
+          coverArt: 'cov-share',
+        );
+        const sharePalette = AmbiencePalette(
+          Color(0xFF224466),
+          Color(0xFF664422),
+        );
+        final extractor = _StubAmbienceExtractor((key, provider, imageUrl) async {
+          expect(provider, isA<NetworkImage>());
+          return sharePalette;
+        });
+        addTearDown(extractor.dispose);
+
+        final playbackState = PlaybackState(
+          queue: QueueState(
+            items: [const QueueItem(uid: 'u-share', track: track)],
+            currentIndex: 0,
+          ),
+        );
+
+        final container = ProviderContainer(
+          overrides: [
+            activeServerProvider.overrideWithValue(null),
+            playbackProvider.overrideWith(
+              () => _StaticPlaybackNotifier(playbackState),
+            ),
+            downloadsProvider.overrideWith(
+              () => _StaticDownloadsNotifier(const DownloadsState()),
+            ),
+            ambienceExtractorProvider.overrideWithValue(extractor),
+          ],
+        );
+        addTearDown(container.dispose);
+
+        container.read(publicShareSessionProvider.notifier).setSession(
+          const PublicShareSession(
+            shareId: 'sh-42',
+            baseUrl: 'https://share.example.com',
+            password: 'pw',
+            trackIds: {'t-share'},
+          ),
+        );
+
+        final palette = await container.read(
+          playerAmbiencePaletteProvider.future,
+        );
+        expect(palette, same(sharePalette));
+        expect(extractor.keys.length, 1);
+        expect(extractor.keys.single, contains('/rest/publicCover.view'));
+        expect(extractor.keys.single, contains('share=sh-42'));
+        expect(extractor.keys.single, contains('id=cov-share'));
+        expect(extractor.keys.single, contains('pass=pw'));
+      },
+    );
+
+    testWidgets(
+      'HomeScreen hero slide ambience is not clobbered back to slide 0 on rebuild',
+      (tester) async {
+        final db = AppDatabase(NativeDatabase.memory());
+        addTearDown(db.close);
+        final fakeAudio = FakePlayerService();
+        addTearDown(fakeAudio.dispose);
+
+        const srv = ServerConfig(
+          id: 'srv-1',
+          name: 'Test Server',
+          baseUrl: 'https://music.example.com',
+          authMode: AuthMode.apiKey,
+          credential: 'secret-key',
+          isActive: true,
+        );
+        const track0 = Track(
+          id: 't-0',
+          title: 'Hero Zero',
+          artist: 'Artist 0',
+          album: 'Album 0',
+          coverArt: 'cov-0',
+        );
+        const track1 = Track(
+          id: 't-1',
+          title: 'Hero One',
+          artist: 'Artist 1',
+          album: 'Album 1',
+          coverArt: 'cov-1',
+        );
+        const palette0 = AmbiencePalette(Color(0xFF102030), Color(0xFF302010));
+        const palette1 = AmbiencePalette(Color(0xFFAA3355), Color(0xFF5533AA));
+        final slide1Completer = Completer<AmbiencePalette?>();
+
+        final extractor = _StubAmbienceExtractor((key, provider, imageUrl) {
+          if (key == 'srv-1:cov-0') return Future.value(palette0);
+          if (key == 'srv-1:cov-1') return slide1Completer.future;
+          return Future.value(null);
+        });
+        addTearDown(extractor.dispose);
+
+        final container = ProviderContainer(
+          overrides: [
+            appDatabaseProvider.overrideWithValue(db),
+            playerServiceProvider.overrideWithValue(fakeAudio),
+            activeServerProvider.overrideWithValue(srv),
+            homeFeedProvider.overrideWith(
+              () => _StaticHomeFeedNotifier(
+                const HomeFeedData(heroSongs: [track0, track1]),
+              ),
+            ),
+            quickPicksProvider.overrideWith(
+              () => _StaticQuickPicksNotifier(const []),
+            ),
+            starredProvider.overrideWith(
+              () => _StaticStarredNotifier(const SearchResult()),
+            ),
+            ambienceExtractorProvider.overrideWithValue(extractor),
+          ],
+        );
+        addTearDown(container.dispose);
+
+        final rebuildTick = ValueNotifier<int>(0);
+        addTearDown(rebuildTick.dispose);
+
+        await tester.pumpWidget(
+          UncontrolledProviderScope(
+            container: container,
+            child: MaterialApp(
+              theme: buildAppTheme(AppThemeMode.dark, AppAccent.purple),
+              home: MediaQuery(
+                data: const MediaQueryData(
+                  size: Size(800, 900),
+                  disableAnimations: true,
+                ),
+                child: Scaffold(
+                  body: ValueListenableBuilder<int>(
+                    valueListenable: rebuildTick,
+                    builder: (context, _, _) => const HomeScreen(),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        expect(container.read(ambiencePaletteProvider), same(palette0));
+        expect(extractor.keys, ['srv-1:cov-0']);
+
+        // Swipe hero carousel to slide 1.
+        await tester.drag(find.byType(PageView), const Offset(-600, 0));
+        await tester.pumpAndSettle();
+        expect(extractor.keys, ['srv-1:cov-0', 'srv-1:cov-1']);
+
+        // Trigger a rebuild of HomeScreen while slide 1 extraction is in flight.
+        rebuildTick.value++;
+        await tester.pump();
+        container.invalidate(quickPicksProvider);
+        await tester.pumpAndSettle();
+
+        // Slide 0 must NOT have been re-synced on rebuild.
+        expect(extractor.keys, ['srv-1:cov-0', 'srv-1:cov-1']);
+
+        // Completing slide 1's extraction must apply palette1 (not be dropped).
+        slide1Completer.complete(palette1);
+        await tester.pump();
+        expect(container.read(ambiencePaletteProvider), same(palette1));
+      },
+    );
   });
 
   group('Player & Router bugfixes', () {

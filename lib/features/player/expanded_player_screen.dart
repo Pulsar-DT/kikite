@@ -41,9 +41,38 @@ class _ExpandedPlayerOverlayState extends ConsumerState<ExpandedPlayerOverlay> {
   int? _compactSection; // null = cover, 0 = Queue, 1 = Lyrics
   late int _wideRightTab; // 0 = Queue, 1 = Lyrics
   final List<String> _swappedLayoutStack = <String>[];
+  bool _usesCompactSections = false;
   bool _controlsVisible = true;
   Timer? _inactivityTimer;
   final ValueNotifier<double> _dragOffsetY = ValueNotifier(0);
+
+  bool get _hasInternalBackState =>
+      _swappedLayoutStack.isNotEmpty ||
+      (_usesCompactSections && _compactSection != null);
+
+  bool _popInternalBackState({bool withHaptics = true}) {
+    if (_swappedLayoutStack.isNotEmpty) {
+      if (withHaptics) AppHaptics.selection();
+      setState(() {
+        _swappedLayoutStack.removeLast();
+        _compactSection = null;
+      });
+      return true;
+    }
+    if (_usesCompactSections && _compactSection != null) {
+      if (withHaptics) AppHaptics.selection();
+      setState(() => _compactSection = null);
+      return true;
+    }
+    return false;
+  }
+
+  Future<bool> _handleBackButtonPressed() async {
+    if (!mounted || ModalRoute.of(context)?.isCurrent != true) {
+      return false;
+    }
+    return _popInternalBackState();
+  }
 
   @override
   void initState() {
@@ -157,6 +186,12 @@ class _ExpandedPlayerOverlayState extends ConsumerState<ExpandedPlayerOverlay> {
     final topology = DisplayTopology.of(context);
     final width = topology.screenSize.width;
     final isWide = width >= 720;
+    final usesCompactSections =
+        !isModularLayout &&
+        !isDockedSpecs &&
+        !topology.isBookMode &&
+        (!isWide || topology.isTabletopMode);
+    _usesCompactSections = usesCompactSections;
     final chromeVisible = !fullscreen || _controlsVisible;
     final showLyricsOptions =
         (topology.isBookMode && _wideRightTab == 1) ||
@@ -212,7 +247,8 @@ class _ExpandedPlayerOverlayState extends ConsumerState<ExpandedPlayerOverlay> {
                 track: track,
                 fullscreen: fullscreen,
                 isWide: isWide && !topology.isTabletopMode,
-                compactSection: (isDockedSpecs || topology.isBookMode)
+                compactSection:
+                    (isModularLayout || isDockedSpecs || topology.isBookMode)
                     ? null
                     : _compactSection,
                 showRightPanel: showRightPanel,
@@ -222,15 +258,7 @@ class _ExpandedPlayerOverlayState extends ConsumerState<ExpandedPlayerOverlay> {
                 isSpeedLockedBySession: isSpeedLocked,
                 dynamicAccent: dynamicAccent,
                 onCollapse: () {
-                  if (_swappedLayoutStack.isNotEmpty) {
-                    setState(() => _swappedLayoutStack.removeLast());
-                    return;
-                  }
-                  if (!isDockedSpecs &&
-                      !topology.isBookMode &&
-                      _compactSection != null &&
-                      (!isWide || topology.isTabletopMode)) {
-                    setState(() => _compactSection = null);
+                  if (_popInternalBackState(withHaptics: false)) {
                     return;
                   }
                   ref.read(playerSurfaceProvider.notifier).collapseToMini();
@@ -246,7 +274,10 @@ class _ExpandedPlayerOverlayState extends ConsumerState<ExpandedPlayerOverlay> {
                     : '',
                 onReturnToPrimaryLayout: () {
                   AppHaptics.selection();
-                  setState(() => _swappedLayoutStack.clear());
+                  setState(() {
+                    _swappedLayoutStack.clear();
+                    _compactSection = null;
+                  });
                 },
                 onToggleRightPanel: () => unawaited(
                   ref
@@ -485,12 +516,12 @@ class _ExpandedPlayerOverlayState extends ConsumerState<ExpandedPlayerOverlay> {
             ),
           );
 
+    final hasInternalBackState = _hasInternalBackState;
     final Widget popHandledBody = PopScope(
-      canPop: _swappedLayoutStack.isEmpty,
+      canPop: !hasInternalBackState,
       onPopInvokedWithResult: (didPop, _) {
-        if (!didPop && _swappedLayoutStack.isNotEmpty) {
-          AppHaptics.selection();
-          setState(() => _swappedLayoutStack.removeLast());
+        if (!didPop) {
+          _popInternalBackState();
         }
       },
       child: MouseRegion(
@@ -527,17 +558,7 @@ class _ExpandedPlayerOverlayState extends ConsumerState<ExpandedPlayerOverlay> {
 
     if (Router.maybeOf(context)?.backButtonDispatcher != null) {
       return BackButtonListener(
-        onBackButtonPressed: () async {
-          if (!mounted || ModalRoute.of(context)?.isCurrent != true) {
-            return false;
-          }
-          if (_swappedLayoutStack.isNotEmpty) {
-            AppHaptics.selection();
-            setState(() => _swappedLayoutStack.removeLast());
-            return true;
-          }
-          return false;
-        },
+        onBackButtonPressed: _handleBackButtonPressed,
         child: popHandledBody,
       );
     }

@@ -4006,6 +4006,7 @@ final playbackProvider = NotifierProvider<PlaybackNotifier, PlaybackState>(
 
 Future<AmbiencePalette?> _extractTrackAmbience(Ref ref, Track track) async {
   final srv = ref.watch(activeServerProvider);
+  final share = ref.watch(publicShareSessionProvider);
   final coverId = track.coverArt.isNotEmpty
       ? track.coverArt
       : (track.albumId.isNotEmpty ? 'al-${track.albumId}' : '');
@@ -4013,22 +4014,44 @@ Future<AmbiencePalette?> _extractTrackAmbience(Ref ref, Track track) async {
   final localPath = ref.watch(
     downloadsProvider.select((d) => d.localCoverPathFor(localLookupKey)),
   );
+  final extractor = ref.read(ambienceExtractorProvider);
   if (!kIsWeb && localPath != null && localPath.isNotEmpty) {
     final localKey = 'file::$localPath';
-    return ref
-        .read(ambienceExtractorProvider)
-        .extract(localKey, FileImage(File(localPath)), imageUrl: localPath);
+    final localPalette = await extractor.extract(
+      localKey,
+      FileImage(File(localPath)),
+      imageUrl: localPath,
+    );
+    if (localPalette != null) return localPalette;
+    if (!ref.mounted) return null;
   }
-  if (coverId.isEmpty) return Future<AmbiencePalette?>.value(null);
+  if (coverId.isEmpty) return null;
   final isAbsoluteUrl =
       coverId.startsWith('http://') || coverId.startsWith('https://');
-  if (srv == null && !isAbsoluteUrl) {
-    return Future<AmbiencePalette?>.value(null);
+  Uri? uri;
+  if (isAbsoluteUrl) {
+    uri = buildCoverArtUri(null, coverId, size: 128);
+  } else if (usesPublicShareFor(srv, share, track.id)) {
+    uri = buildPublicShareCoverUri(
+      share!.baseUrl,
+      share.shareId,
+      coverId,
+      password: share.password,
+      size: 128,
+    );
+  } else if (srv != null) {
+    uri = buildCoverArtUri(srv, coverId, size: 128);
+  } else if (share != null) {
+    uri = buildPublicShareCoverUri(
+      share.baseUrl,
+      share.shareId,
+      coverId,
+      password: share.password,
+      size: 128,
+    );
   }
-  final uri = buildCoverArtUri(srv, coverId, size: 128);
-  if (uri == null) return Future<AmbiencePalette?>.value(null);
+  if (uri == null) return null;
   final url = uri.toString();
-  final extractor = ref.read(ambienceExtractorProvider);
   final first = await extractor.extract(url, NetworkImage(url), imageUrl: url);
   if (first != null) return first;
   if (!ref.mounted) return null;

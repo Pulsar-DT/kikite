@@ -2578,44 +2578,112 @@ class _AndroidShizukuStatusRow extends StatefulWidget {
       _AndroidShizukuStatusRowState();
 }
 
-class _AndroidShizukuStatusRowState extends State<_AndroidShizukuStatusRow> {
+class _AndroidShizukuStatusRowState extends State<_AndroidShizukuStatusRow>
+    with WidgetsBindingObserver {
   AndroidShizukuStatus? _status;
   bool _requesting = false;
+  bool _lastRequestFailed = false;
+  String? _feedbackMessage;
   StreamSubscription<AndroidShizukuStatus>? _shizukuSub;
 
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _shizukuSub = AndroidUpdaterBridge.shizukuStatusStream.listen((s) {
       if (!mounted) return;
-      setState(() => _status = s);
+      setState(() {
+        _status = s;
+        if (s.authorized || !s.available) {
+          _lastRequestFailed = false;
+          _feedbackMessage = null;
+        }
+      });
     });
     unawaited(_refresh());
   }
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     unawaited(_shizukuSub?.cancel());
     super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) {
+      unawaited(_refresh());
+    }
   }
 
   Future<void> _refresh() async {
     final s = await AndroidUpdaterBridge.getShizukuStatus();
     if (!mounted) return;
-    setState(() => _status = s);
+    setState(() {
+      _status = s;
+      if (s.authorized || !s.available) {
+        _lastRequestFailed = false;
+        _feedbackMessage = null;
+      }
+    });
+  }
+
+  String _messageForResult(ShizukuPermissionRequestResult result) {
+    if (result.isTimeout) {
+      return "Permission prompt didn't appear — open Shizuku → Authorized applications to allow Kikite.";
+    }
+    if (result.isRationaleRequired) {
+      return result.message.isNotEmpty
+          ? result.message
+          : 'Shizuku permission was previously denied — open Shizuku → Authorized applications to allow Kikite.';
+    }
+    if (result.isDenied) {
+      return 'Permission denied — open Shizuku → Authorized applications to allow Kikite.';
+    }
+    if (result.isUnavailable) {
+      return result.message.isNotEmpty
+          ? result.message
+          : 'Shizuku is not running.';
+    }
+    return result.message.isNotEmpty
+        ? 'Could not request permission (${result.message}) — open Shizuku → Authorized applications to allow Kikite.'
+        : 'Could not request permission — open Shizuku → Authorized applications to allow Kikite.';
   }
 
   Future<void> _authorize() async {
     if (_requesting) return;
-    setState(() => _requesting = true);
+    setState(() {
+      _requesting = true;
+      _feedbackMessage = null;
+    });
+    ShizukuPermissionRequestResult? result;
     try {
-      await AndroidUpdaterBridge.requestShizukuPermission();
+      result = await AndroidUpdaterBridge.requestShizukuPermission();
     } finally {
       if (mounted) {
-        setState(() => _requesting = false);
+        setState(() {
+          _requesting = false;
+          if (result != null && !result.granted) {
+            _lastRequestFailed = true;
+            _feedbackMessage = _messageForResult(result);
+          } else if (result?.granted == true) {
+            _lastRequestFailed = false;
+            _feedbackMessage = null;
+          }
+        });
         await _refresh();
       }
     }
+  }
+
+  Future<void> _openShizuku() async {
+    final opened = await AndroidUpdaterBridge.openShizukuApp();
+    if (!mounted || opened) return;
+    setState(() {
+      _feedbackMessage =
+          'Could not open Shizuku app. Open it manually from your app drawer.';
+    });
   }
 
   @override
@@ -2638,31 +2706,90 @@ class _AndroidShizukuStatusRowState extends State<_AndroidShizukuStatusRow> {
       color = c.dim;
     }
 
+    final needsAuth = s != null && s.available && !s.authorized;
+    final prioritizeOpenShizuku =
+        needsAuth && (s.shouldShowRationale || _lastRequestFailed);
+    final inlineHint =
+        _feedbackMessage ??
+        (needsAuth && s.shouldShowRationale
+            ? 'Shizuku permission was previously denied — open Shizuku → Authorized applications to allow Kikite.'
+            : null);
+
     return Padding(
       padding: const EdgeInsets.only(left: 32),
-      child: Wrap(
-        spacing: 8,
-        runSpacing: 6,
-        crossAxisAlignment: WrapCrossAlignment.center,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Text(
-            label,
-            style: TextStyle(color: color, fontSize: 12),
-          ),
-          if (s != null && s.available && !s.authorized)
-            FilledButton.tonal(
-              onPressed: _requesting ? null : () => unawaited(_authorize()),
-              style: FilledButton.styleFrom(
+          Wrap(
+            spacing: 8,
+            runSpacing: 6,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: [
+              Text(
+                label,
+                style: TextStyle(color: color, fontSize: 12),
+              ),
+              if (needsAuth) ...[
+                if (prioritizeOpenShizuku)
+                  FilledButton.tonal(
+                    onPressed: _requesting
+                        ? null
+                        : () => unawaited(_openShizuku()),
+                    style: FilledButton.styleFrom(
+                      visualDensity: VisualDensity.compact,
+                    ),
+                    child: const Text('Open Shizuku'),
+                  )
+                else
+                  FilledButton.tonal(
+                    onPressed: _requesting
+                        ? null
+                        : () => unawaited(_authorize()),
+                    style: FilledButton.styleFrom(
+                      visualDensity: VisualDensity.compact,
+                    ),
+                    child: Text(
+                      _requesting ? 'Requesting…' : 'Authorize Shizuku',
+                    ),
+                  ),
+                if (prioritizeOpenShizuku)
+                  OutlinedButton(
+                    onPressed: _requesting
+                        ? null
+                        : () => unawaited(_authorize()),
+                    style: OutlinedButton.styleFrom(
+                      visualDensity: VisualDensity.compact,
+                    ),
+                    child: Text(
+                      _requesting ? 'Requesting…' : 'Authorize Shizuku',
+                    ),
+                  )
+                else
+                  OutlinedButton(
+                    onPressed: _requesting
+                        ? null
+                        : () => unawaited(_openShizuku()),
+                    style: OutlinedButton.styleFrom(
+                      visualDensity: VisualDensity.compact,
+                    ),
+                    child: const Text('Open Shizuku'),
+                  ),
+              ],
+              IconButton(
+                tooltip: 'Re-check Shizuku status',
+                icon: Icon(LucideIcons.refreshCw, size: 14, color: c.dim),
+                onPressed: _requesting ? null : () => unawaited(_refresh()),
                 visualDensity: VisualDensity.compact,
               ),
-              child: Text(_requesting ? 'Requesting…' : 'Authorize Shizuku'),
-            ),
-          IconButton(
-            tooltip: 'Re-check Shizuku status',
-            icon: Icon(LucideIcons.refreshCw, size: 14, color: c.dim),
-            onPressed: _requesting ? null : () => unawaited(_refresh()),
-            visualDensity: VisualDensity.compact,
+            ],
           ),
+          if (inlineHint != null) ...[
+            const SizedBox(height: 4),
+            Text(
+              inlineHint,
+              style: TextStyle(color: c.warn, fontSize: 11.5),
+            ),
+          ],
         ],
       ),
     );

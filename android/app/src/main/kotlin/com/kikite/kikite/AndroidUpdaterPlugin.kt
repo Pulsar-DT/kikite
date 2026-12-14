@@ -46,28 +46,69 @@ class AndroidUpdaterPlugin(
     private var disposed = false
 
     private val pendingPermTimeoutRunnable = Runnable {
-        resolvePendingPerm(false)
+        Log.w(TAG, "Shizuku permission request timed out after ${SHIZUKU_PERM_TIMEOUT_MS}ms")
+        resolvePendingPerm(
+            granted = false,
+            status = "timeout",
+            message = "Shizuku permission prompt timed out. Open Shizuku → Authorized applications to allow Kikite.",
+        )
     }
 
-    private fun resolvePendingPerm(granted: Boolean) {
+    private fun resolvePendingPerm(
+        granted: Boolean,
+        status: String,
+        message: String,
+    ) {
         mainHandler.removeCallbacks(pendingPermTimeoutRunnable)
         val pending = pendingPermResult ?: return
         pendingPermResult = null
-        pending.success(granted)
+        pending.success(
+            mapOf(
+                "granted" to granted,
+                "status" to status,
+                "message" to message,
+            ),
+        )
+    }
+
+    private fun shouldShowShizukuRationale(available: Boolean): Boolean {
+        if (!available) return false
+        return try {
+            Shizuku.shouldShowRequestPermissionRationale()
+        } catch (e: Throwable) {
+            Log.w(TAG, "Failed to check Shizuku rationale: ${e.message}", e)
+            false
+        }
+    }
+
+    private fun getShizukuVersion(available: Boolean): Int {
+        return try {
+            if (available) Shizuku.getVersion() else -1
+        } catch (e: Throwable) {
+            Log.w(TAG, "Failed to read Shizuku version: ${e.message}", e)
+            -1
+        }
+    }
+
+    private fun buildShizukuStatusMap(available: Boolean): Map<String, Any> {
+        val authorized = available && isShizukuAuthorized()
+        return mapOf(
+            "available" to available,
+            "authorized" to authorized,
+            "shouldShowRationale" to shouldShowShizukuRationale(available),
+            "version" to getShizukuVersion(available),
+        )
     }
 
     private fun notifyShizukuBinderChanged(available: Boolean) {
         if (disposed) return
-        val authorized = available && isShizukuAuthorized()
         try {
             channel.invokeMethod(
                 "onShizukuBinderChanged",
-                mapOf(
-                    "available" to available,
-                    "authorized" to authorized,
-                ),
+                buildShizukuStatusMap(available),
             )
-        } catch (_: Throwable) {
+        } catch (e: Throwable) {
+            Log.w(TAG, "Failed to notify Shizuku binder change: ${e.message}")
         }
     }
 
@@ -76,7 +117,15 @@ class AndroidUpdaterPlugin(
             if (requestCode != REQ_SHIZUKU_PERMISSION) return@OnRequestPermissionResultListener
             val granted = grantResult == PackageManager.PERMISSION_GRANTED
             mainHandler.post {
-                resolvePendingPerm(granted)
+                resolvePendingPerm(
+                    granted = granted,
+                    status = if (granted) "granted" else "denied",
+                    message = if (granted) {
+                        "Shizuku permission granted."
+                    } else {
+                        "Shizuku permission was denied."
+                    },
+                )
             }
         }
 
@@ -92,7 +141,11 @@ class AndroidUpdaterPlugin(
         Shizuku.OnBinderDeadListener {
             Log.i(TAG, "Shizuku binder dead")
             mainHandler.post {
-                resolvePendingPerm(false)
+                resolvePendingPerm(
+                    granted = false,
+                    status = "unavailable",
+                    message = "Shizuku disconnected before permission was granted.",
+                )
                 notifyShizukuBinderChanged(available = false)
             }
         }
@@ -110,7 +163,11 @@ class AndroidUpdaterPlugin(
 
     fun dispose(clearChannelHandlers: Boolean = true) {
         disposed = true
-        resolvePendingPerm(false)
+        resolvePendingPerm(
+            granted = false,
+            status = "error",
+            message = "Updater closed while waiting for Shizuku permission.",
+        )
         if (clearChannelHandlers) {
             channel.setMethodCallHandler(null)
         }
@@ -127,15 +184,27 @@ class AndroidUpdaterPlugin(
         when (call.method) {
             "getShizukuStatus" -> {
                 val available = isShizukuAvailable()
-                val authorized = available && isShizukuAuthorized()
-                result.success(
-                    mapOf(
-                        "available" to available,
-                        "authorized" to authorized,
-                    ),
-                )
+                result.success(buildShizukuStatusMap(available))
             }
             "requestShizukuPermission" -> requestShizukuPermission(result)
+            "openShizukuApp" -> {
+                try {
+                    val launchIntent = activity.packageManager.getLaunchIntentForPackage(
+                        SHIZUKU_PACKAGE_NAME,
+                    )
+                    if (launchIntent == null) {
+                        Log.w(TAG, "Shizuku app ($SHIZUKU_PACKAGE_NAME) is not installed or has no launch intent")
+                        result.success(false)
+                        return
+                    }
+                    launchIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    activity.startActivity(launchIntent)
+                    result.success(true)
+                } catch (e: Throwable) {
+                    Log.w(TAG, "Failed to open Shizuku app: ${e.message}", e)
+                    result.success(false)
+                }
+            }
             "installApk" -> {
                 val apkPath = (call.argument<String>("apkPath") ?: "").trim()
                 val preferShizuku = call.argument<Boolean>("preferShizuku") ?: true
@@ -194,20 +263,57 @@ class AndroidUpdaterPlugin(
 
     private fun requestShizukuPermission(result: MethodChannel.Result) {
         if (!isShizukuAvailable()) {
-            result.success(false)
+            result.success(
+                mapOf(
+                    "granted" to false,
+                    "status" to "unavailable",
+                    "message" to "Shizuku is not running.",
+                ),
+            )
             return
         }
         if (isShizukuAuthorized()) {
-            result.success(true)
+            result.success(
+                mapOf(
+                    "granted" to true,
+                    "status" to "granted",
+                    "message" to "Shizuku permission already granted.",
+                ),
+            )
             return
         }
-        resolvePendingPerm(false)
+        val showRationale = try {
+            Shizuku.shouldShowRequestPermissionRationale()
+        } catch (e: Throwable) {
+            Log.w(TAG, "Failed to check Shizuku shouldShowRequestPermissionRationale: ${e.message}", e)
+            false
+        }
+        if (showRationale) {
+            result.success(
+                mapOf(
+                    "granted" to false,
+                    "status" to "rationale_required",
+                    "message" to "Shizuku permission was previously denied. Open Shizuku → Authorized applications to allow Kikite.",
+                ),
+            )
+            return
+        }
+        resolvePendingPerm(
+            granted = false,
+            status = "error",
+            message = "Superseded by a newer Shizuku permission request.",
+        )
         pendingPermResult = result
         mainHandler.postDelayed(pendingPermTimeoutRunnable, SHIZUKU_PERM_TIMEOUT_MS)
         try {
             Shizuku.requestPermission(REQ_SHIZUKU_PERMISSION)
-        } catch (_: Throwable) {
-            resolvePendingPerm(false)
+        } catch (e: Throwable) {
+            Log.w(TAG, "Shizuku.requestPermission failed: ${e.message}", e)
+            resolvePendingPerm(
+                granted = false,
+                status = "error",
+                message = e.message ?: "Failed to request Shizuku permission.",
+            )
         }
     }
 
@@ -438,8 +544,9 @@ class AndroidUpdaterPlugin(
         private const val TAG = "KikiteUpdater"
         const val CHANNEL_NAME = "kikite/android_updater"
         private const val ACTION_INSTALL_STATUS = "com.kikite.kikite.ACTION_APK_INSTALL_STATUS"
+        private const val SHIZUKU_PACKAGE_NAME = "moe.shizuku.privileged.api"
         private const val REQ_SHIZUKU_PERMISSION = 4109
         private const val REQ_SHIZUKU_PERMISSION_INLINE = 4110
-        private const val SHIZUKU_PERM_TIMEOUT_MS = 30_000L
+        private const val SHIZUKU_PERM_TIMEOUT_MS = 12_000L
     }
 }

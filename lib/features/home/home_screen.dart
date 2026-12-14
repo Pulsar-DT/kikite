@@ -27,6 +27,7 @@ class HomeScreen extends ConsumerStatefulWidget {
 
 class _HomeScreenState extends ConsumerState<HomeScreen> {
   String _lastHeroCoverKey = '';
+  String _lastHeroSeedKey = '';
 
   void _syncHeroAmbienceByCoverId(String coverId, ServerConfig? srv) {
     if (coverId.isEmpty || srv == null) return;
@@ -98,17 +99,28 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
               ? 12.0
               : (isWide ? AppTokens.spaceXl : AppTokens.spaceMd);
           final heroAlbum = feed.heroAlbum;
-          if (feed.heroSongs.isNotEmpty) {
-            final t = feed.heroSongs.first;
-            final cid = t.coverArt.isNotEmpty
-                ? t.coverArt
-                : (t.albumId.isNotEmpty ? 'al-${t.albumId}' : t.id);
-            _syncHeroAmbienceByCoverId(cid, srv);
-          } else if (heroAlbum != null) {
-            final cid = heroAlbum.coverArt.isNotEmpty
-                ? heroAlbum.coverArt
-                : heroAlbum.id;
-            _syncHeroAmbienceByCoverId(cid, srv);
+          final heroSeedKey = feed.heroSongs.isNotEmpty
+              ? '${srv.id}|songs:${feed.heroSongs.map((t) => '${t.id}:${t.coverArt}').join(',')}'
+              : (heroAlbum != null
+                    ? '${srv.id}|album:${heroAlbum.id}:${heroAlbum.coverArt}'
+                    : '');
+          if (heroSeedKey.isEmpty) {
+            _lastHeroSeedKey = '';
+          } else if (_lastHeroCoverKey.isEmpty ||
+              _lastHeroSeedKey != heroSeedKey) {
+            _lastHeroSeedKey = heroSeedKey;
+            if (feed.heroSongs.isNotEmpty) {
+              final t = feed.heroSongs.first;
+              final cid = t.coverArt.isNotEmpty
+                  ? t.coverArt
+                  : (t.albumId.isNotEmpty ? 'al-${t.albumId}' : t.id);
+              _syncHeroAmbienceByCoverId(cid, srv);
+            } else if (heroAlbum != null) {
+              final cid = heroAlbum.coverArt.isNotEmpty
+                  ? heroAlbum.coverArt
+                  : heroAlbum.id;
+              _syncHeroAmbienceByCoverId(cid, srv);
+            }
           }
           final quickPicks = ref.watch(quickPicksProvider).asData?.value ?? const [];
 
