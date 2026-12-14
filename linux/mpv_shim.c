@@ -11,19 +11,23 @@ static void *resolve_mpv_symbol(const char *symbol) {
     return sym;
   }
   static void *fallback_handle = NULL;
-  if (!fallback_handle) {
-    fallback_handle = dlopen("libmpv.so.2", RTLD_LAZY | RTLD_NOLOAD);
-    if (!fallback_handle) {
-      fallback_handle = dlopen("libmpv.so.2", RTLD_LAZY | RTLD_LOCAL);
+  void *handle = __atomic_load_n(&fallback_handle, __ATOMIC_ACQUIRE);
+  if (!handle) {
+    handle = dlopen("libmpv.so.2", RTLD_LAZY | RTLD_NOLOAD);
+    if (!handle) {
+      handle = dlopen("libmpv.so.2", RTLD_LAZY | RTLD_LOCAL);
     }
-    if (!fallback_handle) {
-      fallback_handle = dlopen("libmpv.so.1", RTLD_LAZY | RTLD_LOCAL);
+    if (!handle) {
+      handle = dlopen("libmpv.so.1", RTLD_LAZY | RTLD_LOCAL);
     }
-    if (!fallback_handle) {
-      fallback_handle = dlopen("libmpv.so", RTLD_LAZY | RTLD_LOCAL);
+    if (!handle) {
+      handle = dlopen("libmpv.so", RTLD_LAZY | RTLD_LOCAL);
+    }
+    if (handle) {
+      __atomic_store_n(&fallback_handle, handle, __ATOMIC_RELEASE);
     }
   }
-  return fallback_handle ? dlsym(fallback_handle, symbol) : NULL;
+  return handle ? dlsym(handle, symbol) : NULL;
 }
 
 /*

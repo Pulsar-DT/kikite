@@ -153,6 +153,7 @@ class _FakeDirectStreamPlayer implements Player {
   final List<Media> _medias = [];
   int _index = -1;
   Duration duration;
+  Duration position = Duration.zero;
   bool playing;
   bool buffering;
   double? lastVolume;
@@ -173,6 +174,7 @@ class _FakeDirectStreamPlayer implements Player {
     playlist: Playlist(List<Media>.unmodifiable(_medias), index: _index),
     playing: playing,
     buffering: buffering,
+    position: position,
     duration: duration,
   );
 
@@ -661,6 +663,147 @@ void main() {
       expect(jumpIdx, greaterThan(removeIdx));
       expect(fakePlayer.medias.length, 3);
       expect(fakePlayer.lastJumpedIndex, 1);
+    });
+  });
+
+  group('MediaKitPlayerService track-load buffering & diagnostics', () {
+    test('reconcileQueueKeepingCurrent index shift does not falsely re-enter buffering', () async {
+      final native = _FakeNativePlayer();
+      final fakePlayer = _FakeDirectStreamPlayer(
+        nativePlatform: native,
+        duration: const Duration(seconds: 240),
+      );
+      final service = MediaKitPlayerService(player: fakePlayer);
+      addTearDown(service.dispose);
+
+      final bufferingEvents = <bool>[];
+      final sub = service.bufferingStream.listen(bufferingEvents.add);
+      addTearDown(sub.cancel);
+
+      final s1 = _losslessSource('1');
+      final s2 = _losslessSource('2');
+      final s3 = _losslessSource('3');
+      await service.openPlaylist([s1, s2, s3], initialIndex: 0, play: true);
+      fakePlayer.playing = true;
+      fakePlayer._stream.playingCtrl.add(true);
+      await Future<void>.delayed(Duration.zero);
+      expect(service.buffering, isTrue);
+
+      // Playback starts advancing -> awaiting track load clears.
+      fakePlayer.position = const Duration(seconds: 5);
+      fakePlayer._stream.positionCtrl.add(const Duration(seconds: 5));
+      await Future<void>.delayed(Duration.zero);
+      expect(service.buffering, isFalse);
+      bufferingEvents.clear();
+
+      // Reconcile queue moving active track s1 from index 0 to index 2.
+      await service.reconcileQueueKeepingCurrent([s2, s3, s1], 2);
+      // Simulate mpv emitting the shifted playlist index for the same track.
+      fakePlayer._index = 2;
+      fakePlayer._stream.playlistCtrl.add(fakePlayer.state.playlist);
+      await Future<void>.delayed(Duration.zero);
+
+      expect(service.buffering, isFalse);
+      expect(bufferingEvents, isEmpty);
+    });
+
+    test('switchingOffset clears awaitingTrackLoad if position already advanced while suppressed', () async {
+      final native = _FakeNativePlayer();
+      final fakePlayer = _FakeDirectStreamPlayer(
+        nativePlatform: native,
+        duration: const Duration(seconds: 240),
+      );
+      final service = MediaKitPlayerService(player: fakePlayer);
+      addTearDown(service.dispose);
+
+      final offsetSource = PlaybackTrackSource(
+        uid: 'uid-offset',
+        track: _losslessSource('1').track,
+        uri: 'https://example.test/stream/1?timeOffset=30',
+        quality: _losslessSource('1').quality,
+        startOffset: const Duration(seconds: 30),
+      );
+
+      // Simulate player reporting position > 0 during open while events are suppressed.
+      fakePlayer.playing = true;
+      fakePlayer.position = const Duration(milliseconds: 250);
+      fakePlayer._stream.playingCtrl.add(true);
+
+      await service.openPlaylist([offsetSource], initialIndex: 0, play: true);
+      await Future<void>.delayed(Duration.zero);
+
+      expect(service.buffering, isFalse);
+    });
+
+    test('attachLogger records libmpv path, redacted openPlaylist, and mpv warnings', () async {
+      final native = _FakeNativePlayer();
+      final fakePlayer = _FakeDirectStreamPlayer(nativePlatform: native);
+      final service = MediaKitPlayerService(player: fakePlayer);
+      addTearDown(service.dispose);
+
+      final logger = _RecordingAppLogger();
+      service.attachLogger(logger);
+
+      expect(
+        logger.infoMessages.any((m) => m.contains('Logger attached') && m.contains('libmpv=')),
+        isTrue,
+      );
+
+      final secretSrc = PlaybackTrackSource(
+        uid: 'uid-secret',
+        track: _losslessSource('1').track,
+        uri: 'https://music.example.test:8443/rest/stream.view?u=alice&t=SECRET_TOKEN&s=SALT',
+        quality: _losslessSource('1').quality,
+      );
+      await service.openPlaylist([secretSrc], initialIndex: 0, play: true);
+
+      final openLog = logger.infoMessages.firstWhere(
+        (m) => m.contains('openPlaylist start'),
+      );
+      expect(openLog, contains('https://music.example.test:8443/rest/stream.view'));
+      expect(openLog, isNot(contains('SECRET_TOKEN')));
+      expect(openLog, isNot(contains('SALT')));
+      expect(
+        logger.infoMessages.any((m) => m.contains('openPlaylist ready')),
+        isTrue,
+      );
+
+      // Real mpv warnings are logged; benign amerge / plaintext playlist warns are suppressed.
+      fakePlayer._stream.logCtrl.add(
+        const PlayerLog(
+          prefix: 'playlist',
+          level: 'warn',
+          text: 'Reading plaintext playlist.',
+        ),
+      );
+      fakePlayer._stream.logCtrl.add(
+        const PlayerLog(
+          prefix: 'ffmpeg',
+          level: 'warn',
+          text: 'Parsed_amerge_12: No channel layout for input 2',
+        ),
+      );
+      fakePlayer._stream.logCtrl.add(
+        const PlayerLog(
+          prefix: 'curl',
+          level: 'warn',
+          text: 'TLS handshake slow or retried',
+        ),
+      );
+      await Future<void>.delayed(Duration.zero);
+
+      expect(
+        logger.warnMessages,
+        contains('[media_kit] mpv[warn](curl): TLS handshake slow or retried'),
+      );
+      expect(
+        logger.warnMessages.any((m) => m.contains('Parsed_amerge_12')),
+        isFalse,
+      );
+      expect(
+        logger.warnMessages.any((m) => m.contains('Reading plaintext playlist')),
+        isFalse,
+      );
     });
   });
 }

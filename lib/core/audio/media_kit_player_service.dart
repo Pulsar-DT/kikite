@@ -31,7 +31,10 @@ class MediaKitPlayerService implements PlayerService {
       isServerCorsSafe: _isActiveServerCorsSafe,
       logWarn: _logWarn,
     );
-    _logInfo('[media_kit] Player initialized (injected=$_injectedPlayer)');
+    _logInfo(
+      '[media_kit] Player initialized '
+      '(injected=$_injectedPlayer, libmpv=${_selectedLibmpvPath ?? 'default'})',
+    );
     if (kIsWeb) {
       unawaited(_prepareWebMediaElements(_player));
     }
@@ -40,9 +43,20 @@ class MediaKitPlayerService implements PlayerService {
   }
 
   static bool _initialized = false;
+  static String? _selectedLibmpvPath;
 
-  static void markInitialized() {
+  static String? get selectedLibmpvPath => _selectedLibmpvPath;
+
+  static void markInitialized({String? libmpvPath}) {
     _initialized = true;
+    if (libmpvPath != null && libmpvPath.trim().isNotEmpty) {
+      _selectedLibmpvPath = libmpvPath.trim();
+    } else if (_selectedLibmpvPath == null && !kIsWeb && Platform.isLinux) {
+      final exeDir = File(Platform.resolvedExecutable).parent.path;
+      final shimPath = '$exeDir/lib/libkikite_mpv_shim.so';
+      _selectedLibmpvPath =
+          File(shimPath).existsSync() ? shimPath : 'external';
+    }
   }
 
   static void ensureInitialized() {
@@ -67,6 +81,7 @@ class MediaKitPlayerService implements PlayerService {
           try {
             MediaKit.ensureInitialized(libmpv: path);
             _initialized = true;
+            _selectedLibmpvPath = path;
             debugPrint('[media_kit] Initialized libmpv from $path');
             return;
           } catch (e) {
@@ -78,6 +93,7 @@ class MediaKitPlayerService implements PlayerService {
     }
     MediaKit.ensureInitialized();
     _initialized = true;
+    _selectedLibmpvPath = 'default';
     debugPrint('[media_kit] Initialized libmpv (default library path)');
   }
 
@@ -88,12 +104,25 @@ class MediaKitPlayerService implements PlayerService {
       configuration: const PlayerConfiguration(
         title: 'Kikite',
         osc: false,
+        logLevel: MPVLogLevel.warn,
       ),
     );
   }
 
   final bool _injectedPlayer;
-  final AppLogger? _logger;
+  AppLogger? _logger;
+
+  /// Attaches an [AppLogger] after construction so desktop libmpv diagnostics
+  /// (selected library path, warnings/errors, playlist loads) are recorded in
+  /// Diagnostics even when the service is constructed before the logger.
+  void attachLogger(AppLogger logger) {
+    if (identical(_logger, logger)) return;
+    _logger = logger;
+    _logInfo(
+      '[media_kit] Logger attached '
+      '(injected=$_injectedPlayer, libmpv=${_selectedLibmpvPath ?? 'default'})',
+    );
+  }
   final ServerConfig? Function()? _getActiveServer;
   late final WebAudioVisualizer _webVisualizer;
   Player _player;
@@ -129,6 +158,7 @@ class MediaKitPlayerService implements PlayerService {
   Duration? _lastEmittedPosition;
   bool _pendingSeek = false;
   int? _lastLoggedPlaylistIndex;
+  String? _lastLoggedPlaylistUid;
   Future<void> Function(Duration position)? _onSeekBeforeOffset;
 
   bool get _isMutatingQueue => _mutatingQueueDepth > 0;
@@ -303,6 +333,27 @@ class MediaKitPlayerService implements PlayerService {
       await target.platform?.waitForPlayerInitialization;
     } catch (_) {}
     _webVisualizer.prepareMediaElements();
+  }
+
+  static String _redactUriForLog(String rawUri) {
+    final uri = Uri.tryParse(rawUri);
+    if (uri == null || !uri.hasScheme) return '<uri>';
+    if (uri.scheme == 'file') {
+      final seg = uri.pathSegments.isNotEmpty ? uri.pathSegments.last : '';
+      return 'file://.../$seg';
+    }
+    final port = uri.hasPort ? ':${uri.port}' : '';
+    return '${uri.scheme}://${uri.host}$port${uri.path}';
+  }
+
+  static bool _isBenignMpvWarning(String prefix, String text) {
+    if (prefix == 'playlist' && text.startsWith('Reading plaintext playlist')) {
+      return true;
+    }
+    if (prefix == 'ffmpeg' && text.startsWith('Parsed_amerge_')) {
+      return true;
+    }
+    return false;
   }
 
   void _logInfo(String message) {
@@ -608,6 +659,13 @@ class MediaKitPlayerService implements PlayerService {
     _buffering = target.state.buffering;
     _awaitingTrackLoad = false;
     _lastEmittedBuffering = _effectiveBuffering;
+    final initialPl = target.state.playlist;
+    _lastLoggedPlaylistIndex =
+        initialPl.index >= 0 ? initialPl.index : null;
+    _lastLoggedPlaylistUid =
+        (initialPl.index >= 0 && initialPl.index < initialPl.medias.length)
+            ? (initialPl.medias[initialPl.index].extras?['uid'] as String?)
+            : null;
     _pendingSeek = true;
     _anchorPosition(
       target.state.position + _activeStartOffset,
@@ -624,9 +682,18 @@ class MediaKitPlayerService implements PlayerService {
         if (!_isMutatingQueue && playlist.index >= 0) {
           _syncActiveOffset(uid: uid, index: playlist.index, playlist: playlist);
         }
-        if (playlist.index != _lastLoggedPlaylistIndex &&
-            playlist.medias.isNotEmpty) {
+        final trackChanged =
+            playlist.medias.isNotEmpty &&
+            ((uid != null && uid != _lastLoggedPlaylistUid) ||
+                (uid == null && playlist.index != _lastLoggedPlaylistIndex));
+        if (_isMutatingQueue) {
+          if (playlist.medias.isNotEmpty && playlist.index >= 0) {
+            _lastLoggedPlaylistIndex = playlist.index;
+            _lastLoggedPlaylistUid = uid;
+          }
+        } else if (trackChanged) {
           _lastLoggedPlaylistIndex = playlist.index;
+          _lastLoggedPlaylistUid = uid;
           _stopPositionInterpTimer();
           _awaitingTrackLoad = true;
           _emitBufferingState();
@@ -637,9 +704,12 @@ class MediaKitPlayerService implements PlayerService {
             '${playlist.index}/${playlist.medias.length}'
             '${uid != null ? ' (uid=$uid)' : ''}',
           );
-          if (!_isMutatingQueue && playlist.index >= 0) {
+          if (playlist.index >= 0) {
             unawaited(_applyReplayGainAndVolume(index: playlist.index));
           }
+        } else if (playlist.medias.isNotEmpty &&
+            playlist.index != _lastLoggedPlaylistIndex) {
+          _lastLoggedPlaylistIndex = playlist.index;
         }
         if (!_indexController.isClosed) {
           _indexController.add(EngineIndexEvent(index: playlist.index, uid: uid));
@@ -649,6 +719,9 @@ class MediaKitPlayerService implements PlayerService {
     _subs.add(
       target.stream.playing.listen((v) {
         _playing = v;
+        if (v && _awaitingTrackLoad && _player.state.position > Duration.zero) {
+          _awaitingTrackLoad = false;
+        }
         _emitBufferingState();
         if (v && !_effectiveBuffering) {
           _anchorPosition(_player.state.position + _activeStartOffset);
@@ -754,15 +827,19 @@ class MediaKitPlayerService implements PlayerService {
     _subs.add(
       target.stream.log.listen((entry) {
         final level = entry.level.trim().toLowerCase();
+        final prefix = entry.prefix.trim();
+        final text = entry.text.trim();
+        if (text.isEmpty) return;
         if (level == 'error' || level == 'fatal') {
-          final prefix = entry.prefix.trim();
-          final text = entry.text.trim();
-          if (text.isNotEmpty) {
-            _logError(
-              '[media_kit] mpv[$level]'
-              '${prefix.isNotEmpty ? '($prefix)' : ''}: $text',
-            );
-          }
+          _logError(
+            '[media_kit] mpv[$level]'
+            '${prefix.isNotEmpty ? '($prefix)' : ''}: $text',
+          );
+        } else if (level == 'warn' && !_isBenignMpvWarning(prefix, text)) {
+          _logWarn(
+            '[media_kit] mpv[warn]'
+            '${prefix.isNotEmpty ? '($prefix)' : ''}: $text',
+          );
         }
       }),
     );
@@ -913,6 +990,8 @@ class MediaKitPlayerService implements PlayerService {
       _pendingSeek = true;
       _positionAnchor = Duration.zero;
       _lastEmittedPosition = null;
+      _lastLoggedPlaylistIndex = null;
+      _lastLoggedPlaylistUid = null;
       _sources.clear();
       _offsetByUid.clear();
       _activeStartOffset = Duration.zero;
@@ -925,6 +1004,14 @@ class MediaKitPlayerService implements PlayerService {
     _pendingSeek = true;
     _lastEmittedPosition = null;
     final safeIdx = initialIndex.clamp(0, sources.length - 1);
+    _lastLoggedPlaylistIndex = safeIdx;
+    _lastLoggedPlaylistUid = sources[safeIdx].uid;
+    final safeUri = _redactUriForLog(sources[safeIdx].uri);
+    _logInfo(
+      '[media_kit] openPlaylist start '
+      '(count=${sources.length}, index=$safeIdx, play=$play, '
+      'offset=${sources[safeIdx].startOffset.inSeconds}s, uri=$safeUri)',
+    );
     final switchingOffset =
         _activeStartOffset > Duration.zero ||
         sources[safeIdx].startOffset > Duration.zero;
@@ -952,6 +1039,16 @@ class MediaKitPlayerService implements PlayerService {
       if ((_playbackSpeed - 1.0).abs() > 0.001) {
         await _player.setRate(_playbackSpeed);
       }
+      _logInfo(
+        '[media_kit] openPlaylist ready '
+        '(index=$safeIdx, playing=${_player.state.playing}, '
+        'pos=${_player.state.position.inMilliseconds}ms)',
+      );
+    } catch (e) {
+      _logError(
+        '[media_kit] openPlaylist failed (index=$safeIdx, uri=$safeUri): $e',
+      );
+      rethrow;
     } finally {
       _syncActiveOffset(
         uid: sources[safeIdx].uid,
@@ -961,6 +1058,10 @@ class MediaKitPlayerService implements PlayerService {
       await _applyReplayGainAndVolume(index: safeIdx);
       if (switchingOffset) {
         _suppressStreamEvents = false;
+        if (_awaitingTrackLoad && _player.state.position > Duration.zero) {
+          _awaitingTrackLoad = false;
+          _emitBufferingState();
+        }
         final pos = position;
         _anchorPosition(pos, resetLastEmitted: true);
         _lastEmittedPosition = pos;
@@ -1411,10 +1512,15 @@ class MediaKitPlayerService implements PlayerService {
   @override
   Future<void> jumpToIndex(int index, {bool? play}) {
     return _runPlaylistMutation(() async {
-      if (index < 0 || index >= _player.state.playlist.medias.length) return;
+      final medias = _player.state.playlist.medias;
+      if (index < 0 || index >= medias.length) return;
       _stopPositionInterpTimer();
+      _awaitingTrackLoad = true;
+      _emitBufferingState();
       _pendingSeek = true;
       _lastEmittedPosition = null;
+      _lastLoggedPlaylistIndex = index;
+      _lastLoggedPlaylistUid = medias[index].extras?['uid'] as String?;
       await _applyReplayGainAndVolume(index: index);
       await _player.jump(index);
       if (play == true && !_player.state.playing) {
@@ -1443,6 +1549,8 @@ class MediaKitPlayerService implements PlayerService {
       _pendingSeek = true;
       _positionAnchor = Duration.zero;
       _lastEmittedPosition = null;
+      _lastLoggedPlaylistIndex = null;
+      _lastLoggedPlaylistUid = null;
       _sources.clear();
       _offsetByUid.clear();
       _activeStartOffset = Duration.zero;
@@ -1605,7 +1713,7 @@ class MediaKitPlayerService implements PlayerService {
   @override
   Future<void> setPlaybackSpeed(double speed) {
     final clamped = speed.isFinite ? speed.clamp(0.5, 2.0) : 1.0;
-    if (_playing && !_buffering) {
+    if (_playing && !_effectiveBuffering) {
       _anchorPosition(_currentInterpolatedPosition());
     }
     _playbackSpeed = clamped;
@@ -1673,7 +1781,7 @@ class MediaKitPlayerService implements PlayerService {
       _visualizerController.add(_zeroVisualizerBands);
       return;
     }
-    if (_buffering || _player.state.duration <= Duration.zero) {
+    if (_effectiveBuffering || _player.state.duration <= Duration.zero) {
       return;
     }
     _pollingVisualizer = true;

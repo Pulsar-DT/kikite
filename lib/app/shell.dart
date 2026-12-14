@@ -26,6 +26,7 @@ import '../features/player/player_widgets.dart';
 import '../features/playlists/playlist_dialogs.dart';
 import '../features/search/command_palette.dart';
 import '../features/sessions/sessions_sheet.dart';
+import '../shared/desktop_window_chrome.dart';
 import 'providers.dart';
 import 'router.dart';
 
@@ -958,7 +959,7 @@ class _AppShellState extends ConsumerState<AppShell> {
   }
 }
 
-class _DesktopTopBar extends StatefulWidget {
+class _DesktopTopBar extends StatelessWidget {
   const _DesktopTopBar({
     required this.sidebarCollapsed,
     required this.canGoBack,
@@ -998,68 +999,15 @@ class _DesktopTopBar extends StatefulWidget {
   final VoidCallback onToggleRightPanel;
 
   @override
-  State<_DesktopTopBar> createState() => _DesktopTopBarState();
-}
-
-class _DesktopTopBarState extends State<_DesktopTopBar>
-    with WidgetsBindingObserver {
-  bool _isMaximized = false;
-
-  @override
-  void initState() {
-    super.initState();
-    WidgetsBinding.instance.addObserver(this);
-    if (widget.customTitleBar) {
-      unawaited(_refreshMaximized());
-    }
-  }
-
-  @override
-  void dispose() {
-    WidgetsBinding.instance.removeObserver(this);
-    super.dispose();
-  }
-
-  @override
-  void didChangeMetrics() {
-    if (widget.customTitleBar) {
-      unawaited(_refreshMaximized());
-    }
-  }
-
-  @override
-  void didUpdateWidget(covariant _DesktopTopBar oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    if (widget.customTitleBar && !oldWidget.customTitleBar) {
-      unawaited(_refreshMaximized());
-    }
-  }
-
-  Future<void> _refreshMaximized() async {
-    final maximized = await DesktopWindow.isMaximized();
-    if (mounted && maximized != _isMaximized) {
-      setState(() => _isMaximized = maximized);
-    }
-  }
-
-  Future<void> _handleToggleMaximize() async {
-    await DesktopWindow.toggleMaximize();
-    final maximized = await DesktopWindow.isMaximized();
-    if (mounted) {
-      setState(() => _isMaximized = maximized);
-    }
-  }
-
-  @override
   Widget build(BuildContext context) {
     final c = context.colors;
-    final srv = widget.activeServer;
+    final srv = activeServer;
     final shortcutLabel =
         defaultTargetPlatform == TargetPlatform.macOS ? '⌘K' : 'Ctrl K';
 
     final barContent = Container(
       height: 52,
-      padding: EdgeInsets.fromLTRB(12, 0, widget.customTitleBar ? 8 : 12, 0),
+      padding: EdgeInsets.fromLTRB(12, 0, customTitleBar ? 8 : 12, 0),
       decoration: BoxDecoration(
         color: c.shellSurface,
         border: Border(bottom: BorderSide(color: c.line)),
@@ -1083,13 +1031,13 @@ class _DesktopTopBarState extends State<_DesktopTopBar>
               ),
               const SizedBox(width: 10),
               IconButton(
-                tooltip: widget.sidebarCollapsed
+                tooltip: sidebarCollapsed
                     ? 'Expand sidebar'
                     : 'Collapse sidebar',
                 visualDensity: VisualDensity.compact,
-                onPressed: widget.onToggleSidebar,
+                onPressed: onToggleSidebar,
                 icon: Icon(
-                  widget.sidebarCollapsed
+                  sidebarCollapsed
                       ? LucideIcons.panelLeftOpen
                       : LucideIcons.panelLeftClose,
                   size: 16,
@@ -1099,11 +1047,11 @@ class _DesktopTopBarState extends State<_DesktopTopBar>
               IconButton(
                 tooltip: 'Back',
                 visualDensity: VisualDensity.compact,
-                onPressed: widget.canGoBack ? widget.onBack : null,
+                onPressed: canGoBack ? onBack : null,
                 icon: Icon(
                   LucideIcons.chevronLeft,
                   size: 17,
-                  color: widget.canGoBack
+                  color: canGoBack
                       ? c.text
                       : c.faint.withValues(alpha: 0.45),
                 ),
@@ -1111,11 +1059,11 @@ class _DesktopTopBarState extends State<_DesktopTopBar>
               IconButton(
                 tooltip: 'Forward',
                 visualDensity: VisualDensity.compact,
-                onPressed: widget.canGoForward ? widget.onForward : null,
+                onPressed: canGoForward ? onForward : null,
                 icon: Icon(
                   LucideIcons.chevronRight,
                   size: 17,
-                  color: widget.canGoForward
+                  color: canGoForward
                       ? c.text
                       : c.faint.withValues(alpha: 0.45),
                 ),
@@ -1123,7 +1071,7 @@ class _DesktopTopBarState extends State<_DesktopTopBar>
             ],
           ),
           Expanded(
-            child: widget.showSearchBar
+            child: showSearchBar
                 ? Center(
                     child: ConstrainedBox(
                       constraints: const BoxConstraints(maxWidth: 440),
@@ -1137,7 +1085,7 @@ class _DesktopTopBarState extends State<_DesktopTopBar>
                           ),
                           clipBehavior: Clip.antiAlias,
                           child: InkWell(
-                            onTap: widget.onOpenCommandCenter,
+                            onTap: onOpenCommandCenter,
                             child: SizedBox(
                               height: 34,
                               child: Padding(
@@ -1197,31 +1145,31 @@ class _DesktopTopBarState extends State<_DesktopTopBar>
           Row(
             mainAxisSize: MainAxisSize.min,
             children: [
-              if (widget.castSupported)
+              if (castSupported)
                 IconButton(
-                  tooltip: widget.castConnected
+                  tooltip: castConnected
                       ? 'Casting active'
                       : 'Cast to device',
                   visualDensity: VisualDensity.compact,
-                  onPressed: widget.onOpenCast,
+                  onPressed: onOpenCast,
                   icon: Icon(
                     LucideIcons.cast,
                     size: 16,
-                    color: widget.castConnected ? c.accent : c.dim,
+                    color: castConnected ? c.accent : c.dim,
                   ),
                 ),
               IconButton(
-                tooltip: widget.rightPanelOpen
+                tooltip: rightPanelOpen
                     ? 'Hide Queue & Lyrics panel (Q)'
                     : 'Show Queue & Lyrics panel (Q)',
                 visualDensity: VisualDensity.compact,
-                onPressed: widget.onToggleRightPanel,
+                onPressed: onToggleRightPanel,
                 icon: Icon(
-                  widget.rightPanelOpen
+                  rightPanelOpen
                       ? LucideIcons.panelRightClose
                       : LucideIcons.panelRightOpen,
                   size: 16,
-                  color: widget.rightPanelOpen ? c.accent : c.dim,
+                  color: rightPanelOpen ? c.accent : c.dim,
                 ),
               ),
               Consumer(
@@ -1291,101 +1239,30 @@ class _DesktopTopBarState extends State<_DesktopTopBar>
                   );
                 },
               ),
-              if (widget.customTitleBar) ...[
-                const SizedBox(width: 8),
-                Container(width: 1, height: 18, color: c.line),
-                const SizedBox(width: 4),
-                _WindowControlButton(
-                  tooltip: 'Minimize',
-                  icon: LucideIcons.minus,
-                  onTap: () => unawaited(DesktopWindow.minimize()),
-                ),
-                _WindowControlButton(
-                  tooltip: _isMaximized ? 'Restore' : 'Maximize',
-                  icon: _isMaximized ? LucideIcons.copy : LucideIcons.square,
-                  iconSize: 13,
-                  onTap: () => unawaited(_handleToggleMaximize()),
-                ),
-                _WindowControlButton(
-                  tooltip: 'Close',
-                  icon: LucideIcons.x,
-                  isClose: true,
-                  onTap: () => unawaited(DesktopWindow.close()),
-                ),
-              ],
+              if (customTitleBar) const DesktopWindowButtons(),
             ],
           ),
         ],
       ),
     );
 
-    if (!widget.customTitleBar) {
-      return barContent;
-    }
-
-    return GestureDetector(
-      behavior: HitTestBehavior.translucent,
-      onPanStart: (_) => unawaited(DesktopWindow.startDrag()),
-      onDoubleTap: () => unawaited(_handleToggleMaximize()),
+    return DesktopWindowDragArea(
+      enabled: customTitleBar,
       child: barContent,
     );
   }
 }
 
-class _CompactDesktopTitleBar extends StatefulWidget {
+class _CompactDesktopTitleBar extends StatelessWidget {
   const _CompactDesktopTitleBar();
-
-  @override
-  State<_CompactDesktopTitleBar> createState() =>
-      _CompactDesktopTitleBarState();
-}
-
-class _CompactDesktopTitleBarState extends State<_CompactDesktopTitleBar>
-    with WidgetsBindingObserver {
-  bool _isMaximized = false;
-
-  @override
-  void initState() {
-    super.initState();
-    WidgetsBinding.instance.addObserver(this);
-    unawaited(_refreshMaximized());
-  }
-
-  @override
-  void dispose() {
-    WidgetsBinding.instance.removeObserver(this);
-    super.dispose();
-  }
-
-  @override
-  void didChangeMetrics() {
-    unawaited(_refreshMaximized());
-  }
-
-  Future<void> _refreshMaximized() async {
-    final maximized = await DesktopWindow.isMaximized();
-    if (mounted && maximized != _isMaximized) {
-      setState(() => _isMaximized = maximized);
-    }
-  }
-
-  Future<void> _handleToggleMaximize() async {
-    await DesktopWindow.toggleMaximize();
-    final maximized = await DesktopWindow.isMaximized();
-    if (mounted) {
-      setState(() => _isMaximized = maximized);
-    }
-  }
 
   @override
   Widget build(BuildContext context) {
     final c = context.colors;
     return Material(
       color: c.shellSurface,
-      child: GestureDetector(
-        behavior: HitTestBehavior.translucent,
-        onPanStart: (_) => unawaited(DesktopWindow.startDrag()),
-        onDoubleTap: () => unawaited(_handleToggleMaximize()),
+      child: DesktopWindowDragArea(
+        enabled: true,
         child: Container(
           height: 38,
           padding: const EdgeInsets.only(left: 12, right: 6),
@@ -1406,85 +1283,8 @@ class _CompactDesktopTitleBarState extends State<_CompactDesktopTitleBar>
                 ),
               ),
               const Spacer(),
-              _WindowControlButton(
-                tooltip: 'Minimize',
-                icon: LucideIcons.minus,
-                onTap: () => unawaited(DesktopWindow.minimize()),
-              ),
-              _WindowControlButton(
-                tooltip: _isMaximized ? 'Restore' : 'Maximize',
-                icon: _isMaximized ? LucideIcons.copy : LucideIcons.square,
-                iconSize: 13,
-                onTap: () => unawaited(_handleToggleMaximize()),
-              ),
-              _WindowControlButton(
-                tooltip: 'Close',
-                icon: LucideIcons.x,
-                isClose: true,
-                onTap: () => unawaited(DesktopWindow.close()),
-              ),
+              const DesktopWindowButtons(showLeadingDivider: false),
             ],
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-class _WindowControlButton extends StatefulWidget {
-  const _WindowControlButton({
-    required this.tooltip,
-    required this.icon,
-    required this.onTap,
-    this.iconSize = 14,
-    this.isClose = false,
-  });
-
-  final String tooltip;
-  final IconData icon;
-  final VoidCallback onTap;
-  final double iconSize;
-  final bool isClose;
-
-  @override
-  State<_WindowControlButton> createState() => _WindowControlButtonState();
-}
-
-class _WindowControlButtonState extends State<_WindowControlButton> {
-  bool _hovered = false;
-
-  @override
-  Widget build(BuildContext context) {
-    final c = context.colors;
-    final bgColor = _hovered
-        ? (widget.isClose
-              ? c.err.withValues(alpha: 0.85)
-              : c.elevated)
-        : Colors.transparent;
-    final fgColor = _hovered
-        ? (widget.isClose ? Colors.white : c.text)
-        : c.dim;
-
-    return Tooltip(
-      message: widget.tooltip,
-      waitDuration: const Duration(milliseconds: 500),
-      child: MouseRegion(
-        cursor: SystemMouseCursors.click,
-        onEnter: (_) => setState(() => _hovered = true),
-        onExit: (_) => setState(() => _hovered = false),
-        child: GestureDetector(
-          behavior: HitTestBehavior.opaque,
-          onTap: widget.onTap,
-          child: AnimatedContainer(
-            duration: const Duration(milliseconds: 120),
-            width: 32,
-            height: 30,
-            decoration: BoxDecoration(
-              color: bgColor,
-              borderRadius: BorderRadius.circular(6),
-            ),
-            alignment: Alignment.center,
-            child: Icon(widget.icon, size: widget.iconSize, color: fgColor),
           ),
         ),
       ),

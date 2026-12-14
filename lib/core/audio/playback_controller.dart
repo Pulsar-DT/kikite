@@ -15,6 +15,7 @@ import '../sessions/shared_session_models.dart';
 import '../web/web_audio_preload.dart';
 import 'crossfade_engine.dart';
 import 'equalizer.dart';
+import 'media_kit_player_service.dart';
 import 'mobile_audio_player_service.dart';
 import 'playback_quality.dart';
 import 'player_service.dart';
@@ -162,6 +163,9 @@ class PlaybackController {
        _queueEngine = queueEngine ?? QueueEngine(),
        _scrobbleTracker = scrobbleTracker ?? ScrobbleTracker() {
     _bindStreams();
+    if (_player is MediaKitPlayerService && _logger != null) {
+      _player.attachLogger(_logger);
+    }
     if (_player is MobileAudioPlayerService) {
       _player.bindMediaControls(
         onPlay: _handleMediaPlay,

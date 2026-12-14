@@ -13,10 +13,12 @@ import '../../core/api/subsonic_models.dart';
 import '../../core/audio/equalizer.dart';
 import '../../core/audio/playback_controller.dart';
 import '../../core/audio/queue_engine.dart';
+import '../../core/desktop/window_controls.dart';
 import '../../core/theme/ambience.dart';
 import '../../core/theme/haptics.dart';
 import '../../core/theme/tokens.dart';
 import '../../core/theme/widgets.dart';
+import '../../shared/desktop_window_chrome.dart';
 import '../player/lyrics_view.dart';
 import '../player/player_widgets.dart';
 import '../sessions/sessions_sheet.dart';
@@ -30,6 +32,7 @@ class ModularWorkspaceScreen extends ConsumerStatefulWidget {
   const ModularWorkspaceScreen({
     super.key,
     this.embeddedInPlayer = false,
+    this.hasExternalTitleBar = false,
     this.initialEditMode = false,
     this.layoutIdOverride,
     this.editingPresetId,
@@ -40,6 +43,10 @@ class ModularWorkspaceScreen extends ConsumerStatefulWidget {
   /// When `true`, renders cleanly inside [ExpandedPlayerScreen] without the
   /// layout editor toolbar and with translucent tiles over the ambience backdrop.
   final bool embeddedInPlayer;
+
+  /// When `true`, an outer chrome (such as `_PlayerHeader`) already provides the
+  /// desktop frameless titlebar drag area and window control buttons.
+  final bool hasExternalTitleBar;
 
   /// When `true`, opens directly in interactive drag/resize edit mode (used
   /// when launched from Settings → Player Layout → Customize Layout).
@@ -832,6 +839,9 @@ class _ModularWorkspaceScreenState
     final watchedPlayerLayoutId = ref.watch(
       settingsProvider.select((s) => s.expandedPlayerLayout),
     );
+    final customTitleBar =
+        DesktopWindow.isSupported &&
+        ref.watch(settingsProvider.select((s) => s.desktopCustomTitleBar));
     final activePlayerLayoutId =
         widget.layoutIdOverride ?? watchedPlayerLayoutId;
     final palette = ref.watch(playerAmbiencePaletteProvider).asData?.value;
@@ -866,6 +876,20 @@ class _ModularWorkspaceScreenState
             bucketLayout = layoutState.layoutFor(bucket);
           }
           final isDesktopLayout = w >= 900;
+          final gridCanvas = _buildGridCanvas(
+            context: context,
+            bucket: bucket,
+            layout: bucketLayout,
+            width: w,
+            height: h,
+            isEditingCanvas: false,
+            isDesktopLayout: isDesktopLayout,
+            savedPresets: layoutState.savedPresets,
+            activeStyle: activeStyle,
+            resolvedColors: resolvedTheme.colors,
+          );
+          final needsTopDragStrip =
+              !widget.hasExternalTitleBar && customTitleBar;
           return _wrapWorkspaceCanvasThemeAndBackdrop(
             context: context,
             baseColors: c,
@@ -873,18 +897,35 @@ class _ModularWorkspaceScreenState
             resolvedTheme: resolvedTheme,
             palette: palette,
             isDesktopLayout: isDesktopLayout,
-            child: _buildGridCanvas(
-              context: context,
-              bucket: bucket,
-              layout: bucketLayout,
-              width: w,
-              height: h,
-              isEditingCanvas: false,
-              isDesktopLayout: isDesktopLayout,
-              savedPresets: layoutState.savedPresets,
-              activeStyle: activeStyle,
-              resolvedColors: resolvedTheme.colors,
-            ),
+            child: needsTopDragStrip
+                ? Stack(
+                    fit: StackFit.expand,
+                    children: [
+                      gridCanvas,
+                      const Positioned(
+                        top: 0,
+                        left: 0,
+                        right: 0,
+                        height: 36,
+                        child: DesktopWindowDragArea(
+                          enabled: true,
+                          translucentOverlay: true,
+                          child: SizedBox.expand(),
+                        ),
+                      ),
+                      Positioned(
+                        top: 4,
+                        right: 8,
+                        child: DesktopWindowButtons(
+                          showLeadingDivider: false,
+                          iconColor: resolvedTheme.colors.text.withValues(
+                            alpha: 0.8,
+                          ),
+                        ),
+                      ),
+                    ],
+                  )
+                : gridCanvas,
           );
         },
       );
@@ -1051,6 +1092,7 @@ class _ModularWorkspaceScreenState
             if (!_livePreview)
               _EditorTopBar(
                 isDesktop: isDesktop,
+                customTitleBar: customTitleBar,
                 editMode: _editMode,
                 presetName: _editingPresetName,
                 editingPresetId: _editingPresetId,
@@ -1148,50 +1190,88 @@ class _ModularWorkspaceScreenState
                         ),
                     ],
                   ),
+                  if (_livePreview && customTitleBar)
+                    const Positioned(
+                      top: 0,
+                      left: 0,
+                      right: 0,
+                      height: 40,
+                      child: DesktopWindowDragArea(
+                        enabled: true,
+                        translucentOverlay: true,
+                        child: SizedBox.expand(),
+                      ),
+                    ),
                   if (_livePreview)
                     Positioned(
                       top: 12,
                       right: 12,
-                      child: Material(
-                        color: c.elevated.withValues(alpha: 0.92),
-                        elevation: 4,
-                        borderRadius: BorderRadius.circular(20),
-                        child: InkWell(
-                          borderRadius: BorderRadius.circular(20),
-                          onTap: () {
-                            AppHaptics.selection();
-                            setState(() => _livePreview = false);
-                          },
-                          child: Container(
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 12,
-                              vertical: 7,
-                            ),
-                            decoration: BoxDecoration(
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Material(
+                            color: c.elevated.withValues(alpha: 0.92),
+                            elevation: 4,
+                            borderRadius: BorderRadius.circular(20),
+                            child: InkWell(
                               borderRadius: BorderRadius.circular(20),
-                              border: Border.all(color: c.accentLine),
-                            ),
-                            child: Row(
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                Icon(
-                                  LucideIcons.eyeOff,
-                                  size: 14,
-                                  color: c.accent,
+                              onTap: () {
+                                AppHaptics.selection();
+                                setState(() => _livePreview = false);
+                              },
+                              child: Container(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 12,
+                                  vertical: 7,
                                 ),
-                                const SizedBox(width: 6),
-                                Text(
-                                  'Exit Preview',
-                                  style: TextStyle(
-                                    fontSize: 12,
-                                    fontWeight: FontWeight.w600,
-                                    color: c.text,
-                                  ),
+                                decoration: BoxDecoration(
+                                  borderRadius: BorderRadius.circular(20),
+                                  border: Border.all(color: c.accentLine),
                                 ),
-                              ],
+                                child: Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    Icon(
+                                      LucideIcons.eyeOff,
+                                      size: 14,
+                                      color: c.accent,
+                                    ),
+                                    const SizedBox(width: 6),
+                                    Text(
+                                      'Exit Preview',
+                                      style: TextStyle(
+                                        fontSize: 12,
+                                        fontWeight: FontWeight.w600,
+                                        color: c.text,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
                             ),
                           ),
-                        ),
+                          if (customTitleBar) ...[
+                            const SizedBox(width: 8),
+                            Material(
+                              color: c.elevated.withValues(alpha: 0.92),
+                              elevation: 4,
+                              borderRadius: BorderRadius.circular(10),
+                              child: Container(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 4,
+                                  vertical: 2,
+                                ),
+                                decoration: BoxDecoration(
+                                  borderRadius: BorderRadius.circular(10),
+                                  border: Border.all(color: c.line),
+                                ),
+                                child: const DesktopWindowButtons(
+                                  showLeadingDivider: false,
+                                ),
+                              ),
+                            ),
+                          ],
+                        ],
                       ),
                     ),
                 ],
@@ -1852,6 +1932,7 @@ class _TilePillAction extends StatelessWidget {
 class _EditorTopBar extends StatelessWidget {
   const _EditorTopBar({
     required this.isDesktop,
+    this.customTitleBar = false,
     required this.editMode,
     required this.presetName,
     required this.editingPresetId,
@@ -1876,6 +1957,7 @@ class _EditorTopBar extends StatelessWidget {
   });
 
   final bool isDesktop;
+  final bool customTitleBar;
   final bool editMode;
   final String presetName;
   final String? editingPresetId;
@@ -1979,14 +2061,21 @@ class _EditorTopBar extends StatelessWidget {
       );
     }
 
-    return Container(
-      height: 48,
-      padding: EdgeInsets.symmetric(horizontal: isDesktop ? 10 : 6),
-      decoration: BoxDecoration(
-        color: c.shellSurface,
-        border: Border(bottom: BorderSide(color: c.line)),
-      ),
-      child: Row(
+    return DesktopWindowDragArea(
+      enabled: customTitleBar,
+      child: Container(
+        height: 48,
+        padding: EdgeInsets.fromLTRB(
+          isDesktop ? 10 : 6,
+          0,
+          customTitleBar ? 8 : (isDesktop ? 10 : 6),
+          0,
+        ),
+        decoration: BoxDecoration(
+          color: c.shellSurface,
+          border: Border(bottom: BorderSide(color: c.line)),
+        ),
+        child: Row(
         children: [
           IconButton(
             tooltip: 'Back',
@@ -2175,7 +2264,9 @@ class _EditorTopBar extends StatelessWidget {
                 icon: Icon(LucideIcons.panelRightOpen, size: 15, color: c.dim),
               ),
           ],
+          if (customTitleBar) const DesktopWindowButtons(),
         ],
+      ),
       ),
     );
   }

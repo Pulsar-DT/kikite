@@ -8,3 +8,6 @@
 -keep class com.pulsar.kikite.ShizukuInstallerService { *; }
 -keep class com.pulsar.kikite.IShizukuInstallerService { *; }
 -keep class com.pulsar.kikite.IShizukuInstallerService$** { *; }
+
+# Keep audio_service classes intact for media notification and Android Auto MediaBrowserService.
+-keep class com.ryanheise.audioservice.** { *; }

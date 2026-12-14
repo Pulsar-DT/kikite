@@ -1,0 +1,225 @@
+import 'dart:async';
+
+import 'package:lucide_icons_flutter/lucide_icons.dart';
+import 'package:material_ui/material_ui.dart';
+
+import '../core/desktop/window_controls.dart';
+import '../core/theme/tokens.dart';
+
+/// Wraps [child] with a desktop window drag and double-tap-to-maximize region
+/// when [enabled] is true.
+///
+/// The drag recognizer is placed *behind* [child] in a [Stack] so interactive
+/// descendants (buttons, menus, inputs) handle taps immediately with zero
+/// double-tap disambiguation delay and never accidentally trigger maximize on
+/// rapid clicks, while any empty space in [child] drags or maximizes the
+/// native frameless window.
+///
+/// Set [translucentOverlay] to `true` when using this widget as an overlay strip
+/// on top of a canvas with no child controls of its own.
+class DesktopWindowDragArea extends StatelessWidget {
+  const DesktopWindowDragArea({
+    super.key,
+    required this.enabled,
+    required this.child,
+    this.onDoubleTap,
+    this.translucentOverlay = false,
+  });
+
+  final bool enabled;
+  final Widget child;
+  final VoidCallback? onDoubleTap;
+  final bool translucentOverlay;
+
+  @override
+  Widget build(BuildContext context) {
+    if (!enabled) return child;
+    if (translucentOverlay) {
+      return GestureDetector(
+        key: const ValueKey('desktop_window_drag_area'),
+        behavior: HitTestBehavior.translucent,
+        onPanStart: (_) => unawaited(DesktopWindow.startDrag()),
+        onDoubleTap:
+            onDoubleTap ?? () => unawaited(DesktopWindow.toggleMaximize()),
+        child: child,
+      );
+    }
+    return Stack(
+      fit: StackFit.passthrough,
+      children: [
+        Positioned.fill(
+          child: GestureDetector(
+            key: const ValueKey('desktop_window_drag_area'),
+            behavior: HitTestBehavior.opaque,
+            onPanStart: (_) => unawaited(DesktopWindow.startDrag()),
+            onDoubleTap:
+                onDoubleTap ?? () => unawaited(DesktopWindow.toggleMaximize()),
+            child: const SizedBox.expand(),
+          ),
+        ),
+        child,
+      ],
+    );
+  }
+}
+
+/// Standard frameless desktop window control buttons (Minimize, Maximize /
+/// Restore, Close) synced with native window maximize state.
+class DesktopWindowButtons extends StatefulWidget {
+  const DesktopWindowButtons({
+    super.key,
+    this.showLeadingDivider = true,
+    this.iconColor,
+  });
+
+  final bool showLeadingDivider;
+  final Color? iconColor;
+
+  @override
+  State<DesktopWindowButtons> createState() => _DesktopWindowButtonsState();
+}
+
+class _DesktopWindowButtonsState extends State<DesktopWindowButtons>
+    with WidgetsBindingObserver {
+  bool _isMaximized = false;
+  StreamSubscription<bool>? _maximizedSub;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    _maximizedSub = DesktopWindow.onMaximizedChanged.listen((maximized) {
+      if (mounted && maximized != _isMaximized) {
+        setState(() => _isMaximized = maximized);
+      }
+    });
+    unawaited(_refreshMaximized());
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    unawaited(_maximizedSub?.cancel());
+    super.dispose();
+  }
+
+  @override
+  void didChangeMetrics() {
+    unawaited(_refreshMaximized());
+  }
+
+  Future<void> _refreshMaximized() async {
+    final maximized = await DesktopWindow.isMaximized();
+    if (mounted && maximized != _isMaximized) {
+      setState(() => _isMaximized = maximized);
+    }
+  }
+
+  Future<void> _handleToggleMaximize() async {
+    await DesktopWindow.toggleMaximize();
+    final maximized = await DesktopWindow.isMaximized();
+    if (mounted && maximized != _isMaximized) {
+      setState(() => _isMaximized = maximized);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.colors;
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        if (widget.showLeadingDivider) ...[
+          const SizedBox(width: 8),
+          Container(width: 1, height: 18, color: c.line),
+          const SizedBox(width: 4),
+        ],
+        _WindowControlButton(
+          key: const ValueKey('desktop_window_minimize'),
+          tooltip: 'Minimize',
+          icon: LucideIcons.minus,
+          defaultFgColor: widget.iconColor,
+          onTap: () => unawaited(DesktopWindow.minimize()),
+        ),
+        _WindowControlButton(
+          key: const ValueKey('desktop_window_maximize'),
+          tooltip: _isMaximized ? 'Restore' : 'Maximize',
+          icon: _isMaximized ? LucideIcons.copy : LucideIcons.square,
+          iconSize: 13,
+          defaultFgColor: widget.iconColor,
+          onTap: () => unawaited(_handleToggleMaximize()),
+        ),
+        _WindowControlButton(
+          key: const ValueKey('desktop_window_close'),
+          tooltip: 'Close',
+          icon: LucideIcons.x,
+          isClose: true,
+          defaultFgColor: widget.iconColor,
+          onTap: () => unawaited(DesktopWindow.close()),
+        ),
+      ],
+    );
+  }
+}
+
+class _WindowControlButton extends StatefulWidget {
+  const _WindowControlButton({
+    super.key,
+    required this.tooltip,
+    required this.icon,
+    required this.onTap,
+    this.iconSize = 14,
+    this.isClose = false,
+    this.defaultFgColor,
+  });
+
+  final String tooltip;
+  final IconData icon;
+  final VoidCallback onTap;
+  final double iconSize;
+  final bool isClose;
+  final Color? defaultFgColor;
+
+  @override
+  State<_WindowControlButton> createState() => _WindowControlButtonState();
+}
+
+class _WindowControlButtonState extends State<_WindowControlButton> {
+  bool _hovered = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.colors;
+    final bgColor = _hovered
+        ? (widget.isClose ? c.err.withValues(alpha: 0.85) : c.elevated)
+        : Colors.transparent;
+    final fgColor = _hovered
+        ? (widget.isClose ? Colors.white : c.text)
+        : (widget.defaultFgColor ?? c.dim);
+
+    return Tooltip(
+      message: widget.tooltip,
+      waitDuration: const Duration(milliseconds: 500),
+      child: MouseRegion(
+        cursor: SystemMouseCursors.click,
+        onEnter: (_) => setState(() => _hovered = true),
+        onExit: (_) => setState(() => _hovered = false),
+        child: GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onTap: widget.onTap,
+          child: AnimatedContainer(
+            duration: const Duration(milliseconds: 120),
+            width: 32,
+            height: 30,
+            decoration: BoxDecoration(
+              color: bgColor,
+              borderRadius: BorderRadius.circular(6),
+            ),
+            alignment: Alignment.center,
+            child: Icon(widget.icon, size: widget.iconSize, color: fgColor),
+          ),
+        ),
+      ),
+    );
+  }
+}

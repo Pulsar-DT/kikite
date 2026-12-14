@@ -32,7 +32,11 @@ class MainActivity : AudioServiceActivity() {
     private val mediaArtChannel = "com.pulsar.kikite/media_art"
     private val deviceInfoChannel = "kikite/device_info"
     private val batteryChannel = "com.pulsar.kikite/battery"
+    private val notificationsChannel = "com.pulsar.kikite/notifications"
+    private val permissionsPrefsName = "kikite_permissions"
+    private val prefPostNotificationsRequested = "post_notifications_requested"
     private val reqNearbyWifiDevices = 4102
+    private val reqPostNotifications = 4103
     private var methodChannel: MethodChannel? = null
     private var storageFolderPlugin: StorageFolderPlugin? = null
     private var visualizerPlugin: VisualizerPlugin? = null
@@ -41,6 +45,8 @@ class MainActivity : AudioServiceActivity() {
     private var pendingVoiceSearch: String? = null
     private var activeEngine: FlutterEngine? = null
     private var pendingNearbyWifiResult: MethodChannel.Result? = null
+    private var pendingPostNotificationsResult: MethodChannel.Result? = null
+    private var postNotificationsRequestInFlight: Boolean = false
 
     private val launcherAliases = mapOf(
         "teal" to "com.pulsar.kikite.LauncherTeal",
@@ -56,6 +62,11 @@ class MainActivity : AudioServiceActivity() {
         super.onCreate(savedInstanceState)
         WindowCompat.setDecorFitsSystemWindows(window, false)
         enableHighRefreshRate()
+        window.decorView.post {
+            if (!isFinishing && !isDestroyed) {
+                requestNotificationPermissionOnLaunchIfNeeded()
+            }
+        }
     }
 
     override fun getCachedEngineId(): String = AudioServicePlugin.getFlutterEngineId()
@@ -173,6 +184,22 @@ class MainActivity : AudioServiceActivity() {
                 else -> result.notImplemented()
             }
         }
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, notificationsChannel).setMethodCallHandler { call, result ->
+            when (call.method) {
+                "isNotificationPermissionGranted" -> {
+                    result.success(isNotificationPermissionGranted())
+                }
+                "ensureNotificationPermission" -> {
+                    val force = when (val args = call.arguments) {
+                        is Boolean -> args
+                        is Map<*, *> -> args["force"] == true
+                        else -> false
+                    }
+                    ensureNotificationPermission(result, force = force)
+                }
+                else -> result.notImplemented()
+            }
+        }
         storageFolderPlugin?.dispose()
         storageFolderPlugin = StorageFolderPlugin(this, flutterEngine.dartExecutor.binaryMessenger)
         visualizerPlugin?.dispose()
@@ -233,6 +260,9 @@ class MainActivity : AudioServiceActivity() {
         }
         pendingNearbyWifiResult?.success(false)
         pendingNearbyWifiResult = null
+        postNotificationsRequestInFlight = false
+        pendingPostNotificationsResult?.success(false)
+        pendingPostNotificationsResult = null
         androidUpdaterPlugin?.dispose(clearChannelHandlers = isCurrentOwner)
         androidUpdaterPlugin = null
         visualizerPlugin?.dispose(clearChannelHandlers = isCurrentOwner)
@@ -248,6 +278,65 @@ class MainActivity : AudioServiceActivity() {
             return
         }
         super.onActivityResult(requestCode, resultCode, data)
+    }
+
+    private fun isNotificationPermissionGranted(): Boolean {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return true
+        return ContextCompat.checkSelfPermission(
+            this,
+            Manifest.permission.POST_NOTIFICATIONS,
+        ) == PackageManager.PERMISSION_GRANTED
+    }
+
+    private fun hasRequestedNotificationPermission(): Boolean {
+        return getSharedPreferences(permissionsPrefsName, Context.MODE_PRIVATE)
+            .getBoolean(prefPostNotificationsRequested, false)
+    }
+
+    private fun markNotificationPermissionRequested() {
+        getSharedPreferences(permissionsPrefsName, Context.MODE_PRIVATE)
+            .edit()
+            .putBoolean(prefPostNotificationsRequested, true)
+            .apply()
+    }
+
+    private fun requestNotificationPermissionOnLaunchIfNeeded() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return
+        if (isNotificationPermissionGranted()) return
+        if (hasRequestedNotificationPermission()) return
+        if (postNotificationsRequestInFlight) return
+        markNotificationPermissionRequested()
+        postNotificationsRequestInFlight = true
+        ActivityCompat.requestPermissions(
+            this,
+            arrayOf(Manifest.permission.POST_NOTIFICATIONS),
+            reqPostNotifications,
+        )
+    }
+
+    private fun ensureNotificationPermission(result: MethodChannel.Result, force: Boolean) {
+        if (isNotificationPermissionGranted()) {
+            result.success(true)
+            return
+        }
+        if (postNotificationsRequestInFlight) {
+            pendingPostNotificationsResult?.success(false)
+            pendingPostNotificationsResult = result
+            return
+        }
+        if (!force && hasRequestedNotificationPermission()) {
+            result.success(false)
+            return
+        }
+        markNotificationPermissionRequested()
+        pendingPostNotificationsResult?.success(false)
+        pendingPostNotificationsResult = result
+        postNotificationsRequestInFlight = true
+        ActivityCompat.requestPermissions(
+            this,
+            arrayOf(Manifest.permission.POST_NOTIFICATIONS),
+            reqPostNotifications,
+        )
     }
 
     private fun ensureNearbyWifiPermission(result: MethodChannel.Result) {
@@ -278,6 +367,14 @@ class MainActivity : AudioServiceActivity() {
         grantResults: IntArray,
     ) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode == reqPostNotifications) {
+            postNotificationsRequestInFlight = false
+            val granted = grantResults.isNotEmpty() &&
+                grantResults[0] == PackageManager.PERMISSION_GRANTED
+            pendingPostNotificationsResult?.success(granted)
+            pendingPostNotificationsResult = null
+            return
+        }
         if (requestCode == reqNearbyWifiDevices) {
             val granted = grantResults.isNotEmpty() &&
                 grantResults[0] == PackageManager.PERMISSION_GRANTED

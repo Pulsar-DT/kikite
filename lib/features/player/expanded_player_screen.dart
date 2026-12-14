@@ -11,6 +11,7 @@ import '../../app/providers.dart';
 import '../../core/api/subsonic_models.dart';
 import '../../core/audio/playback_controller.dart';
 import '../../core/audio/queue_engine.dart';
+import '../../core/desktop/window_controls.dart';
 import '../../core/downloads/download_manager.dart';
 import '../../core/lyrics/lyrics_engine.dart';
 import '../../core/theme/ambience.dart';
@@ -18,6 +19,7 @@ import '../../core/theme/display_topology.dart';
 import '../../core/theme/haptics.dart';
 import '../../core/theme/tokens.dart';
 import '../../core/theme/widgets.dart';
+import '../../shared/desktop_window_chrome.dart';
 import '../sessions/sessions_sheet.dart';
 import '../shares/shares_sheet.dart';
 import '../workspace/modular_workspace_screen.dart';
@@ -138,6 +140,7 @@ class _ExpandedPlayerOverlayState extends ConsumerState<ExpandedPlayerOverlay> {
           showSidePanel: s.expandedShowSidePanel,
           defaultPanelTab: s.expandedDefaultPanelTab,
           showVisualizer: s.expandedShowVisualizer,
+          desktopCustomTitleBar: s.desktopCustomTitleBar,
         ),
       ),
     );
@@ -176,6 +179,10 @@ class _ExpandedPlayerOverlayState extends ConsumerState<ExpandedPlayerOverlay> {
     final showBottomBar = !isModularLayout && layoutCfg.showBottomBar;
     final surface = ref.watch(playerSurfaceProvider);
     final fullscreen = surface == PlayerSurfaceMode.fullscreen;
+    final customTitleBar =
+        layoutCfg.desktopCustomTitleBar &&
+        DesktopWindow.isSupported &&
+        !fullscreen;
     final track = ref.watch(playbackProvider.select((s) => s.currentTrack));
     final lastError = ref.watch(playbackProvider.select((s) => s.lastError));
     final sleepTimerActive = ref.watch(
@@ -226,13 +233,8 @@ class _ExpandedPlayerOverlayState extends ConsumerState<ExpandedPlayerOverlay> {
       return const SizedBox.shrink();
     }
 
-    Widget buildHeader({required bool compactDragTarget}) => GestureDetector(
-      behavior: HitTestBehavior.translucent,
-      onVerticalDragUpdate: _handleVerticalDragUpdate,
-      onVerticalDragEnd: (d) =>
-          _handleVerticalDragEnd(d, isWide: !compactDragTarget),
-      onVerticalDragCancel: () => _dragOffsetY.value = 0,
-      child: AnimatedOpacity(
+    Widget buildHeader({required bool compactDragTarget}) {
+      final headerContent = AnimatedOpacity(
         opacity: chromeVisible ? 1.0 : 0.0,
         duration: const Duration(milliseconds: 420),
         child: IgnorePointer(
@@ -240,7 +242,7 @@ class _ExpandedPlayerOverlayState extends ConsumerState<ExpandedPlayerOverlay> {
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
-              if (compactDragTarget)
+              if (compactDragTarget && !customTitleBar)
                 Padding(
                   padding: const EdgeInsets.only(top: 6),
                   child: Container(
@@ -255,6 +257,7 @@ class _ExpandedPlayerOverlayState extends ConsumerState<ExpandedPlayerOverlay> {
               _PlayerHeader(
                 track: track,
                 fullscreen: fullscreen,
+                customTitleBar: customTitleBar,
                 isWide: isWide && !topology.isTabletopMode,
                 compactSection:
                     (isModularLayout || isDockedSpecs || topology.isBookMode)
@@ -304,8 +307,19 @@ class _ExpandedPlayerOverlayState extends ConsumerState<ExpandedPlayerOverlay> {
             ],
           ),
         ),
-      ),
-    );
+      );
+      if (customTitleBar) {
+        return headerContent;
+      }
+      return GestureDetector(
+        behavior: HitTestBehavior.translucent,
+        onVerticalDragUpdate: _handleVerticalDragUpdate,
+        onVerticalDragEnd: (d) =>
+            _handleVerticalDragEnd(d, isWide: !compactDragTarget),
+        onVerticalDragCancel: () => _dragOffsetY.value = 0,
+        child: headerContent,
+      );
+    }
 
     Widget buildErrorBanner() => Padding(
       padding: const EdgeInsets.symmetric(
@@ -372,6 +386,7 @@ class _ExpandedPlayerOverlayState extends ConsumerState<ExpandedPlayerOverlay> {
                       ? ModularWorkspaceScreen(
                           key: ValueKey('modular-$effectiveLayoutId'),
                           embeddedInPlayer: true,
+                          hasExternalTitleBar: true,
                           layoutIdOverride: effectiveLayoutId,
                           onSwitchLayout: (targetId, {int backSteps = 1}) {
                             setState(() {
@@ -581,6 +596,7 @@ class _PlayerHeader extends ConsumerWidget {
   const _PlayerHeader({
     required this.track,
     required this.fullscreen,
+    this.customTitleBar = false,
     required this.isWide,
     required this.compactSection,
     required this.showRightPanel,
@@ -602,6 +618,7 @@ class _PlayerHeader extends ConsumerWidget {
 
   final Track track;
   final bool fullscreen;
+  final bool customTitleBar;
   final bool isWide;
   final int? compactSection;
   final bool showRightPanel;
@@ -647,7 +664,9 @@ class _PlayerHeader extends ConsumerWidget {
           ),
         );
 
-    final isNarrowHeader = !isWide && MediaQuery.sizeOf(context).width < 480;
+    final isNarrowHeader =
+        !isWide &&
+        MediaQuery.sizeOf(context).width < (customTitleBar ? 560 : 480);
     final compactIconConstraints = !isWide
         ? const BoxConstraints(minWidth: 36, minHeight: 36)
         : null;
@@ -732,11 +751,18 @@ class _PlayerHeader extends ConsumerWidget {
       );
     }
 
-    return SizedBox(
-      height: 64,
-      child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: AppTokens.spaceMd),
-        child: showTrackBanner
+    return DesktopWindowDragArea(
+      enabled: customTitleBar,
+      child: SizedBox(
+        height: 64,
+        child: Padding(
+          padding: EdgeInsets.fromLTRB(
+            AppTokens.spaceMd,
+            0,
+            customTitleBar ? 8 : AppTokens.spaceMd,
+            0,
+          ),
+          child: showTrackBanner
             ? Row(
                 children: [
                   IconButton(
@@ -848,6 +874,10 @@ class _PlayerHeader extends ConsumerWidget {
                         size: 18,
                         color: c.text.withValues(alpha: 0.8),
                       ),
+                    ),
+                  if (customTitleBar)
+                    DesktopWindowButtons(
+                      iconColor: c.text.withValues(alpha: 0.8),
                     ),
                 ],
               )
@@ -1011,10 +1041,15 @@ class _PlayerHeader extends ConsumerWidget {
                           ),
                         ),
                       ],
+                      if (customTitleBar)
+                        DesktopWindowButtons(
+                          iconColor: c.text.withValues(alpha: 0.8),
+                        ),
                     ],
                   ),
                 ),
               ),
+        ),
       ),
     );
   }

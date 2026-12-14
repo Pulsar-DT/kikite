@@ -169,6 +169,18 @@ class KikiteMobileAudioHandler extends asvc.BaseAudioHandler
     _broadcastPlaybackState(_player.playbackEvent, _player);
   }
 
+  /// Re-emits the current [mediaItem] and [playbackState] so `AudioService`
+  /// re-posts its foreground notification (e.g., immediately after Android 13+
+  /// `POST_NOTIFICATIONS` permission is granted mid-playback).
+  void refreshMediaNotification() {
+    if (_disposed) return;
+    final current = mediaItem.value;
+    if (current != null) {
+      mediaItem.add(current);
+    }
+    _rebroadcastPlaybackState();
+  }
+
   void setActiveMediaItem(asvc.MediaItem item) {
     final starred = item.extras?['starred'];
     var starredChanged = false;
@@ -904,6 +916,77 @@ class MobileAudioPlayerService implements PlayerService {
     }
   }
 
+  static const MethodChannel _notificationsChannel =
+      MethodChannel('com.pulsar.kikite/notifications');
+  static Future<bool>? _notificationPermissionRequest;
+  static bool _notificationPermissionChecked = false;
+  static bool _notificationPermissionGranted = false;
+
+  @visibleForTesting
+  static void resetNotificationPermissionCacheForTest() {
+    _notificationPermissionRequest = null;
+    _notificationPermissionChecked = false;
+    _notificationPermissionGranted = false;
+  }
+
+  /// Ensures Android 13+ `POST_NOTIFICATIONS` runtime permission has been
+  /// requested so `AudioService`'s media controls notification can appear.
+  ///
+  /// Safe to call repeatedly: once granted (or once a non-forced check has
+  /// completed), subsequent calls short-circuit without re-prompting.
+  static Future<bool> ensureAndroidNotificationPermission({
+    bool force = false,
+    @visibleForTesting bool? isAndroidOverride,
+  }) async {
+    final isAndroid = isAndroidOverride ?? (!kIsWeb && Platform.isAndroid);
+    if (!isAndroid) return true;
+    if (_notificationPermissionGranted) return true;
+    if (!force && _notificationPermissionChecked) return false;
+    final inFlight = _notificationPermissionRequest;
+    if (inFlight != null) return inFlight;
+
+    final future = () async {
+      try {
+        final raw = await _notificationsChannel.invokeMethod<dynamic>(
+          'ensureNotificationPermission',
+          <String, Object>{'force': force},
+        );
+        final granted = raw == true;
+        _notificationPermissionChecked = true;
+        if (granted) {
+          _notificationPermissionGranted = true;
+        }
+        return granted;
+      } on MissingPluginException {
+        // Headless/test host or channel not yet attached; do not cache failure.
+        return false;
+      } on PlatformException catch (e) {
+        debugPrint('[mobile-audio] Notification permission check failed: $e');
+        return false;
+      } catch (_) {
+        return false;
+      } finally {
+        _notificationPermissionRequest = null;
+      }
+    }();
+    _notificationPermissionRequest = future;
+    return future;
+  }
+
+  void _requestAndroidNotificationPermissionIfNeeded() {
+    if (kIsWeb || !Platform.isAndroid) return;
+    if (_notificationPermissionGranted || _notificationPermissionChecked) {
+      return;
+    }
+    unawaited(
+      ensureAndroidNotificationPermission().then((granted) {
+        if (granted && _player.playing) {
+          _handler.refreshMediaNotification();
+        }
+      }),
+    );
+  }
+
   static const MethodChannel _visualizerCtrlChannel =
       MethodChannel('kikite/visualizer_ctrl');
   static const EventChannel _visualizerEventChannel =
@@ -1183,6 +1266,7 @@ class MobileAudioPlayerService implements PlayerService {
         await _player.setSpeed(_playbackSpeed);
       }
       if (play) {
+        _requestAndroidNotificationPermissionIfNeeded();
         unawaited(_player.play());
       }
     } finally {
@@ -1552,6 +1636,7 @@ class MobileAudioPlayerService implements PlayerService {
         await _player.seek(Duration.zero, index: index);
       }
       if (play == true && !_player.playing) {
+        _requestAndroidNotificationPermissionIfNeeded();
         unawaited(_player.play());
       } else if (play == false && _player.playing) {
         await _player.pause();
@@ -1560,7 +1645,10 @@ class MobileAudioPlayerService implements PlayerService {
   }
 
   @override
-  Future<void> play() => _player.play();
+  Future<void> play() {
+    _requestAndroidNotificationPermissionIfNeeded();
+    return _player.play();
+  }
 
   @override
   Future<void> pause() => _player.pause();
