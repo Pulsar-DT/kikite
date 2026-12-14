@@ -143,7 +143,7 @@ class AmbienceExtractor {
     stream.addListener(listener);
 
     try {
-      final image = await completer.future.timeout(const Duration(seconds: 5));
+      final image = await completer.future.timeout(const Duration(seconds: 30));
       final w = image.width;
       final h = image.height;
       ByteData? byteData;

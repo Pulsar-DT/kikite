@@ -2872,7 +2872,7 @@ final playbackProvider = NotifierProvider<PlaybackNotifier, PlaybackState>(
   PlaybackNotifier.new,
 );
 
-Future<AmbiencePalette?> _extractTrackAmbience(Ref ref, Track track) {
+Future<AmbiencePalette?> _extractTrackAmbience(Ref ref, Track track) async {
   final srv = ref.watch(activeServerProvider);
   final coverId = track.coverArt.isNotEmpty
       ? track.coverArt
@@ -2896,9 +2896,13 @@ Future<AmbiencePalette?> _extractTrackAmbience(Ref ref, Track track) {
   final uri = buildCoverArtUri(srv, coverId, size: 128);
   if (uri == null) return Future<AmbiencePalette?>.value(null);
   final url = uri.toString();
-  return ref
-      .read(ambienceExtractorProvider)
-      .extract(url, NetworkImage(url), imageUrl: url);
+  final extractor = ref.read(ambienceExtractorProvider);
+  final first = await extractor.extract(url, NetworkImage(url), imageUrl: url);
+  if (first != null) return first;
+  // Retry once after a short delay if the cover art load failed transiently or
+  // timed out on a slow connection, so the player UI still picks up the color.
+  await Future<void>.delayed(const Duration(seconds: 2));
+  return extractor.extract(url, NetworkImage(url), imageUrl: url);
 }
 
 /// Dynamic artwork palette extracted for the active playing track.
