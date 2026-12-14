@@ -196,7 +196,6 @@ flutter test
 
 - Contributor & agent guide: [`AGENTS.md`](AGENTS.md)
 - Privacy policy: [`PRIVACY.md`](PRIVACY.md)
-- Technical specification: [`docs/tech-spec.md`](docs/tech-spec.md)
 - Changelog: [`CHANGELOG.md`](CHANGELOG.md)
 
 ---
