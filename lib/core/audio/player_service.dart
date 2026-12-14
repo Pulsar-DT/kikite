@@ -157,6 +157,12 @@ abstract class PlayerService {
   Future<void> setCrossfadeMultiplier(double multiplier) async {}
   Future<void> setPlaybackSpeed(double speed) async {}
 
+  /// Syncs the current track's starred state with OS media notifications.
+  void setCurrentTrackStarred(bool starred) {}
+
+  /// Syncs the queue's shuffle state with OS media notifications.
+  void setShuffleModeEnabled(bool enabled) {}
+
   /// Optional callback binding used by OS media notification and lock-screen engines.
   void bindMediaControls({
     Future<void> Function()? onNext,

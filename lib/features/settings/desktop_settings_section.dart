@@ -12,6 +12,141 @@ import '../../core/desktop/update_service.dart';
 import '../../core/theme/tokens.dart';
 import 'settings_widgets.dart';
 
+/// Shared dialog for editing a Discord Application / Client ID.
+class DiscordClientIdDialog extends StatefulWidget {
+  const DiscordClientIdDialog({
+    super.key,
+    required this.initialId,
+    this.title = 'Discord Client ID',
+  });
+
+  final String initialId;
+  final String title;
+
+  @override
+  State<DiscordClientIdDialog> createState() => _DiscordClientIdDialogState();
+}
+
+class _DiscordClientIdDialogState extends State<DiscordClientIdDialog> {
+  late final TextEditingController _ctrl;
+
+  @override
+  void initState() {
+    super.initState();
+    _ctrl = TextEditingController(text: widget.initialId);
+  }
+
+  @override
+  void dispose() {
+    _ctrl.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.colors;
+    return AlertDialog(
+      backgroundColor: c.elevated,
+      title: Text(widget.title),
+      content: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            'Default: ${DiscordRpcConfig.defaultClientId}',
+            style: TextStyle(color: c.dim, fontSize: 12),
+          ),
+          const SizedBox(height: AppTokens.spaceSm),
+          TextField(
+            controller: _ctrl,
+            decoration: const InputDecoration(
+              labelText: 'Application Client ID',
+              border: OutlineInputBorder(),
+            ),
+          ),
+        ],
+      ),
+      actions: [
+        TextButton(
+          onPressed: () =>
+              Navigator.of(context).pop(DiscordRpcConfig.defaultClientId),
+          child: const Text('Reset'),
+        ),
+        TextButton(
+          onPressed: () => Navigator.of(context).pop(),
+          child: const Text('Cancel'),
+        ),
+        FilledButton(
+          onPressed: () => Navigator.of(context).pop(_ctrl.text),
+          child: const Text('Save'),
+        ),
+      ],
+    );
+  }
+}
+
+/// Shows the desktop keyboard shortcuts reference dialog.
+Future<void> showKeyboardShortcutsDialog(BuildContext context) async {
+  final c = context.colors;
+  await showDialog<void>(
+    context: context,
+    builder: (dlgCtx) => AlertDialog(
+      backgroundColor: c.elevated,
+      title: const Text('Keyboard shortcuts'),
+      content: SizedBox(
+        width: 380,
+        child: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              for (final item in desktopShortcutReference)
+                Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 6),
+                  child: Row(
+                    children: [
+                      Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 8,
+                          vertical: 3,
+                        ),
+                        decoration: BoxDecoration(
+                          color: c.bg,
+                          borderRadius: BorderRadius.circular(6),
+                          border: Border.all(color: c.line),
+                        ),
+                        child: Text(
+                          item.keys,
+                          style: TextStyle(
+                            fontSize: 12,
+                            fontWeight: FontWeight.w600,
+                            color: c.text,
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: Text(
+                          item.action,
+                          style: TextStyle(color: c.dim, fontSize: 13),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+            ],
+          ),
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.of(dlgCtx).pop(),
+          child: const Text('Close'),
+        ),
+      ],
+    ),
+  );
+}
+
 class DesktopSettingsSection extends ConsumerWidget {
   const DesktopSettingsSection({
     super.key,
@@ -29,72 +164,11 @@ class DesktopSettingsSection extends ConsumerWidget {
   ) async {
     final saved = await showDialog<String>(
       context: context,
-      builder: (_) => _DiscordClientIdDialog(initialId: currentId),
+      builder: (_) => DiscordClientIdDialog(initialId: currentId),
     );
     if (saved != null && context.mounted) {
       await ref.read(settingsProvider.notifier).setDiscordClientId(saved);
     }
-  }
-
-  Future<void> _showShortcutsDialog(BuildContext context) async {
-    final c = context.colors;
-    await showDialog<void>(
-      context: context,
-      builder: (dlgCtx) => AlertDialog(
-        backgroundColor: c.elevated,
-        title: const Text('Keyboard shortcuts'),
-        content: SizedBox(
-          width: 380,
-          child: SingleChildScrollView(
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                for (final item in desktopShortcutReference)
-                  Padding(
-                    padding: const EdgeInsets.symmetric(vertical: 6),
-                    child: Row(
-                      children: [
-                        Container(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 8,
-                            vertical: 3,
-                          ),
-                          decoration: BoxDecoration(
-                            color: c.bg,
-                            borderRadius: BorderRadius.circular(6),
-                            border: Border.all(color: c.line),
-                          ),
-                          child: Text(
-                            item.keys,
-                            style: TextStyle(
-                              fontSize: 12,
-                              fontWeight: FontWeight.w600,
-                              color: c.text,
-                            ),
-                          ),
-                        ),
-                        const SizedBox(width: 12),
-                        Expanded(
-                          child: Text(
-                            item.action,
-                            style: TextStyle(color: c.dim, fontSize: 13),
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-              ],
-            ),
-          ),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(dlgCtx).pop(),
-            child: const Text('Close'),
-          ),
-        ],
-      ),
-    );
   }
 
   @override
@@ -241,9 +315,9 @@ class DesktopSettingsSection extends ConsumerWidget {
               title: 'Keyboard shortcuts',
               subtitle:
                   'Space/K play-pause, arrows seek & volume, Shift+arrows skip',
-              onTap: () => unawaited(_showShortcutsDialog(context)),
+              onTap: () => unawaited(showKeyboardShortcutsDialog(context)),
             ),
-            _DesktopUpdaterTile(updateState: updateState),
+            DesktopUpdaterTile(updateState: updateState),
           ],
         ),
       ],
@@ -251,8 +325,8 @@ class DesktopSettingsSection extends ConsumerWidget {
   }
 }
 
-class _DesktopUpdaterTile extends ConsumerWidget {
-  const _DesktopUpdaterTile({required this.updateState});
+class DesktopUpdaterTile extends ConsumerWidget {
+  const DesktopUpdaterTile({super.key, required this.updateState});
 
   final DesktopUpdateUiState updateState;
 
@@ -462,73 +536,6 @@ class _DesktopUpdaterTile extends ConsumerWidget {
           ],
         ],
       ),
-    );
-  }
-}
-
-class _DiscordClientIdDialog extends StatefulWidget {
-  const _DiscordClientIdDialog({required this.initialId});
-
-  final String initialId;
-
-  @override
-  State<_DiscordClientIdDialog> createState() => _DiscordClientIdDialogState();
-}
-
-class _DiscordClientIdDialogState extends State<_DiscordClientIdDialog> {
-  late final TextEditingController _ctrl;
-
-  @override
-  void initState() {
-    super.initState();
-    _ctrl = TextEditingController(text: widget.initialId);
-  }
-
-  @override
-  void dispose() {
-    _ctrl.dispose();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final c = context.colors;
-    return AlertDialog(
-      backgroundColor: c.elevated,
-      title: const Text('Discord Client ID'),
-      content: Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Text(
-            'Default: ${DiscordRpcConfig.defaultClientId}',
-            style: TextStyle(color: c.dim, fontSize: 12),
-          ),
-          const SizedBox(height: AppTokens.spaceSm),
-          TextField(
-            controller: _ctrl,
-            decoration: const InputDecoration(
-              labelText: 'Application Client ID',
-              border: OutlineInputBorder(),
-            ),
-          ),
-        ],
-      ),
-      actions: [
-        TextButton(
-          onPressed: () =>
-              Navigator.of(context).pop(DiscordRpcConfig.defaultClientId),
-          child: const Text('Reset'),
-        ),
-        TextButton(
-          onPressed: () => Navigator.of(context).pop(),
-          child: const Text('Cancel'),
-        ),
-        FilledButton(
-          onPressed: () => Navigator.of(context).pop(_ctrl.text),
-          child: const Text('Save'),
-        ),
-      ],
     );
   }
 }

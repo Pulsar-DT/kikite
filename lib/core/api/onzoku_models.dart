@@ -746,6 +746,7 @@ class TaggerPathPreview {
 @immutable
 class OnzokuRuntimeSettings {
   const OnzokuRuntimeSettings({
+    this.publicUrl = '',
     this.federationEnabled = false,
     this.federationAllowPrivate = false,
     this.federationCacheMB = 256,
@@ -757,6 +758,7 @@ class OnzokuRuntimeSettings {
     this.logLevel = 'info',
   });
 
+  final String publicUrl;
   final bool federationEnabled;
   final bool federationAllowPrivate;
   final int federationCacheMB;
@@ -775,6 +777,7 @@ class OnzokuRuntimeSettings {
   ];
 
   OnzokuRuntimeSettings copyWith({
+    String? publicUrl,
     bool? federationEnabled,
     bool? federationAllowPrivate,
     int? federationCacheMB,
@@ -785,6 +788,7 @@ class OnzokuRuntimeSettings {
     String? uploadFolder,
     String? logLevel,
   }) => OnzokuRuntimeSettings(
+    publicUrl: publicUrl ?? this.publicUrl,
     federationEnabled: federationEnabled ?? this.federationEnabled,
     federationAllowPrivate:
         federationAllowPrivate ?? this.federationAllowPrivate,
@@ -801,6 +805,7 @@ class OnzokuRuntimeSettings {
     final rawLevel = _asStr(json['logLevel']).trim().toLowerCase();
     final level = validLogLevels.contains(rawLevel) ? rawLevel : 'info';
     return OnzokuRuntimeSettings(
+      publicUrl: json['publicUrl'] as String? ?? '',
       federationEnabled: _asBool(json['federationEnabled']),
       federationAllowPrivate: _asBool(json['federationAllowPrivate']),
       federationCacheMB: _asInt(json['federationCacheMB'], fallback: 256),
@@ -814,6 +819,7 @@ class OnzokuRuntimeSettings {
   }
 
   Map<String, dynamic> toJson() => {
+    'publicUrl': publicUrl,
     'federationEnabled': federationEnabled,
     'federationAllowPrivate': federationAllowPrivate,
     'federationCacheMB': federationCacheMB,
@@ -829,6 +835,7 @@ class OnzokuRuntimeSettings {
   bool operator ==(Object other) =>
       identical(this, other) ||
       other is OnzokuRuntimeSettings &&
+          publicUrl == other.publicUrl &&
           federationEnabled == other.federationEnabled &&
           federationAllowPrivate == other.federationAllowPrivate &&
           federationCacheMB == other.federationCacheMB &&
@@ -841,6 +848,7 @@ class OnzokuRuntimeSettings {
 
   @override
   int get hashCode => Object.hash(
+    publicUrl,
     federationEnabled,
     federationAllowPrivate,
     federationCacheMB,

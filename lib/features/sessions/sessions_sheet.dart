@@ -242,8 +242,23 @@ class _SessionsSheetBodyState extends ConsumerState<_SessionsSheetBody> {
     );
     final ctrl = ref.read(sharedSessionControllerProvider);
     final playbackCtrl = ref.read(playbackControllerProvider);
+    final playbackTrack = ref.watch(
+      playbackProvider.select((s) => s.currentTrack),
+    );
     final session = state.session;
     final myDevice = state.myDevice;
+    final sessionTrackId = session?.currentTrackId;
+    final cachedSessionTrack = sessionTrackId == null
+        ? null
+        : ctrl.cachedTrack(sessionTrackId);
+    final resolvedSessionTrack = cachedSessionTrack ??
+        (playbackTrack != null &&
+                (sessionTrackId == null || playbackTrack.id == sessionTrackId)
+            ? playbackTrack
+            : null);
+    final currentTrackSubtitle = resolvedSessionTrack == null
+        ? null
+        : '${resolvedSessionTrack.title}${resolvedSessionTrack.formattedArtist.isNotEmpty ? ' · ${resolvedSessionTrack.formattedArtist}' : ''}';
     final otherSessions = [
       for (final s in state.availableSessions)
         if (s.id != session?.id) s,
@@ -354,7 +369,14 @@ class _SessionsSheetBodyState extends ConsumerState<_SessionsSheetBody> {
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
                   if (session != null) ...[
-                    _SectionLabel('Audio outputs'),
+                    const _SectionLabel('Current session'),
+                    const SizedBox(height: 6),
+                    _CurrentSessionCard(
+                      session: session,
+                      trackSubtitle: currentTrackSubtitle,
+                    ),
+                    const SizedBox(height: AppTokens.spaceMd),
+                    const _SectionLabel('Audio outputs'),
                     const SizedBox(height: 6),
                     for (var i = 0; i < session.devices.length; i++) ...[
                       if (i > 0) Divider(height: 1, color: c.line),
@@ -624,7 +646,11 @@ class _SessionsSheetBodyState extends ConsumerState<_SessionsSheetBody> {
                     const SizedBox(height: AppTokens.spaceMd),
                   ],
                   if (otherSessions.isNotEmpty) ...[
-                    _SectionLabel('Active sessions'),
+                    _SectionLabel(
+                      session != null
+                          ? 'Other active sessions'
+                          : 'Active sessions',
+                    ),
                     const SizedBox(height: 6),
                     for (var i = 0; i < otherSessions.length; i++) ...[
                       if (i > 0) Divider(height: 1, color: c.line),
@@ -756,6 +782,156 @@ class _FederatedHostBadge extends StatelessWidget {
                 fontWeight: FontWeight.w600,
                 color: c.accent,
               ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _CurrentSessionCard extends StatelessWidget {
+  const _CurrentSessionCard({
+    required this.session,
+    required this.trackSubtitle,
+  });
+
+  final SharedSession session;
+  final String? trackSubtitle;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.colors;
+    final isSolo = session.totalListenerCount <= 1;
+    final sessionName =
+        session.name.isNotEmpty ? session.name : 'Listening session';
+    final listenerLabel =
+        isSolo ? 'Solo' : '${session.totalListenerCount} listeners';
+    final playbackLabel = session.playing ? 'Playing' : 'Paused';
+
+    return Container(
+      padding: const EdgeInsets.all(AppTokens.spaceMd),
+      decoration: BoxDecoration(
+        color: c.card,
+        borderRadius: BorderRadius.circular(AppTokens.radiusMd),
+        border: Border.all(
+          color: session.playing
+              ? c.accent.withValues(alpha: 0.32)
+              : c.line,
+        ),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Icon(
+                LucideIcons.radio,
+                size: 16,
+                color: session.playing ? c.accent : c.dim,
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  sessionName,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: 14,
+                    fontWeight: FontWeight.w600,
+                    color: c.text,
+                  ),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 8),
+          Wrap(
+            spacing: 6,
+            runSpacing: 6,
+            children: [
+              _SessionStatusChip(
+                icon: isSolo ? LucideIcons.user : LucideIcons.users,
+                label: listenerLabel,
+                highlighted: !isSolo,
+              ),
+              _SessionStatusChip(
+                icon: session.playing ? LucideIcons.play : LucideIcons.pause,
+                label: playbackLabel,
+                highlighted: session.playing,
+              ),
+            ],
+          ),
+          if (trackSubtitle != null && trackSubtitle!.isNotEmpty) ...[
+            const SizedBox(height: 8),
+            Row(
+              children: [
+                Icon(LucideIcons.music, size: 12, color: c.dim),
+                const SizedBox(width: 6),
+                Expanded(
+                  child: Text(
+                    trackSubtitle!,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(fontSize: 12.5, color: c.dim),
+                  ),
+                ),
+              ],
+            ),
+          ],
+          if (isSolo) ...[
+            const SizedBox(height: 6),
+            Text(
+              'Implicit session on this device · share or join from another device anytime',
+              style: TextStyle(fontSize: 11.5, color: c.dim),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+}
+
+class _SessionStatusChip extends StatelessWidget {
+  const _SessionStatusChip({
+    required this.icon,
+    required this.label,
+    required this.highlighted,
+  });
+
+  final IconData icon;
+  final String label;
+  final bool highlighted;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.colors;
+    final fg = highlighted ? c.accent : c.dim;
+    final bg = highlighted
+        ? c.accent.withValues(alpha: 0.14)
+        : c.elevated;
+    final borderColor = highlighted
+        ? c.accent.withValues(alpha: 0.3)
+        : c.line;
+
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+      decoration: BoxDecoration(
+        color: bg,
+        borderRadius: BorderRadius.circular(AppTokens.radiusSm),
+        border: Border.all(color: borderColor),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(icon, size: 11, color: fg),
+          const SizedBox(width: 4),
+          Text(
+            label,
+            style: TextStyle(
+              fontSize: 11.5,
+              fontWeight: FontWeight.w600,
+              color: fg,
             ),
           ),
         ],

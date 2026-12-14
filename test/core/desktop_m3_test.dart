@@ -636,11 +636,23 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      // Desktop wide layout shows the left category rail; select Desktop.
-      await tester.tap(find.text('Desktop'));
+      // Desktop wide layout shows the left category rail.
+      await tester.tap(find.text('Playback & Audio'));
       await tester.pumpAndSettle();
-
+      await tester.scrollUntilVisible(
+        find.text('Prevent sleep while playing'),
+        200,
+        scrollable: find
+            .descendant(
+              of: find.byKey(const Key('settings-desktop-content')),
+              matching: find.byType(Scrollable),
+            )
+            .first,
+      );
       expect(find.text('Prevent sleep while playing'), findsOneWidget);
+
+      await tester.tap(find.text('Discord'));
+      await tester.pumpAndSettle();
       expect(find.text('Discord Rich Presence'), findsOneWidget);
 
       await tester.tap(find.text('Discord Rich Presence'));
@@ -650,6 +662,8 @@ void main() {
       expect(find.text('Cover art source'), findsOneWidget);
       expect(find.text('Public server cover'), findsOneWidget);
 
+      await tester.tap(find.text('Advanced'));
+      await tester.pumpAndSettle();
       await tester.scrollUntilVisible(
         find.text('Keyboard shortcuts'),
         200,

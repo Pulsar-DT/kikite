@@ -58,6 +58,10 @@ class FakePlayerService implements PlayerService {
   double crossfadeMultiplier = 1.0;
   final List<double> crossfadeHistory = [];
   double playbackSpeed = 1.0;
+  bool currentTrackStarred = false;
+  final List<bool> starredHistory = [];
+  bool shuffleModeEnabled = false;
+  final List<bool> shuffleHistory = [];
   final List<double> playbackSpeedHistory = [];
 
   @override
@@ -344,6 +348,20 @@ class FakePlayerService implements PlayerService {
   @override
   Future<void> setRepeatMode(RepeatMode mode) async {
     repeatMode = mode;
+  }
+
+  @override
+  void setCurrentTrackStarred(bool starred) {
+    currentTrackStarred = starred;
+    starredHistory.add(starred);
+    opsLog.add('setCurrentTrackStarred($starred)');
+  }
+
+  @override
+  void setShuffleModeEnabled(bool enabled) {
+    shuffleModeEnabled = enabled;
+    shuffleHistory.add(enabled);
+    opsLog.add('setShuffleModeEnabled($enabled)');
   }
 
   @override

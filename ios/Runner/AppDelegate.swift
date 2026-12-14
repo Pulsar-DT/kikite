@@ -1,4 +1,5 @@
 import AVFoundation
+import AVKit
 import Flutter
 import Intents
 import UIKit
@@ -160,6 +161,10 @@ import UniformTypeIdentifiers
       }
       self.storageChannel = storage
       VisualizerPlugin.shared.register(with: messenger)
+      registrar.register(
+        AirPlayRoutePickerFactory(),
+        withId: "kikite/airplay_route_picker"
+      )
     }
   }
 
@@ -373,7 +378,11 @@ import UniformTypeIdentifiers
   private func configureAudioSession() {
     do {
       let session = AVAudioSession.sharedInstance()
-      try session.setCategory(.playback, mode: .default)
+      if #available(iOS 11.0, *) {
+        try session.setCategory(.playback, mode: .default, policy: .longFormAudio)
+      } else {
+        try session.setCategory(.playback, mode: .default)
+      }
     } catch {
       NSLog("Kikite AppDelegate: failed to configure AVAudioSession: \(error.localizedDescription)")
     }
@@ -393,5 +402,55 @@ import UniformTypeIdentifiers
     default:
       return "any"
     }
+  }
+}
+
+private final class AirPlayRoutePickerFactory: NSObject, FlutterPlatformViewFactory {
+  func createArgsCodec() -> FlutterMessageCodec & NSObjectProtocol {
+    FlutterStandardMessageCodec.sharedInstance()
+  }
+
+  func create(
+    withFrame frame: CGRect,
+    viewIdentifier viewId: Int64,
+    arguments args: Any?
+  ) -> FlutterPlatformView {
+    AirPlayRoutePickerPlatformView(frame: frame, arguments: args)
+  }
+}
+
+private final class AirPlayRoutePickerPlatformView: NSObject, FlutterPlatformView {
+  private let containerView: UIView
+
+  init(frame: CGRect, arguments args: Any?) {
+    let params = args as? [String: Any]
+    if #available(iOS 11.0, *) {
+      let picker = AVRoutePickerView(frame: frame)
+      if #available(iOS 13.0, *) {
+        picker.prioritizesVideoDevices = false
+      }
+      if let tintArgb = (params?["tintColor"] as? NSNumber)?.uint32Value {
+        picker.tintColor = Self.colorFromArgb(tintArgb)
+      }
+      if let activeTintArgb = (params?["activeTintColor"] as? NSNumber)?.uint32Value {
+        picker.activeTintColor = Self.colorFromArgb(activeTintArgb)
+      }
+      self.containerView = picker
+    } else {
+      self.containerView = UIView(frame: frame)
+    }
+    super.init()
+  }
+
+  func view() -> UIView {
+    containerView
+  }
+
+  private static func colorFromArgb(_ argb: UInt32) -> UIColor {
+    let a = CGFloat((argb >> 24) & 0xFF) / 255.0
+    let r = CGFloat((argb >> 16) & 0xFF) / 255.0
+    let g = CGFloat((argb >> 8) & 0xFF) / 255.0
+    let b = CGFloat(argb & 0xFF) / 255.0
+    return UIColor(red: r, green: g, blue: b, alpha: a)
   }
 }

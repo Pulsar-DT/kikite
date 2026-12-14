@@ -1,3 +1,4 @@
+import AVKit
 import Cocoa
 import FlutterMacOS
 
@@ -21,6 +22,12 @@ class MainFlutterWindow: NSWindow {
     self.title = "Kikite"
 
     RegisterGeneratedPlugins(registry: flutterViewController)
+    flutterViewController
+      .registrar(forPlugin: "AirPlayRoutePickerPlugin")
+      .register(
+        MacAirPlayRoutePickerFactory(),
+        withId: "kikite/airplay_route_picker"
+      )
 
     let messenger = flutterViewController.engine.binaryMessenger
     self.mediaControlsPlugin = MediaControlsPlugin(messenger: messenger)
@@ -99,5 +106,35 @@ class MainFlutterWindow: NSWindow {
     }
 
     super.awakeFromNib()
+  }
+}
+
+private final class MacAirPlayRoutePickerFactory: NSObject, FlutterPlatformViewFactory {
+  func createArgsCodec() -> (FlutterMessageCodec & NSObjectProtocol) {
+    FlutterStandardMessageCodec.sharedInstance()
+  }
+
+  func create(withViewIdentifier viewId: Int64, arguments args: Any?) -> NSView {
+    let params = args as? [String: Any]
+    if #available(macOS 10.15, *) {
+      let picker = AVRoutePickerView(frame: .zero)
+      picker.isRoutePickerButtonBordered = false
+      if let tintArgb = (params?["tintColor"] as? NSNumber)?.uint32Value {
+        picker.setRoutePickerButtonColor(Self.colorFromArgb(tintArgb), for: .normal)
+      }
+      if let activeTintArgb = (params?["activeTintColor"] as? NSNumber)?.uint32Value {
+        picker.setRoutePickerButtonColor(Self.colorFromArgb(activeTintArgb), for: .active)
+      }
+      return picker
+    }
+    return NSView(frame: .zero)
+  }
+
+  private static func colorFromArgb(_ argb: UInt32) -> NSColor {
+    let a = CGFloat((argb >> 24) & 0xFF) / 255.0
+    let r = CGFloat((argb >> 16) & 0xFF) / 255.0
+    let g = CGFloat((argb >> 8) & 0xFF) / 255.0
+    let b = CGFloat(argb & 0xFF) / 255.0
+    return NSColor(srgbRed: r, green: g, blue: b, alpha: a)
   }
 }

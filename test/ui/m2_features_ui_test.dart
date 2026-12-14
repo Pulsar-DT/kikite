@@ -181,7 +181,7 @@ void main() {
       expect(
         find.descendant(
           of: find.byType(ExpandedPlayerOverlay),
-          matching: find.byIcon(LucideIcons.heart),
+          matching: find.byIcon(Icons.favorite_border_rounded),
         ),
         findsOneWidget,
       );

@@ -2864,7 +2864,8 @@ class SubsonicClient {
     final box =
         (data['settings'] ?? data['onzokuSettings']) as Map<String, dynamic>? ??
         data;
-    if (box.containsKey('federationEnabled') ||
+    if (box.containsKey('publicUrl') ||
+        box.containsKey('federationEnabled') ||
         box.containsKey('watchEnabled') ||
         box.containsKey('logLevel') ||
         box.containsKey('uploadFolder')) {

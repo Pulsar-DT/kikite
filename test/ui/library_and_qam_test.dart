@@ -793,6 +793,7 @@ void main() {
     );
     await tester.pumpAndSettle();
 
+    // 1-click Server admin is exposed right on the base hub page for admins.
     expect(find.text('Server admin'), findsOneWidget);
     expect(
       find.text(
@@ -800,6 +801,10 @@ void main() {
       ),
       findsOneWidget,
     );
+
+    // Open Server & Account category to access Sign out.
+    await tester.tap(find.text('Server & Account'));
+    await tester.pumpAndSettle();
     expect(find.text('Sign out'), findsOneWidget);
 
     await tester.tap(find.text('Sign out'));
@@ -1392,18 +1397,30 @@ void main() {
       debugDefaultTargetPlatformOverride = TargetPlatform.linux;
       addTearDown(() => debugDefaultTargetPlatformOverride = null);
       await pumpSettings();
+      await tester.tap(find.text('Appearance'));
+      await tester.pumpAndSettle();
       expect(find.text('Dynamic app icon'), findsNothing);
+      await tester.tap(find.byTooltip('Back'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Playback & Audio'));
+      await tester.pumpAndSettle();
       expect(find.text('Network-adaptive quality'), findsNothing);
 
-      // Mobile platform reveals it.
+      // Mobile platform reveals both in their respective category sub-pages.
       debugDefaultTargetPlatformOverride = TargetPlatform.android;
       await pumpSettings();
+      await tester.tap(find.text('Appearance'));
+      await tester.pumpAndSettle();
       await tester.scrollUntilVisible(
         find.text('Dynamic app icon'),
         200,
         scrollable: find.byType(Scrollable).first,
       );
       expect(find.text('Dynamic app icon'), findsOneWidget);
+      await tester.tap(find.byTooltip('Back'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Playback & Audio'));
+      await tester.pumpAndSettle();
       await tester.scrollUntilVisible(
         find.text('Network-adaptive quality'),
         200,
@@ -1780,11 +1797,8 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    await tester.scrollUntilVisible(
-      find.text('OPENSUBSONIC EXTENSIONS'),
-      250,
-      scrollable: find.byType(Scrollable).first,
-    );
+    await tester.tap(find.text('Advanced'));
+    await tester.pumpAndSettle();
     expect(find.text('OPENSUBSONIC EXTENSIONS'), findsOneWidget);
     await tester.scrollUntilVisible(
       find.text('Word-sync lyrics (songLyrics v2)'),
@@ -1801,6 +1815,7 @@ void main() {
 
   test('OnzokuRuntimeSettings parses JSON, serializes, and updates via SubsonicClient', () async {
     final parsed = OnzokuRuntimeSettings.fromJson(const {
+      'publicUrl': 'https://music.example.com',
       'federationEnabled': true,
       'federationAllowPrivate': true,
       'federationCacheMB': 1024,
@@ -1811,6 +1826,7 @@ void main() {
       'uploadFolder': '/srv/uploads',
       'logLevel': 'DEBUG',
     });
+    expect(parsed.publicUrl, 'https://music.example.com');
     expect(parsed.federationEnabled, isTrue);
     expect(parsed.federationAllowPrivate, isTrue);
     expect(parsed.federationCacheMB, 1024);
@@ -1821,6 +1837,7 @@ void main() {
     expect(parsed.uploadFolder, '/srv/uploads');
     expect(parsed.logLevel, 'debug');
     expect(OnzokuRuntimeSettings.fromJson(parsed.toJson()), parsed);
+    expect(OnzokuRuntimeSettings.fromJson(const {}).publicUrl, '');
 
     const srv = ServerConfig(
       id: 'srv-settings',
@@ -1853,10 +1870,16 @@ void main() {
     expect(fetched, parsed);
 
     final updated = await client.updateOnzokuSettings(
-      fetched.copyWith(logLevel: 'warn', federationCacheMB: 512),
+      fetched.copyWith(
+        publicUrl: 'https://radio.example.org',
+        logLevel: 'warn',
+        federationCacheMB: 512,
+      ),
     );
+    expect(posted?['publicUrl'], 'https://radio.example.org');
     expect(posted?['logLevel'], 'warn');
     expect(posted?['federationCacheMB'], 512);
+    expect(updated.publicUrl, 'https://radio.example.org');
     expect(updated.logLevel, 'warn');
     expect(updated.federationCacheMB, 512);
   });
@@ -1892,14 +1915,16 @@ void main() {
 
     expect(find.byKey(const Key('settings-desktop-rail')), findsOneWidget);
     expect(find.byKey(const Key('settings-desktop-content')), findsOneWidget);
-    await tester.tap(find.text('Playback'));
+    await tester.tap(find.text('Playback & Audio'));
     await tester.pumpAndSettle();
     expect(find.text('Streaming quality'), findsOneWidget);
 
-    // Compact mobile (< 840px): drops rail and renders flat edge-to-edge list.
+    // Compact mobile (< 840px): drops rail and renders Category Hub.
     tester.view.physicalSize = const Size(390, 844);
     await tester.pumpAndSettle();
     expect(find.byKey(const Key('settings-desktop-rail')), findsNothing);
-    expect(find.text('SERVERS'), findsOneWidget);
+    expect(find.text('Server & Account'), findsOneWidget);
+    expect(find.text('Appearance'), findsOneWidget);
+    expect(find.text('Playback & Audio'), findsOneWidget);
   });
 }

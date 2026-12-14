@@ -34,6 +34,7 @@ class AdminSettingsTab extends StatefulWidget {
 class _AdminSettingsTabState extends State<AdminSettingsTab> {
   late OnzokuRuntimeSettings _saved;
   late OnzokuRuntimeSettings _draft;
+  late TextEditingController _publicUrlCtrl;
   late TextEditingController _fedCacheCtrl;
   late TextEditingController _debounceCtrl;
   late TextEditingController _scanIntervalCtrl;
@@ -48,6 +49,7 @@ class _AdminSettingsTabState extends State<AdminSettingsTab> {
     super.initState();
     _saved = widget.settings ?? const OnzokuRuntimeSettings();
     _draft = _saved;
+    _publicUrlCtrl = TextEditingController(text: _draft.publicUrl);
     _fedCacheCtrl = TextEditingController(text: '${_draft.federationCacheMB}');
     _debounceCtrl = TextEditingController(
       text: '${_draft.watchDebounceSeconds}',
@@ -70,6 +72,7 @@ class _AdminSettingsTabState extends State<AdminSettingsTab> {
   }
 
   void _syncControllers(OnzokuRuntimeSettings s) {
+    _publicUrlCtrl.text = s.publicUrl;
     _fedCacheCtrl.text = '${s.federationCacheMB}';
     _debounceCtrl.text = '${s.watchDebounceSeconds}';
     _scanIntervalCtrl.text = s.scanInterval;
@@ -78,6 +81,7 @@ class _AdminSettingsTabState extends State<AdminSettingsTab> {
 
   @override
   void dispose() {
+    _publicUrlCtrl.dispose();
     _fedCacheCtrl.dispose();
     _debounceCtrl.dispose();
     _scanIntervalCtrl.dispose();
@@ -94,6 +98,7 @@ class _AdminSettingsTabState extends State<AdminSettingsTab> {
     final cacheMb = int.tryParse(_fedCacheCtrl.text.trim());
     final debounce = int.tryParse(_debounceCtrl.text.trim());
     return base.copyWith(
+      publicUrl: _publicUrlCtrl.text.trim(),
       federationCacheMB: cacheMb != null
           ? cacheMb.clamp(_minFederationCacheMB, _maxFederationCacheMB)
           : base.federationCacheMB,
@@ -253,6 +258,40 @@ class _AdminSettingsTabState extends State<AdminSettingsTab> {
             AdminErrorBanner(message: _error!, onRetry: widget.onRefresh),
             const SizedBox(height: AppTokens.spaceMd),
           ],
+
+          // Public access
+          AdminSectionCard(
+            title: 'Public access',
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                _EditorialFieldRow(
+                  title: 'Public URL',
+                  subtitle:
+                      'Used for Discord cover art, Listen-Along links, public shares, and invites — even when you connect over a local IP.',
+                  controlWidth: 320,
+                  child: TextField(
+                    controller: _publicUrlCtrl,
+                    enabled: !_saving,
+                    keyboardType: TextInputType.url,
+                    autocorrect: false,
+                    enableSuggestions: false,
+                    decoration: const InputDecoration(
+                      isDense: true,
+                      hintText: 'https://music.example.com',
+                      contentPadding: EdgeInsets.symmetric(
+                        horizontal: 10,
+                        vertical: 10,
+                      ),
+                    ),
+                    onChanged: (_) => setState(() {}),
+                    onSubmitted: (_) => unawaited(_saveFormFields()),
+                  ),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(height: AppTokens.spaceMd),
 
           // Federation
           AdminSectionCard(

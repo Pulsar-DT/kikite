@@ -229,6 +229,7 @@ class SharedSession {
     this.isFederated = false,
     this.remoteDeviceCount = 0,
     this.lastCommandDeviceId = '',
+    this.publicUrl = '',
   });
 
   final String id;
@@ -254,6 +255,7 @@ class SharedSession {
   final bool isFederated;
   final int remoteDeviceCount;
   final String lastCommandDeviceId;
+  final String publicUrl;
 
   /// Total active listeners across local devices and (when federated) remote host devices.
   int get totalListenerCount =>
@@ -349,6 +351,7 @@ class SharedSession {
       isFederated: json['isFederated'] == true,
       remoteDeviceCount: _asInt(json['remoteDeviceCount']),
       lastCommandDeviceId: _asString(json['lastCommandDeviceId']),
+      publicUrl: json['publicUrl'] as String? ?? '',
     );
   }
 
@@ -376,6 +379,7 @@ class SharedSession {
     'isFederated': isFederated,
     'remoteDeviceCount': remoteDeviceCount,
     'lastCommandDeviceId': lastCommandDeviceId,
+    'publicUrl': publicUrl,
   };
 
   SharedSession copyWith({
@@ -402,6 +406,7 @@ class SharedSession {
     bool? isFederated,
     int? remoteDeviceCount,
     String? lastCommandDeviceId,
+    String? publicUrl,
   }) => SharedSession(
     id: id ?? this.id,
     name: name ?? this.name,
@@ -426,6 +431,7 @@ class SharedSession {
     isFederated: isFederated ?? this.isFederated,
     remoteDeviceCount: remoteDeviceCount ?? this.remoteDeviceCount,
     lastCommandDeviceId: lastCommandDeviceId ?? this.lastCommandDeviceId,
+    publicUrl: publicUrl ?? this.publicUrl,
   );
 
   @override
@@ -453,6 +459,7 @@ class SharedSession {
         other.isFederated == isFederated &&
         other.remoteDeviceCount == remoteDeviceCount &&
         other.lastCommandDeviceId == lastCommandDeviceId &&
+        other.publicUrl == publicUrl &&
         listEquals(other.queue, queue) &&
         listEquals(other.devices, devices);
   }
@@ -482,6 +489,7 @@ class SharedSession {
     isFederated,
     remoteDeviceCount,
     lastCommandDeviceId,
+    publicUrl,
   ]);
 }
 

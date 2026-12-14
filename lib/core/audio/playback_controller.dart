@@ -531,7 +531,19 @@ class PlaybackController {
 
   void _emit(PlaybackState next) {
     if (_disposed) return;
+    final prevTrackId = _state.currentTrack?.id;
+    final prevStarred = _state.currentTrack?.starred.isNotEmpty ?? false;
+    final prevShuffled = _state.queue.shuffled;
     _state = next;
+    final nextTrackId = next.currentTrack?.id;
+    final nextStarred = next.currentTrack?.starred.isNotEmpty ?? false;
+    final nextShuffled = next.queue.shuffled;
+    if (nextTrackId != prevTrackId || nextStarred != prevStarred) {
+      _player.setCurrentTrackStarred(nextStarred);
+    }
+    if (nextShuffled != prevShuffled) {
+      _player.setShuffleModeEnabled(nextShuffled);
+    }
     if (!_stateCtrl.isClosed) {
       _stateCtrl.add(next);
     }
@@ -2851,6 +2863,10 @@ class PlaybackController {
 
   Future<void> _applyEngineSettings() async {
     await _player.setRepeatMode(_state.queue.repeatMode);
+    _player.setShuffleModeEnabled(_state.queue.shuffled);
+    _player.setCurrentTrackStarred(
+      _state.currentTrack?.starred.isNotEmpty ?? false,
+    );
     await _syncReplayGain();
     await _player.setGapless(_getGaplessEnabled());
     final effectiveSpeed = _shouldLockPlaybackSpeed ? 1.0 : _userPlaybackSpeed;

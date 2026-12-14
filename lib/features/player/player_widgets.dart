@@ -844,6 +844,7 @@ class _MiniBarStarButtonState extends ConsumerState<_MiniBarStarButton> {
     if (track == null || _pending) return;
     final client = ref.read(subsonicClientProvider);
     if (client == null) return;
+    final ctrl = ref.read(playbackControllerProvider);
     AppHaptics.medium();
     final current = _starredOverride ?? track.starred.isNotEmpty;
     final next = !current;
@@ -851,6 +852,7 @@ class _MiniBarStarButtonState extends ConsumerState<_MiniBarStarButton> {
       _starredOverride = next;
       _pending = true;
     });
+    ctrl.updateTrackStarred(track.id, next);
     try {
       if (next) {
         await client.star(id: track.id);
@@ -860,10 +862,14 @@ class _MiniBarStarButtonState extends ConsumerState<_MiniBarStarButton> {
       if (!mounted) return;
       final srv = ref.read(activeServerProvider);
       if (srv != null) {
-        ref.read(serverCacheProvider).invalidate(srv.id, 'libraryOverview');
-        ref.invalidate(libraryOverviewProvider);
+        final cache = ref.read(serverCacheProvider);
+        cache.invalidate(srv.id, 'starred');
+        cache.invalidate(srv.id, 'libraryOverview');
       }
+      ref.invalidate(starredProvider);
+      ref.invalidate(libraryOverviewProvider);
     } catch (e) {
+      ctrl.updateTrackStarred(track.id, current);
       if (!mounted) return;
       if (widget.track?.id == track.id) {
         setState(() => _starredOverride = current);
@@ -891,8 +897,8 @@ class _MiniBarStarButtonState extends ConsumerState<_MiniBarStarButton> {
       visualDensity: VisualDensity.compact,
       onPressed: enabled ? _toggle : null,
       icon: Icon(
-        LucideIcons.heart,
-        size: 16,
+        isStarred ? Icons.favorite_rounded : Icons.favorite_border_rounded,
+        size: 17,
         color: !enabled ? c.faint : (isStarred ? c.accent : c.dim),
       ),
     );

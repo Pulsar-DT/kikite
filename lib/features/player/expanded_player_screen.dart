@@ -2344,6 +2344,7 @@ class _TrackStarButtonState extends ConsumerState<_TrackStarButton> {
     if (_pending) return;
     final client = ref.read(subsonicClientProvider);
     if (client == null) return;
+    final ctrl = ref.read(playbackControllerProvider);
     AppHaptics.medium();
     final current = _starredOverride ?? widget.track.starred.isNotEmpty;
     final next = !current;
@@ -2351,6 +2352,7 @@ class _TrackStarButtonState extends ConsumerState<_TrackStarButton> {
       _starredOverride = next;
       _pending = true;
     });
+    ctrl.updateTrackStarred(widget.track.id, next);
     try {
       if (next) {
         await client.star(id: widget.track.id);
@@ -2360,10 +2362,14 @@ class _TrackStarButtonState extends ConsumerState<_TrackStarButton> {
       if (!mounted) return;
       final srv = ref.read(activeServerProvider);
       if (srv != null) {
-        ref.read(serverCacheProvider).invalidate(srv.id, 'libraryOverview');
-        ref.invalidate(libraryOverviewProvider);
+        final cache = ref.read(serverCacheProvider);
+        cache.invalidate(srv.id, 'starred');
+        cache.invalidate(srv.id, 'libraryOverview');
       }
+      ref.invalidate(starredProvider);
+      ref.invalidate(libraryOverviewProvider);
     } catch (e) {
+      ctrl.updateTrackStarred(widget.track.id, current);
       if (!mounted) return;
       setState(() => _starredOverride = current);
       ScaffoldMessenger.of(context).showSnackBar(
@@ -2385,8 +2391,8 @@ class _TrackStarButtonState extends ConsumerState<_TrackStarButton> {
       visualDensity: VisualDensity.compact,
       onPressed: _toggle,
       icon: Icon(
-        LucideIcons.heart,
-        size: 19,
+        isStarred ? Icons.favorite_rounded : Icons.favorite_border_rounded,
+        size: 20,
         color: isStarred ? widget.accentColor : c.text.withValues(alpha: 0.8),
       ),
     );

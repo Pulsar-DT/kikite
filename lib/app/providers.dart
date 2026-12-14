@@ -2906,11 +2906,14 @@ final automotiveCoordinatorProvider = Provider<void>((ref) {
     if (!ref.mounted || trackId.isEmpty) return;
     final client = ref.read(subsonicClientProvider);
     if (client == null) return;
+    final ctrl = ref.read(playbackControllerProvider);
     final starredData = ref.read(starredProvider).asData?.value;
-    final current = ref.read(playbackControllerProvider).state.currentTrack;
-    final wasStarred = starredData != null
-        ? starredData.songs.any((t) => t.id == trackId)
-        : (current?.id == trackId && current!.starred.isNotEmpty);
+    final current = ctrl.state.currentTrack;
+    final wasStarred = current?.id == trackId
+        ? current!.starred.isNotEmpty
+        : (starredData?.songs.any((t) => t.id == trackId) ?? false);
+    final next = !wasStarred;
+    ctrl.updateTrackStarred(trackId, next);
     try {
       if (wasStarred) {
         await client.unstar(id: trackId);
@@ -2927,6 +2930,7 @@ final automotiveCoordinatorProvider = Provider<void>((ref) {
       unawaited(ref.read(starredProvider.notifier).revalidate());
       unawaited(ref.read(libraryOverviewProvider.notifier).revalidate());
     } catch (e) {
+      ctrl.updateTrackStarred(trackId, wasStarred);
       logger.warn('[automotive] Failed to toggle favorite for $trackId: $e');
     }
   }

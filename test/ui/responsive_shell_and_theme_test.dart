@@ -185,12 +185,13 @@ void main() {
     // Wide desktop viewport (>= 840px) renders the two-pane preferences layout.
     expect(find.byKey(const Key('settings-desktop-rail')), findsOneWidget);
     expect(find.byKey(const Key('settings-desktop-content')), findsOneWidget);
-    expect(find.text('Servers'), findsWidgets);
+    expect(find.text('Server & Account'), findsWidgets);
     expect(find.text('Appearance'), findsOneWidget);
-    expect(find.text('Playback'), findsOneWidget);
-    expect(find.text('About'), findsOneWidget);
+    expect(find.text('Playback & Audio'), findsOneWidget);
+    expect(find.text('Advanced'), findsOneWidget);
+    expect(find.text('About & Updates'), findsOneWidget);
 
-    await tester.tap(find.text('About'));
+    await tester.tap(find.text('Advanced'));
     await tester.pumpAndSettle();
     expect(find.text('DIAGNOSTICS'), findsNothing);
     expect(find.text('Lyrics conformance readout'), findsNothing);

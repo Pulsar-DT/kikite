@@ -127,6 +127,8 @@ class DesktopIntegrationCoordinator {
     if (s.allowOthers && s.joinCode.isNotEmpty) {
       final rawBase = (s.isFederated && s.remoteServer.isNotEmpty)
           ? s.remoteServer
+          : (!s.isFederated && s.publicUrl.trim().isNotEmpty)
+          ? s.publicUrl
           : (activeServer?.baseUrl ?? '');
       final base = normalizeServerUrl(rawBase);
       if (base.startsWith('https://')) {

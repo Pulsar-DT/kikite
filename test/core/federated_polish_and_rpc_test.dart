@@ -241,6 +241,42 @@ void main() {
       expect(info.inviteUrl, 'https://friend.example.com/session/K7M9P2');
       expect(info.remoteServerHost, 'friend.example.com');
     });
+
+    test(
+      'buildDiscordSessionInfo prefers session.publicUrl over local LAN activeServer.baseUrl',
+      () {
+        const lanServer = ServerConfig(
+          id: 'srv-lan',
+          name: 'Onzoku LAN',
+          baseUrl: 'http://192.168.1.50:4100',
+          authMode: AuthMode.apiKey,
+          username: 'alice',
+          credential: 'key',
+          isActive: true,
+        );
+        const session = SharedSession(
+          id: 'sess-lan',
+          name: 'Living Room',
+          ownerUsername: 'alice',
+          joinCode: 'K7M9P2',
+          allowOthers: true,
+          showInDiscordRpc: true,
+          publicUrl: 'https://music.example.com/',
+          devices: [
+            SessionDevice(deviceId: 'd1', name: 'Linux', isOutputActive: true),
+            SessionDevice(deviceId: 'd2', name: 'Phone', isOutputActive: false),
+          ],
+        );
+        final info = DesktopIntegrationCoordinator.buildDiscordSessionInfo(
+          const SharedSessionState(supported: true, session: session),
+          lanServer,
+        );
+        expect(info, isNotNull);
+        expect(info!.listenerCount, 2);
+        expect(info.isFederated, isFalse);
+        expect(info.inviteUrl, 'https://music.example.com/session/K7M9P2');
+      },
+    );
   });
 
   group('Federated track scrobble guard', () {

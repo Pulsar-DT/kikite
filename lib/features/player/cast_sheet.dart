@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:material_ui/material_ui.dart';
@@ -9,6 +10,7 @@ import '../../core/cast/cast_bridge.dart';
 import '../../core/cast/cast_controller.dart';
 import '../../core/theme/haptics.dart';
 import '../../core/theme/tokens.dart';
+import 'airplay_route_picker.dart';
 
 Future<void> showCastSheet(BuildContext context, WidgetRef ref) {
   final isWide = MediaQuery.sizeOf(context).width >= AppLayoutClass.compactMax;
@@ -70,6 +72,8 @@ class _CastSheetBodyState extends ConsumerState<_CastSheetBody> {
   @override
   Widget build(BuildContext context) {
     final c = context.colors;
+    final platform = defaultTargetPlatform;
+    final showAirPlay = isAirPlaySupported(platformOverride: platform);
     final castState = ref.watch(castProvider);
     final playbackCtrl = ref.read(playbackControllerProvider);
 
@@ -126,6 +130,10 @@ class _CastSheetBodyState extends ConsumerState<_CastSheetBody> {
             ),
           ],
           const SizedBox(height: AppTokens.spaceMd),
+          if (showAirPlay) ...[
+            _AirPlaySection(platform: platform),
+            const SizedBox(height: AppTokens.spaceMd),
+          ],
           if (castState.connectedDevice != null &&
               (castState.isConnected || castState.isConnecting)) ...[
             Container(
@@ -243,6 +251,61 @@ class _CastSheetBodyState extends ConsumerState<_CastSheetBody> {
               ),
             ),
           ],
+        ],
+      ),
+    );
+  }
+}
+
+class _AirPlaySection extends StatelessWidget {
+  const _AirPlaySection({required this.platform});
+
+  final TargetPlatform platform;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.colors;
+    final subtitle = platform == TargetPlatform.macOS
+        ? 'Switches macOS system audio output (requires Auto output)'
+        : 'Stream to AirPlay speakers & Apple TV';
+    return Container(
+      padding: const EdgeInsets.symmetric(
+        horizontal: AppTokens.spaceMd,
+        vertical: AppTokens.spaceSm,
+      ),
+      decoration: BoxDecoration(
+        color: c.card,
+        borderRadius: BorderRadius.circular(AppTokens.radiusMd),
+        border: Border.all(color: c.line),
+      ),
+      child: Row(
+        children: [
+          Icon(LucideIcons.airplay, size: 18, color: c.accent),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Text(
+                  'AirPlay',
+                  style: TextStyle(
+                    fontWeight: FontWeight.w600,
+                    fontSize: 13.5,
+                  ),
+                ),
+                const SizedBox(height: 2),
+                Text(
+                  subtitle,
+                  style: TextStyle(color: c.dim, fontSize: 12),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(width: 8),
+          AirPlayRoutePicker(
+            tintColor: c.text,
+            activeTintColor: c.accent,
+          ),
         ],
       ),
     );

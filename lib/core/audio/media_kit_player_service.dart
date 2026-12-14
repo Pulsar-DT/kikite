@@ -1128,6 +1128,12 @@ class MediaKitPlayerService implements PlayerService {
     return _player.setPlaylistMode(_toPlaylistMode(mode));
   }
 
+  @override
+  void setCurrentTrackStarred(bool starred) {}
+
+  @override
+  void setShuffleModeEnabled(bool enabled) {}
+
   Future<void> _configureNetworkProperties(Player target) async {
     final props = <String, String>{
       'volume-max': '200',

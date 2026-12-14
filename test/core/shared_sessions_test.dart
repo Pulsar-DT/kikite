@@ -195,6 +195,19 @@ void main() {
       expect(s.devices.first.audioOutputs, hasLength(2));
       expect(s.devices.first.audioOutputs[1].id, 'alsa/hw:1');
       expect(s.devices.first.volume, closeTo(0.85, 0.001));
+      expect(s.publicUrl, '');
+    });
+
+    test('SharedSession.fromJson parses publicUrl and round-trips via toJson/copyWith', () {
+      final json = _sampleSessionJson()
+        ..['publicUrl'] = 'https://music.example.com';
+      final parsed = SharedSession.fromJson(json);
+      expect(parsed.publicUrl, 'https://music.example.com');
+      expect(SharedSession.fromJson(parsed.toJson()), parsed);
+
+      final updated = parsed.copyWith(publicUrl: 'https://alt.example.org');
+      expect(updated.publicUrl, 'https://alt.example.org');
+      expect(updated, isNot(parsed));
     });
 
     test('livePositionMs advances when playing and holds steady when paused', () {

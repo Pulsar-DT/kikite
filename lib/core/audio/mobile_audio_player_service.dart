@@ -153,6 +153,58 @@ class KikiteMobileAudioHandler extends asvc.BaseAudioHandler
   bool _playInterrupted = false;
   bool suppressStreamEvents = false;
   double? _preDuckVolume;
+  bool _isCurrentTrackStarred = false;
+  RepeatMode _repeatMode = RepeatMode.off;
+  bool _shuffleEnabled = false;
+
+  static asvc.AudioServiceRepeatMode _mapRepeatMode(RepeatMode mode) =>
+      switch (mode) {
+        RepeatMode.off => asvc.AudioServiceRepeatMode.none,
+        RepeatMode.one => asvc.AudioServiceRepeatMode.one,
+        RepeatMode.all => asvc.AudioServiceRepeatMode.all,
+      };
+
+  void _rebroadcastPlaybackState() {
+    if (_disposed) return;
+    _broadcastPlaybackState(_player.playbackEvent, _player);
+  }
+
+  void setActiveMediaItem(asvc.MediaItem item) {
+    final starred = item.extras?['starred'];
+    var starredChanged = false;
+    if (starred is bool && _isCurrentTrackStarred != starred) {
+      _isCurrentTrackStarred = starred;
+      starredChanged = true;
+    }
+    mediaItem.add(item);
+    if (starredChanged) {
+      _rebroadcastPlaybackState();
+    }
+  }
+
+  void setCurrentTrackStarred(bool starred) {
+    if (_isCurrentTrackStarred == starred) return;
+    _isCurrentTrackStarred = starred;
+    _rebroadcastPlaybackState();
+  }
+
+  void updateRepeatMode(RepeatMode mode) {
+    if (_repeatMode == mode) return;
+    _repeatMode = mode;
+    _rebroadcastPlaybackState();
+  }
+
+  void setShuffleModeEnabled(bool enabled) {
+    if (_shuffleEnabled == enabled) return;
+    _shuffleEnabled = enabled;
+    _rebroadcastPlaybackState();
+  }
+
+  void setBrowseDelegate(AndroidAutoBrowseDelegate? delegate) {
+    if (identical(browseDelegate, delegate)) return;
+    browseDelegate = delegate;
+    _rebroadcastPlaybackState();
+  }
 
   void emitActivePositionSnapshot() {
     if (!_positionController.isClosed) {
@@ -212,6 +264,7 @@ class KikiteMobileAudioHandler extends asvc.BaseAudioHandler
     _playerSubs.add(
       target.playingStream.listen((v) {
         if (!_playingController.isClosed) _playingController.add(v);
+        _rebroadcastPlaybackState();
       }),
     );
 
@@ -260,7 +313,7 @@ class KikiteMobileAudioHandler extends asvc.BaseAudioHandler
           final source = target.sequenceState.currentSource;
           final tag = source?.tag;
           if (tag is asvc.MediaItem && mediaItem.value?.id != tag.id) {
-            mediaItem.add(tag);
+            setActiveMediaItem(tag);
           }
         },
         onError: (Object err, StackTrace _) {
@@ -281,7 +334,7 @@ class KikiteMobileAudioHandler extends asvc.BaseAudioHandler
           final tag = seq[idx].tag;
           if (tag is asvc.MediaItem) {
             uid = tag.extras?['uid'] as String?;
-            mediaItem.add(tag);
+            setActiveMediaItem(tag);
           }
         }
         if (!suppressOffsetSync) {
@@ -414,8 +467,10 @@ class KikiteMobileAudioHandler extends asvc.BaseAudioHandler
           asvc.MediaControl.skipToNext,
           if (browseDelegate != null) ...[
             asvc.MediaControl.custom(
-              androidIcon: 'drawable/ic_media_favorite',
-              label: 'Favorite',
+              androidIcon: _isCurrentTrackStarred
+                  ? 'drawable/ic_media_favorite'
+                  : 'drawable/ic_media_favorite_border',
+              label: _isCurrentTrackStarred ? 'Unfavorite' : 'Favorite',
               name: AndroidAutoCustomActions.toggleFavorite,
             ),
             asvc.MediaControl.custom(
@@ -437,6 +492,10 @@ class KikiteMobileAudioHandler extends asvc.BaseAudioHandler
         bufferedPosition: target.bufferedPosition + _activeStartOffset,
         speed: target.speed,
         queueIndex: windowedIndex,
+        repeatMode: _mapRepeatMode(_repeatMode),
+        shuffleMode: _shuffleEnabled
+            ? asvc.AudioServiceShuffleMode.all
+            : asvc.AudioServiceShuffleMode.none,
       ),
     );
   }
@@ -463,7 +522,7 @@ class KikiteMobileAudioHandler extends asvc.BaseAudioHandler
       prebuiltItems: prebuiltItems,
     );
     if (activeIndex >= 0 && activeIndex < sources.length) {
-      mediaItem.add(
+      setActiveMediaItem(
         (prebuiltItems != null && activeIndex < prebuiltItems.length)
             ? prebuiltItems[activeIndex]
             : toMediaItem(sources[activeIndex]),
@@ -523,7 +582,7 @@ class KikiteMobileAudioHandler extends asvc.BaseAudioHandler
       album: track.album,
       duration: track.duration > 0 ? Duration(seconds: track.duration) : null,
       artUri: artUri,
-      extras: {'uid': src.uid},
+      extras: {'uid': src.uid, 'starred': track.starred.isNotEmpty},
     );
   }
 
@@ -790,9 +849,7 @@ class MobileAudioPlayerService implements PlayerService {
 
   static void attachSharedBrowseDelegate(AndroidAutoBrowseDelegate? delegate) {
     _pendingBrowseDelegate = delegate;
-    if (_sharedHandler != null) {
-      _sharedHandler!.browseDelegate = delegate;
-    }
+    _sharedHandler?.setBrowseDelegate(delegate);
   }
 
   static Future<void> ensureInitialized() async {
@@ -801,7 +858,12 @@ class MobileAudioPlayerService implements PlayerService {
     _initAttempted = true;
     try {
       final session = await AudioSession.instance;
-      await session.configure(const AudioSessionConfiguration.music());
+      await session.configure(
+        const AudioSessionConfiguration.music().copyWith(
+          avAudioSessionRouteSharingPolicy:
+              AVAudioSessionRouteSharingPolicy.longFormAudio,
+        ),
+      );
       _sharedHandler = await asvc.AudioService.init(
         builder: KikiteMobileAudioHandler.new,
         config: const asvc.AudioServiceConfig(
@@ -817,7 +879,7 @@ class MobileAudioPlayerService implements PlayerService {
       );
       _sharedHandler?.bindAudioSession(session);
       if (_pendingBrowseDelegate != null) {
-        _sharedHandler?.browseDelegate = _pendingBrowseDelegate;
+        _sharedHandler?.setBrowseDelegate(_pendingBrowseDelegate);
       }
       debugPrint('[mobile-audio] Initialized AudioSession + AudioService');
     } catch (e, st) {
@@ -829,7 +891,7 @@ class MobileAudioPlayerService implements PlayerService {
       // Fall back to direct in-process AudioPlayer if running headless/unhosted.
       _sharedHandler ??= KikiteMobileAudioHandler();
       if (_pendingBrowseDelegate != null) {
-        _sharedHandler?.browseDelegate = _pendingBrowseDelegate;
+        _sharedHandler?.setBrowseDelegate(_pendingBrowseDelegate);
       }
     }
   }
@@ -1003,7 +1065,17 @@ class MobileAudioPlayerService implements PlayerService {
   }
 
   void setBrowseDelegate(AndroidAutoBrowseDelegate? delegate) {
-    _handler.browseDelegate = delegate;
+    _handler.setBrowseDelegate(delegate);
+  }
+
+  @override
+  void setCurrentTrackStarred(bool starred) {
+    _handler.setCurrentTrackStarred(starred);
+  }
+
+  @override
+  void setShuffleModeEnabled(bool enabled) {
+    _handler.setShuffleModeEnabled(enabled);
   }
 
   @override
@@ -1048,7 +1120,7 @@ class MobileAudioPlayerService implements PlayerService {
         currentIndex: safeIdx,
         prebuiltItems: mediaItems,
       );
-      _handler.mediaItem.add(mediaItems[safeIdx]);
+      _handler.setActiveMediaItem(mediaItems[safeIdx]);
       await _player
           .setAudioSources(
             audioSources,
@@ -1410,13 +1482,16 @@ class MobileAudioPlayerService implements PlayerService {
   }
 
   @override
-  Future<void> setRepeatMode(RepeatMode mode) => _player.setLoopMode(
-    switch (mode) {
-      RepeatMode.off => ja.LoopMode.off,
-      RepeatMode.one => ja.LoopMode.one,
-      RepeatMode.all => ja.LoopMode.all,
-    },
-  );
+  Future<void> setRepeatMode(RepeatMode mode) async {
+    _handler.updateRepeatMode(mode);
+    await _player.setLoopMode(
+      switch (mode) {
+        RepeatMode.off => ja.LoopMode.off,
+        RepeatMode.one => ja.LoopMode.one,
+        RepeatMode.all => ja.LoopMode.all,
+      },
+    );
+  }
 
   @override
   Future<void> setReplayGain(

@@ -289,6 +289,12 @@ class _FakePlayerService implements PlayerService {
     _repeatMode = mode;
   }
 
+  @override
+  void setCurrentTrackStarred(bool starred) {}
+
+  @override
+  void setShuffleModeEnabled(bool enabled) {}
+
   RepeatMode get repeatMode => _repeatMode;
 
   @override
