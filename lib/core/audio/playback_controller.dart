@@ -229,14 +229,23 @@ class PlaybackController {
   Stream<List<double>> get visualizerBandsStream =>
       _player.visualizerBandsStream;
   bool get supportsRealVisualizer => _player.supportsRealVisualizer;
-  Future<void> setVisualizerEnabled(bool enabled) =>
-      _player.setVisualizerEnabled(enabled);
+  Future<void> setVisualizerEnabled(bool enabled) {
+    _visualizerReleaseTimer?.cancel();
+    _visualizerReleaseTimer = null;
+    _visualizerActive = enabled;
+    return _player.setVisualizerEnabled(enabled);
+  }
 
   int _visualizerRefCount = 0;
+  bool _visualizerActive = false;
+  Timer? _visualizerReleaseTimer;
 
   Future<void> acquireVisualizer() {
+    _visualizerReleaseTimer?.cancel();
+    _visualizerReleaseTimer = null;
     _visualizerRefCount++;
-    if (_visualizerRefCount == 1) {
+    if (!_visualizerActive) {
+      _visualizerActive = true;
       return _player.setVisualizerEnabled(true);
     }
     return Future<void>.value();
@@ -248,8 +257,14 @@ class PlaybackController {
       return Future<void>.value();
     }
     _visualizerRefCount--;
-    if (_visualizerRefCount == 0) {
-      return _player.setVisualizerEnabled(false);
+    if (_visualizerRefCount == 0 && _visualizerActive) {
+      _visualizerReleaseTimer?.cancel();
+      _visualizerReleaseTimer = Timer(const Duration(milliseconds: 250), () {
+        _visualizerReleaseTimer = null;
+        if (_disposed || _visualizerRefCount > 0 || !_visualizerActive) return;
+        _visualizerActive = false;
+        unawaited(_player.setVisualizerEnabled(false));
+      });
     }
     return Future<void>.value();
   }
@@ -392,6 +407,12 @@ class PlaybackController {
   DateTime? _lastDriftSeekAt;
   bool? _lastLocalSessionPlaying;
   DateTime? _lastLocalSessionPlayingAt;
+  bool? _lastSentSessionPlaying;
+  bool _userPausedDuringSessionStart = false;
+  bool _reconcilingShuffleQueue = false;
+  ({QueueState queue, List<PlaybackTrackSource> sources, int seq})?
+  _pendingShuffleReconcile;
+  Completer<void>? _shuffleReconcileDone;
 
   bool _needsMultiDeviceSync(SharedSession? s) =>
       s != null &&
@@ -533,16 +554,24 @@ class PlaybackController {
           if (_inSharedSession &&
               !_applyingSharedSession &&
               !_isRemoteSessionControlling &&
-              _canControlSharedPlayback) {
+              _canControlSharedPlayback &&
+              _suppressIndexSyncDepth == 0 &&
+              !_reanchoringSeek &&
+              !_recoveringError) {
             final recentlySentSame =
                 _lastLocalSessionPlaying == playing &&
                 _lastLocalSessionPlayingAt != null &&
                 DateTime.now().difference(_lastLocalSessionPlayingAt!) <
                     const Duration(milliseconds: 500);
-            if (!recentlySentSame &&
-                _sharedSession?.state.session?.playing != playing) {
+            final serverPlaying = _sharedSession?.state.session?.playing;
+            final needsSync =
+                serverPlaying != playing ||
+                (_lastSentSessionPlaying != null &&
+                    _lastSentSessionPlaying != playing);
+            if (!recentlySentSame && needsSync) {
               _lastLocalSessionPlaying = playing;
               _lastLocalSessionPlayingAt = DateTime.now();
+              _lastSentSessionPlaying = playing;
               unawaited(
                 _sharedSession!.sendCommand(playing ? 'play' : 'pause'),
               );
@@ -747,6 +776,7 @@ class PlaybackController {
           if (_sharedSession?.state.session?.playing != false) {
             _lastLocalSessionPlaying = false;
             _lastLocalSessionPlayingAt = DateTime.now();
+            _lastSentSessionPlaying = false;
             unawaited(_sharedSession!.sendCommand('pause'));
           }
         }
@@ -1012,6 +1042,8 @@ class PlaybackController {
     _pendingResumePos = null;
     _lastLocalSessionPlaying = null;
     _lastLocalSessionPlayingAt = null;
+    _lastSentSessionPlaying = null;
+    _userPausedDuringSessionStart = false;
 
     final built = _buildSourcesForQueue(rawQueue);
     final nextQueue = built.queue;
@@ -1094,6 +1126,7 @@ class PlaybackController {
     if (_inSharedSession && !_applyingSharedSession) {
       _lastLocalSessionPlaying = autoPlay;
       _lastLocalSessionPlayingAt = DateTime.now();
+      _lastSentSessionPlaying = autoPlay;
     }
     await _runSuppressedIndexSync(
       () => _player.openPlaylist(
@@ -1130,10 +1163,12 @@ class PlaybackController {
     }
     if (!_applyingSharedSession) {
       _cancelScheduledPlay();
+      _userPausedDuringSessionStart = false;
     }
     if (_inSharedSession && !_applyingSharedSession) {
       _lastLocalSessionPlaying = true;
       _lastLocalSessionPlayingAt = DateTime.now();
+      _lastSentSessionPlaying = true;
     }
     await _player.play();
     if (_inSharedSession && !_applyingSharedSession) {
@@ -1173,18 +1208,26 @@ class PlaybackController {
       _cancelScheduledPlay();
     }
     if (_state.playing) {
+      if (!_applyingSharedSession) {
+        _userPausedDuringSessionStart = true;
+      }
       if (_inSharedSession && !_applyingSharedSession) {
         _lastLocalSessionPlaying = false;
         _lastLocalSessionPlayingAt = DateTime.now();
+        _lastSentSessionPlaying = false;
       }
       await _player.pause();
       if (_inSharedSession && !_applyingSharedSession) {
         unawaited(_sharedSession!.sendCommand('pause'));
       }
     } else {
+      if (!_applyingSharedSession) {
+        _userPausedDuringSessionStart = false;
+      }
       if (_inSharedSession && !_applyingSharedSession) {
         _lastLocalSessionPlaying = true;
         _lastLocalSessionPlayingAt = DateTime.now();
+        _lastSentSessionPlaying = true;
       }
       await _player.play();
       if (_inSharedSession && !_applyingSharedSession) {
@@ -1215,10 +1258,12 @@ class PlaybackController {
     }
     if (!_applyingSharedSession) {
       _cancelScheduledPlay();
+      _userPausedDuringSessionStart = true;
     }
     if (_inSharedSession && !_applyingSharedSession) {
       _lastLocalSessionPlaying = false;
       _lastLocalSessionPlayingAt = DateTime.now();
+      _lastSentSessionPlaying = false;
     }
     await _player.pause();
     if (_inSharedSession && !_applyingSharedSession) {
@@ -1297,6 +1342,7 @@ class PlaybackController {
         if (_inSharedSession && !_applyingSharedSession) {
           _lastLocalSessionPlaying = false;
           _lastLocalSessionPlayingAt = DateTime.now();
+          _lastSentSessionPlaying = false;
         }
         await _player.pause();
       }
@@ -1782,7 +1828,7 @@ class PlaybackController {
     );
     if (built.sources.isEmpty) return;
 
-    ++_queueMutationSeq;
+    final mutationSeq = ++_queueMutationSeq;
     _emit(_state.copyWith(queue: built.queue));
     _logger?.info(
       '[queue] Shuffle -> ${built.queue.shuffled ? 'on' : 'off'} '
@@ -1807,24 +1853,60 @@ class PlaybackController {
       return;
     }
 
-    await _runSuppressedIndexSync(
-      () => _player.reconcileQueueKeepingCurrent(
-        built.sources,
-        built.queue.currentIndex,
-      ),
-    );
-    _recordPlaylistOffsetSources(built.sources);
-    await _syncReplayGain();
-    if (_inSharedSession && !_applyingSharedSession) {
-      unawaited(
-        _sharedSession!.sendCommand(
-          'setShuffle',
-          shuffle: built.queue.shuffled,
-          trackIds: [for (final item in built.queue.items) item.track.id],
-          currentIndex: built.queue.currentIndex,
-          positionMs: _state.position.inMilliseconds,
-        ),
-      );
+    await _enqueueShuffleReconcile(built.queue, built.sources, mutationSeq);
+  }
+
+  Future<void> _enqueueShuffleReconcile(
+    QueueState queue,
+    List<PlaybackTrackSource> sources,
+    int seq,
+  ) async {
+    _pendingShuffleReconcile = (queue: queue, sources: sources, seq: seq);
+    if (_reconcilingShuffleQueue) {
+      await _shuffleReconcileDone?.future;
+      return;
+    }
+    _reconcilingShuffleQueue = true;
+    final done = Completer<void>();
+    _shuffleReconcileDone = done;
+    try {
+      while (_pendingShuffleReconcile != null && !_disposed) {
+        final target = _pendingShuffleReconcile!;
+        _pendingShuffleReconcile = null;
+        if (target.seq != _queueMutationSeq) continue;
+
+        await _runSuppressedIndexSync(
+          () => _player.reconcileQueueKeepingCurrent(
+            target.sources,
+            target.queue.currentIndex,
+          ),
+        );
+        if (_disposed) break;
+        _recordPlaylistOffsetSources(target.sources);
+        await _syncReplayGain();
+        if (_pendingShuffleReconcile == null &&
+            target.seq == _queueMutationSeq &&
+            _inSharedSession &&
+            !_applyingSharedSession) {
+          unawaited(
+            _sharedSession!.sendCommand(
+              'setShuffle',
+              shuffle: target.queue.shuffled,
+              trackIds: [for (final item in target.queue.items) item.track.id],
+              currentIndex: target.queue.currentIndex,
+              positionMs: _state.position.inMilliseconds,
+            ),
+          );
+        }
+      }
+    } finally {
+      _reconcilingShuffleQueue = false;
+      if (!done.isCompleted) {
+        done.complete();
+      }
+      if (identical(_shuffleReconcileDone, done)) {
+        _shuffleReconcileDone = null;
+      }
     }
   }
 
@@ -2352,6 +2434,8 @@ class PlaybackController {
     _pendingResumePos = null;
     _lastLocalSessionPlaying = null;
     _lastLocalSessionPlayingAt = null;
+    _lastSentSessionPlaying = null;
+    _userPausedDuringSessionStart = false;
     _emit(
       _state.copyWith(
         queue: nextQueue,
@@ -2678,6 +2762,8 @@ class PlaybackController {
     _pendingResumePos = null;
     _lastLocalSessionPlaying = null;
     _lastLocalSessionPlayingAt = null;
+    _lastSentSessionPlaying = null;
+    _userPausedDuringSessionStart = false;
     _emit(_state.copyWith(lastError: errText, retryAttempt: 0));
     await next(autoAdvance: true, clearError: false);
   }
@@ -3081,6 +3167,8 @@ class PlaybackController {
     _pendingResumePos = null;
     _lastLocalSessionPlaying = null;
     _lastLocalSessionPlayingAt = null;
+    _lastSentSessionPlaying = null;
+    _userPausedDuringSessionStart = false;
     if (_isCasting) {
       _wasCastConnected = false;
       try {
@@ -3527,6 +3615,7 @@ class PlaybackController {
     }
     if (queue.items.isEmpty) return;
     if (sess.state.isInSession) {
+      _lastSentSessionPlaying = playing;
       unawaited(
         sess.sendCommand(
           'setQueue',
@@ -3551,10 +3640,17 @@ class PlaybackController {
           return;
         }
         final created = sess.state.session;
-        if (created != null && created.playing && !_state.playing) {
+        if (created != null &&
+            created.playing &&
+            _userPausedDuringSessionStart &&
+            !_state.playing) {
+          _userPausedDuringSessionStart = false;
           _lastLocalSessionPlaying = false;
           _lastLocalSessionPlayingAt = DateTime.now();
+          _lastSentSessionPlaying = false;
           await sess.sendCommand('pause');
+        } else if (created != null) {
+          _lastSentSessionPlaying = created.playing;
         }
       }());
     }
@@ -4348,6 +4444,8 @@ class PlaybackController {
     _cancelSharedSessionDriftTimers();
     _lastLocalSessionPlaying = null;
     _lastLocalSessionPlayingAt = null;
+    _lastSentSessionPlaying = null;
+    _userPausedDuringSessionStart = false;
     final wasForeign = _inForeignSharedSession;
     _inForeignSharedSession = false;
     if (_disposed) return;
@@ -4388,6 +4486,8 @@ class PlaybackController {
   Future<void> dispose() async {
     _disposed = true;
     ++_qualityHandoffGen;
+    _visualizerReleaseTimer?.cancel();
+    _visualizerReleaseTimer = null;
     _remoteSessionPosTimer?.cancel();
     _remoteSessionPosTimer = null;
     _cancelSharedSessionDriftTimers();

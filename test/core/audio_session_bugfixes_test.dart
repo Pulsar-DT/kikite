@@ -121,6 +121,60 @@ class _DelayedPlayingFakePlayer extends FakePlayerService {
   }
 }
 
+class _RecordingVisualizerFakePlayer extends FakePlayerService {
+  final List<bool> visualizerCalls = [];
+
+  @override
+  Future<void> setVisualizerEnabled(bool enabled) async {
+    visualizerCalls.add(enabled);
+    await super.setVisualizerEnabled(enabled);
+  }
+}
+
+Map<String, dynamic> _soloSessionJson({
+  required String id,
+  required int revision,
+  required List<String> queue,
+  int currentIndex = 0,
+  bool playing = false,
+  int positionMs = 0,
+  int positionUpdatedAtMs = 1000000,
+  String lastCommandDeviceId = '',
+}) => {
+  'id': id,
+  'name': 'Solo Session',
+  'ownerUsername': 'alice',
+  'joinCode': 'SOLO01',
+  'allowOthers': false,
+  'guestAccess': 'full_queue',
+  'revision': revision,
+  'queue': queue,
+  'currentIndex': currentIndex,
+  'playing': playing,
+  'positionMs': positionMs,
+  'positionUpdatedAtMs': positionUpdatedAtMs,
+  'repeatMode': 'off',
+  'shuffle': false,
+  'startAtMs': 0,
+  'lastCommandDeviceId': lastCommandDeviceId,
+  'devices': [
+    {
+      'deviceId': 'dev-local',
+      'username': 'alice',
+      'name': 'Local Device',
+      'platform': 'android',
+      'audioOutputs': [
+        {'id': 'auto', 'name': 'Phone Speaker', 'isDefault': true},
+      ],
+      'activeOutputId': 'auto',
+      'isOutputActive': true,
+      'volume': 1.0,
+      'rttMs': 0,
+      'lastSeenMs': positionUpdatedAtMs,
+    },
+  ],
+};
+
 void main() {
   group('Audio & shared session bugfix regressions', () {
     test(
@@ -605,6 +659,283 @@ void main() {
         expect(player.lastJumpPlay, isFalse);
         expect(player.playing, isFalse);
         expect(pb.state.currentTrack?.id, 't2');
+
+        await pb.dispose();
+      },
+    );
+
+    test(
+      'playTracks(autoPlay: true) before player emits playing=true does NOT send pause to newly started shared session',
+      () async {
+        final commands = <Map<String, dynamic>>[];
+        final sseController = StreamController<SessionSseEvent>.broadcast();
+
+        final mockHttp = MockClient((req) async {
+          if (req.url.path.endsWith('/rest/onzoku/sessions/create')) {
+            return http.Response(
+              jsonEncode({
+                'session': _soloSessionJson(
+                  id: 'sess-start-race',
+                  revision: 1,
+                  queue: ['t1', 't2'],
+                  playing: true,
+                  positionMs: 0,
+                  lastCommandDeviceId: 'dev-local',
+                ),
+                'serverNowMs': 1000000,
+              }),
+              200,
+            );
+          }
+          if (req.url.path.endsWith('/rest/onzoku/sessions/command')) {
+            final body = jsonDecode(req.body) as Map<String, dynamic>;
+            commands.add(body);
+            return http.Response(
+              jsonEncode({
+                'session': _soloSessionJson(
+                  id: 'sess-start-race',
+                  revision: commands.length + 1,
+                  queue: ['t1', 't2'],
+                  playing: body['command'] != 'pause',
+                  positionMs: 0,
+                  lastCommandDeviceId: 'dev-local',
+                ),
+                'serverNowMs': 1000000,
+              }),
+              200,
+            );
+          }
+          return http.Response('{}', 404);
+        });
+
+        final server = _onzokuServer();
+        final client = SubsonicClient(server, httpClient: mockHttp);
+        final player = _DelayedPlayingFakePlayer();
+        final sessCtrl = SharedSessionController(
+          getServer: () => server,
+          getClient: () => client,
+          isOnline: () => true,
+          getAudioOutputs: () => const [],
+          getActiveOutputId: () => '',
+          deviceId: 'dev-local',
+          deviceName: 'Local',
+          platform: 'android',
+          nowMs: () => 1000000,
+          openEvents: (_, _, _) => sseController.stream,
+        );
+        final pb = PlaybackController(
+          player: player,
+          getServer: () => server,
+          getClient: () => client,
+          getQualityPreset: () => AudioQualityPreset.max,
+          getReplayGainMode: () => ReplayGainMode.off,
+          getGaplessEnabled: () => true,
+        );
+        pb.attachSharedSession(sessCtrl);
+
+        // Start playback when no session exists yet; _DelayedPlayingFakePlayer
+        // keeps playing=false while ensureAutoSessionStarted completes.
+        await pb.playTracks(
+          [_track('t1'), _track('t2')],
+          autoPlay: true,
+        );
+        await Future<void>.delayed(const Duration(milliseconds: 50));
+
+        expect(sessCtrl.state.isInSession, isTrue);
+        expect(
+          commands.where((c) => c['command'] == 'pause'),
+          isEmpty,
+        );
+
+        await pb.dispose();
+        sessCtrl.dispose();
+        await sseController.close();
+        client.close();
+      },
+    );
+
+    test(
+      'forceReconnect SSE snapshot with playing=false & positionMs=0 on solo session does NOT pause or reset active local playback',
+      () async {
+        final sseController = StreamController<SessionSseEvent>.broadcast();
+
+        final mockHttp = MockClient((req) async {
+          if (req.url.path.endsWith('/rest/getSong.view')) {
+            final id = req.url.queryParameters['id'] ?? 't1';
+            return http.Response(
+              jsonEncode({
+                'subsonic-response': {
+                  'status': 'ok',
+                  'version': '1.16.1',
+                  'song': {'id': id, 'title': 'Song $id', 'duration': 240},
+                },
+              }),
+              200,
+            );
+          }
+          if (req.url.path.endsWith('/rest/onzoku/sessions/create')) {
+            return http.Response(
+              jsonEncode({
+                'session': _soloSessionJson(
+                  id: 'sess-solo-reconnect',
+                  revision: 1,
+                  queue: ['t1'],
+                  playing: true,
+                  positionMs: 0,
+                  lastCommandDeviceId: 'dev-local',
+                ),
+                'serverNowMs': 1000000,
+              }),
+              200,
+            );
+          }
+          if (req.url.path.endsWith('/rest/onzoku/sessions/command')) {
+            return http.Response(
+              jsonEncode({
+                'session': _soloSessionJson(
+                  id: 'sess-solo-reconnect',
+                  revision: 1,
+                  queue: ['t1'],
+                  playing: true,
+                  positionMs: 45000,
+                  lastCommandDeviceId: 'dev-local',
+                ),
+                'serverNowMs': 1000000,
+              }),
+              200,
+            );
+          }
+          return http.Response('{}', 404);
+        });
+
+        final server = _onzokuServer();
+        final client = SubsonicClient(server, httpClient: mockHttp);
+        final player = FakePlayerService();
+        final sessCtrl = SharedSessionController(
+          getServer: () => server,
+          getClient: () => client,
+          isOnline: () => true,
+          getAudioOutputs: () => const [],
+          getActiveOutputId: () => '',
+          deviceId: 'dev-local',
+          deviceName: 'Local',
+          platform: 'android',
+          nowMs: () => 1000000,
+          openEvents: (_, _, _) => sseController.stream,
+        );
+        final pb = PlaybackController(
+          player: player,
+          getServer: () => server,
+          getClient: () => client,
+          getQualityPreset: () => AudioQualityPreset.max,
+          getReplayGainMode: () => ReplayGainMode.off,
+          getGaplessEnabled: () => true,
+        );
+        pb.attachSharedSession(sessCtrl);
+
+        await pb.playTracks([_track('t1')], autoPlay: true);
+        await Future<void>.delayed(const Duration(milliseconds: 50));
+        expect(sessCtrl.state.isInSession, isTrue);
+
+        // Simulate active playback at 0:45.
+        player.simulatePosition(const Duration(seconds: 45));
+        await Future<void>.delayed(const Duration(milliseconds: 10));
+        expect(pb.state.playing, isTrue);
+        expect(pb.state.position, const Duration(seconds: 45));
+        final seeksBefore = player.seekCount;
+
+        // Simulate mobile app resume / network switch forcing SSE reconnect.
+        sessCtrl.ensureConnected(forceReconnect: true);
+
+        // Stale solo snapshot arrives with playing=false, positionMs=0 (same rev).
+        final staleSnap1 = SharedSession.fromJson(
+          _soloSessionJson(
+            id: 'sess-solo-reconnect',
+            revision: 1,
+            queue: ['t1'],
+            playing: false,
+            positionMs: 0,
+            lastCommandDeviceId: 'dev-local',
+          ),
+        );
+        await sessCtrl.handleSseEvent(
+          SessionSseEvent(
+            type: SessionSseEventType.snapshot,
+            sessionId: 'sess-solo-reconnect',
+            session: staleSnap1,
+            serverNowMs: 1045000,
+          ),
+        );
+
+        expect(player.playing, isTrue);
+        expect(pb.state.playing, isTrue);
+        expect(player.seekCount, seeksBefore);
+        expect(pb.state.position, const Duration(seconds: 45));
+
+        // Even with a higher revision from the same device on reconnect,
+        // solo session must not clobber active local playback.
+        sessCtrl.ensureConnected(forceReconnect: true);
+        final staleSnap2 = SharedSession.fromJson(
+          _soloSessionJson(
+            id: 'sess-solo-reconnect',
+            revision: 2,
+            queue: ['t1'],
+            playing: false,
+            positionMs: 0,
+            lastCommandDeviceId: 'dev-local',
+          ),
+        );
+        await sessCtrl.handleSseEvent(
+          SessionSseEvent(
+            type: SessionSseEventType.snapshot,
+            sessionId: 'sess-solo-reconnect',
+            session: staleSnap2,
+            serverNowMs: 1046000,
+          ),
+        );
+
+        expect(player.playing, isTrue);
+        expect(pb.state.playing, isTrue);
+        expect(player.seekCount, seeksBefore);
+        expect(pb.state.position, const Duration(seconds: 45));
+
+        await pb.dispose();
+        sessCtrl.dispose();
+        await sseController.close();
+        client.close();
+      },
+    );
+
+    test(
+      'releaseVisualizer followed by acquireVisualizer within 250ms does NOT disable visualizer',
+      () async {
+        final server = _onzokuServer();
+        final player = _RecordingVisualizerFakePlayer();
+        final pb = PlaybackController(
+          player: player,
+          getServer: () => server,
+          getClient: () => null,
+          getQualityPreset: () => AudioQualityPreset.max,
+          getReplayGainMode: () => ReplayGainMode.off,
+          getGaplessEnabled: () => true,
+        );
+
+        await pb.acquireVisualizer();
+        expect(player.visualizerCalls, [true]);
+
+        await pb.releaseVisualizer();
+        await Future<void>.delayed(const Duration(milliseconds: 50));
+        await pb.acquireVisualizer();
+        await Future<void>.delayed(const Duration(milliseconds: 300));
+
+        // Must never have called setVisualizerEnabled(false) or re-enabled.
+        expect(player.visualizerCalls, [true]);
+
+        // Releasing without re-acquiring disables after the 250ms debounce.
+        await pb.releaseVisualizer();
+        expect(player.visualizerCalls, [true]);
+        await Future<void>.delayed(const Duration(milliseconds: 300));
+        expect(player.visualizerCalls, [true, false]);
 
         await pb.dispose();
       },

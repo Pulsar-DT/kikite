@@ -86,10 +86,12 @@ class VisualizerPlugin(
         pending?.success(granted)
 
         if (granted) {
-            if (pendingSessionId >= 0) {
+            if (pendingSessionId > 0) {
                 val sid = pendingSessionId
                 pendingSessionId = -1
                 startVisualizer(sid)
+            } else {
+                pendingSessionId = -1
             }
         } else {
             pendingSessionId = -1
@@ -121,6 +123,11 @@ class VisualizerPlugin(
             }
             "start" -> {
                 val sessionId = call.argument<Int>("sessionId") ?: 0
+                if (sessionId <= 0) {
+                    Log.w(TAG, "Ignoring visualizer start for invalid audio sessionId=$sessionId")
+                    result.success("invalid_session")
+                    return
+                }
                 if (!hasAudioPermission()) {
                     pendingSessionId = sessionId
                     if (!permissionRequestedOnce) {
@@ -218,11 +225,18 @@ class VisualizerPlugin(
     }
 
     private fun startVisualizer(sessionId: Int): String {
-        if (visualizer != null && activeSessionId == sessionId) {
+        if (sessionId <= 0) {
+            Log.w(TAG, "Refusing to attach Visualizer for invalid sessionId=$sessionId")
+            return "invalid_session"
+        }
+
+        val current = visualizer
+        if (current != null && activeSessionId == sessionId) {
             try {
-                if (visualizer?.enabled != true) {
-                    visualizer?.enabled = true
+                if (current.enabled) {
+                    return "ok"
                 }
+                current.enabled = true
                 return "ok"
             } catch (e: SecurityException) {
                 Log.w(TAG, "Visualizer($sessionId) re-enable SecurityException: ${e.message}")
@@ -236,23 +250,20 @@ class VisualizerPlugin(
 
         stopVisualizer()
 
-        val candidates = if (sessionId > 0) listOf(sessionId, 0) else listOf(0)
-        for (candidate in candidates) {
-            try {
-                val v = attachVisualizerForSession(candidate)
-                visualizer = v
-                activeSessionId = candidate
-                return "ok"
-            } catch (e: SecurityException) {
-                Log.w(TAG, "Visualizer($candidate) SecurityException: ${e.message}")
-                stopVisualizer()
-                return "denied"
-            } catch (e: RuntimeException) {
-                Log.w(TAG, "Visualizer($candidate) failed: ${e.message}")
-                stopVisualizer()
-            }
+        return try {
+            val v = attachVisualizerForSession(sessionId)
+            visualizer = v
+            activeSessionId = sessionId
+            "ok"
+        } catch (e: SecurityException) {
+            Log.w(TAG, "Visualizer($sessionId) SecurityException: ${e.message}")
+            stopVisualizer()
+            "denied"
+        } catch (e: RuntimeException) {
+            Log.w(TAG, "Visualizer($sessionId) failed: ${e.message}")
+            stopVisualizer()
+            "error"
         }
-        return "error"
     }
 
     private fun pauseVisualizer() {

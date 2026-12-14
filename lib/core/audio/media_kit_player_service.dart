@@ -104,12 +104,126 @@ class MediaKitPlayerService implements PlayerService {
   String _selectedAudioDeviceId = AudioOutputDevice.auto.id;
   bool _gaplessEnabled = true;
   bool _suppressStreamEvents = false;
-  bool _mutatingQueue = false;
+  int _mutatingQueueDepth = 0;
+  Future<void> _mutationTail = Future<void>.value();
   bool _visualizerEnabled = false;
   bool _pollingVisualizer = false;
   Timer? _visualizerTimer;
   int? _lastLoggedPlaylistIndex;
   Future<void> Function(Duration position)? _onSeekBeforeOffset;
+
+  bool get _isMutatingQueue => _mutatingQueueDepth > 0;
+
+  /// Serializes all playlist-mutating operations on `_player` so concurrent
+  /// libmpv commands (`playlist-remove`, `loadfile`, `playlist-move`, `stop`,
+  /// `open`) never interleave or race with each other or with visualizer polls.
+  Future<T> _runPlaylistMutation<T>(Future<T> Function() fn) {
+    final prev = _mutationTail;
+    final completer = Completer<void>();
+    _mutationTail = completer.future;
+
+    Future<T> run() async {
+      try {
+        await prev;
+      } catch (_) {
+        // Previous mutation failed; still run subsequent queued mutations.
+      }
+      _mutatingQueueDepth++;
+      try {
+        return await fn();
+      } finally {
+        _mutatingQueueDepth--;
+        if (!completer.isCompleted) {
+          completer.complete();
+        }
+      }
+    }
+
+    return run();
+  }
+
+  /// Resolves the `libmpv` `prefetch-playlist` property value.
+  ///
+  /// Always disabled (`'no'`) on Linux to prevent a `libmpv` background
+  /// demuxer prefetch use-after-free segfault when `playlist-remove` runs
+  /// during shuffle/queue reconciliation. `gapless-audio=yes` still provides
+  /// gapless playback on Linux.
+  @visibleForTesting
+  static String resolvePrefetchPlaylistValue({
+    required bool gaplessEnabled,
+    required bool isLinux,
+  }) {
+    if (isLinux) return 'no';
+    return gaplessEnabled ? 'yes' : 'no';
+  }
+
+  @visibleForTesting
+  static bool isValidPlaylistIndex(int index, int playlistLength) =>
+      index >= 0 && index < playlistLength;
+
+  @visibleForTesting
+  static int clampInsertIndex(int index, int playlistLength) {
+    if (playlistLength <= 0) return 0;
+    return index.clamp(0, playlistLength);
+  }
+
+  /// Validates a `moveSource` operation against the live playlist length and
+  /// computes the `libmpv` `playlist-move` `(from, to)` indices, or `null` if
+  /// out of bounds or a no-op.
+  @visibleForTesting
+  static ({int from, int to})? computeSafeMoveIndices({
+    required int oldIndex,
+    required int targetIndex,
+    required int playlistLength,
+  }) {
+    if (playlistLength <= 1) return null;
+    if (oldIndex < 0 || oldIndex >= playlistLength) return null;
+    if (targetIndex < 0 || targetIndex >= playlistLength) return null;
+    if (oldIndex == targetIndex) return null;
+    final mpvTo = targetIndex > oldIndex ? targetIndex + 1 : targetIndex;
+    return (from: oldIndex, to: mpvTo);
+  }
+
+  /// Computes a safe backwards move target after appending a media item at
+  /// [fromIndex] (`playlistLength - 1`), or `null` if no move is needed/valid.
+  @visibleForTesting
+  static int? safeInsertMoveTarget({
+    required int fromIndex,
+    required int desiredIndex,
+    required int playlistLength,
+  }) {
+    if (playlistLength <= 1) return null;
+    if (fromIndex <= 0 || fromIndex >= playlistLength) return null;
+    if (desiredIndex < 0 || desiredIndex >= fromIndex) return null;
+    return desiredIndex;
+  }
+
+  /// Returns the next trailing index to remove after [activeIndex] during
+  /// queue reconciliation, or `null` when no trailing items remain or indices
+  /// are invalid.
+  @visibleForTesting
+  static int? nextTrailingRemoveIndex({
+    required int playlistLength,
+    required int activeIndex,
+  }) {
+    if (playlistLength <= 1) return null;
+    if (activeIndex < 0 || activeIndex >= playlistLength) return null;
+    final lastIdx = playlistLength - 1;
+    return lastIdx > activeIndex ? lastIdx : null;
+  }
+
+  /// Returns the next leading index to remove before [activeIndex] during
+  /// queue reconciliation, or `null` when no leading items remain or indices
+  /// are invalid.
+  @visibleForTesting
+  static int? nextLeadingRemoveIndex({
+    required int playlistLength,
+    required int activeIndex,
+  }) {
+    if (playlistLength <= 1) return null;
+    if (activeIndex <= 0 || activeIndex >= playlistLength) return null;
+    return activeIndex - 1;
+  }
 
   /// Real 8-band logarithmically spaced frequency split in libmpv `lavfi`:
   /// sub-bass (60Hz), bass (140Hz), low-mid (320Hz), mid (700Hz),
@@ -248,8 +362,13 @@ class MediaKitPlayerService implements PlayerService {
       ..addEntries(sources.map((s) => MapEntry(s.uid, s.startOffset)));
   }
 
-  void _syncActiveOffset({String? uid, int? index, Playlist? playlist}) {
-    if (_mutatingQueue) return;
+  void _syncActiveOffset({
+    String? uid,
+    int? index,
+    Playlist? playlist,
+    bool force = false,
+  }) {
+    if (!force && _isMutatingQueue) return;
     final pl = playlist ?? _player.state.playlist;
     final idx = index ?? pl.index;
     if (idx < 0) return;
@@ -278,7 +397,7 @@ class MediaKitPlayerService implements PlayerService {
         if (playlist.index >= 0 && playlist.index < playlist.medias.length) {
           uid = playlist.medias[playlist.index].extras?['uid'] as String?;
         }
-        if (!_mutatingQueue && playlist.index >= 0) {
+        if (!_isMutatingQueue && playlist.index >= 0) {
           _syncActiveOffset(uid: uid, index: playlist.index, playlist: playlist);
         }
         if (playlist.index != _lastLoggedPlaylistIndex &&
@@ -289,7 +408,7 @@ class MediaKitPlayerService implements PlayerService {
             '${playlist.index}/${playlist.medias.length}'
             '${uid != null ? ' (uid=$uid)' : ''}',
           );
-          if (!_mutatingQueue && playlist.index >= 0) {
+          if (!_isMutatingQueue && playlist.index >= 0) {
             unawaited(_applyReplayGainAndVolume(index: playlist.index));
           }
         }
@@ -479,6 +598,20 @@ class MediaKitPlayerService implements PlayerService {
     List<PlaybackTrackSource> sources, {
     int initialIndex = 0,
     bool play = true,
+  }) {
+    return _runPlaylistMutation(
+      () => _openPlaylistUnlocked(
+        sources,
+        initialIndex: initialIndex,
+        play: play,
+      ),
+    );
+  }
+
+  Future<void> _openPlaylistUnlocked(
+    List<PlaybackTrackSource> sources, {
+    int initialIndex = 0,
+    bool play = true,
   }) async {
     if (sources.isEmpty) {
       _sources.clear();
@@ -494,7 +627,6 @@ class MediaKitPlayerService implements PlayerService {
     if (switchingOffset) {
       _suppressStreamEvents = true;
     }
-    _mutatingQueue = true;
     try {
       if (switchingOffset) {
         await _player.stop();
@@ -516,8 +648,11 @@ class MediaKitPlayerService implements PlayerService {
         await _player.setRate(_playbackSpeed);
       }
     } finally {
-      _mutatingQueue = false;
-      _syncActiveOffset(uid: sources[safeIdx].uid, index: safeIdx);
+      _syncActiveOffset(
+        uid: sources[safeIdx].uid,
+        index: safeIdx,
+        force: true,
+      );
       await _applyReplayGainAndVolume(index: safeIdx);
       if (switchingOffset) {
         _suppressStreamEvents = false;
@@ -527,176 +662,255 @@ class MediaKitPlayerService implements PlayerService {
     }
   }
 
-  @override
-  Future<void> appendSource(PlaybackTrackSource source) async {
+  Future<void> _appendSourceUnlocked(PlaybackTrackSource source) async {
     _sources.add(source);
     _offsetByUid[source.uid] = source.startOffset;
     await _player.add(_toMedia(source));
   }
 
   @override
-  Future<void> appendSources(List<PlaybackTrackSource> sources) async {
-    if (sources.isEmpty) return;
-    for (final source in sources) {
-      await appendSource(source);
-    }
+  Future<void> appendSource(PlaybackTrackSource source) {
+    return _runPlaylistMutation(() => _appendSourceUnlocked(source));
   }
 
   @override
-  Future<void> insertSource(int index, PlaybackTrackSource source) async {
-    _mutatingQueue = true;
-    try {
-      final len = _player.state.playlist.medias.length;
-      final clamped = index.clamp(0, _sources.length);
-      _sources.insert(clamped, source);
-      _offsetByUid[source.uid] = source.startOffset;
-      await _player.add(_toMedia(source));
-      if (index >= 0 && index < len) {
-        await _player.move(len, index);
+  Future<void> appendSources(List<PlaybackTrackSource> sources) {
+    if (sources.isEmpty) return Future<void>.value();
+    return _runPlaylistMutation(() async {
+      for (final source in sources) {
+        await _appendSourceUnlocked(source);
       }
-    } finally {
-      _mutatingQueue = false;
-      _syncActiveOffset();
-    }
+    });
+  }
+
+  @override
+  Future<void> insertSource(int index, PlaybackTrackSource source) {
+    return _runPlaylistMutation(() async {
+      try {
+        final clampedSources = clampInsertIndex(index, _sources.length);
+        _sources.insert(clampedSources, source);
+        _offsetByUid[source.uid] = source.startOffset;
+        await _player.add(_toMedia(source));
+        final liveLen = _player.state.playlist.medias.length;
+        final fromIdx = liveLen - 1;
+        final desiredIdx = clampInsertIndex(index, fromIdx > 0 ? fromIdx : 0);
+        final moveTarget = safeInsertMoveTarget(
+          fromIndex: fromIdx,
+          desiredIndex: desiredIdx,
+          playlistLength: liveLen,
+        );
+        if (moveTarget != null) {
+          await _player.move(fromIdx, moveTarget);
+        }
+      } finally {
+        _syncActiveOffset(force: true);
+      }
+    });
   }
 
   @override
   Future<void> insertSources(
     int index,
     List<PlaybackTrackSource> sources,
-  ) async {
-    if (sources.isEmpty) return;
-    _mutatingQueue = true;
-    try {
-      var curLen = _player.state.playlist.medias.length;
-      for (var i = 0; i < sources.length; i++) {
-        final targetIdx = index + i;
-        final clamped = targetIdx.clamp(0, _sources.length);
-        final source = sources[i];
-        _sources.insert(clamped, source);
-        _offsetByUid[source.uid] = source.startOffset;
-        await _player.add(_toMedia(source));
-        if (targetIdx >= 0 && targetIdx < curLen) {
-          await _player.move(curLen, targetIdx);
+  ) {
+    if (sources.isEmpty) return Future<void>.value();
+    return _runPlaylistMutation(() async {
+      try {
+        final baseIndex = clampInsertIndex(
+          index,
+          _player.state.playlist.medias.length,
+        );
+        for (var i = 0; i < sources.length; i++) {
+          final targetIdx = baseIndex + i;
+          final clampedSources = clampInsertIndex(targetIdx, _sources.length);
+          final source = sources[i];
+          _sources.insert(clampedSources, source);
+          _offsetByUid[source.uid] = source.startOffset;
+          await _player.add(_toMedia(source));
+          final liveLen = _player.state.playlist.medias.length;
+          final fromIdx = liveLen - 1;
+          final desiredIdx = clampInsertIndex(
+            targetIdx,
+            fromIdx > 0 ? fromIdx : 0,
+          );
+          final moveTarget = safeInsertMoveTarget(
+            fromIndex: fromIdx,
+            desiredIndex: desiredIdx,
+            playlistLength: liveLen,
+          );
+          if (moveTarget != null) {
+            await _player.move(fromIdx, moveTarget);
+          }
         }
-        curLen++;
+      } finally {
+        _syncActiveOffset(force: true);
       }
-    } finally {
-      _mutatingQueue = false;
-      _syncActiveOffset();
-    }
+    });
   }
 
   @override
-  Future<void> removeSourceAt(int index) async {
-    if (index < 0 || index >= _player.state.playlist.medias.length) return;
-    _mutatingQueue = true;
-    try {
+  Future<void> removeSourceAt(int index) {
+    return _runPlaylistMutation(() async {
+      final liveLen = _player.state.playlist.medias.length;
+      if (!isValidPlaylistIndex(index, liveLen)) return;
+      try {
+        if (index < _sources.length) {
+          final removed = _sources.removeAt(index);
+          _offsetByUid.remove(removed.uid);
+        }
+        await _player.remove(index);
+      } finally {
+        _syncActiveOffset(force: true);
+      }
+    });
+  }
+
+  @override
+  Future<void> moveSource(int oldIndex, int targetIndex) {
+    return _runPlaylistMutation(() async {
+      final liveLen = _player.state.playlist.medias.length;
+      final move = computeSafeMoveIndices(
+        oldIndex: oldIndex,
+        targetIndex: targetIndex,
+        playlistLength: liveLen,
+      );
+      if (move == null) return;
+      try {
+        if (oldIndex < _sources.length && targetIndex < _sources.length) {
+          final moved = _sources.removeAt(oldIndex);
+          _sources.insert(targetIndex, moved);
+        }
+        await _player.move(move.from, move.to);
+      } finally {
+        _syncActiveOffset(force: true);
+      }
+    });
+  }
+
+  @override
+  Future<void> clearAfter(int index) {
+    return _runPlaylistMutation(() async {
+      final safeIndex = index < -1 ? -1 : index;
+      if (safeIndex + 1 < _sources.length) {
+        for (var i = safeIndex + 1; i < _sources.length; i++) {
+          _offsetByUid.remove(_sources[i].uid);
+        }
+        _sources.removeRange(safeIndex + 1, _sources.length);
+      }
+      var remainingSteps = _player.state.playlist.medias.length;
+      while (remainingSteps-- > 0) {
+        final liveLen = _player.state.playlist.medias.length;
+        if (safeIndex + 1 >= liveLen) break;
+        await _player.remove(liveLen - 1);
+      }
+      _syncActiveOffset(force: true);
+    });
+  }
+
+  @override
+  Future<void> replaceSourceAt(int index, PlaybackTrackSource source) {
+    return _runPlaylistMutation(() async {
+      final len = _player.state.playlist.medias.length;
+      if (!isValidPlaylistIndex(index, len)) return;
+      if (index == _player.state.playlist.index) return;
       if (index < _sources.length) {
-        final removed = _sources.removeAt(index);
-        _offsetByUid.remove(removed.uid);
+        final prev = _sources[index];
+        if (prev.uid != source.uid) {
+          _offsetByUid.remove(prev.uid);
+        }
+        _sources[index] = source;
       }
-      await _player.remove(index);
-    } finally {
-      _mutatingQueue = false;
-      _syncActiveOffset();
-    }
-  }
-
-  @override
-  Future<void> moveSource(int oldIndex, int targetIndex) async {
-    if (oldIndex == targetIndex) return;
-    _mutatingQueue = true;
-    try {
-      if (oldIndex >= 0 &&
-          oldIndex < _sources.length &&
-          targetIndex >= 0 &&
-          targetIndex < _sources.length) {
-        final moved = _sources.removeAt(oldIndex);
-        _sources.insert(targetIndex, moved);
+      _offsetByUid[source.uid] = source.startOffset;
+      await _player.add(_toMedia(source));
+      final afterAddLen = _player.state.playlist.medias.length;
+      final fromIdx = afterAddLen - 1;
+      final moveTarget = safeInsertMoveTarget(
+        fromIndex: fromIdx,
+        desiredIndex: index,
+        playlistLength: afterAddLen,
+      );
+      if (moveTarget != null) {
+        await _player.move(fromIdx, moveTarget);
       }
-      final mpvTo = targetIndex > oldIndex ? targetIndex + 1 : targetIndex;
-      await _player.move(oldIndex, mpvTo);
-    } finally {
-      _mutatingQueue = false;
-      _syncActiveOffset();
-    }
-  }
-
-  @override
-  Future<void> clearAfter(int index) async {
-    final len = _player.state.playlist.medias.length;
-    if (index + 1 < _sources.length) {
-      for (var i = index + 1; i < _sources.length; i++) {
-        _offsetByUid.remove(_sources[i].uid);
+      final removeIdx = index + 1;
+      final afterMoveLen = _player.state.playlist.medias.length;
+      if (isValidPlaylistIndex(removeIdx, afterMoveLen) &&
+          removeIdx != _player.state.playlist.index) {
+        await _player.remove(removeIdx);
       }
-      _sources.removeRange(index + 1, _sources.length);
-    }
-    if (index + 1 >= len) return;
-    for (var i = len - 1; i > index; i--) {
-      await _player.remove(i);
-    }
-  }
-
-  @override
-  Future<void> replaceSourceAt(int index, PlaybackTrackSource source) async {
-    final len = _player.state.playlist.medias.length;
-    if (index < 0 || index >= len) return;
-    if (index == _player.state.playlist.index) return;
-    if (index < _sources.length) {
-      final prev = _sources[index];
-      if (prev.uid != source.uid) {
-        _offsetByUid.remove(prev.uid);
-      }
-      _sources[index] = source;
-    }
-    _offsetByUid[source.uid] = source.startOffset;
-    await _player.add(_toMedia(source));
-    await _player.move(len, index);
-    await _player.remove(index + 1);
+      _syncActiveOffset(force: true);
+    });
   }
 
   @override
   Future<void> reconcileQueueKeepingCurrent(
     List<PlaybackTrackSource> nextSources,
     int nextCurrentIndex,
-  ) async {
-    final len = _player.state.playlist.medias.length;
-    final oldIdx = _player.state.playlist.index;
-    if (len == 0 || oldIdx < 0 || oldIdx >= len || nextSources.isEmpty) {
-      await openPlaylist(nextSources, initialIndex: nextCurrentIndex);
-      return;
-    }
-    final safeNextIdx = nextCurrentIndex.clamp(0, nextSources.length - 1);
-    _mutatingQueue = true;
-    try {
-      _sources
-        ..clear()
-        ..addAll(nextSources);
-      _rebuildOffsetMap(nextSources);
-      _activeStartOffset = nextSources[safeNextIdx].startOffset;
-      for (var i = len - 1; i > oldIdx; i--) {
-        await _player.remove(i);
+  ) {
+    return _runPlaylistMutation(() async {
+      final len = _player.state.playlist.medias.length;
+      final oldIdx = _player.state.playlist.index;
+      if (len == 0 || oldIdx < 0 || oldIdx >= len || nextSources.isEmpty) {
+        await _openPlaylistUnlocked(
+          nextSources,
+          initialIndex: nextCurrentIndex,
+        );
+        return;
       }
-      for (var i = oldIdx - 1; i >= 0; i--) {
-        await _player.remove(i);
+      final safeNextIdx = nextCurrentIndex.clamp(0, nextSources.length - 1);
+      try {
+        _sources
+          ..clear()
+          ..addAll(nextSources);
+        _rebuildOffsetMap(nextSources);
+        _activeStartOffset = nextSources[safeNextIdx].startOffset;
+
+        var trailingSteps = len;
+        while (trailingSteps-- > 0) {
+          final pl = _player.state.playlist;
+          final removeIdx = nextTrailingRemoveIndex(
+            playlistLength: pl.medias.length,
+            activeIndex: pl.index,
+          );
+          if (removeIdx == null) break;
+          await _player.remove(removeIdx);
+        }
+
+        var leadingSteps = len;
+        while (leadingSteps-- > 0) {
+          final pl = _player.state.playlist;
+          final removeIdx = nextLeadingRemoveIndex(
+            playlistLength: pl.medias.length,
+            activeIndex: pl.index,
+          );
+          if (removeIdx == null) break;
+          await _player.remove(removeIdx);
+        }
+
+        for (var i = 0; i < safeNextIdx; i++) {
+          await _player.add(_toMedia(nextSources[i]));
+          final liveLen = _player.state.playlist.medias.length;
+          final fromIdx = liveLen - 1;
+          final moveTarget = safeInsertMoveTarget(
+            fromIndex: fromIdx,
+            desiredIndex: i,
+            playlistLength: liveLen,
+          );
+          if (moveTarget != null) {
+            await _player.move(fromIdx, moveTarget);
+          }
+        }
+        for (var i = safeNextIdx + 1; i < nextSources.length; i++) {
+          await _player.add(_toMedia(nextSources[i]));
+        }
+      } finally {
+        _syncActiveOffset(
+          uid: nextSources[safeNextIdx].uid,
+          index: safeNextIdx,
+          force: true,
+        );
       }
-      var curLen = 1;
-      for (var i = 0; i < safeNextIdx; i++) {
-        await _player.add(_toMedia(nextSources[i]));
-        await _player.move(curLen, i);
-        curLen++;
-      }
-      for (var i = safeNextIdx + 1; i < nextSources.length; i++) {
-        await _player.add(_toMedia(nextSources[i]));
-      }
-    } finally {
-      _mutatingQueue = false;
-      _syncActiveOffset(
-        uid: nextSources[safeNextIdx].uid,
-        index: safeNextIdx,
-      );
-    }
+    });
   }
 
   @override
@@ -707,150 +921,156 @@ class MediaKitPlayerService implements PlayerService {
     Duration? handoffAt,
     bool play = true,
     bool Function()? isCancelled,
-  }) async {
-    if (_injectedPlayer || sources.isEmpty || isCancelled?.call() == true) {
-      return false;
-    }
-    final safeIdx = initialIndex.clamp(0, sources.length - 1);
-    _logInfo(
-      '[media_kit] Handoff started '
-      '(index=$safeIdx/${sources.length}, pos=${streamPosition.inSeconds}s)',
-    );
-    final standby = _initAndCreatePlayer(null);
-    try {
-      await _configureNetworkProperties(standby);
-      await standby.setVolume(0.0);
-      await standby.setPlaylistMode(_toPlaylistMode(_repeatMode));
-      if ((_playbackSpeed - 1.0).abs() > 0.001) {
-        await standby.setRate(_playbackSpeed);
-      }
-      await _applyReplayGainPropertiesOnly(
-        standby,
-        index: safeIdx,
-        sourcesOverride: sources,
-      );
-      await _setPlayerProperty(
-        standby,
-        'gapless-audio',
-        _gaplessEnabled ? 'yes' : 'no',
-      );
-      if (_selectedAudioDeviceId != AudioOutputDevice.auto.id) {
-        final device = _findAudioDevice(_selectedAudioDeviceId, standby);
-        await standby.setAudioDevice(device);
-      }
-      if (_visualizerEnabled) {
-        await _setPlayerProperty(standby, 'audio-buffer', '0.045');
-      }
-      if (_visualizerEnabled || _equalizerConfig.isActive) {
-        await _applyAudioFilters(standby);
-      }
-      final playlist = Playlist(
-        sources.map(_toMedia).toList(growable: false),
-        index: safeIdx,
-      );
-      if (kIsWeb) {
-        await _prepareWebMediaElements(standby);
-      }
-      await standby.open(playlist, play: false).timeout(const Duration(seconds: 15));
-
-      if (streamPosition > Duration.zero) {
-        await standby.seek(streamPosition).timeout(const Duration(seconds: 10));
-      }
-      if (standby.state.buffering) {
-        await standby.stream.buffering
-            .firstWhere((b) => !b || isCancelled?.call() == true)
-            .timeout(const Duration(seconds: 15), onTimeout: () => false);
-      }
-      if (isCancelled?.call() == true) {
-        _logWarn('[media_kit] Handoff cancelled before swap (index=$safeIdx)');
-        await standby.dispose();
+  }) {
+    return _runPlaylistMutation(() async {
+      if (_injectedPlayer || sources.isEmpty || isCancelled?.call() == true) {
         return false;
       }
+      final safeIdx = initialIndex.clamp(0, sources.length - 1);
+      _logInfo(
+        '[media_kit] Handoff started '
+        '(index=$safeIdx/${sources.length}, pos=${streamPosition.inSeconds}s)',
+      );
+      final standby = _initAndCreatePlayer(null);
+      try {
+        await _configureNetworkProperties(standby);
+        await standby.setVolume(0.0);
+        await standby.setPlaylistMode(_toPlaylistMode(_repeatMode));
+        if ((_playbackSpeed - 1.0).abs() > 0.001) {
+          await standby.setRate(_playbackSpeed);
+        }
+        await _applyReplayGainPropertiesOnly(
+          standby,
+          index: safeIdx,
+          sourcesOverride: sources,
+        );
+        await _setPlayerProperty(
+          standby,
+          'gapless-audio',
+          _gaplessEnabled ? 'yes' : 'no',
+        );
+        if (_selectedAudioDeviceId != AudioOutputDevice.auto.id) {
+          final device = _findAudioDevice(_selectedAudioDeviceId, standby);
+          await standby.setAudioDevice(device);
+        }
+        if (_visualizerEnabled) {
+          await _setPlayerProperty(standby, 'audio-buffer', '0.045');
+        }
+        if (_visualizerEnabled || _equalizerConfig.isActive) {
+          await _applyAudioFilters(standby);
+        }
+        final playlist = Playlist(
+          sources.map(_toMedia).toList(growable: false),
+          index: safeIdx,
+        );
+        if (kIsWeb) {
+          await _prepareWebMediaElements(standby);
+        }
+        await standby
+            .open(playlist, play: false)
+            .timeout(const Duration(seconds: 15));
 
-      if (handoffAt != null && play && _player.state.playing) {
-        final targetMargin = handoffAt - const Duration(milliseconds: 45);
-        if (position < targetMargin) {
-          final waitLimit =
-              (handoffAt - position) + const Duration(milliseconds: 900);
-          await positionStream
-              .firstWhere(
-                (p) =>
-                    p >= targetMargin ||
-                    !_player.state.playing ||
-                    isCancelled?.call() == true,
-              )
-              .timeout(waitLimit, onTimeout: () => position);
-        } else if (sources[safeIdx].startOffset == Duration.zero) {
-          final drift = position - streamPosition;
-          if (drift > const Duration(milliseconds: 350)) {
-            await standby.seek(position);
+        if (streamPosition > Duration.zero) {
+          await standby
+              .seek(streamPosition)
+              .timeout(const Duration(seconds: 10));
+        }
+        if (standby.state.buffering) {
+          await standby.stream.buffering
+              .firstWhere((b) => !b || isCancelled?.call() == true)
+              .timeout(const Duration(seconds: 15), onTimeout: () => false);
+        }
+        if (isCancelled?.call() == true) {
+          _logWarn('[media_kit] Handoff cancelled before swap (index=$safeIdx)');
+          await standby.dispose();
+          return false;
+        }
+
+        if (handoffAt != null && play && _player.state.playing) {
+          final targetMargin = handoffAt - const Duration(milliseconds: 45);
+          if (position < targetMargin) {
+            final waitLimit =
+                (handoffAt - position) + const Duration(milliseconds: 900);
+            await positionStream
+                .firstWhere(
+                  (p) =>
+                      p >= targetMargin ||
+                      !_player.state.playing ||
+                      isCancelled?.call() == true,
+                )
+                .timeout(waitLimit, onTimeout: () => position);
+          } else if (sources[safeIdx].startOffset == Duration.zero) {
+            final drift = position - streamPosition;
+            if (drift > const Duration(milliseconds: 350)) {
+              await standby.seek(position);
+            }
           }
         }
-      }
 
-      if (isCancelled?.call() == true) {
-        _logWarn('[media_kit] Handoff cancelled after wait (index=$safeIdx)');
-        await standby.dispose();
+        if (isCancelled?.call() == true) {
+          _logWarn('[media_kit] Handoff cancelled after wait (index=$safeIdx)');
+          await standby.dispose();
+          return false;
+        }
+
+        final activeStillPlaying = play && _player.state.playing;
+        final oldPlayer = _player;
+
+        _sources
+          ..clear()
+          ..addAll(sources);
+        _rebuildOffsetMap(sources);
+        _activeStartOffset = sources[safeIdx].startOffset;
+
+        await _applyReplayGainAndVolume(
+          target: standby,
+          index: safeIdx,
+          sourcesOverride: sources,
+        );
+        _player = standby;
+        _bindPlayer(standby);
+        if (kIsWeb) {
+          _webVisualizer.detach(closeContext: true);
+        }
+
+        if (activeStillPlaying) {
+          await standby.play();
+          if (kIsWeb && _visualizerEnabled) {
+            _webVisualizer.setPlaying(true);
+          }
+        }
+        if (!_positionController.isClosed) {
+          _positionController.add(position);
+        }
+        if (!_bufferController.isClosed) {
+          _bufferController.add(buffer);
+        }
+        _logInfo(
+          '[media_kit] Handoff completed -> swapped to standby player '
+          '(index=$safeIdx, play=$activeStillPlaying)',
+        );
+
+        unawaited(
+          oldPlayer
+              .pause()
+              .then((_) => oldPlayer.dispose())
+              .catchError((Object e) {
+                // Retired player teardown error; active playback already moved to standby.
+                _logWarn('[media_kit] Old player teardown failed: $e');
+              }),
+        );
+        return true;
+      } catch (e) {
+        _logWarn('[media_kit] Handoff failed: $e');
+        unawaited(
+          standby.dispose().catchError((Object disposeErr) {
+            // Ignore teardown error from aborted standby player.
+            _logWarn('[media_kit] Standby dispose failed: $disposeErr');
+          }),
+        );
         return false;
       }
-
-      final activeStillPlaying = play && _player.state.playing;
-      final oldPlayer = _player;
-
-      _sources
-        ..clear()
-        ..addAll(sources);
-      _rebuildOffsetMap(sources);
-      _activeStartOffset = sources[safeIdx].startOffset;
-
-      await _applyReplayGainAndVolume(
-        target: standby,
-        index: safeIdx,
-        sourcesOverride: sources,
-      );
-      _player = standby;
-      _bindPlayer(standby);
-      if (kIsWeb) {
-        _webVisualizer.detach(closeContext: true);
-      }
-
-      if (activeStillPlaying) {
-        await standby.play();
-        if (kIsWeb && _visualizerEnabled) {
-          _webVisualizer.setPlaying(true);
-        }
-      }
-      if (!_positionController.isClosed) {
-        _positionController.add(position);
-      }
-      if (!_bufferController.isClosed) {
-        _bufferController.add(buffer);
-      }
-      _logInfo(
-        '[media_kit] Handoff completed -> swapped to standby player '
-        '(index=$safeIdx, play=$activeStillPlaying)',
-      );
-
-      unawaited(
-        oldPlayer
-            .pause()
-            .then((_) => oldPlayer.dispose())
-            .catchError((Object e) {
-              // Retired player teardown error; active playback already moved to standby.
-              _logWarn('[media_kit] Old player teardown failed: $e');
-            }),
-      );
-      return true;
-    } catch (e) {
-      _logWarn('[media_kit] Handoff failed: $e');
-      unawaited(
-        standby.dispose().catchError((Object disposeErr) {
-          // Ignore teardown error from aborted standby player.
-          _logWarn('[media_kit] Standby dispose failed: $disposeErr');
-        }),
-      );
-      return false;
-    }
+    });
   }
 
   @override
@@ -872,11 +1092,13 @@ class MediaKitPlayerService implements PlayerService {
   Future<void> pause() => _player.pause();
 
   @override
-  Future<void> stop() async {
-    _sources.clear();
-    _offsetByUid.clear();
-    _activeStartOffset = Duration.zero;
-    await _player.stop();
+  Future<void> stop() {
+    return _runPlaylistMutation(() async {
+      _sources.clear();
+      _offsetByUid.clear();
+      _activeStartOffset = Duration.zero;
+      await _player.stop();
+    });
   }
 
   @override
@@ -916,7 +1138,10 @@ class MediaKitPlayerService implements PlayerService {
       'demuxer-max-back-bytes': '16MiB',
       'cache-pause-initial': 'yes',
       'cache-pause-wait': '2',
-      'prefetch-playlist': _gaplessEnabled ? 'yes' : 'no',
+      'prefetch-playlist': resolvePrefetchPlaylistValue(
+        gaplessEnabled: _gaplessEnabled,
+        isLinux: !kIsWeb && Platform.isLinux,
+      ),
       'stream-lavf-o':
           'reconnect=1,reconnect_streamed=1,reconnect_on_network_error=1,reconnect_delay_max=5,rw_timeout=15000000',
     };
@@ -1065,6 +1290,7 @@ class MediaKitPlayerService implements PlayerService {
 
   Future<void> _pollVisualizerSample() async {
     if (_pollingVisualizer ||
+        _isMutatingQueue ||
         !_visualizerEnabled ||
         _visualizerController.isClosed) {
       return;
@@ -1078,7 +1304,11 @@ class MediaKitPlayerService implements PlayerService {
     _pollingVisualizer = true;
     try {
       final raw = await _getPlayerProperty(_player, 'af-metadata/astats');
-      if (!_visualizerEnabled || _visualizerController.isClosed) return;
+      if (_isMutatingQueue ||
+          !_visualizerEnabled ||
+          _visualizerController.isClosed) {
+        return;
+      }
       if (raw.isEmpty) {
         _emptyVisualizerPolls++;
         // Automatic staged fallback if bundled libmpv rejects the multi-band
@@ -1506,9 +1736,15 @@ class MediaKitPlayerService implements PlayerService {
   Future<void> setGapless(bool enabled) async {
     _gaplessEnabled = enabled;
     final val = enabled ? 'yes' : 'no';
-    _logInfo('[media_kit] Gapless property -> $val');
+    final prefetchVal = resolvePrefetchPlaylistValue(
+      gaplessEnabled: enabled,
+      isLinux: !kIsWeb && Platform.isLinux,
+    );
+    _logInfo(
+      '[media_kit] Gapless property -> $val (prefetch-playlist=$prefetchVal)',
+    );
     await _setPlayerProperty(_player, 'gapless-audio', val);
-    await _setPlayerProperty(_player, 'prefetch-playlist', val);
+    await _setPlayerProperty(_player, 'prefetch-playlist', prefetchVal);
   }
 
   @override

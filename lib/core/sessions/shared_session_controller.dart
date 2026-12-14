@@ -1018,6 +1018,15 @@ class SharedSessionController {
     );
   }
 
+  bool _isSoloLocalSession(SharedSession session) =>
+      session.devices.length <= 1 &&
+      !session.isFederated &&
+      session.remoteDeviceCount == 0 &&
+      (session.devices.isEmpty ||
+          session.devices.first.deviceId == _state.deviceId) &&
+      (session.lastCommandDeviceId.isEmpty ||
+          session.lastCommandDeviceId == _state.deviceId);
+
   /// Processes a single incoming SSE event (exposed for unit testing).
   @visibleForTesting
   Future<void> handleSseEvent(SessionSseEvent event) async {
@@ -1041,9 +1050,10 @@ class SharedSessionController {
           final alreadyApplied =
               sess.id == _lastAppliedSessionId &&
               sess.revision <= _lastAppliedRevision;
+          final isSoloLocal = _isSoloLocalSession(sess);
           await _applyIncomingSession(
             sess,
-            force: forceReconcile || !alreadyApplied,
+            force: isSoloLocal ? false : (forceReconcile || !alreadyApplied),
           );
         }
       case SessionSseEventType.state:
@@ -1058,7 +1068,11 @@ class SharedSessionController {
           final forceReconcile = _needsForceReconcile;
           _needsForceReconcile = false;
           _emit(_state.copyWith(session: sess, sseConnected: true, clearError: true));
-          await _applyIncomingSession(sess, force: forceReconcile);
+          final isSoloLocal = _isSoloLocalSession(sess);
+          await _applyIncomingSession(
+            sess,
+            force: isSoloLocal ? false : forceReconcile,
+          );
         }
       case SessionSseEventType.ping:
         if (!_state.sseConnected) {
