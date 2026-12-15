@@ -2576,6 +2576,147 @@ class SubsonicClient {
     );
   }
 
+  /// Enqueues existing library items (songs, an album, or an artist) into the
+  /// Beets tagger review queue (`POST /rest/onzoku/tagger/enqueue-library`).
+  Future<TaggerEnqueueResult> enqueueLibraryForTagger({
+    List<String>? songIds,
+    String? albumId,
+    String? artistId,
+  }) async {
+    final data = await _callOnzokuJson(
+      'POST',
+      'onzoku/tagger/enqueue-library',
+      jsonBody: {
+        if (songIds != null && songIds.isNotEmpty) 'songIds': songIds,
+        if (albumId != null && albumId.isNotEmpty) 'albumId': albumId,
+        if (artistId != null && artistId.isNotEmpty) 'artistId': artistId,
+      },
+    );
+    return TaggerEnqueueResult.fromJson(data);
+  }
+
+  // ---------------------------------------------------------------------------
+  // Onzoku Existing-Library Tag Management (Admin)
+  // ---------------------------------------------------------------------------
+
+  /// Fetches full editable tags for a single song (`GET /rest/onzoku/tags/song`).
+  Future<EditableSongTags> getSongTags(String songId) async {
+    final data = await _callOnzokuJson(
+      'GET',
+      'onzoku/tags/song',
+      params: {'id': songId},
+    );
+    return EditableSongTags.fromJson(data);
+  }
+
+  /// Writes updated tags to a single song (`POST /rest/onzoku/tags/song`).
+  /// Only non-null fields are sent in the request body.
+  Future<TagUpdateResult> updateSongTags(
+    String songId, {
+    String? title,
+    String? artist,
+    String? album,
+    String? albumArtist,
+    String? genre,
+    int? year,
+    int? track,
+    int? trackTotal,
+    int? disc,
+    int? discTotal,
+    String? comment,
+    String? label,
+  }) async {
+    final data = await _callOnzokuJson(
+      'POST',
+      'onzoku/tags/song',
+      jsonBody: {
+        'id': songId,
+        'title': ?title,
+        'artist': ?artist,
+        'album': ?album,
+        'albumArtist': ?albumArtist,
+        'genre': ?genre,
+        'year': ?year,
+        'track': ?track,
+        'trackTotal': ?trackTotal,
+        'disc': ?disc,
+        'discTotal': ?discTotal,
+        'comment': ?comment,
+        'label': ?label,
+      },
+    );
+    return TagUpdateResult.fromJson(data);
+  }
+
+  /// Fetches editable album-level tags (`GET /rest/onzoku/tags/album`).
+  Future<EditableAlbumTags> getAlbumTags(String albumId) async {
+    final data = await _callOnzokuJson(
+      'GET',
+      'onzoku/tags/album',
+      params: {'id': albumId},
+    );
+    return EditableAlbumTags.fromJson(data);
+  }
+
+  /// Batch-updates album-level tags across all tracks (`POST /rest/onzoku/tags/album`).
+  /// Only non-null fields are sent in the request body.
+  Future<TagUpdateResult> updateAlbumTags(
+    String albumId, {
+    String? album,
+    String? albumArtist,
+    String? artist,
+    String? genre,
+    int? year,
+    String? label,
+    int? discTotal,
+  }) async {
+    final data = await _callOnzokuJson(
+      'POST',
+      'onzoku/tags/album',
+      jsonBody: {
+        'id': albumId,
+        'album': ?album,
+        'albumArtist': ?albumArtist,
+        'artist': ?artist,
+        'genre': ?genre,
+        'year': ?year,
+        'label': ?label,
+        'discTotal': ?discTotal,
+      },
+    );
+    return TagUpdateResult.fromJson(data);
+  }
+
+  /// Fetches editable artist-level tag metadata (`GET /rest/onzoku/tags/artist`).
+  Future<EditableArtistTags> getArtistTags(String artistId) async {
+    final data = await _callOnzokuJson(
+      'GET',
+      'onzoku/tags/artist',
+      params: {'id': artistId},
+    );
+    return EditableArtistTags.fromJson(data);
+  }
+
+  /// Renames an artist across matching tracks/albums (`POST /rest/onzoku/tags/artist`).
+  Future<TagUpdateResult> renameArtistTags(
+    String artistId, {
+    required String newName,
+    bool updateTrackArtists = true,
+    bool updateAlbumArtists = true,
+  }) async {
+    final data = await _callOnzokuJson(
+      'POST',
+      'onzoku/tags/artist',
+      jsonBody: {
+        'id': artistId,
+        'newName': newName,
+        'updateTrackArtists': updateTrackArtists,
+        'updateAlbumArtists': updateAlbumArtists,
+      },
+    );
+    return TagUpdateResult.fromJson(data);
+  }
+
   // ---------------------------------------------------------------------------
   // Onzoku Sonic Analyzer (Admin)
   // ---------------------------------------------------------------------------

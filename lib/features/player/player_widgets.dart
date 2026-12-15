@@ -18,6 +18,7 @@ import '../../core/theme/haptics.dart';
 import '../../core/theme/tokens.dart';
 import '../../core/theme/widgets.dart';
 import '../../core/web/web_platform.dart';
+import '../library/tag_editor_dialog.dart';
 import '../playlists/playlist_dialogs.dart';
 import '../playlists/smart_playlist_dialog.dart';
 import '../sessions/sessions_sheet.dart';
@@ -1652,6 +1653,8 @@ Future<void> showTrackContextMenuAt({
   final publicShare = ref.read(publicShareSessionProvider);
   final hasAccount =
       activeSrv != null && !usesPublicShareFor(activeSrv, publicShare, track.id);
+  final canEditTags =
+      hasAccount && activeSrv.canOpenAdmin && !track.id.startsWith('fed:');
   final dlState = ref.read(downloadsProvider);
   final isTrackOffline = dlState.isTrackQueuedOrDone(track.id);
   final canPlayFromList = includePlay && trackList.isNotEmpty;
@@ -1703,6 +1706,12 @@ Future<void> showTrackContextMenuAt({
           icon: LucideIcons.share2,
         ),
       ],
+      if (canEditTags)
+        const _AdaptiveMenuAction(
+          value: 'edit_tags',
+          label: 'Edit tags…',
+          icon: LucideIcons.tags,
+        ),
       if (hasAccount && includeAlbumAction && track.albumId.isNotEmpty)
         const _AdaptiveMenuAction(
           value: 'album',
@@ -1751,6 +1760,17 @@ Future<void> showTrackContextMenuAt({
           itemIds: [track.id],
           itemLabel: track.title,
           kind: ShareKind.track,
+        );
+      }
+    case 'edit_tags':
+      if (context.mounted) {
+        await showSongTagEditorDialog(
+          context,
+          ref,
+          songId: track.id,
+          initialTitle: track.title,
+          albumId: track.albumId.isNotEmpty ? track.albumId : null,
+          artistId: track.artistId.isNotEmpty ? track.artistId : null,
         );
       }
     case 'album':
@@ -1865,6 +1885,9 @@ Future<void> showAlbumContextMenu(
 ) async {
   final dm = ref.read(downloadManagerProvider);
   final ctrl = ref.read(playbackControllerProvider);
+  final activeSrv = ref.read(activeServerProvider);
+  final canEditTags =
+      activeSrv?.canOpenAdmin == true && !album.id.startsWith('fed:');
   final isAlbumSaved = ref
       .read(downloadsProvider)
       .albums
@@ -1915,6 +1938,12 @@ Future<void> showAlbumContextMenu(
         label: 'Share…',
         icon: LucideIcons.share2,
       ),
+      if (canEditTags)
+        const _AdaptiveMenuAction(
+          value: 'edit_tags',
+          label: 'Edit tags…',
+          icon: LucideIcons.tags,
+        ),
       const _AdaptiveMenuAction(
         value: 'open',
         label: 'Go to album',
@@ -1923,6 +1952,17 @@ Future<void> showAlbumContextMenu(
     ],
   );
   if (selected == null) return;
+  if (selected == 'edit_tags') {
+    if (context.mounted) {
+      await showAlbumTagEditorDialog(
+        context,
+        ref,
+        albumId: album.id,
+        initialName: album.name,
+      );
+    }
+    return;
+  }
   if (selected == 'open') {
     if (context.mounted) unawaited(context.push('/album/${album.id}'));
     return;
@@ -2191,6 +2231,9 @@ Future<void> showArtistContextMenu(
   Offset globalPos,
 ) async {
   final ctrl = ref.read(playbackControllerProvider);
+  final activeSrv = ref.read(activeServerProvider);
+  final canEditTags =
+      activeSrv?.canOpenAdmin == true && !artist.id.startsWith('fed:');
   final selected = await _showAdaptiveActionMenu(
     context: context,
     globalPos: globalPos,
@@ -2199,28 +2242,34 @@ Future<void> showArtistContextMenu(
     coverId: artist.preferredCoverId,
     circularCover: true,
     fallbackIcon: LucideIcons.user,
-    actions: const [
-      _AdaptiveMenuAction(
+    actions: [
+      const _AdaptiveMenuAction(
         value: 'play',
         label: 'Play top songs',
         icon: LucideIcons.play,
       ),
-      _AdaptiveMenuAction(
+      const _AdaptiveMenuAction(
         value: 'shuffle',
         label: 'Shuffle top songs',
         icon: LucideIcons.shuffle,
       ),
-      _AdaptiveMenuAction(
+      const _AdaptiveMenuAction(
         value: 'queue',
         label: 'Add top songs to queue',
         icon: LucideIcons.listPlus,
       ),
-      _AdaptiveMenuAction(
+      const _AdaptiveMenuAction(
         value: 'radio',
         label: 'Start artist radio',
         icon: LucideIcons.radio,
       ),
-      _AdaptiveMenuAction(
+      if (canEditTags)
+        const _AdaptiveMenuAction(
+          value: 'edit_tags',
+          label: 'Edit tags…',
+          icon: LucideIcons.tags,
+        ),
+      const _AdaptiveMenuAction(
         value: 'open',
         label: 'Go to artist',
         icon: LucideIcons.arrowUpRight,
@@ -2228,6 +2277,17 @@ Future<void> showArtistContextMenu(
     ],
   );
   if (selected == null) return;
+  if (selected == 'edit_tags') {
+    if (context.mounted) {
+      await showArtistTagEditorDialog(
+        context,
+        ref,
+        artistId: artist.id,
+        initialName: artist.name,
+      );
+    }
+    return;
+  }
   if (selected == 'open') {
     if (context.mounted) unawaited(context.push('/artist/${artist.id}'));
     return;

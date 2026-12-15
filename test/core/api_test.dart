@@ -620,6 +620,223 @@ void main() {
         isTrue,
       );
     });
+
+    test('Onzoku tag management & enqueueLibraryForTagger endpoints', () async {
+      const srv = ServerConfig(
+        id: 'onzoku-tags',
+        name: 'Onzoku',
+        baseUrl: 'https://music.example.com',
+        authMode: AuthMode.apiKey,
+        credential: 'admin-key',
+        isAdmin: true,
+        onzokuVersion: '1.0.0',
+      );
+      final requests = <({String method, Uri uri, Map<String, dynamic>? body})>[];
+
+      final client = SubsonicClient(
+        srv,
+        httpClient: MockClient((req) async {
+          Map<String, dynamic>? decoded;
+          if (req.body.isNotEmpty) {
+            decoded = jsonDecode(req.body) as Map<String, dynamic>;
+          }
+          requests.add((method: req.method, uri: req.url, body: decoded));
+
+          switch ('${req.method} ${req.url.path}') {
+            case 'GET /rest/onzoku/tags/song':
+              return http.Response(
+                jsonEncode({
+                  'song': {
+                    'id': req.url.queryParameters['id'],
+                    'path': '/music/Artist/Album/01.flac',
+                    'title': 'Midnight Run',
+                    'artist': 'Artist A; Artist B',
+                    'artists': ['Artist A', 'Artist B'],
+                    'album': 'Night Drive',
+                    'albumArtist': 'Artist A',
+                    'albumArtists': ['Artist A'],
+                    'genre': 'Synthwave',
+                    'year': 2023,
+                    'track': 1,
+                    'trackTotal': 10,
+                    'disc': 1,
+                    'discTotal': 2,
+                    'comment': 'Remaster',
+                    'label': 'Neon Records',
+                    'mbRecordingId': 'rec-1',
+                    'mbReleaseId': 'rel-1',
+                  },
+                }),
+                200,
+              );
+            case 'POST /rest/onzoku/tags/song':
+              return http.Response(
+                jsonEncode({
+                  'updated': 1,
+                  'song': {
+                    'id': decoded?['id'],
+                    'title': decoded?['title'] ?? 'Midnight Run',
+                    'genre': decoded?['genre'] ?? 'Electronic',
+                  },
+                }),
+                200,
+              );
+            case 'GET /rest/onzoku/tags/album':
+              return http.Response(
+                jsonEncode({
+                  'album': {
+                    'id': req.url.queryParameters['id'],
+                    'name': 'Night Drive',
+                    'albumArtist': 'Artist A',
+                    'albumArtists': ['Artist A'],
+                    'genre': 'Synthwave',
+                    'year': 2023,
+                    'label': 'Neon Records',
+                    'trackCount': 2,
+                    'tracks': [
+                      {
+                        'id': 's-1',
+                        'title': 'Midnight Run',
+                        'artist': 'Artist A',
+                        'track': 1,
+                        'disc': 1,
+                      },
+                      {
+                        'id': 's-2',
+                        'title': 'Daybreak',
+                        'artist': 'Artist A; Artist B',
+                        'track': 2,
+                        'disc': 1,
+                      },
+                    ],
+                  },
+                }),
+                200,
+              );
+            case 'POST /rest/onzoku/tags/album':
+              return http.Response(
+                jsonEncode({'updated': 2, 'failed': 0, 'errors': []}),
+                200,
+              );
+            case 'GET /rest/onzoku/tags/artist':
+              return http.Response(
+                jsonEncode({
+                  'artist': {
+                    'id': req.url.queryParameters['id'],
+                    'name': 'Artist A',
+                    'albumCount': 2,
+                    'songCount': 18,
+                    'albums': [
+                      {
+                        'id': 'al-1',
+                        'name': 'Night Drive',
+                        'year': 2023,
+                        'songCount': 10,
+                      },
+                    ],
+                  },
+                }),
+                200,
+              );
+            case 'POST /rest/onzoku/tags/artist':
+              return http.Response(
+                jsonEncode({'updated': 18, 'failed': 0, 'errors': []}),
+                200,
+              );
+            case 'POST /rest/onzoku/tagger/enqueue-library':
+              return http.Response(
+                jsonEncode({
+                  'queued': ['q-1', 'q-2'],
+                  'count': 2,
+                }),
+                200,
+              );
+            default:
+              return http.Response('Not found', 404);
+          }
+        }),
+      );
+
+      final songTags = await client.getSongTags('s-1');
+      expect(songTags.id, 's-1');
+      expect(songTags.title, 'Midnight Run');
+      expect(songTags.artists, ['Artist A', 'Artist B']);
+      expect(songTags.year, 2023);
+      expect(songTags.trackTotal, 10);
+      expect(songTags.label, 'Neon Records');
+      expect(requests.last.uri.queryParameters['id'], 's-1');
+
+      final songRes = await client.updateSongTags(
+        's-1',
+        title: 'Midnight Run (Edit)',
+        genre: 'Electronic',
+        year: 2024,
+      );
+      expect(songRes.updated, 1);
+      expect(songRes.song?.title, 'Midnight Run (Edit)');
+      expect(requests.last.body, {
+        'id': 's-1',
+        'title': 'Midnight Run (Edit)',
+        'genre': 'Electronic',
+        'year': 2024,
+      });
+
+      final albumTags = await client.getAlbumTags('al-1');
+      expect(albumTags.id, 'al-1');
+      expect(albumTags.name, 'Night Drive');
+      expect(albumTags.trackCount, 2);
+      expect(albumTags.tracks.length, 2);
+      expect(albumTags.tracks.first.title, 'Midnight Run');
+
+      final albumRes = await client.updateAlbumTags(
+        'al-1',
+        genre: 'Retrowave',
+        year: 2024,
+      );
+      expect(albumRes.updated, 2);
+      expect(albumRes.failed, 0);
+      expect(requests.last.body, {
+        'id': 'al-1',
+        'genre': 'Retrowave',
+        'year': 2024,
+      });
+
+      final artistTags = await client.getArtistTags('ar-1');
+      expect(artistTags.id, 'ar-1');
+      expect(artistTags.name, 'Artist A');
+      expect(artistTags.albumCount, 2);
+      expect(artistTags.songCount, 18);
+      expect(artistTags.albums.single.name, 'Night Drive');
+
+      final artistRes = await client.renameArtistTags(
+        'ar-1',
+        newName: 'Artist Alpha',
+        updateTrackArtists: true,
+        updateAlbumArtists: false,
+      );
+      expect(artistRes.updated, 18);
+      expect(requests.last.body, {
+        'id': 'ar-1',
+        'newName': 'Artist Alpha',
+        'updateTrackArtists': true,
+        'updateAlbumArtists': false,
+      });
+
+      final enqueueSong = await client.enqueueLibraryForTagger(
+        songIds: ['s-1', 's-2'],
+      );
+      expect(enqueueSong.count, 2);
+      expect(enqueueSong.queued, ['q-1', 'q-2']);
+      expect(requests.last.body, {
+        'songIds': ['s-1', 's-2'],
+      });
+
+      await client.enqueueLibraryForTagger(albumId: 'al-1');
+      expect(requests.last.body, {'albumId': 'al-1'});
+
+      await client.enqueueLibraryForTagger(artistId: 'ar-1');
+      expect(requests.last.body, {'artistId': 'ar-1'});
+    });
   });
 }
 

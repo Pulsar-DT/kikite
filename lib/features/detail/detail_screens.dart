@@ -15,6 +15,7 @@ import '../../core/theme/haptics.dart';
 import '../../core/theme/tokens.dart';
 import '../../core/theme/widgets.dart';
 import '../../core/utils/formatters.dart';
+import '../library/tag_editor_dialog.dart';
 import '../player/player_widgets.dart';
 import '../playlists/playlist_dialogs.dart';
 import '../shares/shares_sheet.dart';
@@ -277,6 +278,7 @@ class ActionPills extends StatelessWidget {
     this.onSavePlaylist,
     this.onAddTracks,
     this.onEdit,
+    this.onEditTags,
     this.onDelete,
   });
 
@@ -290,6 +292,7 @@ class ActionPills extends StatelessWidget {
   final VoidCallback? onSavePlaylist;
   final VoidCallback? onAddTracks;
   final VoidCallback? onEdit;
+  final VoidCallback? onEditTags;
   final VoidCallback? onDelete;
 
   ButtonStyle _secondaryStyle(
@@ -435,6 +438,19 @@ class ActionPills extends StatelessWidget {
                 onPressed: _haptic(onEdit),
                 style: secondaryIconStyle,
                 child: const Icon(LucideIcons.pencil, size: 17),
+              ),
+            ),
+          ),
+        if (onEditTags != null)
+          SizedBox(
+            width: 48,
+            height: 42,
+            child: Tooltip(
+              message: 'Edit tags',
+              child: OutlinedButton(
+                onPressed: _haptic(onEditTags),
+                style: secondaryIconStyle,
+                child: const Icon(LucideIcons.tags, size: 17),
               ),
             ),
           ),
@@ -719,6 +735,15 @@ class _AlbumDetailScreenState extends ConsumerState<AlbumDetailScreen> {
                   kind: ShareKind.album,
                 )
             : null;
+        final onEditAlbumTags =
+            (srv?.canOpenAdmin == true && !alb.id.startsWith('fed:'))
+            ? () => showAlbumTagEditorDialog(
+                  context,
+                  ref,
+                  albumId: alb.id,
+                  initialName: alb.name,
+                )
+            : null;
 
         Widget buildTrackHeader() => Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -859,6 +884,7 @@ class _AlbumDetailScreenState extends ConsumerState<AlbumDetailScreen> {
                                     isDownloaded: isAlbumSaved,
                                     onRadio: onRadioAlbum,
                                     onShare: onShareAlbum,
+                                    onEditTags: onEditAlbumTags,
                                   ),
                                   if (alb.moods.isNotEmpty) ...[
                                     const SizedBox(height: AppTokens.spaceMd),
@@ -1036,6 +1062,7 @@ class _AlbumDetailScreenState extends ConsumerState<AlbumDetailScreen> {
                             isDownloaded: isAlbumSaved,
                             onRadio: onRadioAlbum,
                             onShare: onShareAlbum,
+                            onEditTags: onEditAlbumTags,
                           ),
                         ),
                         const SizedBox(height: AppTokens.spaceLg),
@@ -1145,6 +1172,15 @@ class _ArtistDetailScreenState extends ConsumerState<ArtistDetailScreen> {
                   .startRadio(
                     bundle.topSongs.first,
                     fallbackPool: bundle.topSongs,
+                  )
+              : null,
+          onEditTags:
+              (srv?.canOpenAdmin == true && !art.id.startsWith('fed:'))
+              ? () => showArtistTagEditorDialog(
+                    context,
+                    ref,
+                    artistId: art.id,
+                    initialName: art.name,
                   )
               : null,
         );

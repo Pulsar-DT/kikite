@@ -2111,7 +2111,275 @@ class OnzokuRawLyrics {
   }
 }
 
+/// Full editable tag snapshot for a single library song (`GET /rest/onzoku/tags/song`).
+@immutable
+class EditableSongTags {
+  const EditableSongTags({
+    required this.id,
+    this.path = '',
+    this.title = '',
+    this.artist = '',
+    this.artists = const [],
+    this.album = '',
+    this.albumArtist = '',
+    this.albumArtists = const [],
+    this.genre = '',
+    this.year = 0,
+    this.track = 0,
+    this.trackTotal = 0,
+    this.disc = 0,
+    this.discTotal = 0,
+    this.comment = '',
+    this.label = '',
+    this.mbRecordingId = '',
+    this.mbReleaseId = '',
+  });
+
+  final String id;
+  final String path;
+  final String title;
+  final String artist;
+  final List<String> artists;
+  final String album;
+  final String albumArtist;
+  final List<String> albumArtists;
+  final String genre;
+  final int year;
+  final int track;
+  final int trackTotal;
+  final int disc;
+  final int discTotal;
+  final String comment;
+  final String label;
+  final String mbRecordingId;
+  final String mbReleaseId;
+
+  factory EditableSongTags.fromJson(Map<String, dynamic> json) {
+    final map = json['song'] is Map<String, dynamic>
+        ? json['song'] as Map<String, dynamic>
+        : json;
+    return EditableSongTags(
+      id: _asString(map['id']),
+      path: _asString(map['path']),
+      title: _asString(map['title']),
+      artist: _asString(map['artist']),
+      artists: _asStringList(map['artists']),
+      album: _asString(map['album']),
+      albumArtist: _asString(map['albumArtist']),
+      albumArtists: _asStringList(map['albumArtists']),
+      genre: _asString(map['genre']),
+      year: _asInt(map['year']),
+      track: _asInt(map['track']),
+      trackTotal: _asInt(map['trackTotal']),
+      disc: _asInt(map['disc']),
+      discTotal: _asInt(map['discTotal']),
+      comment: _asString(map['comment']),
+      label: _asString(map['label']),
+      mbRecordingId: _asString(map['mbRecordingId']),
+      mbReleaseId: _asString(map['mbReleaseId']),
+    );
+  }
+}
+
+/// Lightweight track summary returned inside [EditableAlbumTags].
+@immutable
+class EditableAlbumTrackSummary {
+  const EditableAlbumTrackSummary({
+    required this.id,
+    this.title = '',
+    this.artist = '',
+    this.track = 0,
+    this.disc = 0,
+  });
+
+  final String id;
+  final String title;
+  final String artist;
+  final int track;
+  final int disc;
+
+  factory EditableAlbumTrackSummary.fromJson(Map<String, dynamic> json) {
+    return EditableAlbumTrackSummary(
+      id: _asString(json['id']),
+      title: _asString(json['title']),
+      artist: _asString(json['artist']),
+      track: _asInt(json['track']),
+      disc: _asInt(json['disc']),
+    );
+  }
+}
+
+/// Editable album-level tag snapshot (`GET /rest/onzoku/tags/album`).
+@immutable
+class EditableAlbumTags {
+  const EditableAlbumTags({
+    required this.id,
+    this.name = '',
+    this.albumArtist = '',
+    this.albumArtists = const [],
+    this.genre = '',
+    this.year = 0,
+    this.label = '',
+    this.trackCount = 0,
+    this.tracks = const [],
+  });
+
+  final String id;
+  final String name;
+  final String albumArtist;
+  final List<String> albumArtists;
+  final String genre;
+  final int year;
+  final String label;
+  final int trackCount;
+  final List<EditableAlbumTrackSummary> tracks;
+
+  factory EditableAlbumTags.fromJson(Map<String, dynamic> json) {
+    final map = json['album'] is Map<String, dynamic>
+        ? json['album'] as Map<String, dynamic>
+        : json;
+    final rawTracks = map['tracks'] as List<dynamic>? ?? const [];
+    final tracks = rawTracks
+        .whereType<Map<String, dynamic>>()
+        .map(EditableAlbumTrackSummary.fromJson)
+        .toList(growable: false);
+    return EditableAlbumTags(
+      id: _asString(map['id']),
+      name: _asString(map['name']),
+      albumArtist: _asString(map['albumArtist']),
+      albumArtists: _asStringList(map['albumArtists']),
+      genre: _asString(map['genre']),
+      year: _asInt(map['year']),
+      label: _asString(map['label']),
+      trackCount: _asInt(map['trackCount']) > 0
+          ? _asInt(map['trackCount'])
+          : tracks.length,
+      tracks: tracks,
+    );
+  }
+}
+
+/// Lightweight album summary returned inside [EditableArtistTags].
+@immutable
+class EditableArtistAlbumSummary {
+  const EditableArtistAlbumSummary({
+    required this.id,
+    this.name = '',
+    this.year = 0,
+    this.songCount = 0,
+  });
+
+  final String id;
+  final String name;
+  final int year;
+  final int songCount;
+
+  factory EditableArtistAlbumSummary.fromJson(Map<String, dynamic> json) {
+    return EditableArtistAlbumSummary(
+      id: _asString(json['id']),
+      name: _asString(json['name']),
+      year: _asInt(json['year']),
+      songCount: _asInt(json['songCount']),
+    );
+  }
+}
+
+/// Editable artist-level tag snapshot (`GET /rest/onzoku/tags/artist`).
+@immutable
+class EditableArtistTags {
+  const EditableArtistTags({
+    required this.id,
+    this.name = '',
+    this.albumCount = 0,
+    this.songCount = 0,
+    this.albums = const [],
+  });
+
+  final String id;
+  final String name;
+  final int albumCount;
+  final int songCount;
+  final List<EditableArtistAlbumSummary> albums;
+
+  factory EditableArtistTags.fromJson(Map<String, dynamic> json) {
+    final map = json['artist'] is Map<String, dynamic>
+        ? json['artist'] as Map<String, dynamic>
+        : json;
+    final rawAlbums = map['albums'] as List<dynamic>? ?? const [];
+    final albums = rawAlbums
+        .whereType<Map<String, dynamic>>()
+        .map(EditableArtistAlbumSummary.fromJson)
+        .toList(growable: false);
+    return EditableArtistTags(
+      id: _asString(map['id']),
+      name: _asString(map['name']),
+      albumCount: _asInt(map['albumCount']) > 0
+          ? _asInt(map['albumCount'])
+          : albums.length,
+      songCount: _asInt(map['songCount']),
+      albums: albums,
+    );
+  }
+}
+
+/// Result returned by song, album, or artist tag update endpoints.
+@immutable
+class TagUpdateResult {
+  const TagUpdateResult({
+    this.updated = 0,
+    this.failed = 0,
+    this.errors = const [],
+    this.song,
+  });
+
+  final int updated;
+  final int failed;
+  final List<String> errors;
+  final EditableSongTags? song;
+
+  factory TagUpdateResult.fromJson(Map<String, dynamic> json) {
+    final rawSong = json['song'];
+    return TagUpdateResult(
+      updated: _asInt(json['updated']),
+      failed: _asInt(json['failed']),
+      errors: _asStringList(json['errors']),
+      song: rawSong is Map<String, dynamic>
+          ? EditableSongTags.fromJson(rawSong)
+          : null,
+    );
+  }
+}
+
+/// Result returned by `POST /rest/onzoku/tagger/enqueue-library`.
+@immutable
+class TaggerEnqueueResult {
+  const TaggerEnqueueResult({
+    this.queued = const [],
+    this.count = 0,
+  });
+
+  final List<String> queued;
+  final int count;
+
+  factory TaggerEnqueueResult.fromJson(Map<String, dynamic> json) {
+    final queued = _asStringList(json['queued']);
+    final count = _asInt(json['count']);
+    return TaggerEnqueueResult(
+      queued: queued,
+      count: count > 0 ? count : queued.length,
+    );
+  }
+}
+
 String _asString(Object? value) => value == null ? '' : value.toString();
+
+List<String> _asStringList(Object? value) {
+  if (value is! List) return const [];
+  return value
+      .map(_asString)
+      .where((s) => s.isNotEmpty)
+      .toList(growable: false);
+}
 
 int _asInt(Object? value) {
   if (value is int) return value;
