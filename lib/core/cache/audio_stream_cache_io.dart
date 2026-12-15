@@ -38,6 +38,9 @@ class _DisabledAudioStreamCache implements AudioStreamCache {
   bool get isSupported => false;
 
   @override
+  bool get hasCachedEntries => false;
+
+  @override
   int get maxBytes => _maxBytes;
 
   @override
@@ -127,6 +130,9 @@ class _IoAudioStreamCache implements AudioStreamCache {
 
   @override
   bool get isSupported => !_disposed;
+
+  @override
+  bool get hasCachedEntries => !_disposed && _cachedPathByKey.isNotEmpty;
 
   @override
   Future<void> warmUp() async {

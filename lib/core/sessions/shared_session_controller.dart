@@ -459,6 +459,7 @@ class SharedSessionController {
 
   ApplyRemoteSessionCallback? _onApplyRemoteSession;
   VoidCallback? _onSessionLeft;
+  Future<void> Function()? _onRecoverAutoSession;
 
   SharedSessionState _state;
   SharedSessionState get state => _state;
@@ -517,6 +518,12 @@ class SharedSessionController {
   bool _pendingApplyForce = false;
   bool _needsForceReconcile = false;
   bool _autoStartInFlight = false;
+  bool _leavingSession = false;
+  bool _rejoinInFlight = false;
+  int _lastRejoinAttemptMs = 0;
+  String? _lastRejoinSessionId;
+  static const int _rejoinCooldownMs = 5000;
+  String? _pendingDeviceId;
   bool _disposed = false;
   String? _boundServerKey;
   Future<void> _commandTail = Future<void>.value();
@@ -531,15 +538,24 @@ class SharedSessionController {
   void bindPlaybackBridge({
     required ApplyRemoteSessionCallback onApplyRemoteSession,
     required VoidCallback onSessionLeft,
+    Future<void> Function()? onRecoverAutoSession,
   }) {
     _onApplyRemoteSession = onApplyRemoteSession;
     _onSessionLeft = onSessionLeft;
+    _onRecoverAutoSession = onRecoverAutoSession;
   }
 
   /// Unbinds playback callbacks (e.g. on dispose).
   void unbindPlaybackBridge() {
     _onApplyRemoteSession = null;
     _onSessionLeft = null;
+    _onRecoverAutoSession = null;
+  }
+
+  String _consumePendingDeviceId() {
+    final pending = _pendingDeviceId;
+    _pendingDeviceId = null;
+    return (pending != null && pending.isNotEmpty) ? pending : _state.deviceId;
   }
 
   /// Seeds the in-memory track metadata cache from locally known tracks.
@@ -578,6 +594,7 @@ class SharedSessionController {
       _emit(
         _state.copyWith(
           supported: nextSupported,
+          deviceId: _consumePendingDeviceId(),
           clearSession: true,
           availableSessions: const [],
           sseConnected: false,
@@ -587,22 +604,49 @@ class SharedSessionController {
       _onSessionLeft?.call();
     } else if (_state.supported != nextSupported) {
       _emit(_state.copyWith(supported: nextSupported));
+      if (nextSupported &&
+          !_state.isInSession &&
+          _canCommunicate &&
+          !_leavingSession) {
+        final recover = _onRecoverAutoSession;
+        if (recover != null) {
+          unawaited(recover());
+        }
+      }
     }
     _boundServerKey = nextServerKey;
   }
 
   /// Updates the persisted device identity (name and/or deviceId).
+  ///
+  /// When a session is currently active (or auto-starting), a `deviceId` change
+  /// is deferred until the session ends so the active session's registered
+  /// device is never orphaned mid-session (`state.myDevice` stays valid).
   void updateDeviceIdentity({String? deviceId, String? deviceName}) {
     if (_disposed) return;
-    final nextId = (deviceId != null && deviceId.trim().isNotEmpty)
+    final requestedId = (deviceId != null && deviceId.trim().isNotEmpty)
         ? deviceId.trim()
-        : _state.deviceId;
+        : null;
     final nextName = (deviceName != null && deviceName.trim().isNotEmpty)
         ? deviceName.trim()
         : _state.deviceName;
+
+    var nextId = _state.deviceId;
+    if (requestedId != null && requestedId != _state.deviceId) {
+      if (_state.isInSession || _autoStartInFlight) {
+        _pendingDeviceId = requestedId;
+      } else {
+        _pendingDeviceId = null;
+        nextId = requestedId;
+      }
+    } else if (requestedId != null && requestedId == _state.deviceId) {
+      _pendingDeviceId = null;
+    }
+
     if (nextId == _state.deviceId && nextName == _state.deviceName) return;
+    final nameChanged = nextName != _state.deviceName;
     _emit(_state.copyWith(deviceId: nextId, deviceName: nextName));
-    if (_state.isInSession) {
+    if (_state.isInSession && nameChanged) {
       unawaited(sendHeartbeat());
     }
   }
@@ -733,6 +777,9 @@ class SharedSessionController {
       _logger?.warn('[sessions] Auto-start session failed (non-fatal): $e');
     } finally {
       _autoStartInFlight = false;
+      if (!_disposed && !_state.isInSession && _pendingDeviceId != null) {
+        _emit(_state.copyWith(deviceId: _consumePendingDeviceId()));
+      }
     }
   }
 
@@ -1029,57 +1076,63 @@ class SharedSessionController {
 
   /// Leaves the current session cleanly without stopping playback on other devices.
   Future<void> leaveSession() async {
-    final current = _state.session;
-    final guestCreds = _state.guestCredentials;
-    _disconnectSse();
-    _stopHeartbeat();
-    _lastAppliedRevision = -1;
-    _lastAppliedSeekRevision = null;
-    _lastAppliedSession = null;
-    _lastAppliedSessionId = null;
-    _lastAppliedOutputActive = null;
-    _lastAppliedPlaybackFingerprint = null;
-    _hasUnresolvedTracks = false;
-    _pendingApplySession = null;
-    _pendingApplyForce = false;
-    _needsForceReconcile = false;
+    _leavingSession = true;
+    try {
+      final current = _state.session;
+      final guestCreds = _state.guestCredentials;
+      _disconnectSse();
+      _stopHeartbeat();
+      _lastAppliedRevision = -1;
+      _lastAppliedSeekRevision = null;
+      _lastAppliedSession = null;
+      _lastAppliedSessionId = null;
+      _lastAppliedOutputActive = null;
+      _lastAppliedPlaybackFingerprint = null;
+      _hasUnresolvedTracks = false;
+      _pendingApplySession = null;
+      _pendingApplyForce = false;
+      _needsForceReconcile = false;
 
-    if (current != null && _state.deviceId.isNotEmpty) {
-      if (guestCreds != null) {
-        _trackCache.clear();
-        try {
-          await _guestClient.leaveGuestSession(
-            credentials: guestCreds,
-            deviceId: _state.deviceId,
-          );
-        } catch (e) {
-          _logger?.warn('[sessions] Guest leave request failed (ignored): $e');
-        }
-      } else {
-        final client = _getClient();
-        if (client != null) {
+      if (current != null && _state.deviceId.isNotEmpty) {
+        if (guestCreds != null) {
+          _trackCache.clear();
           try {
-            await client.leaveSharedSession(
-              sessionId: current.id,
+            await _guestClient.leaveGuestSession(
+              credentials: guestCreds,
               deviceId: _state.deviceId,
             );
           } catch (e) {
-            _logger?.warn('[sessions] Leave request failed (ignored): $e');
+            _logger?.warn('[sessions] Guest leave request failed (ignored): $e');
+          }
+        } else {
+          final client = _getClient();
+          if (client != null) {
+            try {
+              await client.leaveSharedSession(
+                sessionId: current.id,
+                deviceId: _state.deviceId,
+              );
+            } catch (e) {
+              _logger?.warn('[sessions] Leave request failed (ignored): $e');
+            }
           }
         }
       }
-    }
 
-    if (!_disposed) {
-      _emit(
-        _state.copyWith(
-          clearSession: true,
-          clearGuestCredentials: true,
-          sseConnected: false,
-          clearError: true,
-        ),
-      );
-      _onSessionLeft?.call();
+      if (!_disposed) {
+        _emit(
+          _state.copyWith(
+            deviceId: _consumePendingDeviceId(),
+            clearSession: true,
+            clearGuestCredentials: true,
+            sseConnected: false,
+            clearError: true,
+          ),
+        );
+        _onSessionLeft?.call();
+      }
+    } finally {
+      _leavingSession = false;
     }
   }
 
@@ -1292,8 +1345,28 @@ class SharedSessionController {
     } catch (e) {
       _logger?.warn('[sessions] Command "$command" failed: $e');
       if (e is SubsonicException && (e.code == 404 || e.code == 70)) {
+        if (command == 'heartbeat' &&
+            !_state.isGuestSession &&
+            !_leavingSession &&
+            _canCommunicate &&
+            _state.session?.id == sessionId) {
+          // Onzoku returns 404 for both errDeviceNotFound (device pruned during
+          // Android Doze while session is still alive) and errSessionNotFound
+          // (solo session deleted after Doze). Try re-joining once before
+          // closing/recovering.
+          final rejoined = await _rejoinCurrentSessionIfPruned(
+            sessionId,
+            bypassCooldown: true,
+          );
+          if (rejoined != null) {
+            return rejoined;
+          }
+          return null;
+        }
         // Session no longer exists on server.
-        _handleSessionClosed();
+        _handleSessionClosed(
+          allowAutoSessionRecovery: !_state.isGuestSession && !_leavingSession,
+        );
       } else if (e is SubsonicException && (e.code == 403 || e.code == 50)) {
         _emit(_state.copyWith(lastError: _friendlyError(e)));
         final current = _state.session;
@@ -1391,6 +1464,89 @@ class SharedSessionController {
       (session.lastCommandDeviceId.isEmpty ||
           session.lastCommandDeviceId == _state.deviceId);
 
+  void _maybeRejoinIfSelfDevicePruned(SharedSession sess) {
+    if (_disposed || _leavingSession || _state.isGuestSession) return;
+    if (!_canCommunicate || _state.deviceId.isEmpty) return;
+    if (_state.session?.id != sess.id) return;
+    if (sess.devices.isEmpty) return;
+    if (sess.deviceById(_state.deviceId) != null) return;
+    unawaited(_rejoinCurrentSessionIfPruned(sess.id));
+  }
+
+  Future<SharedSession?> _rejoinCurrentSessionIfPruned(
+    String sessionId, {
+    bool bypassCooldown = false,
+  }) async {
+    if (_disposed || _leavingSession || _state.isGuestSession) return null;
+    if (_state.session?.id != sessionId) return null;
+    if (!_canCommunicate || _state.deviceId.isEmpty) return null;
+    if (_rejoinInFlight) return null;
+
+    final nowMs = _nowMs();
+    if (!bypassCooldown &&
+        _lastRejoinSessionId == sessionId &&
+        nowMs - _lastRejoinAttemptMs < _rejoinCooldownMs) {
+      return null;
+    }
+
+    final client = _getClient();
+    if (client == null) return null;
+
+    _rejoinInFlight = true;
+    _lastRejoinSessionId = sessionId;
+    _lastRejoinAttemptMs = nowMs;
+    final startServerKey = _boundServerKey;
+    try {
+      _logger?.info(
+        '[sessions] Device ${_state.deviceId} missing from session $sessionId; re-joining',
+      );
+      final reqStartMs = _nowMs();
+      final resp = await client.joinSharedSession(
+        sessionId: sessionId,
+        deviceId: _state.deviceId,
+        deviceName: _state.deviceName,
+        platform: _platform,
+        audioOutputs: _getAudioOutputs(),
+        activeOutputId: _getActiveOutputId(),
+        rttMs: _lastMeasuredRttMs > 0 ? _lastMeasuredRttMs : null,
+      );
+      _recordClockSample(
+        resp.serverNowMs,
+        requestStartMs: reqStartMs,
+        requestEndMs: _nowMs(),
+      );
+      if (_disposed ||
+          _leavingSession ||
+          _boundServerKey != startServerKey ||
+          _state.session?.id != sessionId) {
+        return null;
+      }
+      _emit(_state.copyWith(session: resp.session, clearError: true));
+      await _applyIncomingSession(resp.session, force: true);
+      if (_disposed || _state.session?.id != resp.session.id) return null;
+      if (_sseSub == null) {
+        _connectSse(resp.session.id);
+      }
+      if (_heartbeatTimer == null) {
+        _startHeartbeat();
+      }
+      _logger?.info(
+        '[sessions] Re-joined pruned device into session ${resp.session.id}',
+      );
+      return resp.session;
+    } catch (e) {
+      _logger?.warn('[sessions] Re-join after prune failed: $e');
+      if (e is SubsonicException && (e.code == 404 || e.code == 70)) {
+        if (!_disposed && _state.session?.id == sessionId) {
+          _handleSessionClosed(allowAutoSessionRecovery: true);
+        }
+      }
+      return null;
+    } finally {
+      _rejoinInFlight = false;
+    }
+  }
+
   /// Processes a single incoming SSE event (exposed for unit testing).
   @visibleForTesting
   Future<void> handleSseEvent(SessionSseEvent event) async {
@@ -1419,6 +1575,7 @@ class SharedSessionController {
             sess,
             force: isSoloLocal ? false : (forceReconcile || !alreadyApplied),
           );
+          _maybeRejoinIfSelfDevicePruned(sess);
         }
       case SessionSseEventType.state:
         final sess = event.session;
@@ -1437,6 +1594,7 @@ class SharedSessionController {
             sess,
             force: isSoloLocal ? false : forceReconcile,
           );
+          _maybeRejoinIfSelfDevicePruned(sess);
         }
       case SessionSseEventType.ping:
         if (!_state.sseConnected) {
@@ -1452,8 +1610,17 @@ class SharedSessionController {
   /// mobile network interface change or app foreground resume where a TCP
   /// socket may be silently half-open).
   void ensureConnected({bool forceReconnect = false}) {
+    if (_disposed) return;
     final sessionId = _state.session?.id;
-    if (_disposed || sessionId == null) return;
+    if (sessionId == null) {
+      if (_canCommunicate && !_leavingSession) {
+        final recover = _onRecoverAutoSession;
+        if (recover != null) {
+          unawaited(recover());
+        }
+      }
+      return;
+    }
     if (!forceReconnect && _state.sseConnected && _sseSub != null) return;
     final guestCreds = _state.guestCredentials;
     if (guestCreds != null) {
@@ -1543,14 +1710,14 @@ class SharedSessionController {
       },
       onError: (Object err) {
         _logger?.warn('[sessions] SSE error: $err');
-        if ((err is SessionSseHttpException &&
-                (err.statusCode == 404 || err.statusCode == 403)) ||
-            (err is SubsonicException &&
-                (err.code == 404 ||
-                    err.code == 403 ||
-                    err.code == 70 ||
-                    err.code == 50))) {
-          _handleSessionClosed();
+        final isNotFound =
+            (err is SessionSseHttpException && err.statusCode == 404) ||
+            (err is SubsonicException && (err.code == 404 || err.code == 70));
+        final isForbidden =
+            (err is SessionSseHttpException && err.statusCode == 403) ||
+            (err is SubsonicException && (err.code == 403 || err.code == 50));
+        if (isNotFound || isForbidden) {
+          _handleSessionClosed(allowAutoSessionRecovery: isNotFound);
           return;
         }
         _scheduleSseReconnect(sessionId);
@@ -1615,8 +1782,9 @@ class SharedSessionController {
     _heartbeatTimer = null;
   }
 
-  void _handleSessionClosed() {
+  void _handleSessionClosed({bool allowAutoSessionRecovery = false}) {
     final wasGuest = _state.isGuestSession;
+    final wasOutputActive = _state.isOutputActive;
     _disconnectSse();
     _stopHeartbeat();
     _lastAppliedRevision = -1;
@@ -1635,12 +1803,23 @@ class SharedSessionController {
     if (!_disposed) {
       _emit(
         _state.copyWith(
+          deviceId: _consumePendingDeviceId(),
           clearSession: true,
           clearGuestCredentials: true,
           sseConnected: false,
         ),
       );
       _onSessionLeft?.call();
+      if (allowAutoSessionRecovery &&
+          !wasGuest &&
+          wasOutputActive &&
+          !_leavingSession &&
+          _canCommunicate) {
+        final recover = _onRecoverAutoSession;
+        if (recover != null) {
+          unawaited(recover());
+        }
+      }
     }
   }
 
@@ -1926,6 +2105,7 @@ class SharedSessionController {
     _pendingApplyForce = false;
     _onApplyRemoteSession = null;
     _onSessionLeft = null;
+    _onRecoverAutoSession = null;
     unawaited(_stateCtrl.close());
   }
 }

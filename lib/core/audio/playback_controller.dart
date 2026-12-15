@@ -581,6 +581,7 @@ class PlaybackController {
     session?.bindPlaybackBridge(
       onApplyRemoteSession: _applySharedSessionState,
       onSessionLeft: _onSharedSessionLeft,
+      onRecoverAutoSession: () => ensureAutoSessionForLocalPlayback(),
     );
     if (session != null) {
       _sharedSessionSub = session.stream.listen((_) {
@@ -1278,10 +1279,10 @@ class PlaybackController {
         buildingMix: cancelActiveMix ? false : _state.buildingMix,
       ),
     );
-    _prefetchUpcomingCovers(nextQueue);
 
     if (_isCasting) {
       _castQueueDirtyForLocal = true;
+      _prefetchUpcomingCovers(nextQueue);
       final cast = _cast!;
       final entries = await cast.buildQueueEntries(
         sources: sources,
@@ -1316,6 +1317,7 @@ class PlaybackController {
     _recordPlaylistOffsetSources(sources);
     _localPlayerHasQueue = true;
     _castQueueDirtyForLocal = false;
+    _prefetchUpcomingCovers(nextQueue);
     _scheduleAudioPrefetch(nextQueue);
     _maybeAutoExtend();
     _syncLocalPlayStartToSession(
@@ -1611,12 +1613,29 @@ class PlaybackController {
       } else {
         await _player.play();
       }
+      if (!_inSharedSession && !_applyingSharedSession) {
+        _syncLocalPlayStartToSession(
+          _state.queue,
+          playing: true,
+          position: Duration.zero,
+        );
+      }
       return;
     }
     if (res.trackChanged) {
       await _jumpQueueState(res.state);
-      if (_inSharedSession && !_applyingSharedSession) {
-        unawaited(_sharedSession!.sendCommand('jump', index: res.state.currentIndex));
+      if (!_applyingSharedSession) {
+        if (_inSharedSession) {
+          unawaited(
+            _sharedSession!.sendCommand('jump', index: res.state.currentIndex),
+          );
+        } else {
+          _syncLocalPlayStartToSession(
+            res.state,
+            playing: true,
+            position: Duration.zero,
+          );
+        }
       }
     }
   }
@@ -3337,17 +3356,19 @@ class PlaybackController {
   }
 
   Future<void> _applyEngineSettings() async {
-    await _player.setRepeatMode(_state.queue.repeatMode);
     _player.setShuffleModeEnabled(_state.queue.shuffled);
     _player.setCurrentTrackStarred(
       _state.currentTrack?.starred.isNotEmpty ?? false,
     );
-    await _syncReplayGain();
-    await _player.setGapless(_getGaplessEnabled());
     final effectiveSpeed = _shouldLockPlaybackSpeed ? 1.0 : _userPlaybackSpeed;
-    if ((effectiveSpeed - 1.0).abs() > 0.001 || _shouldLockPlaybackSpeed) {
-      await _player.setPlaybackSpeed(effectiveSpeed);
-    }
+    final applySpeed =
+        (effectiveSpeed - 1.0).abs() > 0.001 || _shouldLockPlaybackSpeed;
+    await Future.wait<void>([
+      _player.setRepeatMode(_state.queue.repeatMode),
+      _syncReplayGain(),
+      _player.setGapless(_getGaplessEnabled()),
+      if (applySpeed) _player.setPlaybackSpeed(effectiveSpeed),
+    ]);
   }
 
   ResolvedQuality? _expectedQualityFor(Track track) {
@@ -3391,6 +3412,7 @@ class PlaybackController {
     int? overrideIndex,
     PlaybackTrackSource? overrideSource,
   }) {
+    final snapshot = _captureSourceBuildSnapshot();
     final filteredItems = <QueueItem>[];
     final sources = <PlaybackTrackSource>[];
     var remappedIndex = -1;
@@ -3398,7 +3420,7 @@ class PlaybackController {
       final item = queue.items[i];
       final src = (overrideIndex != null && i == overrideIndex)
           ? overrideSource
-          : _buildSource(item);
+          : _buildSource(item, snapshot: snapshot);
       if (src == null) continue;
       if (remappedIndex < 0 && i >= queue.currentIndex) {
         remappedIndex = filteredItems.length;
@@ -3439,11 +3461,45 @@ class PlaybackController {
     );
   }
 
+  ({
+    bool isGuestSharedSession,
+    ServerConfig? server,
+    AudioQualityPreset qualityPreset,
+    AudioQualityPreset mobileQualityPreset,
+    TranscodeProfileSelection? serverProfile,
+    TranscodeProfileSelection? mobileServerProfile,
+    bool adaptiveQuality,
+    NetworkCondition network,
+    bool canUseTranscodeOffset,
+  }) _captureSourceBuildSnapshot() => (
+    isGuestSharedSession: _isGuestSharedSession,
+    server: _getServer(),
+    qualityPreset: _getQualityPreset(),
+    mobileQualityPreset: _getMobileQualityPreset(),
+    serverProfile: _getServerTranscodeProfile?.call(),
+    mobileServerProfile: _getMobileServerTranscodeProfile?.call(),
+    adaptiveQuality: _getAdaptiveQuality(),
+    network: _getNetworkCondition(),
+    canUseTranscodeOffset: _canUseTranscodeOffset(),
+  );
+
   PlaybackTrackSource? _buildSource(
     QueueItem item, {
     int? timeOffsetSeconds,
+    ({
+      bool isGuestSharedSession,
+      ServerConfig? server,
+      AudioQualityPreset qualityPreset,
+      AudioQualityPreset mobileQualityPreset,
+      TranscodeProfileSelection? serverProfile,
+      TranscodeProfileSelection? mobileServerProfile,
+      bool adaptiveQuality,
+      NetworkCondition network,
+      bool canUseTranscodeOffset,
+    })? snapshot,
   }) {
-    if (_isGuestSharedSession) {
+    final isGuest = snapshot?.isGuestSharedSession ?? _isGuestSharedSession;
+    if (isGuest) {
       final guestUrl = _resolveExternalStreamUrl(item.track);
       if (guestUrl != null && guestUrl.isNotEmpty) {
         final quality = resolveEffectiveQuality(
@@ -3463,13 +3519,17 @@ class PlaybackController {
     final localPath = _getLocalAudioPath?.call(item.track.id);
     if (localPath != null && localPath.isNotEmpty) {
       final quality = resolveEffectiveQuality(
-        _getQualityPreset(),
+        snapshot?.qualityPreset ?? _getQualityPreset(),
         item.track,
-        mobilePreset: _getMobileQualityPreset(),
-        serverProfile: _getServerTranscodeProfile?.call(),
-        mobileServerProfile: _getMobileServerTranscodeProfile?.call(),
-        adaptiveQuality: _getAdaptiveQuality(),
-        network: _getNetworkCondition(),
+        mobilePreset: snapshot?.mobileQualityPreset ?? _getMobileQualityPreset(),
+        serverProfile: snapshot != null
+            ? snapshot.serverProfile
+            : _getServerTranscodeProfile?.call(),
+        mobileServerProfile: snapshot != null
+            ? snapshot.mobileServerProfile
+            : _getMobileServerTranscodeProfile?.call(),
+        adaptiveQuality: snapshot?.adaptiveQuality ?? _getAdaptiveQuality(),
+        network: snapshot?.network ?? _getNetworkCondition(),
         isDownloaded: true,
       );
       _resolvedQualityByUid[item.uid] = quality;
@@ -3500,16 +3560,20 @@ class PlaybackController {
         quality: quality,
       );
     }
-    final server = _getServer();
+    final server = snapshot != null ? snapshot.server : _getServer();
     if (server == null) return null;
     final quality = resolveEffectiveQuality(
-      _getQualityPreset(),
+      snapshot?.qualityPreset ?? _getQualityPreset(),
       item.track,
-      mobilePreset: _getMobileQualityPreset(),
-      serverProfile: _getServerTranscodeProfile?.call(),
-      mobileServerProfile: _getMobileServerTranscodeProfile?.call(),
-      adaptiveQuality: _getAdaptiveQuality(),
-      network: _getNetworkCondition(),
+      mobilePreset: snapshot?.mobileQualityPreset ?? _getMobileQualityPreset(),
+      serverProfile: snapshot != null
+          ? snapshot.serverProfile
+          : _getServerTranscodeProfile?.call(),
+      mobileServerProfile: snapshot != null
+          ? snapshot.mobileServerProfile
+          : _getMobileServerTranscodeProfile?.call(),
+      adaptiveQuality: snapshot?.adaptiveQuality ?? _getAdaptiveQuality(),
+      network: snapshot?.network ?? _getNetworkCondition(),
     );
     if ((timeOffsetSeconds == null || timeOffsetSeconds <= 0) &&
         _getCachedAudioPath != null) {
@@ -3539,9 +3603,11 @@ class PlaybackController {
     _cachedAudioUids.remove(item.uid);
     final isTranscoded =
         (quality.requestFormat ?? '').isNotEmpty && quality.requestFormat != 'raw';
+    final canOffset =
+        snapshot?.canUseTranscodeOffset ?? _canUseTranscodeOffset();
     final effectiveOffsetSec =
         (isTranscoded &&
-                _canUseTranscodeOffset() &&
+                canOffset &&
                 timeOffsetSeconds != null &&
                 timeOffsetSeconds > 0)
             ? timeOffsetSeconds
@@ -4210,6 +4276,35 @@ class PlaybackController {
     } else {
       unawaited(_handlePlaybackError('Stream stalled while buffering'));
     }
+  }
+
+  /// Ensures an auto-started listening session exists when local playback is
+  /// already active (e.g. after Android Doze reaped a solo session, when
+  /// server capabilities finish probing on startup, or when opening the
+  /// Listening Sessions sheet).
+  Future<void> ensureAutoSessionForLocalPlayback({
+    bool requirePlaying = true,
+  }) async {
+    final sess = _sharedSession;
+    if (_disposed ||
+        sess == null ||
+        sess.state.isInSession ||
+        _applyingSharedSession ||
+        _isRemoteSessionControlling ||
+        _isCasting) {
+      return;
+    }
+    if (!_state.hasTrack || _state.queue.items.isEmpty) return;
+    if (requirePlaying && !_state.playing) return;
+    await sess.ensureAutoSessionStarted(
+      queue: [for (final item in _state.queue.items) item.track],
+      currentIndex: _state.queue.currentIndex,
+      playing: _state.playing,
+      position: _state.position,
+      shuffle: _state.queue.shuffled,
+      repeatMode: _repeatModeToWire(_state.queue.repeatMode),
+      volume: _state.volume,
+    );
   }
 
   void _syncLocalPlayStartToSession(

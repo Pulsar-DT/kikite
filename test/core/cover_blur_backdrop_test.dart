@@ -14,6 +14,8 @@ import 'package:kikite/features/workspace/modular_workspace_screen.dart';
 import 'package:kikite/features/workspace/workspace_layout.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../helpers/fake_player_service.dart';
+
 // Minimal valid 1x1 opaque PNG (red pixel).
 final Uint8List _kOneByOnePng = Uint8List.fromList(const <int>[
   0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A,
@@ -349,6 +351,9 @@ void main() {
     testWidgets(
       'Tabbed Queue|Lyrics panel applies independent lyricsBackgroundStyle and hides bg in fullscreen',
       (tester) async {
+        final fakePlayer = FakePlayerService();
+        addTearDown(fakePlayer.dispose);
+
         const track = Track(
           id: 'tr-1',
           title: 'Test Song',
@@ -413,6 +418,7 @@ void main() {
                 'scope-${preset.id}-$fullscreen-$controlsVisible-$defaultTab-${preset.layoutsByBucket.values.first.tiles.first.hideBgInFullscreen}',
               ),
               overrides: [
+                playerServiceProvider.overrideWithValue(fakePlayer),
                 playbackProvider.overrideWith(
                   () => _StaticPlaybackNotifier(playback),
                 ),

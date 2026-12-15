@@ -1148,6 +1148,8 @@ class MobileAudioPlayerService implements PlayerService {
   bool _gaplessEnabled = true;
   int _volumeUpdateGeneration = 0;
   double _playbackSpeed = 1.0;
+  ja.LoopMode _lastSentLoopMode = ja.LoopMode.off;
+  double? _lastSentVolume;
 
   bool get gaplessEnabled => _gaplessEnabled;
   double? _lastLoggedRgScale;
@@ -1229,6 +1231,13 @@ class MobileAudioPlayerService implements PlayerService {
         'effectiveVol=${effective.toStringAsFixed(3)})',
       );
     }
+    if (_lastSentVolume != null &&
+        (effective - _lastSentVolume!).abs() < 1e-4 &&
+        !(effective == 0.0 && _lastSentVolume != 0.0) &&
+        !(effective == 1.0 && _lastSentVolume != 1.0)) {
+      return Future<void>.value();
+    }
+    _lastSentVolume = effective;
     return _player.setVolume(effective);
   }
 
@@ -1410,17 +1419,18 @@ class MobileAudioPlayerService implements PlayerService {
         prebuiltItems: mediaItems,
       );
       _handler.setActiveMediaItem(mediaItems[safeIdx]);
+      await _applyEffectiveVolume(index: safeIdx);
+      if ((_playbackSpeed - 1.0).abs() > 0.001) {
+        await _player.setSpeed(_playbackSpeed);
+      }
       await _player
           .setAudioSources(
             audioSources,
             initialIndex: safeIdx,
             initialPosition: Duration.zero,
+            preload: false,
           )
           .timeout(const Duration(seconds: 20));
-      await _applyEffectiveVolume(index: safeIdx);
-      if ((_playbackSpeed - 1.0).abs() > 0.001) {
-        await _player.setSpeed(_playbackSpeed);
-      }
       if (play) {
         _requestAndroidNotificationPermissionIfNeeded();
         unawaited(_player.play());
@@ -1744,6 +1754,7 @@ class MobileAudioPlayerService implements PlayerService {
           shouldPlay: activeStillPlaying,
           prebuiltItems: mediaItems,
         );
+        _lastSentVolume = null;
         await _applyEffectiveVolume(index: safeIdx);
         if (_visualizerEnabled && !kIsWeb && Platform.isAndroid) {
           final gen = _visualizerGeneration;
@@ -1845,13 +1856,14 @@ class MobileAudioPlayerService implements PlayerService {
   @override
   Future<void> setRepeatMode(RepeatMode mode) async {
     _handler.updateRepeatMode(mode);
-    await _player.setLoopMode(
-      switch (mode) {
-        RepeatMode.off => ja.LoopMode.off,
-        RepeatMode.one => ja.LoopMode.one,
-        RepeatMode.all => ja.LoopMode.all,
-      },
-    );
+    final loopMode = switch (mode) {
+      RepeatMode.off => ja.LoopMode.off,
+      RepeatMode.one => ja.LoopMode.one,
+      RepeatMode.all => ja.LoopMode.all,
+    };
+    if (_lastSentLoopMode == loopMode) return;
+    _lastSentLoopMode = loopMode;
+    await _player.setLoopMode(loopMode);
   }
 
   @override
@@ -1860,11 +1872,22 @@ class MobileAudioPlayerService implements PlayerService {
     double preAmpDb = 0.0,
     bool preferAlbum = false,
   }) {
-    _replayGainMode = mode;
-    _replayGainPreAmpDb = preAmpDb.isFinite
+    final clampedPreAmp = preAmpDb.isFinite
         ? preAmpDb.clamp(kReplayGainMinPreAmpDb, kReplayGainMaxPreAmpDb)
         : 0.0;
+    final unchanged =
+        _replayGainMode == mode &&
+        (_replayGainPreAmpDb - clampedPreAmp).abs() < 1e-6 &&
+        _preferAlbumReplayGain == preferAlbum;
+    _replayGainMode = mode;
+    _replayGainPreAmpDb = clampedPreAmp;
     _preferAlbumReplayGain = preferAlbum;
+    if (_sources.isEmpty) {
+      return Future<void>.value();
+    }
+    if (unchanged && _lastSentVolume != null) {
+      return Future<void>.value();
+    }
     _handler._logInfo(
       '[mobile-audio] ReplayGain -> mode=${mode.id}, '
       'preAmp=${_replayGainPreAmpDb.toStringAsFixed(1)}dB, '
@@ -2182,6 +2205,9 @@ class MobileAudioPlayerService implements PlayerService {
   @override
   Future<void> setPlaybackSpeed(double speed) {
     final clamped = speed.isFinite ? speed.clamp(0.5, 2.0) : 1.0;
+    if ((clamped - _playbackSpeed).abs() < 1e-6) {
+      return Future<void>.value();
+    }
     _playbackSpeed = clamped;
     _handler._logInfo(
       '[mobile-audio] Playback speed -> ${clamped.toStringAsFixed(2)}x',

@@ -238,7 +238,17 @@ class _SessionsSheetBodyState extends ConsumerState<_SessionsSheetBody> {
     super.initState();
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
-      unawaited(ref.read(sharedSessionControllerProvider).refreshSessions());
+      unawaited(
+        ref
+            .read(playbackControllerProvider)
+            .ensureAutoSessionForLocalPlayback(requirePlaying: false)
+            .whenComplete(() {
+              if (!mounted) return;
+              unawaited(
+                ref.read(sharedSessionControllerProvider).refreshSessions(),
+              );
+            }),
+      );
     });
   }
 

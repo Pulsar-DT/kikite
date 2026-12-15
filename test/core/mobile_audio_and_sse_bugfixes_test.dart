@@ -11,6 +11,7 @@ import 'package:kikite/core/api/subsonic_models.dart';
 import 'package:kikite/core/audio/mobile_audio_player_service.dart';
 import 'package:kikite/core/audio/playback_quality.dart';
 import 'package:kikite/core/audio/player_service.dart';
+import 'package:kikite/core/audio/queue_engine.dart';
 import 'package:kikite/core/mobile/android_auto_service.dart';
 import 'package:kikite/core/sessions/session_sse_client_io.dart';
 import 'package:kikite/core/sessions/shared_session_controller.dart';
@@ -145,26 +146,38 @@ class _FakeAudioPlayer implements ja.AudioPlayer {
     emitCurrentIndex(_currentIndex);
   }
 
+  final List<String> callLog = [];
+  bool? lastPreload;
+
   @override
   Future<void> play() async {
+    callLog.add('play');
     emitPlaying(true);
     emitPlaybackEvent(ja.PlaybackEvent(currentIndex: _currentIndex));
   }
 
   @override
   Future<void> stop() async {
+    callLog.add('stop');
     _playing = false;
     _processingState = ja.ProcessingState.idle;
   }
 
   @override
   Future<void> setVolume(double volume) async {
+    callLog.add('setVolume:${volume.toStringAsFixed(2)}');
     _volume = volume;
   }
 
   @override
   Future<void> setSpeed(double speed) async {
+    callLog.add('setSpeed:${speed.toStringAsFixed(2)}');
     _speed = speed;
+  }
+
+  @override
+  Future<void> setLoopMode(ja.LoopMode mode) async {
+    callLog.add('setLoopMode:${mode.name}');
   }
 
   @override
@@ -175,6 +188,8 @@ class _FakeAudioPlayer implements ja.AudioPlayer {
     Duration? initialPosition,
     ja.ShuffleOrder? shuffleOrder,
   }) async {
+    lastPreload = preload;
+    callLog.add('setAudioSources:preload=$preload');
     setSequence(
       audioSources.whereType<ja.IndexedAudioSource>().toList(growable: false),
       currentIndex: initialIndex ?? 0,
@@ -678,6 +693,56 @@ void main() {
         );
 
         expect(uncaught, isEmpty);
+      },
+    );
+
+    test(
+      'openPlaylist passes preload=false, applies volume before setAudioSources, and skips redundant pre-queue IPC',
+      () async {
+        final fakePlayer = _FakeAudioPlayer();
+        final handler = KikiteMobileAudioHandler(player: fakePlayer);
+        final service = MobileAudioPlayerService(
+          getActiveServer: () => null,
+          handler: handler,
+        );
+        addTearDown(() async {
+          await service.dispose();
+          await handler.shutdown();
+        });
+
+        // Pre-queue default settings should not incur MethodChannel IPC.
+        await service.setRepeatMode(RepeatMode.off);
+        await service.setReplayGain(ReplayGainMode.auto);
+        await service.setPlaybackSpeed(1.0);
+        expect(fakePlayer.callLog, isEmpty);
+
+        final src = PlaybackTrackSource(
+          uid: 'uid-fast',
+          track: const Track(
+            id: 't-fast',
+            title: 'Fast Start',
+            artist: 'Artist',
+            album: 'Album',
+            duration: 180,
+          ),
+          uri: 'https://example.com/stream/t-fast',
+          quality: const ResolvedQuality(
+            source: PlaybackSource.stream,
+            effectiveFormat: 'flac',
+            effectiveBitrate: 0,
+            requestFormat: 'raw',
+            requestMaxBitRate: null,
+          ),
+        );
+
+        await service.openPlaylist([src], initialIndex: 0, play: true);
+        expect(fakePlayer.lastPreload, isFalse);
+        final volIdx = fakePlayer.callLog.indexWhere((c) => c.startsWith('setVolume:'));
+        final setSrcIdx = fakePlayer.callLog.indexOf('setAudioSources:preload=false');
+        final playIdx = fakePlayer.callLog.indexOf('play');
+        expect(volIdx, greaterThanOrEqualTo(0));
+        expect(setSrcIdx, greaterThan(volIdx));
+        expect(playIdx, greaterThan(setSrcIdx));
       },
     );
   });

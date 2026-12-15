@@ -21,6 +21,9 @@ class _WebNoopAudioStreamCache implements AudioStreamCache {
   bool get isSupported => false;
 
   @override
+  bool get hasCachedEntries => false;
+
+  @override
   int get maxBytes => _maxBytes;
 
   @override

@@ -3,9 +3,11 @@ import 'dart:async';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:kikite/core/api/subsonic_models.dart'
     show ReplayGainInfo, Track;
+import 'package:kikite/core/audio/equalizer.dart';
 import 'package:kikite/core/audio/media_kit_player_service.dart';
 import 'package:kikite/core/audio/playback_quality.dart';
 import 'package:kikite/core/audio/player_service.dart';
+import 'package:kikite/core/audio/queue_engine.dart';
 import 'package:kikite/core/logging/app_logger.dart';
 import 'package:media_kit/media_kit.dart' hide Track;
 
@@ -967,6 +969,32 @@ void main() {
           '[media_kit] mpv[fatal](ao/coreaudio): CoreAudio output disconnected',
         ),
       );
+    });
+
+    test('skips redundant startup and pre-openPlaylist IPC calls when settings are unchanged', () async {
+      final native = _FakeNativePlayer();
+      final fakePlayer = _FakeDirectStreamPlayer(nativePlatform: native);
+      final service = MediaKitPlayerService(player: fakePlayer);
+      addTearDown(service.dispose);
+
+      // Wait for initial _configureNetworkProperties to finish.
+      await Future<void>.delayed(Duration.zero);
+      native.events.clear();
+
+      // Default settings before first openPlaylist must not trigger redundant
+      // mpv property/filter/device/replaygain writes.
+      await service.setAudioDevice(AudioOutputDevice.auto.id);
+      await service.setEqualizer(const EqualizerConfig.flat());
+      await service.setRepeatMode(RepeatMode.off);
+      await service.setGapless(true);
+      await service.setPlaybackSpeed(1.0);
+      await service.setReplayGain(ReplayGainMode.auto, preAmpDb: 0.0);
+
+      expect(native.events, isEmpty);
+
+      // Opening the first playlist applies ReplayGain & opens cleanly.
+      await service.openPlaylist([_losslessSource('1')], initialIndex: 0, play: true);
+      expect(native.events, contains('open'));
     });
   });
 }

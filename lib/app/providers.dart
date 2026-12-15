@@ -3921,15 +3921,18 @@ final playbackControllerProvider = Provider<PlaybackController>((ref) {
     },
     precacheCoverImage: (localPath) async =>
         _precacheLocalCoverInImageCache(localPath),
-    getCachedAudioPath: (serverId, trackId, format, maxBitRate) =>
-        ref.read(audioStreamCacheProvider).getCachedPathSync(
-          AudioStreamCache.computeCacheKey(
-            serverId: serverId,
-            trackId: trackId,
-            format: format,
-            maxBitRate: maxBitRate,
-          ),
+    getCachedAudioPath: (serverId, trackId, format, maxBitRate) {
+      final cache = ref.read(audioStreamCacheProvider);
+      if (!cache.hasCachedEntries) return null;
+      return cache.getCachedPathSync(
+        AudioStreamCache.computeCacheKey(
+          serverId: serverId,
+          trackId: trackId,
+          format: format,
+          maxBitRate: maxBitRate,
         ),
+      );
+    },
     prefetchAudioStream:
         (serverId, trackId, format, maxBitRate, uri, fileExtension) =>
             ref.read(audioStreamCacheProvider).prefetch(
@@ -4015,6 +4018,7 @@ final Provider<SharedSessionController> sharedSessionControllerProvider =
 
   playback.attachSharedSession(ctrl);
   ctrl.syncServer(ref.read(activeServerProvider));
+  unawaited(playback.ensureAutoSessionForLocalPlayback());
 
   ref.listen<ServerConfig?>(activeServerProvider, (_, next) {
     ctrl.syncServer(next);

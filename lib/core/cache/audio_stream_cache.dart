@@ -52,6 +52,10 @@ abstract class AudioStreamCache {
   /// Whether disk caching is active on the current platform/configuration.
   bool get isSupported;
 
+  /// Whether at least one cached audio entry is currently indexed in memory.
+  /// Allows callers to skip SHA-256 key computation when the cache is empty.
+  bool get hasCachedEntries;
+
   /// Maximum total bytes retained on disk before LRU eviction runs.
   int get maxBytes;
 

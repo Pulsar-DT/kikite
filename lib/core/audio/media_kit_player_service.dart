@@ -162,6 +162,7 @@ class MediaKitPlayerService implements PlayerService {
   bool? _lastSentGapless;
   String? _lastSentPrefetch;
   RepeatMode? _lastSentRepeatMode;
+  bool _hasSentAudioDevice = false;
   Timer? _positionInterpTimer;
   final Stopwatch _positionInterpClock = Stopwatch();
   Duration _positionAnchor = Duration.zero;
@@ -763,7 +764,12 @@ class MediaKitPlayerService implements PlayerService {
     _lastSentVolume = null;
     _lastSentGapless = null;
     _lastSentPrefetch = null;
-    _lastSentRepeatMode = null;
+    _lastSentRepeatMode = switch (target.state.playlistMode) {
+      PlaylistMode.none => RepeatMode.off,
+      PlaylistMode.loop => RepeatMode.all,
+      PlaylistMode.single => RepeatMode.one,
+    };
+    _hasSentAudioDevice = false;
     _lastEmittedBuffering = _effectiveBuffering;
     final initialPl = target.state.playlist;
     _lastLoggedPlaylistIndex =
@@ -1810,12 +1816,18 @@ class MediaKitPlayerService implements PlayerService {
   };
 
   Future<void> _configureNetworkProperties(Player target) async {
+    final isLinux = !kIsWeb && Platform.isLinux;
     final props = buildNetworkProperties(
       gaplessEnabled: _gaplessEnabled,
-      isLinux: !kIsWeb && Platform.isLinux,
+      isLinux: isLinux,
     );
-    for (final entry in props.entries) {
-      await _setPlayerProperty(target, entry.key, entry.value);
+    await Future.wait<void>([
+      for (final entry in props.entries)
+        _setPlayerProperty(target, entry.key, entry.value),
+    ]);
+    if (identical(target, _player)) {
+      _lastSentGapless = _gaplessEnabled;
+      _lastSentPrefetch = props['prefetch-playlist'];
     }
     if (!kIsWeb) {
       await _applyAudioFilters(target);
@@ -1885,8 +1897,12 @@ class MediaKitPlayerService implements PlayerService {
   Future<void> setAudioDevice(String deviceId) async {
     final normalized =
         deviceId.trim().isEmpty ? AudioOutputDevice.auto.id : deviceId.trim();
+    final unchanged =
+        normalized == _selectedAudioDeviceId &&
+        (_hasSentAudioDevice || normalized == AudioOutputDevice.auto.id);
     _selectedAudioDeviceId = normalized;
-    if (kIsWeb) return;
+    if (kIsWeb || unchanged) return;
+    _hasSentAudioDevice = true;
     final device = _findAudioDevice(normalized, _player);
     _logInfo('[media_kit] Audio output device -> ${device.name}');
     await _player.setAudioDevice(device);
@@ -1894,6 +1910,7 @@ class MediaKitPlayerService implements PlayerService {
 
   @override
   Future<void> setEqualizer(EqualizerConfig config) async {
+    if (_equalizerConfig == config) return;
     _equalizerConfig = config;
     if (kIsWeb) return;
     _logInfo(
@@ -1918,6 +1935,9 @@ class MediaKitPlayerService implements PlayerService {
   @override
   Future<void> setPlaybackSpeed(double speed) {
     final clamped = speed.isFinite ? speed.clamp(0.5, 2.0) : 1.0;
+    if ((clamped - _playbackSpeed).abs() < 1e-6) {
+      return Future<void>.value();
+    }
     if (_playing && !_effectiveBuffering) {
       _anchorPosition(_currentInterpolatedPosition());
     }
@@ -2515,11 +2535,24 @@ class MediaKitPlayerService implements PlayerService {
     double preAmpDb = 0.0,
     bool preferAlbum = false,
   }) {
-    _replayGainMode = mode;
-    _replayGainPreAmpDb = preAmpDb.isFinite
+    final clampedPreAmp = preAmpDb.isFinite
         ? preAmpDb.clamp(kReplayGainMinPreAmpDb, kReplayGainMaxPreAmpDb)
         : 0.0;
+    final unchanged =
+        _replayGainMode == mode &&
+        (_replayGainPreAmpDb - clampedPreAmp).abs() < 1e-6 &&
+        _preferAlbumReplayGain == preferAlbum;
+    _replayGainMode = mode;
+    _replayGainPreAmpDb = clampedPreAmp;
     _preferAlbumReplayGain = preferAlbum;
+    if (_sources.isEmpty) {
+      // No active queue yet; openPlaylist will apply ReplayGain & volume for
+      // the actual initial track without redundant IPC calls beforehand.
+      return Future<void>.value();
+    }
+    if (unchanged && _lastSentReplayGain != null) {
+      return Future<void>.value();
+    }
     _logInfo(
       '[media_kit] ReplayGain -> mode=${mode.id}, '
       'preAmp=${_replayGainPreAmpDb.toStringAsFixed(1)}dB, '
