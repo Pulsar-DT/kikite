@@ -9,12 +9,14 @@ import 'cover_disk_cache_web.dart'
 /// Size-capped, LRU-evicted disk cache for fetched cover art bytes.
 ///
 /// On IO platforms, bytes are stored under
-/// `getTemporaryDirectory()/kikite_cover_cache/` keyed by a stable SHA-256 hash
-/// of `(canonicalUrl, sizeBucket)`. On Web (or when disabled), this is a clean
+/// `getApplicationCacheDirectory()/kikite_cover_cache/` (falling back to
+/// `getTemporaryDirectory()`) keyed by a stable SHA-256 hash of
+/// `(canonicalUrl, sizeBucket)`. On Web (or when disabled), this is a clean
 /// no-op so callers fall back to standard network image loading.
 abstract class CoverDiskCache {
-  static const int defaultMaxBytes = 150 * 1024 * 1024;
+  static const int defaultMaxBytes = 500 * 1024 * 1024;
   static const String cacheFolderName = 'kikite_cover_cache';
+  static const List<int> sizeBuckets = [128, 256, 384, 640];
 
   static const Set<String> _volatileAuthParams = {
     's',
@@ -25,6 +27,7 @@ abstract class CoverDiskCache {
     'c',
     'f',
     'apiKey',
+    'size',
   };
 
   factory CoverDiskCache({
@@ -52,6 +55,13 @@ abstract class CoverDiskCache {
 
   /// Maximum total bytes retained on disk before LRU eviction runs.
   int get maxBytes;
+
+  /// Eagerly resolves the cache directory and scans existing entries so
+  /// synchronous lookups hit on the first frame without cold-start flicker.
+  Future<void> warmUp();
+
+  /// Updates [maxBytes] at runtime and schedules LRU eviction if over budget.
+  void setMaxBytes(int bytes);
 
   /// Returns the cached local file path synchronously if already indexed and
   /// present on disk, or `null` on a miss (never blocks on network or async I/O).

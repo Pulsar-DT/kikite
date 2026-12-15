@@ -111,6 +111,10 @@ class AppDatabase extends _$AppDatabase {
   static const int _appLogPruneInterval = 25;
   int _appLogInsertsSincePrune = 0;
 
+  static const int maxUiCacheEntries = 1000;
+  static const int _uiCachePruneInterval = 25;
+  int _uiCacheWritesSincePrune = 0;
+
   @override
   int get schemaVersion => 3;
 
@@ -255,6 +259,52 @@ class AppDatabase extends _$AppDatabase {
         updatedAt: Value(DateTime.now()),
       ),
     );
+    if (++_uiCacheWritesSincePrune >= _uiCachePruneInterval) {
+      _uiCacheWritesSincePrune = 0;
+      await _pruneUiCacheEntries();
+    }
+  }
+
+  Future<void> _pruneUiCacheEntries({
+    int maxEntries = maxUiCacheEntries,
+  }) async {
+    await customStatement(
+      'DELETE FROM ui_cache_entries WHERE rowid NOT IN '
+      '(SELECT rowid FROM ui_cache_entries ORDER BY updated_at DESC LIMIT ?)',
+      [maxEntries],
+    );
+  }
+
+  Future<int> countUiCacheEntries() async {
+    final row = await customSelect(
+      'SELECT COUNT(*) AS c FROM ui_cache_entries',
+    ).getSingle();
+    return row.read<int>('c');
+  }
+
+  Future<int> estimateUiCacheBytes() async {
+    final row = await customSelect(
+      'SELECT COALESCE(SUM(LENGTH(CAST(payload_json AS BLOB))), 0) AS b '
+      'FROM ui_cache_entries',
+    ).getSingle();
+    return row.read<int>('b');
+  }
+
+  Future<void> clearAllUiCache() async {
+    _uiCacheWritesSincePrune = 0;
+    await delete(uiCacheEntries).go();
+  }
+
+  Future<void> deleteUiCacheByPrefix(
+    String scopeKey,
+    String cacheKeyPrefix,
+  ) async {
+    await (delete(uiCacheEntries)..where(
+          (t) =>
+              t.scopeKey.equals(scopeKey) &
+              t.cacheKey.like('$cacheKeyPrefix%'),
+        ))
+        .go();
   }
 
   Future<void> deleteUiCache(String scopeKey, String cacheKey) async {

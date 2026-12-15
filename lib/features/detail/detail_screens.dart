@@ -36,22 +36,38 @@ void syncDetailAmbience(
   if (coverIdOrUrl.isEmpty) return;
   final uri = buildCoverArtUri(srv, coverIdOrUrl, size: 128);
   if (uri == null) return;
+  final url = uri.toString();
   final key = '${cacheScope ?? srv?.id ?? 'public'}:$coverIdOrUrl';
   final token = ++_detailAmbienceRequestToken;
-  unawaited(
-    ref
-        .read(ambienceExtractorProvider)
-        .extract(key, NetworkImage(uri.toString()), imageUrl: uri.toString())
-        .then((palette) {
-          if (!isMounted() || palette == null) return;
-          if (token != _detailAmbienceRequestToken) return;
-          if (context != null &&
-              (!context.mounted || ModalRoute.of(context)?.isCurrent != true)) {
-            return;
-          }
-          ref.read(ambiencePaletteProvider.notifier).setPalette(palette);
-        }),
-  );
+  final extractor = ref.read(ambienceExtractorProvider);
+  final diskCache = ref.read(coverDiskCacheProvider);
+  final localPath = ref.read(downloadsProvider).localCoverPathFor(coverIdOrUrl);
+  unawaited(() async {
+    ImageProvider<Object>? provider = localPath != null
+        ? DownloadStorage.localImageProvider(localPath)
+        : null;
+    if (provider == null && diskCache.isSupported) {
+      final cachedPath =
+          diskCache.getCachedPathSync(url, 256) ??
+          await diskCache.getOrFetch(uri, 256);
+      if (cachedPath != null) {
+        provider = DownloadStorage.localImageProvider(cachedPath);
+      }
+    }
+    if (!isMounted() || token != _detailAmbienceRequestToken) return;
+    final palette = await extractor.extract(
+      key,
+      provider ?? NetworkImage(url),
+      imageUrl: url,
+    );
+    if (!isMounted() || palette == null) return;
+    if (token != _detailAmbienceRequestToken) return;
+    if (context != null &&
+        (!context.mounted || ModalRoute.of(context)?.isCurrent != true)) {
+      return;
+    }
+    ref.read(ambiencePaletteProvider.notifier).setPalette(palette);
+  }());
 }
 
 Future<bool> _confirmRemoveContainerDownload(
@@ -1399,11 +1415,9 @@ class _HorizontalAlbums extends ConsumerWidget {
   ) async {
     var tracks = album.songs;
     if (tracks.isEmpty) {
-      final client = ref.read(subsonicClientProvider);
-      if (client == null) return;
       try {
-        final full = await client.getAlbum(album.id);
-        tracks = full.songs;
+        final bundle = await ref.read(albumDetailProvider(album.id).future);
+        tracks = bundle.album.songs;
       } catch (_) {
         return;
       }

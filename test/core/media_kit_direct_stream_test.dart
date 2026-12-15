@@ -289,10 +289,15 @@ void main() {
 
       expect(props['cache'], 'yes');
       expect(props['cache-on-disk'], 'no');
+      expect(props['demuxer-readahead-secs'], '120');
+      expect(props['demuxer-max-bytes'], '128MiB');
+      expect(props['demuxer-max-back-bytes'], '64MiB');
       expect(props['cache-pause-initial'], 'no');
       expect(props['cache-pause-wait'], '0.5');
+      expect(props['audio-buffer'], '0.1');
       expect(props['audio-display'], 'no');
-      expect(props['prefetch-playlist'], 'no');
+      expect(props['gapless-audio'], 'yes');
+      expect(props['prefetch-playlist'], 'yes');
       expect(
         props['stream-lavf-o'],
         'reconnect=1,reconnect_streamed=1,reconnect_on_network_error=1,'
@@ -423,6 +428,42 @@ void main() {
       await Future<void>.delayed(const Duration(milliseconds: 50));
       expect(native.getPropertyCalls, greaterThan(0));
     });
+
+    test(
+      'setVisualizerEnabled never mutates audio-buffer or af after init',
+      () async {
+        final native = _FakeNativePlayer();
+        final fakePlayer = _FakeDirectStreamPlayer(
+          nativePlatform: native,
+          playing: true,
+          duration: const Duration(seconds: 240),
+        );
+        final service = MediaKitPlayerService(player: fakePlayer);
+        addTearDown(service.dispose);
+
+        // Wait for initial network & audio filter configuration.
+        await Future<void>.delayed(const Duration(milliseconds: 20));
+        expect(native.properties['audio-buffer'], '0.1');
+        expect(native.properties['af'], contains('@astats:lavfi='));
+
+        final initialEventsCount = native.events.length;
+
+        await service.setVisualizerEnabled(true);
+        await service.setVisualizerEnabled(false);
+        await service.setVisualizerEnabled(true);
+        await service.setVisualizerEnabled(false);
+
+        final toggleEvents = native.events.sublist(initialEventsCount);
+        expect(
+          toggleEvents.where((e) => e.startsWith('setProperty:audio-buffer=')),
+          isEmpty,
+        );
+        expect(
+          toggleEvents.where((e) => e.startsWith('setProperty:af=')),
+          isEmpty,
+        );
+      },
+    );
   });
 
   group('MediaKitPlayerService.filterLinuxAudioDevices', () {
@@ -588,6 +629,7 @@ void main() {
       expect(native.properties['volume-gain'], '-16.00');
 
       await service.jumpToIndex(1);
+      await Future<void>.delayed(Duration.zero);
       expect(native.properties['volume-gain'], '0');
       expect(native.properties['replaygain'], 'track');
       expect(native.properties['replaygain-preamp'], '-10.0');
@@ -663,6 +705,50 @@ void main() {
       expect(jumpIdx, greaterThan(removeIdx));
       expect(fakePlayer.medias.length, 3);
       expect(fakePlayer.lastJumpedIndex, 1);
+    });
+
+    test('coalesces rapid queued jumpToIndex calls to only execute the latest index', () async {
+      final native = _FakeNativePlayer();
+      final fakePlayer = _FakeDirectStreamPlayer(nativePlatform: native);
+      final service = MediaKitPlayerService(player: fakePlayer);
+      addTearDown(service.dispose);
+
+      await service.openPlaylist(
+        [
+          _losslessSource('1'),
+          _losslessSource('2'),
+          _losslessSource('3'),
+          _losslessSource('4'),
+        ],
+        initialIndex: 0,
+        play: true,
+      );
+
+      final gate = Completer<void>();
+      fakePlayer.moveGate = gate;
+
+      final refreshed = PlaybackTrackSource(
+        uid: 'uid-2',
+        track: _losslessSource('2').track,
+        uri: 'https://example.test/stream/2?refreshed=1',
+        quality: _losslessSource('2').quality,
+      );
+
+      // Hold the mutation queue open with an in-flight replaceSourceAt, then
+      // queue 3 rapid jumps behind it; only the final jump (index 3) should run.
+      final replaceFut = service.replaceSourceAt(1, refreshed);
+      final j1 = service.jumpToIndex(1);
+      final j2 = service.jumpToIndex(2);
+      final j3 = service.jumpToIndex(3);
+
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+      gate.complete();
+      await Future.wait([replaceFut, j1, j2, j3]);
+
+      final jumpEvents =
+          native.events.where((e) => e.startsWith('jump:')).toList();
+      expect(jumpEvents, equals(['jump:3']));
+      expect(fakePlayer.lastJumpedIndex, 3);
     });
   });
 

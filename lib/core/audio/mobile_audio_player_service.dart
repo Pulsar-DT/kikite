@@ -59,8 +59,13 @@ class KikiteMobileAudioHandler extends asvc.BaseAudioHandler
   static const ja.AudioLoadConfiguration loadConfig =
       ja.AudioLoadConfiguration(
         androidLoadControl: ja.AndroidLoadControl(
-          bufferForPlaybackDuration: Duration(milliseconds: 1500),
-          bufferForPlaybackAfterRebufferDuration: Duration(milliseconds: 2500),
+          minBufferDuration: Duration(seconds: 30),
+          maxBufferDuration: Duration(seconds: 120),
+          bufferForPlaybackDuration: Duration(milliseconds: 350),
+          bufferForPlaybackAfterRebufferDuration: Duration(milliseconds: 1000),
+        ),
+        darwinLoadControl: ja.DarwinLoadControl(
+          preferredForwardBufferDuration: Duration(seconds: 60),
         ),
       );
 
@@ -91,6 +96,7 @@ class KikiteMobileAudioHandler extends asvc.BaseAudioHandler
   Future<void> Function()? onNextRequested;
   Future<void> Function()? onPreviousRequested;
   Future<void> Function(Duration position)? onSeekBeforeOffset;
+  void Function(double multiplier)? onDuckMultiplierChanged;
   AndroidAutoBrowseDelegate? browseDelegate;
   AppLogger? logger;
 
@@ -155,7 +161,8 @@ class KikiteMobileAudioHandler extends asvc.BaseAudioHandler
   bool _disposed = false;
   bool _playInterrupted = false;
   bool suppressStreamEvents = false;
-  double? _preDuckVolume;
+  double _duckMultiplier = 1.0;
+  double get duckMultiplier => _duckMultiplier;
   bool _isCurrentTrackStarred = false;
   final Map<String, bool> _starredOverridesByTrackId = {};
   int? _lastEmittedIndex;
@@ -507,15 +514,22 @@ class KikiteMobileAudioHandler extends asvc.BaseAudioHandler
         if (event.begin) {
           switch (event.type) {
             case AudioInterruptionType.duck:
-              if (_player.playing && _preDuckVolume == null) {
-                _preDuckVolume = _player.volume;
-                final ducked = (_preDuckVolume! * 0.35).clamp(0.05, 1.0);
+              if (_player.playing && _duckMultiplier >= 1.0) {
+                _duckMultiplier = 0.35;
                 _logInfo(
                   '[mobile-audio] Audio interruption begin (duck): '
-                  'volume ${_preDuckVolume!.toStringAsFixed(2)} -> '
-                  '${ducked.toStringAsFixed(2)}',
+                  'duckMultiplier -> ${_duckMultiplier.toStringAsFixed(2)}',
                 );
-                unawaited(_player.setVolume(ducked));
+                final hook = onDuckMultiplierChanged;
+                if (hook != null) {
+                  hook(_duckMultiplier);
+                } else {
+                  unawaited(
+                    _player.setVolume(
+                      (_player.volume * _duckMultiplier).clamp(0.0, 1.0),
+                    ),
+                  );
+                }
               }
             case AudioInterruptionType.pause:
             case AudioInterruptionType.unknown:
@@ -530,14 +544,18 @@ class KikiteMobileAudioHandler extends asvc.BaseAudioHandler
         } else {
           switch (event.type) {
             case AudioInterruptionType.duck:
-              final restore = _preDuckVolume;
-              _preDuckVolume = null;
-              if (restore != null) {
+              if (_duckMultiplier < 1.0) {
+                _duckMultiplier = 1.0;
                 _logInfo(
                   '[mobile-audio] Audio interruption end (duck): '
-                  'restoring volume ${restore.toStringAsFixed(2)}',
+                  'duckMultiplier -> 1.00',
                 );
-                unawaited(_player.setVolume(restore));
+                final hook = onDuckMultiplierChanged;
+                if (hook != null) {
+                  hook(_duckMultiplier);
+                } else {
+                  unawaited(_player.setVolume(1.0));
+                }
               }
             case AudioInterruptionType.pause:
               if (_playInterrupted) {
@@ -947,6 +965,15 @@ class MobileAudioPlayerService implements PlayerService {
     _handler._logInfo(
       '[mobile-audio] Player service bound (sharedHandler=${!_ownsHandler})',
     );
+    _duckMultiplier = _handler.duckMultiplier;
+    _handler.onDuckMultiplierChanged = (multiplier) {
+      _duckMultiplier = multiplier;
+      unawaited(
+        _applyEffectiveVolume().catchError((Object e) {
+          _handler._logWarn('[mobile-audio] Duck volume update failed: $e');
+        }),
+      );
+    };
     _indexSub = _handler.indexStream.listen((event) {
       if (_isMutatingQueue) return;
       if (_sources.length > KikiteMobileAudioHandler.maxQueueWindowSize &&
@@ -954,8 +981,13 @@ class MobileAudioPlayerService implements PlayerService {
               event.index >= _handler.queueWindowEnd - 5)) {
         _handler.syncQueueMediaItems(_sources, currentIndex: event.index);
       }
+      final idx = event.index;
+      final genBefore = _volumeUpdateGeneration;
       unawaited(
-        _applyEffectiveVolume(index: event.index).catchError((Object e) {
+        Future<void>.microtask(() {
+          if (_volumeUpdateGeneration != genBefore) return Future<void>.value();
+          return _applyEffectiveVolume(index: idx);
+        }).catchError((Object e) {
           _handler._logWarn(
             '[mobile-audio] ReplayGain volume update failed: $e',
           );
@@ -1112,7 +1144,12 @@ class MobileAudioPlayerService implements PlayerService {
   bool _preferAlbumReplayGain = false;
   double _userVolume = 1.0;
   double _crossfadeMultiplier = 1.0;
+  double _duckMultiplier = 1.0;
+  bool _gaplessEnabled = true;
+  int _volumeUpdateGeneration = 0;
   double _playbackSpeed = 1.0;
+
+  bool get gaplessEnabled => _gaplessEnabled;
   double? _lastLoggedRgScale;
   int? _lastLoggedRgIndex;
   StreamSubscription<EngineIndexEvent>? _indexSub;
@@ -1127,6 +1164,7 @@ class MobileAudioPlayerService implements PlayerService {
   Future<void> _visualizerOpChain = Future<void>.value();
   int _visualizerGeneration = 0;
   int _mutatingQueueDepth = 0;
+  int _jumpGen = 0;
   Future<void> _mutationTail = Future<void>.value();
 
   bool get _isMutatingQueue => _mutatingQueueDepth > 0;
@@ -1175,10 +1213,12 @@ class MobileAudioPlayerService implements PlayerService {
   }
 
   Future<void> _applyEffectiveVolume({int? index}) {
+    _volumeUpdateGeneration++;
     final idx = index ?? currentIndex;
     final rgScale = _currentReplayGainScale(index: idx);
     final effective =
-        (_userVolume * rgScale * _crossfadeMultiplier).clamp(0.0, 1.0);
+        (_userVolume * rgScale * _crossfadeMultiplier * _duckMultiplier)
+            .clamp(0.0, 1.0);
     if (rgScale != _lastLoggedRgScale || idx != _lastLoggedRgIndex) {
       _lastLoggedRgScale = rgScale;
       _lastLoggedRgIndex = idx;
@@ -1316,6 +1356,7 @@ class MobileAudioPlayerService implements PlayerService {
     int initialIndex = 0,
     bool play = true,
   }) {
+    ++_jumpGen;
     return _runPlaylistMutation(
       () => _openPlaylistUnlocked(
         sources,
@@ -1595,100 +1636,103 @@ class MobileAudioPlayerService implements PlayerService {
     Duration? handoffAt,
     bool play = true,
     bool Function()? isCancelled,
-  }) {
-    return _runPlaylistMutation(() async {
-      if (sources.isEmpty || isCancelled?.call() == true) return false;
-      final safeIdx = initialIndex.clamp(0, sources.length - 1);
-      _handler._logInfo(
-        '[mobile-audio] Handoff started '
-        '(index=$safeIdx/${sources.length}, pos=${streamPosition.inSeconds}s)',
-      );
-      final standby = ja.AudioPlayer(
-        audioLoadConfiguration: KikiteMobileAudioHandler.loadConfig,
-        handleInterruptions: false,
-        androidApplyAudioAttributes: true,
-        handleAudioSessionActivation: true,
-      );
-      try {
-        await standby.setLoopMode(_player.loopMode);
-        await standby.setVolume(0.0);
-        if ((_playbackSpeed - 1.0).abs() > 0.001) {
-          await standby.setSpeed(_playbackSpeed);
-        }
-        final mediaItems = [
-          for (final s in sources) _handler.toMediaItem(s),
-        ];
-        final audioSources = [
-          for (var i = 0; i < sources.length; i++)
-            _handler.toAudioSource(sources[i], item: mediaItems[i]),
-        ];
-        await standby
-            .setAudioSources(
-              audioSources,
-              initialIndex: safeIdx,
-              initialPosition: streamPosition,
+  }) async {
+    if (sources.isEmpty || isCancelled?.call() == true) return false;
+    final safeIdx = initialIndex.clamp(0, sources.length - 1);
+    _handler._logInfo(
+      '[mobile-audio] Handoff started '
+      '(index=$safeIdx/${sources.length}, pos=${streamPosition.inSeconds}s)',
+    );
+    final standby = ja.AudioPlayer(
+      audioLoadConfiguration: KikiteMobileAudioHandler.loadConfig,
+      handleInterruptions: false,
+      androidApplyAudioAttributes: true,
+      handleAudioSessionActivation: true,
+    );
+    try {
+      await standby.setLoopMode(_player.loopMode);
+      await standby.setVolume(0.0);
+      if ((_playbackSpeed - 1.0).abs() > 0.001) {
+        await standby.setSpeed(_playbackSpeed);
+      }
+      final mediaItems = [
+        for (final s in sources) _handler.toMediaItem(s),
+      ];
+      final audioSources = [
+        for (var i = 0; i < sources.length; i++)
+          _handler.toAudioSource(sources[i], item: mediaItems[i]),
+      ];
+      await standby
+          .setAudioSources(
+            audioSources,
+            initialIndex: safeIdx,
+            initialPosition: streamPosition,
+          )
+          .timeout(const Duration(seconds: 15));
+
+      if (standby.processingState != ja.ProcessingState.ready) {
+        await standby.processingStateStream
+            .firstWhere(
+              (s) =>
+                  s == ja.ProcessingState.ready ||
+                  s == ja.ProcessingState.completed ||
+                  isCancelled?.call() == true,
             )
             .timeout(const Duration(seconds: 15));
+      }
+      if (isCancelled?.call() == true ||
+          standby.processingState == ja.ProcessingState.idle) {
+        _handler._logWarn(
+          '[mobile-audio] Handoff cancelled/idle before swap (index=$safeIdx)',
+        );
+        await standby.dispose();
+        return false;
+      }
 
-        if (standby.processingState != ja.ProcessingState.ready) {
-          await standby.processingStateStream
+      if (handoffAt != null && play && _player.playing) {
+        final targetMargin = handoffAt - const Duration(milliseconds: 45);
+        final actualNow = position;
+        if (actualNow < targetMargin) {
+          final waitLimit =
+              (handoffAt - actualNow) + const Duration(milliseconds: 900);
+          await positionStream
               .firstWhere(
-                (s) =>
-                    s == ja.ProcessingState.ready ||
-                    s == ja.ProcessingState.completed ||
+                (p) =>
+                    p >= targetMargin ||
+                    !_player.playing ||
                     isCancelled?.call() == true,
               )
-              .timeout(const Duration(seconds: 15));
-        }
-        if (isCancelled?.call() == true ||
-            standby.processingState == ja.ProcessingState.idle) {
+              .timeout(waitLimit, onTimeout: () => position);
+        } else if (sources[safeIdx].startOffset > Duration.zero &&
+            actualNow > handoffAt + const Duration(seconds: 2)) {
           _handler._logWarn(
-            '[mobile-audio] Handoff cancelled/idle before swap (index=$safeIdx)',
+            '[mobile-audio] Aborting stale transcoded handoff '
+            '(actualNow=${actualNow.inMilliseconds}ms, '
+            'handoffAt=${handoffAt.inMilliseconds}ms, index=$safeIdx)',
           );
+          await standby.stop();
           await standby.dispose();
           return false;
-        }
-
-        if (handoffAt != null && play && _player.playing) {
-          final targetMargin = handoffAt - const Duration(milliseconds: 45);
-          final actualNow = position;
-          if (actualNow < targetMargin) {
-            final waitLimit =
-                (handoffAt - actualNow) + const Duration(milliseconds: 900);
-            await positionStream
-                .firstWhere(
-                  (p) =>
-                      p >= targetMargin ||
-                      !_player.playing ||
-                      isCancelled?.call() == true,
-                )
-                .timeout(waitLimit, onTimeout: () => position);
-          } else if (sources[safeIdx].startOffset > Duration.zero &&
-              actualNow > handoffAt + const Duration(seconds: 2)) {
-            _handler._logWarn(
-              '[mobile-audio] Aborting stale transcoded handoff '
-              '(actualNow=${actualNow.inMilliseconds}ms, '
-              'handoffAt=${handoffAt.inMilliseconds}ms, index=$safeIdx)',
-            );
-            await standby.stop();
-            await standby.dispose();
-            return false;
-          } else if (sources[safeIdx].startOffset == Duration.zero) {
-            final drift = actualNow - streamPosition;
-            if (drift > const Duration(milliseconds: 350)) {
-              await standby.seek(actualNow);
-            }
+        } else if (sources[safeIdx].startOffset == Duration.zero) {
+          final drift = actualNow - streamPosition;
+          if (drift > const Duration(milliseconds: 350)) {
+            await standby.seek(actualNow);
           }
         }
+      }
 
+      if (isCancelled?.call() == true) {
+        _handler._logWarn(
+          '[mobile-audio] Handoff cancelled after wait (index=$safeIdx)',
+        );
+        await standby.dispose();
+        return false;
+      }
+
+      final swapped = await _runPlaylistMutation(() async {
         if (isCancelled?.call() == true) {
-          _handler._logWarn(
-            '[mobile-audio] Handoff cancelled after wait (index=$safeIdx)',
-          );
-          await standby.dispose();
           return false;
         }
-
         final activeStillPlaying = play && _player.playing;
         _sources
           ..clear()
@@ -1714,34 +1758,45 @@ class MobileAudioPlayerService implements PlayerService {
           '(index=$safeIdx, play=$activeStillPlaying)',
         );
         return true;
-      } catch (e) {
-        _handler._logWarn('[mobile-audio] Handoff failed: $e');
-        unawaited(
-          standby.dispose().catchError((Object disposeErr) {
-            // Ignore teardown error from aborted standby player.
-            _handler._logWarn(
-              '[mobile-audio] Standby dispose failed: $disposeErr',
-            );
-          }),
+      });
+      if (!swapped) {
+        _handler._logWarn(
+          '[mobile-audio] Handoff cancelled at swap (index=$safeIdx)',
         );
+        await standby.dispose();
         return false;
       }
-    });
+      return true;
+    } catch (e) {
+      _handler._logWarn('[mobile-audio] Handoff failed: $e');
+      unawaited(
+        standby.dispose().catchError((Object disposeErr) {
+          // Ignore teardown error from aborted standby player.
+          _handler._logWarn(
+            '[mobile-audio] Standby dispose failed: $disposeErr',
+          );
+        }),
+      );
+      return false;
+    }
   }
 
   @override
   Future<void> jumpToIndex(int index, {bool? play}) {
+    final myGen = ++_jumpGen;
     return _runPlaylistMutation(() async {
+      if (myGen != _jumpGen) return;
       if (index < 0 || index >= _player.audioSources.length) return;
       if (_player.processingState == ja.ProcessingState.loading) {
         try {
           await _player.processingStateStream
               .firstWhere((s) => s != ja.ProcessingState.loading)
-              .timeout(const Duration(milliseconds: 400));
+              .timeout(const Duration(milliseconds: 120));
         } catch (_) {
-          // Proceed with seek even if loading did not settle within 400ms.
+          // Proceed with seek even if loading did not settle within 120ms.
         }
       }
+      if (myGen != _jumpGen) return;
       if (index < 0 || index >= _player.audioSources.length) return;
       await _applyEffectiveVolume(index: index);
       await _player.seek(Duration.zero, index: index);
@@ -1770,6 +1825,7 @@ class MobileAudioPlayerService implements PlayerService {
 
   @override
   Future<void> stop() {
+    ++_jumpGen;
     return _runPlaylistMutation(() async {
       _handler._activeStartOffset = Duration.zero;
       _handler.resetIndexTracking();
@@ -1818,7 +1874,9 @@ class MobileAudioPlayerService implements PlayerService {
   }
 
   @override
-  Future<void> setGapless(bool enabled) async {}
+  Future<void> setGapless(bool enabled) async {
+    _gaplessEnabled = enabled;
+  }
 
   Future<void> _enqueueVisualizerOp(Future<void> Function() op) {
     final next = _visualizerOpChain.then((_) => op());
@@ -2112,7 +2170,9 @@ class MobileAudioPlayerService implements PlayerService {
   @override
   Future<void> setCrossfadeMultiplier(double multiplier) {
     final next = multiplier.isFinite ? multiplier.clamp(0.0, 1.0) : 1.0;
-    if ((next - _crossfadeMultiplier).abs() < 0.001) {
+    if ((next - _crossfadeMultiplier).abs() < 0.001 &&
+        next != 0.0 &&
+        next != 1.0) {
       return Future.value();
     }
     _crossfadeMultiplier = next;
@@ -2147,6 +2207,7 @@ class MobileAudioPlayerService implements PlayerService {
     _handler.onNextRequested = null;
     _handler.onPreviousRequested = null;
     _handler.onSeekBeforeOffset = null;
+    _handler.onDuckMultiplierChanged = null;
     if (_ownsHandler) {
       await _handler.shutdown();
     }

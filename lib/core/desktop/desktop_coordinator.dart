@@ -7,6 +7,7 @@ import '../api/subsonic_auth.dart';
 import '../api/subsonic_client.dart';
 import '../api/subsonic_models.dart';
 import '../audio/playback_controller.dart';
+import '../cache/cover_disk_cache.dart';
 import '../routing/deep_link.dart';
 import '../sessions/shared_session_controller.dart';
 import 'desktop_media_controls.dart';
@@ -25,6 +26,7 @@ class DesktopIntegrationCoordinator {
     this.onQuitRequested,
     this.onVolumeSaved,
     this.onOpenUriRequested,
+    this.coverDiskCache,
     DesktopMediaControls? mediaControls,
     LinuxMprisService? mpris,
     DesktopWakeLockService? wakeLock,
@@ -55,6 +57,7 @@ class DesktopIntegrationCoordinator {
   final Future<void> Function()? onQuitRequested;
   final Future<void> Function(double volume01)? onVolumeSaved;
   final Future<void> Function(String uri)? onOpenUriRequested;
+  final CoverDiskCache? coverDiskCache;
 
   late final DesktopMediaControls _mediaControls;
   final DesktopWakeLockService _wakeLock;
@@ -77,6 +80,7 @@ class DesktopIntegrationCoordinator {
   String? _cachedArtServerId;
   String? _cachedArtTrackId;
   String? _cachedArtUrl;
+  String? _resolvingMprisArtKey;
   String? _lastResolvedTrackKey;
   String? _lastResolvedArtUrl;
   String? _resolvingTrackKey;
@@ -381,23 +385,125 @@ class DesktopIntegrationCoordinator {
     }
   }
 
+  /// Cover art size bucket shared with player UI and queue prefetching.
+  static const int mprisCoverSizeBucket = 640;
+
   String? _resolveArtUrl(Track? track) {
     if (track == null || track.coverArt.isEmpty) {
       _cachedArtServerId = null;
       _cachedArtTrackId = null;
       _cachedArtUrl = null;
+      _resolvingMprisArtKey = null;
       return null;
     }
     final srv = getActiveServer();
     if (srv == null) return null;
-    if (_cachedArtServerId == srv.id && _cachedArtTrackId == track.id) {
-      return _cachedArtUrl;
+    if (_cachedArtServerId == srv.id &&
+        _cachedArtTrackId == track.id &&
+        _cachedArtUrl != null) {
+      final cachedUrl = _cachedArtUrl!;
+      if (cachedUrl.startsWith('file://')) {
+        return cachedUrl;
+      }
+      final localPath = coverDiskCache?.getCachedPathSync(
+        cachedUrl,
+        mprisCoverSizeBucket,
+      );
+      if (localPath != null) {
+        final fileUrl = Uri.file(localPath).toString();
+        _cachedArtUrl = fileUrl;
+        return fileUrl;
+      }
+      return cachedUrl;
     }
-    final resolved = buildCoverArtUri(srv, track.coverArt, size: 512)?.toString();
+
+    final uri = buildCoverArtUri(
+      srv,
+      track.coverArt,
+      size: mprisCoverSizeBucket,
+    );
+    if (uri == null) {
+      _cachedArtServerId = null;
+      _cachedArtTrackId = null;
+      _cachedArtUrl = null;
+      return null;
+    }
+
+    final cache = coverDiskCache;
+    if (cache != null) {
+      final localPath = cache.getCachedPathSync(
+        uri.toString(),
+        mprisCoverSizeBucket,
+      );
+      if (localPath != null) {
+        final fileUrl = Uri.file(localPath).toString();
+        _cachedArtServerId = srv.id;
+        _cachedArtTrackId = track.id;
+        _cachedArtUrl = fileUrl;
+        return fileUrl;
+      }
+      if (cache.isSupported) {
+        final artKey = '${srv.id}|${track.id}';
+        if (_resolvingMprisArtKey != artKey) {
+          _resolvingMprisArtKey = artKey;
+          unawaited(
+            _fetchAndPushMprisArt(
+              track: track,
+              serverId: srv.id,
+              artKey: artKey,
+              uri: uri,
+            ),
+          );
+        }
+      }
+    }
+
+    final resolved = uri.toString();
     _cachedArtServerId = srv.id;
     _cachedArtTrackId = track.id;
     _cachedArtUrl = resolved;
     return resolved;
+  }
+
+  Future<void> _fetchAndPushMprisArt({
+    required Track track,
+    required String serverId,
+    required String artKey,
+    required Uri uri,
+  }) async {
+    String? localPath;
+    try {
+      localPath = await coverDiskCache?.getOrFetch(uri, mprisCoverSizeBucket);
+    } catch (_) {
+      localPath = null;
+    } finally {
+      if (_resolvingMprisArtKey == artKey) {
+        _resolvingMprisArtKey = null;
+      }
+    }
+    if (_disposed || localPath == null) return;
+    final current = controller.state;
+    if (current.currentTrack?.id != track.id) return;
+    if (getActiveServer()?.id != serverId) return;
+
+    final fileUrl = Uri.file(localPath).toString();
+    _cachedArtServerId = serverId;
+    _cachedArtTrackId = track.id;
+    _cachedArtUrl = fileUrl;
+
+    await _mediaControls.updateSnapshot(
+      MprisPlayerSnapshot(
+        track: current.currentTrack,
+        playing: current.playing,
+        position: current.position,
+        duration: current.duration,
+        volume: current.volume,
+        shuffled: current.queue.shuffled,
+        repeatMode: current.queue.repeatMode,
+        artUrl: fileUrl,
+      ),
+      seeked: false,
+    );
   }
 
   /// Shuts down all desktop integrations cleanly.

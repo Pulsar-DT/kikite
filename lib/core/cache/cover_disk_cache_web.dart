@@ -12,13 +12,24 @@ CoverDiskCache createCoverDiskCache({
 }) => _WebNoopCoverDiskCache(maxBytes: maxBytes);
 
 class _WebNoopCoverDiskCache implements CoverDiskCache {
-  const _WebNoopCoverDiskCache({required this.maxBytes});
+  _WebNoopCoverDiskCache({required int maxBytes})
+    : _maxBytes = maxBytes < 0 ? 0 : maxBytes;
+
+  int _maxBytes;
 
   @override
-  final int maxBytes;
+  int get maxBytes => _maxBytes;
 
   @override
   bool get isSupported => false;
+
+  @override
+  Future<void> warmUp() async {}
+
+  @override
+  void setMaxBytes(int bytes) {
+    _maxBytes = bytes < 0 ? 0 : bytes;
+  }
 
   @override
   String? getCachedPathSync(String url, int sizeBucket) => null;

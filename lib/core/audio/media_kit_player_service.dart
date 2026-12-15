@@ -142,6 +142,7 @@ class MediaKitPlayerService implements PlayerService {
   bool _suppressStreamEvents = false;
   Future<void>? _networkConfigFuture;
   int _mutatingQueueDepth = 0;
+  int _jumpGen = 0;
   Future<void> _mutationTail = Future<void>.value();
   bool _visualizerEnabled = false;
   bool _pollingVisualizer = false;
@@ -151,7 +152,16 @@ class MediaKitPlayerService implements PlayerService {
   bool _playing = false;
   bool _buffering = false;
   bool _awaitingTrackLoad = false;
+  bool _awaitingTrackPosReset = false;
+  DateTime? _trackPosResetStartedAt;
   bool _lastEmittedBuffering = false;
+  String? _lastSentReplayGain;
+  String? _lastSentVolumeGain;
+  String? _lastSentReplayGainPreAmp;
+  double? _lastSentVolume;
+  bool? _lastSentGapless;
+  String? _lastSentPrefetch;
+  RepeatMode? _lastSentRepeatMode;
   Timer? _positionInterpTimer;
   final Stopwatch _positionInterpClock = Stopwatch();
   Duration _positionAnchor = Duration.zero;
@@ -193,17 +203,57 @@ class MediaKitPlayerService implements PlayerService {
 
   /// Resolves the `libmpv` `prefetch-playlist` property value.
   ///
-  /// Always disabled (`'no'`) on Linux to prevent a `libmpv` background
-  /// demuxer prefetch use-after-free segfault when `playlist-remove` runs
-  /// during shuffle/queue reconciliation. `gapless-audio=yes` still provides
-  /// gapless playback on Linux.
+  /// Enabled (`'yes'`) on all desktop platforms (including Linux) whenever
+  /// gapless playback is enabled. Destructive/reordering playlist mutations
+  /// temporarily suspend `prefetch-playlist` via [_withPrefetchSuspended] so
+  /// libmpv's playloop aborts any in-flight `prefetch_entry` before mutation.
   @visibleForTesting
   static String resolvePrefetchPlaylistValue({
     required bool gaplessEnabled,
     required bool isLinux,
-  }) {
-    if (isLinux) return 'no';
-    return gaplessEnabled ? 'yes' : 'no';
+  }) => gaplessEnabled ? 'yes' : 'no';
+
+  /// Converts a linear [crossfadeMultiplier] (`0.0..1.0`) and [userVolume]
+  /// (`0.0..1.0`) into the `libmpv` `volume` (`0..100`) property value.
+  ///
+  /// Because `libmpv`'s `volume` property applies a cubic amplitude curve
+  /// `(v / 100)^3`, taking the cube root of [crossfadeMultiplier] ensures the
+  /// audible crossfade envelope matches the intended linear/equal-power curve.
+  @visibleForTesting
+  static double desktopVolumeForCrossfade(
+    double userVolume,
+    double crossfadeMultiplier,
+  ) {
+    final u = userVolume.isFinite ? userVolume.clamp(0.0, 1.0) : 1.0;
+    final cf = crossfadeMultiplier.isFinite
+        ? crossfadeMultiplier.clamp(0.0, 1.0)
+        : 1.0;
+    final mpvCrossfade = cf <= 0.0 ? 0.0 : math.pow(cf, 1.0 / 3.0).toDouble();
+    return (u * mpvCrossfade * 100.0).clamp(0.0, 100.0);
+  }
+
+  /// Temporarily disables `prefetch-playlist` around destructive/reordering
+  /// playlist mutations so `libmpv` aborts any in-flight background prefetch
+  /// entry before `playlist-remove` / `playlist-move` / `open` runs.
+  Future<T> _withPrefetchSuspended<T>(Future<T> Function() fn) async {
+    final shouldSuspend =
+        _gaplessEnabled &&
+        !kIsWeb &&
+        _player.platform is NativePlayer &&
+        _player.state.playlist.medias.length > 1;
+    if (!shouldSuspend) {
+      return fn();
+    }
+    await _setPlayerProperty(_player, 'prefetch-playlist', 'no');
+    await _getPlayerProperty(_player, 'prefetch-playlist');
+    await Future<void>.delayed(const Duration(milliseconds: 25));
+    try {
+      return await fn();
+    } finally {
+      if (_gaplessEnabled) {
+        await _setPlayerProperty(_player, 'prefetch-playlist', 'yes');
+      }
+    }
   }
 
   @visibleForTesting
@@ -666,6 +716,15 @@ class MediaKitPlayerService implements PlayerService {
     _playing = target.state.playing;
     _buffering = target.state.buffering;
     _awaitingTrackLoad = false;
+    _awaitingTrackPosReset = false;
+    _trackPosResetStartedAt = null;
+    _lastSentReplayGain = null;
+    _lastSentVolumeGain = null;
+    _lastSentReplayGainPreAmp = null;
+    _lastSentVolume = null;
+    _lastSentGapless = null;
+    _lastSentPrefetch = null;
+    _lastSentRepeatMode = null;
     _lastEmittedBuffering = _effectiveBuffering;
     final initialPl = target.state.playlist;
     _lastLoggedPlaylistIndex =
@@ -702,18 +761,29 @@ class MediaKitPlayerService implements PlayerService {
         } else if (trackChanged) {
           _lastLoggedPlaylistIndex = playlist.index;
           _lastLoggedPlaylistUid = uid;
-          _stopPositionInterpTimer();
-          _awaitingTrackLoad = true;
-          _emitBufferingState();
+          final prevPos = _lastEmittedPosition ?? _player.state.position;
+          if (_activeStartOffset == Duration.zero &&
+              prevPos >= const Duration(seconds: 2)) {
+            _awaitingTrackPosReset = true;
+            _trackPosResetStartedAt = DateTime.now();
+          } else {
+            _awaitingTrackPosReset = false;
+            _trackPosResetStartedAt = null;
+          }
           _pendingSeek = true;
           _anchorPosition(_activeStartOffset, resetLastEmitted: true);
+          if (_playing && !_effectiveBuffering) {
+            _syncPositionInterpTimer();
+          }
           _logInfo(
             '[media_kit] Playlist index transition -> '
             '${playlist.index}/${playlist.medias.length}'
             '${uid != null ? ' (uid=$uid)' : ''}',
           );
           if (playlist.index >= 0) {
-            unawaited(_applyReplayGainAndVolume(index: playlist.index));
+            unawaited(
+              _applyReplayGainPropertiesOnly(_player, index: playlist.index),
+            );
           }
         } else if (playlist.medias.isNotEmpty &&
             playlist.index != _lastLoggedPlaylistIndex) {
@@ -727,12 +797,17 @@ class MediaKitPlayerService implements PlayerService {
     _subs.add(
       target.stream.playing.listen((v) {
         _playing = v;
-        if (v && _awaitingTrackLoad && _player.state.position > Duration.zero) {
+        if (v &&
+            _awaitingTrackLoad &&
+            !_awaitingTrackPosReset &&
+            _player.state.position > Duration.zero) {
           _awaitingTrackLoad = false;
         }
         _emitBufferingState();
         if (v && !_effectiveBuffering) {
-          _anchorPosition(_player.state.position + _activeStartOffset);
+          if (!_awaitingTrackPosReset) {
+            _anchorPosition(_player.state.position + _activeStartOffset);
+          }
           _syncPositionInterpTimer();
         } else {
           _stopPositionInterpTimer();
@@ -761,6 +836,18 @@ class MediaKitPlayerService implements PlayerService {
     _subs.add(
       target.stream.position.listen((pos) {
         if (_suppressStreamEvents || _positionController.isClosed) return;
+        if (_awaitingTrackPosReset) {
+          final startedAt = _trackPosResetStartedAt;
+          final elapsed = startedAt != null
+              ? DateTime.now().difference(startedAt)
+              : const Duration(seconds: 2);
+          if (pos >= const Duration(seconds: 2) &&
+              elapsed < const Duration(milliseconds: 1500)) {
+            return;
+          }
+          _awaitingTrackPosReset = false;
+          _trackPosResetStartedAt = null;
+        }
         if (_awaitingTrackLoad && pos > Duration.zero) {
           _awaitingTrackLoad = false;
           _emitBufferingState();
@@ -803,12 +890,17 @@ class MediaKitPlayerService implements PlayerService {
     _subs.add(
       target.stream.buffering.listen((v) {
         _buffering = v;
+        if (!v && _playing && _awaitingTrackLoad) {
+          _awaitingTrackLoad = false;
+        }
         _emitBufferingState();
         if (_effectiveBuffering) {
           _stopPositionInterpTimer();
           _lastEmittedPosition = null;
         } else {
-          _anchorPosition(_player.state.position + _activeStartOffset);
+          if (!_awaitingTrackPosReset) {
+            _anchorPosition(_player.state.position + _activeStartOffset);
+          }
           _syncPositionInterpTimer();
         }
       }),
@@ -978,6 +1070,7 @@ class MediaKitPlayerService implements PlayerService {
     int initialIndex = 0,
     bool play = true,
   }) {
+    ++_jumpGen;
     return _runPlaylistMutation(
       () => _openPlaylistUnlocked(
         sources,
@@ -997,6 +1090,8 @@ class MediaKitPlayerService implements PlayerService {
       _playing = false;
       _buffering = false;
       _awaitingTrackLoad = false;
+      _awaitingTrackPosReset = false;
+      _trackPosResetStartedAt = null;
       _emitBufferingState();
       _pendingSeek = true;
       _positionAnchor = Duration.zero;
@@ -1009,12 +1104,21 @@ class MediaKitPlayerService implements PlayerService {
       await _player.stop();
       return;
     }
+    final prevPos = _lastEmittedPosition ?? _player.state.position;
     _stopPositionInterpTimer();
     _awaitingTrackLoad = true;
     _emitBufferingState();
     _pendingSeek = true;
     _lastEmittedPosition = null;
     final safeIdx = initialIndex.clamp(0, sources.length - 1);
+    if (sources[safeIdx].startOffset == Duration.zero &&
+        prevPos >= const Duration(seconds: 2)) {
+      _awaitingTrackPosReset = true;
+      _trackPosResetStartedAt = DateTime.now();
+    } else {
+      _awaitingTrackPosReset = false;
+      _trackPosResetStartedAt = null;
+    }
     _lastLoggedPlaylistIndex = safeIdx;
     _lastLoggedPlaylistUid = sources[safeIdx].uid;
     final safeUri = _redactUriForLog(sources[safeIdx].uri);
@@ -1171,99 +1275,107 @@ class MediaKitPlayerService implements PlayerService {
 
   @override
   Future<void> removeSourceAt(int index) {
-    return _runPlaylistMutation(() async {
-      final liveLen = _player.state.playlist.medias.length;
-      if (!isValidPlaylistIndex(index, liveLen)) return;
-      try {
-        if (index < _sources.length) {
-          final removed = _sources.removeAt(index);
-          _offsetByUid.remove(removed.uid);
+    return _runPlaylistMutation(
+      () => _withPrefetchSuspended(() async {
+        final liveLen = _player.state.playlist.medias.length;
+        if (!isValidPlaylistIndex(index, liveLen)) return;
+        try {
+          if (index < _sources.length) {
+            final removed = _sources.removeAt(index);
+            _offsetByUid.remove(removed.uid);
+          }
+          await _player.remove(index);
+        } finally {
+          _syncActiveOffset(force: true);
         }
-        await _player.remove(index);
-      } finally {
-        _syncActiveOffset(force: true);
-      }
-    });
+      }),
+    );
   }
 
   @override
   Future<void> moveSource(int oldIndex, int targetIndex) {
-    return _runPlaylistMutation(() async {
-      final liveLen = _player.state.playlist.medias.length;
-      final move = computeSafeMoveIndices(
-        oldIndex: oldIndex,
-        targetIndex: targetIndex,
-        playlistLength: liveLen,
-      );
-      if (move == null) return;
-      try {
-        if (oldIndex < _sources.length && targetIndex < _sources.length) {
-          final moved = _sources.removeAt(oldIndex);
-          _sources.insert(targetIndex, moved);
+    return _runPlaylistMutation(
+      () => _withPrefetchSuspended(() async {
+        final liveLen = _player.state.playlist.medias.length;
+        final move = computeSafeMoveIndices(
+          oldIndex: oldIndex,
+          targetIndex: targetIndex,
+          playlistLength: liveLen,
+        );
+        if (move == null) return;
+        try {
+          if (oldIndex < _sources.length && targetIndex < _sources.length) {
+            final moved = _sources.removeAt(oldIndex);
+            _sources.insert(targetIndex, moved);
+          }
+          await _player.move(move.from, move.to);
+        } finally {
+          _syncActiveOffset(force: true);
         }
-        await _player.move(move.from, move.to);
-      } finally {
-        _syncActiveOffset(force: true);
-      }
-    });
+      }),
+    );
   }
 
   @override
   Future<void> clearAfter(int index) {
-    return _runPlaylistMutation(() async {
-      final safeIndex = index < -1 ? -1 : index;
-      if (safeIndex + 1 < _sources.length) {
-        for (var i = safeIndex + 1; i < _sources.length; i++) {
-          _offsetByUid.remove(_sources[i].uid);
+    return _runPlaylistMutation(
+      () => _withPrefetchSuspended(() async {
+        final safeIndex = index < -1 ? -1 : index;
+        if (safeIndex + 1 < _sources.length) {
+          for (var i = safeIndex + 1; i < _sources.length; i++) {
+            _offsetByUid.remove(_sources[i].uid);
+          }
+          _sources.removeRange(safeIndex + 1, _sources.length);
         }
-        _sources.removeRange(safeIndex + 1, _sources.length);
-      }
-      var remainingSteps = _player.state.playlist.medias.length;
-      while (remainingSteps-- > 0) {
-        final liveLen = _player.state.playlist.medias.length;
-        if (safeIndex + 1 >= liveLen) break;
-        await _player.remove(liveLen - 1);
-      }
-      _syncActiveOffset(force: true);
-    });
+        var remainingSteps = _player.state.playlist.medias.length;
+        while (remainingSteps-- > 0) {
+          final liveLen = _player.state.playlist.medias.length;
+          if (safeIndex + 1 >= liveLen) break;
+          await _player.remove(liveLen - 1);
+        }
+        _syncActiveOffset(force: true);
+      }),
+    );
   }
 
   @override
   Future<void> replaceSourceAt(int index, PlaybackTrackSource source) {
-    return _runPlaylistMutation(() async {
-      final mediasBefore = _player.state.playlist.medias;
-      final len = mediasBefore.length;
-      if (!isValidPlaylistIndex(index, len)) return;
-      if (index == _player.state.playlist.index) return;
-      final oldUid = mediasBefore[index].extras?['uid'] as String?;
-      if (index < _sources.length) {
-        final prev = _sources[index];
-        if (prev.uid != source.uid) {
-          _offsetByUid.remove(prev.uid);
+    return _runPlaylistMutation(
+      () => _withPrefetchSuspended(() async {
+        final mediasBefore = _player.state.playlist.medias;
+        final len = mediasBefore.length;
+        if (!isValidPlaylistIndex(index, len)) return;
+        if (index == _player.state.playlist.index) return;
+        final oldUid = mediasBefore[index].extras?['uid'] as String?;
+        if (index < _sources.length) {
+          final prev = _sources[index];
+          if (prev.uid != source.uid) {
+            _offsetByUid.remove(prev.uid);
+          }
+          _sources[index] = source;
         }
-        _sources[index] = source;
-      }
-      _offsetByUid[source.uid] = source.startOffset;
-      await _player.add(_toMedia(source));
-      final afterAddLen = _player.state.playlist.medias.length;
-      final fromIdx = afterAddLen - 1;
-      final moveTarget = safeInsertMoveTarget(
-        fromIndex: fromIdx,
-        desiredIndex: index,
-        playlistLength: afterAddLen,
-      );
-      if (moveTarget != null) {
-        await _player.move(fromIdx, moveTarget);
-      }
-      final removeIdx = index + 1;
-      final afterMoveMedias = _player.state.playlist.medias;
-      if (isValidPlaylistIndex(removeIdx, afterMoveMedias.length) &&
-          (oldUid == null ||
-              afterMoveMedias[removeIdx].extras?['uid'] == oldUid)) {
-        await _player.remove(removeIdx);
-      }
-      _syncActiveOffset(force: true);
-    });
+        _offsetByUid[source.uid] = source.startOffset;
+        await _player.add(_toMedia(source));
+        final afterAddLen = _player.state.playlist.medias.length;
+        final fromIdx = afterAddLen - 1;
+        final moveTarget = safeInsertMoveTarget(
+          fromIndex: fromIdx,
+          desiredIndex: index,
+          playlistLength: afterAddLen,
+        );
+        if (moveTarget != null) {
+          await _player.move(fromIdx, moveTarget);
+        }
+        final removeIdx = index + 1;
+        final afterMoveMedias = _player.state.playlist.medias;
+        if (isValidPlaylistIndex(removeIdx, afterMoveMedias.length) &&
+            (oldUid == null ||
+                afterMoveMedias[removeIdx].extras?['uid'] == oldUid)) {
+          await _player.remove(removeIdx);
+        }
+        _syncActiveOffset(force: true);
+      }),
+    );
   }
 
   @override
@@ -1271,70 +1383,72 @@ class MediaKitPlayerService implements PlayerService {
     List<PlaybackTrackSource> nextSources,
     int nextCurrentIndex,
   ) {
-    return _runPlaylistMutation(() async {
-      final len = _player.state.playlist.medias.length;
-      final oldIdx = _player.state.playlist.index;
-      if (len == 0 || oldIdx < 0 || oldIdx >= len || nextSources.isEmpty) {
-        await _openPlaylistUnlocked(
-          nextSources,
-          initialIndex: nextCurrentIndex,
-        );
-        return;
-      }
-      final safeNextIdx = nextCurrentIndex.clamp(0, nextSources.length - 1);
-      try {
-        _sources
-          ..clear()
-          ..addAll(nextSources);
-        _rebuildOffsetMap(nextSources);
-        _activeStartOffset = nextSources[safeNextIdx].startOffset;
-
-        var trailingSteps = len;
-        while (trailingSteps-- > 0) {
-          final pl = _player.state.playlist;
-          final removeIdx = nextTrailingRemoveIndex(
-            playlistLength: pl.medias.length,
-            activeIndex: pl.index,
+    return _runPlaylistMutation(
+      () => _withPrefetchSuspended(() async {
+        final len = _player.state.playlist.medias.length;
+        final oldIdx = _player.state.playlist.index;
+        if (len == 0 || oldIdx < 0 || oldIdx >= len || nextSources.isEmpty) {
+          await _openPlaylistUnlocked(
+            nextSources,
+            initialIndex: nextCurrentIndex,
           );
-          if (removeIdx == null) break;
-          await _player.remove(removeIdx);
+          return;
         }
+        final safeNextIdx = nextCurrentIndex.clamp(0, nextSources.length - 1);
+        try {
+          _sources
+            ..clear()
+            ..addAll(nextSources);
+          _rebuildOffsetMap(nextSources);
+          _activeStartOffset = nextSources[safeNextIdx].startOffset;
 
-        var leadingSteps = len;
-        while (leadingSteps-- > 0) {
-          final pl = _player.state.playlist;
-          final removeIdx = nextLeadingRemoveIndex(
-            playlistLength: pl.medias.length,
-            activeIndex: pl.index,
-          );
-          if (removeIdx == null) break;
-          await _player.remove(removeIdx);
-        }
-
-        for (var i = 0; i < safeNextIdx; i++) {
-          await _player.add(_toMedia(nextSources[i]));
-          final liveLen = _player.state.playlist.medias.length;
-          final fromIdx = liveLen - 1;
-          final moveTarget = safeInsertMoveTarget(
-            fromIndex: fromIdx,
-            desiredIndex: i,
-            playlistLength: liveLen,
-          );
-          if (moveTarget != null) {
-            await _player.move(fromIdx, moveTarget);
+          var trailingSteps = len;
+          while (trailingSteps-- > 0) {
+            final pl = _player.state.playlist;
+            final removeIdx = nextTrailingRemoveIndex(
+              playlistLength: pl.medias.length,
+              activeIndex: pl.index,
+            );
+            if (removeIdx == null) break;
+            await _player.remove(removeIdx);
           }
+
+          var leadingSteps = len;
+          while (leadingSteps-- > 0) {
+            final pl = _player.state.playlist;
+            final removeIdx = nextLeadingRemoveIndex(
+              playlistLength: pl.medias.length,
+              activeIndex: pl.index,
+            );
+            if (removeIdx == null) break;
+            await _player.remove(removeIdx);
+          }
+
+          for (var i = 0; i < safeNextIdx; i++) {
+            await _player.add(_toMedia(nextSources[i]));
+            final liveLen = _player.state.playlist.medias.length;
+            final fromIdx = liveLen - 1;
+            final moveTarget = safeInsertMoveTarget(
+              fromIndex: fromIdx,
+              desiredIndex: i,
+              playlistLength: liveLen,
+            );
+            if (moveTarget != null) {
+              await _player.move(fromIdx, moveTarget);
+            }
+          }
+          for (var i = safeNextIdx + 1; i < nextSources.length; i++) {
+            await _player.add(_toMedia(nextSources[i]));
+          }
+        } finally {
+          _syncActiveOffset(
+            uid: nextSources[safeNextIdx].uid,
+            index: safeNextIdx,
+            force: true,
+          );
         }
-        for (var i = safeNextIdx + 1; i < nextSources.length; i++) {
-          await _player.add(_toMedia(nextSources[i]));
-        }
-      } finally {
-        _syncActiveOffset(
-          uid: nextSources[safeNextIdx].uid,
-          index: safeNextIdx,
-          force: true,
-        );
-      }
-    });
+      }),
+    );
   }
 
   @override
@@ -1345,82 +1459,59 @@ class MediaKitPlayerService implements PlayerService {
     Duration? handoffAt,
     bool play = true,
     bool Function()? isCancelled,
-  }) {
-    return _runPlaylistMutation(() async {
-      if (_injectedPlayer || sources.isEmpty || isCancelled?.call() == true) {
-        return false;
+  }) async {
+    if (_injectedPlayer || sources.isEmpty || isCancelled?.call() == true) {
+      return false;
+    }
+    final safeIdx = initialIndex.clamp(0, sources.length - 1);
+    _logInfo(
+      '[media_kit] Handoff started '
+      '(index=$safeIdx/${sources.length}, pos=${streamPosition.inSeconds}s)',
+    );
+    final standby = _initAndCreatePlayer(null);
+    try {
+      await _networkConfigFuture;
+      await _configureNetworkProperties(standby);
+      await standby.setVolume(0.0);
+      await standby.setPlaylistMode(_toPlaylistMode(_repeatMode));
+      if ((_playbackSpeed - 1.0).abs() > 0.001) {
+        await standby.setRate(_playbackSpeed);
       }
-      final safeIdx = initialIndex.clamp(0, sources.length - 1);
-      _logInfo(
-        '[media_kit] Handoff started '
-        '(index=$safeIdx/${sources.length}, pos=${streamPosition.inSeconds}s)',
+      await _applyReplayGainPropertiesOnly(
+        standby,
+        index: safeIdx,
+        sourcesOverride: sources,
       );
-      final standby = _initAndCreatePlayer(null);
-      try {
-        await _networkConfigFuture;
-        await _configureNetworkProperties(standby);
-        await standby.setVolume(0.0);
-        await standby.setPlaylistMode(_toPlaylistMode(_repeatMode));
-        if ((_playbackSpeed - 1.0).abs() > 0.001) {
-          await standby.setRate(_playbackSpeed);
-        }
-        await _applyReplayGainPropertiesOnly(
-          standby,
-          index: safeIdx,
-          sourcesOverride: sources,
-        );
-        await _setPlayerProperty(
-          standby,
-          'gapless-audio',
-          _gaplessEnabled ? 'yes' : 'no',
-        );
-        if (_selectedAudioDeviceId != AudioOutputDevice.auto.id) {
-          final device = _findAudioDevice(_selectedAudioDeviceId, standby);
-          await standby.setAudioDevice(device);
-        }
-        if (_visualizerEnabled) {
-          await _setPlayerProperty(standby, 'audio-buffer', '0.045');
-        }
-        if (_visualizerEnabled || _equalizerConfig.isActive) {
-          await _applyAudioFilters(standby);
-        }
-        final playlist = Playlist(
-          sources.map(_toMedia).toList(growable: false),
-          index: safeIdx,
-        );
-        if (kIsWeb) {
-          await _prepareWebMediaElements(standby);
-        }
-        await standby
-            .open(playlist, play: false)
-            .timeout(const Duration(seconds: 15));
+      await _setPlayerProperty(
+        standby,
+        'gapless-audio',
+        _gaplessEnabled ? 'yes' : 'no',
+      );
+      if (_selectedAudioDeviceId != AudioOutputDevice.auto.id) {
+        final device = _findAudioDevice(_selectedAudioDeviceId, standby);
+        await standby.setAudioDevice(device);
+      }
+      final playlist = Playlist(
+        sources.map(_toMedia).toList(growable: false),
+        index: safeIdx,
+      );
+      if (kIsWeb) {
+        await _prepareWebMediaElements(standby);
+      }
+      await standby
+          .open(playlist, play: false)
+          .timeout(const Duration(seconds: 15));
 
-        if (streamPosition > Duration.zero) {
-          if (standby.state.duration <= Duration.zero) {
-            await standby.stream.duration
-                .firstWhere(
-                  (d) => d > Duration.zero || isCancelled?.call() == true,
-                )
-                .timeout(
-                  const Duration(seconds: 15),
-                  onTimeout: () => standby.state.duration,
-                );
-          }
-          if (standby.state.buffering && isCancelled?.call() != true) {
-            await standby.stream.buffering
-                .firstWhere((b) => !b || isCancelled?.call() == true)
-                .timeout(const Duration(seconds: 15), onTimeout: () => false);
-          }
-          if (isCancelled?.call() == true) {
-            _logWarn(
-              '[media_kit] Handoff cancelled before seek (index=$safeIdx)',
-            );
-            await standby.dispose();
-            return false;
-          }
-          await standby
-              .seek(streamPosition)
-              .timeout(const Duration(seconds: 10));
+      if (streamPosition > Duration.zero) {
+        if (standby.state.duration <= Duration.zero) {
+          await standby.stream.duration
+              .firstWhere(
+                (d) => d > Duration.zero || isCancelled?.call() == true,
+              )
+              .timeout(
+                const Duration(seconds: 15),
+                onTimeout: () => standby.state.duration,
+              );
         }
         if (standby.state.buffering && isCancelled?.call() != true) {
           await standby.stream.buffering
@@ -1428,38 +1519,58 @@ class MediaKitPlayerService implements PlayerService {
               .timeout(const Duration(seconds: 15), onTimeout: () => false);
         }
         if (isCancelled?.call() == true) {
-          _logWarn('[media_kit] Handoff cancelled before swap (index=$safeIdx)');
+          _logWarn(
+            '[media_kit] Handoff cancelled before seek (index=$safeIdx)',
+          );
           await standby.dispose();
           return false;
         }
+        await standby
+            .seek(streamPosition)
+            .timeout(const Duration(seconds: 10));
+      }
+      if (standby.state.buffering && isCancelled?.call() != true) {
+        await standby.stream.buffering
+            .firstWhere((b) => !b || isCancelled?.call() == true)
+            .timeout(const Duration(seconds: 15), onTimeout: () => false);
+      }
+      if (isCancelled?.call() == true) {
+        _logWarn('[media_kit] Handoff cancelled before swap (index=$safeIdx)');
+        await standby.dispose();
+        return false;
+      }
 
-        if (handoffAt != null && play && _player.state.playing) {
-          final targetMargin = handoffAt - const Duration(milliseconds: 45);
-          if (position < targetMargin) {
-            final waitLimit =
-                (handoffAt - position) + const Duration(milliseconds: 900);
-            await positionStream
-                .firstWhere(
-                  (p) =>
-                      p >= targetMargin ||
-                      !_player.state.playing ||
-                      isCancelled?.call() == true,
-                )
-                .timeout(waitLimit, onTimeout: () => position);
-          } else if (sources[safeIdx].startOffset == Duration.zero) {
-            final drift = position - streamPosition;
-            if (drift > const Duration(milliseconds: 350)) {
-              await standby.seek(position);
-            }
+      if (handoffAt != null && play && _player.state.playing) {
+        final targetMargin = handoffAt - const Duration(milliseconds: 45);
+        if (position < targetMargin) {
+          final waitLimit =
+              (handoffAt - position) + const Duration(milliseconds: 900);
+          await positionStream
+              .firstWhere(
+                (p) =>
+                    p >= targetMargin ||
+                    !_player.state.playing ||
+                    isCancelled?.call() == true,
+              )
+              .timeout(waitLimit, onTimeout: () => position);
+        } else if (sources[safeIdx].startOffset == Duration.zero) {
+          final drift = position - streamPosition;
+          if (drift > const Duration(milliseconds: 350)) {
+            await standby.seek(position);
           }
         }
+      }
 
+      if (isCancelled?.call() == true) {
+        _logWarn('[media_kit] Handoff cancelled after wait (index=$safeIdx)');
+        await standby.dispose();
+        return false;
+      }
+
+      final swapped = await _runPlaylistMutation(() async {
         if (isCancelled?.call() == true) {
-          _logWarn('[media_kit] Handoff cancelled after wait (index=$safeIdx)');
-          await standby.dispose();
           return false;
         }
-
         final activeStillPlaying = play && _player.state.playing;
         final oldPlayer = _player;
 
@@ -1507,24 +1618,33 @@ class MediaKitPlayerService implements PlayerService {
               }),
         );
         return true;
-      } catch (e) {
-        _logWarn('[media_kit] Handoff failed: $e');
-        unawaited(
-          standby.dispose().catchError((Object disposeErr) {
-            // Ignore teardown error from aborted standby player.
-            _logWarn('[media_kit] Standby dispose failed: $disposeErr');
-          }),
-        );
+      });
+      if (!swapped) {
+        _logWarn('[media_kit] Handoff cancelled at swap (index=$safeIdx)');
+        await standby.dispose();
         return false;
       }
-    });
+      return true;
+    } catch (e) {
+      _logWarn('[media_kit] Handoff failed: $e');
+      unawaited(
+        standby.dispose().catchError((Object disposeErr) {
+          // Ignore teardown error from aborted standby player.
+          _logWarn('[media_kit] Standby dispose failed: $disposeErr');
+        }),
+      );
+      return false;
+    }
   }
 
   @override
   Future<void> jumpToIndex(int index, {bool? play}) {
+    final myGen = ++_jumpGen;
     return _runPlaylistMutation(() async {
+      if (myGen != _jumpGen) return;
       final medias = _player.state.playlist.medias;
       if (index < 0 || index >= medias.length) return;
+      final prevPos = _lastEmittedPosition ?? _player.state.position;
       _stopPositionInterpTimer();
       _awaitingTrackLoad = true;
       _emitBufferingState();
@@ -1532,8 +1652,18 @@ class MediaKitPlayerService implements PlayerService {
       _lastEmittedPosition = null;
       _lastLoggedPlaylistIndex = index;
       _lastLoggedPlaylistUid = medias[index].extras?['uid'] as String?;
-      await _applyReplayGainAndVolume(index: index);
+      final targetOffset =
+          index < _sources.length ? _sources[index].startOffset : Duration.zero;
+      if (targetOffset == Duration.zero &&
+          prevPos >= const Duration(seconds: 2)) {
+        _awaitingTrackPosReset = true;
+        _trackPosResetStartedAt = DateTime.now();
+      } else {
+        _awaitingTrackPosReset = false;
+        _trackPosResetStartedAt = null;
+      }
       await _player.jump(index);
+      unawaited(_applyReplayGainAndVolume(index: index));
       if (play == true && !_player.state.playing) {
         await _player.play();
       } else if (play == false && _player.state.playing) {
@@ -1551,11 +1681,14 @@ class MediaKitPlayerService implements PlayerService {
 
   @override
   Future<void> stop() {
+    ++_jumpGen;
     return _runPlaylistMutation(() async {
       _stopPositionInterpTimer();
       _playing = false;
       _buffering = false;
       _awaitingTrackLoad = false;
+      _awaitingTrackPosReset = false;
+      _trackPosResetStartedAt = null;
       _emitBufferingState();
       _pendingSeek = true;
       _positionAnchor = Duration.zero;
@@ -1571,6 +1704,8 @@ class MediaKitPlayerService implements PlayerService {
 
   @override
   Future<void> seek(Duration position) async {
+    _awaitingTrackPosReset = false;
+    _trackPosResetStartedAt = null;
     _pendingSeek = true;
     final targetPos = position.isNegative ? Duration.zero : position;
     _anchorPosition(targetPos, resetLastEmitted: true);
@@ -1590,12 +1725,16 @@ class MediaKitPlayerService implements PlayerService {
   @override
   Future<void> setVolume(double volume01) {
     _userVolume = volume01.clamp(0.0, 1.0);
-    return _applyReplayGainAndVolume();
+    return _applyVolumeOnly();
   }
 
   @override
   Future<void> setRepeatMode(RepeatMode mode) {
     _repeatMode = mode;
+    if (_lastSentRepeatMode == mode) {
+      return Future<void>.value();
+    }
+    _lastSentRepeatMode = mode;
     return _player.setPlaylistMode(_toPlaylistMode(mode));
   }
 
@@ -1614,12 +1753,14 @@ class MediaKitPlayerService implements PlayerService {
     'network-timeout': '15',
     'cache': 'yes',
     'cache-on-disk': 'no',
-    'demuxer-readahead-secs': '30',
-    'demuxer-max-bytes': '32MiB',
-    'demuxer-max-back-bytes': '16MiB',
+    'demuxer-readahead-secs': '120',
+    'demuxer-max-bytes': '128MiB',
+    'demuxer-max-back-bytes': '64MiB',
     'cache-pause-initial': 'no',
     'cache-pause-wait': '0.5',
+    'audio-buffer': '0.1',
     'audio-display': 'no',
+    'gapless-audio': gaplessEnabled ? 'yes' : 'no',
     'prefetch-playlist': resolvePrefetchPlaylistValue(
       gaplessEnabled: gaplessEnabled,
       isLinux: isLinux,
@@ -1635,6 +1776,9 @@ class MediaKitPlayerService implements PlayerService {
     );
     for (final entry in props.entries) {
       await _setPlayerProperty(target, entry.key, entry.value);
+    }
+    if (!kIsWeb) {
+      await _applyAudioFilters(target);
     }
   }
 
@@ -1684,7 +1828,7 @@ class MediaKitPlayerService implements PlayerService {
   Future<void> _applyAudioFilters(Player target) {
     final chain = buildMpvAudioFilterChain(
       equalizer: _equalizerConfig,
-      visualizerFilter: _visualizerEnabled ? _activeVisualizerFilter : null,
+      visualizerFilter: !kIsWeb ? _activeVisualizerFilter : null,
     );
     return _setPlayerProperty(target, 'af', chain);
   }
@@ -1714,11 +1858,13 @@ class MediaKitPlayerService implements PlayerService {
   @override
   Future<void> setCrossfadeMultiplier(double multiplier) {
     final next = multiplier.isFinite ? multiplier.clamp(0.0, 1.0) : 1.0;
-    if ((next - _crossfadeMultiplier).abs() < 0.001) {
+    if ((next - _crossfadeMultiplier).abs() < 0.001 &&
+        next != 0.0 &&
+        next != 1.0) {
       return Future.value();
     }
     _crossfadeMultiplier = next;
-    return _applyReplayGainAndVolume();
+    return _applyVolumeOnly();
   }
 
   @override
@@ -1742,14 +1888,9 @@ class MediaKitPlayerService implements PlayerService {
     }
     if (_visualizerEnabled == enabled) return;
     _visualizerEnabled = enabled;
-    await _setPlayerProperty(_player, 'audio-buffer', enabled ? '0.045' : '0.2');
-    if (_visualizerEnabled != enabled) return;
     if (enabled) {
-      _activeVisualizerFilter = _multiBandFilter;
       _emptyVisualizerPolls = 0;
       _visualizerEnvelope.reset();
-      await _applyAudioFilters(_player);
-      if (!_visualizerEnabled) return;
       if (_player.state.playing) {
         _startVisualizerTimer();
       } else if (!_visualizerController.isClosed) {
@@ -1758,7 +1899,6 @@ class MediaKitPlayerService implements PlayerService {
     } else {
       _stopVisualizerTimer();
       _visualizerEnvelope.reset();
-      await _applyAudioFilters(_player);
       if (!_visualizerController.isClosed) {
         _visualizerController.add(_zeroVisualizerBands);
       }
@@ -2142,6 +2282,28 @@ class MediaKitPlayerService implements PlayerService {
           ? 'album'
           : 'track';
 
+  Future<void> _setCachedReplayGainProperty(
+    Player player,
+    String key,
+    String value,
+  ) async {
+    final isActive = identical(player, _player);
+    if (isActive) {
+      switch (key) {
+        case 'replaygain':
+          if (_lastSentReplayGain == value) return;
+          _lastSentReplayGain = value;
+        case 'volume-gain':
+          if (_lastSentVolumeGain == value) return;
+          _lastSentVolumeGain = value;
+        case 'replaygain-preamp':
+          if (_lastSentReplayGainPreAmp == value) return;
+          _lastSentReplayGainPreAmp = value;
+      }
+    }
+    await _setPlayerProperty(player, key, value);
+  }
+
   Future<void> _applyReplayGainPropertiesOnly(
     Player player, {
     int? index,
@@ -2152,63 +2314,14 @@ class MediaKitPlayerService implements PlayerService {
     final track = (idx >= 0 && idx < srcs.length) ? srcs[idx].track : null;
 
     if (_replayGainMode == ReplayGainMode.off) {
-      await _setPlayerProperty(player, 'replaygain', 'no');
+      await _setCachedReplayGainProperty(player, 'replaygain', 'no');
       if (!kIsWeb) {
-        await _setPlayerProperty(player, 'volume-gain', '0');
+        await _setCachedReplayGainProperty(player, 'volume-gain', '0');
       }
       return;
     }
     if (track != null && track.replayGain.hasAny) {
-      await _setPlayerProperty(player, 'replaygain', 'no');
-      if (!kIsWeb) {
-        final effectiveDb = computeReplayGainDb(
-          track.replayGain,
-          _replayGainMode,
-          preferAlbum: _preferAlbumReplayGain,
-          preAmpDb: _replayGainPreAmpDb,
-        );
-        await _setPlayerProperty(
-          player,
-          'volume-gain',
-          effectiveDb.toStringAsFixed(2),
-        );
-      }
-      return;
-    }
-    if (!kIsWeb) {
-      await _setPlayerProperty(player, 'volume-gain', '0');
-    }
-    await _setPlayerProperty(player, 'replaygain', _nativeReplayGainMode);
-    await _setPlayerProperty(
-      player,
-      'replaygain-preamp',
-      _replayGainPreAmpDb.toStringAsFixed(1),
-    );
-  }
-
-  Future<void> _applyReplayGainAndVolume({
-    Player? target,
-    int? index,
-    List<PlaybackTrackSource>? sourcesOverride,
-  }) async {
-    final player = target ?? _player;
-    final srcs = sourcesOverride ?? _sources;
-    final idx = index ?? player.state.playlist.index;
-    final track = (idx >= 0 && idx < srcs.length) ? srcs[idx].track : null;
-
-    if (_replayGainMode == ReplayGainMode.off) {
-      await _setPlayerProperty(player, 'replaygain', 'no');
-      if (!kIsWeb) {
-        await _setPlayerProperty(player, 'volume-gain', '0');
-      }
-      await player.setVolume(
-        (_userVolume * _crossfadeMultiplier * 100.0).clamp(0.0, 100.0),
-      );
-      return;
-    }
-
-    if (track != null && track.replayGain.hasAny) {
-      await _setPlayerProperty(player, 'replaygain', 'no');
+      await _setCachedReplayGainProperty(player, 'replaygain', 'no');
       if (!kIsWeb) {
         // libmpv's `volume` property uses a cubic curve `(v/100)^3`, which
         // would triple every negative ReplayGain dB if multiplied into volume.
@@ -2219,41 +2332,86 @@ class MediaKitPlayerService implements PlayerService {
           preferAlbum: _preferAlbumReplayGain,
           preAmpDb: _replayGainPreAmpDb,
         );
-        await _setPlayerProperty(
+        await _setCachedReplayGainProperty(
           player,
           'volume-gain',
           effectiveDb.toStringAsFixed(2),
         );
-        await player.setVolume(
-          (_userVolume * _crossfadeMultiplier * 100.0).clamp(0.0, 100.0),
-        );
-      } else {
-        final rgScale = computeReplayGainScale(
-          track.replayGain,
-          _replayGainMode,
-          preferAlbum: _preferAlbumReplayGain,
-          preAmpDb: _replayGainPreAmpDb,
-          maxScale: 2.0,
-        );
-        final effectiveVol =
-            (_userVolume * _crossfadeMultiplier * 100.0 * rgScale)
-                .clamp(0.0, 100.0);
-        await player.setVolume(effectiveVol);
       }
       return;
     }
-
     if (!kIsWeb) {
-      await _setPlayerProperty(player, 'volume-gain', '0');
+      await _setCachedReplayGainProperty(player, 'volume-gain', '0');
     }
-    await _setPlayerProperty(player, 'replaygain', _nativeReplayGainMode);
-    await _setPlayerProperty(
+    await _setCachedReplayGainProperty(
+      player,
+      'replaygain',
+      _nativeReplayGainMode,
+    );
+    await _setCachedReplayGainProperty(
       player,
       'replaygain-preamp',
       _replayGainPreAmpDb.toStringAsFixed(1),
     );
-    await player.setVolume(
-      (_userVolume * _crossfadeMultiplier * 100.0).clamp(0.0, 100.0),
+  }
+
+  Future<void> _applyVolumeOnly({
+    Player? target,
+    int? index,
+    List<PlaybackTrackSource>? sourcesOverride,
+  }) async {
+    final player = target ?? _player;
+    final isActive = identical(player, _player);
+    final double vol;
+    if (!kIsWeb) {
+      vol = desktopVolumeForCrossfade(_userVolume, _crossfadeMultiplier);
+    } else {
+      final srcs = sourcesOverride ?? _sources;
+      final idx = index ?? player.state.playlist.index;
+      final track = (idx >= 0 && idx < srcs.length) ? srcs[idx].track : null;
+      final rgScale =
+          (_replayGainMode != ReplayGainMode.off &&
+                  track != null &&
+                  track.replayGain.hasAny)
+              ? computeReplayGainScale(
+                  track.replayGain,
+                  _replayGainMode,
+                  preferAlbum: _preferAlbumReplayGain,
+                  preAmpDb: _replayGainPreAmpDb,
+                  maxScale: 2.0,
+                )
+              : 1.0;
+      vol = (_userVolume * _crossfadeMultiplier * 100.0 * rgScale)
+          .clamp(0.0, 100.0);
+    }
+    if (isActive &&
+        _lastSentVolume != null &&
+        (vol - _lastSentVolume!).abs() < 0.01 &&
+        !(vol == 0.0 && _lastSentVolume != 0.0) &&
+        !(vol == 100.0 && _lastSentVolume != 100.0)) {
+      return;
+    }
+    if (isActive) {
+      _lastSentVolume = vol;
+    }
+    await player.setVolume(vol);
+  }
+
+  Future<void> _applyReplayGainAndVolume({
+    Player? target,
+    int? index,
+    List<PlaybackTrackSource>? sourcesOverride,
+  }) async {
+    final player = target ?? _player;
+    await _applyReplayGainPropertiesOnly(
+      player,
+      index: index,
+      sourcesOverride: sourcesOverride,
+    );
+    await _applyVolumeOnly(
+      target: player,
+      index: index,
+      sourcesOverride: sourcesOverride,
     );
   }
 
@@ -2284,11 +2442,20 @@ class MediaKitPlayerService implements PlayerService {
       gaplessEnabled: enabled,
       isLinux: !kIsWeb && Platform.isLinux,
     );
+    final gaplessChanged = _lastSentGapless != enabled;
+    final prefetchChanged = _lastSentPrefetch != prefetchVal;
+    if (!gaplessChanged && !prefetchChanged) return;
     _logInfo(
       '[media_kit] Gapless property -> $val (prefetch-playlist=$prefetchVal)',
     );
-    await _setPlayerProperty(_player, 'gapless-audio', val);
-    await _setPlayerProperty(_player, 'prefetch-playlist', prefetchVal);
+    if (gaplessChanged) {
+      _lastSentGapless = enabled;
+      await _setPlayerProperty(_player, 'gapless-audio', val);
+    }
+    if (prefetchChanged) {
+      _lastSentPrefetch = prefetchVal;
+      await _setPlayerProperty(_player, 'prefetch-playlist', prefetchVal);
+    }
   }
 
   @override
@@ -2305,9 +2472,9 @@ class MediaKitPlayerService implements PlayerService {
     _stopPositionInterpTimer();
     _stopVisualizerTimer();
     _webVisualizer.dispose();
-    if (_visualizerEnabled || _equalizerConfig.isActive) {
-      _visualizerEnabled = false;
-      _equalizerConfig = const EqualizerConfig.flat();
+    _visualizerEnabled = false;
+    _equalizerConfig = const EqualizerConfig.flat();
+    if (!kIsWeb) {
       await _setPlayerProperty(_player, 'af', '');
     }
     for (final s in _subs) {

@@ -81,12 +81,10 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
   Future<void> _playAlbum(Album album) async {
     var tracks = album.songs;
     if (tracks.isEmpty) {
-      final client = ref.read(subsonicClientProvider);
-      if (client == null) return;
       try {
-        final full = await client.getAlbum(album.id);
+        final bundle = await ref.read(albumDetailProvider(album.id).future);
         if (!mounted) return;
-        tracks = full.songs;
+        tracks = bundle.album.songs;
       } catch (e) {
         if (mounted) {
           ScaffoldMessenger.of(context).showSnackBar(

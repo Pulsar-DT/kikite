@@ -157,14 +157,17 @@ class _DiskCachedCoverImageState extends State<_DiskCachedCoverImage> {
   @override
   void didUpdateWidget(covariant _DiskCachedCoverImage oldWidget) {
     super.didUpdateWidget(oldWidget);
+    final urlChanged =
+        CoverDiskCache.canonicalizeCoverUrl(oldWidget.uri.toString()) !=
+        CoverDiskCache.canonicalizeCoverUrl(widget.uri.toString());
     if (oldWidget.cache != widget.cache ||
         oldWidget.bucketPx != widget.bucketPx ||
-        oldWidget.uri.toString() != widget.uri.toString()) {
-      _syncOrLoad();
+        urlChanged) {
+      _syncOrLoad(clearOnMiss: urlChanged || oldWidget.cache != widget.cache);
     }
   }
 
-  void _syncOrLoad() {
+  void _syncOrLoad({bool clearOnMiss = true}) {
     final url = widget.uri.toString();
     final cachedPath = widget.cache.getCachedPathSync(url, widget.bucketPx);
     if (cachedPath != null) {
@@ -173,7 +176,9 @@ class _DiskCachedCoverImageState extends State<_DiskCachedCoverImage> {
       unawaited(widget.cache.touch(url, widget.bucketPx));
       return;
     }
-    _resolvedPath = null;
+    if (clearOnMiss) {
+      _resolvedPath = null;
+    }
     final gen = ++_loadGen;
     unawaited(_fetch(gen, widget.uri, widget.bucketPx));
   }

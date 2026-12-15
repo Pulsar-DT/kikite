@@ -10,6 +10,7 @@ import '../../app/providers.dart';
 import '../../core/api/subsonic_auth.dart';
 import '../../core/api/subsonic_models.dart';
 import '../../core/audio/playback_helpers.dart';
+import '../../core/cache/server_cache.dart';
 import '../../core/downloads/download_storage.dart';
 import '../../core/mix/mix_engine.dart';
 import '../../core/theme/display_topology.dart';
@@ -57,19 +58,34 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
 
     final uri = buildCoverArtUri(srv, coverId, size: 128);
     if (uri == null) return;
-    unawaited(
-      extractor
-          .extract(
-            key,
-            NetworkImage(uri.toString()),
-            imageUrl: uri.toString(),
-          )
-          .then((palette) {
-            if (mounted && palette != null && _lastHeroCoverKey == key) {
-              ref.read(ambiencePaletteProvider.notifier).setPalette(palette);
-            }
-          }),
-    );
+    final diskCache = ref.read(coverDiskCacheProvider);
+    final url = uri.toString();
+    unawaited(() async {
+      ImageProvider<Object> provider;
+      final localPath = ref.read(downloadsProvider).localCoverPathFor(coverId);
+      final dlProvider = localPath != null
+          ? DownloadStorage.localImageProvider(localPath)
+          : null;
+      if (dlProvider != null) {
+        provider = dlProvider;
+      } else if (diskCache.isSupported) {
+        final cachedPath =
+            diskCache.getCachedPathSync(url, 256) ??
+            await diskCache.getOrFetch(uri, 256);
+        provider =
+            (cachedPath != null
+                ? DownloadStorage.localImageProvider(cachedPath)
+                : null) ??
+            NetworkImage(url);
+      } else {
+        provider = NetworkImage(url);
+      }
+      if (!mounted || _lastHeroCoverKey != key) return;
+      final palette = await extractor.extract(key, provider, imageUrl: url);
+      if (mounted && palette != null && _lastHeroCoverKey == key) {
+        ref.read(ambiencePaletteProvider.notifier).setPalette(palette);
+      }
+    }());
   }
 
   @override
@@ -491,21 +507,30 @@ class _HeroBannerState extends ConsumerState<_HeroBanner> {
           _prefetchedAmbienceKeys.add(ambienceKey)) {
         final uri = buildCoverArtUri(srv, coverId, size: 128);
         if (uri != null) {
+          final url = uri.toString();
           final localPath = ref
               .read(downloadsProvider)
               .localCoverPathFor(coverId);
-          final provider =
-              (localPath != null
-                  ? DownloadStorage.localImageProvider(localPath)
-                  : null) ??
-              NetworkImage(uri.toString());
-          unawaited(
-            extractor.extract(
+          final diskCache = ref.read(coverDiskCacheProvider);
+          unawaited(() async {
+            ImageProvider<Object>? provider = localPath != null
+                ? DownloadStorage.localImageProvider(localPath)
+                : null;
+            if (provider == null && diskCache.isSupported) {
+              final cachedPath =
+                  diskCache.getCachedPathSync(url, 256) ??
+                  await diskCache.getOrFetch(uri, 256);
+              if (cachedPath != null) {
+                provider = DownloadStorage.localImageProvider(cachedPath);
+              }
+            }
+            if (!mounted) return;
+            await extractor.extract(
               ambienceKey,
-              provider,
-              imageUrl: uri.toString(),
-            ),
-          );
+              provider ?? NetworkImage(url),
+              imageUrl: url,
+            );
+          }());
         }
       }
     }
@@ -2082,9 +2107,21 @@ class _QuickMixBuilderSheetState extends ConsumerState<_QuickMixBuilderSheet> {
   }
 
   Future<void> _loadGenres() async {
+    final srv = ref.read(activeServerProvider);
     final client = ref.read(subsonicClientProvider);
-    if (client == null) {
+    if (srv == null || client == null) {
       if (mounted) setState(() => _loadingGenres = false);
+      return;
+    }
+    final cache = ref.read(serverCacheProvider);
+    final cachedGenres = cache.get<List<String>>(srv.id, 'genres');
+    if (cachedGenres != null) {
+      if (mounted) {
+        setState(() {
+          _serverGenres = cachedGenres;
+          _loadingGenres = false;
+        });
+      }
       return;
     }
     try {
@@ -2103,9 +2140,11 @@ class _QuickMixBuilderSheetState extends ConsumerState<_QuickMixBuilderSheet> {
         }
       }
       entries.sort((a, b) => b.$2.compareTo(a.$2));
+      final topGenres = [for (final e in entries.take(12)) e.$1];
+      cache.set(srv.id, 'genres', topGenres, ttl: ServerCache.metadataTtl);
       if (!mounted) return;
       setState(() {
-        _serverGenres = [for (final e in entries.take(12)) e.$1];
+        _serverGenres = topGenres;
         _loadingGenres = false;
       });
     } catch (_) {

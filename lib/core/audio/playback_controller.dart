@@ -136,6 +136,10 @@ class PlaybackController {
     this._getLocalAudioPath,
     this._getLocalCoverPath,
     this._prefetchCoverArt,
+    this._precacheCoverImage,
+    this._getCachedAudioPath,
+    this._prefetchAudioStream,
+    this._prefetchLyrics,
     this._onLocalTrackPlayed,
     this._getPublicStreamUrl,
     CastController? castController,
@@ -212,6 +216,22 @@ class PlaybackController {
   final String? Function(String trackId)? _getLocalAudioPath;
   final String? Function(Track track)? _getLocalCoverPath;
   final Future<void> Function(Uri uri, int sizeBucket)? _prefetchCoverArt;
+  final Future<void> Function(String localFilePath)? _precacheCoverImage;
+  final String? Function(
+    String serverId,
+    String trackId,
+    String format,
+    int maxBitRate,
+  )? _getCachedAudioPath;
+  final Future<String?> Function(
+    String serverId,
+    String trackId,
+    String format,
+    int maxBitRate,
+    Uri uri,
+    String fileExtension,
+  )? _prefetchAudioStream;
+  final Future<void> Function(Track track)? _prefetchLyrics;
   final void Function(String trackId)? _onLocalTrackPlayed;
   final String? Function(Track track)? _getPublicStreamUrl;
   final CastController? _cast;
@@ -291,9 +311,35 @@ class PlaybackController {
   double _crossfadeMultiplier = 1.0;
   double _sleepFadeMultiplier = 1.0;
   double _lastAppliedVolumeMultiplier = 1.0;
+  Timer? _crossfadeRampTimer;
+  DateTime? _crossfadeAnchorAt;
+  Duration _crossfadeAnchorPos = Duration.zero;
+  DateTime? _autoAdvanceAt;
+  Duration _autoAdvancePrevPos = Duration.zero;
+  DateTime? _lastRepeatOneWrapAt;
+  String? _lastPreloadedWebUid;
   int get crossfadeSeconds => _crossfadeEngine.crossfadeSeconds;
   Future<void> setCrossfadeSeconds(int seconds) async {
     _crossfadeMultiplier = _crossfadeEngine.setCrossfadeSeconds(seconds);
+    if (seconds > 0) {
+      _crossfadeMultiplier = _crossfadeEngine.computeMultiplier(
+        position: _state.position,
+        duration: _state.duration,
+        allowFadeOut: _hasNextTrackForCrossfade(),
+      );
+      if ((_crossfadeEngine.isFadingIn || _crossfadeEngine.isFadingOut) &&
+          _state.playing &&
+          !_state.buffering &&
+          !_isCasting) {
+        _crossfadeAnchorPos = _state.position;
+        _crossfadeAnchorAt = DateTime.now();
+        _ensureCrossfadeRampTimer();
+      } else {
+        _stopCrossfadeRampTimer();
+      }
+    } else {
+      _stopCrossfadeRampTimer();
+    }
     await _syncEffectiveVolumeMultiplierAsync();
   }
 
@@ -365,6 +411,9 @@ class PlaybackController {
   final Map<String, ResolvedQuality> _resolvedQualityByUid = {};
   final Set<String> _preResolvedNextUids = {};
   final Set<String> _offsetSourceUids = {};
+  final Set<String> _cachedAudioUids = {};
+  final Set<String> _prefetchedLyricsTrackIds = {};
+  Timer? _audioPrefetchTimer;
 
   int _suppressIndexSyncDepth = 0;
   String? _pendingJumpTargetUid;
@@ -638,6 +687,7 @@ class PlaybackController {
           _ensurePeriodicQueueSync();
           _syncStallWatchdog();
         } else {
+          _stopCrossfadeRampTimer();
           _cancelPeriodicQueueSync();
           _cancelStallWatchdog();
           if (_queueDirtyForServerSync || _state.queue.items.isNotEmpty) {
@@ -650,6 +700,9 @@ class PlaybackController {
     _subs.add(
       _player.bufferingStream.listen((buffering) {
         if (_isCasting || _isRemoteSessionControlling) return;
+        if (buffering) {
+          _stopCrossfadeRampTimer();
+        }
         _emit(_state.copyWith(buffering: buffering));
         _syncStallWatchdog();
       }),
@@ -661,11 +714,19 @@ class PlaybackController {
         final trackDur = _state.currentTrack != null
             ? _trackDuration(_state.currentTrack!)
             : Duration.zero;
-        final effectiveDur =
-            ((_activeStartOffset > Duration.zero || _isCurrentTrackTranscoded()) &&
-                    trackDur > Duration.zero)
-                ? trackDur
-                : (dur > Duration.zero ? dur : trackDur);
+        final Duration effectiveDur;
+        if (_activeStartOffset > Duration.zero && trackDur > Duration.zero) {
+          effectiveDur = trackDur;
+        } else if (_activeStartOffset == Duration.zero &&
+            dur > Duration.zero &&
+            (trackDur == Duration.zero ||
+                (dur - trackDur).abs() <= const Duration(seconds: 5))) {
+          effectiveDur = dur;
+        } else if (_isCurrentTrackTranscoded() && trackDur > Duration.zero) {
+          effectiveDur = trackDur;
+        } else {
+          effectiveDur = dur > Duration.zero ? dur : trackDur;
+        }
         if (effectiveDur > Duration.zero) {
           _scrobbleTracker.updateDuration(effectiveDur);
           final pending = _pendingResumePos;
@@ -712,6 +773,16 @@ class PlaybackController {
             _reanchoringSeek ||
             _recoveringError) {
           return;
+        }
+        if (_autoAdvanceAt != null) {
+          if (DateTime.now().difference(_autoAdvanceAt!) <
+                  const Duration(milliseconds: 1200) &&
+              _autoAdvancePrevPos > const Duration(seconds: 4) &&
+              pos >= const Duration(seconds: 3) &&
+              (pos - _autoAdvancePrevPos).abs() < const Duration(seconds: 3)) {
+            return;
+          }
+          _autoAdvanceAt = null;
         }
         final seekTarget = _pendingSeekTarget;
         if (seekTarget != null) {
@@ -769,6 +840,26 @@ class PlaybackController {
           unawaited(_handleSeekBeforeOffset(Duration.zero));
           return;
         }
+        if (_state.queue.repeatMode == RepeatMode.one &&
+            _state.playing &&
+            _state.duration > const Duration(seconds: 4) &&
+            _pendingSeekTarget == null &&
+            !_directSeekInFlight &&
+            prevPos >= _state.duration - const Duration(seconds: 3) &&
+            pos < const Duration(seconds: 2)) {
+          final now = DateTime.now();
+          final debounced = _lastRepeatOneWrapAt != null &&
+              now.difference(_lastRepeatOneWrapAt!) <
+                  const Duration(seconds: 2);
+          if (!debounced && _state.currentTrack != null) {
+            _lastRepeatOneWrapAt = now;
+            _applyCrossfadeMultiplier(_crossfadeEngine.onTrackAutoAdvanced());
+            _scrobbleTracker.startTrack(
+              _state.currentTrack!.id,
+              _trackDuration(_state.currentTrack!),
+            );
+          }
+        }
         _emit(_state.copyWith(position: pos));
         _updateCrossfadeForPosition(pos);
         _handleProgressTick(playing: _state.playing, position: pos);
@@ -806,14 +897,28 @@ class PlaybackController {
           unawaited(_triggerEndOfTrackSleep());
           return;
         }
+        if (kIsWeb &&
+            completed &&
+            _crossfadeEngine.isEnabled &&
+            _crossfadeEngine.isFadingOut &&
+            _hasNextTrackForCrossfade()) {
+          _applyCrossfadeMultiplier(0.0);
+        }
         if (completed &&
             _state.queue.repeatMode == RepeatMode.one &&
             _state.currentTrack != null) {
-          _applyCrossfadeMultiplier(_crossfadeEngine.onTrackAutoAdvanced());
-          _scrobbleTracker.startTrack(
-            _state.currentTrack!.id,
-            _trackDuration(_state.currentTrack!),
-          );
+          final now = DateTime.now();
+          final debounced = _lastRepeatOneWrapAt != null &&
+              now.difference(_lastRepeatOneWrapAt!) <
+                  const Duration(seconds: 2);
+          if (!debounced) {
+            _lastRepeatOneWrapAt = now;
+            _applyCrossfadeMultiplier(_crossfadeEngine.onTrackAutoAdvanced());
+            _scrobbleTracker.startTrack(
+              _state.currentTrack!.id,
+              _trackDuration(_state.currentTrack!),
+            );
+          }
           if (_activeStartOffset > Duration.zero && !_isCasting) {
             unawaited(_handleSeekBeforeOffset(Duration.zero));
           }
@@ -862,6 +967,7 @@ class PlaybackController {
     final resumePos = _state.position;
     final wasPlaying = _state.playing;
     await _player.pause();
+    _resetCrossfade();
     final built = _buildSourcesForQueue(_state.queue);
     final sources = built.sources;
     final startIdx = built.queue.currentIndex;
@@ -890,6 +996,7 @@ class PlaybackController {
       _logger?.warn('[cast] Handoff Local -> Cast "${device.name}" failed');
       return false;
     }
+    _resetCrossfade();
     _wasCastConnected = true;
     _castQueueDirtyForLocal = false;
     _emit(
@@ -979,6 +1086,7 @@ class PlaybackController {
     bool resumePlay,
   ) async {
     if (_disposed || _state.queue.isEmpty) return;
+    _resetCrossfade();
     final clampedIdx = trackIndex.clamp(0, _state.queue.items.length - 1);
     final nextQueue = _state.queue.copyWith(currentIndex: clampedIdx);
     final item = nextQueue.currentItem;
@@ -1087,9 +1195,14 @@ class PlaybackController {
     _resolvedQualityByUid.clear();
     _preResolvedNextUids.clear();
     _offsetSourceUids.clear();
+    _cachedAudioUids.clear();
+    _prefetchedLyricsTrackIds.clear();
+    _cancelAudioPrefetch();
     ++_qualityHandoffGen;
     _activeStartOffset = Duration.zero;
     _lastObservedPosition = Duration.zero;
+    _autoAdvanceAt = null;
+    _lastPreloadedWebUid = null;
     _resetCrossfade();
     _cancelStallWatchdog();
     _retryCount = 0;
@@ -1155,6 +1268,7 @@ class PlaybackController {
         buildingMix: cancelActiveMix ? false : _state.buildingMix,
       ),
     );
+    _prefetchUpcomingCovers(nextQueue);
 
     if (_isCasting) {
       _castQueueDirtyForLocal = true;
@@ -1171,7 +1285,6 @@ class PlaybackController {
       if (!autoPlay) {
         await cast.pause();
       }
-      _prefetchUpcomingCovers(nextQueue);
       _maybeAutoExtend();
       return;
     }
@@ -1193,7 +1306,7 @@ class PlaybackController {
     _recordPlaylistOffsetSources(sources);
     _localPlayerHasQueue = true;
     _castQueueDirtyForLocal = false;
-    _prefetchUpcomingCovers(nextQueue);
+    _scheduleAudioPrefetch(nextQueue);
     _maybeAutoExtend();
     _syncLocalPlayStartToSession(
       nextQueue,
@@ -1272,6 +1385,7 @@ class PlaybackController {
         _lastSentSessionPlaying = false;
       }
       await _player.pause();
+      _stopCrossfadeRampTimer();
       if (_inSharedSession && !_applyingSharedSession) {
         unawaited(_sharedSession!.sendCommand('pause'));
       }
@@ -1321,6 +1435,7 @@ class PlaybackController {
       _lastSentSessionPlaying = false;
     }
     await _player.pause();
+    _stopCrossfadeRampTimer();
     if (_inSharedSession && !_applyingSharedSession) {
       unawaited(_sharedSession!.sendCommand('pause'));
     }
@@ -1347,6 +1462,7 @@ class PlaybackController {
     _pendingJumpTargetUid = null;
     _pendingJumpPrevUid = null;
     _pendingJumpSetAt = null;
+    _autoAdvanceAt = null;
     _resetCrossfade();
     final clamped = position < Duration.zero
         ? Duration.zero
@@ -1552,6 +1668,7 @@ class PlaybackController {
     }
 
     ++_queueMutationSeq;
+    _lastPreloadedWebUid = null;
     _emit(_state.copyWith(queue: nextQueue));
     _markQueueDirtyAndScheduleSync();
     _logger?.info(
@@ -1560,10 +1677,13 @@ class PlaybackController {
     if (_isCasting) {
       _castQueueDirtyForLocal = true;
       await _syncQueueToCast(nextQueue);
+      _prefetchUpcomingCovers(nextQueue);
       return;
     }
     await _player.appendSources(appendedSources);
     await _syncReplayGain();
+    _prefetchUpcomingCovers(nextQueue);
+    _scheduleAudioPrefetch(nextQueue);
     if (_inSharedSession && !_applyingSharedSession) {
       unawaited(
         _sharedSession!.sendCommand(
@@ -1633,6 +1753,7 @@ class PlaybackController {
     }
 
     ++_queueMutationSeq;
+    _lastPreloadedWebUid = null;
     _emit(_state.copyWith(queue: nextQueue));
     _markQueueDirtyAndScheduleSync();
     _logger?.info(
@@ -1642,10 +1763,13 @@ class PlaybackController {
     if (_isCasting) {
       _castQueueDirtyForLocal = true;
       await _syncQueueToCast(nextQueue);
+      _prefetchUpcomingCovers(nextQueue);
       return;
     }
     await _player.insertSources(insertStart, insertedSources);
     await _syncReplayGain();
+    _prefetchUpcomingCovers(nextQueue);
+    _scheduleAudioPrefetch(nextQueue);
     if (_inSharedSession && !_applyingSharedSession) {
       unawaited(
         _sharedSession!.sendCommand(
@@ -1676,8 +1800,10 @@ class PlaybackController {
     if (res.state == _state.queue) return;
     if (removedUid != null) {
       _offsetSourceUids.remove(removedUid);
+      _cachedAudioUids.remove(removedUid);
     }
     ++_queueMutationSeq;
+    _lastPreloadedWebUid = null;
     _emit(_state.copyWith(queue: res.state));
     _markQueueDirtyAndScheduleSync();
     _logger?.info(
@@ -1743,6 +1869,7 @@ class PlaybackController {
     if (_isCasting) {
       _castQueueDirtyForLocal = true;
       await _syncQueueToCast(res.state);
+      _prefetchUpcomingCovers(res.state);
       _maybeAutoExtend();
       return;
     }
@@ -1772,6 +1899,8 @@ class PlaybackController {
       }
     });
     await _syncReplayGain();
+    _prefetchUpcomingCovers(res.state);
+    _scheduleAudioPrefetch(res.state);
     _maybeAutoExtend();
     if (_inSharedSession && !_applyingSharedSession) {
       unawaited(_sharedSession!.sendCommand('removeAt', index: index));
@@ -1795,18 +1924,22 @@ class PlaybackController {
     final res = _queueEngine.reorder(_state.queue, oldIndex, newIndex);
     if (res.state == _state.queue) return;
     ++_queueMutationSeq;
+    _lastPreloadedWebUid = null;
     _emit(_state.copyWith(queue: res.state));
     _markQueueDirtyAndScheduleSync();
     _logger?.info('[queue] Reordered item $oldIndex -> $newIndex');
     if (_isCasting) {
       _castQueueDirtyForLocal = true;
       await _syncQueueToCast(res.state);
+      _prefetchUpcomingCovers(res.state);
       return;
     }
     await _runSuppressedIndexSync(
       () => _player.moveSource(oldIndex, newIndex),
     );
     await _syncReplayGain();
+    _prefetchUpcomingCovers(res.state);
+    _scheduleAudioPrefetch(res.state);
     if (_inSharedSession && !_applyingSharedSession) {
       unawaited(
         _sharedSession!.sendCommand(
@@ -1835,6 +1968,7 @@ class PlaybackController {
     final res = _queueEngine.clearUpNext(_state.queue);
     if (res.state == _state.queue) return;
     ++_queueMutationSeq;
+    _lastPreloadedWebUid = null;
     _emit(_state.copyWith(queue: res.state));
     _markQueueDirtyAndScheduleSync();
     _logger?.info(
@@ -1903,6 +2037,7 @@ class PlaybackController {
     if (built.sources.isEmpty) return;
 
     final mutationSeq = ++_queueMutationSeq;
+    _lastPreloadedWebUid = null;
     _emit(_state.copyWith(queue: built.queue));
     _logger?.info(
       '[queue] Shuffle -> ${built.queue.shuffled ? 'on' : 'off'} '
@@ -1924,10 +2059,13 @@ class PlaybackController {
         repeatMode: built.queue.repeatMode,
         autoPlay: _state.playing,
       );
+      _prefetchUpcomingCovers(built.queue);
       return;
     }
 
     await _enqueueShuffleReconcile(built.queue, built.sources, mutationSeq);
+    _prefetchUpcomingCovers(built.queue);
+    _scheduleAudioPrefetch(built.queue);
   }
 
   Future<void> _enqueueShuffleReconcile(
@@ -1996,6 +2134,7 @@ class PlaybackController {
       return;
     }
     final nextQueue = _state.queue.copyWith(repeatMode: nextMode);
+    _lastPreloadedWebUid = null;
     _emit(_state.copyWith(queue: nextQueue));
     _logger?.info('[queue] Repeat mode -> ${nextMode.name}');
     if (_isCasting) {
@@ -2048,6 +2187,7 @@ class PlaybackController {
     );
     if (qualityChanged && _state.queue.items.isNotEmpty) {
       _preResolvedNextUids.clear();
+      _lastPreloadedWebUid = null;
       await _refreshInactiveQueueSources();
       if (_disposed || _isCasting) return;
       final activeItem = _state.queue.currentItem;
@@ -2200,6 +2340,9 @@ class PlaybackController {
 
   bool _isCurrentTrackTranscoded() {
     final activeItem = _state.queue.currentItem;
+    if (activeItem != null && _cachedAudioUids.contains(activeItem.uid)) {
+      return false;
+    }
     final curQuality = activeItem == null
         ? _state.effectiveQuality
         : (_resolvedQualityByUid[activeItem.uid] ?? _state.effectiveQuality);
@@ -2402,6 +2545,7 @@ class PlaybackController {
     _pendingJumpTargetUid = null;
     _pendingJumpPrevUid = null;
     _pendingJumpSetAt = null;
+    _autoAdvanceAt = null;
     _resetCrossfade();
     _cancelStallWatchdog();
     final item = nextQueue.currentItem;
@@ -2409,19 +2553,14 @@ class PlaybackController {
       _pendingJumpTargetUid = item.uid;
       _pendingJumpPrevUid = prevUid != item.uid ? prevUid : null;
       _pendingJumpSetAt = DateTime.now();
+      PlaybackTrackSource? refreshed;
       if (!_isCasting) {
         final expectedQuality = _expectedQualityFor(item.track);
         final needsQualityRefresh = expectedQuality != null &&
             _resolvedQualityByUid[item.uid] != expectedQuality;
         final needsOffsetCleanup = _offsetSourceUids.contains(item.uid);
         if (needsQualityRefresh || needsOffsetCleanup) {
-          final refreshed = _buildSource(item);
-          if (refreshed != null) {
-            await _runSuppressedIndexSync(
-              () => _player.replaceSourceAt(nextQueue.currentIndex, refreshed),
-            );
-            _recordSingleOffsetSource(refreshed);
-          }
+          refreshed = _buildSource(item);
         }
       }
       _scrobbleTracker.startTrack(item.track.id, _trackDuration(item.track));
@@ -2447,6 +2586,14 @@ class PlaybackController {
       );
       _markQueueDirtyAndScheduleSync();
       _prefetchUpcomingCovers(nextQueue);
+      _scheduleAudioPrefetch(nextQueue);
+      if (refreshed != null) {
+        final toReplace = refreshed;
+        await _runSuppressedIndexSync(
+          () => _player.replaceSourceAt(nextQueue.currentIndex, toReplace),
+        );
+        _recordSingleOffsetSource(toReplace);
+      }
     }
     if (_isCasting) {
       if (sendCastJump) {
@@ -2458,12 +2605,14 @@ class PlaybackController {
       () => _player.jumpToIndex(nextQueue.currentIndex),
     );
     if (prevUid != null && prevUid != item?.uid) {
-      await _cleanOffsetSourceForUid(
-        prevUid,
-        excludeIndex: nextQueue.currentIndex,
+      unawaited(
+        _cleanOffsetSourceForUid(
+          prevUid,
+          excludeIndex: nextQueue.currentIndex,
+        ).catchError((Object _) {}),
       );
     }
-    await _syncReplayGain(nextQueue);
+    unawaited(_syncReplayGain(nextQueue).catchError((Object _) {}));
   }
 
   void _onEngineIndexChanged(EngineIndexEvent event) {
@@ -2517,11 +2666,16 @@ class PlaybackController {
     _queuedReanchorTarget = null;
     _queuedReanchorUid = null;
     _activeStartOffset = Duration.zero;
+    _autoAdvancePrevPos = _lastObservedPosition;
+    _autoAdvanceAt = DateTime.now();
     _lastObservedPosition = Duration.zero;
-    _applyCrossfadeMultiplier(_crossfadeEngine.onTrackAutoAdvanced());
+    _lastPreloadedWebUid = null;
     _cancelStallWatchdog();
     if (_state.sleepTimerMode == SleepTimerMode.endOfTrack) {
+      _resetCrossfade();
       unawaited(_triggerEndOfTrackSleep());
+    } else {
+      _applyCrossfadeMultiplier(_crossfadeEngine.onTrackAutoAdvanced());
     }
     final nextQueue = _state.queue.copyWith(currentIndex: nextIndex);
     final item = nextQueue.currentItem;
@@ -2568,18 +2722,27 @@ class PlaybackController {
       );
     }
     _prefetchUpcomingCovers(nextQueue);
+    _scheduleAudioPrefetch(nextQueue);
     _maybeAutoExtend();
   }
 
   static const int _coverPrefetchLookahead = 3;
-  static const int _coverPrefetchSizeBucket = 384;
+  static const int _coverPrefetchSizeBucket = 640;
+  static const int _audioPrefetchLookahead = 2;
+  static const int _lyricsPrefetchLookahead = 2;
+  static const int _maxPrefetchedLyricsTrackIds = 200;
+  static const Duration _audioPrefetchDebounce = Duration(milliseconds: 300);
 
   void _prefetchUpcomingCovers(QueueState queue) {
     final prefetch = _prefetchCoverArt;
-    if (prefetch == null || _disposed || queue.items.isEmpty) return;
-    if (_getNetworkCondition() == NetworkCondition.offline) return;
+    final precacheLocal = _precacheCoverImage;
+    if ((prefetch == null && precacheLocal == null) ||
+        _disposed ||
+        queue.items.isEmpty) {
+      return;
+    }
+    final isOffline = _getNetworkCondition() == NetworkCondition.offline;
     final server = _getServer();
-    if (server == null) return;
 
     final start = queue.currentIndex;
     if (start < 0 || start >= queue.items.length) return;
@@ -2588,6 +2751,7 @@ class PlaybackController {
     final total = items.length;
     final maxCount = min(1 + _coverPrefetchLookahead, total);
     final seenCoverIds = <String>{};
+    final seenLocalPaths = <String>{};
 
     for (var offset = 0; offset < maxCount; offset++) {
       final int idx;
@@ -2599,7 +2763,14 @@ class PlaybackController {
         break;
       }
       final track = items[idx].track;
-      if (_getLocalCoverPath?.call(track) != null) continue;
+      final localCoverPath = _getLocalCoverPath?.call(track);
+      if (localCoverPath != null && localCoverPath.isNotEmpty) {
+        if (precacheLocal != null && seenLocalPaths.add(localCoverPath)) {
+          unawaited(precacheLocal(localCoverPath).catchError((Object _) {}));
+        }
+        continue;
+      }
+      if (prefetch == null || isOffline || server == null) continue;
       final coverId = track.coverArt.isNotEmpty
           ? track.coverArt
           : (track.albumId.isNotEmpty ? 'al-${track.albumId}' : track.id);
@@ -2611,6 +2782,202 @@ class PlaybackController {
       );
       if (uri == null) continue;
       unawaited(prefetch(uri, _coverPrefetchSizeBucket).catchError((Object _) {}));
+    }
+  }
+
+  void _cancelAudioPrefetch() {
+    _audioPrefetchTimer?.cancel();
+    _audioPrefetchTimer = null;
+  }
+
+  void _scheduleAudioPrefetch(QueueState queue) {
+    _cancelAudioPrefetch();
+    final canPrefetchAudio =
+        _prefetchAudioStream != null && !kIsWeb && !_isCasting;
+    final canPrefetchLyrics = _prefetchLyrics != null;
+    if ((!canPrefetchAudio && !canPrefetchLyrics) ||
+        _disposed ||
+        queue.items.isEmpty ||
+        _getNetworkCondition() == NetworkCondition.offline ||
+        _getServer() == null) {
+      return;
+    }
+    _audioPrefetchTimer = Timer(_audioPrefetchDebounce, () {
+      _audioPrefetchTimer = null;
+      final curQueue = _state.queue;
+      _runAudioPrefetch(curQueue);
+      _prefetchUpcomingLyrics(curQueue);
+    });
+  }
+
+  void _prefetchUpcomingLyrics(QueueState queue) {
+    final prefetch = _prefetchLyrics;
+    if (prefetch == null ||
+        _disposed ||
+        queue.items.isEmpty ||
+        _getNetworkCondition() == NetworkCondition.offline ||
+        _getServer() == null) {
+      return;
+    }
+
+    final start = queue.currentIndex;
+    final items = queue.items;
+    final total = items.length;
+    if (start < 0 || start >= total) return;
+
+    for (var offset = 1; offset <= _lyricsPrefetchLookahead; offset++) {
+      final int idx;
+      if (start + offset < total) {
+        idx = start + offset;
+      } else if (queue.repeatMode == RepeatMode.all && total > 1) {
+        idx = (start + offset) % total;
+      } else {
+        break;
+      }
+      if (idx == start) continue;
+      final track = items[idx].track;
+      if (track.id.isEmpty) continue;
+      if (ScrobbleTracker.isFederatedTrackId(track.id)) continue;
+      if ((_getPublicStreamUrl?.call(track) ?? '').isNotEmpty) continue;
+      if (_prefetchedLyricsTrackIds.contains(track.id)) continue;
+      while (_prefetchedLyricsTrackIds.length >= _maxPrefetchedLyricsTrackIds) {
+        _prefetchedLyricsTrackIds.remove(_prefetchedLyricsTrackIds.first);
+      }
+      _prefetchedLyricsTrackIds.add(track.id);
+      unawaited(prefetch(track).catchError((Object _) {}));
+    }
+  }
+
+  void _runAudioPrefetch(QueueState queue) {
+    final prefetch = _prefetchAudioStream;
+    if (prefetch == null ||
+        _disposed ||
+        kIsWeb ||
+        _isCasting ||
+        queue.items.isEmpty ||
+        _getNetworkCondition() == NetworkCondition.offline) {
+      return;
+    }
+    final server = _getServer();
+    if (server == null) return;
+
+    final start = queue.currentIndex;
+    final items = queue.items;
+    final total = items.length;
+    if (start < 0 || start >= total) return;
+
+    final seenUids = <String>{};
+    for (var offset = 1; offset <= _audioPrefetchLookahead; offset++) {
+      final int idx;
+      if (start + offset < total) {
+        idx = start + offset;
+      } else if (queue.repeatMode == RepeatMode.all && total > 1) {
+        idx = (start + offset) % total;
+      } else {
+        break;
+      }
+      if (idx == start) continue;
+      final item = items[idx];
+      if (!seenUids.add(item.uid)) continue;
+      final track = item.track;
+      if ((_getLocalAudioPath?.call(track.id) ?? '').isNotEmpty) continue;
+      if ((_getPublicStreamUrl?.call(track) ?? '').isNotEmpty) continue;
+
+      final quality = resolveEffectiveQuality(
+        _getQualityPreset(),
+        track,
+        mobilePreset: _getMobileQualityPreset(),
+        serverProfile: _getServerTranscodeProfile?.call(),
+        mobileServerProfile: _getMobileServerTranscodeProfile?.call(),
+        adaptiveQuality: _getAdaptiveQuality(),
+        network: _getNetworkCondition(),
+      );
+      final reqFormat = (quality.requestFormat ?? '').isNotEmpty
+          ? quality.requestFormat!
+          : 'raw';
+      final reqBitrate = quality.requestMaxBitRate ?? 0;
+      final existingCached = _getCachedAudioPath?.call(
+        server.id,
+        track.id,
+        reqFormat,
+        reqBitrate,
+      );
+      if (existingCached != null && existingCached.isNotEmpty) continue;
+
+      final uri = buildStreamUri(
+        server,
+        track.id,
+        maxBitRate: quality.requestMaxBitRate,
+        format: quality.requestFormat,
+      );
+      if (uri == null) continue;
+      final ext = quality.effectiveFormat.isNotEmpty
+          ? quality.effectiveFormat
+          : (track.suffix.isNotEmpty ? track.suffix : 'audio');
+
+      unawaited(
+        _prefetchAndUpgradeAudio(
+          item: item,
+          serverId: server.id,
+          reqFormat: reqFormat,
+          reqBitrate: reqBitrate,
+          uri: uri,
+          fileExtension: ext,
+        ),
+      );
+    }
+  }
+
+  Future<void> _prefetchAndUpgradeAudio({
+    required QueueItem item,
+    required String serverId,
+    required String reqFormat,
+    required int reqBitrate,
+    required Uri uri,
+    required String fileExtension,
+  }) async {
+    final prefetch = _prefetchAudioStream;
+    if (prefetch == null || _disposed) return;
+    String? cachedPath;
+    try {
+      cachedPath = await prefetch(
+        serverId,
+        item.track.id,
+        reqFormat,
+        reqBitrate,
+        uri,
+        fileExtension,
+      );
+    } catch (_) {
+      return;
+    }
+    if (_disposed || _isCasting) return;
+    if (cachedPath == null || cachedPath.isEmpty) return;
+
+    final curQueue = _state.queue;
+    final idx = curQueue.items.indexWhere((i) => i.uid == item.uid);
+    if (idx < 0 || idx == curQueue.currentIndex) return;
+    if (_cachedAudioUids.contains(item.uid)) return;
+
+    final isImmediateNext =
+        idx == curQueue.currentIndex + 1 ||
+        (curQueue.repeatMode == RepeatMode.all &&
+            curQueue.currentIndex == curQueue.items.length - 1 &&
+            idx == 0);
+    if (isImmediateNext &&
+        _state.duration > Duration.zero &&
+        (_state.duration - _state.position) < const Duration(seconds: 4)) {
+      return;
+    }
+
+    final localSrc = _buildSource(curQueue.items[idx]);
+    if (localSrc == null || !localSrc.isLocalFile) return;
+    try {
+      await _runSuppressedIndexSync(
+        () => _player.replaceSourceAt(idx, localSrc),
+      );
+    } catch (_) {
+      _cachedAudioUids.remove(item.uid);
     }
   }
 
@@ -2730,6 +3097,7 @@ class PlaybackController {
 
   void _preloadNextWebTrack() {
     if (!_getGaplessEnabled()) {
+      _lastPreloadedWebUid = null;
       clearWebAudioPreload();
       return;
     }
@@ -2739,8 +3107,11 @@ class PlaybackController {
         ? q.currentIndex + 1
         : (q.repeatMode == RepeatMode.all ? 0 : -1);
     if (nextIdx < 0 || nextIdx >= q.items.length) return;
-    final src = _buildSource(q.items[nextIdx]);
+    final nextItem = q.items[nextIdx];
+    if (_lastPreloadedWebUid == nextItem.uid) return;
+    final src = _buildSource(nextItem);
     if (src != null) {
+      _lastPreloadedWebUid = nextItem.uid;
       preloadWebAudio(
         src.uri,
         corsAnonymous: _isWebPreloadCorsSafe(src.uri),
@@ -2762,6 +3133,7 @@ class PlaybackController {
             (lowerMsg.contains('interrupted') || lowerMsg.contains('abort')))) {
       return;
     }
+    _resetCrossfade();
     if (isAutoplayBlockedError(rawMessage)) {
       _logger?.warn('[player] Autoplay blocked by browser: $rawMessage');
       _retryCount = 0;
@@ -3072,6 +3444,7 @@ class PlaybackController {
         isDownloaded: true,
       );
       _resolvedQualityByUid[item.uid] = quality;
+      _cachedAudioUids.remove(item.uid);
       return PlaybackTrackSource(
         uid: item.uid,
         track: item.track,
@@ -3090,6 +3463,7 @@ class PlaybackController {
         item.track,
       );
       _resolvedQualityByUid[item.uid] = quality;
+      _cachedAudioUids.remove(item.uid);
       return PlaybackTrackSource(
         uid: item.uid,
         track: item.track,
@@ -3108,6 +3482,32 @@ class PlaybackController {
       adaptiveQuality: _getAdaptiveQuality(),
       network: _getNetworkCondition(),
     );
+    if ((timeOffsetSeconds == null || timeOffsetSeconds <= 0) &&
+        _getCachedAudioPath != null) {
+      final reqFormat = (quality.requestFormat ?? '').isNotEmpty
+          ? quality.requestFormat!
+          : 'raw';
+      final reqBitrate = quality.requestMaxBitRate ?? 0;
+      final cachedPath = _getCachedAudioPath(
+        server.id,
+        item.track.id,
+        reqFormat,
+        reqBitrate,
+      );
+      if (cachedPath != null && cachedPath.isNotEmpty) {
+        _resolvedQualityByUid[item.uid] = quality;
+        _cachedAudioUids.add(item.uid);
+        return PlaybackTrackSource(
+          uid: item.uid,
+          track: item.track,
+          uri: Uri.file(cachedPath).toString(),
+          quality: quality,
+          localPath: cachedPath,
+          localCoverPath: _getLocalCoverPath?.call(item.track),
+        );
+      }
+    }
+    _cachedAudioUids.remove(item.uid);
     final isTranscoded =
         (quality.requestFormat ?? '').isNotEmpty && quality.requestFormat != 'raw';
     final effectiveOffsetSec =
@@ -3267,6 +3667,9 @@ class PlaybackController {
     _resolvedQualityByUid.clear();
     _preResolvedNextUids.clear();
     _offsetSourceUids.clear();
+    _cachedAudioUids.clear();
+    _prefetchedLyricsTrackIds.clear();
+    _cancelAudioPrefetch();
     ++_mixRequestId;
     ++_serverEpoch;
     ++_queueMutationSeq;
@@ -3274,6 +3677,8 @@ class PlaybackController {
     _extendingQueue = false;
     _activeStartOffset = Duration.zero;
     _lastObservedPosition = Duration.zero;
+    _autoAdvanceAt = null;
+    _lastPreloadedWebUid = null;
     _resetCrossfade();
     _retryCount = 0;
     _retryTrackUid = null;
@@ -3356,6 +3761,8 @@ class PlaybackController {
       ++_qualityHandoffGen;
       _activeStartOffset = Duration.zero;
       _lastObservedPosition = Duration.zero;
+      _autoAdvanceAt = null;
+      _lastPreloadedWebUid = null;
       final rawRestored = _queueEngine.replaceQueue(
         pq.entries,
         startIndex: idx,
@@ -3419,6 +3826,8 @@ class PlaybackController {
       });
       await _syncReplayGain(restored);
       if (_disposed || _serverEpoch != epoch) return false;
+      _prefetchUpcomingCovers(restored);
+      _scheduleAudioPrefetch(restored);
       _logger?.info(
         '[queue] Loaded server playQueue (${pq.entries.length} track(s), '
         'index=$idx, pos=${_formatDuration(resumePos)}, '
@@ -3571,6 +3980,7 @@ class PlaybackController {
 
   Future<void> _triggerEndOfTrackSleep() async {
     _sleepTimer.consumeEndOfTrack();
+    _resetCrossfade();
     _logger?.info('[sleep] End-of-track sleep triggered -> pausing playback');
     await pause();
     _sleepFadeMultiplier = 1.0;
@@ -3641,8 +4051,8 @@ class PlaybackController {
         effective != 0.0) {
       return;
     }
-    _lastAppliedVolumeMultiplier = effective;
     if (!_disposed && !_isCasting) {
+      _lastAppliedVolumeMultiplier = effective;
       unawaited(_player.setCrossfadeMultiplier(effective));
     }
   }
@@ -3653,24 +4063,81 @@ class PlaybackController {
       1.0,
     );
     if (effective == _lastAppliedVolumeMultiplier) return;
-    _lastAppliedVolumeMultiplier = effective;
     if (!_disposed && !_isCasting) {
+      _lastAppliedVolumeMultiplier = effective;
       await _player.setCrossfadeMultiplier(effective);
     }
   }
 
+  void _stopCrossfadeRampTimer() {
+    _crossfadeRampTimer?.cancel();
+    _crossfadeRampTimer = null;
+    _crossfadeAnchorAt = null;
+  }
+
+  void _ensureCrossfadeRampTimer() {
+    if (_disposed || _crossfadeRampTimer != null) return;
+    _crossfadeRampTimer = Timer.periodic(
+      const Duration(milliseconds: 40),
+      (_) => _onCrossfadeRampTick(),
+    );
+  }
+
+  void _onCrossfadeRampTick() {
+    if (_disposed ||
+        !_crossfadeEngine.isEnabled ||
+        (!_crossfadeEngine.isFadingIn && !_crossfadeEngine.isFadingOut) ||
+        !_state.playing ||
+        _state.buffering ||
+        _isCasting) {
+      _stopCrossfadeRampTimer();
+      return;
+    }
+    final anchorAt = _crossfadeAnchorAt;
+    if (anchorAt == null) {
+      _stopCrossfadeRampTimer();
+      return;
+    }
+    final elapsedUs = DateTime.now().difference(anchorAt).inMicroseconds;
+    final scaledUs = (elapsedUs * _state.playbackSpeed).round();
+    final interpPos = _crossfadeAnchorPos + Duration(microseconds: scaledUs);
+    final mult = _crossfadeEngine.computeMultiplier(
+      position: interpPos,
+      duration: _state.duration,
+      allowFadeOut: _hasNextTrackForCrossfade(),
+    );
+    _applyCrossfadeMultiplier(mult);
+    if (!_crossfadeEngine.isFadingIn && !_crossfadeEngine.isFadingOut) {
+      _stopCrossfadeRampTimer();
+    }
+  }
+
   void _resetCrossfade() {
+    _stopCrossfadeRampTimer();
     _applyCrossfadeMultiplier(_crossfadeEngine.reset());
   }
 
   void _updateCrossfadeForPosition(Duration pos) {
-    if (!_crossfadeEngine.isEnabled || !_state.playing || _isCasting) return;
+    if (!_crossfadeEngine.isEnabled || !_state.playing || _isCasting) {
+      _stopCrossfadeRampTimer();
+      return;
+    }
     final mult = _crossfadeEngine.computeMultiplier(
       position: pos,
       duration: _state.duration,
       allowFadeOut: _hasNextTrackForCrossfade(),
     );
     _applyCrossfadeMultiplier(mult);
+    if ((_crossfadeEngine.isFadingIn || _crossfadeEngine.isFadingOut) &&
+        _state.playing &&
+        !_state.buffering &&
+        !_isCasting) {
+      _crossfadeAnchorPos = pos;
+      _crossfadeAnchorAt = DateTime.now();
+      _ensureCrossfadeRampTimer();
+    } else {
+      _stopCrossfadeRampTimer();
+    }
   }
 
   void _syncStallWatchdog() {
@@ -4118,8 +4585,12 @@ class PlaybackController {
         _queuedReanchorUid = null;
         _activeStartOffset = Duration.zero;
         _lastObservedPosition = Duration.zero;
+        _autoAdvanceAt = null;
+        _lastPreloadedWebUid = null;
         _pendingResumePos = null;
         _offsetSourceUids.clear();
+        _cachedAudioUids.clear();
+        _cancelAudioPrefetch();
         _resolvedQualityByUid.clear();
         _preResolvedNextUids.clear();
         _cancelStallWatchdog();
@@ -4582,6 +5053,8 @@ class PlaybackController {
       _queuedReanchorUid = null;
       _activeStartOffset = Duration.zero;
       _lastObservedPosition = Duration.zero;
+      _autoAdvanceAt = null;
+      _lastPreloadedWebUid = null;
       _pendingResumePos = null;
       _cancelStallWatchdog();
       _resetCrossfade();
@@ -4626,8 +5099,11 @@ class PlaybackController {
       clearWebAudioPreload();
     }
     _sleepTimer.dispose();
+    _stopCrossfadeRampTimer();
     _queueSyncTimer?.cancel();
     _periodicSyncTimer?.cancel();
+    _cancelAudioPrefetch();
+    _prefetchedLyricsTrackIds.clear();
     _cancelStallWatchdog();
     for (final s in _subs) {
       await s.cancel();

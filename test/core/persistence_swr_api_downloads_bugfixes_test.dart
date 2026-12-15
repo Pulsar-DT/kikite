@@ -50,7 +50,8 @@ class _ServerBumpNotifier extends Notifier<ServerConfig> {
 }
 
 class _TestSwrNotifier extends StaleWhileRevalidateNotifier<List<String>> {
-  _TestSwrNotifier(this._remoteFetcher);
+  _TestSwrNotifier(this._remoteFetcher)
+    : super(minRevalidateInterval: Duration.zero);
 
   final Future<List<String>> Function(ServerConfig srv, SubsonicClient client)
   _remoteFetcher;

@@ -20,6 +20,7 @@ class CrossfadeEngine {
   int _crossfadeSeconds;
   bool _fadingOut = false;
   bool _fadingIn = false;
+  bool _awaitingTrackStart = false;
   double _currentMultiplier = 1.0;
 
   int get crossfadeSeconds => _crossfadeSeconds;
@@ -65,10 +66,12 @@ class CrossfadeEngine {
     required Duration position,
     required Duration duration,
     bool allowFadeOut = true,
+    bool isTrackStartConfirmed = false,
   }) {
     if (_crossfadeSeconds <= 0) {
       _fadingOut = false;
       _fadingIn = false;
+      _awaitingTrackStart = false;
       _currentMultiplier = 1.0;
       return 1.0;
     }
@@ -84,6 +87,7 @@ class CrossfadeEngine {
       if (durMs < _minTrackDurationMs) {
         _fadingOut = false;
         _fadingIn = false;
+        _awaitingTrackStart = false;
         _currentMultiplier = 1.0;
         return 1.0;
       }
@@ -95,12 +99,23 @@ class CrossfadeEngine {
     if (effectiveFadeMs <= 0) {
       _fadingOut = false;
       _fadingIn = false;
+      _awaitingTrackStart = false;
       _currentMultiplier = 1.0;
       return 1.0;
     }
 
     // 1. Fade-in phase at the beginning of a track after a crossfaded transition.
     if (_fadingIn) {
+      if (_awaitingTrackStart) {
+        if (isTrackStartConfirmed || posMs < effectiveFadeMs) {
+          _awaitingTrackStart = false;
+        } else {
+          // Stale near-end position tick from the previous track before the
+          // new track's position resets to 0. Keep fade-in active at 0.0.
+          _fadingOut = false;
+          return _currentMultiplier;
+        }
+      }
       if (posMs >= effectiveFadeMs) {
         _fadingIn = false;
       } else {
@@ -129,12 +144,14 @@ class CrossfadeEngine {
 
   /// Called when playback automatically advances to the next track.
   ///
-  /// Begins a fade-in ramp if crossfade is enabled and the previous track was
-  /// fading out; otherwise resets to `1.0`.
-  double onTrackAutoAdvanced() {
-    if (_crossfadeSeconds > 0 && _fadingOut) {
+  /// Begins a fade-in ramp whenever crossfade is enabled and [allowFadeIn] is
+  /// `true` (even if the previous track ended slightly before the fade-out
+  /// window due to duration metadata mismatch); otherwise resets to `1.0`.
+  double onTrackAutoAdvanced({bool allowFadeIn = true}) {
+    if (_crossfadeSeconds > 0 && allowFadeIn) {
       _fadingOut = false;
       _fadingIn = true;
+      _awaitingTrackStart = true;
       _currentMultiplier = 0.0;
       return 0.0;
     }
@@ -145,6 +162,7 @@ class CrossfadeEngine {
   double reset() {
     _fadingOut = false;
     _fadingIn = false;
+    _awaitingTrackStart = false;
     _currentMultiplier = 1.0;
     return 1.0;
   }

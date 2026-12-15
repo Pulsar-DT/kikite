@@ -19,6 +19,14 @@ import '../api/subsonic_models.dart';
 ///      network error.
 /// 3. On L2 miss: fetches from remote, populates L1 + L2, and returns fresh `T`.
 abstract class StaleWhileRevalidateNotifier<T> extends AsyncNotifier<T> {
+  StaleWhileRevalidateNotifier({
+    this.minRevalidateInterval = const Duration(seconds: 60),
+  });
+
+  /// Minimum age of an L2 cached entry before a background revalidation is
+  /// triggered on `build()`. Explicit [refresh] always revalidates.
+  final Duration minRevalidateInterval;
+
   int _epoch = 0;
   String? _lastJson;
   bool _needsRevalidation = false;
@@ -87,9 +95,19 @@ abstract class StaleWhileRevalidateNotifier<T> extends AsyncNotifier<T> {
         final decoded = decodePayload(jsonDecode(entry.payloadJson));
         cache.set(srv.id, cacheKey, decoded);
         _lastJson = entry.payloadJson;
-        _needsRevalidation = true;
-        _needsRevalidationServerId = srv.id;
-        unawaited(_revalidate(srv, client, epoch));
+        final age = DateTime.now().difference(entry.updatedAt);
+        final isFreshEnough =
+            minRevalidateInterval > Duration.zero &&
+            age >= Duration.zero &&
+            age < minRevalidateInterval;
+        if (isFreshEnough) {
+          _needsRevalidation = false;
+          _needsRevalidationServerId = null;
+        } else {
+          _needsRevalidation = true;
+          _needsRevalidationServerId = srv.id;
+          unawaited(_revalidate(srv, client, epoch));
+        }
         return decoded;
       }
     } catch (_) {

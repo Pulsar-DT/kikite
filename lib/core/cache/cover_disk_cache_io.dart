@@ -29,13 +29,24 @@ CoverDiskCache createCoverDiskCache({
 }
 
 class _DisabledCoverDiskCache implements CoverDiskCache {
-  const _DisabledCoverDiskCache({required this.maxBytes});
+  _DisabledCoverDiskCache({required int maxBytes})
+    : _maxBytes = maxBytes < 0 ? 0 : maxBytes;
+
+  int _maxBytes;
 
   @override
-  final int maxBytes;
+  int get maxBytes => _maxBytes;
 
   @override
   bool get isSupported => false;
+
+  @override
+  Future<void> warmUp() async {}
+
+  @override
+  void setMaxBytes(int bytes) {
+    _maxBytes = bytes < 0 ? 0 : bytes;
+  }
 
   @override
   String? getCachedPathSync(String url, int sizeBucket) => null;
@@ -75,19 +86,25 @@ class _DiskEntry {
 
 class _IoCoverDiskCache implements CoverDiskCache {
   _IoCoverDiskCache({
-    required this.maxBytes,
+    required int maxBytes,
     this._resolveCacheDir,
     http.Client? httpClient,
     required this._now,
     required this._touchThrottle,
-  }) : _httpClient = httpClient ?? http.Client(),
-       _ownsHttpClient = httpClient == null;
+  }) : _maxBytes = maxBytes < 0 ? 0 : maxBytes,
+       _httpClient = httpClient ?? http.Client(),
+       _ownsHttpClient = httpClient == null {
+    unawaited(warmUp());
+  }
 
   static const _fileExt = '.img';
   static const _fetchTimeout = Duration(seconds: 15);
+  static const List<int> sizeBuckets = CoverDiskCache.sizeBuckets;
+
+  int _maxBytes;
 
   @override
-  final int maxBytes;
+  int get maxBytes => _maxBytes;
 
   final Future<String> Function()? _resolveCacheDir;
   final http.Client _httpClient;
@@ -110,6 +127,21 @@ class _IoCoverDiskCache implements CoverDiskCache {
   @override
   bool get isSupported => !_disposed;
 
+  @override
+  Future<void> warmUp() async {
+    await _ensureScanned();
+  }
+
+  @override
+  void setMaxBytes(int bytes) {
+    final clamped = bytes < 0 ? 0 : bytes;
+    if (_maxBytes == clamped) return;
+    _maxBytes = clamped;
+    if (!_disposed && _maxBytes > 0 && _totalBytes > _maxBytes) {
+      unawaited(_evictIfNeeded());
+    }
+  }
+
   Future<String?> _ensureDirReady() {
     if (_disposed) return Future.value(null);
     if (_cacheDirPath != null) return Future.value(_cacheDirPath);
@@ -129,8 +161,13 @@ class _IoCoverDiskCache implements CoverDiskCache {
       if (_resolveCacheDir != null) {
         dirPath = await _resolveCacheDir();
       } else {
-        final tmp = await getTemporaryDirectory();
-        dirPath = p.join(tmp.path, CoverDiskCache.cacheFolderName);
+        Directory baseDir;
+        try {
+          baseDir = await getApplicationCacheDirectory();
+        } catch (_) {
+          baseDir = await getTemporaryDirectory();
+        }
+        dirPath = p.join(baseDir.path, CoverDiskCache.cacheFolderName);
       }
       final dir = Directory(dirPath);
       if (!await dir.exists()) {
@@ -206,9 +243,7 @@ class _IoCoverDiskCache implements CoverDiskCache {
   String _filePathForKey(String dirPath, String key) =>
       p.join(dirPath, '$key$_fileExt');
 
-  @override
-  String? getCachedPathSync(String url, int sizeBucket) {
-    if (_disposed || url.isEmpty) return null;
+  String? _lookupCachedPathSync(String url, int sizeBucket) {
     final key = CoverDiskCache.computeCacheKey(url, sizeBucket);
     final entry = _entries[key];
     if (entry != null) {
@@ -230,10 +265,36 @@ class _IoCoverDiskCache implements CoverDiskCache {
   }
 
   @override
+  String? getCachedPathSync(String url, int sizeBucket) {
+    if (_disposed || url.isEmpty) return null;
+    final exact = _lookupCachedPathSync(url, sizeBucket);
+    if (exact != null) return exact;
+    for (final b in sizeBuckets) {
+      if (b > sizeBucket) {
+        final larger = _lookupCachedPathSync(url, b);
+        if (larger != null) return larger;
+      }
+    }
+    return null;
+  }
+
+  @override
   Future<void> touch(String url, int sizeBucket) async {
     if (_disposed || url.isEmpty) return;
     final key = CoverDiskCache.computeCacheKey(url, sizeBucket);
-    await _touchEntry(key);
+    if (_entries.containsKey(key)) {
+      await _touchEntry(key);
+      return;
+    }
+    for (final b in sizeBuckets) {
+      if (b > sizeBucket) {
+        final largerKey = CoverDiskCache.computeCacheKey(url, b);
+        if (_entries.containsKey(largerKey)) {
+          await _touchEntry(largerKey);
+          return;
+        }
+      }
+    }
   }
 
   Future<void> _touchEntry(String key, {bool force = false}) async {
@@ -251,14 +312,7 @@ class _IoCoverDiskCache implements CoverDiskCache {
     } catch (_) {}
   }
 
-  @override
-  Future<String?> getOrFetch(Uri uri, int sizeBucket) async {
-    if (_disposed) return null;
-    final url = uri.toString();
-    if (url.isEmpty) return null;
-    final key = CoverDiskCache.computeCacheKey(url, sizeBucket);
-
-    // Fast path if already indexed.
+  Future<String?> _findExistingEntryAsync(String key, String? dirPath) async {
     final cached = _entries[key];
     if (cached != null) {
       final f = File(cached.path);
@@ -269,12 +323,65 @@ class _IoCoverDiskCache implements CoverDiskCache {
       _entries.remove(key);
       _totalBytes = (_totalBytes - cached.sizeBytes).clamp(0, _totalBytes);
     }
+    if (dirPath != null) {
+      final directPath = _filePathForKey(dirPath, key);
+      final directFile = File(directPath);
+      if (await directFile.exists()) {
+        try {
+          final stat = await directFile.stat();
+          if (stat.size > 0) {
+            if (!_entries.containsKey(key)) {
+              _entries[key] = _DiskEntry(
+                key: key,
+                path: directPath,
+                sizeBytes: stat.size,
+                mtime: stat.modified,
+              );
+              _totalBytes += stat.size;
+            }
+            await _touchEntry(key);
+            return directPath;
+          }
+        } catch (_) {}
+      }
+    }
+    return null;
+  }
 
-    // Deduplicate concurrent fetches for the same (url, sizeBucket).
-    final existing = _inFlight[key];
-    if (existing != null) return existing;
+  @override
+  Future<String?> getOrFetch(Uri uri, int sizeBucket) async {
+    if (_disposed) return null;
+    final url = uri.toString();
+    if (url.isEmpty) return null;
+    final key = CoverDiskCache.computeCacheKey(url, sizeBucket);
 
-    final future = _fetchAndStore(key, uri);
+    // Fast path if already indexed (exact bucket, then larger buckets).
+    final exactHit = await _findExistingEntryAsync(key, _cacheDirPath);
+    if (exactHit != null) return exactHit;
+    for (final b in sizeBuckets) {
+      if (b > sizeBucket) {
+        final largerKey = CoverDiskCache.computeCacheKey(url, b);
+        final largerHit = await _findExistingEntryAsync(largerKey, _cacheDirPath);
+        if (largerHit != null) return largerHit;
+      }
+    }
+
+    // Deduplicate concurrent fetches for the same canonical URL at this or any
+    // equal/larger size bucket so a smaller bucket reuses an in-flight larger
+    // download instead of launching a duplicate HTTP request.
+    final existingExact = _inFlight[key];
+    if (existingExact != null) return existingExact;
+    for (final b in CoverDiskCache.sizeBuckets) {
+      if (b >= sizeBucket) {
+        final bucketKey = b == sizeBucket
+            ? key
+            : CoverDiskCache.computeCacheKey(url, b);
+        final existing = _inFlight[bucketKey];
+        if (existing != null) return existing;
+      }
+    }
+
+    final future = _fetchAndStore(key, uri, sizeBucket);
     _inFlight[key] = future;
     try {
       return await future;
@@ -285,36 +392,21 @@ class _IoCoverDiskCache implements CoverDiskCache {
     }
   }
 
-  Future<String?> _fetchAndStore(String key, Uri uri) async {
+  Future<String?> _fetchAndStore(String key, Uri uri, int sizeBucket) async {
     final dirPath = await _ensureDirReady();
     if (dirPath == null || _disposed) return null;
 
     // Fast-path check on disk directly (handles cold-start hits without waiting
-    // for the background directory scan to complete).
-    final indexed = _entries[key];
-    if (indexed != null && await File(indexed.path).exists()) {
-      await _touchEntry(key);
-      return indexed.path;
-    }
-    final directPath = _filePathForKey(dirPath, key);
-    final directFile = File(directPath);
-    if (await directFile.exists()) {
-      try {
-        final stat = await directFile.stat();
-        if (stat.size > 0) {
-          if (!_entries.containsKey(key)) {
-            _entries[key] = _DiskEntry(
-              key: key,
-              path: directPath,
-              sizeBytes: stat.size,
-              mtime: stat.modified,
-            );
-            _totalBytes += stat.size;
-          }
-          await _touchEntry(key);
-          return directPath;
-        }
-      } catch (_) {}
+    // for the background directory scan to complete), including larger buckets.
+    final exactHit = await _findExistingEntryAsync(key, dirPath);
+    if (exactHit != null) return exactHit;
+    final url = uri.toString();
+    for (final b in sizeBuckets) {
+      if (b > sizeBucket) {
+        final largerKey = CoverDiskCache.computeCacheKey(url, b);
+        final largerHit = await _findExistingEntryAsync(largerKey, dirPath);
+        if (largerHit != null) return largerHit;
+      }
     }
 
     try {

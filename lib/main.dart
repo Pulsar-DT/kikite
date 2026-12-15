@@ -52,7 +52,12 @@ Future<void> main(List<String> args) async {
   } else {
     MediaKitPlayerService.ensureInitialized();
   }
-  PaintingBinding.instance.imageCache.maximumSizeBytes = 128 << 20;
+  if (!kIsWeb && (Platform.isLinux || Platform.isMacOS || Platform.isWindows)) {
+    PaintingBinding.instance.imageCache.maximumSizeBytes = 256 << 20;
+    PaintingBinding.instance.imageCache.maximumSize = 2000;
+  } else {
+    PaintingBinding.instance.imageCache.maximumSizeBytes = 128 << 20;
+  }
   AppDatabase? preloadedDb;
   var preloadedBootCache = const BootAppearanceCache();
   if (!kIsWeb) {

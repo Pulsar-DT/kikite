@@ -18,6 +18,7 @@ import '../core/audio/playback_quality.dart';
 import '../core/audio/player_service.dart';
 import '../core/audio/queue_engine.dart';
 import '../core/audio/visualizer_config.dart';
+import '../core/cache/audio_stream_cache.dart';
 import '../core/cache/cover_disk_cache.dart';
 import '../core/cache/server_cache.dart';
 import '../core/cache/swr_notifier.dart';
@@ -63,7 +64,75 @@ final appDatabaseProvider = Provider<AppDatabase>(
   },
 );
 
-final serverCacheProvider = Provider<ServerCache>((ref) => ServerCache());
+class _L2InvalidationTracker {
+  final Map<String, DateTime> _keys = <String, DateTime>{};
+  final Map<String, DateTime> _prefixes = <String, DateTime>{};
+
+  void markKey(String cacheKey) => _keys[cacheKey] = DateTime.now();
+  void markPrefix(String prefix) => _prefixes[prefix] = DateTime.now();
+
+  bool isInvalidated(String cacheKey, DateTime entryUpdatedAt) {
+    final keyTs = _keys[cacheKey];
+    if (keyTs != null && !entryUpdatedAt.isAfter(keyTs)) return true;
+    for (final e in _prefixes.entries) {
+      if (cacheKey.startsWith(e.key) && !entryUpdatedAt.isAfter(e.value)) {
+        return true;
+      }
+    }
+    return false;
+  }
+}
+
+final _l2InvalidationTrackerProvider = Provider<_L2InvalidationTracker>(
+  (ref) => _L2InvalidationTracker(),
+);
+
+final serverCacheProvider = Provider<ServerCache>((ref) {
+  final tracker = ref.read(_l2InvalidationTrackerProvider);
+  final db = ref.read(appDatabaseProvider);
+  return ServerCache(
+    onInvalidate: (serverId, key) {
+      String? l2Key;
+      if (key.startsWith('album::')) {
+        l2Key = 'album::$serverId::${key.substring(7)}';
+      } else if (key.startsWith('artist::')) {
+        l2Key = 'artist::$serverId::${key.substring(8)}';
+      } else if (key.startsWith('playlist::')) {
+        l2Key = 'playlist::$serverId::${key.substring(10)}';
+      }
+      if (l2Key != null) {
+        tracker.markKey(l2Key);
+        unawaited(db.deleteUiCache(serverId, l2Key).catchError((_) {}));
+      }
+    },
+    onInvalidatePrefix: (serverId, keyPrefix) {
+      if (keyPrefix == 'lyrics::') {
+        final prefix = 'lyrics::$serverId::';
+        tracker.markPrefix(prefix);
+        unawaited(
+          db.deleteUiCacheByPrefix(serverId, prefix).catchError((_) {}),
+        );
+      } else if (keyPrefix.startsWith('lyrics::')) {
+        final rest = keyPrefix.substring(8);
+        final sep = rest.indexOf('::');
+        final trackId = sep >= 0 ? rest.substring(0, sep) : rest;
+        if (trackId.isNotEmpty) {
+          final l2Key = 'lyrics::$serverId::$trackId';
+          tracker.markKey(l2Key);
+          unawaited(db.deleteUiCache(serverId, l2Key).catchError((_) {}));
+        }
+      } else if (keyPrefix == 'album::' ||
+          keyPrefix == 'artist::' ||
+          keyPrefix == 'playlist::') {
+        final prefix = '$keyPrefix$serverId::';
+        tracker.markPrefix(prefix);
+        unawaited(
+          db.deleteUiCacheByPrefix(serverId, prefix).catchError((_) {}),
+        );
+      }
+    },
+  );
+});
 
 final coverDiskCacheProvider = Provider<CoverDiskCache>((ref) {
   final disabledInTest =
@@ -71,6 +140,13 @@ final coverDiskCacheProvider = Provider<CoverDiskCache>((ref) {
   final cache = disabledInTest
       ? CoverDiskCache.disabled()
       : CoverDiskCache();
+  ref.onDispose(cache.dispose);
+  return cache;
+});
+
+final audioStreamCacheProvider = Provider<AudioStreamCache>((ref) {
+  final isTest = !kIsWeb && Platform.environment.containsKey('FLUTTER_TEST');
+  final cache = isTest ? AudioStreamCache.disabled() : AudioStreamCache();
   ref.onDispose(cache.dispose);
   return cache;
 });
@@ -157,6 +233,8 @@ class SettingsState {
     this.volume = 1.0,
     this.downloadCapMb = 4096,
     this.offlineMaxStorageBytes = 0,
+    this.coverCacheMaxBytes = defaultCoverCacheMaxBytes,
+    this.audioCacheMaxBytes = AudioStreamCache.defaultMaxBytes,
     this.wifiOnlyDownloads = false,
     this.autoDownloadStarred = false,
     this.downloadsCustomRootUri,
@@ -221,8 +299,12 @@ class SettingsState {
   final NetworkCondition networkCondition;
   final bool autoExtendEnabled;
   final double volume;
+  static const int defaultCoverCacheMaxBytes = 500 * 1024 * 1024;
+
   final int downloadCapMb;
   final int offlineMaxStorageBytes;
+  final int coverCacheMaxBytes;
+  final int audioCacheMaxBytes;
   final bool wifiOnlyDownloads;
   final bool autoDownloadStarred;
   final String? downloadsCustomRootUri;
@@ -301,6 +383,8 @@ class SettingsState {
     double? volume,
     int? downloadCapMb,
     int? offlineMaxStorageBytes,
+    int? coverCacheMaxBytes,
+    int? audioCacheMaxBytes,
     bool? wifiOnlyDownloads,
     bool? autoDownloadStarred,
     String? downloadsCustomRootUri,
@@ -374,6 +458,8 @@ class SettingsState {
     downloadCapMb: downloadCapMb ?? this.downloadCapMb,
     offlineMaxStorageBytes:
         offlineMaxStorageBytes ?? this.offlineMaxStorageBytes,
+    coverCacheMaxBytes: coverCacheMaxBytes ?? this.coverCacheMaxBytes,
+    audioCacheMaxBytes: audioCacheMaxBytes ?? this.audioCacheMaxBytes,
     wifiOnlyDownloads: wifiOnlyDownloads ?? this.wifiOnlyDownloads,
     autoDownloadStarred: autoDownloadStarred ?? this.autoDownloadStarred,
     downloadsCustomRootUri: clearDownloadsCustomRoot
@@ -518,6 +604,8 @@ class SettingsNotifier extends Notifier<SettingsState> {
   static const _kVolume = 'playback.volume';
   static const _kDownloadCapMb = 'downloads.capMb';
   static const _kOfflineMaxStorageBytes = 'downloads.offlineMaxStorageBytes';
+  static const _kCoverCacheMaxBytes = 'cache.coverMaxBytes';
+  static const _kAudioCacheMaxBytes = 'cache.audioMaxBytes';
   static const _kWifiOnlyDownloads = 'downloads.wifiOnly';
   static const _kAutoDownloadStarred = 'downloads.autoDownloadStarred';
   static const _kDownloadsCustomRootUri = 'downloads_custom_root_uri';
@@ -874,6 +962,12 @@ class SettingsNotifier extends Notifier<SettingsState> {
     final capMbRaw = int.tryParse(map[_kDownloadCapMb] ?? '') ?? 4096;
     final offlineMaxBytesRaw =
         int.tryParse(map[_kOfflineMaxStorageBytes] ?? '') ?? 0;
+    final coverCacheMaxBytesRaw =
+        int.tryParse(map[_kCoverCacheMaxBytes] ?? '') ??
+        SettingsState.defaultCoverCacheMaxBytes;
+    final audioCacheMaxBytesRaw =
+        int.tryParse(map[_kAudioCacheMaxBytes] ?? '') ??
+        AudioStreamCache.defaultMaxBytes;
     final rawAudioDeviceId = (map[_kAudioDeviceId] ?? '').trim();
     final rawDismissedUpdate = (map[_kDismissedUpdateVersion] ?? '').trim();
     final lastUpdateCheckRaw = int.tryParse(map[_kLastUpdateCheckMs] ?? '');
@@ -917,6 +1011,12 @@ class SettingsNotifier extends Notifier<SettingsState> {
       volume: _hasUserVolume ? state.volume : volRaw.clamp(0.0, 1.0),
       downloadCapMb: capMbRaw < 0 ? 0 : capMbRaw,
       offlineMaxStorageBytes: offlineMaxBytesRaw < 0 ? 0 : offlineMaxBytesRaw,
+      coverCacheMaxBytes: coverCacheMaxBytesRaw > 0
+          ? coverCacheMaxBytesRaw
+          : SettingsState.defaultCoverCacheMaxBytes,
+      audioCacheMaxBytes: audioCacheMaxBytesRaw > 0
+          ? audioCacheMaxBytesRaw
+          : AudioStreamCache.defaultMaxBytes,
       wifiOnlyDownloads: map[_kWifiOnlyDownloads] == 'true',
       autoDownloadStarred: map[_kAutoDownloadStarred] == 'true',
       downloadsCustomRootUri:
@@ -976,6 +1076,8 @@ class SettingsNotifier extends Notifier<SettingsState> {
     _onVolumeLoaded?.call(state.volume);
     _onPlaybackSettingsLoaded?.call(state);
     _onDownloadSettingsLoaded?.call(state);
+    ref.read(coverDiskCacheProvider).setMaxBytes(state.coverCacheMaxBytes);
+    ref.read(audioStreamCacheProvider).setMaxBytes(state.audioCacheMaxBytes);
     if (gen == _scopeGeneration && srv != null && srv.isOnzoku) {
       unawaited(_pullFromOnzoku(srv, gen));
     }
@@ -1526,6 +1628,22 @@ class SettingsNotifier extends Notifier<SettingsState> {
     await ref
         .read(downloadManagerProvider)
         .updatePolicy(maxStorageBytes: normalized);
+  }
+
+  Future<void> setCoverCacheMaxBytes(int bytes) async {
+    final normalized = bytes > 0
+        ? bytes
+        : SettingsState.defaultCoverCacheMaxBytes;
+    state = state.copyWith(coverCacheMaxBytes: normalized);
+    ref.read(coverDiskCacheProvider).setMaxBytes(normalized);
+    await _persistDeviceSetting(_kCoverCacheMaxBytes, '$normalized');
+  }
+
+  Future<void> setAudioCacheMaxBytes(int bytes) async {
+    final clamped = bytes > 0 ? bytes : AudioStreamCache.defaultMaxBytes;
+    state = state.copyWith(audioCacheMaxBytes: clamped);
+    ref.read(audioStreamCacheProvider).setMaxBytes(clamped);
+    await _persistDeviceSetting(_kAudioCacheMaxBytes, '$clamped');
   }
 
   Future<void> setWifiOnlyDownloads(bool enabled) async {
@@ -2812,6 +2930,68 @@ class AlbumDetailBundle {
   final AlbumInfo info;
 }
 
+Map<String, dynamic> _albumInfoToJson(AlbumInfo info) => {
+  if (info.notes.isNotEmpty) 'notes': info.notes,
+  if (info.musicBrainzId.isNotEmpty) 'musicBrainzId': info.musicBrainzId,
+  if (info.externalUrl.isNotEmpty) 'lastFmUrl': info.externalUrl,
+  if (info.smallImageUrl.isNotEmpty) 'smallImageUrl': info.smallImageUrl,
+  if (info.mediumImageUrl.isNotEmpty) 'mediumImageUrl': info.mediumImageUrl,
+  if (info.largeImageUrl.isNotEmpty) 'largeImageUrl': info.largeImageUrl,
+};
+
+Map<String, dynamic> _artistInfoToJson(ArtistInfo info) => {
+  if (info.biography.isNotEmpty) 'biography': info.biography,
+  if (info.musicBrainzId.isNotEmpty) 'musicBrainzId': info.musicBrainzId,
+  if (info.externalUrl.isNotEmpty) 'lastFmUrl': info.externalUrl,
+  if (info.smallImageUrl.isNotEmpty) 'smallImageUrl': info.smallImageUrl,
+  if (info.mediumImageUrl.isNotEmpty) 'mediumImageUrl': info.mediumImageUrl,
+  if (info.largeImageUrl.isNotEmpty) 'largeImageUrl': info.largeImageUrl,
+  if (info.similarArtists.isNotEmpty)
+    'similarArtist': [for (final a in info.similarArtists) a.toJson()],
+};
+
+Map<String, dynamic> _encodeAlbumDetailBundle(AlbumDetailBundle b) => {
+  'album': b.album.toJson(),
+  'info': _albumInfoToJson(b.info),
+};
+
+AlbumDetailBundle? _decodeAlbumDetailBundle(Object? raw) {
+  if (raw is! Map<String, dynamic>) return null;
+  final albumRaw = raw['album'];
+  if (albumRaw is! Map<String, dynamic>) return null;
+  final infoRaw = raw['info'];
+  return AlbumDetailBundle(
+    album: Album.fromJson(albumRaw),
+    info: infoRaw is Map<String, dynamic>
+        ? AlbumInfo.fromJson(infoRaw)
+        : const AlbumInfo(),
+  );
+}
+
+Map<String, dynamic> _encodeArtistDetailBundle(ArtistDetailBundle b) => {
+  'artist': b.artist.toJson(),
+  'info': _artistInfoToJson(b.info),
+  if (b.topSongs.isNotEmpty)
+    'topSongs': [for (final t in b.topSongs) t.toJson()],
+};
+
+ArtistDetailBundle? _decodeArtistDetailBundle(Object? raw) {
+  if (raw is! Map<String, dynamic>) return null;
+  final artistRaw = raw['artist'];
+  if (artistRaw is! Map<String, dynamic>) return null;
+  final infoRaw = raw['info'];
+  final topRaw = raw['topSongs'];
+  return ArtistDetailBundle(
+    artist: Artist.fromJson(artistRaw),
+    info: infoRaw is Map<String, dynamic>
+        ? ArtistInfo.fromJson(infoRaw)
+        : const ArtistInfo(),
+    topSongs: topRaw is List<dynamic>
+        ? topRaw.whereType<Map<String, dynamic>>().map(Track.fromJson).toList()
+        : const [],
+  );
+}
+
 final albumDetailProvider = FutureProvider.family<AlbumDetailBundle, String>(
   (ref, albumId) async {
     final srv = ref.watch(activeServerProvider);
@@ -2826,9 +3006,36 @@ final albumDetailProvider = FutureProvider.family<AlbumDetailBundle, String>(
     final cached = cache.get<AlbumDetailBundle>(srv.id, key);
     if (cached != null) return cached;
 
+    final db = ref.read(appDatabaseProvider);
+    final tracker = ref.read(_l2InvalidationTrackerProvider);
+    final l2Key = 'album::${srv.id}::$albumId';
+    AlbumDetailBundle? staleL2;
+    try {
+      final entry = await db.readUiCache(srv.id, l2Key);
+      if (!ref.mounted) {
+        throw const SubsonicException(code: 0, message: 'Disposed');
+      }
+      if (entry != null &&
+          entry.payloadJson.isNotEmpty &&
+          !tracker.isInvalidated(l2Key, entry.updatedAt)) {
+        final decoded = _decodeAlbumDetailBundle(jsonDecode(entry.payloadJson));
+        if (decoded != null) {
+          final age = DateTime.now().difference(entry.updatedAt);
+          if (age >= Duration.zero && age < ServerCache.detailTtl) {
+            cache.set(srv.id, key, decoded, ttl: ServerCache.detailTtl);
+            return decoded;
+          }
+          staleL2 = decoded;
+        }
+      }
+    } catch (_) {
+      // Ignore corrupt L2 cache rows or closed DB during teardown.
+    }
+
     if (ref.read(isDeviceOfflineProvider)) {
       final offline = _offlineAlbumBundle(ref.read(downloadsProvider), albumId);
       if (offline != null) return offline;
+      if (staleL2 != null) return staleL2;
     }
 
     try {
@@ -2843,12 +3050,19 @@ final albumDetailProvider = FutureProvider.family<AlbumDetailBundle, String>(
       ).wait;
       final bundle = AlbumDetailBundle(album: album, info: info);
       if (!ref.mounted) return bundle;
-      cache.set(srv.id, key, bundle);
+      cache.set(srv.id, key, bundle, ttl: ServerCache.detailTtl);
+      try {
+        final encoded = jsonEncode(_encodeAlbumDetailBundle(bundle));
+        unawaited(
+          db.writeUiCache(srv.id, l2Key, encoded).catchError((_) {}),
+        );
+      } catch (_) {}
       return bundle;
     } catch (_) {
       if (!ref.mounted) rethrow;
       final offline = _offlineAlbumBundle(ref.read(downloadsProvider), albumId);
       if (offline != null) return offline;
+      if (staleL2 != null) return staleL2;
       rethrow;
     }
   },
@@ -2893,24 +3107,72 @@ final artistDetailProvider = FutureProvider.family<ArtistDetailBundle, String>(
     final cached = cache.get<ArtistDetailBundle>(srv.id, key);
     if (cached != null) return cached;
 
-    final (artist, info) = await (
-      _withRetries(() => client.getArtist(artistId)),
-      client
-          .getArtistInfo2(artistId)
-          .catchError(
-            (_) => const ArtistInfo(),
-            test: (e) => e is SubsonicException,
-          ),
-    ).wait;
-    var top = <Track>[];
+    final db = ref.read(appDatabaseProvider);
+    final tracker = ref.read(_l2InvalidationTrackerProvider);
+    final l2Key = 'artist::${srv.id}::$artistId';
+    ArtistDetailBundle? staleL2;
     try {
-      top = await client.getTopSongs(artist.name, count: 10);
-    } on SubsonicException {
-      // Optional top tracks endpoint.
+      final entry = await db.readUiCache(srv.id, l2Key);
+      if (!ref.mounted) {
+        throw const SubsonicException(code: 0, message: 'Disposed');
+      }
+      if (entry != null &&
+          entry.payloadJson.isNotEmpty &&
+          !tracker.isInvalidated(l2Key, entry.updatedAt)) {
+        final decoded = _decodeArtistDetailBundle(
+          jsonDecode(entry.payloadJson),
+        );
+        if (decoded != null) {
+          final age = DateTime.now().difference(entry.updatedAt);
+          if (age >= Duration.zero && age < ServerCache.detailTtl) {
+            cache.set(srv.id, key, decoded, ttl: ServerCache.detailTtl);
+            return decoded;
+          }
+          staleL2 = decoded;
+        }
+      }
+    } catch (_) {
+      // Ignore corrupt L2 cache rows or closed DB during teardown.
     }
-    final bundle = ArtistDetailBundle(artist: artist, info: info, topSongs: top);
-    cache.set(srv.id, key, bundle);
-    return bundle;
+
+    if (ref.read(isDeviceOfflineProvider) && staleL2 != null) {
+      return staleL2;
+    }
+
+    try {
+      final (artist, info) = await (
+        _withRetries(() => client.getArtist(artistId)),
+        client
+            .getArtistInfo2(artistId)
+            .catchError(
+              (_) => const ArtistInfo(),
+              test: (e) => e is SubsonicException,
+            ),
+      ).wait;
+      var top = <Track>[];
+      try {
+        top = await client.getTopSongs(artist.name, count: 10);
+      } on SubsonicException {
+        // Optional top tracks endpoint.
+      }
+      final bundle = ArtistDetailBundle(
+        artist: artist,
+        info: info,
+        topSongs: top,
+      );
+      if (!ref.mounted) return bundle;
+      cache.set(srv.id, key, bundle, ttl: ServerCache.detailTtl);
+      try {
+        final encoded = jsonEncode(_encodeArtistDetailBundle(bundle));
+        unawaited(
+          db.writeUiCache(srv.id, l2Key, encoded).catchError((_) {}),
+        );
+      } catch (_) {}
+      return bundle;
+    } catch (_) {
+      if (staleL2 != null) return staleL2;
+      rethrow;
+    }
   },
 );
 
@@ -2928,20 +3190,55 @@ final playlistDetailProvider = FutureProvider.family<Playlist, String>(
     final cached = cache.get<Playlist>(srv.id, key);
     if (cached != null) return cached;
 
+    final db = ref.read(appDatabaseProvider);
+    final tracker = ref.read(_l2InvalidationTrackerProvider);
+    final l2Key = 'playlist::${srv.id}::$playlistId';
+    Playlist? staleL2;
+    try {
+      final entry = await db.readUiCache(srv.id, l2Key);
+      if (!ref.mounted) {
+        throw const SubsonicException(code: 0, message: 'Disposed');
+      }
+      if (entry != null &&
+          entry.payloadJson.isNotEmpty &&
+          !tracker.isInvalidated(l2Key, entry.updatedAt)) {
+        final raw = jsonDecode(entry.payloadJson);
+        if (raw is Map<String, dynamic>) {
+          final decoded = Playlist.fromJson(raw);
+          final age = DateTime.now().difference(entry.updatedAt);
+          if (age >= Duration.zero && age < ServerCache.playlistTtl) {
+            cache.set(srv.id, key, decoded, ttl: ServerCache.playlistTtl);
+            return decoded;
+          }
+          staleL2 = decoded;
+        }
+      }
+    } catch (_) {
+      // Ignore corrupt L2 cache rows or closed DB during teardown.
+    }
+
     if (ref.read(isDeviceOfflineProvider)) {
       final offline = _offlinePlaylist(ref.read(downloadsProvider), playlistId);
       if (offline != null) return offline;
+      if (staleL2 != null) return staleL2;
     }
 
     try {
       final pl = await _withRetries(() => client.getPlaylist(playlistId));
       if (!ref.mounted) return pl;
-      cache.set(srv.id, key, pl);
+      cache.set(srv.id, key, pl, ttl: ServerCache.playlistTtl);
+      try {
+        final encoded = jsonEncode(pl.toJson());
+        unawaited(
+          db.writeUiCache(srv.id, l2Key, encoded).catchError((_) {}),
+        );
+      } catch (_) {}
       return pl;
     } catch (_) {
       if (!ref.mounted) rethrow;
       final offline = _offlinePlaylist(ref.read(downloadsProvider), playlistId);
       if (offline != null) return offline;
+      if (staleL2 != null) return staleL2;
       rethrow;
     }
   },
@@ -2962,8 +3259,17 @@ final searchResultsProvider = FutureProvider<SearchResult>((ref) async {
   final srv = ref.watch(activeServerProvider);
   final client = ref.watch(subsonicClientProvider);
   final query = ref.watch(searchQueryProvider).trim();
-  if (srv == null || client == null || query.isEmpty) return const SearchResult();
-  return _withRetries(() => client.search3(query));
+  if (srv == null || client == null || query.isEmpty) {
+    return const SearchResult();
+  }
+  final cache = ref.read(serverCacheProvider);
+  final cacheKey = 'search3::${srv.id}::$query';
+  final cached = cache.get<SearchResult>(srv.id, cacheKey);
+  if (cached != null) return cached;
+  final result = await _withRetries(() => client.search3(query));
+  if (!ref.mounted) return result;
+  cache.set(srv.id, cacheKey, result, ttl: ServerCache.searchTtl);
+  return result;
 });
 
 /// Classifies OS connectivity interfaces into offline, metered cellular, or
@@ -3412,6 +3718,48 @@ final publicShareSessionProvider =
       PublicShareSessionNotifier.new,
     );
 
+void _precacheLocalCoverInImageCache(String localFilePath) {
+  if (kIsWeb || localFilePath.isEmpty) return;
+  if (Platform.environment.containsKey('FLUTTER_TEST')) return;
+  try {
+    // Guard against uninitialized Flutter binding in pure Dart contexts.
+    PaintingBinding.instance;
+  } catch (_) {
+    return;
+  }
+  final file = File(localFilePath);
+  for (final bucket in const [128, 640]) {
+    try {
+      final provider = ResizeImage(
+        FileImage(file),
+        width: bucket,
+        height: bucket,
+      );
+      final stream = provider.resolve(ImageConfiguration.empty);
+      late ImageStreamListener listener;
+      listener = ImageStreamListener(
+        (_, _) => stream.removeListener(listener),
+        onError: (_, _) => stream.removeListener(listener),
+      );
+      stream.addListener(listener);
+    } catch (_) {}
+  }
+}
+
+void _precacheNetworkCoverInImageCache(Uri uri) {
+  try {
+    PaintingBinding.instance;
+    final provider = NetworkImage(uri.toString());
+    final stream = provider.resolve(ImageConfiguration.empty);
+    late ImageStreamListener listener;
+    listener = ImageStreamListener(
+      (_, _) => stream.removeListener(listener),
+      onError: (_, _) => stream.removeListener(listener),
+    );
+    stream.addListener(listener);
+  } catch (_) {}
+}
+
 final playbackControllerProvider = Provider<PlaybackController>((ref) {
   final player = ref.watch(playerServiceProvider);
   final cast = ref.watch(castControllerProvider);
@@ -3444,8 +3792,46 @@ final playbackControllerProvider = Provider<PlaybackController>((ref) {
         ref.read(downloadManagerProvider).state.localCoverPathFor(
           track.coverArt.isNotEmpty ? track.coverArt : track.id,
         ),
-    prefetchCoverArt: (uri, sizeBucket) =>
-        ref.read(coverDiskCacheProvider).prefetch(uri, sizeBucket),
+    prefetchCoverArt: (uri, sizeBucket) async {
+      if (kIsWeb) {
+        _precacheNetworkCoverInImageCache(uri);
+        return;
+      }
+      final path = await ref
+          .read(coverDiskCacheProvider)
+          .getOrFetch(uri, sizeBucket);
+      if (path != null) {
+        _precacheLocalCoverInImageCache(path);
+      }
+    },
+    precacheCoverImage: (localPath) async =>
+        _precacheLocalCoverInImageCache(localPath),
+    getCachedAudioPath: (serverId, trackId, format, maxBitRate) =>
+        ref.read(audioStreamCacheProvider).getCachedPathSync(
+          AudioStreamCache.computeCacheKey(
+            serverId: serverId,
+            trackId: trackId,
+            format: format,
+            maxBitRate: maxBitRate,
+          ),
+        ),
+    prefetchAudioStream:
+        (serverId, trackId, format, maxBitRate, uri, fileExtension) =>
+            ref.read(audioStreamCacheProvider).prefetch(
+              AudioStreamCache.computeCacheKey(
+                serverId: serverId,
+                trackId: trackId,
+                format: format,
+                maxBitRate: maxBitRate,
+              ),
+              uri,
+              fileExtension: fileExtension,
+            ),
+    prefetchLyrics: (track) async {
+      final isTest = !kIsWeb && Platform.environment.containsKey('FLUTTER_TEST');
+      if (isTest) return;
+      await ref.read(trackLyricsProvider(track.id).future);
+    },
     onLocalTrackPlayed: (trackId) =>
         unawaited(ref.read(downloadManagerProvider).touchPlayed(trackId)),
     getPublicStreamUrl: (track) {
@@ -3656,6 +4042,37 @@ final trackLyricsProvider =
     return offlineLyrics;
   }
 
+  final db = ref.read(appDatabaseProvider);
+  final tracker = ref.read(_l2InvalidationTrackerProvider);
+  final l2Key = 'lyrics::${srv.id}::$trackId';
+  List<StructuredLyrics>? staleL2Lyrics;
+  try {
+    final entry = await db.readUiCache(srv.id, l2Key);
+    if (!ref.mounted) return offlineLyrics;
+    if (entry != null &&
+        entry.payloadJson.isNotEmpty &&
+        !tracker.isInvalidated(l2Key, entry.updatedAt)) {
+      final raw = jsonDecode(entry.payloadJson);
+      if (raw is List<dynamic>) {
+        final decoded = raw
+            .whereType<Map<String, dynamic>>()
+            .map(StructuredLyrics.fromJson)
+            .toList(growable: false);
+        if (decoded.isNotEmpty) {
+          final age = DateTime.now().difference(entry.updatedAt);
+          if ((age >= Duration.zero && age < ServerCache.lyricsTtl) ||
+              isOffline) {
+            cache.set(srv.id, key, decoded, ttl: ServerCache.lyricsTtl);
+            return decoded;
+          }
+          staleL2Lyrics = decoded;
+        }
+      }
+    }
+  } catch (_) {
+    // Ignore corrupt L2 lyrics rows or closed DB during teardown.
+  }
+
   final client = ref.watch(subsonicClientProvider);
   if (client == null) return offlineLyrics;
   try {
@@ -3718,8 +4135,18 @@ final trackLyricsProvider =
       srv.id,
       key,
       res,
-      ttl: storedOnlyFallback ? const Duration(seconds: 20) : null,
+      ttl: storedOnlyFallback
+          ? const Duration(seconds: 20)
+          : ServerCache.lyricsTtl,
     );
+    if (res.isNotEmpty && !storedOnlyFallback) {
+      try {
+        final encoded = jsonEncode([for (final l in res) l.toJson()]);
+        unawaited(
+          db.writeUiCache(srv.id, l2Key, encoded).catchError((_) {}),
+        );
+      } catch (_) {}
+    }
     if (res.isNotEmpty &&
         offlineInfo.hasTrack &&
         (!storedOnlyFallback || offlineLyrics.isEmpty)) {
@@ -3730,7 +4157,8 @@ final trackLyricsProvider =
     return res.isNotEmpty ? res : offlineLyrics;
   } on SubsonicException catch (e) {
     logger.warn('[lyrics] Fetch failed track=$trackId: $e');
-    return offlineLyrics;
+    if (offlineLyrics.isNotEmpty) return offlineLyrics;
+    return staleL2Lyrics ?? const [];
   } catch (e) {
     logger.error('[lyrics] Unexpected fetch error track=$trackId: $e');
     if (!ref.mounted) return offlineLyrics;
@@ -3740,7 +4168,8 @@ final trackLyricsProvider =
     if (row != null && (row.lyricsJson ?? '').isNotEmpty) {
       return OfflineTrackEntry.decodeLyricsJson(row.lyricsJson);
     }
-    return offlineLyrics;
+    if (offlineLyrics.isNotEmpty) return offlineLyrics;
+    return staleL2Lyrics ?? const [];
   }
 });
 
@@ -4087,8 +4516,14 @@ final sharesProvider = FutureProvider<List<ShareInfo>>((ref) async {
   final srv = ref.watch(activeServerProvider);
   final client = ref.watch(subsonicClientProvider);
   if (srv == null || client == null) return const [];
+  final cache = ref.read(serverCacheProvider);
+  final cached = cache.get<List<ShareInfo>>(srv.id, 'shares');
+  if (cached != null) return cached;
   try {
-    return await client.getShares();
+    final shares = await client.getShares();
+    if (!ref.mounted) return shares;
+    cache.set(srv.id, 'shares', shares, ttl: ServerCache.metadataTtl);
+    return shares;
   } on SubsonicException {
     return const [];
   }
@@ -4099,8 +4534,14 @@ final musicFoldersProvider = FutureProvider<List<MusicFolder>>((ref) async {
   final srv = ref.watch(activeServerProvider);
   final client = ref.watch(subsonicClientProvider);
   if (srv == null || client == null) return const [];
+  final cache = ref.read(serverCacheProvider);
+  final cached = cache.get<List<MusicFolder>>(srv.id, 'musicFolders');
+  if (cached != null) return cached;
   try {
-    return await client.getMusicFolders();
+    final folders = await client.getMusicFolders();
+    if (!ref.mounted) return folders;
+    cache.set(srv.id, 'musicFolders', folders, ttl: ServerCache.metadataTtl);
+    return folders;
   } on SubsonicException {
     return const [];
   }
@@ -4136,9 +4577,25 @@ final onzokuTranscodeProfilesProvider =
       if (srv == null || client == null || !srv.isOnzoku) {
         return const [];
       }
+      final cache = ref.read(serverCacheProvider);
+      final cached = cache.get<List<OnzokuTranscodeProfileItem>>(
+        srv.id,
+        'onzokuTranscodeProfiles',
+      );
+      if (cached != null) return cached;
       try {
         final res = await client.listOnzokuTranscodeProfiles();
-        return res.profiles.where((p) => p.enabled).toList(growable: false);
+        final enabled = res.profiles
+            .where((p) => p.enabled)
+            .toList(growable: false);
+        if (!ref.mounted) return enabled;
+        cache.set(
+          srv.id,
+          'onzokuTranscodeProfiles',
+          enabled,
+          ttl: ServerCache.metadataTtl,
+        );
+        return enabled;
       } catch (_) {
         return const [];
       }
@@ -4151,8 +4608,21 @@ final onzokuUploadLibraryProvider = FutureProvider<OnzokuUploadLibrary?>((
   final srv = ref.watch(activeServerProvider);
   final client = ref.watch(subsonicClientProvider);
   if (srv == null || client == null || !srv.isOnzoku) return null;
+  final cache = ref.read(serverCacheProvider);
+  final cached = cache.get<OnzokuUploadLibrary>(srv.id, 'onzokuUploadLibrary');
+  if (cached != null) return cached;
   try {
-    return await client.getOnzokuUploadLibrary();
+    final lib = await client.getOnzokuUploadLibrary();
+    if (!ref.mounted) return lib;
+    if (lib != null) {
+      cache.set(
+        srv.id,
+        'onzokuUploadLibrary',
+        lib,
+        ttl: ServerCache.metadataTtl,
+      );
+    }
+    return lib;
   } on SubsonicException {
     return null;
   }
@@ -4244,7 +4714,26 @@ Future<AmbiencePalette?> _extractTrackAmbience(Ref ref, Track track) async {
   }
   if (uri == null) return null;
   final url = uri.toString();
-  final first = await extractor.extract(url, NetworkImage(url), imageUrl: url);
+  final diskCache = ref.read(coverDiskCacheProvider);
+  Future<ImageProvider<Object>> resolveProvider() async {
+    if (!kIsWeb && diskCache.isSupported) {
+      try {
+        final cachedPath =
+            diskCache.getCachedPathSync(url, 256) ??
+            await diskCache.getOrFetch(uri!, 256);
+        if (cachedPath != null && cachedPath.isNotEmpty) {
+          return FileImage(File(cachedPath));
+        }
+      } catch (_) {
+        // Fallback to NetworkImage if disk cache / path_provider is unavailable.
+      }
+    }
+    return NetworkImage(url);
+  }
+
+  final firstProvider = await resolveProvider();
+  if (!ref.mounted) return null;
+  final first = await extractor.extract(url, firstProvider, imageUrl: url);
   if (first != null) return first;
   if (!ref.mounted) return null;
   // Retry once after a short delay if the cover art load failed transiently or
@@ -4261,7 +4750,9 @@ Future<AmbiencePalette?> _extractTrackAmbience(Ref ref, Track track) async {
   });
   await retryCompleter.future;
   if (disposed || !ref.mounted) return null;
-  return extractor.extract(url, NetworkImage(url), imageUrl: url);
+  final retryProvider = await resolveProvider();
+  if (disposed || !ref.mounted) return null;
+  return extractor.extract(url, retryProvider, imageUrl: url);
 }
 
 /// Dynamic artwork palette extracted for the active playing track.
@@ -4316,6 +4807,7 @@ final desktopCoordinatorProvider = Provider<DesktopIntegrationCoordinator>((ref)
           .timeout(const Duration(seconds: 2), onTimeout: () {});
       exit(0);
     },
+    coverDiskCache: ref.read(coverDiskCacheProvider),
     enabled: enabled,
   );
 

@@ -163,6 +163,41 @@ void main() {
       expect(cache.getCachedPathSync(uriA.toString(), 256), equals(pathA));
       expect(cache.getCachedPathSync(uriC.toString(), 256), equals(pathC));
     });
+
+    test('reuses larger cached size bucket for smaller bucket requests without HTTP', () async {
+      var requestCount = 0;
+      final payload = Uint8List.fromList(List<int>.filled(96, 0xEF));
+      final client = MockClient((req) async {
+        requestCount++;
+        return http.Response.bytes(payload, 200);
+      });
+      final cache = CoverDiskCache(
+        maxBytes: 1024 * 1024,
+        resolveCacheDir: () async => tempDir.path,
+        httpClient: client,
+      );
+      addTearDown(cache.dispose);
+
+      final uri640 = Uri.parse(
+        'https://music.example.com/rest/getCoverArt.view?id=al-hi&size=640&s=a&t=1',
+      );
+      final path640 = await cache.getOrFetch(uri640, 640);
+      expect(path640, isNotNull);
+      expect(requestCount, 1);
+
+      for (final smallerBucket in [128, 256, 384]) {
+        final smallerUri = Uri.parse(
+          'https://music.example.com/rest/getCoverArt.view?id=al-hi&size=$smallerBucket&s=b&t=2',
+        );
+        expect(
+          cache.getCachedPathSync(smallerUri.toString(), smallerBucket),
+          equals(path640),
+        );
+        final resolved = await cache.getOrFetch(smallerUri, smallerBucket);
+        expect(resolved, equals(path640));
+      }
+      expect(requestCount, 1);
+    });
   });
 
   group('classifyConnectivityResults offline detection', () {
@@ -249,7 +284,7 @@ void main() {
       await Future<void>.delayed(Duration.zero);
 
       // Should prefetch tr-0, skip tr-1 (local cover), prefetch tr-2, tr-3; not tr-4/tr-5.
-      expect(prefetchedIds, equals(['cov-0@384', 'cov-2@384', 'cov-3@384']));
+      expect(prefetchedIds, equals(['cov-0@640', 'cov-2@640', 'cov-3@640']));
     });
 
     test('skips cover prefetch when device is offline', () async {

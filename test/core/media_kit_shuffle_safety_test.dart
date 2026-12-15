@@ -256,14 +256,14 @@ class _FakePlayer implements Player {
 }
 
 void main() {
-  group('Linux prefetch-playlist policy', () {
-    test('always disables prefetch-playlist on Linux', () {
+  group('Desktop prefetch-playlist and network properties policy', () {
+    test('follows gaplessEnabled on Linux and non-Linux desktop platforms', () {
       expect(
         MediaKitPlayerService.resolvePrefetchPlaylistValue(
           gaplessEnabled: true,
           isLinux: true,
         ),
-        'no',
+        'yes',
       );
       expect(
         MediaKitPlayerService.resolvePrefetchPlaylistValue(
@@ -272,9 +272,6 @@ void main() {
         ),
         'no',
       );
-    });
-
-    test('follows gaplessEnabled on non-Linux platforms', () {
       expect(
         MediaKitPlayerService.resolvePrefetchPlaylistValue(
           gaplessEnabled: true,
@@ -289,6 +286,25 @@ void main() {
         ),
         'no',
       );
+    });
+
+    test('buildNetworkProperties includes gapless-audio and bumped stream buffers', () {
+      final enabledProps = MediaKitPlayerService.buildNetworkProperties(
+        gaplessEnabled: true,
+        isLinux: true,
+      );
+      expect(enabledProps['gapless-audio'], 'yes');
+      expect(enabledProps['prefetch-playlist'], 'yes');
+      expect(enabledProps['demuxer-readahead-secs'], '120');
+      expect(enabledProps['demuxer-max-bytes'], '128MiB');
+      expect(enabledProps['demuxer-max-back-bytes'], '64MiB');
+
+      final disabledProps = MediaKitPlayerService.buildNetworkProperties(
+        gaplessEnabled: false,
+        isLinux: true,
+      );
+      expect(disabledProps['gapless-audio'], 'no');
+      expect(disabledProps['prefetch-playlist'], 'no');
     });
   });
 

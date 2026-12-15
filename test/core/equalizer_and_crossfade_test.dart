@@ -4,6 +4,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:kikite/core/api/subsonic_models.dart';
 import 'package:kikite/core/audio/crossfade_engine.dart';
 import 'package:kikite/core/audio/equalizer.dart';
+import 'package:kikite/core/audio/media_kit_player_service.dart';
 import 'package:kikite/core/audio/playback_controller.dart';
 import 'package:kikite/core/audio/playback_quality.dart';
 import 'package:kikite/core/audio/player_service.dart';
@@ -369,6 +370,118 @@ void main() {
       expect(engine.isFadingOut, isFalse);
       expect(engine.isFadingIn, isFalse);
       expect(engine.currentMultiplier, 1.0);
+    });
+
+    test('ignores stale near-end position ticks after onTrackAutoAdvanced', () {
+      final engine = CrossfadeEngine(crossfadeSeconds: 6);
+      const dur = Duration(seconds: 180);
+
+      // Fade out near end of track 1, then auto-advance to track 2.
+      engine.computeMultiplier(
+        position: const Duration(seconds: 179),
+        duration: dur,
+      );
+      expect(engine.onTrackAutoAdvanced(), 0.0);
+      expect(engine.isFadingIn, isTrue);
+
+      // Stale near-end position tick from track 1 must NOT cancel fade-in
+      // and must NOT fall through to fade-out.
+      expect(
+        engine.computeMultiplier(
+          position: const Duration(milliseconds: 179800),
+          duration: dur,
+        ),
+        0.0,
+      );
+      expect(engine.isFadingIn, isTrue);
+      expect(engine.isFadingOut, isFalse);
+
+      // Once track 2 starts near 0, fade-in ramps smoothly.
+      expect(
+        engine.computeMultiplier(
+          position: const Duration(milliseconds: 500),
+          duration: dur,
+        ),
+        closeTo(CrossfadeEngine.fadeInCurve(500 / 6000), 1e-6),
+      );
+      expect(engine.isFadingIn, isTrue);
+
+      // Midpoint 3s -> sin(pi/4) = sqrt(2)/2
+      expect(
+        engine.computeMultiplier(
+          position: const Duration(seconds: 3),
+          duration: dur,
+        ),
+        closeTo(math.sqrt1_2, 1e-6),
+      );
+
+      // Past fade-in window -> 1.0
+      expect(
+        engine.computeMultiplier(
+          position: const Duration(seconds: 6),
+          duration: dur,
+        ),
+        1.0,
+      );
+      expect(engine.isFadingIn, isFalse);
+    });
+
+    test('starts fade-in on auto-advance even if fade-out was never entered', () {
+      final engine = CrossfadeEngine(crossfadeSeconds: 5);
+      const dur = Duration(seconds: 120);
+
+      // Duration metadata mismatch: track ended at 110s before the 115s fade-out window.
+      expect(
+        engine.computeMultiplier(
+          position: const Duration(seconds: 110),
+          duration: dur,
+        ),
+        1.0,
+      );
+      expect(engine.isFadingOut, isFalse);
+
+      expect(engine.onTrackAutoAdvanced(), 0.0);
+      expect(engine.isFadingIn, isTrue);
+      expect(
+        engine.computeMultiplier(
+          position: const Duration(milliseconds: 2500),
+          duration: dur,
+        ),
+        closeTo(math.sqrt1_2, 1e-6),
+      );
+    });
+
+    test('onTrackAutoAdvanced(allowFadeIn: false) resets to 1.0', () {
+      final engine = CrossfadeEngine(crossfadeSeconds: 5);
+      const dur = Duration(seconds: 120);
+
+      engine.computeMultiplier(
+        position: const Duration(seconds: 118),
+        duration: dur,
+      );
+      expect(engine.isFadingOut, isTrue);
+
+      expect(engine.onTrackAutoAdvanced(allowFadeIn: false), 1.0);
+      expect(engine.isFadingIn, isFalse);
+      expect(engine.isFadingOut, isFalse);
+      expect(engine.currentMultiplier, 1.0);
+    });
+
+    test('desktopVolumeForCrossfade cube-root compensation yields linear amplitude', () {
+      expect(MediaKitPlayerService.desktopVolumeForCrossfade(1.0, 0.0), 0.0);
+      expect(MediaKitPlayerService.desktopVolumeForCrossfade(1.0, 1.0), 100.0);
+      expect(MediaKitPlayerService.desktopVolumeForCrossfade(0.8, 1.0), 80.0);
+
+      for (final cf in [0.05, 0.25, 0.5, math.sqrt1_2, 0.9]) {
+        final mpvVol = MediaKitPlayerService.desktopVolumeForCrossfade(1.0, cf);
+        final effectiveAmp = math.pow(mpvVol / 100.0, 3).toDouble();
+        expect(effectiveAmp, closeTo(cf, 1e-6));
+
+        final mpvVolHalf =
+            MediaKitPlayerService.desktopVolumeForCrossfade(0.5, cf);
+        final effectiveAmpHalf = math.pow(mpvVolHalf / 100.0, 3).toDouble();
+        expect(effectiveAmpHalf, closeTo(math.pow(0.5, 3) * cf, 1e-6));
+      }
     });
   });
 

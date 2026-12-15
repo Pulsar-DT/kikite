@@ -22,6 +22,30 @@ const List<int> _kOfflineStorageLimitOptionsBytes = <int>[
   25 * 1024 * 1024 * 1024,
 ];
 
+const List<int> _kCoverCacheLimitOptionsBytes = <int>[
+  150 * 1024 * 1024,
+  300 * 1024 * 1024,
+  500 * 1024 * 1024,
+  1 * 1024 * 1024 * 1024,
+  2 * 1024 * 1024 * 1024,
+];
+
+const List<int> _kAudioCacheLimitOptionsBytes = <int>[
+  250 * 1024 * 1024,
+  500 * 1024 * 1024,
+  1 * 1024 * 1024 * 1024,
+  2 * 1024 * 1024 * 1024,
+  4 * 1024 * 1024 * 1024,
+];
+
+String _formatCacheLimit(int bytes) {
+  const gb = 1024 * 1024 * 1024;
+  const mb = 1024 * 1024;
+  if (bytes >= gb && bytes % gb == 0) return '${bytes ~/ gb} GB';
+  if (bytes >= mb && bytes % mb == 0) return '${bytes ~/ mb} MB';
+  return formatDownloadBytes(bytes);
+}
+
 String _formatOfflineStorageLimit(int bytes) {
   if (bytes <= 0) return 'Unlimited';
   const gb = 1024 * 1024 * 1024;
@@ -43,95 +67,102 @@ class DownloadsSettingsSection extends ConsumerWidget {
       options.sort();
     }
 
-    return SettingsEditorialList(
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        SettingsControlRow(
-          title: 'Offline storage limit',
-          subtitle:
-              'Least-recently-played offline tracks are evicted automatically when the cap is exceeded.',
-          trailingMeta: Text(
-            '${formatDownloadBytes(dl.totalCompletedBytes)} used',
-            style: TextStyle(
-              color: c.dim,
-              fontSize: 12,
-              fontFeatures: const [FontFeature.tabularFigures()],
-            ),
-          ),
-          desktopControlWidth: 220,
-          control: DropdownButtonFormField<int>(
-            key: ValueKey('offline-limit-${settings.offlineMaxStorageBytes}'),
-            initialValue: settings.offlineMaxStorageBytes,
-            isExpanded: true,
-            decoration: const InputDecoration(
-              isDense: true,
-              contentPadding: EdgeInsets.symmetric(
-                horizontal: 12,
-                vertical: 10,
+        SettingsEditorialList(
+          children: [
+            SettingsControlRow(
+              title: 'Offline storage limit',
+              subtitle:
+                  'Least-recently-played offline tracks are evicted automatically when the cap is exceeded.',
+              trailingMeta: Text(
+                '${formatDownloadBytes(dl.totalCompletedBytes)} used',
+                style: TextStyle(
+                  color: c.dim,
+                  fontSize: 12,
+                  fontFeatures: const [FontFeature.tabularFigures()],
+                ),
+              ),
+              desktopControlWidth: 220,
+              control: DropdownButtonFormField<int>(
+                key: ValueKey('offline-limit-${settings.offlineMaxStorageBytes}'),
+                initialValue: settings.offlineMaxStorageBytes,
+                isExpanded: true,
+                decoration: const InputDecoration(
+                  isDense: true,
+                  contentPadding: EdgeInsets.symmetric(
+                    horizontal: 12,
+                    vertical: 10,
+                  ),
+                ),
+                items: [
+                  for (final bytes in options)
+                    DropdownMenuItem<int>(
+                      value: bytes,
+                      child: Text(_formatOfflineStorageLimit(bytes)),
+                    ),
+                ],
+                onChanged: (bytes) {
+                  if (bytes != null) {
+                    unawaited(
+                      ref
+                          .read(settingsProvider.notifier)
+                          .setOfflineMaxStorageBytes(bytes),
+                    );
+                  }
+                },
               ),
             ),
-            items: [
-              for (final bytes in options)
-                DropdownMenuItem<int>(
-                  value: bytes,
-                  child: Text(_formatOfflineStorageLimit(bytes)),
-                ),
-            ],
-            onChanged: (bytes) {
-              if (bytes != null) {
-                unawaited(
-                  ref
-                      .read(settingsProvider.notifier)
-                      .setOfflineMaxStorageBytes(bytes),
-                );
-              }
-            },
-          ),
+            SettingsToggleRow(
+              icon: LucideIcons.wifi,
+              title: 'Wi-Fi only downloads',
+              subtitle: dl.waitingForWifi
+                  ? 'Waiting for Wi-Fi connection before resuming downloads'
+                  : 'Defer offline downloads when on metered mobile data',
+              subtitleColor: dl.waitingForWifi ? c.warn : c.dim,
+              value: settings.wifiOnlyDownloads,
+              onChanged: (v) => unawaited(
+                ref.read(settingsProvider.notifier).setWifiOnlyDownloads(v),
+              ),
+            ),
+            SettingsToggleRow(
+              icon: LucideIcons.heart,
+              title: 'Auto-download starred tracks',
+              subtitle:
+                  'Automatically save favorited tracks for offline playback',
+              value: settings.autoDownloadStarred,
+              onChanged: (v) {
+                final settingsNotifier = ref.read(settingsProvider.notifier);
+                final client = v ? ref.read(subsonicClientProvider) : null;
+                final downloadManager = v
+                    ? ref.read(downloadManagerProvider)
+                    : null;
+                unawaited(() async {
+                  await settingsNotifier.setAutoDownloadStarred(v);
+                  if (!v || client == null || downloadManager == null) return;
+                  try {
+                    final starred = await client.getStarred2();
+                    if (starred.songs.isNotEmpty) {
+                      await downloadManager.syncStarredDownloads(starred.songs);
+                    }
+                  } catch (_) {}
+                }());
+              },
+            ),
+            SettingsActionRow(
+              icon: LucideIcons.hardDriveDownload,
+              title: 'Offline storage & downloads',
+              subtitle:
+                  '${formatDownloadBytes(dl.totalCompletedBytes)} used · ${dl.completedTracks.length} tracks',
+              onTap: () => context.go('/downloads'),
+            ),
+            if (DownloadFolderService.isSupported &&
+                !(!kIsWeb && defaultTargetPlatform == TargetPlatform.iOS))
+              _DownloadsFolderTile(settings: settings),
+          ],
         ),
-        SettingsToggleRow(
-          icon: LucideIcons.wifi,
-          title: 'Wi-Fi only downloads',
-          subtitle: dl.waitingForWifi
-              ? 'Waiting for Wi-Fi connection before resuming downloads'
-              : 'Defer offline downloads when on metered mobile data',
-          subtitleColor: dl.waitingForWifi ? c.warn : c.dim,
-          value: settings.wifiOnlyDownloads,
-          onChanged: (v) => unawaited(
-            ref.read(settingsProvider.notifier).setWifiOnlyDownloads(v),
-          ),
-        ),
-        SettingsToggleRow(
-          icon: LucideIcons.heart,
-          title: 'Auto-download starred tracks',
-          subtitle: 'Automatically save favorited tracks for offline playback',
-          value: settings.autoDownloadStarred,
-          onChanged: (v) {
-            final settingsNotifier = ref.read(settingsProvider.notifier);
-            final client = v ? ref.read(subsonicClientProvider) : null;
-            final downloadManager = v
-                ? ref.read(downloadManagerProvider)
-                : null;
-            unawaited(() async {
-              await settingsNotifier.setAutoDownloadStarred(v);
-              if (!v || client == null || downloadManager == null) return;
-              try {
-                final starred = await client.getStarred2();
-                if (starred.songs.isNotEmpty) {
-                  await downloadManager.syncStarredDownloads(starred.songs);
-                }
-              } catch (_) {}
-            }());
-          },
-        ),
-        SettingsActionRow(
-          icon: LucideIcons.hardDriveDownload,
-          title: 'Offline storage & downloads',
-          subtitle:
-              '${formatDownloadBytes(dl.totalCompletedBytes)} used · ${dl.completedTracks.length} tracks',
-          onTap: () => context.go('/downloads'),
-        ),
-        if (DownloadFolderService.isSupported &&
-            !(!kIsWeb && defaultTargetPlatform == TargetPlatform.iOS))
-          _DownloadsFolderTile(settings: settings),
+        const _CacheStorageSubsection(),
       ],
     );
   }
@@ -249,6 +280,289 @@ class _DownloadsFolderTileState extends ConsumerState<_DownloadsFolderTile> {
           ),
         ],
       ),
+    );
+  }
+}
+
+class _CacheStorageSubsection extends ConsumerStatefulWidget {
+  const _CacheStorageSubsection();
+
+  @override
+  ConsumerState<_CacheStorageSubsection> createState() =>
+      _CacheStorageSubsectionState();
+}
+
+class _CacheStorageSubsectionState
+    extends ConsumerState<_CacheStorageSubsection> {
+  int? _coverCacheBytes;
+  int? _audioCacheBytes;
+  int? _audioCacheEntries;
+  int? _uiCacheEntries;
+  int? _uiCacheBytes;
+  bool _clearingCover = false;
+  bool _clearingAudio = false;
+  bool _clearingMeta = false;
+
+  @override
+  void initState() {
+    super.initState();
+    unawaited(_refreshStats());
+  }
+
+  Future<void> _refreshStats() async {
+    final coverCache = ref.read(coverDiskCacheProvider);
+    final audioCache = ref.read(audioStreamCacheProvider);
+    final db = ref.read(appDatabaseProvider);
+    try {
+      final results = await (
+        coverCache.currentSizeBytes().catchError((_) => 0),
+        audioCache.currentSizeBytes().catchError((_) => 0),
+        audioCache.entryCount().catchError((_) => 0),
+        db.countUiCacheEntries().catchError((_) => 0),
+        db.estimateUiCacheBytes().catchError((_) => 0),
+      ).wait;
+      if (!mounted) return;
+      setState(() {
+        _coverCacheBytes = results.$1;
+        _audioCacheBytes = results.$2;
+        _audioCacheEntries = results.$3;
+        _uiCacheEntries = results.$4;
+        _uiCacheBytes = results.$5;
+      });
+    } catch (_) {
+      // Ignore stats fetch errors during teardown.
+    }
+  }
+
+  Future<void> _clearCoverCache() async {
+    if (_clearingCover) return;
+    setState(() => _clearingCover = true);
+    try {
+      await ref.read(coverDiskCacheProvider).clear();
+      await _refreshStats();
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Cover art cache cleared.')),
+      );
+    } finally {
+      if (mounted) setState(() => _clearingCover = false);
+    }
+  }
+
+  Future<void> _clearAudioCache() async {
+    if (_clearingAudio) return;
+    setState(() => _clearingAudio = true);
+    try {
+      await ref.read(audioStreamCacheProvider).clear();
+      await _refreshStats();
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Audio stream cache cleared.')),
+      );
+    } finally {
+      if (mounted) setState(() => _clearingAudio = false);
+    }
+  }
+
+  Future<void> _clearMetadataCache() async {
+    if (_clearingMeta) return;
+    setState(() => _clearingMeta = true);
+    try {
+      await ref.read(appDatabaseProvider).clearAllUiCache();
+      ref.read(serverCacheProvider).clear();
+      await _refreshStats();
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Metadata & lyrics cache cleared.')),
+      );
+    } finally {
+      if (mounted) setState(() => _clearingMeta = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.colors;
+    final hPad = SettingsLayoutScope.rowHorizontalPadding(context);
+    final settings = ref.watch(settingsProvider);
+    final coverOptions = <int>[..._kCoverCacheLimitOptionsBytes];
+    if (!coverOptions.contains(settings.coverCacheMaxBytes)) {
+      coverOptions.add(settings.coverCacheMaxBytes);
+      coverOptions.sort();
+    }
+    final audioOptions = <int>[..._kAudioCacheLimitOptionsBytes];
+    if (!audioOptions.contains(settings.audioCacheMaxBytes)) {
+      audioOptions.add(settings.audioCacheMaxBytes);
+      audioOptions.sort();
+    }
+
+    final coverSizeLabel = _coverCacheBytes == null
+        ? 'Calculating…'
+        : '${formatDownloadBytes(_coverCacheBytes!)} used';
+    final audioStatsLabel =
+        (_audioCacheBytes == null || _audioCacheEntries == null)
+        ? 'Calculating…'
+        : '${formatDownloadBytes(_audioCacheBytes!)} used · ${_audioCacheEntries!} ${_audioCacheEntries == 1 ? 'track' : 'tracks'}';
+    final metaStatsLabel = (_uiCacheEntries == null || _uiCacheBytes == null)
+        ? 'Calculating…'
+        : '${_uiCacheEntries!} ${_uiCacheEntries == 1 ? 'entry' : 'entries'} · ${formatDownloadBytes(_uiCacheBytes!)}';
+
+    return SettingsEditorialList(
+      subheading: 'Cache & Storage',
+      children: [
+        SettingsControlRow(
+          title: 'Audio stream cache',
+          subtitle:
+              'Prefetched upcoming tracks cached on disk for instant playback. Least-recently-used tracks are evicted when the cap is exceeded.',
+          trailingMeta: Text(
+            audioStatsLabel,
+            key: const Key('settings-audio-cache-size'),
+            style: TextStyle(
+              color: c.dim,
+              fontSize: 12,
+              fontFeatures: const [FontFeature.tabularFigures()],
+            ),
+          ),
+          desktopControlWidth: 220,
+          control: Row(
+            children: [
+              Expanded(
+                child: DropdownButtonFormField<int>(
+                  key: ValueKey('audio-cache-cap-${settings.audioCacheMaxBytes}'),
+                  initialValue: settings.audioCacheMaxBytes,
+                  isExpanded: true,
+                  decoration: const InputDecoration(
+                    isDense: true,
+                    contentPadding: EdgeInsets.symmetric(
+                      horizontal: 12,
+                      vertical: 10,
+                    ),
+                  ),
+                  items: [
+                    for (final bytes in audioOptions)
+                      DropdownMenuItem<int>(
+                        value: bytes,
+                        child: Text(_formatCacheLimit(bytes)),
+                      ),
+                  ],
+                  onChanged: (bytes) {
+                    if (bytes != null) {
+                      unawaited(
+                        ref
+                            .read(settingsProvider.notifier)
+                            .setAudioCacheMaxBytes(bytes)
+                            .then((_) => _refreshStats()),
+                      );
+                    }
+                  },
+                ),
+              ),
+              const SizedBox(width: AppTokens.spaceSm),
+              OutlinedButton(
+                key: const Key('settings-clear-audio-cache-btn'),
+                onPressed: _clearingAudio ? null : _clearAudioCache,
+                child: Text(_clearingAudio ? 'Clearing…' : 'Clear'),
+              ),
+            ],
+          ),
+        ),
+        SettingsControlRow(
+          title: 'Cover art cache',
+          subtitle:
+              'Disk-cached album and artist artwork. Least-recently-used images are evicted when the cap is exceeded.',
+          trailingMeta: Text(
+            coverSizeLabel,
+            key: const Key('settings-cover-cache-size'),
+            style: TextStyle(
+              color: c.dim,
+              fontSize: 12,
+              fontFeatures: const [FontFeature.tabularFigures()],
+            ),
+          ),
+          desktopControlWidth: 220,
+          control: Row(
+            children: [
+              Expanded(
+                child: DropdownButtonFormField<int>(
+                  key: ValueKey('cover-cache-cap-${settings.coverCacheMaxBytes}'),
+                  initialValue: settings.coverCacheMaxBytes,
+                  isExpanded: true,
+                  decoration: const InputDecoration(
+                    isDense: true,
+                    contentPadding: EdgeInsets.symmetric(
+                      horizontal: 12,
+                      vertical: 10,
+                    ),
+                  ),
+                  items: [
+                    for (final bytes in coverOptions)
+                      DropdownMenuItem<int>(
+                        value: bytes,
+                        child: Text(_formatCacheLimit(bytes)),
+                      ),
+                  ],
+                  onChanged: (bytes) {
+                    if (bytes != null) {
+                      unawaited(
+                        ref
+                            .read(settingsProvider.notifier)
+                            .setCoverCacheMaxBytes(bytes)
+                            .then((_) => _refreshStats()),
+                      );
+                    }
+                  },
+                ),
+              ),
+              const SizedBox(width: AppTokens.spaceSm),
+              OutlinedButton(
+                key: const Key('settings-clear-cover-cache-btn'),
+                onPressed: _clearingCover ? null : _clearCoverCache,
+                child: Text(_clearingCover ? 'Clearing…' : 'Clear'),
+              ),
+            ],
+          ),
+        ),
+        Padding(
+          padding: EdgeInsets.symmetric(horizontal: hPad, vertical: 14),
+          child: Row(
+            children: [
+              Icon(LucideIcons.database, size: 18, color: c.dim),
+              const SizedBox(width: 14),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      'Metadata & lyrics cache',
+                      style: TextStyle(
+                        color: c.text,
+                        fontSize: 14,
+                        fontWeight: FontWeight.w500,
+                      ),
+                    ),
+                    const SizedBox(height: 2),
+                    Text(
+                      metaStatsLabel,
+                      key: const Key('settings-metadata-cache-stats'),
+                      style: TextStyle(
+                        color: c.dim,
+                        fontSize: 12.5,
+                        fontFeatures: const [FontFeature.tabularFigures()],
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(width: AppTokens.spaceSm),
+              OutlinedButton(
+                key: const Key('settings-clear-metadata-cache-btn'),
+                onPressed: _clearingMeta ? null : _clearMetadataCache,
+                child: Text(_clearingMeta ? 'Clearing…' : 'Clear'),
+              ),
+            ],
+          ),
+        ),
+      ],
     );
   }
 }

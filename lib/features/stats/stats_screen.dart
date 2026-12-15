@@ -8,6 +8,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../app/providers.dart';
 import '../../core/api/subsonic_client.dart';
 import '../../core/api/subsonic_models.dart';
+import '../../core/cache/server_cache.dart';
 import '../../core/theme/tokens.dart';
 import '../../core/theme/widgets.dart';
 
@@ -45,9 +46,10 @@ class _StatsScreenState extends ConsumerState<StatsScreen> {
     unawaited(_load());
   }
 
-  Future<void> _load() async {
+  Future<void> _load({bool forceRefresh = false}) async {
+    final srv = ref.read(activeServerProvider);
     final client = ref.read(subsonicClientProvider);
-    if (client == null) {
+    if (srv == null || client == null) {
       if (mounted) {
         setState(() {
           _loading = false;
@@ -57,20 +59,38 @@ class _StatsScreenState extends ConsumerState<StatsScreen> {
       }
       return;
     }
+    final targetRange = _range;
+    final cache = ref.read(serverCacheProvider);
+    final cacheKey = 'stats::${targetRange.wire}';
+    if (!forceRefresh) {
+      final cached = cache.get<ListeningStats>(srv.id, cacheKey);
+      if (cached != null) {
+        if (mounted) {
+          setState(() {
+            _stats = cached;
+            _loading = false;
+            _error = null;
+            _unsupported = false;
+          });
+        }
+        return;
+      }
+    }
     setState(() {
       _loading = true;
       _error = null;
       _unsupported = false;
     });
     try {
-      final stats = await client.getStats(range: _range.wire, limit: 10);
-      if (!mounted) return;
+      final stats = await client.getStats(range: targetRange.wire, limit: 10);
+      cache.set(srv.id, cacheKey, stats, ttl: ServerCache.statsTtl);
+      if (!mounted || targetRange != _range) return;
       setState(() {
         _stats = stats;
         _loading = false;
       });
     } on SubsonicException catch (e) {
-      if (!mounted) return;
+      if (!mounted || targetRange != _range) return;
       final lower = e.message.toLowerCase();
       final isUnsupported =
           e.code == 404 ||
@@ -87,7 +107,7 @@ class _StatsScreenState extends ConsumerState<StatsScreen> {
         _error = e.message;
       });
     } catch (e) {
-      if (!mounted) return;
+      if (!mounted || targetRange != _range) return;
       setState(() {
         _loading = false;
         _unsupported = false;
@@ -145,7 +165,7 @@ class _StatsScreenState extends ConsumerState<StatsScreen> {
     final hPad = isWide ? AppTokens.spaceXl : AppTokens.spaceMd;
 
     return RefreshIndicator(
-      onRefresh: _load,
+      onRefresh: () => _load(forceRefresh: true),
       child: ListView(
         padding: EdgeInsets.symmetric(
           horizontal: hPad,
@@ -182,7 +202,7 @@ class _StatsScreenState extends ConsumerState<StatsScreen> {
               ),
               IconButton(
                 tooltip: 'Refresh stats',
-                onPressed: _loading ? null : _load,
+                onPressed: _loading ? null : () => _load(forceRefresh: true),
                 icon: const Icon(LucideIcons.refreshCw, size: 18),
               ),
             ],
