@@ -123,11 +123,17 @@ void main() {
           child: buildWorkspaceQueueModuleForTest(),
         );
 
+        expect(find.byType(QueuePanel), findsOneWidget);
         expect(find.byType(SharedQueueList), findsOneWidget);
         expect(find.byType(ReorderableListView), findsOneWidget);
         expect(find.byType(ReorderableDragStartListener), findsNWidgets(3));
         expect(find.byIcon(LucideIcons.gripVertical), findsNWidgets(3));
         expect(find.byTooltip('Remove from queue'), findsNWidgets(3));
+        // Full QueuePanel buttons are exposed inside _QueueModule.
+        expect(find.byTooltip('Filter queue'), findsOneWidget);
+        expect(find.byTooltip('Downloaded only'), findsOneWidget);
+        expect(find.byIcon(LucideIcons.sparkles), findsOneWidget);
+        expect(find.byTooltip('Queue actions'), findsOneWidget);
 
         // Drag first item down past the second item via its drag handle.
         final firstHandle = find.byIcon(LucideIcons.gripVertical).first;
@@ -173,12 +179,18 @@ void main() {
           ['tr-3', 'tr-1'],
         );
 
-        // Re-seed full queue so currentIndex=0 has up-next tracks, then Clear + Undo.
+        // Re-seed full queue so currentIndex=0 has up-next tracks, then Clear + Undo
+        // via QueuePanel's compact Queue actions menu (width=340 < 420).
         await container.read(playbackControllerProvider).playTracks(_tracks);
         await tester.pumpAndSettle();
-        expect(find.text('Clear'), findsOneWidget);
+        await tester.tap(find.byTooltip('Queue actions'));
+        await tester.pumpAndSettle();
+        expect(find.text('Save queue as playlist'), findsOneWidget);
+        expect(find.text('Save queue to server'), findsOneWidget);
+        expect(find.text('Get queue from server'), findsOneWidget);
+        expect(find.text('Clear up next'), findsOneWidget);
 
-        await tester.tap(find.text('Clear'));
+        await tester.tap(find.text('Clear up next'));
         await tester.pumpAndSettle();
         expect(container.read(playbackProvider).queue.items.length, 1);
         expect(find.text('Undo'), findsOneWidget);
@@ -194,6 +206,35 @@ void main() {
               .toList(),
           ['tr-1', 'tr-2', 'tr-3'],
         );
+      },
+    );
+
+    testWidgets(
+      'wide _QueueModule exposes all direct QueuePanel buttons without overflow',
+      (tester) async {
+        final db = await _seedDb();
+        addTearDown(db.close);
+        final fake = FakePlayerService();
+        addTearDown(fake.dispose);
+
+        await _pumpTestWidget(
+          tester,
+          db: db,
+          fake: fake,
+          width: 560,
+          height: 520,
+          child: buildWorkspaceQueueModuleForTest(),
+        );
+
+        expect(tester.takeException(), isNull);
+        expect(find.byType(QueuePanel), findsOneWidget);
+        expect(find.byTooltip('Filter queue'), findsOneWidget);
+        expect(find.byTooltip('Downloaded only'), findsOneWidget);
+        expect(find.byIcon(LucideIcons.sparkles), findsOneWidget);
+        expect(find.byTooltip('Save queue as playlist'), findsOneWidget);
+        expect(find.byTooltip('Save queue to server'), findsOneWidget);
+        expect(find.byTooltip('Get queue from server'), findsOneWidget);
+        expect(find.text('Clear up next'), findsOneWidget);
       },
     );
 
@@ -215,10 +256,13 @@ void main() {
         );
 
         expect(tester.takeException(), isNull);
+        expect(find.byType(QueuePanel), findsOneWidget);
         expect(find.byType(SharedQueueList), findsOneWidget);
         expect(find.byType(ReorderableListView), findsOneWidget);
         expect(find.byIcon(LucideIcons.gripVertical), findsNWidgets(3));
         expect(find.byTooltip('Remove from queue'), findsNWidgets(3));
+        // At 210px (< 240px), search/download/auto-extend collapse into Queue actions menu.
+        expect(find.byTooltip('Queue actions'), findsOneWidget);
 
         // 1-tap × removes item even in compactRows mode.
         await tester.tap(find.byTooltip('Remove from queue').at(1));
@@ -272,11 +316,16 @@ void main() {
         );
 
         expect(tester.takeException(), isNull);
+        expect(find.byType(QueuePanel), findsOneWidget);
         expect(find.byType(SharedQueueList), findsOneWidget);
         expect(find.byType(ReorderableListView), findsOneWidget);
         expect(find.byType(ReorderableDragStartListener), findsNWidgets(3));
         expect(find.byIcon(LucideIcons.gripVertical), findsNWidgets(3));
         expect(find.byTooltip('Remove from queue'), findsNWidgets(3));
+        expect(find.byTooltip('Filter queue'), findsOneWidget);
+        expect(find.byTooltip('Downloaded only'), findsOneWidget);
+        expect(find.byIcon(LucideIcons.sparkles), findsOneWidget);
+        expect(find.byTooltip('Queue actions'), findsAtLeastNWidgets(1));
         expect(find.byType(Dismissible), findsNWidgets(3));
 
         // 1-tap × removes the middle track.

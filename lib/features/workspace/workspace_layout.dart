@@ -16,7 +16,7 @@ export 'workspace_style.dart';
 const String kWorkspaceLayoutsByAspectKey = 'workspace.layoutsByAspect';
 
 /// Current schema version for pre-installed default layout preset seeding.
-const int kCurrentSeededDefaultsVersion = 8;
+const int kCurrentSeededDefaultsVersion = 9;
 
 /// Aspect-ratio buckets that determine grid dimensions and isolate saved
 /// layouts between portrait and landscape orientations.
@@ -5553,56 +5553,80 @@ List<SavedPlayerLayoutPreset> defaultSeededPlayerLayoutPresets() {
         gridScale: 4,
         tiles: <WorkspaceTile>[
           WorkspaceTile(
-            id: 'sub_lyrics_l_lyrics',
-            type: WorkspaceModuleType.lyrics,
-            col: 2,
+            id: 'sub_lyrics_l_art',
+            type: WorkspaceModuleType.artwork,
+            col: 0,
             row: 0,
-            colSpan: 8,
-            rowSpan: 6,
+            colSpan: 5,
+            rowSpan: 4,
             zIndex: 1,
-            normX: 0.14,
-            normY: 0.03,
-            normW: 0.72,
-            normH: 0.76,
+            normX: 0.03,
+            normY: 0.06,
+            normW: 0.38,
+            normH: 0.52,
             config: const <String, dynamic>{
               'bgStyle': 'transparent',
               'showBorder': false,
               'showHeader': false,
-              'lyricsOnly': true,
-              'lyricsEdgeFade': true,
+              'titleStyle': 'hidden',
+              'artFit': 'contain',
+              'artShape': 'rounded',
+              'radius': 16,
+              'shadow': true,
+            },
+          ),
+          WorkspaceTile(
+            id: 'sub_lyrics_l_info',
+            type: WorkspaceModuleType.trackInfo,
+            col: 0,
+            row: 4,
+            colSpan: 5,
+            rowSpan: 1,
+            zIndex: 2,
+            normX: 0.03,
+            normY: 0.6,
+            normW: 0.38,
+            normH: 0.12,
+            config: const <String, dynamic>{
+              'bgStyle': 'transparent',
+              'showBorder': false,
+              'infoAlign': 'center',
+              'showArtist': true,
+              'showAlbum': true,
+              'combineArtistAlbum': true,
             },
           ),
           WorkspaceTile(
             id: 'sub_lyrics_l_seekbar',
             type: WorkspaceModuleType.seekbar,
-            col: 3,
-            row: 6,
-            colSpan: 6,
+            col: 0,
+            row: 5,
+            colSpan: 5,
             rowSpan: 1,
             zIndex: 2,
-            normX: 0.22,
-            normY: 0.8,
-            normW: 0.56,
+            normX: 0.03,
+            normY: 0.73,
+            normW: 0.38,
             normH: 0.075,
             config: const <String, dynamic>{
               'bgStyle': 'transparent',
               'showBorder': false,
               'seekbarStyle': 'slider',
-              'timestampPosition': 'inline',
+              'timestampPosition': 'below',
             },
           ),
           WorkspaceTile(
             id: 'sub_lyrics_l_playback',
             type: WorkspaceModuleType.playbackButtons,
-            col: 3,
-            row: 7,
-            colSpan: 6,
-            rowSpan: 1,
+            col: 0,
+            row: 6,
+            colSpan: 5,
+            rowSpan: 2,
             zIndex: 2,
-            normX: 0.28,
-            normY: 0.885,
-            normW: 0.44,
-            normH: 0.095,
+            normX: 0.03,
+            normY: 0.82,
+            normW: 0.38,
+            normH: 0.11,
             config: const <String, dynamic>{
               'bgStyle': 'transparent',
               'showBorder': false,
@@ -5612,23 +5636,42 @@ List<SavedPlayerLayoutPreset> defaultSeededPlayerLayoutPresets() {
             },
           ),
           WorkspaceTile(
-            id: 'sub_lyrics_l_back',
-            type: WorkspaceModuleType.actionButton,
-            col: 10,
+            id: 'sub_lyrics_l_lyrics',
+            type: WorkspaceModuleType.lyrics,
+            col: 5,
+            row: 0,
+            colSpan: 7,
+            rowSpan: 7,
+            zIndex: 1,
+            normX: 0.45,
+            normY: 0.04,
+            normW: 0.52,
+            normH: 0.83,
+            config: const <String, dynamic>{
+              'bgStyle': 'transparent',
+              'showBorder': false,
+              'showHeader': false,
+              'lyricsOnly': false,
+              'lyricsEdgeFade': true,
+            },
+          ),
+          WorkspaceTile(
+            id: 'sub_lyrics_l_actions',
+            type: WorkspaceModuleType.actionBar,
+            col: 8,
             row: 7,
-            colSpan: 2,
+            colSpan: 4,
             rowSpan: 1,
             zIndex: 3,
-            normX: 0.85,
+            normX: 0.68,
             normY: 0.895,
-            normW: 0.12,
+            normW: 0.29,
             normH: 0.075,
             config: const <String, dynamic>{
               'bgStyle': 'transparent',
               'showBorder': false,
-              'actionId': 'layoutBack',
-              'actionButtonStyle': 'pill',
-              'buttonLabel': 'Player',
+              'actionItems': <String>['layoutBack', 'queue'],
+              'actionBarStyle': 'pills',
             },
           ),
         ],
@@ -5653,7 +5696,7 @@ List<SavedPlayerLayoutPreset> defaultSeededPlayerLayoutPresets() {
               'bgStyle': 'transparent',
               'showBorder': false,
               'showHeader': false,
-              'lyricsOnly': true,
+              'lyricsOnly': false,
               'lyricsEdgeFade': true,
             },
           ),
@@ -5840,23 +5883,22 @@ List<SavedPlayerLayoutPreset> defaultSeededPlayerLayoutPresets() {
             },
           ),
           WorkspaceTile(
-            id: 'sub_queue_l_back',
-            type: WorkspaceModuleType.actionButton,
-            col: 10,
+            id: 'sub_queue_l_actions',
+            type: WorkspaceModuleType.actionBar,
+            col: 8,
             row: 7,
-            colSpan: 2,
+            colSpan: 4,
             rowSpan: 1,
             zIndex: 3,
-            normX: 0.85,
+            normX: 0.68,
             normY: 0.895,
-            normW: 0.12,
+            normW: 0.29,
             normH: 0.075,
             config: const <String, dynamic>{
               'bgStyle': 'transparent',
               'showBorder': false,
-              'actionId': 'layoutBack',
-              'actionButtonStyle': 'pill',
-              'buttonLabel': 'Player',
+              'actionItems': <String>['layoutBack', 'lyrics'],
+              'actionBarStyle': 'pills',
             },
           ),
         ],
@@ -5938,7 +5980,7 @@ List<SavedPlayerLayoutPreset> defaultSeededPlayerLayoutPresets() {
             config: const <String, dynamic>{
               'bgStyle': 'transparent',
               'showBorder': false,
-              'actionItems': <String>['lyrics', 'layoutBack'],
+              'actionItems': <String>['layoutBack', 'lyrics'],
               'actionBarStyle': 'pills',
             },
           ),
@@ -7657,6 +7699,29 @@ class WorkspaceLayoutNotifier extends Notifier<WorkspaceLayoutState> {
       merged
         ..clear()
         ..addAll(nextMerged);
+    }
+
+    if (parsed.seededDefaultsVersion < 9) {
+      // Upgrading from v8 (or earlier) -> v9:
+      // Refresh the built-in `_Lyrics` and `_Queue` sub-layouts to restore the
+      // immersive 2-column landscape split, full lyrics toolbar, and 1-tap
+      // Player/Lyrics/Queue navigation without touching custom user presets or
+      // any other saved layouts.
+      const v9UpdatedSubIds = <String>{
+        'saved:preset_sub_lyrics',
+        'saved:preset_sub_queue',
+      };
+      final defaultsById = <String, SavedPlayerLayoutPreset>{
+        for (final preset in allDefaults) preset.id: preset,
+      };
+      for (var i = 0; i < merged.length; i++) {
+        final preset = merged[i];
+        if (!v9UpdatedSubIds.contains(preset.id)) continue;
+        final fresh = defaultsById[preset.id];
+        if (fresh != null) {
+          merged[i] = fresh;
+        }
+      }
     }
 
     return (

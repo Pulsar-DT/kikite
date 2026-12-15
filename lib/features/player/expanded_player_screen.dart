@@ -2980,10 +2980,22 @@ class _PanelTabButton extends StatelessWidget {
 }
 
 class QueuePanel extends ConsumerStatefulWidget {
-  const QueuePanel({super.key, this.onClose, this.scrollController});
+  const QueuePanel({
+    super.key,
+    this.onClose,
+    this.scrollController,
+    this.showHeader = true,
+    this.compactRows = false,
+    this.dense = false,
+    this.keyPrefix = 'panel-q',
+  });
 
   final VoidCallback? onClose;
   final ScrollController? scrollController;
+  final bool showHeader;
+  final bool compactRows;
+  final bool dense;
+  final String keyPrefix;
 
   @override
   ConsumerState<QueuePanel> createState() => _QueuePanelState();
@@ -3152,395 +3164,522 @@ class _QueuePanelState extends ConsumerState<QueuePanel> {
 
     return LayoutBuilder(
       builder: (context, panelBox) {
-        final showDuration = panelBox.maxWidth >= 320;
+        final showDuration = !widget.compactRows && panelBox.maxWidth >= 320;
         final compactHeader = panelBox.maxWidth < 420;
+        final ultraNarrowHeader = panelBox.maxWidth < 240;
         return Column(
           children: [
-        Padding(
-          padding: const EdgeInsets.symmetric(
-            horizontal: AppTokens.spaceMd,
-            vertical: AppTokens.spaceSm,
-          ),
-          child: SizedBox(
-            width: double.infinity,
-            child: Wrap(
-              alignment: WrapAlignment.spaceBetween,
-              crossAxisAlignment: WrapCrossAlignment.center,
-              spacing: 8,
-              runSpacing: 4,
-              children: [
-                Wrap(
-                  crossAxisAlignment: WrapCrossAlignment.center,
-                  spacing: 2,
-                  runSpacing: 2,
-                  children: [
-                    Text(
-                      queue.shuffled ? 'Shuffled queue' : 'Play queue',
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        fontSize: 12,
-                        fontWeight: FontWeight.w600,
-                        color: c.text.withValues(alpha: 0.75),
-                      ),
-                    ),
-                    if (pb.autoExtendAdded) ...[
-                      const SizedBox(width: 8),
-                      Container(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 7,
-                          vertical: 2,
-                        ),
-                        decoration: BoxDecoration(
-                          color: c.accentDim,
-                          borderRadius: BorderRadius.circular(999),
-                        ),
-                        child: Text(
-                          'Instant mix added',
-                          style: TextStyle(
-                            fontSize: 10,
-                            fontWeight: FontWeight.w600,
-                            color: c.accent,
-                          ),
-                        ),
-                      ),
-                    ],
-                  ],
+            if (widget.showHeader) ...[
+              Padding(
+                padding: EdgeInsets.symmetric(
+                  horizontal: ultraNarrowHeader
+                      ? AppTokens.spaceSm
+                      : AppTokens.spaceMd,
+                  vertical: AppTokens.spaceSm,
                 ),
-                Wrap(
-                  crossAxisAlignment: WrapCrossAlignment.center,
-                  spacing: 2,
-                  runSpacing: 2,
-                  children: [
-                    if (pb.sleepTimerActive)
-                      Padding(
-                        padding: const EdgeInsets.only(right: 4),
-                        child: ActionChip(
-                          avatar: Icon(
-                            LucideIcons.moon,
-                            size: 14,
-                            color: c.accent,
+                child: SizedBox(
+                  width: double.infinity,
+                  child: Wrap(
+                    alignment: WrapAlignment.spaceBetween,
+                    crossAxisAlignment: WrapCrossAlignment.center,
+                    spacing: ultraNarrowHeader ? 4 : 8,
+                    runSpacing: 4,
+                    children: [
+                      Wrap(
+                        crossAxisAlignment: WrapCrossAlignment.center,
+                        spacing: 2,
+                        runSpacing: 2,
+                        children: [
+                          Text(
+                            queue.shuffled ? 'Shuffled queue' : 'Play queue',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              fontSize: 12,
+                              fontWeight: FontWeight.w600,
+                              color: c.text.withValues(alpha: 0.75),
+                            ),
                           ),
-                          label: Consumer(
-                            builder: (_, timerRef, _) {
-                              final remaining = timerRef.watch(
-                                playbackProvider.select(
-                                  (s) => s.sleepTimer.formattedRemaining,
-                                ),
-                              );
-                              return Text(
-                                remaining,
+                          if (pb.autoExtendAdded) ...[
+                            const SizedBox(width: 8),
+                            Container(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 7,
+                                vertical: 2,
+                              ),
+                              decoration: BoxDecoration(
+                                color: c.accentDim,
+                                borderRadius: BorderRadius.circular(999),
+                              ),
+                              child: Text(
+                                'Instant mix added',
                                 style: TextStyle(
-                                  fontSize: 11,
+                                  fontSize: 10,
+                                  fontWeight: FontWeight.w600,
                                   color: c.accent,
-                                  fontFeatures: const [
-                                    FontFeature.tabularFigures(),
-                                  ],
                                 ),
-                              );
-                            },
-                          ),
-                          visualDensity: VisualDensity.compact,
-                          onPressed: () => showSleepAndSpeedSheet(context, ref),
-                        ),
-                      ),
-                    IconButton(
-                      visualDensity: VisualDensity.compact,
-                      tooltip: _filterOpen ? 'Close filter' : 'Filter queue',
-                      onPressed: items.isEmpty && !_filterOpen
-                          ? null
-                          : _toggleFilter,
-                      icon: Icon(
-                        LucideIcons.search,
-                        size: 16,
-                        color: (_filterOpen || hasQuery) ? c.accent : null,
-                      ),
-                    ),
-                    IconButton(
-                      visualDensity: VisualDensity.compact,
-                      tooltip: _downloadedOnly
-                          ? 'Show all queue tracks'
-                          : 'Downloaded only',
-                      onPressed: items.isEmpty && !_downloadedOnly
-                          ? null
-                          : _toggleDownloadedOnly,
-                      icon: Icon(
-                        LucideIcons.download,
-                        size: 16,
-                        color: _downloadedOnly ? c.accent : null,
-                      ),
-                    ),
-                    const _AutoExtendToggleButton(),
-                    if (compactHeader)
-                      PopupMenuButton<String>(
-                        tooltip: 'Queue actions',
-                        padding: EdgeInsets.zero,
-                        style: IconButton.styleFrom(
-                          visualDensity: VisualDensity.compact,
-                          tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                        ),
-                        icon: const Icon(LucideIcons.moreVertical, size: 17),
-                        onSelected: (value) {
-                          switch (value) {
-                            case 'save_playlist':
-                              saveQueueAsPlaylist();
-                            case 'push_server':
-                              unawaited(pushQueueToServer());
-                            case 'pull_server':
-                              unawaited(pullQueueFromServer());
-                            case 'clear_up_next':
-                              clearUpNextWithUndo();
-                          }
-                        },
-                        itemBuilder: (context) => [
-                          PopupMenuItem<String>(
-                            value: 'save_playlist',
-                            enabled: items.isNotEmpty,
-                            child: const ListTile(
-                              dense: true,
-                              contentPadding: EdgeInsets.zero,
-                              leading: Icon(LucideIcons.listPlus, size: 16),
-                              title: Text('Save queue as playlist'),
+                              ),
                             ),
-                          ),
-                          PopupMenuItem<String>(
-                            value: 'push_server',
-                            enabled: items.isNotEmpty,
-                            child: const ListTile(
-                              dense: true,
-                              contentPadding: EdgeInsets.zero,
-                              leading: Icon(LucideIcons.cloudUpload, size: 16),
-                              title: Text('Save queue to server'),
+                          ],
+                        ],
+                      ),
+                      Wrap(
+                        crossAxisAlignment: WrapCrossAlignment.center,
+                        spacing: 2,
+                        runSpacing: 2,
+                        children: [
+                          if (pb.sleepTimerActive)
+                            Padding(
+                              padding: const EdgeInsets.only(right: 4),
+                              child: ActionChip(
+                                avatar: Icon(
+                                  LucideIcons.moon,
+                                  size: 14,
+                                  color: c.accent,
+                                ),
+                                label: Consumer(
+                                  builder: (_, timerRef, _) {
+                                    final remaining = timerRef.watch(
+                                      playbackProvider.select(
+                                        (s) => s.sleepTimer.formattedRemaining,
+                                      ),
+                                    );
+                                    return Text(
+                                      remaining,
+                                      style: TextStyle(
+                                        fontSize: 11,
+                                        color: c.accent,
+                                        fontFeatures: const [
+                                          FontFeature.tabularFigures(),
+                                        ],
+                                      ),
+                                    );
+                                  },
+                                ),
+                                visualDensity: VisualDensity.compact,
+                                onPressed: () =>
+                                    showSleepAndSpeedSheet(context, ref),
+                              ),
                             ),
-                          ),
-                          const PopupMenuItem<String>(
-                            value: 'pull_server',
-                            child: ListTile(
-                              dense: true,
-                              contentPadding: EdgeInsets.zero,
-                              leading: Icon(
+                          if (!ultraNarrowHeader) ...[
+                            IconButton(
+                              visualDensity: VisualDensity.compact,
+                              tooltip: _filterOpen
+                                  ? 'Close filter'
+                                  : 'Filter queue',
+                              onPressed: items.isEmpty && !_filterOpen
+                                  ? null
+                                  : _toggleFilter,
+                              icon: Icon(
+                                LucideIcons.search,
+                                size: 16,
+                                color: (_filterOpen || hasQuery)
+                                    ? c.accent
+                                    : null,
+                              ),
+                            ),
+                            IconButton(
+                              visualDensity: VisualDensity.compact,
+                              tooltip: _downloadedOnly
+                                  ? 'Show all queue tracks'
+                                  : 'Downloaded only',
+                              onPressed: items.isEmpty && !_downloadedOnly
+                                  ? null
+                                  : _toggleDownloadedOnly,
+                              icon: Icon(
+                                LucideIcons.download,
+                                size: 16,
+                                color: _downloadedOnly ? c.accent : null,
+                              ),
+                            ),
+                            const _AutoExtendToggleButton(),
+                          ],
+                          if (compactHeader)
+                            PopupMenuButton<String>(
+                              tooltip: 'Queue actions',
+                              padding: EdgeInsets.zero,
+                              style: IconButton.styleFrom(
+                                visualDensity: VisualDensity.compact,
+                                tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                              ),
+                              icon: const Icon(
+                                LucideIcons.moreVertical,
+                                size: 17,
+                              ),
+                              onSelected: (value) {
+                                switch (value) {
+                                  case 'toggle_filter':
+                                    _toggleFilter();
+                                  case 'toggle_downloaded':
+                                    _toggleDownloadedOnly();
+                                  case 'toggle_auto_extend':
+                                    final autoExtend = ref
+                                        .read(settingsProvider)
+                                        .autoExtendEnabled;
+                                    ref
+                                        .read(settingsProvider.notifier)
+                                        .setAutoExtendEnabled(!autoExtend);
+                                  case 'save_playlist':
+                                    saveQueueAsPlaylist();
+                                  case 'push_server':
+                                    unawaited(pushQueueToServer());
+                                  case 'pull_server':
+                                    unawaited(pullQueueFromServer());
+                                  case 'clear_up_next':
+                                    clearUpNextWithUndo();
+                                }
+                              },
+                              itemBuilder: (context) {
+                                final autoExtend = ref
+                                    .read(settingsProvider)
+                                    .autoExtendEnabled;
+                                return [
+                                  if (ultraNarrowHeader) ...[
+                                    PopupMenuItem<String>(
+                                      value: 'toggle_filter',
+                                      enabled:
+                                          items.isNotEmpty || _filterOpen,
+                                      child: ListTile(
+                                        dense: true,
+                                        contentPadding: EdgeInsets.zero,
+                                        leading: Icon(
+                                          LucideIcons.search,
+                                          size: 16,
+                                          color: (_filterOpen || hasQuery)
+                                              ? c.accent
+                                              : null,
+                                        ),
+                                        title: Text(
+                                          _filterOpen
+                                              ? 'Close filter'
+                                              : 'Filter queue',
+                                        ),
+                                      ),
+                                    ),
+                                    PopupMenuItem<String>(
+                                      value: 'toggle_downloaded',
+                                      enabled:
+                                          items.isNotEmpty || _downloadedOnly,
+                                      child: ListTile(
+                                        dense: true,
+                                        contentPadding: EdgeInsets.zero,
+                                        leading: Icon(
+                                          LucideIcons.download,
+                                          size: 16,
+                                          color: _downloadedOnly
+                                              ? c.accent
+                                              : null,
+                                        ),
+                                        title: Text(
+                                          _downloadedOnly
+                                              ? 'Show all queue tracks'
+                                              : 'Downloaded only',
+                                        ),
+                                      ),
+                                    ),
+                                    PopupMenuItem<String>(
+                                      value: 'toggle_auto_extend',
+                                      child: ListTile(
+                                        dense: true,
+                                        contentPadding: EdgeInsets.zero,
+                                        leading: Icon(
+                                          LucideIcons.sparkles,
+                                          size: 16,
+                                          color: autoExtend ? c.accent : null,
+                                        ),
+                                        title: Text(
+                                          autoExtend
+                                              ? 'Auto-extend queue: ON'
+                                              : 'Auto-extend queue: OFF',
+                                        ),
+                                      ),
+                                    ),
+                                    const PopupMenuDivider(),
+                                  ],
+                                  PopupMenuItem<String>(
+                                    value: 'save_playlist',
+                                    enabled: items.isNotEmpty,
+                                    child: const ListTile(
+                                      dense: true,
+                                      contentPadding: EdgeInsets.zero,
+                                      leading: Icon(
+                                        LucideIcons.listPlus,
+                                        size: 16,
+                                      ),
+                                      title: Text('Save queue as playlist'),
+                                    ),
+                                  ),
+                                  PopupMenuItem<String>(
+                                    value: 'push_server',
+                                    enabled: items.isNotEmpty,
+                                    child: const ListTile(
+                                      dense: true,
+                                      contentPadding: EdgeInsets.zero,
+                                      leading: Icon(
+                                        LucideIcons.cloudUpload,
+                                        size: 16,
+                                      ),
+                                      title: Text('Save queue to server'),
+                                    ),
+                                  ),
+                                  const PopupMenuItem<String>(
+                                    value: 'pull_server',
+                                    child: ListTile(
+                                      dense: true,
+                                      contentPadding: EdgeInsets.zero,
+                                      leading: Icon(
+                                        LucideIcons.cloudDownload,
+                                        size: 16,
+                                      ),
+                                      title: Text('Get queue from server'),
+                                    ),
+                                  ),
+                                  if (hasUpNext)
+                                    const PopupMenuItem<String>(
+                                      value: 'clear_up_next',
+                                      child: ListTile(
+                                        dense: true,
+                                        contentPadding: EdgeInsets.zero,
+                                        leading: Icon(
+                                          LucideIcons.trash2,
+                                          size: 16,
+                                        ),
+                                        title: Text('Clear up next'),
+                                      ),
+                                    ),
+                                ];
+                              },
+                            )
+                          else ...[
+                            IconButton(
+                              visualDensity: VisualDensity.compact,
+                              tooltip: 'Save queue as playlist',
+                              onPressed:
+                                  items.isEmpty ? null : saveQueueAsPlaylist,
+                              icon: const Icon(LucideIcons.listPlus, size: 16),
+                            ),
+                            IconButton(
+                              visualDensity: VisualDensity.compact,
+                              tooltip: 'Save queue to server',
+                              onPressed:
+                                  items.isEmpty ? null : pushQueueToServer,
+                              icon: const Icon(
+                                LucideIcons.cloudUpload,
+                                size: 16,
+                              ),
+                            ),
+                            IconButton(
+                              visualDensity: VisualDensity.compact,
+                              tooltip: 'Get queue from server',
+                              onPressed: pullQueueFromServer,
+                              icon: const Icon(
                                 LucideIcons.cloudDownload,
                                 size: 16,
                               ),
-                              title: Text('Get queue from server'),
                             ),
-                          ),
-                          if (hasUpNext)
-                            const PopupMenuItem<String>(
-                              value: 'clear_up_next',
-                              child: ListTile(
-                                dense: true,
-                                contentPadding: EdgeInsets.zero,
-                                leading: Icon(LucideIcons.trash2, size: 16),
-                                title: Text('Clear up next'),
+                            if (hasUpNext)
+                              TextButton(
+                                onPressed: clearUpNextWithUndo,
+                                style: TextButton.styleFrom(
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 8,
+                                  ),
+                                  minimumSize: isTouchLayout
+                                      ? const Size(48, 48)
+                                      : Size.zero,
+                                  tapTargetSize: isTouchLayout
+                                      ? MaterialTapTargetSize.padded
+                                      : MaterialTapTargetSize.shrinkWrap,
+                                ),
+                                child: const Text('Clear up next'),
                               ),
+                          ],
+                          if (widget.onClose != null)
+                            IconButton(
+                              tooltip: 'Close queue',
+                              visualDensity: VisualDensity.compact,
+                              onPressed: widget.onClose,
+                              icon: const Icon(LucideIcons.x, size: 17),
                             ),
                         ],
-                      )
-                    else ...[
-                      IconButton(
-                        visualDensity: VisualDensity.compact,
-                        tooltip: 'Save queue as playlist',
-                        onPressed: items.isEmpty ? null : saveQueueAsPlaylist,
-                        icon: const Icon(LucideIcons.listPlus, size: 16),
                       ),
-                      IconButton(
-                        visualDensity: VisualDensity.compact,
-                        tooltip: 'Save queue to server',
-                        onPressed: items.isEmpty ? null : pushQueueToServer,
-                        icon: const Icon(LucideIcons.cloudUpload, size: 16),
-                      ),
-                      IconButton(
-                        visualDensity: VisualDensity.compact,
-                        tooltip: 'Get queue from server',
-                        onPressed: pullQueueFromServer,
-                        icon: const Icon(LucideIcons.cloudDownload, size: 16),
-                      ),
-                      if (hasUpNext)
-                        TextButton(
-                          onPressed: clearUpNextWithUndo,
-                          style: TextButton.styleFrom(
-                            padding: const EdgeInsets.symmetric(horizontal: 8),
-                            minimumSize: isTouchLayout
-                                ? const Size(48, 48)
-                                : Size.zero,
-                            tapTargetSize: isTouchLayout
-                                ? MaterialTapTargetSize.padded
-                                : MaterialTapTargetSize.shrinkWrap,
+                    ],
+                  ),
+                ),
+              ),
+              if (_filterOpen)
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(
+                    AppTokens.spaceMd,
+                    0,
+                    AppTokens.spaceMd,
+                    AppTokens.spaceSm,
+                  ),
+                  child: Builder(
+                    builder: (context) {
+                      final searchField = TextField(
+                        controller: _filterCtrl,
+                        focusNode: _filterFocus,
+                        onChanged: _onFilterChanged,
+                        style: TextStyle(fontSize: 13, color: c.text),
+                        decoration: InputDecoration(
+                          isDense: true,
+                          hintText: 'Filter queue by title, artist, album…',
+                          hintStyle: TextStyle(fontSize: 12.5, color: c.dim),
+                          prefixIcon: Icon(
+                            LucideIcons.search,
+                            size: 15,
+                            color: c.dim,
                           ),
-                          child: const Text('Clear up next'),
+                          prefixIconConstraints: const BoxConstraints(
+                            minWidth: 34,
+                            minHeight: 34,
+                          ),
+                          suffixIcon: hasQuery
+                              ? IconButton(
+                                  visualDensity: VisualDensity.compact,
+                                  tooltip: 'Clear filter',
+                                  onPressed: () {
+                                    _filterDebounce?.cancel();
+                                    _filterCtrl.clear();
+                                    setState(() => _query = '');
+                                  },
+                                  icon: Icon(
+                                    LucideIcons.x,
+                                    size: 14,
+                                    color: c.dim,
+                                  ),
+                                )
+                              : null,
+                          contentPadding: const EdgeInsets.symmetric(
+                            horizontal: 10,
+                            vertical: 8,
+                          ),
+                          filled: true,
+                          fillColor: c.card,
+                          border: OutlineInputBorder(
+                            borderRadius: BorderRadius.circular(
+                              AppTokens.radiusMd,
+                            ),
+                            borderSide: BorderSide(color: c.line),
+                          ),
+                          enabledBorder: OutlineInputBorder(
+                            borderRadius: BorderRadius.circular(
+                              AppTokens.radiusMd,
+                            ),
+                            borderSide: BorderSide(color: c.line),
+                          ),
+                          focusedBorder: OutlineInputBorder(
+                            borderRadius: BorderRadius.circular(
+                              AppTokens.radiusMd,
+                            ),
+                            borderSide: BorderSide(color: c.accent),
+                          ),
                         ),
-                    ],
-                    if (widget.onClose != null)
-                      IconButton(
-                        tooltip: 'Close queue',
+                      );
+                      final downloadedChip = FilterChip(
+                        selected: _downloadedOnly,
+                        onSelected: (_) => _toggleDownloadedOnly(),
+                        showCheckmark: false,
                         visualDensity: VisualDensity.compact,
-                        onPressed: widget.onClose,
-                        icon: const Icon(LucideIcons.x, size: 17),
-                      ),
-                  ],
+                        materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                        avatar: Icon(
+                          LucideIcons.download,
+                          size: 14,
+                          color: _downloadedOnly ? c.accent : c.dim,
+                        ),
+                        label: Text(
+                          'Downloaded only',
+                          style: TextStyle(
+                            fontSize: 12,
+                            color: _downloadedOnly ? c.accent : c.text,
+                          ),
+                        ),
+                        selectedColor: c.accentDim,
+                        backgroundColor: c.card,
+                        side: BorderSide(
+                          color: _downloadedOnly ? c.accent : c.line,
+                        ),
+                      );
+                      if (panelBox.maxWidth >= 380) {
+                        return Row(
+                          children: [
+                            Expanded(child: searchField),
+                            const SizedBox(width: 8),
+                            downloadedChip,
+                          ],
+                        );
+                      }
+                      return Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          searchField,
+                          const SizedBox(height: 6),
+                          downloadedChip,
+                        ],
+                      );
+                    },
+                  ),
                 ),
-              ],
-            ),
-          ),
-        ),
-        if (_filterOpen)
-          Padding(
-            padding: const EdgeInsets.fromLTRB(
-              AppTokens.spaceMd,
-              0,
-              AppTokens.spaceMd,
-              AppTokens.spaceSm,
-            ),
-            child: Builder(
-              builder: (context) {
-                final searchField = TextField(
-                  controller: _filterCtrl,
-                  focusNode: _filterFocus,
-                  onChanged: _onFilterChanged,
-                  style: TextStyle(fontSize: 13, color: c.text),
-                  decoration: InputDecoration(
-                    isDense: true,
-                    hintText: 'Filter queue by title, artist, album…',
-                    hintStyle: TextStyle(fontSize: 12.5, color: c.dim),
-                    prefixIcon: Icon(
-                      LucideIcons.search,
-                      size: 15,
-                      color: c.dim,
-                    ),
-                    prefixIconConstraints: const BoxConstraints(
-                      minWidth: 34,
-                      minHeight: 34,
-                    ),
-                    suffixIcon: hasQuery
-                        ? IconButton(
-                            visualDensity: VisualDensity.compact,
-                            tooltip: 'Clear filter',
-                            onPressed: () {
-                              _filterDebounce?.cancel();
-                              _filterCtrl.clear();
-                              setState(() => _query = '');
-                            },
-                            icon: Icon(LucideIcons.x, size: 14, color: c.dim),
-                          )
-                        : null,
-                    contentPadding: const EdgeInsets.symmetric(
-                      horizontal: 10,
-                      vertical: 8,
-                    ),
-                    filled: true,
-                    fillColor: c.card,
-                    border: OutlineInputBorder(
-                      borderRadius: BorderRadius.circular(AppTokens.radiusMd),
-                      borderSide: BorderSide(color: c.line),
-                    ),
-                    enabledBorder: OutlineInputBorder(
-                      borderRadius: BorderRadius.circular(AppTokens.radiusMd),
-                      borderSide: BorderSide(color: c.line),
-                    ),
-                    focusedBorder: OutlineInputBorder(
-                      borderRadius: BorderRadius.circular(AppTokens.radiusMd),
-                      borderSide: BorderSide(color: c.accent),
-                    ),
-                  ),
-                );
-                final downloadedChip = FilterChip(
-                  selected: _downloadedOnly,
-                  onSelected: (_) => _toggleDownloadedOnly(),
-                  showCheckmark: false,
-                  visualDensity: VisualDensity.compact,
-                  materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                  avatar: Icon(
-                    LucideIcons.download,
-                    size: 14,
-                    color: _downloadedOnly ? c.accent : c.dim,
-                  ),
-                  label: Text(
-                    'Downloaded only',
-                    style: TextStyle(
-                      fontSize: 12,
-                      color: _downloadedOnly ? c.accent : c.text,
-                    ),
-                  ),
-                  selectedColor: c.accentDim,
-                  backgroundColor: c.card,
-                  side: BorderSide(
-                    color: _downloadedOnly ? c.accent : c.line,
-                  ),
-                );
-                if (panelBox.maxWidth >= 380) {
-                  return Row(
-                    children: [
-                      Expanded(child: searchField),
-                      const SizedBox(width: 8),
-                      downloadedChip,
-                    ],
-                  );
-                }
-                return Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
+              Divider(color: c.line, height: 1),
+            ],
+            if (pb.buildingMix)
+              Padding(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: AppTokens.spaceMd,
+                  vertical: 8,
+                ),
+                child: Row(
                   children: [
-                    searchField,
-                    const SizedBox(height: 6),
-                    downloadedChip,
-                  ],
-                );
-              },
-            ),
-          ),
-        Divider(color: c.line, height: 1),
-        if (pb.buildingMix)
-          Padding(
-            padding: const EdgeInsets.symmetric(
-              horizontal: AppTokens.spaceMd,
-              vertical: 8,
-            ),
-            child: Row(
-              children: [
-                const SizedBox(
-                  width: 14,
-                  height: 14,
-                  child: CircularProgressIndicator(strokeWidth: 2),
-                ),
-                const SizedBox(width: 10),
-                Text(
-                  'Building mix…',
-                  style: TextStyle(
-                    fontSize: 12.5,
-                    color: c.text.withValues(alpha: 0.78),
-                  ),
-                ),
-              ],
-            ),
-          ),
-        Expanded(
-          child: SharedQueueList(
-            filteredEntries: isFiltered ? filteredEntries : null,
-            scrollController: widget.scrollController,
-            onBeforeNavigate: widget.onClose,
-            showDuration: showDuration,
-            showOverflowMenu: true,
-            showPlayingIndicator: true,
-            isTouchLayout: isTouchLayout,
-            itemExtent: _queueItemExtent,
-            padding: const EdgeInsets.symmetric(vertical: AppTokens.spaceXs),
-            keyPrefix: 'panel-q',
-            emptyState: isFiltered
-                ? Center(
-                    child: Text(
-                      _downloadedOnly && !hasQuery
-                          ? 'No downloaded tracks in queue'
-                          : (_downloadedOnly
-                                ? 'No matching downloaded tracks in queue'
-                                : 'No matching tracks in queue'),
-                      style: TextStyle(fontSize: 13, color: c.dim),
+                    const SizedBox(
+                      width: 14,
+                      height: 14,
+                      child: CircularProgressIndicator(strokeWidth: 2),
                     ),
-                  )
-                : null,
-          ),
-        ),
-      ],
-    );
+                    const SizedBox(width: 10),
+                    Text(
+                      'Building mix…',
+                      style: TextStyle(
+                        fontSize: 12.5,
+                        color: c.text.withValues(alpha: 0.78),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            Expanded(
+              child: SharedQueueList(
+                filteredEntries: isFiltered ? filteredEntries : null,
+                scrollController: widget.scrollController,
+                onBeforeNavigate: widget.onClose,
+                compact: widget.compactRows,
+                dense: widget.dense,
+                showArtwork: !widget.compactRows,
+                showDuration: showDuration,
+                showOverflowMenu: true,
+                showPlayingIndicator: true,
+                isTouchLayout: isTouchLayout,
+                itemExtent: widget.dense ? null : _queueItemExtent,
+                padding: widget.dense
+                    ? EdgeInsets.zero
+                    : const EdgeInsets.symmetric(vertical: AppTokens.spaceXs),
+                keyPrefix: widget.keyPrefix,
+                emptyState: isFiltered
+                    ? Center(
+                        child: Text(
+                          _downloadedOnly && !hasQuery
+                              ? 'No downloaded tracks in queue'
+                              : (_downloadedOnly
+                                    ? 'No matching downloaded tracks in queue'
+                                    : 'No matching tracks in queue'),
+                          style: TextStyle(fontSize: 13, color: c.dim),
+                        ),
+                      )
+                    : null,
+              ),
+            ),
+          ],
+        );
       },
     );
   }

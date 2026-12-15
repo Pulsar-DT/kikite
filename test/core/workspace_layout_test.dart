@@ -487,6 +487,51 @@ void main() {
         }
       },
     );
+
+    testWidgets(
+      'renders _Lyrics and _Queue sub-layouts with zero RenderFlex overflow in portrait (390x844) and landscape (1280x800)',
+      (tester) async {
+        final db = AppDatabase(NativeDatabase.memory());
+        addTearDown(db.close);
+        final fakePlayer = FakePlayerService();
+        addTearDown(fakePlayer.dispose);
+
+        addTearDown(tester.view.resetPhysicalSize);
+        tester.view.devicePixelRatio = 1.0;
+
+        for (final layoutId in const [
+          'saved:preset_sub_lyrics',
+          'saved:preset_sub_queue',
+        ]) {
+          for (final size in const [Size(390, 844), Size(1280, 800)]) {
+            tester.view.physicalSize = size;
+            await tester.pumpWidget(
+              ProviderScope(
+                overrides: [
+                  appDatabaseProvider.overrideWithValue(db),
+                  playerServiceProvider.overrideWithValue(fakePlayer),
+                ],
+                child: MaterialApp(
+                  theme: buildAppTheme(AppThemeMode.dark, AppAccent.teal),
+                  home: Scaffold(
+                    body: ModularWorkspaceScreen(
+                      embeddedInPlayer: true,
+                      layoutIdOverride: layoutId,
+                    ),
+                  ),
+                ),
+              ),
+            );
+            await tester.pumpAndSettle();
+            expect(
+              tester.takeException(),
+              isNull,
+              reason: 'Overflow or exception rendering $layoutId at $size',
+            );
+          }
+        }
+      },
+    );
   });
 
   group('Saved presets, base64 export/import, and per-tile config', () {
@@ -759,11 +804,61 @@ void main() {
         expect(byId['saved:preset_console']!.style.bgMode, WorkspaceBgMode.staticColor);
         expect(byId['saved:preset_turntable']!.style.bgMode, WorkspaceBgMode.ambientBlur);
 
-        // Verify shared _Lyrics and _Queue sub-layouts use minimal header + no bottom drawer.
+        // Verify shared _Lyrics and _Queue sub-layouts use minimal header + no bottom drawer
+        // and restore the immersive 2-column landscape split, full lyrics toolbar, QueuePanel
+        // header, and 1-tap Player/Lyrics/Queue navigation.
         for (final subId in const ['saved:preset_sub_lyrics', 'saved:preset_sub_queue']) {
           final sub = byId[subId]!;
           expect(sub.style.headerStyle, WorkspaceHeaderStyle.minimal);
           expect(sub.style.bottomDrawerMode, WorkspaceBottomDrawerMode.never);
+        }
+
+        final subLyrics = byId['saved:preset_sub_lyrics']!;
+        final subLyricsLand = subLyrics.layoutFor(WorkspaceAspectBucket.landscape).tiles;
+        expect(
+          subLyricsLand.map((t) => t.type).toSet(),
+          containsAll(<WorkspaceModuleType>[
+            WorkspaceModuleType.artwork,
+            WorkspaceModuleType.trackInfo,
+            WorkspaceModuleType.seekbar,
+            WorkspaceModuleType.playbackButtons,
+            WorkspaceModuleType.lyrics,
+            WorkspaceModuleType.actionBar,
+          ]),
+        );
+        final subLyricsLandLyrics = subLyricsLand.firstWhere(
+          (t) => t.type == WorkspaceModuleType.lyrics,
+        );
+        expect(subLyricsLandLyrics.config['lyricsOnly'], isFalse);
+        final subLyricsLandActions = subLyricsLand.firstWhere(
+          (t) => t.type == WorkspaceModuleType.actionBar,
+        );
+        expect(subLyricsLandActions.config['actionItems'], ['layoutBack', 'queue']);
+        expect(subLyricsLandActions.config['actionBarStyle'], 'pills');
+
+        final subLyricsPort = subLyrics.layoutFor(WorkspaceAspectBucket.portrait).tiles;
+        final subLyricsPortLyrics = subLyricsPort.firstWhere(
+          (t) => t.type == WorkspaceModuleType.lyrics,
+        );
+        expect(subLyricsPortLyrics.config['lyricsOnly'], isFalse);
+        final subLyricsPortActions = subLyricsPort.firstWhere(
+          (t) => t.type == WorkspaceModuleType.actionBar,
+        );
+        expect(subLyricsPortActions.config['actionItems'], ['layoutBack', 'queue']);
+        expect(subLyricsPortActions.config['actionBarStyle'], 'pills');
+
+        final subQueue = byId['saved:preset_sub_queue']!;
+        for (final bucket in WorkspaceAspectBucket.values) {
+          final tiles = subQueue.layoutFor(bucket).tiles;
+          final queueTile = tiles.firstWhere(
+            (t) => t.type == WorkspaceModuleType.queue,
+          );
+          expect(queueTile.config['showHeader'], isTrue);
+          final actionsTile = tiles.firstWhere(
+            (t) => t.type == WorkspaceModuleType.actionBar,
+          );
+          expect(actionsTile.config['actionItems'], ['layoutBack', 'lyrics']);
+          expect(actionsTile.config['actionBarStyle'], 'pills');
         }
 
         for (final preset in seeded) {
@@ -1559,6 +1654,203 @@ void main() {
         expect(
           custom.layoutFor(WorkspaceAspectBucket.landscape).tiles.single.backgroundStyle,
           'solid',
+        );
+      },
+    );
+
+    test(
+      'v8 -> v9 migration updates _Lyrics and _Queue sub-layouts without losing custom presets',
+      () async {
+        final db = AppDatabase(NativeDatabase.memory());
+        addTearDown(db.close);
+
+        final customBuckets = <WorkspaceAspectBucket, WorkspaceBucketLayout>{
+          WorkspaceAspectBucket.portrait: const WorkspaceBucketLayout(
+            preset: WorkspacePreset.custom,
+            tiles: <WorkspaceTile>[
+              WorkspaceTile(
+                id: 'custom_p',
+                type: WorkspaceModuleType.artwork,
+                col: 0,
+                row: 0,
+                colSpan: 6,
+                rowSpan: 6,
+                config: <String, dynamic>{'bgStyle': 'solid'},
+              ),
+            ],
+          ),
+          WorkspaceAspectBucket.landscape: const WorkspaceBucketLayout(
+            preset: WorkspacePreset.custom,
+            tiles: <WorkspaceTile>[
+              WorkspaceTile(
+                id: 'custom_l',
+                type: WorkspaceModuleType.artwork,
+                col: 0,
+                row: 0,
+                colSpan: 6,
+                rowSpan: 6,
+                config: <String, dynamic>{'bgStyle': 'solid'},
+              ),
+            ],
+          ),
+        };
+
+        final legacyV8SubLyrics = SavedPlayerLayoutPreset(
+          id: 'saved:preset_sub_lyrics',
+          name: '_Lyrics',
+          layoutsByBucket: <WorkspaceAspectBucket, WorkspaceBucketLayout>{
+            WorkspaceAspectBucket.portrait: const WorkspaceBucketLayout(
+              preset: WorkspacePreset.custom,
+              tiles: <WorkspaceTile>[
+                WorkspaceTile(
+                  id: 'old_sub_lyrics_p',
+                  type: WorkspaceModuleType.lyrics,
+                  col: 0,
+                  row: 0,
+                  colSpan: 6,
+                  rowSpan: 9,
+                  config: <String, dynamic>{'lyricsOnly': true},
+                ),
+              ],
+            ),
+            WorkspaceAspectBucket.landscape: const WorkspaceBucketLayout(
+              preset: WorkspacePreset.custom,
+              tiles: <WorkspaceTile>[
+                WorkspaceTile(
+                  id: 'old_sub_lyrics_l',
+                  type: WorkspaceModuleType.lyrics,
+                  col: 2,
+                  row: 0,
+                  colSpan: 8,
+                  rowSpan: 6,
+                  config: <String, dynamic>{'lyricsOnly': true},
+                ),
+              ],
+            ),
+          },
+        );
+
+        final legacyV8SubQueue = SavedPlayerLayoutPreset(
+          id: 'saved:preset_sub_queue',
+          name: '_Queue',
+          layoutsByBucket: <WorkspaceAspectBucket, WorkspaceBucketLayout>{
+            WorkspaceAspectBucket.portrait: const WorkspaceBucketLayout(
+              preset: WorkspacePreset.custom,
+              tiles: <WorkspaceTile>[
+                WorkspaceTile(
+                  id: 'old_sub_queue_p',
+                  type: WorkspaceModuleType.queue,
+                  col: 0,
+                  row: 0,
+                  colSpan: 6,
+                  rowSpan: 9,
+                  config: <String, dynamic>{'showHeader': false},
+                ),
+              ],
+            ),
+            WorkspaceAspectBucket.landscape: const WorkspaceBucketLayout(
+              preset: WorkspacePreset.custom,
+              tiles: <WorkspaceTile>[
+                WorkspaceTile(
+                  id: 'old_sub_queue_l',
+                  type: WorkspaceModuleType.queue,
+                  col: 5,
+                  row: 0,
+                  colSpan: 7,
+                  rowSpan: 7,
+                  config: <String, dynamic>{'showHeader': true},
+                ),
+              ],
+            ),
+          },
+        );
+
+        final v8State = WorkspaceLayoutState(
+          layoutsByBucket: customBuckets,
+          savedPresets: <SavedPlayerLayoutPreset>[
+            legacyV8SubLyrics,
+            legacyV8SubQueue,
+            SavedPlayerLayoutPreset(
+              id: 'saved:my_v8_custom',
+              name: 'My V8 Custom',
+              layoutsByBucket: customBuckets,
+              style: const WorkspaceStyleConfig(
+                surfaceMode: WorkspaceSurfaceMode.theme,
+              ),
+            ),
+          ],
+          loaded: true,
+          seededDefaults: true,
+          seededDefaultsVersion: 8,
+        );
+        await db.setSetting(
+          kWorkspaceLayoutsByAspectKey,
+          encodeLayoutsByAspectJson(v8State),
+        );
+
+        final container = ProviderContainer(
+          overrides: [appDatabaseProvider.overrideWithValue(db)],
+        );
+        addTearDown(container.dispose);
+
+        container.listen(workspaceLayoutProvider, (_, _) {});
+        await Future<void>.delayed(const Duration(milliseconds: 30));
+
+        final migrated = container.read(workspaceLayoutProvider);
+        expect(migrated.seededDefaultsVersion, 9);
+
+        final subLyrics = migrated.savedPresetById('saved:preset_sub_lyrics')!;
+        final subLyricsLand =
+            subLyrics.layoutFor(WorkspaceAspectBucket.landscape).tiles;
+        expect(
+          subLyricsLand.any((t) => t.type == WorkspaceModuleType.artwork),
+          isTrue,
+        );
+        expect(
+          subLyricsLand
+              .firstWhere((t) => t.type == WorkspaceModuleType.lyrics)
+              .config['lyricsOnly'],
+          isFalse,
+        );
+        expect(
+          subLyricsLand
+              .firstWhere((t) => t.type == WorkspaceModuleType.actionBar)
+              .config['actionItems'],
+          ['layoutBack', 'queue'],
+        );
+        expect(
+          subLyrics
+              .layoutFor(WorkspaceAspectBucket.portrait)
+              .tiles
+              .firstWhere((t) => t.type == WorkspaceModuleType.lyrics)
+              .config['lyricsOnly'],
+          isFalse,
+        );
+
+        final subQueue = migrated.savedPresetById('saved:preset_sub_queue')!;
+        for (final bucket in WorkspaceAspectBucket.values) {
+          final tiles = subQueue.layoutFor(bucket).tiles;
+          expect(
+            tiles
+                .firstWhere((t) => t.type == WorkspaceModuleType.queue)
+                .config['showHeader'],
+            isTrue,
+          );
+          expect(
+            tiles
+                .firstWhere((t) => t.type == WorkspaceModuleType.actionBar)
+                .config['actionItems'],
+            ['layoutBack', 'lyrics'],
+          );
+        }
+
+        // Custom user preset must remain completely untouched.
+        final custom = migrated.savedPresetById('saved:my_v8_custom')!;
+        expect(custom.name, 'My V8 Custom');
+        expect(custom.style.surfaceMode, WorkspaceSurfaceMode.theme);
+        expect(
+          custom.layoutFor(WorkspaceAspectBucket.landscape).tiles.single.id,
+          'custom_l',
         );
       },
     );

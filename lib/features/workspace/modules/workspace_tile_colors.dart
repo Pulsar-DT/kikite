@@ -13,9 +13,9 @@ import '../../../core/audio/queue_engine.dart';
 import '../../../core/theme/haptics.dart';
 import '../../../core/theme/tokens.dart';
 import '../../player/cast_sheet.dart';
+import '../../player/expanded_player_screen.dart';
 import '../../player/lyrics_view.dart';
 import '../../player/player_widgets.dart';
-import '../../player/shared_queue_list.dart';
 import '../../playlists/playlist_dialogs.dart';
 import '../../sessions/sessions_sheet.dart';
 import '../../shares/shares_sheet.dart';
@@ -514,48 +514,71 @@ Future<void> showWorkspaceSpeedSheet(
   );
 }
 
+/// Resolves an opaque, high-contrast [ThemeData] for modal bottom sheets opened
+/// from transparent/ambient modular workspace contexts so they never inherit a
+/// translucent `AppColors.elevated` or `AppColors.card` surface.
+ThemeData _resolveWorkspaceModalTheme(BuildContext context) {
+  final rootContext =
+      Navigator.maybeOf(context, rootNavigator: true)?.context ?? context;
+  final baseTheme = Theme.of(rootContext);
+  final baseColors = baseTheme.extension<AppColors>() ?? context.colors;
+  final fallbackSurface = baseColors.isLight
+      ? const Color(0xFFF6F6FA)
+      : const Color(0xFF17181E);
+  final fallbackCard = baseColors.isLight
+      ? const Color(0xFFFFFFFF)
+      : const Color(0xFF1F2028);
+
+  Color opaqueColor(Color color, Color fallback) {
+    if (color.a >= 0.99) return color;
+    if (color.a <= 0.01) return fallback;
+    return Color.alphaBlend(color, fallback).withValues(alpha: 1.0);
+  }
+
+  final opaqueElevated = opaqueColor(baseColors.elevated, fallbackSurface);
+  final opaqueCard = opaqueColor(baseColors.card, fallbackCard);
+  final opaqueBg = opaqueColor(baseColors.bg, fallbackSurface);
+  final opaqueLine = baseColors.line.a < 0.12
+      ? (baseColors.isLight ? Colors.black : Colors.white).withValues(
+          alpha: 0.14,
+        )
+      : baseColors.line;
+
+  final modalColors = baseColors.copyWith(
+    bg: opaqueBg,
+    elevated: opaqueElevated,
+    card: opaqueCard,
+    line: opaqueLine,
+  );
+  return baseTheme.copyWith(extensions: [modalColors]);
+}
+
 /// Modal bottom sheet displaying the live queue.
 Future<void> showWorkspaceQueueSheet(
   BuildContext context,
   WidgetRef ref,
 ) async {
+  final modalTheme = _resolveWorkspaceModalTheme(context);
+  final modalColors = modalTheme.extension<AppColors>()!;
   await showModalBottomSheet<void>(
     context: context,
+    useRootNavigator: true,
     isScrollControlled: true,
     showDragHandle: true,
-    builder: (ctx) => FractionallySizedBox(
-      heightFactor: 0.72,
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Padding(
-            padding: const EdgeInsets.fromLTRB(16, 0, 16, 10),
-            child: Row(
-              children: [
-                Icon(LucideIcons.listMusic, size: 17, color: ctx.colors.accent),
-                const SizedBox(width: 8),
-                Text(
-                  'Up Next',
-                  style: TextStyle(
-                    fontSize: 15,
-                    fontWeight: FontWeight.w700,
-                    color: ctx.colors.text,
-                  ),
-                ),
-              ],
-            ),
-          ),
-          Expanded(
-            child: SharedQueueList(
-              compact: true,
-              showDuration: true,
-              onBeforeNavigate: () {
-                Navigator.of(ctx).pop();
-                ref.read(playerSurfaceProvider.notifier).collapseToMini();
-              },
-            ),
-          ),
-        ],
+    backgroundColor: modalColors.elevated,
+    clipBehavior: Clip.antiAlias,
+    shape: const RoundedRectangleBorder(
+      borderRadius: BorderRadius.vertical(
+        top: Radius.circular(AppTokens.radiusXl),
+      ),
+    ),
+    builder: (ctx) => Theme(
+      data: modalTheme,
+      child: FractionallySizedBox(
+        heightFactor: 0.72,
+        child: QueuePanel(
+          onClose: () => Navigator.of(ctx).pop(),
+        ),
       ),
     ),
   );

@@ -20,9 +20,9 @@ import '../../core/theme/tokens.dart';
 import '../../core/theme/widgets.dart';
 import '../../shared/desktop_window_chrome.dart';
 import '../player/ambient_visualizer.dart';
+import '../player/expanded_player_screen.dart';
 import '../player/lyrics_view.dart';
 import '../player/player_widgets.dart';
-import '../player/shared_queue_list.dart';
 import '../sessions/sessions_sheet.dart';
 import 'layout_editor_inspector.dart';
 import 'modules/action_modules.dart';
@@ -3389,7 +3389,7 @@ Widget buildWorkspaceQueueModuleForTest({
   compactRows: compactRows,
 );
 
-class _QueueModule extends ConsumerWidget {
+class _QueueModule extends StatelessWidget {
   const _QueueModule({
     this.showHeader = true,
     this.compactRows = false,
@@ -3399,49 +3399,17 @@ class _QueueModule extends ConsumerWidget {
   final bool compactRows;
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    final c = context.colors;
-    final queue = ref.watch(playbackProvider.select((p) => p.queue));
-    final ctrl = ref.read(playbackControllerProvider);
-
+  Widget build(BuildContext context) {
     return LayoutBuilder(
       builder: (context, constraints) {
         final effectiveShowHeader = showHeader && constraints.maxHeight >= 76;
         final compactRow = compactRows || constraints.maxWidth < 210;
 
-        return Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            if (effectiveShowHeader)
-              _PanelHeader(
-                title: 'QUEUE (${queue.items.length})',
-                icon: LucideIcons.listMusic,
-                trailing: queue.hasUpNext
-                    ? TextButton(
-                        style: TextButton.styleFrom(
-                          visualDensity: VisualDensity.compact,
-                          padding: const EdgeInsets.symmetric(horizontal: 6),
-                          minimumSize: const Size(0, 24),
-                          foregroundColor: c.dim,
-                        ),
-                        onPressed: () =>
-                            clearQueueUpNextWithUndo(context, ctrl, queue),
-                        child: const Text(
-                          'Clear',
-                          style: TextStyle(fontSize: 11),
-                        ),
-                      )
-                    : null,
-              ),
-            Expanded(
-              child: SharedQueueList(
-                dense: true,
-                compact: compactRow,
-                showArtwork: !compactRow,
-                keyPrefix: 'mod-q',
-              ),
-            ),
-          ],
+        return QueuePanel(
+          showHeader: effectiveShowHeader,
+          compactRows: compactRow,
+          dense: true,
+          keyPrefix: 'mod-q',
         );
       },
     );
