@@ -693,13 +693,14 @@ void main() {
 
   group('Unified seeded defaults, CRUD, and smart grid helpers', () {
     test(
-      'defaultSeededPlayerLayoutPresets contains all 20 v6 presets with valid tiles, bespoke & shared sub-layout links, inline lyrics modes, and non-trademarked names',
+      'defaultSeededPlayerLayoutPresets contains all 21 v7 presets with valid tiles, bespoke & shared sub-layout links, inline lyrics modes, and non-trademarked names',
       () {
         final seeded = defaultSeededPlayerLayoutPresets();
         expect(
           seeded.map((p) => (p.id, p.name)).toList(),
           equals([
             ('saved:preset_immersive', 'Lumina'),
+            ('saved:preset_classic_immersive', 'Immersive'),
             ('saved:preset_lyrics_focus', 'Spectrum'),
             ('saved:preset_minimal', 'Wave'),
             ('saved:preset_docked_specs', 'Hi-Res'),
@@ -742,6 +743,16 @@ void main() {
         final byId = {for (final p in seeded) p.id: p};
         expect(byId['saved:preset_immersive']!.style.bgMode, WorkspaceBgMode.ambientBlur);
         expect(byId['saved:preset_immersive']!.style.accentMode, WorkspaceAccentMode.coverDominant);
+        final classicImmersive = byId['saved:preset_classic_immersive']!;
+        expect(classicImmersive.style.bgMode, WorkspaceBgMode.ambientBlur);
+        expect(classicImmersive.style.surfaceMode, WorkspaceSurfaceMode.transparent);
+        expect(classicImmersive.style.accentMode, WorkspaceAccentMode.coverDominant);
+        for (final bucket in WorkspaceAspectBucket.values) {
+          final tiles = classicImmersive.layoutFor(bucket).tiles;
+          expect(tiles, hasLength(4));
+          final artTile = tiles.firstWhere((t) => t.type == WorkspaceModuleType.artwork);
+          expect(artTile.elevatedShadow, isTrue);
+        }
         expect(byId['saved:preset_lyrics_focus']!.style.bgMode, WorkspaceBgMode.ambientBlur);
         expect(byId['saved:preset_minimal']!.style.bgMode, WorkspaceBgMode.ambientGradient);
         expect(byId['saved:preset_docked_specs']!.style.bgMode, WorkspaceBgMode.ambientGradient);
@@ -1566,6 +1577,13 @@ void main() {
         // Bespoke Hi-Res sub-layouts referenced by Hi-Res are automatically added on v6 migration.
         expect(migrated.savedPresetById('saved:preset_hires_lyrics'), isNotNull);
         expect(migrated.savedPresetById('saved:preset_hires_queue'), isNotNull);
+
+        // Restored Immersive preset is automatically added on v7 migration.
+        final classicImmersive = migrated.savedPresetById(
+          'saved:preset_classic_immersive',
+        );
+        expect(classicImmersive, isNotNull);
+        expect(classicImmersive!.name, 'Immersive');
 
         // User-created custom preset must remain completely untouched.
         final custom = migrated.savedPresetById('saved:my_custom_layout')!;

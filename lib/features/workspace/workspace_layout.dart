@@ -16,7 +16,7 @@ export 'workspace_style.dart';
 const String kWorkspaceLayoutsByAspectKey = 'workspace.layoutsByAspect';
 
 /// Current schema version for pre-installed default layout preset seeding.
-const int kCurrentSeededDefaultsVersion = 6;
+const int kCurrentSeededDefaultsVersion = 7;
 
 /// Aspect-ratio buckets that determine grid dimensions and isolate saved
 /// layouts between portrait and landscape orientations.
@@ -1901,6 +1901,204 @@ List<SavedPlayerLayoutPreset> defaultSeededPlayerLayoutPresets() {
               'radius': 20,
               'targetLayout': 'saved:preset_queue_view',
               'buttonLabel': 'Up Next',
+              'buttonIcon': 'list',
+            },
+          ),
+        ],
+      ),
+    ),
+    _seededPreset(
+      id: 'saved:preset_classic_immersive',
+      name: 'Immersive',
+      style: const WorkspaceStyleConfig(
+        bgMode: WorkspaceBgMode.ambientBlur,
+        bgScrim: 0.36,
+        surfaceMode: WorkspaceSurfaceMode.transparent,
+        accentMode: WorkspaceAccentMode.coverDominant,
+        foregroundMode: WorkspaceForegroundMode.auto,
+        canvasPadding: 20,
+        tileGap: 14,
+        tileRadius: 18,
+      ),
+      landscape: _seededBucket(
+        allowOverlap: true,
+        gridScale: 2,
+        tiles: <WorkspaceTile>[
+          WorkspaceTile(
+            id: 'classic_immersive_l_art',
+            type: WorkspaceModuleType.artwork,
+            col: 0,
+            row: 0,
+            colSpan: 6,
+            rowSpan: 8,
+            zIndex: 1,
+            normX: 0.02,
+            normY: 0.04,
+            normW: 0.48,
+            normH: 0.92,
+            config: const <String, dynamic>{
+              'bgStyle': 'transparent',
+              'showBorder': false,
+              'showHeader': false,
+              'titleStyle': 'below',
+              'artFit': 'contain',
+              'shadow': true,
+            },
+          ),
+          WorkspaceTile(
+            id: 'classic_immersive_l_transport',
+            type: WorkspaceModuleType.transport,
+            col: 6,
+            row: 2,
+            colSpan: 6,
+            rowSpan: 3,
+            zIndex: 2,
+            normX: 0.54,
+            normY: 0.28,
+            normW: 0.42,
+            normH: 0.34,
+            config: const <String, dynamic>{
+              'bgStyle': 'transparent',
+              'showBorder': false,
+              'showHeader': false,
+              'compactControls': false,
+            },
+          ),
+          WorkspaceTile(
+            id: 'classic_immersive_l_to_lyrics',
+            type: WorkspaceModuleType.layoutSwitch,
+            col: 7,
+            row: 6,
+            colSpan: 2,
+            rowSpan: 1,
+            zIndex: 5,
+            normX: 0.58,
+            normY: 0.67,
+            normW: 0.16,
+            normH: 0.075,
+            config: const <String, dynamic>{
+              'bgStyle': 'custom',
+              'bgColor': '#16FFFFFF',
+              'showBorder': false,
+              'showHeader': false,
+              'radius': 24,
+              'targetLayout': 'saved:preset_sub_lyrics',
+              'buttonLabel': 'Lyrics',
+              'buttonIcon': 'mic',
+            },
+          ),
+          WorkspaceTile(
+            id: 'classic_immersive_l_to_queue',
+            type: WorkspaceModuleType.layoutSwitch,
+            col: 9,
+            row: 6,
+            colSpan: 2,
+            rowSpan: 1,
+            zIndex: 5,
+            normX: 0.76,
+            normY: 0.67,
+            normW: 0.16,
+            normH: 0.075,
+            config: const <String, dynamic>{
+              'bgStyle': 'custom',
+              'bgColor': '#16FFFFFF',
+              'showBorder': false,
+              'showHeader': false,
+              'radius': 24,
+              'targetLayout': 'saved:preset_queue_view',
+              'buttonLabel': 'Queue',
+              'buttonIcon': 'list',
+            },
+          ),
+        ],
+      ),
+      portrait: _seededBucket(
+        allowOverlap: true,
+        gridScale: 2,
+        tiles: <WorkspaceTile>[
+          WorkspaceTile(
+            id: 'classic_immersive_p_art',
+            type: WorkspaceModuleType.artwork,
+            col: 0,
+            row: 0,
+            colSpan: 6,
+            rowSpan: 7,
+            zIndex: 1,
+            normX: 0.03,
+            normY: 0.03,
+            normW: 0.94,
+            normH: 0.56,
+            config: const <String, dynamic>{
+              'bgStyle': 'transparent',
+              'showBorder': false,
+              'showHeader': false,
+              'titleStyle': 'below',
+              'artFit': 'contain',
+              'shadow': true,
+            },
+          ),
+          WorkspaceTile(
+            id: 'classic_immersive_p_transport',
+            type: WorkspaceModuleType.transport,
+            col: 0,
+            row: 7,
+            colSpan: 6,
+            rowSpan: 3,
+            zIndex: 2,
+            normX: 0.03,
+            normY: 0.61,
+            normW: 0.94,
+            normH: 0.25,
+            config: const <String, dynamic>{
+              'bgStyle': 'transparent',
+              'showBorder': false,
+              'showHeader': false,
+              'compactControls': false,
+            },
+          ),
+          WorkspaceTile(
+            id: 'classic_immersive_p_to_lyrics',
+            type: WorkspaceModuleType.layoutSwitch,
+            col: 0,
+            row: 11,
+            colSpan: 3,
+            rowSpan: 1,
+            zIndex: 5,
+            normX: 0.06,
+            normY: 0.89,
+            normW: 0.41,
+            normH: 0.064,
+            config: const <String, dynamic>{
+              'bgStyle': 'custom',
+              'bgColor': '#16FFFFFF',
+              'showBorder': false,
+              'showHeader': false,
+              'radius': 24,
+              'targetLayout': 'saved:preset_sub_lyrics',
+              'buttonLabel': 'Lyrics',
+              'buttonIcon': 'mic',
+            },
+          ),
+          WorkspaceTile(
+            id: 'classic_immersive_p_to_queue',
+            type: WorkspaceModuleType.layoutSwitch,
+            col: 3,
+            row: 11,
+            colSpan: 3,
+            rowSpan: 1,
+            zIndex: 5,
+            normX: 0.53,
+            normY: 0.89,
+            normW: 0.41,
+            normH: 0.064,
+            config: const <String, dynamic>{
+              'bgStyle': 'custom',
+              'bgColor': '#16FFFFFF',
+              'showBorder': false,
+              'showHeader': false,
+              'radius': 24,
+              'targetLayout': 'saved:preset_queue_view',
+              'buttonLabel': 'Queue',
               'buttonIcon': 'list',
             },
           ),
@@ -8209,6 +8407,33 @@ class WorkspaceLayoutNotifier extends Notifier<WorkspaceLayoutState> {
       merged
         ..clear()
         ..addAll(nextMerged);
+    }
+
+    if (parsed.seededDefaultsVersion < 7) {
+      // Upgrading from v6 (or earlier) -> v7:
+      // Add the restored `Immersive` (`saved:preset_classic_immersive`) preset
+      // right alongside `Lumina` without disturbing any existing or custom
+      // presets.
+      const v7AddedId = 'saved:preset_classic_immersive';
+      final hasId = merged.any((p) => p.id == v7AddedId);
+      final hasName = merged.any(
+        (p) => p.name.trim().toLowerCase() == 'immersive',
+      );
+      if (!hasId && !hasName) {
+        final immersive = allDefaults
+            .where((p) => p.id == v7AddedId)
+            .firstOrNull;
+        if (immersive != null) {
+          final luminaIdx = merged.indexWhere(
+            (p) => p.id == 'saved:preset_immersive',
+          );
+          if (luminaIdx >= 0) {
+            merged.insert(luminaIdx + 1, immersive);
+          } else {
+            merged.insert(0, immersive);
+          }
+        }
+      }
     }
 
     return (

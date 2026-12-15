@@ -2857,6 +2857,7 @@ class _WorkspaceModuleBody extends StatelessWidget {
         return _ArtworkModule(
           titleStyle: tile.titleStyle,
           artFit: artFit,
+          elevatedShadow: tile.elevatedShadow,
         );
       case WorkspaceModuleType.transport:
         return _TransportModule(compactControls: tile.compactControls);
@@ -3064,10 +3065,29 @@ class _ArtworkModule extends ConsumerWidget {
   const _ArtworkModule({
     this.titleStyle = 'below',
     this.artFit = 'contain',
+    this.elevatedShadow = false,
   });
 
   final String titleStyle;
   final String artFit;
+  final bool elevatedShadow;
+
+  Widget _wrapArtworkShadow(Widget child, double radius) {
+    if (!elevatedShadow) return child;
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        borderRadius: BorderRadius.circular(radius),
+        boxShadow: [
+          BoxShadow(
+            color: Colors.black.withValues(alpha: 0.44),
+            blurRadius: 36,
+            offset: const Offset(0, 16),
+          ),
+        ],
+      ),
+      child: child,
+    );
+  }
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -3134,10 +3154,13 @@ class _ArtworkModule extends ConsumerWidget {
           }
           final artSize = math.max(24.0, math.min(w, h) - 12);
           return Center(
-            child: CoverArtView(
-              coverIdOrUrl: track.coverArt,
-              size: artSize,
-              radius: AppTokens.radiusSm,
+            child: _wrapArtworkShadow(
+              CoverArtView(
+                coverIdOrUrl: track.coverArt,
+                size: artSize,
+                radius: AppTokens.radiusSm,
+              ),
+              AppTokens.radiusSm,
             ),
           );
         }
@@ -3208,12 +3231,13 @@ class _ArtworkModule extends ConsumerWidget {
             (artSize / 160.0).clamp(1.0, 1.55),
           );
           return Center(
-            child: SizedBox(
-              width: artSize,
-              height: artSize,
-              child: ClipRRect(
-                borderRadius: BorderRadius.circular(AppTokens.radiusMd),
-                child: Stack(
+            child: _wrapArtworkShadow(
+              SizedBox(
+                width: artSize,
+                height: artSize,
+                child: ClipRRect(
+                  borderRadius: BorderRadius.circular(AppTokens.radiusMd),
+                  child: Stack(
                   fit: StackFit.expand,
                   children: [
                     CoverArtView(
@@ -3272,7 +3296,9 @@ class _ArtworkModule extends ConsumerWidget {
                 ),
               ),
             ),
-          );
+            AppTokens.radiusMd,
+          ),
+        );
         }
 
         // Horizontal mode when wide & short.
@@ -3283,10 +3309,13 @@ class _ArtworkModule extends ConsumerWidget {
             padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
             child: Row(
               children: [
-                CoverArtView(
-                  coverIdOrUrl: track.coverArt,
-                  size: artSize,
-                  radius: AppTokens.radiusMd,
+                _wrapArtworkShadow(
+                  CoverArtView(
+                    coverIdOrUrl: track.coverArt,
+                    size: artSize,
+                    radius: AppTokens.radiusMd,
+                  ),
+                  AppTokens.radiusMd,
                 ),
                 const SizedBox(width: 12),
                 Expanded(
@@ -3374,10 +3403,13 @@ class _ArtworkModule extends ConsumerWidget {
             mainAxisAlignment: MainAxisAlignment.center,
             children: [
               Flexible(
-                child: CoverArtView(
-                  coverIdOrUrl: track.coverArt,
-                  size: artSize,
-                  radius: AppTokens.radiusMd,
+                child: _wrapArtworkShadow(
+                  CoverArtView(
+                    coverIdOrUrl: track.coverArt,
+                    size: artSize,
+                    radius: AppTokens.radiusMd,
+                  ),
+                  AppTokens.radiusMd,
                 ),
               ),
               const SizedBox(height: 8),

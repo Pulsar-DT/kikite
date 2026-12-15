@@ -4,6 +4,11 @@ All notable changes to Kikite are documented in this file. Release versions foll
 
 ## [Unreleased]
 
+## [0.0.46] - 2026-12-15
+
+### Added
+- **Restored Classic `Immersive` Preset:** Brought back the pure 4-tile zero-clutter `Immersive` preset for both Portrait (mobile) and Landscape (desktop) with floating cover-art elevation (`shadow: true`), generous negative space, and light translucent `Lyrics`/`Queue` pills.
+
 ## [0.0.45] - 2026-12-15
 
 ### Added
