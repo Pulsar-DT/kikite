@@ -14,6 +14,7 @@ import '../../core/audio/equalizer.dart';
 import '../../core/audio/playback_controller.dart';
 import '../../core/audio/queue_engine.dart';
 import '../../core/desktop/window_controls.dart';
+import '../../core/lyrics/lyrics_engine.dart';
 import '../../core/theme/ambience.dart';
 import '../../core/theme/haptics.dart';
 import '../../core/theme/tokens.dart';
@@ -46,6 +47,7 @@ class ModularWorkspaceScreen extends ConsumerStatefulWidget {
     this.paintOwnBackdrop = true,
     this.fullscreen = false,
     this.controlsVisible = true,
+    this.showSidePanel = true,
     this.initialEditMode = false,
     this.layoutIdOverride,
     this.editingPresetId,
@@ -72,6 +74,11 @@ class ModularWorkspaceScreen extends ConsumerStatefulWidget {
   /// Whether interactive player chrome/controls are currently visible (used in
   /// fullscreen mode to auto-hide lyrics toolbars and tab bars when idle).
   final bool controlsVisible;
+
+  /// Whether collapsible side panels (tiles with `collapsiblePanel: true`) are
+  /// currently shown. When `false`, collapsible panels hide and remaining
+  /// visible tiles smoothly center horizontally on the canvas.
+  final bool showSidePanel;
 
   /// When `true`, opens directly in interactive drag/resize edit mode (used
   /// when launched from Settings → Player Layout → Customize Layout).
@@ -146,12 +153,73 @@ class _ModularWorkspaceScreenState
   WorkspaceAspectBucket? _interactionBucket;
   bool _isResizing = false;
 
+  // Per-tile pointer inactivity auto-hide state (only active when not editing
+  // and at least one tile opts into autoHideInactivity).
+  Timer? _pointerIdleTimer;
+  int _pointerIdleSec = 0;
+  int _maxAutoHideDelaySec = 0;
+
+  // Per-tile active tab (0 = Queue, 1 = Lyrics) for tabbed Queue | Lyrics
+  // panels, used by autoHideWhenNoLyrics.
+  final Map<String, int> _tabbedTileTabs = <String, int>{};
+
   @override
   void dispose() {
+    _pointerIdleTimer?.cancel();
     _selectedTileNotifier.dispose();
     _styleNotifier.dispose();
     _bucketLayoutNotifier.dispose();
     super.dispose();
+  }
+
+  bool _pointerIdleFor(int delaySec) => _pointerIdleSec >= delaySec;
+
+  void _startPointerIdleTimer() {
+    _pointerIdleTimer?.cancel();
+    if (_maxAutoHideDelaySec <= 0 || _pointerIdleSec >= _maxAutoHideDelaySec) {
+      _pointerIdleTimer = null;
+      return;
+    }
+    _pointerIdleTimer = Timer.periodic(const Duration(seconds: 1), (_) {
+      _pointerIdleSec++;
+      if (_pointerIdleSec >= _maxAutoHideDelaySec) {
+        _pointerIdleTimer?.cancel();
+        _pointerIdleTimer = null;
+      }
+      if (mounted) {
+        setState(() {});
+      }
+    });
+  }
+
+  void _syncAutoHideTimer(int maxDelaySec) {
+    if (maxDelaySec <= 0) {
+      if (_pointerIdleTimer != null) {
+        _pointerIdleTimer!.cancel();
+        _pointerIdleTimer = null;
+      }
+      _pointerIdleSec = 0;
+      _maxAutoHideDelaySec = 0;
+      return;
+    }
+    _maxAutoHideDelaySec = maxDelaySec;
+    if (_pointerIdleSec < _maxAutoHideDelaySec &&
+        (_pointerIdleTimer == null || !_pointerIdleTimer!.isActive)) {
+      _startPointerIdleTimer();
+    }
+  }
+
+  void _onPointerActivity() {
+    if (_maxAutoHideDelaySec <= 0) return;
+    if (_pointerIdleSec != 0) {
+      setState(() => _pointerIdleSec = 0);
+    }
+    _startPointerIdleTimer();
+  }
+
+  void _handleTabbedTileTabChanged(String tileId, int tab) {
+    if (_tabbedTileTabs[tileId] == tab) return;
+    setState(() => _tabbedTileTabs[tileId] = tab);
   }
 
   void _clearInteraction() {
@@ -1631,7 +1699,112 @@ class _ModularWorkspaceScreenState
           )
         : null;
 
-    return GestureDetector(
+    // --- Per-tile pointer inactivity auto-hide ---
+    var maxActiveAutoHideDelay = 0;
+    if (!isEditingCanvas) {
+      for (final tile in orderedTiles) {
+        final active =
+            tile.autoHideInactivity == 'always' ||
+            (tile.autoHideInactivity == 'fullscreen' && widget.fullscreen);
+        if (active && tile.autoHideDelaySec > maxActiveAutoHideDelay) {
+          maxActiveAutoHideDelay = tile.autoHideDelaySec;
+        }
+      }
+    }
+    _syncAutoHideTimer(maxActiveAutoHideDelay);
+    final hasAutoHideTiles = maxActiveAutoHideDelay > 0;
+
+    // --- Collapsible side panel & auto-hide when no lyrics ---
+    final hasAutoHideNoLyricsTiles =
+        !isEditingCanvas &&
+        orderedTiles.any((t) => t.autoHideWhenNoLyrics != 'off');
+    final anyTileCanCollapse =
+        !isEditingCanvas &&
+        orderedTiles.any(
+          (t) => t.collapsiblePanel || t.autoHideWhenNoLyrics != 'off',
+        );
+
+    var noLyricsLoaded = false;
+    var defaultPanelTabIsLyrics = false;
+    if (hasAutoHideNoLyricsTiles) {
+      defaultPanelTabIsLyrics = ref.watch(
+        settingsProvider.select((s) => s.expandedDefaultPanelTab == 'lyrics'),
+      );
+      final currentTrackId = ref.watch(
+        playbackProvider.select((s) => s.currentTrack?.id),
+      );
+      if (currentTrackId != null) {
+        final lyricsAsync = ref.watch(trackLyricsProvider(currentTrackId));
+        final entries = lyricsAsync.asData?.value;
+        final preferredEntry = entries == null
+            ? null
+            : selectPreferredLyrics(entries);
+        noLyricsLoaded =
+            !lyricsAsync.isLoading &&
+            (entries == null ||
+                entries.isEmpty ||
+                preferredEntry == null ||
+                prepareLyrics(preferredEntry).mode == LyricsMode.none);
+      }
+    }
+
+    final collapsedTileIds = <String>{};
+    if (anyTileCanCollapse) {
+      for (final tile in orderedTiles) {
+        var collapsed = tile.collapsiblePanel && !widget.showSidePanel;
+        if (!collapsed && tile.autoHideWhenNoLyrics != 'off' && noLyricsLoaded) {
+          final bool isOnLyrics;
+          if (tile.type == WorkspaceModuleType.lyrics) {
+            if (tile.showQueueTab) {
+              final tab =
+                  _tabbedTileTabs[tile.id] ??
+                  (defaultPanelTabIsLyrics ? 1 : 0);
+              isOnLyrics = tab == 1;
+            } else {
+              isOnLyrics = true;
+            }
+          } else {
+            isOnLyrics = false;
+          }
+          if (isOnLyrics) {
+            if (tile.autoHideWhenNoLyrics == 'always') {
+              collapsed = true;
+            } else if (tile.autoHideWhenNoLyrics == 'fullscreen' &&
+                widget.fullscreen &&
+                !widget.controlsVisible) {
+              collapsed = true;
+            }
+          }
+        }
+        if (collapsed) {
+          collapsedTileIds.add(tile.id);
+        }
+      }
+    }
+
+    var centerOffsetX = 0.0;
+    if (collapsedTileIds.isNotEmpty && !isEditingCanvas) {
+      var minLeft = double.infinity;
+      var maxRight = double.negativeInfinity;
+      for (final tile in orderedTiles) {
+        if (collapsedTileIds.contains(tile.id)) continue;
+        final rect = _computeTileRect(
+          tile: tile,
+          bucket: bucket,
+          width: width,
+          height: height,
+          canvasPad: canvasPad,
+          tileGap: tileGap,
+        );
+        if (rect.left < minLeft) minLeft = rect.left;
+        if (rect.right > maxRight) maxRight = rect.right;
+      }
+      if (minLeft.isFinite && maxRight.isFinite && maxRight > minLeft) {
+        centerOffsetX = (width / 2.0) - ((minLeft + maxRight) / 2.0);
+      }
+    }
+
+    Widget canvas = GestureDetector(
       behavior: HitTestBehavior.translucent,
       onTap: isEditingCanvas ? () => _selectTile(bucket, null) : null,
       child: ClipRect(
@@ -1708,6 +1881,9 @@ class _ModularWorkspaceScreenState
                 savedPresets: savedPresets,
                 activeStyle: activeStyle,
                 resolvedColors: resolvedColors,
+                isCollapsed: collapsedTileIds.contains(tile.id),
+                centerOffsetX: centerOffsetX,
+                animatePosition: anyTileCanCollapse,
               ),
             if (resizePreviewRect != null)
               Positioned(
@@ -1728,6 +1904,19 @@ class _ModularWorkspaceScreenState
         ),
       ),
     );
+
+    if (hasAutoHideTiles) {
+      canvas = Listener(
+        key: const Key('workspace-inactivity-listener'),
+        behavior: HitTestBehavior.translucent,
+        onPointerHover: (_) => _onPointerActivity(),
+        onPointerMove: (_) => _onPointerActivity(),
+        onPointerDown: (_) => _onPointerActivity(),
+        child: canvas,
+      );
+    }
+
+    return canvas;
   }
 
   Widget _buildPositionedTile({
@@ -1746,6 +1935,9 @@ class _ModularWorkspaceScreenState
     required List<SavedPlayerLayoutPreset> savedPresets,
     required WorkspaceStyleConfig activeStyle,
     required AppColors resolvedColors,
+    bool isCollapsed = false,
+    double centerOffsetX = 0.0,
+    bool animatePosition = false,
   }) {
     final c = resolvedColors;
     final isInteracting = _activeTileId == tile.id;
@@ -1802,6 +1994,7 @@ class _ModularWorkspaceScreenState
       effectiveRadius: effectiveRadius,
       borderColor: borderColor,
       onSwitchLayout: widget.onSwitchLayout,
+      onTabbedTabChanged: (tab) => _handleTabbedTileTabChanged(tile.id, tab),
     );
     if (tileColors.hasThemeOverride) {
       moduleBody = Theme(
@@ -1861,6 +2054,37 @@ class _ModularWorkspaceScreenState
 
     if (tile.tileOpacity < 0.999) {
       tileSurface = Opacity(opacity: tile.tileOpacity, child: tileSurface);
+    }
+
+    if (!isEditingCanvas && tile.autoHideInactivity != 'off') {
+      final shouldAutoHide =
+          (tile.autoHideInactivity == 'always' ||
+              (tile.autoHideInactivity == 'fullscreen' && widget.fullscreen)) &&
+          _pointerIdleFor(tile.autoHideDelaySec);
+      tileSurface = IgnorePointer(
+        ignoring: shouldAutoHide,
+        child: AnimatedOpacity(
+          key: ValueKey('autohide_${tile.id}'),
+          opacity: shouldAutoHide ? 0.0 : 1.0,
+          duration: const Duration(milliseconds: 300),
+          curve: Curves.easeOutCubic,
+          child: tileSurface,
+        ),
+      );
+    }
+
+    if (!isEditingCanvas &&
+        (tile.collapsiblePanel || tile.autoHideWhenNoLyrics != 'off')) {
+      tileSurface = IgnorePointer(
+        ignoring: isCollapsed,
+        child: AnimatedOpacity(
+          key: ValueKey('collapse_${tile.id}'),
+          opacity: isCollapsed ? 0.0 : 1.0,
+          duration: const Duration(milliseconds: 280),
+          curve: Curves.easeOutCubic,
+          child: tileSurface,
+        ),
+      );
     }
 
     if (isEditingCanvas) {
@@ -2172,9 +2396,26 @@ class _ModularWorkspaceScreenState
       );
     }
 
+    final effectiveLeft = (!isEditingCanvas && !isCollapsed)
+        ? left + centerOffsetX
+        : left;
+
+    if (!isEditingCanvas && animatePosition) {
+      return AnimatedPositioned(
+        key: ValueKey('tile_${tile.id}'),
+        duration: const Duration(milliseconds: 300),
+        curve: Curves.easeOutCubic,
+        left: effectiveLeft,
+        top: top,
+        width: tileW,
+        height: tileH,
+        child: tileSurface,
+      );
+    }
+
     return Positioned(
       key: ValueKey('tile_${tile.id}'),
-      left: left,
+      left: effectiveLeft,
       top: top,
       width: tileW,
       height: tileH,
@@ -2915,6 +3156,7 @@ class _WorkspaceModuleBody extends StatelessWidget {
     this.effectiveRadius = 0.0,
     this.borderColor = Colors.transparent,
     this.onSwitchLayout,
+    this.onTabbedTabChanged,
   });
 
   final WorkspaceTile tile;
@@ -2926,6 +3168,7 @@ class _WorkspaceModuleBody extends StatelessWidget {
   final double effectiveRadius;
   final Color borderColor;
   final void Function(String targetLayoutId, {int backSteps})? onSwitchLayout;
+  final ValueChanged<int>? onTabbedTabChanged;
 
   @override
   Widget build(BuildContext context) {
@@ -2947,7 +3190,7 @@ class _WorkspaceModuleBody extends StatelessWidget {
       case WorkspaceModuleType.queue:
         return _QueueModule(
           showHeader: tile.showHeader,
-          compactRows: tile.compactRows,
+          queueDensity: tile.queueDensity,
         );
       case WorkspaceModuleType.lyrics:
         return _LyricsModule(
@@ -2970,6 +3213,7 @@ class _WorkspaceModuleBody extends StatelessWidget {
           borderColor: borderColor,
           surfaceMode: surfaceMode,
           embeddedInPlayer: embeddedInPlayer,
+          onTabbedTabChanged: onTabbedTabChanged,
           onTap: tile.lyricsTapAction == 'open_lyrics'
               ? () => onSwitchLayout?.call(
                   tile.lyricsTapTarget ?? 'saved:preset_sub_lyrics',
@@ -3464,31 +3708,46 @@ class _TransportModuleState extends ConsumerState<_TransportModule> {
 Widget buildWorkspaceQueueModuleForTest({
   bool showHeader = true,
   bool compactRows = false,
+  String? queueDensity,
 }) => _QueueModule(
   showHeader: showHeader,
-  compactRows: compactRows,
+  queueDensity: queueDensity ?? (compactRows ? 'minimal' : 'expanded'),
 );
 
 class _QueueModule extends StatelessWidget {
   const _QueueModule({
     this.showHeader = true,
-    this.compactRows = false,
+    this.queueDensity = 'expanded',
   });
 
   final bool showHeader;
-  final bool compactRows;
+  final String queueDensity;
 
   @override
   Widget build(BuildContext context) {
     return LayoutBuilder(
       builder: (context, constraints) {
         final effectiveShowHeader = showHeader && constraints.maxHeight >= 76;
-        final compactRow = compactRows || constraints.maxWidth < 210;
+        final isNarrow = constraints.maxWidth < 210;
+        final bool dense;
+        final bool compactRows;
+        switch (queueDensity) {
+          case 'compact':
+            dense = true;
+            compactRows = isNarrow;
+          case 'minimal':
+            dense = true;
+            compactRows = true;
+          case 'expanded':
+          default:
+            dense = false;
+            compactRows = isNarrow;
+        }
 
         return QueuePanel(
           showHeader: effectiveShowHeader,
-          compactRows: compactRow,
-          dense: true,
+          compactRows: compactRows,
+          dense: dense,
           keyPrefix: 'mod-q',
         );
       },
@@ -3521,6 +3780,7 @@ class _LyricsModule extends StatelessWidget {
     this.borderColor = Colors.transparent,
     this.surfaceMode = WorkspaceSurfaceMode.theme,
     this.embeddedInPlayer = false,
+    this.onTabbedTabChanged,
     this.onTap,
   });
 
@@ -3543,6 +3803,7 @@ class _LyricsModule extends StatelessWidget {
   final Color borderColor;
   final WorkspaceSurfaceMode surfaceMode;
   final bool embeddedInPlayer;
+  final ValueChanged<int>? onTabbedTabChanged;
   final VoidCallback? onTap;
 
   @override
@@ -3576,6 +3837,7 @@ class _LyricsModule extends StatelessWidget {
         borderColor: borderColor,
         surfaceMode: surfaceMode,
         embeddedInPlayer: embeddedInPlayer,
+        onTabChanged: onTabbedTabChanged,
       );
     }
     return LayoutBuilder(
@@ -3620,6 +3882,7 @@ class _TabbedQueueLyricsPanel extends ConsumerStatefulWidget {
     this.borderColor = Colors.transparent,
     this.surfaceMode = WorkspaceSurfaceMode.theme,
     this.embeddedInPlayer = false,
+    this.onTabChanged,
   });
 
   final LyricsDisplayStyle displayStyle;
@@ -3639,6 +3902,7 @@ class _TabbedQueueLyricsPanel extends ConsumerStatefulWidget {
   final Color borderColor;
   final WorkspaceSurfaceMode surfaceMode;
   final bool embeddedInPlayer;
+  final ValueChanged<int>? onTabChanged;
 
   @override
   ConsumerState<_TabbedQueueLyricsPanel> createState() =>
@@ -3666,7 +3930,9 @@ class _TabbedQueueLyricsPanelState
       settingsProvider.select((s) => s.expandedDefaultPanelTab),
       (prev, next) {
         if (prev != next) {
-          setState(() => _tab = next == 'lyrics' ? 1 : 0);
+          final nextTab = next == 'lyrics' ? 1 : 0;
+          setState(() => _tab = nextTab);
+          widget.onTabChanged?.call(nextTab);
         }
       },
     );
@@ -3781,13 +4047,19 @@ class _TabbedQueueLyricsPanelState
                                     buildTabButton(
                                       label: 'Queue ($queueCount)',
                                       selected: _tab == 0,
-                                      onTap: () => setState(() => _tab = 0),
+                                      onTap: () {
+                                        setState(() => _tab = 0);
+                                        widget.onTabChanged?.call(0);
+                                      },
                                     ),
                                     const SizedBox(width: 8),
                                     buildTabButton(
                                       label: 'Lyrics',
                                       selected: _tab == 1,
-                                      onTap: () => setState(() => _tab = 1),
+                                      onTap: () {
+                                        setState(() => _tab = 1);
+                                        widget.onTabChanged?.call(1);
+                                      },
                                     ),
                                   ],
                                 ),

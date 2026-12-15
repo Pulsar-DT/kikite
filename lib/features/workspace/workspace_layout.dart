@@ -16,7 +16,7 @@ export 'workspace_style.dart';
 const String kWorkspaceLayoutsByAspectKey = 'workspace.layoutsByAspect';
 
 /// Current schema version for pre-installed default layout preset seeding.
-const int kCurrentSeededDefaultsVersion = 11;
+const int kCurrentSeededDefaultsVersion = 12;
 
 /// Aspect-ratio buckets that determine grid dimensions and isolate saved
 /// layouts between portrait and landscape orientations.
@@ -804,6 +804,53 @@ class WorkspaceTile {
   }
   bool get compactControls => config['compactControls'] == true;
   bool get compactRows => config['compactRows'] == true;
+
+  /// Queue tile row layout density: `'expanded'` (spacious rows with duration &
+  /// overflow menu), `'compact'` (dense rows), or `'minimal'` (ultra-compact).
+  /// Falls back to [compactRows] for backward compatibility.
+  String get queueDensity {
+    final raw = config['queueDensity'];
+    if (raw is String &&
+        (raw == 'expanded' || raw == 'compact' || raw == 'minimal')) {
+      return raw;
+    }
+    return compactRows ? 'minimal' : 'expanded';
+  }
+
+  /// Auto-hide tile after pointer/mouse inactivity: `'off'`, `'fullscreen'`, or
+  /// `'always'`.
+  String get autoHideInactivity {
+    final raw = config['autoHideInactivity'];
+    if (raw is String &&
+        (raw == 'off' || raw == 'fullscreen' || raw == 'always')) {
+      return raw;
+    }
+    return 'off';
+  }
+
+  /// Inactivity timeout in seconds before auto-hiding this tile (`1..30`,
+  /// default `4`).
+  int get autoHideDelaySec {
+    final raw = config['autoHideDelaySec'];
+    if (raw is int) return raw.clamp(1, 30);
+    if (raw is num && raw.isFinite) return raw.round().clamp(1, 30);
+    return 4;
+  }
+
+  /// Whether this panel tile can be collapsed via the player header's
+  /// Show/Hide side panel button (centering remaining visible tiles).
+  bool get collapsiblePanel => config['collapsiblePanel'] == true;
+
+  /// Automatically hide this lyrics/tabbed panel when no lyrics are loaded:
+  /// `'off'`, `'fullscreen'`, or `'always'`.
+  String get autoHideWhenNoLyrics {
+    final raw = config['autoHideWhenNoLyrics'];
+    if (raw is String &&
+        (raw == 'off' || raw == 'fullscreen' || raw == 'always')) {
+      return raw;
+    }
+    return 'off';
+  }
   String get targetLayoutId =>
       config['targetLayout'] is String &&
           (config['targetLayout'] as String).trim().isNotEmpty
@@ -2490,6 +2537,8 @@ List<SavedPlayerLayoutPreset> defaultSeededPlayerLayoutPresets() {
               'showBorder': true,
               'radius': 16,
               'showQueueTab': true,
+              'collapsiblePanel': true,
+              'autoHideWhenNoLyrics': 'fullscreen',
             },
           ),
         ],
@@ -7771,6 +7820,24 @@ class WorkspaceLayoutNotifier extends Notifier<WorkspaceLayoutState> {
         final fresh = defaultsById[preset.id];
         if (fresh != null) {
           merged[i] = fresh;
+        }
+      }
+    }
+
+    if (parsed.seededDefaultsVersion < 12) {
+      // Upgrading from v11 (or earlier) -> v12:
+      // Refresh `saved:preset_immersive` with collapsible side panel and
+      // fullscreen auto-hide when no lyrics are loaded, without disturbing
+      // custom user presets or user edits to other presets.
+      final freshImmersive = allDefaults
+          .where((p) => p.id == 'saved:preset_immersive')
+          .firstOrNull;
+      if (freshImmersive != null) {
+        final idx = merged.indexWhere((p) => p.id == 'saved:preset_immersive');
+        if (idx >= 0) {
+          merged[idx] = freshImmersive;
+        } else {
+          merged.insert(0, freshImmersive);
         }
       }
     }

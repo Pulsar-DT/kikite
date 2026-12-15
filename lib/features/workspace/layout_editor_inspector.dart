@@ -632,7 +632,6 @@ class _LayoutTileInspectorContentState
 
   static const Set<WorkspaceModuleType> _compactRowModules =
       <WorkspaceModuleType>{
-        WorkspaceModuleType.queue,
         WorkspaceModuleType.audioSpecs,
         WorkspaceModuleType.library,
         WorkspaceModuleType.albumTracklist,
@@ -1214,7 +1213,8 @@ class _LayoutTileInspectorContentState
         // Context-aware Display toggles
         if (_headerModules.contains(tile.type) ||
             _compactControlModules.contains(tile.type) ||
-            _compactRowModules.contains(tile.type)) ...[
+            _compactRowModules.contains(tile.type) ||
+            tile.type == WorkspaceModuleType.queue) ...[
           const SizedBox(height: 10),
           const _SectionLabel('Display'),
           const SizedBox(height: 2),
@@ -1245,6 +1245,61 @@ class _LayoutTileInspectorContentState
                 'compactRows': v ? true : null,
               }),
             ),
+          if (tile.type == WorkspaceModuleType.queue) ...[
+            const SizedBox(height: 6),
+            Text(
+              'Row layout',
+              style: TextStyle(fontSize: 11, color: c.dim),
+            ),
+            const SizedBox(height: 5),
+            SegmentedButton<String>(
+              key: const Key('tile-queue-density-segmented'),
+              showSelectedIcon: false,
+              style: const ButtonStyle(
+                visualDensity: VisualDensity.compact,
+                padding: WidgetStatePropertyAll(
+                  EdgeInsets.symmetric(horizontal: 6),
+                ),
+                textStyle: WidgetStatePropertyAll(TextStyle(fontSize: 11)),
+              ),
+              segments: const [
+                ButtonSegment<String>(
+                  value: 'expanded',
+                  label: Text('Expanded'),
+                ),
+                ButtonSegment<String>(
+                  value: 'compact',
+                  label: Text('Compact'),
+                ),
+                ButtonSegment<String>(
+                  value: 'minimal',
+                  label: Text('Minimal'),
+                ),
+              ],
+              selected: <String>{tile.queueDensity},
+              onSelectionChanged: (sel) {
+                if (sel.isNotEmpty) {
+                  AppHaptics.selection();
+                  final next = sel.first;
+                  _patchConfig(<String, dynamic>{
+                    'queueDensity': next == 'expanded' ? null : next,
+                    'compactRows': next == 'minimal' ? true : null,
+                  });
+                }
+              },
+            ),
+            const SizedBox(height: 6),
+            _CompactSwitchRow(
+              key: const Key('tile-collapsible-panel-switch'),
+              label: 'Collapsible side panel',
+              subtitle:
+                  'Allow player header to hide this panel and center remaining tiles',
+              value: tile.collapsiblePanel,
+              onChanged: (v) => _patchConfig(<String, dynamic>{
+                'collapsiblePanel': v ? true : null,
+              }),
+            ),
+          ],
         ],
 
         // Module-specific options
@@ -2663,6 +2718,52 @@ class _LayoutTileInspectorContentState
               },
             ),
           ],
+          const SizedBox(height: 6),
+          _CompactSwitchRow(
+            key: const Key('tile-collapsible-panel-switch'),
+            label: 'Collapsible side panel',
+            subtitle:
+                'Allow player header to hide this panel and center remaining tiles',
+            value: tile.collapsiblePanel,
+            onChanged: (v) => _patchConfig(<String, dynamic>{
+              'collapsiblePanel': v ? true : null,
+            }),
+          ),
+          const SizedBox(height: 6),
+          Text(
+            'Auto-hide when no lyrics',
+            style: TextStyle(fontSize: 11, color: c.dim),
+          ),
+          const SizedBox(height: 5),
+          SegmentedButton<String>(
+            key: const Key('tile-auto-hide-no-lyrics-segmented'),
+            showSelectedIcon: false,
+            style: const ButtonStyle(
+              visualDensity: VisualDensity.compact,
+              padding: WidgetStatePropertyAll(
+                EdgeInsets.symmetric(horizontal: 6),
+              ),
+              textStyle: WidgetStatePropertyAll(TextStyle(fontSize: 11)),
+            ),
+            segments: const [
+              ButtonSegment<String>(value: 'off', label: Text('Off')),
+              ButtonSegment<String>(
+                value: 'fullscreen',
+                label: Text('Fullscreen'),
+              ),
+              ButtonSegment<String>(value: 'always', label: Text('Always')),
+            ],
+            selected: <String>{tile.autoHideWhenNoLyrics},
+            onSelectionChanged: (sel) {
+              if (sel.isNotEmpty) {
+                AppHaptics.selection();
+                final next = sel.first;
+                _patchConfig(<String, dynamic>{
+                  'autoHideWhenNoLyrics': next == 'off' ? null : next,
+                });
+              }
+            },
+          ),
         ],
 
         if (tile.type == WorkspaceModuleType.visualizer) ...[
@@ -3047,6 +3148,63 @@ class _LayoutTileInspectorContentState
               final trimmed = val.trim();
               _patchConfig(<String, dynamic>{
                 'buttonLabel': trimmed.isEmpty ? null : trimmed,
+              });
+            },
+          ),
+        ],
+
+        // Universal auto-hide on pointer inactivity
+        const SizedBox(height: 12),
+        const _SectionLabel('Visibility'),
+        const SizedBox(height: 6),
+        Text(
+          'Auto-hide on inactivity',
+          style: TextStyle(fontSize: 11, color: c.dim),
+        ),
+        const SizedBox(height: 5),
+        SegmentedButton<String>(
+          key: const Key('tile-auto-hide-inactivity-segmented'),
+          showSelectedIcon: false,
+          style: const ButtonStyle(
+            visualDensity: VisualDensity.compact,
+            padding: WidgetStatePropertyAll(
+              EdgeInsets.symmetric(horizontal: 6),
+            ),
+            textStyle: WidgetStatePropertyAll(TextStyle(fontSize: 11)),
+          ),
+          segments: const [
+            ButtonSegment<String>(value: 'off', label: Text('Off')),
+            ButtonSegment<String>(
+              value: 'fullscreen',
+              label: Text('Fullscreen'),
+            ),
+            ButtonSegment<String>(value: 'always', label: Text('Always')),
+          ],
+          selected: <String>{tile.autoHideInactivity},
+          onSelectionChanged: (sel) {
+            if (sel.isNotEmpty) {
+              AppHaptics.selection();
+              final next = sel.first;
+              _patchConfig(<String, dynamic>{
+                'autoHideInactivity': next == 'off' ? null : next,
+              });
+            }
+          },
+        ),
+        if (tile.autoHideInactivity != 'off') ...[
+          const SizedBox(height: 6),
+          _CompactSliderRow(
+            sliderKey: const Key('tile-auto-hide-delay-slider'),
+            label: 'Hide after',
+            valueLabel: '${tile.autoHideDelaySec}s',
+            value: tile.autoHideDelaySec.clamp(1, 15).toDouble(),
+            min: 1,
+            max: 15,
+            divisions: 14,
+            onChanged: (v) {
+              final sec = v.round().clamp(1, 15);
+              _patchConfig(<String, dynamic>{
+                'autoHideDelaySec': sec == 4 ? null : sec,
               });
             },
           ),

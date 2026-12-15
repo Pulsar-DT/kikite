@@ -606,6 +606,8 @@ void main() {
           200,
           scrollable: find.byType(Scrollable).first,
         );
+        await tester.ensureVisible(frostedChip);
+        await tester.pumpAndSettle();
         await tester.tap(frostedChip);
         await tester.pumpAndSettle();
         expect(currentTile.lyricsBackgroundStyle, 'blur');

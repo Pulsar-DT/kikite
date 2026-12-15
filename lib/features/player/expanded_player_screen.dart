@@ -277,6 +277,20 @@ class _ExpandedPlayerOverlayState extends ConsumerState<ExpandedPlayerOverlay> {
                 .any((t) => t.type == WorkspaceModuleType.lyrics);
           }),
         );
+    final hasCollapsiblePanel =
+        isModularLayout &&
+        ref.watch(
+          workspaceLayoutProvider.select((s) {
+            final bucket = WorkspaceAspectBucket.fromSize(
+              topology.screenSize.width,
+              topology.screenSize.height,
+            );
+            return s
+                .activeBucketLayoutFor(effectiveLayoutId, bucket)
+                .tiles
+                .any((t) => t.collapsiblePanel);
+          }),
+        );
     final showLyricsOptions =
         (topology.isBookMode && _wideRightTab == 1) ||
         (topology.isTabletopMode && _compactSection == 1) ||
@@ -370,12 +384,14 @@ class _ExpandedPlayerOverlayState extends ConsumerState<ExpandedPlayerOverlay> {
                 customTitleBar: customTitleBar,
                 isWide: isWide && !topology.isTabletopMode,
                 showRightPanelToggle:
-                    isWide && !topology.isTabletopMode && !isModularLayout,
+                    isWide &&
+                    !topology.isTabletopMode &&
+                    (!isModularLayout || hasCollapsiblePanel),
                 compactSection:
                     (isModularLayout || isDockedSpecs || topology.isBookMode)
                     ? null
                     : _compactSection,
-                showRightPanel: showRightPanel,
+                showRightPanel: layoutCfg.showSidePanel,
                 showLyricsOptions: showLyricsOptions,
                 sleepTimerActive: sleepTimerActive,
                 playbackSpeed: playbackSpeed,
@@ -406,7 +422,7 @@ class _ExpandedPlayerOverlayState extends ConsumerState<ExpandedPlayerOverlay> {
                 onToggleRightPanel: () => unawaited(
                   ref
                       .read(settingsProvider.notifier)
-                      .setExpandedShowSidePanel(!showRightPanel),
+                      .setExpandedShowSidePanel(!layoutCfg.showSidePanel),
                 ),
                 onToggleFullscreen: () => ref
                     .read(playerSurfaceProvider.notifier)
@@ -538,6 +554,7 @@ class _ExpandedPlayerOverlayState extends ConsumerState<ExpandedPlayerOverlay> {
                             paintOwnBackdrop: false,
                             fullscreen: fullscreen,
                             controlsVisible: !fullscreen || chromeVisible,
+                            showSidePanel: layoutCfg.showSidePanel,
                             layoutIdOverride: effectiveLayoutId,
                           onSwitchLayout: (targetId, {int backSteps = 1}) {
                             setState(() {

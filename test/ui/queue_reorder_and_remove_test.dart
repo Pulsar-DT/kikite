@@ -133,13 +133,13 @@ void main() {
         expect(find.byTooltip('Filter queue'), findsOneWidget);
         expect(find.byTooltip('Downloaded only'), findsOneWidget);
         expect(find.byIcon(LucideIcons.sparkles), findsOneWidget);
-        expect(find.byTooltip('Queue actions'), findsOneWidget);
+        expect(find.byTooltip('Queue actions'), findsNWidgets(4));
 
         // Drag first item down past the second item via its drag handle.
         final firstHandle = find.byIcon(LucideIcons.gripVertical).first;
         final thirdHandle = find.byIcon(LucideIcons.gripVertical).last;
         final start = tester.getCenter(firstHandle);
-        final end = tester.getCenter(thirdHandle) + const Offset(0, 60);
+        final end = tester.getCenter(thirdHandle) + const Offset(0, 90);
         final drag = await tester.startGesture(start);
         await tester.pump(const Duration(milliseconds: 50));
         await drag.moveTo(end);
@@ -158,17 +158,17 @@ void main() {
         // Secondary tap opens queue item context menu.
         final secondRowCenter = tester.getCenter(find.text('Second Wave'));
         await tester.tapAt(secondRowCenter, buttons: kSecondaryButton);
-        await tester.pumpAndSettle();
+        await _pumpFrames(tester);
         expect(find.text('Play now'), findsOneWidget);
         expect(find.text('Remove from queue'), findsOneWidget);
 
         // Dismiss menu before continuing.
         await tester.tapAt(const Offset(5, 5));
-        await tester.pumpAndSettle();
+        await _pumpFrames(tester);
 
         // 1-tap × button removes track.
         await tester.tap(find.byTooltip('Remove from queue').first);
-        await tester.pumpAndSettle();
+        await _pumpFrames(tester);
         expect(
           container
               .read(playbackProvider)
@@ -182,21 +182,21 @@ void main() {
         // Re-seed full queue so currentIndex=0 has up-next tracks, then Clear + Undo
         // via QueuePanel's compact Queue actions menu (width=340 < 420).
         await container.read(playbackControllerProvider).playTracks(_tracks);
-        await tester.pumpAndSettle();
-        await tester.tap(find.byTooltip('Queue actions'));
-        await tester.pumpAndSettle();
+        await _pumpFrames(tester);
+        await tester.tap(find.byTooltip('Queue actions').first);
+        await _pumpFrames(tester);
         expect(find.text('Save queue as playlist'), findsOneWidget);
         expect(find.text('Save queue to server'), findsOneWidget);
         expect(find.text('Get queue from server'), findsOneWidget);
         expect(find.text('Clear up next'), findsOneWidget);
 
         await tester.tap(find.text('Clear up next'));
-        await tester.pumpAndSettle();
+        await _pumpFrames(tester);
         expect(container.read(playbackProvider).queue.items.length, 1);
         expect(find.text('Undo'), findsOneWidget);
 
         await tester.tap(find.text('Undo'));
-        await tester.pumpAndSettle();
+        await _pumpFrames(tester);
         expect(
           container
               .read(playbackProvider)
