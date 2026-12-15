@@ -13,6 +13,7 @@ import 'package:kikite/core/theme/app_theme.dart';
 import 'package:kikite/core/theme/tokens.dart';
 import 'package:kikite/features/library/tag_editor_dialog.dart';
 import 'package:kikite/features/player/player_widgets.dart';
+import 'package:kikite/features/settings/sections/integrations_settings_section.dart';
 import 'package:kikite/features/settings/sections/lyrics_settings_section.dart';
 import 'package:kikite/features/settings/sections/server_settings_section.dart';
 import 'package:kikite/features/settings/sections/sonic_settings_section.dart';
@@ -1064,7 +1065,7 @@ void main() {
   );
 
   testWidgets(
-    'ServerSettingsSection shows ListenBrainz and API keys for a non-admin Onzoku user',
+    'ServerSettingsSection shows API keys (and not ListenBrainz) for a non-admin Onzoku user',
     (tester) async {
       tester.view.physicalSize = const Size(1200, 1200);
       tester.view.devicePixelRatio = 1.0;
@@ -1083,25 +1084,6 @@ void main() {
       final client = SubsonicClient(
         _nonAdminOnzokuServer,
         httpClient: MockClient((req) async {
-          if (req.url.path == '/rest/onzoku/integrations.view') {
-            return http.Response(
-              jsonEncode({
-                'subsonic-response': {
-                  'status': 'ok',
-                  'version': '1.16.1',
-                  'integrations': {
-                    'listenBrainz': {
-                      'linked': true,
-                      'username': 'listener_one',
-                      'syncing': false,
-                      'lastSynced': '2026-12-10T00:00:00Z',
-                    },
-                  },
-                },
-              }),
-              200,
-            );
-          }
           if (req.url.path == '/rest/onzoku/apiKey.view') {
             final action = req.url.queryParameters['action'];
             if (action == 'list') {
@@ -1152,18 +1134,9 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      expect(find.byKey(const Key('settings-server-listenbrainz')), findsOneWidget);
+      expect(find.byKey(const Key('settings-server-listenbrainz')), findsNothing);
       expect(find.byKey(const Key('settings-server-api-keys')), findsOneWidget);
       expect(find.text('Server admin'), findsNothing);
-
-      // Open ListenBrainz dialog and verify linked state.
-      await tester.tap(find.byKey(const Key('settings-server-listenbrainz')));
-      await tester.pumpAndSettle();
-      expect(find.text('Linked (listener_one)'), findsOneWidget);
-      expect(find.text('Sync now'), findsOneWidget);
-      expect(find.text('Unlink'), findsOneWidget);
-      await tester.tap(find.text('Close'));
-      await tester.pumpAndSettle();
 
       // Open Personal API keys dialog and verify key list.
       await tester.tap(find.byKey(const Key('settings-server-api-keys')));
@@ -1173,6 +1146,237 @@ void main() {
       expect(find.text('Revoke'), findsOneWidget);
       await tester.tap(find.text('Close'));
       await tester.pumpAndSettle();
+    },
+  );
+
+  testWidgets(
+    'IntegrationsSettingsSection lets non-admin Onzoku user manage ListenBrainz and per-library MusicBrainz enrichment',
+    (tester) async {
+      tester.view.physicalSize = const Size(1200, 1400);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(() {
+        tester.view.resetPhysicalSize();
+        tester.view.resetDevicePixelRatio();
+      });
+
+      final db = AppDatabase(NativeDatabase.memory());
+      final player = FakePlayerService();
+      addTearDown(db.close);
+      addTearDown(player.dispose);
+
+      var lbLinked = false;
+      var lbUser = '';
+      final statusQueries = <Map<String, String>>[];
+      final artistTriggerQueries = <Map<String, String>>[];
+      final albumTriggerQueries = <Map<String, String>>[];
+      var syncCalls = 0;
+      var unlinkCalls = 0;
+      String? linkedToken;
+
+      final client = SubsonicClient(
+        _nonAdminOnzokuServer,
+        httpClient: MockClient((req) async {
+          if (req.url.path == '/rest/getMusicFolders.view') {
+            return http.Response(
+              jsonEncode({
+                'subsonic-response': {
+                  'status': 'ok',
+                  'version': '1.16.1',
+                  'musicFolders': {
+                    'musicFolder': [
+                      {'id': 1, 'name': 'Main Library'},
+                      {'id': 2, 'name': 'Lossless'},
+                    ],
+                  },
+                },
+              }),
+              200,
+            );
+          }
+          if (req.url.path == '/rest/onzoku/integrations.view') {
+            final q = Map<String, String>.from(req.url.queryParameters);
+            statusQueries.add(q);
+            final libId = q['libraryId'];
+            final artistEnriched = libId == '2' ? 10 : 40;
+            final artistTotal = libId == '2' ? 20 : 42;
+            final albumEnriched = libId == '2' ? 15 : 80;
+            final albumTotal = libId == '2' ? 25 : 88;
+            return http.Response(
+              jsonEncode({
+                'subsonic-response': {
+                  'status': 'ok',
+                  'version': '1.16.1',
+                  'integrations': {
+                    'artistInfo': {
+                      'enabled': true,
+                      'running': false,
+                      'total': artistTotal,
+                      'enriched': artistEnriched,
+                      'missing': artistTotal - artistEnriched,
+                    },
+                    'albumInfo': {
+                      'enabled': true,
+                      'running': false,
+                      'total': albumTotal,
+                      'enriched': albumEnriched,
+                      'missing': albumTotal - albumEnriched,
+                    },
+                    'listenBrainz': {
+                      'linked': lbLinked,
+                      'username': lbUser,
+                    },
+                    'listenBrainzSync': {
+                      'syncing': false,
+                      'total': 12,
+                      'lastSynced': lbLinked ? '2026-12-10T00:00:00Z' : '',
+                    },
+                  },
+                },
+              }),
+              200,
+            );
+          }
+          if (req.url.path == '/rest/onzoku/integrations/listenBrainz/link.view') {
+            linkedToken = req.url.queryParameters['token'];
+            lbLinked = true;
+            lbUser = 'listener_one';
+            return http.Response(
+              jsonEncode({
+                'subsonic-response': {
+                  'status': 'ok',
+                  'version': '1.16.1',
+                  'listenBrainzLink': {'username': 'listener_one'},
+                },
+              }),
+              200,
+            );
+          }
+          if (req.url.path == '/rest/onzoku/integrations/listenBrainz/sync.view') {
+            syncCalls++;
+            return http.Response(
+              '{"subsonic-response":{"status":"ok","version":"1.16.1"}}',
+              200,
+            );
+          }
+          if (req.url.path ==
+              '/rest/onzoku/integrations/listenBrainz/unlink.view') {
+            unlinkCalls++;
+            lbLinked = false;
+            lbUser = '';
+            return http.Response(
+              '{"subsonic-response":{"status":"ok","version":"1.16.1"}}',
+              200,
+            );
+          }
+          if (req.url.path ==
+              '/rest/onzoku/integrations/musicBrainz/artistInfo.view') {
+            artistTriggerQueries.add(
+              Map<String, String>.from(req.url.queryParameters),
+            );
+            return http.Response(
+              '{"subsonic-response":{"status":"ok","version":"1.16.1"}}',
+              200,
+            );
+          }
+          if (req.url.path ==
+              '/rest/onzoku/integrations/musicBrainz/albumInfo.view') {
+            albumTriggerQueries.add(
+              Map<String, String>.from(req.url.queryParameters),
+            );
+            return http.Response(
+              '{"subsonic-response":{"status":"ok","version":"1.16.1"}}',
+              200,
+            );
+          }
+          return http.Response(
+            '{"subsonic-response":{"status":"ok","version":"1.16.1"}}',
+            200,
+          );
+        }),
+      );
+
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            appDatabaseProvider.overrideWithValue(db),
+            playerServiceProvider.overrideWithValue(player),
+            activeServerProvider.overrideWithValue(_nonAdminOnzokuServer),
+            subsonicClientProvider.overrideWithValue(client),
+            enableDesktopIntegrationsProvider.overrideWithValue(false),
+          ],
+          child: MaterialApp(
+            theme: buildAppTheme(AppThemeMode.dark, AppAccent.teal),
+            home: const Scaffold(
+              body: SingleChildScrollView(child: IntegrationsSettingsSection()),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // Unlinked ListenBrainz state + MusicBrainz enrichment progress indicators.
+      expect(find.text('Not linked'), findsOneWidget);
+      expect(find.text('40/42 enriched'), findsOneWidget);
+      expect(find.text('80/88 enriched'), findsOneWidget);
+      expect(
+        find.byKey(const Key('settings-integrations-artist-progress')),
+        findsOneWidget,
+      );
+      expect(
+        find.byKey(const Key('settings-integrations-album-progress')),
+        findsOneWidget,
+      );
+
+      // Link ListenBrainz with a user token.
+      await tester.enterText(
+        find.byKey(const Key('settings-integrations-lb-token')),
+        'lb-secret-token',
+      );
+      await tester.tap(find.byKey(const Key('settings-integrations-lb-link')));
+      await tester.pumpAndSettle();
+
+      expect(linkedToken, 'lb-secret-token');
+      expect(find.text('Linked (listener_one)'), findsOneWidget);
+      expect(find.text('Synced 2026-12-10'), findsOneWidget);
+
+      // Sync ListenBrainz feedback.
+      await tester.tap(find.byKey(const Key('settings-integrations-lb-sync')));
+      await tester.pumpAndSettle();
+      expect(syncCalls, 1);
+      expect(find.text('ListenBrainz sync started.'), findsOneWidget);
+
+      // Select a specific library and trigger MusicBrainz enrichment.
+      await tester.tap(
+        find.byKey(const Key('settings-integrations-library-picker')),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Lossless').last);
+      await tester.pumpAndSettle();
+
+      expect(statusQueries.last['libraryId'], '2');
+      expect(find.text('10/20 enriched'), findsOneWidget);
+      expect(find.text('15/25 enriched'), findsOneWidget);
+
+      final artistBar = tester.widget<LinearProgressIndicator>(
+        find.byKey(const Key('settings-integrations-artist-progress')),
+      );
+      expect(artistBar.value, closeTo(0.5, 0.001));
+
+      await tester.tap(find.byKey(const Key('settings-integrations-mb-artist')));
+      await tester.pumpAndSettle();
+      expect(artistTriggerQueries, hasLength(1));
+      expect(artistTriggerQueries.single['libraryId'], '2');
+
+      await tester.tap(find.byKey(const Key('settings-integrations-mb-album')));
+      await tester.pumpAndSettle();
+      expect(albumTriggerQueries, hasLength(1));
+      expect(albumTriggerQueries.single['libraryId'], '2');
+
+      // Unlink ListenBrainz.
+      await tester.tap(find.byKey(const Key('settings-integrations-lb-unlink')));
+      await tester.pumpAndSettle();
+      expect(unlinkCalls, 1);
+      expect(find.text('Not linked'), findsOneWidget);
     },
   );
 }

@@ -206,6 +206,84 @@ bool _isLineHighlighted(WidgetTester tester, String lineText) {
   return color != null && color.a >= 0.99;
 }
 
+class _FakeLyricsPlaybackController implements PlaybackController {
+  _FakeLyricsPlaybackController(this.notifier);
+
+  final _MutablePlaybackNotifier notifier;
+  final List<Duration> seekCalls = [];
+  int togglePlayPauseCalls = 0;
+  Completer<void>? seekGate;
+
+  @override
+  Future<void> seek(Duration position) async {
+    seekCalls.add(position);
+    notifier.update(notifier.state.copyWith(position: position));
+    final gate = seekGate;
+    if (gate != null) {
+      seekGate = null;
+      await gate.future;
+    }
+  }
+
+  @override
+  Future<void> togglePlayPause() async {
+    togglePlayPauseCalls += 1;
+    notifier.update(notifier.state.copyWith(playing: !notifier.state.playing));
+  }
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
+StructuredLyrics _buildWordSyncedSong({
+  required int lineCount,
+  required int wordsPerLine,
+}) {
+  final lines = <LyricLine>[];
+  final cueLines = <LyricCueLine>[];
+  for (var i = 0; i < lineCount; i++) {
+    final lineStart = i * 3000;
+    final lineEnd = lineStart + 2800;
+    final words = <String>[
+      for (var w = 0; w < wordsPerLine; w++) 'L${i}W$w',
+    ];
+    final text = words.join(' ');
+    final cues = <LyricCue>[];
+    var byteOffset = 0;
+    for (var w = 0; w < wordsPerLine; w++) {
+      final word = words[w];
+      final start = lineStart + w * 200;
+      final end = start + 180;
+      cues.add(
+        LyricCue(
+          start: start,
+          end: end,
+          value: word,
+          byteStart: byteOffset,
+          byteEnd: byteOffset + word.length - 1,
+        ),
+      );
+      byteOffset += word.length + 1;
+    }
+    lines.add(LyricLine(start: lineStart, end: lineEnd, value: text));
+    cueLines.add(
+      LyricCueLine(
+        index: i,
+        start: lineStart,
+        value: text,
+        cues: cues,
+      ),
+    );
+  }
+  return StructuredLyrics(
+    lang: 'en',
+    synced: true,
+    source: 'lrc.red',
+    lines: lines,
+    cueLines: cueLines,
+  );
+}
+
 void main() {
   group('LyricsView desktop responsiveness', () {
     testWidgets(
@@ -404,6 +482,210 @@ void main() {
         await tester.tap(find.text('Follow'));
         await tester.pump();
         expect(find.text('Follow'), findsNothing);
+      },
+    );
+  });
+
+  group('LyricsView word-synced lightweight rendering & seek', () {
+    testWidgets(
+      'renders only active line as Wrap, inactive tap seeks to line start, active word tap seeks to word start',
+      (tester) async {
+        final track = _testTrack();
+        final queue = QueueState(
+          items: [QueueItem(uid: 'q1', track: track)],
+          currentIndex: 0,
+        );
+        final notifier = _MutablePlaybackNotifier(
+          PlaybackState(
+            queue: queue,
+            playing: true,
+            position: Duration.zero,
+            duration: const Duration(seconds: 300),
+          ),
+        );
+        final ctrl = _FakeLyricsPlaybackController(notifier);
+        final song = _buildWordSyncedSong(lineCount: 6, wordsPerLine: 4);
+
+        await tester.pumpWidget(
+          ProviderScope(
+            overrides: [
+              playbackProvider.overrideWith(() => notifier),
+              playbackControllerProvider.overrideWithValue(ctrl),
+              lyricsTimingOffsetProvider.overrideWith(
+                _StaticLyricsTimingOffsetNotifier.new,
+              ),
+              activeServerProvider.overrideWithValue(null),
+              trackLyricsProvider(track.id).overrideWith((_) async => [song]),
+            ],
+            child: MaterialApp(
+              theme: buildAppTheme(AppThemeMode.dark, AppAccent.purple),
+              home: const Scaffold(
+                body: SizedBox(width: 800, height: 600, child: LyricsView()),
+              ),
+            ),
+          ),
+        );
+        await tester.pump();
+
+        // Only the active line (line 0) uses Wrap for per-word cues, plus 1
+        // footer Wrap for "Provided by ...". All 5 inactive lines are plain Text.
+        expect(find.byType(Wrap), findsNWidgets(2));
+        expect(find.text('L2W0 L2W1 L2W2 L2W3'), findsOneWidget);
+
+        // Tap word 2 on the active line (line 0, word 2 starts at 400ms).
+        await tester.tap(find.text('L0W2'));
+        await tester.pump();
+        expect(ctrl.seekCalls, [const Duration(milliseconds: 400)]);
+
+        // Tap inactive line 2 -> seeks to line 2's first cue start (6000ms).
+        await tester.tap(find.text('L2W0 L2W1 L2W2 L2W3'));
+        await tester.pump();
+        expect(ctrl.seekCalls, [
+          const Duration(milliseconds: 400),
+          const Duration(milliseconds: 6000),
+        ]);
+
+        // Now line 2 is active (uses Wrap with per-word cues) and line 0 is
+        // inactive (lightweight Text).
+        expect(find.byType(Wrap), findsNWidgets(2));
+        expect(find.text('L0W0 L0W1 L0W2 L0W3'), findsOneWidget);
+        expect(find.text('L2W3'), findsOneWidget);
+
+        notifier.update(notifier.state.copyWith(playing: false));
+        await tester.pump();
+      },
+    );
+
+    testWidgets(
+      'renders and seeks 80-line x 12-word lyric sheet cleanly on narrow 320px portrait without overflow',
+      (tester) async {
+        final track = _testTrack();
+        final queue = QueueState(
+          items: [QueueItem(uid: 'q1', track: track)],
+          currentIndex: 0,
+        );
+        final notifier = _MutablePlaybackNotifier(
+          PlaybackState(
+            queue: queue,
+            playing: true,
+            position: Duration.zero,
+            duration: const Duration(seconds: 300),
+          ),
+        );
+        final ctrl = _FakeLyricsPlaybackController(notifier);
+        final song = _buildWordSyncedSong(lineCount: 80, wordsPerLine: 12);
+
+        await tester.pumpWidget(
+          ProviderScope(
+            overrides: [
+              playbackProvider.overrideWith(() => notifier),
+              playbackControllerProvider.overrideWithValue(ctrl),
+              lyricsTimingOffsetProvider.overrideWith(
+                _StaticLyricsTimingOffsetNotifier.new,
+              ),
+              activeServerProvider.overrideWithValue(null),
+              trackLyricsProvider(track.id).overrideWith((_) async => [song]),
+            ],
+            child: MaterialApp(
+              theme: buildAppTheme(AppThemeMode.dark, AppAccent.purple),
+              home: const Scaffold(
+                body: SizedBox(width: 320, height: 640, child: LyricsView()),
+              ),
+            ),
+          ),
+        );
+        await tester.pump();
+
+        expect(tester.takeException(), isNull);
+        // Only 1 active lyric Wrap + 1 footer Wrap (not 80 Wraps!).
+        expect(find.byType(Wrap), findsNWidgets(2));
+
+        // Scroll down to line 65 and tap it to jump across 65 lines.
+        final line65Text = [for (var w = 0; w < 12; w++) 'L65W$w'].join(' ');
+        final line65Finder = find.text(line65Text);
+        await tester.ensureVisible(line65Finder);
+        await tester.pump();
+        await tester.tap(line65Finder);
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 200));
+
+        expect(tester.takeException(), isNull);
+        expect(ctrl.seekCalls.last, const Duration(milliseconds: 65 * 3000));
+        // Still only 1 active lyric Wrap + 1 footer Wrap.
+        expect(find.byType(Wrap), findsNWidgets(2));
+
+        notifier.update(notifier.state.copyWith(playing: false));
+        await tester.pump();
+      },
+    );
+
+    testWidgets(
+      'coalesces overlapping rapid taps while paused and resumes once without pausing again',
+      (tester) async {
+        final track = _testTrack();
+        final queue = QueueState(
+          items: [QueueItem(uid: 'q1', track: track)],
+          currentIndex: 0,
+        );
+        final notifier = _MutablePlaybackNotifier(
+          PlaybackState(
+            queue: queue,
+            playing: false,
+            position: Duration.zero,
+            duration: const Duration(seconds: 300),
+          ),
+        );
+        final ctrl = _FakeLyricsPlaybackController(notifier);
+        final firstSeekGate = Completer<void>();
+        ctrl.seekGate = firstSeekGate;
+        final song = _buildWordSyncedSong(lineCount: 5, wordsPerLine: 3);
+
+        await tester.pumpWidget(
+          ProviderScope(
+            overrides: [
+              playbackProvider.overrideWith(() => notifier),
+              playbackControllerProvider.overrideWithValue(ctrl),
+              lyricsTimingOffsetProvider.overrideWith(
+                _StaticLyricsTimingOffsetNotifier.new,
+              ),
+              activeServerProvider.overrideWithValue(null),
+              trackLyricsProvider(track.id).overrideWith((_) async => [song]),
+            ],
+            child: MaterialApp(
+              theme: buildAppTheme(AppThemeMode.dark, AppAccent.purple),
+              home: const Scaffold(
+                body: SizedBox(width: 800, height: 600, child: LyricsView()),
+              ),
+            ),
+          ),
+        );
+        await tester.pump();
+
+        // Tap line 1 (starts first in-flight seek), then immediately tap line 3
+        // before the first seek completes.
+        await tester.tap(find.text('L1W0 L1W1 L1W2'));
+        await tester.pump();
+        await tester.tap(find.text('L3W0 L3W1 L3W2'));
+        await tester.pump();
+
+        // Second seek is queued behind the first, not fired concurrently.
+        expect(ctrl.seekCalls, [const Duration(milliseconds: 3000)]);
+
+        firstSeekGate.complete();
+        await tester.pump();
+        await tester.pump();
+
+        expect(ctrl.seekCalls, [
+          const Duration(milliseconds: 3000),
+          const Duration(milliseconds: 9000),
+        ]);
+        // Must only toggle paused -> playing ONCE (never back to paused).
+        expect(ctrl.togglePlayPauseCalls, 1);
+        expect(notifier.state.playing, isTrue);
+        expect(notifier.state.position, const Duration(milliseconds: 9000));
+
+        notifier.update(notifier.state.copyWith(playing: false));
+        await tester.pump();
       },
     );
   });

@@ -329,6 +329,9 @@ class _LyricsViewState extends ConsumerState<LyricsView>
   bool _refetchConfirmArmed = false;
   bool _refetchingLyrics = false;
   Timer? _refetchConfirmTimer;
+  int? _pendingCenterIndex;
+  bool _seeking = false;
+  int? _queuedSeekMs;
 
   @override
   void initState() {
@@ -494,9 +497,14 @@ class _LyricsViewState extends ConsumerState<LyricsView>
   }
 
   void _centerLine(int index) {
+    final alreadyScheduled = _pendingCenterIndex != null;
+    _pendingCenterIndex = index;
+    if (alreadyScheduled) return;
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!mounted || !_scrollCtrl.hasClients) return;
-      final ctx = _lineKeys[index]?.currentContext;
+      final targetIndex = _pendingCenterIndex;
+      _pendingCenterIndex = null;
+      if (targetIndex == null || !mounted || !_scrollCtrl.hasClients) return;
+      final ctx = _lineKeys[targetIndex]?.currentContext;
       if (ctx == null) return;
       final box = ctx.findRenderObject();
       if (box is! RenderBox || !box.attached) return;
@@ -578,17 +586,34 @@ class _LyricsViewState extends ConsumerState<LyricsView>
 
   Future<void> _seekToMs(int ms) async {
     AppHaptics.selection();
-    final ctrl = ref.read(playbackControllerProvider);
-    final wasPlaying = ref.read(playbackProvider).playing;
-    await ctrl.seek(Duration(milliseconds: ms));
-    if (!mounted) return;
-    _lastPlayingSyncUs = _nowUs();
-    _lastPlayingSyncPos = Duration(milliseconds: ms);
-    if (!wasPlaying) {
-      await ctrl.togglePlayPause();
-      if (!mounted) return;
+    if (_seeking) {
+      _queuedSeekMs = ms;
+      return;
     }
-    _recomputeSnapshot();
+    _seeking = true;
+    try {
+      var targetMs = ms;
+      while (mounted) {
+        _queuedSeekMs = null;
+        final ctrl = ref.read(playbackControllerProvider);
+        final wasPlaying = ref.read(playbackProvider).playing;
+        await ctrl.seek(Duration(milliseconds: targetMs));
+        if (!mounted) return;
+        if (!wasPlaying && !ref.read(playbackProvider).playing) {
+          await ctrl.togglePlayPause();
+          if (!mounted) return;
+        }
+        final queued = _queuedSeekMs;
+        if (queued == null) break;
+        targetMs = queued;
+      }
+      if (!mounted) return;
+      _lastPlayingSyncUs = _nowUs();
+      _lastPlayingSyncPos = ref.read(playbackProvider).position;
+      _recomputeSnapshot(fromTicker: false);
+    } finally {
+      _seeking = false;
+    }
   }
 
   @override
@@ -606,7 +631,7 @@ class _LyricsViewState extends ConsumerState<LyricsView>
         final pb = ref.read(playbackProvider);
         final sameTrack =
             pb.currentTrack?.id == _trackId && _trackId.isNotEmpty;
-        if (pb.playing && !pb.buffering && sameTrack) {
+        if (!_seeking && pb.playing && !pb.buffering && sameTrack) {
           final interpMs = _interpolatedPositionMs();
           final nextMs = nextPos.inMicroseconds / 1000.0;
           final behindMs = interpMs - nextMs;
@@ -616,7 +641,7 @@ class _LyricsViewState extends ConsumerState<LyricsView>
         }
         _lastPlayingSyncUs = _nowUs();
         _lastPlayingSyncPos = nextPos;
-        if (!playing || !_ticker.isActive) {
+        if (!_seeking && (!playing || !_ticker.isActive)) {
           _recomputeSnapshot(fromTicker: false);
         }
       },
@@ -852,9 +877,7 @@ class _LyricsViewState extends ConsumerState<LyricsView>
                       ),
                     ),
                   ),
-                if (sourceLabel.isNotEmpty ||
-                    (ref.watch(activeServerProvider)?.isOnzoku == true &&
-                        !track.id.startsWith('fed:')))
+                if (sourceLabel.isNotEmpty || canManageOnzokuLyrics)
                   Padding(
                     padding: const EdgeInsets.only(top: 28, bottom: 16),
                     child: Wrap(
@@ -1276,6 +1299,25 @@ class _LyricColumnWidget extends StatelessWidget {
           ),
         ),
       );
+    } else if (!isActiveLine) {
+      final inactiveAlpha = isInstrumental
+          ? 0.36
+          : isPastLine
+              ? 0.48
+              : 0.34;
+      final seekMs = column.cues.first.start;
+      final text = column.plainText;
+      body = InkWell(
+        borderRadius: BorderRadius.circular(8),
+        onTap: () => onSeekMs(seekMs),
+        child: Text(
+          text.isEmpty ? '♪' : text,
+          textAlign: textAlign,
+          style: baseStyle.copyWith(
+            color: c.text.withValues(alpha: inactiveAlpha),
+          ),
+        ),
+      );
     } else {
       body = Wrap(
         alignment: switch (textAlign) {
@@ -1568,6 +1610,7 @@ class _WidthFractionClipper extends CustomClipper<Rect> {
 bool _lineTickEquals(LineTickState? a, LineTickState b) {
   if (identical(a, b)) return true;
   if (a == null || a.phase != b.phase) return false;
+  if (a.phase != LinePhase.active) return true;
   if (a.columnIdle.length != b.columnIdle.length ||
       a.cueStates.length != b.cueStates.length) {
     return false;

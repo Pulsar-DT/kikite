@@ -51,12 +51,14 @@ class PreparedColumn {
     required this.cues,
     required this.synthetic,
     this.showAgentLabel = false,
-  });
+    String? plainText,
+  }) : plainText = plainText ?? value;
 
   final String? agentId;
   final String role;
   final String name;
   final String value;
+  final String plainText;
   final int? start;
   final List<PreparedCue> cues;
   final bool synthetic;
@@ -402,12 +404,27 @@ PreparedLyrics prepareLyrics(StructuredLyrics entry) {
         seenLabeledAgents.add(aid);
         showLabel = true;
       }
+      final String plainText;
+      if (c.resolvedCues.isNotEmpty) {
+        final buf = StringBuffer();
+        for (final cue in c.resolvedCues) {
+          buf
+            ..write(cue.leadingGap)
+            ..write(cue.value)
+            ..write(cue.trailingGap);
+        }
+        final joined = buf.toString();
+        plainText = joined.trim().isNotEmpty ? joined : c.value.trim();
+      } else {
+        plainText = c.value.trim();
+      }
       builtCols.add(
         PreparedColumn(
           agentId: c.agentId,
           role: c.role,
           name: c.name,
           value: c.value,
+          plainText: plainText,
           start: c.start,
           cues: List<PreparedCue>.unmodifiable(c.resolvedCues),
           synthetic: c.synthetic,

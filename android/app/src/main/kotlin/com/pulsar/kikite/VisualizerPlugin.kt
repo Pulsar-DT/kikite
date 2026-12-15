@@ -28,7 +28,7 @@ import kotlin.math.pow
  * Exposes:
  * - `MethodChannel("kikite/visualizer_ctrl")` with `start(sessionId)` / `stop()` /
  *   `hasPermission()` / `requestPermission()`
- * - `EventChannel("kikite/visualizer")` streaming 24 log-spaced bands (`0.0..1.0`)
+ * - `EventChannel("kikite/visualizer")` streaming 64 log-spaced bands (`0.0..1.0`)
  *
  * Android's [Visualizer] API requires [Manifest.permission.RECORD_AUDIO] at runtime
  * on API 23+. When not yet granted, `start()` requests the permission once and
@@ -45,7 +45,7 @@ class VisualizerPlugin(
         private const val TAG = "KikiteVisualizer"
         private const val CTRL_CHANNEL = "kikite/visualizer_ctrl"
         private const val EVENT_CHANNEL = "kikite/visualizer"
-        private const val BAND_COUNT = 24
+        private const val BAND_COUNT = 64
         private const val MIN_HZ = 40.0
         private const val MAX_HZ = 16000.0
         private const val MIN_EMIT_INTERVAL_MS = 16L
@@ -176,7 +176,7 @@ class VisualizerPlugin(
             val range = Visualizer.getCaptureSizeRange()
             val minSize = if (range.isNotEmpty()) range[0] else 128
             val maxSize = if (range.size >= 2) range[1] else 1024
-            val captureSize = maxSize.coerceAtMost(512).coerceAtLeast(minSize)
+            val captureSize = maxSize.coerceAtMost(1024).coerceAtLeast(minSize)
             v.captureSize = captureSize
 
             val rate = Visualizer.getMaxCaptureRate()
@@ -297,7 +297,7 @@ class VisualizerPlugin(
     }
 
     /**
-     * Converts Android [Visualizer] FFT byte pairs into 24 logarithmically
+     * Converts Android [Visualizer] FFT byte pairs into 64 logarithmically
      * spaced frequency band levels in `0.0..1.0`.
      *
      * Note: [samplingRateMilliHz] is reported by Android in milliHertz
@@ -355,7 +355,7 @@ class VisualizerPlugin(
             } else {
                 val db = 20.0 * log10(blended / 128.0)
                 val tiltDb = (b.toDouble() / (BAND_COUNT - 1)) * 6.5
-                val norm = ((db + tiltDb + 42.0) / 38.0).coerceIn(0.0, 1.0)
+                val norm = ((db + tiltDb + 46.0) / 42.0).coerceIn(0.0, 1.0)
                 norm.pow(1.25)
             }
             bands.add(level.coerceIn(0.0, 1.0))

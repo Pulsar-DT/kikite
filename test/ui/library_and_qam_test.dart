@@ -797,7 +797,7 @@ void main() {
     expect(find.text('Server admin'), findsOneWidget);
     expect(
       find.text(
-        'Overview, scan, users, keys, integrations, sonic, transcode & logs',
+        'Overview, scan, users, keys, sonic, transcode & logs',
       ),
       findsOneWidget,
     );
@@ -1200,7 +1200,6 @@ void main() {
       'Scan',
       'Users',
       'Keys',
-      'Integrations',
       'Sonic',
       'Transcode',
       'Settings',
@@ -1211,15 +1210,8 @@ void main() {
     }
 
     expect(find.text('Lyrics'), findsNothing);
+    expect(find.text('Integrations'), findsNothing);
     expect(find.textContaining('server listening on :4500'), findsOneWidget);
-
-    await tester.tap(find.text('Integrations'));
-    await tester.pumpAndSettle();
-    expect(find.text('MusicBrainz enrichment'), findsOneWidget);
-    expect(find.text('Personal ListenBrainz'), findsOneWidget);
-    expect(find.textContaining('Settings → Server & Account'), findsOneWidget);
-    expect(find.textContaining('AudioMuse'), findsNothing);
-    expect(find.textContaining('Internal Sonic'), findsNothing);
 
     await tester.tap(find.text('Sonic'));
     await tester.pumpAndSettle();

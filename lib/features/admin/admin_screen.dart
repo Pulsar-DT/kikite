@@ -25,7 +25,6 @@ enum AdminArea {
   scan('Scan', LucideIcons.refreshCw),
   users('Users', LucideIcons.users),
   keys('Keys', LucideIcons.keyRound),
-  integrations('Integrations', LucideIcons.plug),
   tagger('Tagger', LucideIcons.tags),
   sonic('Sonic', LucideIcons.audioWaveform),
   transcode('Transcode', LucideIcons.slidersHorizontal),
@@ -60,12 +59,10 @@ class _ServerAdminScreenState extends ConsumerState<ServerAdminScreen> {
   List<OnzokuLibraryItem> _libraries = const [];
   List<SubsonicUser> _users = const [];
   List<OnzokuApiKeyItem> _keys = const [];
-  OnzokuIntegrationsStatus? _integrations;
   TaggerStatus? _taggerStatus;
   OnzokuSonicStatus? _sonicStatus;
   OnzokuTranscodeList? _transcode;
   OnzokuRuntimeSettings? _runtimeSettings;
-  String _integrationsUser = '';
 
   @override
   void initState() {
@@ -169,7 +166,6 @@ class _ServerAdminScreenState extends ConsumerState<ServerAdminScreen> {
     List<OnzokuLibraryItem>? libraries;
     List<SubsonicUser>? users;
     List<OnzokuApiKeyItem>? keys;
-    OnzokuIntegrationsStatus? integrations;
     TaggerStatus? taggerStatus;
     OnzokuSonicStatus? sonicStatus;
     OnzokuTranscodeList? transcode;
@@ -202,11 +198,6 @@ class _ServerAdminScreenState extends ConsumerState<ServerAdminScreen> {
         areaErrors,
       ).then((v) => keys = v),
       _guardEndpoint(
-        AdminArea.integrations,
-        () => client.getOnzokuIntegrations(user: _integrationsUser),
-        areaErrors,
-      ).then((v) => integrations = v),
-      _guardEndpoint(
         AdminArea.tagger,
         client.getTaggerStatus,
         areaErrors,
@@ -235,7 +226,6 @@ class _ServerAdminScreenState extends ConsumerState<ServerAdminScreen> {
       if (libraries != null) _libraries = libraries!;
       if (users != null) _users = users!;
       if (keys != null) _keys = keys!;
-      if (integrations != null) _integrations = integrations;
       if (taggerStatus != null) _taggerStatus = taggerStatus;
       if (sonicStatus != null) _sonicStatus = sonicStatus;
       if (transcode != null) _transcode = transcode;
@@ -285,17 +275,6 @@ class _ServerAdminScreenState extends ConsumerState<ServerAdminScreen> {
         client: client,
         keys: _keys,
         users: _users,
-        onRefresh: _loadAll,
-      ),
-      AdminArea.integrations => AdminIntegrationsTab(
-        client: client,
-        users: _users,
-        selectedUser: _integrationsUser,
-        status: _integrations,
-        onUserChanged: (u) {
-          setState(() => _integrationsUser = u);
-          unawaited(_loadAll());
-        },
         onRefresh: _loadAll,
       ),
       AdminArea.tagger => AdminTaggerTab(

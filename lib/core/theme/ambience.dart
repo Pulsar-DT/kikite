@@ -662,19 +662,17 @@ class _BackdropCrossfadePainter extends CustomPainter {
         : (isDesktop ? 0.22 : 0.16);
     final fadeEnd = isDesktop ? 0.78 : 0.86;
 
-    // Keep stop count <= 8 so Skia's OpenGL backend uses the inline analytic
-    // shader instead of the 1D texture-backed gradient LUT (which can hard-clip
-    // to opaque bg mid-frame on Linux/Wayland Mesa drivers).
-    const curveStops = 8;
-    final stops = <double>[];
-    final colors = <Color>[];
-    for (var i = 0; i < curveStops; i++) {
-      final t = i / (curveStops - 1);
-      final eased = 0.5 - 0.5 * math.cos(math.pi * t);
-      final alpha = minAlpha + (1.0 - minAlpha) * eased;
-      stops.add(t);
-      colors.add(bg.withValues(alpha: alpha));
-    }
+    // Keep stop count <= 3 so Skia's OpenGL backend ALWAYS uses the purely
+    // analytic DualIntervalColorizer shader and never falls back to the 1D
+    // texture-backed gradient LUT (which hard-clips to opaque bg mid-frame on
+    // Linux/Wayland Mesa OpenGL drivers at >= 5 stops).
+    final midAlpha = minAlpha + (1.0 - minAlpha) * 0.42;
+    final stops = const <double>[0.0, 0.52, 1.0];
+    final colors = <Color>[
+      bg.withValues(alpha: minAlpha),
+      bg.withValues(alpha: midAlpha),
+      bg,
+    ];
 
     final fadeHeight = (rect.height * fadeEnd).clamp(0.0, rect.height);
     if (fadeHeight > 0.0) {

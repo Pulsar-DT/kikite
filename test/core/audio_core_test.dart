@@ -1303,4 +1303,56 @@ void main() {
       await fake.dispose();
     });
   });
+
+  group('Direct seek stale-position guard', () {
+    test('ignores stale pre-seek position ticks while seek is in flight', () async {
+      final fake = _StaleTickSeekFakePlayer();
+      final ctrl = PlaybackController(
+        player: fake,
+        getServer: () => _testServer,
+        getClient: () => null,
+        getQualityPreset: () => AudioQualityPreset.max,
+        getReplayGainMode: () => ReplayGainMode.off,
+        getGaplessEnabled: () => true,
+      );
+
+      final track = _track('t-seek-guard', duration: 180);
+      await ctrl.playTracks([track], autoPlay: true);
+      fake.simulateDuration(const Duration(seconds: 180));
+      fake.simulatePosition(const Duration(seconds: 5));
+      await Future<void>.delayed(const Duration(milliseconds: 10));
+      expect(ctrl.state.position, const Duration(seconds: 5));
+
+      final observed = <Duration>[];
+      final sub = ctrl.stream.listen((s) => observed.add(s.position));
+
+      // Seek to 90s; the fake player emits a stale 5s tick during seek before
+      // settling at 90s.
+      fake.staleTickDuringSeek = const Duration(seconds: 5);
+      await ctrl.seek(const Duration(seconds: 90));
+      await Future<void>.delayed(const Duration(milliseconds: 10));
+
+      expect(ctrl.state.position, const Duration(seconds: 90));
+      expect(observed, isNot(contains(const Duration(seconds: 5))));
+
+      await sub.cancel();
+      await ctrl.dispose();
+      await fake.dispose();
+    });
+  });
+}
+
+class _StaleTickSeekFakePlayer extends FakePlayerService {
+  Duration? staleTickDuringSeek;
+
+  @override
+  Future<void> seek(Duration position) async {
+    final stale = staleTickDuringSeek;
+    if (stale != null) {
+      staleTickDuringSeek = null;
+      simulatePosition(stale);
+      await Future<void>.delayed(const Duration(milliseconds: 15));
+    }
+    await super.seek(position);
+  }
 }

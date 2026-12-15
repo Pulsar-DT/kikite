@@ -11,7 +11,7 @@ import os.lock
 ///
 /// Exposes:
 /// - `MethodChannel("kikite/visualizer_ctrl")` with `start` / `stop`
-/// - `EventChannel("kikite/visualizer")` streaming 24 log-spaced bands (`0.0..1.0`)
+/// - `EventChannel("kikite/visualizer")` streaming 64 log-spaced bands (`0.0..1.0`)
 ///
 /// Attaches safely via a lightweight `AVPlayer.replaceCurrentItem(with:)` hook
 /// for progressive HTTP streams & local files, and no-ops gracefully on HLS or
@@ -21,9 +21,9 @@ final class VisualizerPlugin: NSObject, FlutterStreamHandler {
 
   private static let ctrlChannelName = "kikite/visualizer_ctrl"
   private static let eventChannelName = "kikite/visualizer"
-  private static let fftSize = 512
-  private static let log2n: vDSP_Length = 9
-  private static let bandCount = 24
+  private static let fftSize = 1024
+  private static let log2n: vDSP_Length = 10
+  private static let bandCount = 64
   private static let minHz: Float = 40.0
   private static let maxHz: Float = 16000.0
 
@@ -366,7 +366,7 @@ final class VisualizerPlugin: NSObject, FlutterStreamHandler {
       let blended = peak * 0.65 + avg * 0.35
       if blended > 1e-6 {
         let db = 20.0 * log10f(blended)
-        let tiltDb = (Float(b) / Float(Self.bandCount - 1)) * 7.0
+        let tiltDb = (Float(b) / Float(Self.bandCount - 1)) * 6.5
         let norm = max(0.0, min(1.0, (db + tiltDb + 54.0) / 48.0))
         bands[b] = Double(powf(norm, 1.25))
       }

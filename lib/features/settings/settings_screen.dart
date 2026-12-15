@@ -22,6 +22,7 @@ import 'sections/advanced_settings_section.dart';
 import 'sections/appearance_settings_section.dart';
 import 'sections/discord_settings_section.dart';
 import 'sections/downloads_settings_section.dart';
+import 'sections/integrations_settings_section.dart';
 import 'sections/lyrics_settings_section.dart';
 import 'sections/playback_settings_section.dart';
 import 'sections/player_layouts_settings_section.dart';
@@ -54,6 +55,12 @@ enum _SettingsCategory {
     description:
         'Audio analysis stats, mood/BPM coverage, and library analysis.',
     icon: LucideIcons.audioWaveform,
+  ),
+  integrations(
+    label: 'Integrations',
+    description:
+        'ListenBrainz scrobbling & feedback sync, and MusicBrainz metadata enrichment.',
+    icon: LucideIcons.plug,
   ),
   appearance(
     label: 'Appearance',
@@ -169,6 +176,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
     if (srv?.isOnzoku == true) _SettingsCategory.tagging,
     if (srv?.isOnzoku == true) _SettingsCategory.lyrics,
     if (srv?.isOnzoku == true) _SettingsCategory.sonic,
+    if (srv?.isOnzoku == true) _SettingsCategory.integrations,
     _SettingsCategory.appearance,
     _SettingsCategory.playerLayouts,
     _SettingsCategory.playback,
@@ -196,6 +204,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
       _SettingsCategory.tagging => 'Beets queue, uploads & library tags',
       _SettingsCategory.lyrics => 'Provider sources, trace & editor',
       _SettingsCategory.sonic => 'Audio stats, mood & BPM analysis',
+      _SettingsCategory.integrations => 'ListenBrainz & MusicBrainz enrichment',
       _SettingsCategory.appearance =>
         '${settings.themeMode.label} · ${settings.accent.label}',
       _SettingsCategory.playerLayouts => playerLayoutLabel(
@@ -224,6 +233,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
       _SettingsCategory.tagging => const TaggingSettingsSection(),
       _SettingsCategory.lyrics => const LyricsSettingsSection(),
       _SettingsCategory.sonic => const SonicSettingsSection(),
+      _SettingsCategory.integrations => const IntegrationsSettingsSection(),
       _SettingsCategory.appearance => const AppearanceSettingsSection(),
       _SettingsCategory.playerLayouts => const PlayerLayoutsSettingsSection(),
       _SettingsCategory.playback => const PlaybackSettingsSection(),
@@ -243,6 +253,9 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
     final hasTagging = availableCategories.contains(_SettingsCategory.tagging);
     final hasLyrics = availableCategories.contains(_SettingsCategory.lyrics);
     final hasSonic = availableCategories.contains(_SettingsCategory.sonic);
+    final hasIntegrations = availableCategories.contains(
+      _SettingsCategory.integrations,
+    );
     final hasDownloads = availableCategories.contains(
       _SettingsCategory.downloads,
     );
@@ -286,14 +299,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
           icon: LucideIcons.share2,
           keywords: 'shares links public revoke copy',
         ),
-        if (srv.isOnzoku) ...[
-          const _SettingSearchEntry(
-            title: 'ListenBrainz',
-            subtitle: 'Link account, sync feedback, or unlink ListenBrainz',
-            category: _SettingsCategory.server,
-            icon: LucideIcons.plug,
-            keywords: 'listenbrainz scrobble feedback sync link unlink token',
-          ),
+        if (srv.isOnzoku)
           const _SettingSearchEntry(
             title: 'API keys',
             subtitle: 'Generate and revoke personal API keys for your account',
@@ -301,7 +307,6 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
             icon: LucideIcons.keyRound,
             keywords: 'api keys personal token generate revoke auth',
           ),
-        ],
         if (kIsWeb)
           const _SettingSearchEntry(
             title: 'Open in Kikite App',
@@ -314,11 +319,11 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
           _SettingSearchEntry(
             title: 'Server admin',
             subtitle:
-                'Overview, scan, users, keys, integrations, sonic, transcode & logs',
+                'Overview, scan, users, keys, sonic, transcode & logs',
             category: _SettingsCategory.server,
             icon: LucideIcons.shield,
             keywords:
-                'server admin users keys integrations sonic transcode logs onzoku',
+                'server admin users keys sonic transcode logs onzoku',
             directAction: () => context.push('/admin'),
           ),
         const _SettingSearchEntry(
@@ -409,6 +414,26 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
           category: _SettingsCategory.sonic,
           icon: LucideIcons.barChart3,
           keywords: 'sonic stats bpm energy brightness mood distribution coverage',
+        ),
+      ],
+
+      // Integrations
+      if (hasIntegrations) ...[
+        const _SettingSearchEntry(
+          title: 'ListenBrainz',
+          subtitle: 'Link account, sync feedback, or unlink ListenBrainz',
+          category: _SettingsCategory.integrations,
+          icon: LucideIcons.plug,
+          keywords:
+              'listenbrainz scrobble feedback sync link unlink token integrations',
+        ),
+        const _SettingSearchEntry(
+          title: 'MusicBrainz enrichment',
+          subtitle: 'Enrich artist and album metadata from MusicBrainz',
+          category: _SettingsCategory.integrations,
+          icon: LucideIcons.disc3,
+          keywords:
+              'musicbrainz enrichment artist album metadata integrations',
         ),
       ],
 
@@ -1076,7 +1101,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                       iconColor: c.accent,
                       title: 'Server admin',
                       subtitle:
-                          'Overview, scan, users, keys, integrations, sonic, transcode & logs',
+                          'Overview, scan, users, keys, sonic, transcode & logs',
                       onTap: () => context.push('/admin'),
                     ),
                   ],

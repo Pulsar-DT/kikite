@@ -17,6 +17,7 @@ import '../core/audio/playback_controller.dart';
 import '../core/audio/playback_quality.dart';
 import '../core/audio/player_service.dart';
 import '../core/audio/queue_engine.dart';
+import '../core/audio/visualizer_config.dart';
 import '../core/cache/cover_disk_cache.dart';
 import '../core/cache/server_cache.dart';
 import '../core/cache/swr_notifier.dart';
@@ -191,6 +192,12 @@ class SettingsState {
     this.expandedShowSidePanel = true,
     this.expandedDefaultPanelTab = 'lyrics',
     this.expandedShowVisualizer = false,
+    this.visualizerBarCount = kDefaultVisualizerBarCount,
+    this.visualizerSensitivity = kDefaultVisualizerSensitivity,
+    this.visualizerSmoothing = kDefaultVisualizerSmoothing,
+    this.visualizerBarGap = kDefaultVisualizerBarGap,
+    this.visualizerStyle = kDefaultVisualizerStyle,
+    this.visualizerPeakHold = kDefaultVisualizerPeakHold,
     this.sessionDeviceId = '',
     this.sessionDeviceName = '',
     this.loaded = false,
@@ -251,6 +258,12 @@ class SettingsState {
   final bool expandedShowSidePanel;
   final String expandedDefaultPanelTab;
   final bool expandedShowVisualizer;
+  final int visualizerBarCount;
+  final double visualizerSensitivity;
+  final double visualizerSmoothing;
+  final double visualizerBarGap;
+  final String visualizerStyle;
+  final bool visualizerPeakHold;
   final String sessionDeviceId;
   final String sessionDeviceName;
   final bool loaded;
@@ -326,6 +339,12 @@ class SettingsState {
     bool? expandedShowSidePanel,
     String? expandedDefaultPanelTab,
     bool? expandedShowVisualizer,
+    int? visualizerBarCount,
+    double? visualizerSensitivity,
+    double? visualizerSmoothing,
+    double? visualizerBarGap,
+    String? visualizerStyle,
+    bool? visualizerPeakHold,
     String? sessionDeviceId,
     String? sessionDeviceName,
     bool? loaded,
@@ -404,6 +423,12 @@ class SettingsState {
         expandedDefaultPanelTab ?? this.expandedDefaultPanelTab,
     expandedShowVisualizer:
         expandedShowVisualizer ?? this.expandedShowVisualizer,
+    visualizerBarCount: visualizerBarCount ?? this.visualizerBarCount,
+    visualizerSensitivity: visualizerSensitivity ?? this.visualizerSensitivity,
+    visualizerSmoothing: visualizerSmoothing ?? this.visualizerSmoothing,
+    visualizerBarGap: visualizerBarGap ?? this.visualizerBarGap,
+    visualizerStyle: visualizerStyle ?? this.visualizerStyle,
+    visualizerPeakHold: visualizerPeakHold ?? this.visualizerPeakHold,
     sessionDeviceId: sessionDeviceId ?? this.sessionDeviceId,
     sessionDeviceName: sessionDeviceName ?? this.sessionDeviceName,
     loaded: loaded ?? this.loaded,
@@ -528,6 +553,12 @@ class SettingsNotifier extends Notifier<SettingsState> {
   static const _kExpandedShowSidePanel = 'player.expandedShowSidePanel';
   static const _kExpandedDefaultPanelTab = 'player.expandedDefaultPanelTab';
   static const _kExpandedShowVisualizer = 'player.expandedShowVisualizer';
+  static const _kVisualizerBarCount = 'player.visualizerBarCount';
+  static const _kVisualizerSensitivity = 'player.visualizerSensitivity';
+  static const _kVisualizerSmoothing = 'player.visualizerSmoothing';
+  static const _kVisualizerBarGap = 'player.visualizerBarGap';
+  static const _kVisualizerStyle = 'player.visualizerStyle';
+  static const _kVisualizerPeakHold = 'player.visualizerPeakHold';
 
   /// Per-user synced preference keys managed by [SettingsNotifier].
   /// All other keys remain device-local and are never synced across devices.
@@ -553,6 +584,12 @@ class SettingsNotifier extends Notifier<SettingsState> {
     _kExpandedShowSidePanel,
     _kExpandedDefaultPanelTab,
     _kExpandedShowVisualizer,
+    _kVisualizerBarCount,
+    _kVisualizerSensitivity,
+    _kVisualizerSmoothing,
+    _kVisualizerBarGap,
+    _kVisualizerStyle,
+    _kVisualizerPeakHold,
   };
 
   /// All per-user keys eligible for legacy unscoped migration and Onzoku sync.
@@ -769,6 +806,18 @@ class SettingsNotifier extends Notifier<SettingsState> {
                           ? bootViz == 'true'
                           : base.expandedShowVisualizer))
               : false);
+    final vizBarCountRaw =
+        int.tryParse(userMap[_kVisualizerBarCount] ?? '') ??
+        kDefaultVisualizerBarCount;
+    final vizSensitivityRaw =
+        double.tryParse(userMap[_kVisualizerSensitivity] ?? '') ??
+        kDefaultVisualizerSensitivity;
+    final vizSmoothingRaw =
+        double.tryParse(userMap[_kVisualizerSmoothing] ?? '') ??
+        kDefaultVisualizerSmoothing;
+    final vizBarGapRaw =
+        double.tryParse(userMap[_kVisualizerBarGap] ?? '') ??
+        kDefaultVisualizerBarGap;
 
     return base.copyWith(
       themeMode: resolvedTheme,
@@ -800,6 +849,12 @@ class SettingsNotifier extends Notifier<SettingsState> {
       expandedShowSidePanel: userMap[_kExpandedShowSidePanel] != 'false',
       expandedDefaultPanelTab: rawExpandedTab == 'queue' ? 'queue' : 'lyrics',
       expandedShowVisualizer: resolvedShowVisualizer,
+      visualizerBarCount: clampVisualizerBarCount(vizBarCountRaw),
+      visualizerSensitivity: clampVisualizerSensitivity(vizSensitivityRaw),
+      visualizerSmoothing: clampVisualizerSmoothing(vizSmoothingRaw),
+      visualizerBarGap: clampVisualizerBarGap(vizBarGapRaw),
+      visualizerStyle: normalizeVisualizerStyle(userMap[_kVisualizerStyle]),
+      visualizerPeakHold: userMap[_kVisualizerPeakHold] == 'true',
     );
   }
 
@@ -1055,6 +1110,12 @@ class SettingsNotifier extends Notifier<SettingsState> {
       _kExpandedShowSidePanel: s.expandedShowSidePanel ? 'true' : 'false',
       _kExpandedDefaultPanelTab: s.expandedDefaultPanelTab,
       _kExpandedShowVisualizer: s.expandedShowVisualizer ? 'true' : 'false',
+      _kVisualizerBarCount: '${s.visualizerBarCount}',
+      _kVisualizerSensitivity: s.visualizerSensitivity.toStringAsFixed(2),
+      _kVisualizerSmoothing: s.visualizerSmoothing.toStringAsFixed(2),
+      _kVisualizerBarGap: s.visualizerBarGap.toStringAsFixed(1),
+      _kVisualizerStyle: s.visualizerStyle,
+      _kVisualizerPeakHold: s.visualizerPeakHold ? 'true' : 'false',
     };
     try {
       final all = await ref.read(appDatabaseProvider).loadAllSettings();
@@ -1701,6 +1762,79 @@ class SettingsNotifier extends Notifier<SettingsState> {
     state = state.copyWith(expandedShowVisualizer: v);
     await _persistBootAppearance(state);
     await _persistUserSetting(_kExpandedShowVisualizer, v ? 'true' : 'false');
+  }
+
+  Future<void> setVisualizerBarCount(int v) async {
+    final clamped = clampVisualizerBarCount(v);
+    state = state.copyWith(visualizerBarCount: clamped);
+    await _persistUserSetting(_kVisualizerBarCount, '$clamped');
+  }
+
+  Future<void> setVisualizerSensitivity(double v) async {
+    final clamped = clampVisualizerSensitivity(v);
+    state = state.copyWith(visualizerSensitivity: clamped);
+    await _persistUserSetting(
+      _kVisualizerSensitivity,
+      clamped.toStringAsFixed(2),
+    );
+  }
+
+  Future<void> setVisualizerSmoothing(double v) async {
+    final clamped = clampVisualizerSmoothing(v);
+    state = state.copyWith(visualizerSmoothing: clamped);
+    await _persistUserSetting(
+      _kVisualizerSmoothing,
+      clamped.toStringAsFixed(2),
+    );
+  }
+
+  Future<void> setVisualizerBarGap(double v) async {
+    final clamped = clampVisualizerBarGap(v);
+    state = state.copyWith(visualizerBarGap: clamped);
+    await _persistUserSetting(_kVisualizerBarGap, clamped.toStringAsFixed(1));
+  }
+
+  Future<void> setVisualizerStyle(String v) async {
+    final normalized = normalizeVisualizerStyle(v);
+    state = state.copyWith(visualizerStyle: normalized);
+    await _persistUserSetting(_kVisualizerStyle, normalized);
+  }
+
+  Future<void> setVisualizerPeakHold(bool v) async {
+    state = state.copyWith(visualizerPeakHold: v);
+    await _persistUserSetting(_kVisualizerPeakHold, v ? 'true' : 'false');
+  }
+
+  Future<void> resetVisualizerDefaults() async {
+    state = state.copyWith(
+      visualizerBarCount: kDefaultVisualizerBarCount,
+      visualizerSensitivity: kDefaultVisualizerSensitivity,
+      visualizerSmoothing: kDefaultVisualizerSmoothing,
+      visualizerBarGap: kDefaultVisualizerBarGap,
+      visualizerStyle: kDefaultVisualizerStyle,
+      visualizerPeakHold: kDefaultVisualizerPeakHold,
+    );
+    await _persistUserSetting(
+      _kVisualizerBarCount,
+      '$kDefaultVisualizerBarCount',
+    );
+    await _persistUserSetting(
+      _kVisualizerSensitivity,
+      kDefaultVisualizerSensitivity.toStringAsFixed(2),
+    );
+    await _persistUserSetting(
+      _kVisualizerSmoothing,
+      kDefaultVisualizerSmoothing.toStringAsFixed(2),
+    );
+    await _persistUserSetting(
+      _kVisualizerBarGap,
+      kDefaultVisualizerBarGap.toStringAsFixed(1),
+    );
+    await _persistUserSetting(_kVisualizerStyle, kDefaultVisualizerStyle);
+    await _persistUserSetting(
+      _kVisualizerPeakHold,
+      kDefaultVisualizerPeakHold ? 'true' : 'false',
+    );
   }
 }
 

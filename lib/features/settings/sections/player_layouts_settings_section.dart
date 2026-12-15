@@ -6,6 +6,7 @@ import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../../app/providers.dart';
+import '../../../core/audio/visualizer_config.dart';
 import '../../../core/theme/tokens.dart';
 import '../../workspace/layout_wireframe_preview.dart';
 import '../../workspace/modular_workspace_screen.dart';
@@ -382,6 +383,184 @@ class _PlayerLayoutsSettingsSectionState
               ),
             ),
           ],
+        ),
+        _VisualizerSettingsList(settings: settings),
+      ],
+    );
+  }
+}
+
+class _VisualizerSettingsList extends ConsumerWidget {
+  const _VisualizerSettingsList({required this.settings});
+
+  final SettingsState settings;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final c = context.colors;
+    final hPad = SettingsLayoutScope.rowHorizontalPadding(context);
+    final notifier = ref.read(settingsProvider.notifier);
+
+    final barStopIndex = nearestVisualizerBarCountStopIndex(
+      settings.visualizerBarCount,
+    );
+    final barCountLabel = '${settings.visualizerBarCount} bars';
+    final sensitivityLabel =
+        '${settings.visualizerSensitivity.toStringAsFixed(2)}×';
+    final smoothingPct = (settings.visualizerSmoothing * 100).round();
+    final smoothingLabel = smoothingPct <= 0
+        ? 'Snappy (0%)'
+        : smoothingPct >= 100
+        ? 'Smooth (100%)'
+        : '$smoothingPct%';
+    final gapVal = settings.visualizerBarGap;
+    final gapLabel =
+        '${gapVal.toStringAsFixed((gapVal - gapVal.roundToDouble()).abs() < 0.05 ? 0 : 1)} px';
+
+    Widget sliderRow({
+      required Key sliderKey,
+      required String title,
+      required String valueLabel,
+      required String subtitle,
+      required double value,
+      required double min,
+      required double max,
+      required int divisions,
+      required ValueChanged<double> onChanged,
+    }) {
+      return Padding(
+        padding: EdgeInsets.symmetric(horizontal: hPad, vertical: 12),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              children: [
+                Text(
+                  title,
+                  style: TextStyle(
+                    color: c.text,
+                    fontSize: 14,
+                    fontWeight: FontWeight.w500,
+                  ),
+                ),
+                Text(
+                  valueLabel,
+                  style: TextStyle(
+                    color: c.accent,
+                    fontSize: 12.5,
+                    fontWeight: FontWeight.w600,
+                    fontFeatures: const [FontFeature.tabularFigures()],
+                  ),
+                ),
+              ],
+            ),
+            Slider(
+              key: sliderKey,
+              value: value.clamp(min, max),
+              min: min,
+              max: max,
+              divisions: divisions,
+              label: valueLabel,
+              onChanged: onChanged,
+            ),
+            Text(subtitle, style: TextStyle(color: c.dim, fontSize: 12)),
+          ],
+        ),
+      );
+    }
+
+    return SettingsEditorialList(
+      subheading: 'Audio Visualizer',
+      children: [
+        sliderRow(
+          sliderKey: const Key('visualizer-bar-count-slider'),
+          title: 'Bar count',
+          valueLabel: barCountLabel,
+          subtitle:
+              'Logarithmic resolution from 12 coarse bars up to 1024 fine spectrum bars',
+          value: barStopIndex.toDouble(),
+          min: 0,
+          max: (kVisualizerBarCountStops.length - 1).toDouble(),
+          divisions: kVisualizerBarCountStops.length - 1,
+          onChanged: (v) {
+            final idx = v.round().clamp(0, kVisualizerBarCountStops.length - 1);
+            unawaited(
+              notifier.setVisualizerBarCount(kVisualizerBarCountStops[idx]),
+            );
+          },
+        ),
+        sliderRow(
+          sliderKey: const Key('visualizer-sensitivity-slider'),
+          title: 'Sensitivity',
+          valueLabel: sensitivityLabel,
+          subtitle: 'Input gain multiplier (0.5× to 2.0×) for quieter or louder tracks',
+          value: settings.visualizerSensitivity,
+          min: kMinVisualizerSensitivity,
+          max: kMaxVisualizerSensitivity,
+          divisions: 30,
+          onChanged: (v) => unawaited(notifier.setVisualizerSensitivity(v)),
+        ),
+        sliderRow(
+          sliderKey: const Key('visualizer-smoothing-slider'),
+          title: 'Smoothing',
+          valueLabel: smoothingLabel,
+          subtitle: 'Snappy (0%) transient response to silky smooth (100%) motion',
+          value: settings.visualizerSmoothing,
+          min: kMinVisualizerSmoothing,
+          max: kMaxVisualizerSmoothing,
+          divisions: 20,
+          onChanged: (v) => unawaited(notifier.setVisualizerSmoothing(v)),
+        ),
+        sliderRow(
+          sliderKey: const Key('visualizer-bar-gap-slider'),
+          title: 'Bar spacing',
+          valueLabel: gapLabel,
+          subtitle:
+              'Gap between adjacent bars (0 px to 6 px; auto-scales at high bar counts)',
+          value: settings.visualizerBarGap,
+          min: kMinVisualizerBarGap,
+          max: kMaxVisualizerBarGap,
+          divisions: 12,
+          onChanged: (v) => unawaited(notifier.setVisualizerBarGap(v)),
+        ),
+        SettingsControlRow(
+          title: 'Style',
+          subtitle: 'Bars grow upward from the baseline or mirror symmetrically from center',
+          desktopControlWidth: 220,
+          control: SegmentedButton<String>(
+            key: const Key('visualizer-style-segmented'),
+            segments: const [
+              ButtonSegment<String>(
+                value: kVisualizerStyleBars,
+                label: Text('Bars'),
+              ),
+              ButtonSegment<String>(
+                value: kVisualizerStyleMirrored,
+                label: Text('Mirrored'),
+              ),
+            ],
+            selected: {settings.visualizerStyle},
+            onSelectionChanged: (sel) {
+              if (sel.isNotEmpty) {
+                unawaited(notifier.setVisualizerStyle(sel.first));
+              }
+            },
+          ),
+        ),
+        SettingsToggleRow(
+          icon: LucideIcons.trendingUp,
+          title: 'Peak hold',
+          subtitle: 'Show subtle gravity-falling peak caps above each bar',
+          value: settings.visualizerPeakHold,
+          onChanged: (v) => unawaited(notifier.setVisualizerPeakHold(v)),
+        ),
+        SettingsActionRow(
+          icon: LucideIcons.rotateCcw,
+          title: 'Reset visualizer defaults',
+          subtitle: 'Restore 24 bars, 1.0× sensitivity, 50% smoothing, 3 px gap, Bars style',
+          showChevron: false,
+          onTap: () => unawaited(notifier.resetVisualizerDefaults()),
         ),
       ],
     );

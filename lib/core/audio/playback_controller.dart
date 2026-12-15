@@ -390,6 +390,10 @@ class PlaybackController {
   Duration _activeStartOffset = Duration.zero;
   Duration _lastObservedPosition = Duration.zero;
   bool _reanchoringSeek = false;
+  bool _directSeekInFlight = false;
+  Duration? _pendingSeekTarget;
+  DateTime? _pendingSeekAt;
+  String? _pendingSeekTrackId;
   Duration? _queuedReanchorTarget;
   String? _queuedReanchorUid;
   DateTime? _suppressInterruptedErrorsUntil;
@@ -708,6 +712,24 @@ class PlaybackController {
             _reanchoringSeek ||
             _recoveringError) {
           return;
+        }
+        final seekTarget = _pendingSeekTarget;
+        if (seekTarget != null) {
+          final sameTrack = _pendingSeekTrackId == _state.currentTrack?.id;
+          final nearTarget =
+              (pos - seekTarget).abs() <= const Duration(milliseconds: 1500);
+          final expired =
+              !_directSeekInFlight &&
+              _pendingSeekAt != null &&
+              DateTime.now().difference(_pendingSeekAt!) >
+                  const Duration(milliseconds: 800);
+          if (!sameTrack || nearTarget || expired) {
+            _pendingSeekTarget = null;
+            _pendingSeekAt = null;
+            _pendingSeekTrackId = null;
+          } else {
+            return;
+          }
         }
         final pending = _pendingResumePos;
         if (pending != null) {
@@ -1341,17 +1363,33 @@ class PlaybackController {
       '(track=${_state.currentTrack?.id ?? 'none'}, '
       'mode=${_isCasting ? 'cast' : (needsReanchor ? 'transcode-reanchor' : 'direct')})',
     );
+    if (_inSharedSession && !_applyingSharedSession) {
+      _lastDriftSeekAt = DateTime.now();
+    }
     if (_isCasting) {
       _emit(_state.copyWith(position: clamped));
       await _cast!.seek(clamped);
     } else if (needsReanchor) {
+      _pendingSeekTarget = null;
+      _pendingSeekAt = null;
+      _pendingSeekTrackId = null;
       await _handleSeekBeforeOffset(clamped);
     } else {
+      _pendingSeekTarget = clamped;
+      _pendingSeekAt = DateTime.now();
+      _pendingSeekTrackId = _state.currentTrack?.id;
+      _directSeekInFlight = true;
+      _lastObservedPosition = clamped;
       _emit(_state.copyWith(position: clamped));
-      await _player.seek(clamped);
+      try {
+        await _player.seek(clamped);
+      } finally {
+        _directSeekInFlight = false;
+      }
     }
     _markQueueDirtyAndScheduleSync();
     if (_inSharedSession && !_applyingSharedSession) {
+      _lastDriftSeekAt = DateTime.now();
       unawaited(
         _sharedSession!.sendCommand(
           'seek',
@@ -3920,6 +3958,7 @@ class PlaybackController {
     if (_disposed ||
         _applyingSharedSession ||
         _reanchoringSeek ||
+        _directSeekInFlight ||
         _state.buffering ||
         _scheduledPlayTimer?.isActive == true) {
       return;

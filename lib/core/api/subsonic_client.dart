@@ -1711,10 +1711,14 @@ class SubsonicClient {
 
   Future<OnzokuIntegrationsStatus> getOnzokuIntegrations({
     String user = '',
+    int? libraryId,
   }) async {
     final env = await call(
       'onzoku/integrations',
-      params: {if (user.trim().isNotEmpty) 'user': user.trim()},
+      params: {
+        if (user.trim().isNotEmpty) 'user': user.trim(),
+        if (libraryId != null && libraryId > 0) 'libraryId': '$libraryId',
+      },
     );
     final box = env['integrations'] as Map<String, dynamic>? ?? const {};
     return OnzokuIntegrationsStatus.fromJson(box);
@@ -1749,12 +1753,22 @@ class SubsonicClient {
     );
   }
 
-  Future<void> triggerMusicBrainzArtistInfo() async {
-    await call('onzoku/integrations/musicBrainz/artistInfo');
+  Future<void> triggerMusicBrainzArtistInfo({int? libraryId}) async {
+    await call(
+      'onzoku/integrations/musicBrainz/artistInfo',
+      params: {
+        if (libraryId != null && libraryId > 0) 'libraryId': '$libraryId',
+      },
+    );
   }
 
-  Future<void> triggerMusicBrainzAlbumInfo() async {
-    await call('onzoku/integrations/musicBrainz/albumInfo');
+  Future<void> triggerMusicBrainzAlbumInfo({int? libraryId}) async {
+    await call(
+      'onzoku/integrations/musicBrainz/albumInfo',
+      params: {
+        if (libraryId != null && libraryId > 0) 'libraryId': '$libraryId',
+      },
+    );
   }
 
   Future<OnzokuLyricProviders> getLyricProvidersConfig() async {

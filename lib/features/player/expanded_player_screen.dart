@@ -24,6 +24,7 @@ import '../sessions/sessions_sheet.dart';
 import '../shares/shares_sheet.dart';
 import '../workspace/modular_workspace_screen.dart';
 import '../workspace/workspace_layout.dart';
+import 'ambient_visualizer.dart';
 import 'cast_sheet.dart';
 import 'lyrics_view.dart';
 import 'player_widgets.dart';
@@ -2039,10 +2040,9 @@ class _TrackMetaAndControls extends ConsumerWidget {
         ],
         if (showVisualizer) ...[
           const SizedBox(height: 10),
-          _AmbientVisualizerBar(
+          AmbientVisualizerBar(
             accentColor: dynAccent,
             height: isWide ? 34 : 26,
-            barCount: isWide ? 28 : 20,
           ),
         ],
         if (showControls) ...[
@@ -3677,323 +3677,6 @@ class _AudioSpecsBar extends ConsumerWidget {
   }
 }
 
-class _AmbientVisualizerBar extends ConsumerStatefulWidget {
-  const _AmbientVisualizerBar({
-    required this.accentColor,
-    this.height = 26,
-    this.barCount = 24,
-  });
-
-  final Color accentColor;
-  final double height;
-  final int barCount;
-
-  @override
-  ConsumerState<_AmbientVisualizerBar> createState() =>
-      _AmbientVisualizerBarState();
-}
-
-class _AmbientVisualizerBarState extends ConsumerState<_AmbientVisualizerBar>
-    with SingleTickerProviderStateMixin {
-  late final AnimationController _controller;
-  final Stopwatch _frameClock = Stopwatch();
-  int _lastTickUs = 0;
-  late List<double> _displayBands;
-  late List<double> _targetBands;
-  PlaybackController? _boundController;
-  StreamSubscription<List<double>>? _visualizerSub;
-  bool _acquiredVisualizer = false;
-  bool _disableAnimations = false;
-  bool _playing = false;
-
-  // Frame-rate-independent exponential smoothing rates (1/s) tuned for fluid,
-  // musical reactivity across 30-480 Hz / VRR displays without harsh spiking.
-  static const double _attackRatePerSec = 28.0;
-  static const double _decayRatePerSec = 10.0;
-
-  @override
-  void initState() {
-    super.initState();
-    _displayBands = List<double>.filled(widget.barCount, 0.0);
-    _targetBands = List<double>.filled(widget.barCount, 0.0);
-    _controller = AnimationController(
-      vsync: this,
-      duration: const Duration(milliseconds: 2400),
-    )..addListener(_onFrameTick);
-    _bindVisualizer(ref.read(playbackControllerProvider));
-  }
-
-  @override
-  void didChangeDependencies() {
-    super.didChangeDependencies();
-    _disableAnimations = MediaQuery.disableAnimationsOf(context);
-    _bindVisualizer(ref.read(playbackControllerProvider));
-    _syncPlayback(ref.read(playbackProvider).playing);
-  }
-
-  @override
-  void didUpdateWidget(covariant _AmbientVisualizerBar oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    if (oldWidget.barCount != widget.barCount) {
-      _displayBands = List<double>.filled(widget.barCount, 0.0);
-      _targetBands = List<double>.filled(widget.barCount, 0.0);
-    }
-    _bindVisualizer(ref.read(playbackControllerProvider));
-  }
-
-  void _bindVisualizer(PlaybackController ctrl) {
-    if (identical(_boundController, ctrl)) {
-      if (ctrl.supportsRealVisualizer && !_acquiredVisualizer) {
-        _acquiredVisualizer = true;
-        unawaited(
-          ctrl.acquireVisualizer().then((_) {
-            if (mounted && !ctrl.supportsRealVisualizer) {
-              setState(() {});
-            }
-          }),
-        );
-        _visualizerSub = ctrl.visualizerBandsStream.listen(_onVisualizerBands);
-      } else if (!ctrl.supportsRealVisualizer && _acquiredVisualizer) {
-        _unbindVisualizer();
-      }
-      return;
-    }
-    _unbindVisualizer();
-    _boundController = ctrl;
-    if (!ctrl.supportsRealVisualizer) return;
-
-    _acquiredVisualizer = true;
-    unawaited(
-      ctrl.acquireVisualizer().then((_) {
-        if (mounted && !ctrl.supportsRealVisualizer) {
-          setState(() {});
-        }
-      }),
-    );
-    _visualizerSub = ctrl.visualizerBandsStream.listen(_onVisualizerBands);
-  }
-
-  void _unbindVisualizer() {
-    final hadAcquired = _acquiredVisualizer;
-    _acquiredVisualizer = false;
-    unawaited(_visualizerSub?.cancel());
-    _visualizerSub = null;
-    final ctrl = _boundController;
-    _boundController = null;
-    if (ctrl != null && hadAcquired) {
-      unawaited(ctrl.releaseVisualizer());
-    }
-  }
-
-  void _onVisualizerBands(List<double> incoming) {
-    if (!mounted) return;
-    if (!_useRealVisualizer) {
-      setState(() {});
-      return;
-    }
-    final count = _targetBands.length;
-    if (count == 0) return;
-    if (incoming.isEmpty) {
-      for (var i = 0; i < count; i++) {
-        _targetBands[i] = 0.0;
-      }
-      if (!_useRealVisualizer) {
-        setState(() {});
-      }
-    } else if (incoming.length == count) {
-      for (var i = 0; i < count; i++) {
-        _targetBands[i] = incoming[i].clamp(0.0, 1.0);
-      }
-    } else {
-      for (var i = 0; i < count; i++) {
-        final pos = (i * (incoming.length - 1)) / math.max(1, count - 1);
-        final lo = pos.floor().clamp(0, incoming.length - 1);
-        final hi = pos.ceil().clamp(0, incoming.length - 1);
-        final frac = pos - lo;
-        final v = incoming[lo] * (1.0 - frac) + incoming[hi] * frac;
-        _targetBands[i] = v.clamp(0.0, 1.0);
-      }
-    }
-    if (_playing && !_disableAnimations && !_controller.isAnimating) {
-      _startFrameClock();
-      unawaited(_controller.repeat());
-    }
-  }
-
-  void _startFrameClock() {
-    _frameClock
-      ..reset()
-      ..start();
-    _lastTickUs = 0;
-  }
-
-  void _stopFrameClock() {
-    _frameClock.stop();
-    _lastTickUs = 0;
-  }
-
-  bool get _useRealVisualizer => _boundController?.supportsRealVisualizer == true;
-
-  void _onFrameTick() {
-    if (!_useRealVisualizer) return;
-    final nowUs = _frameClock.elapsedMicroseconds;
-    final dtSec = _lastTickUs == 0
-        ? (1.0 / 60.0)
-        : ((nowUs - _lastTickUs) / 1000000.0).clamp(0.0005, 0.1);
-    _lastTickUs = nowUs;
-
-    final attackAlpha = 1.0 - math.exp(-_attackRatePerSec * dtSec);
-    final decayAlpha = 1.0 - math.exp(-_decayRatePerSec * dtSec);
-
-    var anyActive = false;
-    final active = _playing && !_disableAnimations;
-    for (var i = 0; i < _displayBands.length; i++) {
-      final target = active ? _targetBands[i] : 0.0;
-      final current = _displayBands[i];
-      var next = target > current
-          ? current + (target - current) * attackAlpha
-          : current + (target - current) * decayAlpha;
-      if (next < 0.004) next = 0.0;
-      _displayBands[i] = next;
-      if (next > 0.0) anyActive = true;
-    }
-    if (!active && !anyActive && _controller.isAnimating) {
-      _stopFrameClock();
-      _controller.stop();
-    }
-  }
-
-  void _syncPlayback(bool playing) {
-    _playing = playing;
-    if (!playing && _useRealVisualizer) {
-      for (var i = 0; i < _targetBands.length; i++) {
-        _targetBands[i] = 0.0;
-      }
-    }
-    if (_disableAnimations) {
-      if (_controller.isAnimating) {
-        _stopFrameClock();
-        _controller.stop();
-      }
-      for (var i = 0; i < _displayBands.length; i++) {
-        _displayBands[i] = 0.0;
-      }
-      return;
-    }
-    if (playing) {
-      if (!_controller.isAnimating) {
-        _startFrameClock();
-        unawaited(_controller.repeat());
-      }
-    } else if (!_useRealVisualizer) {
-      if (_controller.isAnimating) {
-        _stopFrameClock();
-        _controller.stop();
-      }
-    } else {
-      // Keep animating briefly while real bars smoothly decay to baseline.
-      final hasResidual = _displayBands.any((v) => v > 0.0);
-      if (!hasResidual && _controller.isAnimating) {
-        _stopFrameClock();
-        _controller.stop();
-      }
-    }
-  }
-
-  @override
-  void dispose() {
-    _unbindVisualizer();
-    _controller.removeListener(_onFrameTick);
-    _controller.dispose();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final playing = ref.watch(playbackProvider.select((s) => s.playing));
-    ref.watch(activeServerProvider.select((s) => s?.isOnzoku));
-    final ctrl = ref.read(playbackControllerProvider);
-    _disableAnimations = MediaQuery.disableAnimationsOf(context);
-    _bindVisualizer(ctrl);
-    _syncPlayback(playing);
-
-    if (!_useRealVisualizer) {
-      if (_controller.isAnimating) {
-        _stopFrameClock();
-        _controller.stop();
-      }
-      return const SizedBox.shrink();
-    }
-
-    return RepaintBoundary(
-      child: SizedBox(
-        height: widget.height,
-        width: double.infinity,
-        child: CustomPaint(
-          painter: _AmbientVisualizerPainter(
-            animation: _controller,
-            accentColor: widget.accentColor,
-            barCount: widget.barCount,
-            realBands: _displayBands,
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-class _AmbientVisualizerPainter extends CustomPainter {
-  _AmbientVisualizerPainter({
-    required this.animation,
-    required this.accentColor,
-    required this.barCount,
-    required this.realBands,
-  }) : super(repaint: animation);
-
-  final Animation<double> animation;
-  final Color accentColor;
-  final int barCount;
-  final List<double> realBands;
-  final Paint _paint = Paint()..style = PaintingStyle.fill;
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    if (size.width <= 0 || size.height <= 0 || barCount <= 0) return;
-    if (realBands.length != barCount) return;
-
-    final gap = 3.0;
-    final totalGaps = gap * (barCount - 1);
-    final barWidth = ((size.width - totalGaps) / barCount).clamp(2.0, 10.0);
-    final totalWidth = barWidth * barCount + totalGaps;
-    final startX = (size.width - totalWidth) / 2;
-    final radius = Radius.circular(barWidth / 2);
-
-    for (var i = 0; i < barCount; i++) {
-      final level = realBands[i].clamp(0.0, 1.0);
-      _paint.color = accentColor.withValues(
-        alpha: (0.28 + level * 0.56).clamp(0.28, 0.84),
-      );
-      final barHeight = 3.0 + (size.height - 3.0) * level;
-      final left = startX + i * (barWidth + gap);
-      final top = size.height - barHeight;
-      canvas.drawRRect(
-        RRect.fromRectAndRadius(
-          Rect.fromLTWH(left, top, barWidth, barHeight),
-          radius,
-        ),
-        _paint,
-      );
-    }
-  }
-
-  @override
-  bool shouldRepaint(covariant _AmbientVisualizerPainter oldDelegate) =>
-      oldDelegate.accentColor != accentColor ||
-      oldDelegate.barCount != barCount ||
-      oldDelegate.animation != animation ||
-      oldDelegate.realBands != realBands;
-}
-
 class _WideDockedSpecsBody extends ConsumerWidget {
   const _WideDockedSpecsBody({
     required this.track,
@@ -4237,10 +3920,9 @@ class _WideDockedSpecsBody extends ConsumerWidget {
                               ],
                               if (showVisualizer) ...[
                                 const SizedBox(height: AppTokens.spaceLg),
-                                _AmbientVisualizerBar(
+                                AmbientVisualizerBar(
                                   accentColor: dynamicAccent,
                                   height: 38,
-                                  barCount: 32,
                                 ),
                               ],
                               if (showInlineControls) ...[
@@ -4451,10 +4133,9 @@ class _CompactDockedSpecsBody extends ConsumerWidget {
               ],
               if (showVisualizer) ...[
                 const SizedBox(height: 8),
-                _AmbientVisualizerBar(
+                AmbientVisualizerBar(
                   accentColor: dynamicAccent,
                   height: 24,
-                  barCount: 22,
                 ),
               ],
             ],

@@ -13,12 +13,14 @@ import '../../core/api/subsonic_models.dart';
 import '../../core/audio/equalizer.dart';
 import '../../core/audio/playback_controller.dart';
 import '../../core/audio/queue_engine.dart';
+import '../../core/audio/visualizer_config.dart';
 import '../../core/desktop/window_controls.dart';
 import '../../core/theme/ambience.dart';
 import '../../core/theme/haptics.dart';
 import '../../core/theme/tokens.dart';
 import '../../core/theme/widgets.dart';
 import '../../shared/desktop_window_chrome.dart';
+import '../player/ambient_visualizer.dart';
 import '../player/lyrics_view.dart';
 import '../player/player_widgets.dart';
 import '../sessions/sessions_sheet.dart';
@@ -3491,10 +3493,6 @@ class _VisualizerModule extends ConsumerStatefulWidget {
 
 class _VisualizerModuleState extends ConsumerState<_VisualizerModule>
     with SingleTickerProviderStateMixin {
-  static const double _attackRatePerSec = 28.0;
-  static const double _decayRatePerSec = 9.0;
-  static const int _bandCount = 32;
-
   late final AnimationController _ticker;
   final Stopwatch _clock = Stopwatch();
   int _lastTickUs = 0;
@@ -3502,18 +3500,66 @@ class _VisualizerModuleState extends ConsumerState<_VisualizerModule>
   PlaybackController? _boundController;
   StreamSubscription<List<double>>? _sub;
   bool _acquiredVisualizer = false;
-  final List<double> _targetBands = List<double>.filled(_bandCount, 0.0);
-  final List<double> _displayBands = List<double>.filled(_bandCount, 0.0);
+  late List<double> _targetBands;
+  late List<double> _displayBands;
+  late List<double> _peakBands;
+  List<double> _lastIncomingBands = const <double>[];
   bool _playing = false;
   bool _disableAnimations = false;
+
+  int _barCount = kDefaultVisualizerBarCount;
+  double _sensitivity = kDefaultVisualizerSensitivity;
+  double _smoothing = kDefaultVisualizerSmoothing;
+  double _barGap = kDefaultVisualizerBarGap;
+  String _style = kDefaultVisualizerStyle;
+  bool _peakHold = kDefaultVisualizerPeakHold;
 
   @override
   void initState() {
     super.initState();
+    final settings = ref.read(settingsProvider);
+    _barCount = clampVisualizerBarCount(settings.visualizerBarCount);
+    _sensitivity = settings.visualizerSensitivity;
+    _smoothing = settings.visualizerSmoothing;
+    _barGap = settings.visualizerBarGap;
+    _style = settings.visualizerStyle;
+    _peakHold = settings.visualizerPeakHold;
+    _targetBands = List<double>.filled(_barCount, 0.0);
+    _displayBands = List<double>.filled(_barCount, 0.0);
+    _peakBands = List<double>.filled(_barCount, 0.0);
     _ticker = AnimationController(
       vsync: this,
       duration: const Duration(seconds: 1),
     )..addListener(_onTick);
+  }
+
+  void _resizeBands(int nextCount) {
+    if (nextCount == _barCount &&
+        _targetBands.length == nextCount &&
+        _displayBands.length == nextCount &&
+        _peakBands.length == nextCount) {
+      return;
+    }
+    final nextDisplay = List<double>.filled(nextCount, 0.0);
+    final nextTarget = List<double>.filled(nextCount, 0.0);
+    final nextPeak = List<double>.filled(nextCount, 0.0);
+    if (_displayBands.isNotEmpty) {
+      resampleVisualizerBandsCosine(_displayBands, nextDisplay);
+    }
+    if (_peakBands.isNotEmpty && _peakHold) {
+      resampleVisualizerBandsCosine(_peakBands, nextPeak);
+    }
+    if (_lastIncomingBands.isNotEmpty && _playing) {
+      resampleVisualizerBandsCosine(
+        _lastIncomingBands,
+        nextTarget,
+        sensitivity: _sensitivity,
+      );
+    }
+    _barCount = nextCount;
+    _displayBands = nextDisplay;
+    _targetBands = nextTarget;
+    _peakBands = nextPeak;
   }
 
   @override
@@ -3557,24 +3603,12 @@ class _VisualizerModuleState extends ConsumerState<_VisualizerModule>
 
   void _onBands(List<double> incoming) {
     if (!mounted) return;
-    if (incoming.isEmpty) {
-      for (var i = 0; i < _bandCount; i++) {
-        _targetBands[i] = 0.0;
-      }
-    } else if (incoming.length == _bandCount) {
-      for (var i = 0; i < _bandCount; i++) {
-        _targetBands[i] = incoming[i].clamp(0.0, 1.0);
-      }
-    } else {
-      for (var i = 0; i < _bandCount; i++) {
-        final pos = (i * (incoming.length - 1)) / math.max(1, _bandCount - 1);
-        final lo = pos.floor().clamp(0, incoming.length - 1);
-        final hi = pos.ceil().clamp(0, incoming.length - 1);
-        final frac = pos - lo;
-        final v = incoming[lo] * (1.0 - frac) + incoming[hi] * frac;
-        _targetBands[i] = v.clamp(0.0, 1.0);
-      }
-    }
+    _lastIncomingBands = incoming;
+    resampleVisualizerBandsCosine(
+      incoming,
+      _targetBands,
+      sensitivity: _sensitivity,
+    );
     if (_playing && !_disableAnimations && !_ticker.isAnimating) {
       _clock
         ..reset()
@@ -3587,14 +3621,15 @@ class _VisualizerModuleState extends ConsumerState<_VisualizerModule>
   void _syncPlaying(bool playing) {
     _playing = playing;
     if (!playing) {
-      for (var i = 0; i < _bandCount; i++) {
+      for (var i = 0; i < _targetBands.length; i++) {
         _targetBands[i] = 0.0;
       }
     }
     if (_disableAnimations) {
       if (_ticker.isAnimating) _ticker.stop();
-      for (var i = 0; i < _bandCount; i++) {
+      for (var i = 0; i < _displayBands.length; i++) {
         _displayBands[i] = 0.0;
+        _peakBands[i] = 0.0;
       }
       return;
     }
@@ -3614,12 +3649,15 @@ class _VisualizerModuleState extends ConsumerState<_VisualizerModule>
         : ((nowUs - _lastTickUs) / 1000000.0).clamp(0.0005, 0.1);
     _lastTickUs = nowUs;
 
-    final attackAlpha = 1.0 - math.exp(-_attackRatePerSec * dtSec);
-    final decayAlpha = 1.0 - math.exp(-_decayRatePerSec * dtSec);
+    final rates = visualizerRatesForSmoothing(_smoothing);
+    final attackAlpha = 1.0 - math.exp(-rates.attackRate * dtSec);
+    final decayAlpha = 1.0 - math.exp(-rates.decayRate * dtSec);
+    final peakDrop = rates.peakFallRate * dtSec;
 
     var anyActive = false;
     final active = _playing && !_disableAnimations;
-    for (var i = 0; i < _bandCount; i++) {
+    final count = _displayBands.length;
+    for (var i = 0; i < count; i++) {
       final target = active ? _targetBands[i] : 0.0;
       final current = _displayBands[i];
       var next = target > current
@@ -3628,6 +3666,20 @@ class _VisualizerModuleState extends ConsumerState<_VisualizerModule>
       if (next < 0.004) next = 0.0;
       _displayBands[i] = next;
       if (next > 0.0) anyActive = true;
+
+      if (_peakHold) {
+        var peak = _peakBands[i];
+        if (next >= peak) {
+          peak = next;
+        } else {
+          peak = math.max(next, peak - peakDrop);
+        }
+        if (peak < 0.004) peak = 0.0;
+        _peakBands[i] = peak;
+        if (peak > 0.0) anyActive = true;
+      } else if (_peakBands[i] != 0.0) {
+        _peakBands[i] = 0.0;
+      }
     }
     if (!active && !anyActive && _ticker.isAnimating) {
       _clock.stop();
@@ -3647,6 +3699,34 @@ class _VisualizerModuleState extends ConsumerState<_VisualizerModule>
   Widget build(BuildContext context) {
     final c = context.colors;
     final playing = ref.watch(playbackProvider.select((p) => p.playing));
+    final vizConfig = ref.watch(
+      settingsProvider.select(
+        (s) => (
+          barCount: s.visualizerBarCount,
+          sensitivity: s.visualizerSensitivity,
+          smoothing: s.visualizerSmoothing,
+          barGap: s.visualizerBarGap,
+          style: s.visualizerStyle,
+          peakHold: s.visualizerPeakHold,
+        ),
+      ),
+    );
+    final sensitivityChanged = _sensitivity != vizConfig.sensitivity;
+    _sensitivity = vizConfig.sensitivity;
+    _smoothing = vizConfig.smoothing;
+    _barGap = vizConfig.barGap;
+    _style = vizConfig.style;
+    _peakHold = vizConfig.peakHold;
+    if (vizConfig.barCount != _barCount) {
+      _resizeBands(clampVisualizerBarCount(vizConfig.barCount));
+    } else if (sensitivityChanged && _lastIncomingBands.isNotEmpty && playing) {
+      resampleVisualizerBandsCosine(
+        _lastIncomingBands,
+        _targetBands,
+        sensitivity: _sensitivity,
+      );
+    }
+
     if (playing != _playing) {
       _syncPlaying(playing);
     }
@@ -3656,7 +3736,6 @@ class _VisualizerModuleState extends ConsumerState<_VisualizerModule>
     return LayoutBuilder(
       builder: (context, constraints) {
         final showHeader = widget.showHeader && constraints.maxHeight >= 80;
-        final barsToDraw = (constraints.maxWidth / 10).floor().clamp(8, 32);
 
         return Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -3677,15 +3756,19 @@ class _VisualizerModuleState extends ConsumerState<_VisualizerModule>
             Expanded(
               child: Padding(
                 padding: const EdgeInsets.fromLTRB(8, 8, 8, 6),
-                child: AnimatedBuilder(
-                  animation: _ticker,
-                  builder: (context, _) => CustomPaint(
-                    painter: _SpectrumPainter(
-                      bands: _displayBands,
-                      barCount: barsToDraw,
-                      primary: c.accent,
-                      secondary: c.secondary,
+                child: RepaintBoundary(
+                  child: CustomPaint(
+                    painter: AmbientVisualizerPainter(
+                      animation: _ticker,
+                      accentColor: c.accent,
+                      secondaryColor: c.secondary,
                       baselineColor: c.line,
+                      barCount: _barCount,
+                      realBands: _displayBands,
+                      peakBands: _peakHold ? _peakBands : null,
+                      barGap: _barGap,
+                      style: _style,
+                      peakHold: _peakHold,
                     ),
                     size: Size.infinite,
                   ),
@@ -3697,59 +3780,6 @@ class _VisualizerModuleState extends ConsumerState<_VisualizerModule>
       },
     );
   }
-}
-
-class _SpectrumPainter extends CustomPainter {
-  const _SpectrumPainter({
-    required this.bands,
-    required this.barCount,
-    required this.primary,
-    required this.secondary,
-    required this.baselineColor,
-  });
-
-  final List<double> bands;
-  final int barCount;
-  final Color primary;
-  final Color secondary;
-  final Color baselineColor;
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    if (size.width <= 0 || size.height <= 0 || barCount <= 0) return;
-
-    final basePaint = Paint()
-      ..color = baselineColor
-      ..strokeWidth = 1;
-    canvas.drawLine(
-      Offset(0, size.height - 0.5),
-      Offset(size.width, size.height - 0.5),
-      basePaint,
-    );
-
-    final gap = size.width / barCount > 8 ? 3.0 : 1.5;
-    final barW = math.max(1.5, (size.width - gap * (barCount - 1)) / barCount);
-
-    for (var i = 0; i < barCount; i++) {
-      final srcIdx = ((i * bands.length) / barCount).floor().clamp(
-        0,
-        bands.length - 1,
-      );
-      final v = bands[srcIdx].clamp(0.0, 1.0);
-      final barH = math.max(2.0, v * (size.height - 2));
-      final left = i * (barW + gap);
-      final rect = Rect.fromLTWH(left, size.height - barH, barW, barH);
-      final t = i / math.max(1, barCount - 1);
-      final color = Color.lerp(primary, secondary, t) ?? primary;
-      canvas.drawRRect(
-        RRect.fromRectAndRadius(rect, const Radius.circular(1.5)),
-        Paint()..color = v > 0.004 ? color : baselineColor.withValues(alpha: 0.4),
-      );
-    }
-  }
-
-  @override
-  bool shouldRepaint(covariant _SpectrumPainter oldDelegate) => true;
 }
 
 // ---------------------------------------------------------------------------

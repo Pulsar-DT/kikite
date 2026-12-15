@@ -389,6 +389,10 @@ static void my_application_activate(GApplication* application) {
   g_autoptr(FlDartProject) project = fl_dart_project_new();
   fl_dart_project_set_dart_entrypoint_arguments(
       project, self->dart_entrypoint_arguments);
+  const gchar* disable_impeller = g_getenv("KIKITE_DISABLE_IMPELLER");
+  if (disable_impeller == nullptr || disable_impeller[0] != '1') {
+    fl_dart_project_set_enable_impeller(project, TRUE);
+  }
 
   FlView* view = fl_view_new(project);
   self->view = view;

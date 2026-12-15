@@ -23,8 +23,10 @@ class WebAudioVisualizer {
     this._logWarn,
   );
 
-  static const int _bandCount = 24;
-  static const int _fftSize = 512;
+  static const int _bandCount = 64;
+  static const int _fftSize = 2048;
+  static const double _minDecibels = -68.0;
+  static const double _maxDecibels = -6.0;
   static const double _smoothingTimeConstant = 0.15;
   static const Duration _pollInterval = Duration(milliseconds: 16);
 
@@ -302,6 +304,10 @@ class WebAudioVisualizer {
       final existingCtx = el['__kikiteAudioCtx'] as JSObject?;
       final existingAnalyser = el['__kikiteAnalyser'] as JSObject?;
       if (existingCtx != null && existingAnalyser != null) {
+        existingAnalyser['fftSize'] = _fftSize.toJS;
+        existingAnalyser['smoothingTimeConstant'] = _smoothingTimeConstant.toJS;
+        existingAnalyser['minDecibels'] = _minDecibels.toJS;
+        existingAnalyser['maxDecibels'] = _maxDecibels.toJS;
         _audioCtx = existingCtx;
         _analyser = existingAnalyser;
         _attachedElement = el;
@@ -342,8 +348,8 @@ class WebAudioVisualizer {
 
       analyser['fftSize'] = _fftSize.toJS;
       analyser['smoothingTimeConstant'] = _smoothingTimeConstant.toJS;
-      analyser['minDecibels'] = (-85).toJS;
-      analyser['maxDecibels'] = (-10).toJS;
+      analyser['minDecibels'] = _minDecibels.toJS;
+      analyser['maxDecibels'] = _maxDecibels.toJS;
 
       source.callMethod<JSAny?>('connect'.toJS, analyser);
       analyser.callMethod<JSAny?>('connect'.toJS, destination);
@@ -502,9 +508,15 @@ class WebAudioVisualizer {
           count++;
         }
         final avg = count > 0 ? (sum / count) : 0.0;
-        final blended = (peak * 0.6 + avg * 0.4) / 255.0;
-        // Slight crisp perceptual curve.
-        bands[b] = math.pow(blended.clamp(0.0, 1.0), 1.15).toDouble();
+        final blended = (peak * 0.65 + avg * 0.35) / 255.0;
+        if (blended <= 0.002) {
+          bands[b] = 0.0;
+        } else {
+          const dbSpan = _maxDecibels - _minDecibels;
+          final tiltDb = (b / (_bandCount - 1)) * 6.5;
+          final norm = (blended + (tiltDb / dbSpan)).clamp(0.0, 1.0);
+          bands[b] = math.pow(norm, 1.25).toDouble();
+        }
       }
       _onBands(bands);
     } catch (_) {
