@@ -15,6 +15,7 @@
 
   <p>
     <a href="https://github.com/Pulsar-DT/onzoku"><strong>Onzoku Server (Backend)</strong></a> •
+    <a href="#documentation--wiki">Docs &amp; Wiki</a> •
     <a href="#showcase">Showcase</a> •
     <a href="#features">Features</a> •
     <a href="#downloads">Downloads</a> •
@@ -26,6 +27,20 @@
 <p align="center">
   <img src="docs/images/desktop-hero.jpg" alt="Kikite Desktop Home & Quick Picks" width="100%" />
 </p>
+
+---
+
+## Documentation & Wiki
+
+Full user guides are available on the **[Kikite GitHub Wiki](https://github.com/Pulsar-DT/kikite/wiki)** and mirrored in-repo under [`docs/`](docs/README.md):
+
+- **[Getting Started](docs/getting-started.md)** — Platforms, server setup, Temporary Guest Listen-Along, desktop titlebar & 4K/HiDPI `AppScale`
+- **[Player Layouts & Visual Editor](docs/player-layouts-and-editor.md)** — Modular Player Layout Engine v2, 23 atomic modules, 10 v8 presets, `_Lyrics`/`_Queue` sub-layouts, Live Preset Preview & sharing
+- **[Audio Visualizer & Playback](docs/audio-visualizer-and-playback.md)** — 7-style FFT visualizer, 500 MiB audio/cover caches, adaptive Mobile Data picker, 10-band EQ, ReplayGain & `SharedQueueList`
+- **[Listen-Along & Discord RPC](docs/listen-along-and-discord-rpc.md)** — Shared/Federated/Guest Listen-Along sessions, NTP/RTT/`seekRevision` sync, Client & Server-Side Discord Rich Presence
+- **[Lyrics, Metadata & Uploads](docs/lyrics-metadata-and-uploads.md)** — Synced lyrics & editor, inline tag editor, streaming uploads & Beets re-tagging, CarPlay/Android Auto/MPRIS/SMTC
+- **[Themes & Customization](docs/themes-and-customization.md)** — 8 curated themes, dynamic album-art palettes, full-bleed backdrops & window chrome
+- **[Troubleshooting & FAQ](docs/troubleshooting-and-faq.md)** — Transcoding vs. raw streaming, cache management, desktop tips & guest session privacy
 
 ---
 

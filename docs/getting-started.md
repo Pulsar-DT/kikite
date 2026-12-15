@@ -1,0 +1,98 @@
+# Getting Started with Kikite
+
+Kikite is a cross-platform music player for **Onzoku** and any **OpenSubsonic / Subsonic** server (such as Navidrome, Gonic, or Subsonic). You can also launch Kikite without configuring a server at all to join a friend's Onzoku Listen-Along session as a temporary guest.
+
+![Kikite Desktop Home](./images/desktop-hero.jpg)
+
+---
+
+## Supported Platforms & Downloads
+
+Pre-built packages are published on [GitHub Releases](https://github.com/Pulsar-DT/kikite/releases):
+
+| Platform | Package Format | Highlights |
+|---|---|---|
+| **Android** | `.apk` (`--split-per-abi`: `arm64` & `armv7`) | `just_audio` + `audio_service`, Android Auto, Chromecast, foldable Book/Tabletop modes, Shizuku + PackageInstaller self-updater. |
+| **iOS** | `.ipa` | `just_audio` + `audio_service`, Apple CarPlay, Siri (`INPlayMediaIntent`), Chromecast, `MTAudioProcessingTap` FFT visualizer. |
+| **macOS** | `.dmg` (Apple Silicon) | `media_kit` audio engine, frameless/native window chrome, Discord Rich Presence, 10-band EQ. |
+| **Windows** | `-setup.exe` / portable `.zip` | `media_kit` audio engine, Win32 DWM frameless/native titlebar, SMTC media keys, Discord Rich Presence, 10-band EQ. |
+| **Linux** | `.AppImage` / `.tar.gz` (`x86_64` & `arm64`) | `media_kit` (`libmpv`), Wayland & X11 CSD/native titlebar switching, MPRIS media keys, bundled `.desktop` deep-link installer, 10-band EQ. |
+| **Web** | Static SPA / Docker | `media_kit` web playback, Web Audio API `AnalyserNode` visualizer, Web Media Session API, bundled out of the box in `ghcr.io/pulsar-dt/onzoku`. |
+
+---
+
+## Connecting to a Server
+
+1. Launch Kikite. On first launch, you are greeted with the onboarding / server setup screen.
+2. Enter your server details:
+   - **Server URL:** e.g., `https://music.example.com` or `http://192.168.1.50:4533`
+   - **Username & Password** (or an **Onzoku API Key** if connecting via API key).
+3. Kikite automatically probes the server for **OpenSubsonic extensions** (`formPost`, `songLyrics`, `songLyrics v2`, `sonicSimilarity`, `indexBasedQueue`, `playbackReport`, `transcodeOffset`) and detects whether the server is **Onzoku**.
+4. When connected to **Onzoku**, Kikite unlocks extra capabilities automatically:
+   - Server-managed transcode profiles
+   - Shared & Federated Listen-Along sessions
+   - Synced per-user appearance/layout preferences
+   - Server-side Discord Gateway presence
+   - Streaming uploads, in-app tag editor, visual Beets tagger, and Server Admin dashboard
+
+### Multi-Server Switching
+
+You can add multiple servers in **Settings → Server** and switch between them at any time. Caches and library data are strictly namespaced per server ID so switching servers never mixes metadata.
+
+---
+
+## Temporary Guest Listen-Along (No Server Required)
+
+If a friend invites you to an Onzoku Listen-Along session and you do **not** have an Onzoku account or server configured:
+
+1. On the onboarding screen (or the **Add Server** screen), click **Join a Listen-Along as Guest**.
+   - Alternatively, click a deep link such as `kikite://session/<CODE>?server=https://host.example.com` or paste the invite link / join code directly into the dialog.
+2. Enter the **Host Server URL**, the **Session Join Code**, and a **Display Name** (defaults to your last guest name or device name).
+3. Kikite authenticates using a **session-scoped `guestToken`** kept strictly in memory — no server record is saved to disk, and no permanent account is created.
+4. When you leave the session (or close the app), the temporary `guestToken` is discarded cleanly.
+
+See [Listen-Along & Discord RPC](./listen-along-and-discord-rpc.md) for the full join decision tree and sync details.
+
+---
+
+## Desktop Window Chrome & 4K / HiDPI Scaling
+
+### Frameless Custom Titlebar vs. Native Titlebar
+
+On **Linux, macOS, and Windows**, Kikite includes a flush, Fitts'-law custom window titlebar with drag-to-move, double-click to maximize, and edge resizing.
+
+- To switch between the custom frameless titlebar and your operating system's native titlebar, go to **Settings → Appearance → Custom window titlebar (frameless)**.
+- On Linux Wayland, CSD/native titlebar toggling and edge resize are supported cleanly; restart Kikite if prompted to apply a titlebar style change.
+
+### Responsive 4K / HiDPI `AppScale`
+
+Kikite automatically scales its UI typography, spacing, and controls on high-resolution displays using viewport-responsive `AppScale`:
+
+- Displays `<= 1280px` wide remain at `1.0×` scale.
+- Scales smoothly up to `1.15×` at `1920px` (1080p), `1.30×` at `2560px` (1440p), and up to `1.55×` on 4K (`3840px+`) monitors.
+- Dedicated responsive breakpoints also adapt the shell for ultra-narrow cover screens (`< 340dp`), foldable **Book** and **Tabletop / Flex** modes (`MediaQuery.displayFeaturesOf`), and ultra-wide monitors (`>= 1920dp`).
+
+---
+
+## Essential Desktop Keyboard Shortcuts
+
+Press `?` anywhere on desktop to view the shortcuts overlay, or `Ctrl+K` / `Cmd+K` to open the **Command Palette** for instant fuzzy search and navigation.
+
+| Shortcut | Action |
+|---|---|
+| `Ctrl+K` / `Cmd+K` | Open Command Palette |
+| `?` | Show Keyboard Shortcuts Overlay |
+| `Space` | Play / Pause |
+| `←` / `→` | Seek Backward / Forward |
+| `Shift+←` / `Shift+→` | Previous / Next Track |
+| `↑` / `↓` | Volume Up / Down |
+| `M` | Mute / Unmute |
+| `F` | Toggle Expanded Now Playing |
+
+---
+
+## Next Steps
+
+- Customize your Now Playing screen in [Player Layouts & Visual Editor](./player-layouts-and-editor.md)
+- Tune audio quality, caching, and the 7-style visualizer in [Audio Visualizer & Playback](./audio-visualizer-and-playback.md)
+- Set up Listen-Along sessions and Discord Rich Presence in [Listen-Along & Discord RPC](./listen-along-and-discord-rpc.md)
