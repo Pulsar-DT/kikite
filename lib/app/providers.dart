@@ -40,6 +40,7 @@ import '../core/persistence/app_database.dart';
 import '../core/persistence/theme_bootstrap_cache.dart';
 import '../core/platform/app_icon_service.dart';
 import '../core/sessions/shared_session_controller.dart';
+import '../core/sessions/shared_session_models.dart';
 import '../features/workspace/workspace_layout.dart'
     show normalizeExpandedPlayerLayout, normalizeSecondaryPlayerLayout;
 import '../core/theme/ambience.dart';
@@ -4041,14 +4042,38 @@ final Provider<SharedSessionController> sharedSessionControllerProvider =
     }
   });
 
+  final guestCredsSub = ctrl.stream.listen((next) {
+    ref.read(guestSessionCredentialsProvider.notifier).set(next.guestCredentials);
+  });
+
   ref.onDispose(() {
     unawaited(audioDevicesSub.cancel());
+    unawaited(guestCredsSub.cancel());
     playback.attachSharedSession(null);
     ctrl.dispose();
   });
 
   return ctrl;
 });
+
+class GuestSessionCredentialsNotifier extends Notifier<GuestSessionCredentials?> {
+  @override
+  GuestSessionCredentials? build() => null;
+
+  void set(GuestSessionCredentials? creds) {
+    if (state != creds) {
+      state = creds;
+    }
+  }
+}
+
+/// Lightweight credentials mirror updated by [sharedSessionControllerProvider]
+/// so providers like [trackLyricsProvider] do not eagerly instantiate
+/// [MediaKitPlayerService] when no guest session is active.
+final guestSessionCredentialsProvider =
+    NotifierProvider<GuestSessionCredentialsNotifier, GuestSessionCredentials?>(
+      GuestSessionCredentialsNotifier.new,
+    );
 
 class SharedSessionNotifier extends Notifier<SharedSessionState> {
   @override
@@ -4080,9 +4105,7 @@ final trackLyricsProvider =
   if (trackId.isEmpty) return const [];
   final srv = ref.watch(activeServerProvider);
   final share = ref.watch(publicShareSessionProvider);
-  final guestCreds = ref.watch(
-    sharedSessionProvider.select((s) => s.guestCredentials),
-  );
+  final guestCreds = ref.watch(guestSessionCredentialsProvider);
   final lyricsFlags = ref.watch(
     settingsProvider.select((s) => (s.extSongLyrics, s.extSongLyricsV2)),
   );
