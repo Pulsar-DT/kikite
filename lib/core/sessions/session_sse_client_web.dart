@@ -10,6 +10,7 @@ import 'shared_session_models.dart';
 Stream<SessionSseEvent> openSessionSseStream(
   Uri uri, {
   http.Client? httpClient,
+  Map<String, String>? headers,
 }) {
   late StreamController<SessionSseEvent> controller;
   JSObject? eventSource;

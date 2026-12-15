@@ -13,7 +13,6 @@ import 'app/providers.dart';
 import 'app/router.dart';
 import 'app/shell.dart';
 import 'app/splash.dart';
-import 'core/api/subsonic_auth.dart';
 import 'core/audio/media_kit_player_service.dart';
 import 'core/audio/mobile_audio_player_service.dart';
 import 'core/desktop/desktop_shortcuts.dart';
@@ -25,6 +24,7 @@ import 'core/routing/deep_link.dart';
 import 'core/theme/app_theme.dart';
 import 'core/theme/tokens.dart';
 import 'features/auth/auth_screens.dart';
+import 'features/sessions/guest_join_dialog.dart';
 import 'features/player/expanded_player_screen.dart';
 import 'features/player/player_widgets.dart';
 
@@ -381,59 +381,14 @@ class _KikiteAppState extends ConsumerState<KikiteApp> {
   Future<void> _handleJoinSessionDeepLink(JoinSessionDeepLink action) async {
     if (!mounted) return;
     final router = ref.read(routerProvider);
-    final srvState = ref.read(serversProvider);
-    if (srvState.servers.isEmpty) {
-      final ctx = rootNavigatorKey.currentContext;
-      if (ctx != null && ctx.mounted) {
-        ScaffoldMessenger.maybeOf(ctx)?.showSnackBar(
-          SnackBar(
-            content: Text(
-              'Sign in to a server first to join session ${action.code}.',
-            ),
-          ),
-        );
-      }
-      return;
-    }
-    var matchedLocalServer = false;
-    if (action.server != null && action.server!.isNotEmpty) {
-      final targetNorm = normalizeServerUrl(action.server!);
-      for (final s in srvState.servers) {
-        if (normalizeServerUrl(s.baseUrl) == targetNorm) {
-          matchedLocalServer = true;
-          if (s.id != srvState.activeServer?.id) {
-            await ref.read(serversProvider.notifier).switchServer(s.id);
-          }
-          break;
-        }
-      }
-    }
-    if (!mounted) return;
-    router.go('/');
-    final activeServer = ref.read(activeServerProvider);
-    final remoteServer = (!matchedLocalServer &&
-            action.server != null &&
-            action.server!.isNotEmpty &&
-            (activeServer?.supportsFederatedSessions ?? false))
-        ? normalizeServerUrl(action.server!)
-        : null;
-    final ok = await ref
-        .read(sharedSessionControllerProvider)
-        .joinByCode(action.code, remoteServer: remoteServer);
-    if (!mounted) return;
-    final ctx = rootNavigatorKey.currentContext;
-    if (ctx != null && ctx.mounted) {
-      final err = ref.read(sharedSessionProvider).lastError;
-      ScaffoldMessenger.maybeOf(ctx)?.showSnackBar(
-        SnackBar(
-          content: Text(
-            ok
-                ? 'Joined listening session ${action.code}'
-                : (err ?? 'Could not join session ${action.code}.'),
-          ),
-        ),
-      );
-    }
+    await executeListenAlongJoin(
+      getContext: () => rootNavigatorKey.currentContext,
+      widgetRef: ref,
+      providerRef: null,
+      code: action.code,
+      serverUrl: action.server,
+      onJoinedNavigate: () => router.go('/'),
+    );
   }
 
   void _flushQueueOnLifecycle() {

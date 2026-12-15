@@ -280,6 +280,7 @@ class SettingsState {
     this.visualizerPeakHold = kDefaultVisualizerPeakHold,
     this.sessionDeviceId = '',
     this.sessionDeviceName = '',
+    this.guestDisplayName = '',
     this.loaded = false,
   });
 
@@ -352,6 +353,7 @@ class SettingsState {
   final bool visualizerPeakHold;
   final String sessionDeviceId;
   final String sessionDeviceName;
+  final String guestDisplayName;
   final bool loaded;
 
   bool get effectiveDesktopCustomTitleBar =>
@@ -440,6 +442,7 @@ class SettingsState {
     bool? visualizerPeakHold,
     String? sessionDeviceId,
     String? sessionDeviceName,
+    String? guestDisplayName,
     bool? loaded,
   }) => SettingsState(
     themeMode: themeMode ?? this.themeMode,
@@ -531,6 +534,7 @@ class SettingsState {
     visualizerPeakHold: visualizerPeakHold ?? this.visualizerPeakHold,
     sessionDeviceId: sessionDeviceId ?? this.sessionDeviceId,
     sessionDeviceName: sessionDeviceName ?? this.sessionDeviceName,
+    guestDisplayName: guestDisplayName ?? this.guestDisplayName,
     loaded: loaded ?? this.loaded,
   );
 }
@@ -598,6 +602,7 @@ class SettingsNotifier extends Notifier<SettingsState> {
   static const _kTheme = 'appearance.theme';
   static const _kSessionDeviceId = 'sessions.deviceId';
   static const _kSessionDeviceName = 'sessions.deviceName';
+  static const _kGuestDisplayName = 'sessions.guestDisplayName';
   static const _kAccent = 'appearance.accent';
   static const _kDynamicAppIcon = 'appearance.dynamicAppIcon';
   static const _kAmbience = 'appearance.ambience';
@@ -997,6 +1002,7 @@ class SettingsNotifier extends Notifier<SettingsState> {
       unawaited(_persistDeviceSetting(_kSessionDeviceId, sessionDeviceId));
     }
     final rawSessionDeviceName = (map[_kSessionDeviceName] ?? '').trim();
+    final guestDisplayName = (map[_kGuestDisplayName] ?? '').trim();
     final sessionDeviceName = rawSessionDeviceName.isEmpty
         ? defaultSessionDeviceName()
         : rawSessionDeviceName;
@@ -1065,6 +1071,7 @@ class SettingsNotifier extends Notifier<SettingsState> {
       extTranscodeOffset: map[_kExtTranscodeOffset] != 'false',
       sessionDeviceId: sessionDeviceId,
       sessionDeviceName: sessionDeviceName,
+      guestDisplayName: guestDisplayName,
       loaded: true,
     );
 
@@ -1562,6 +1569,13 @@ class SettingsNotifier extends Notifier<SettingsState> {
     if (!ref.mounted) return;
     state = state.copyWith(sessionDeviceName: effective);
     await _persistDeviceSetting(_kSessionDeviceName, trimmed);
+  }
+
+  Future<void> setGuestDisplayName(String name) async {
+    final trimmed = name.trim();
+    if (!ref.mounted) return;
+    state = state.copyWith(guestDisplayName: trimmed);
+    await _persistDeviceSetting(_kGuestDisplayName, trimmed);
   }
 
   Future<void> setEqualizerConfig(EqualizerConfig config) async {
@@ -3972,7 +3986,8 @@ final playbackControllerProvider = Provider<PlaybackController>((ref) {
   return ctrl;
 });
 
-final sharedSessionControllerProvider = Provider<SharedSessionController>((ref) {
+final Provider<SharedSessionController> sharedSessionControllerProvider =
+    Provider<SharedSessionController>((ref) {
   final playback = ref.watch(playbackControllerProvider);
   final initialSettings = ref.read(settingsProvider);
   final initialDeviceId = initialSettings.sessionDeviceId.isNotEmpty
@@ -3989,6 +4004,7 @@ final sharedSessionControllerProvider = Provider<SharedSessionController>((ref) 
       if (ref.read(isDeviceOfflineProvider)) return false;
       return ref.read(serversProvider).reachable;
     },
+    isDeviceOffline: () => ref.read(isDeviceOfflineProvider),
     getAudioOutputs: () => toSessionAudioOutputs(playback.audioDevices),
     getActiveOutputId: () => playback.selectedAudioDeviceId,
     deviceId: initialDeviceId,
@@ -4064,6 +4080,9 @@ final trackLyricsProvider =
   if (trackId.isEmpty) return const [];
   final srv = ref.watch(activeServerProvider);
   final share = ref.watch(publicShareSessionProvider);
+  final guestCreds = ref.watch(
+    sharedSessionProvider.select((s) => s.guestCredentials),
+  );
   final lyricsFlags = ref.watch(
     settingsProvider.select((s) => (s.extSongLyrics, s.extSongLyricsV2)),
   );
@@ -4079,6 +4098,27 @@ final trackLyricsProvider =
   );
 
   final logger = ref.read(appLoggerProvider);
+  if (guestCreds != null) {
+    final guestScope = 'guest::${guestCreds.sessionId}';
+    final cache = ref.read(serverCacheProvider);
+    final key = lyricsCacheKey(
+      trackId,
+      structured: true,
+      enhanced: lyricsFlags.$2,
+    );
+    final cached = cache.get<List<StructuredLyrics>>(guestScope, key);
+    if (cached != null) return cached;
+    try {
+      final res = await ref
+          .read(sharedSessionControllerProvider)
+          .fetchGuestLyrics(trackId, enhanced: lyricsFlags.$2);
+      cache.set(guestScope, key, res);
+      return res;
+    } catch (e) {
+      logger.warn('[lyrics] Error (guest session) track=$trackId: $e');
+      return const [];
+    }
+  }
   if (usesPublicShareFor(srv, share, trackId)) {
     final shareScope = 'share::${share!.shareId}';
     final cache = ref.read(serverCacheProvider);

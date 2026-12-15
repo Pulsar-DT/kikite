@@ -191,7 +191,10 @@ class _LayoutWireframePainter extends CustomPainter {
       final width = math.max(2.0, tile.colSpan * cellW - gap);
       final height = math.max(2.0, tile.rowSpan * cellH - gap);
       final rect = Rect.fromLTWH(left, top, width, height);
-      final radius = tile.type == WorkspaceModuleType.layoutSwitch
+      final radius =
+          (tile.type == WorkspaceModuleType.layoutSwitch ||
+              tile.type == WorkspaceModuleType.actionButton ||
+              tile.type == WorkspaceModuleType.quickChips)
           ? math.min(height * 0.45, 6.0)
           : 3.5;
       final rrect = RRect.fromRectAndRadius(rect, Radius.circular(radius));
@@ -261,6 +264,43 @@ class _LayoutWireframePainter extends CustomPainter {
         accent.withValues(alpha: 0.55 + boost),
         accent.withValues(alpha: 0.85),
       ),
+      WorkspaceModuleType.trackInfo ||
+      WorkspaceModuleType.upNextPreview ||
+      WorkspaceModuleType.clock => (
+        dim.withValues(alpha: 0.18 + boost),
+        dim.withValues(alpha: 0.44 + boost),
+        dim.withValues(alpha: 0.78),
+      ),
+      WorkspaceModuleType.seekbar ||
+      WorkspaceModuleType.playbackButtons ||
+      WorkspaceModuleType.volumeSlider => (
+        secondary.withValues(alpha: 0.22 + boost),
+        secondary.withValues(alpha: 0.52 + boost),
+        secondary.withValues(alpha: 0.82),
+      ),
+      WorkspaceModuleType.actionBar ||
+      WorkspaceModuleType.actionButton ||
+      WorkspaceModuleType.rating ||
+      WorkspaceModuleType.quickChips => (
+        accent.withValues(alpha: 0.18 + boost),
+        accent.withValues(alpha: 0.50 + boost),
+        accent.withValues(alpha: 0.82),
+      ),
+      WorkspaceModuleType.signalPath => (
+        warn.withValues(alpha: 0.18 + boost),
+        warn.withValues(alpha: 0.46 + boost),
+        warn.withValues(alpha: 0.78),
+      ),
+      WorkspaceModuleType.albumTracklist => (
+        ok.withValues(alpha: 0.18 + boost),
+        ok.withValues(alpha: 0.44 + boost),
+        ok.withValues(alpha: 0.76),
+      ),
+      WorkspaceModuleType.spacer => (
+        dim.withValues(alpha: 0.06),
+        dim.withValues(alpha: 0.22),
+        dim.withValues(alpha: 0.35),
+      ),
     };
   }
 
@@ -310,6 +350,8 @@ class _LayoutWireframePainter extends CustomPainter {
       case WorkspaceModuleType.lyrics:
       case WorkspaceModuleType.queue:
       case WorkspaceModuleType.library:
+      case WorkspaceModuleType.albumTracklist:
+      case WorkspaceModuleType.trackInfo:
         final lineCount = rect.height >= 24 ? 3 : 2;
         final inset = math.min(5.0, rect.width * 0.14);
         final availW = math.max(2.0, rect.width - inset * 2);
@@ -356,6 +398,9 @@ class _LayoutWireframePainter extends CustomPainter {
         }
       case WorkspaceModuleType.audioSpecs:
       case WorkspaceModuleType.sessions:
+      case WorkspaceModuleType.signalPath:
+      case WorkspaceModuleType.upNextPreview:
+      case WorkspaceModuleType.clock:
         final pillW = math.min(rect.width * 0.55, 22.0);
         canvas.drawRRect(
           RRect.fromRectAndRadius(
@@ -364,7 +409,33 @@ class _LayoutWireframePainter extends CustomPainter {
           ),
           paint,
         );
+      case WorkspaceModuleType.seekbar:
+      case WorkspaceModuleType.volumeSlider:
+        final inset = math.min(5.0, rect.width * 0.14);
+        canvas.drawRRect(
+          RRect.fromRectAndRadius(
+            Rect.fromLTWH(
+              rect.left + inset,
+              rect.center.dy - 0.9,
+              math.max(2.0, rect.width - inset * 2),
+              1.8,
+            ),
+            const Radius.circular(1),
+          ),
+          paint,
+        );
+      case WorkspaceModuleType.playbackButtons:
+      case WorkspaceModuleType.actionBar:
+      case WorkspaceModuleType.rating:
+      case WorkspaceModuleType.quickChips:
+        final cx = rect.center.dx;
+        final cy = rect.center.dy;
+        final spread = math.min(7.0, rect.width * 0.22);
+        canvas.drawCircle(Offset(cx - spread, cy), 1.2, paint);
+        canvas.drawCircle(Offset(cx, cy), 1.6, paint);
+        canvas.drawCircle(Offset(cx + spread, cy), 1.2, paint);
       case WorkspaceModuleType.layoutSwitch:
+      case WorkspaceModuleType.actionButton:
         final pillW = math.min(rect.width * 0.48, 16.0);
         canvas.drawRRect(
           RRect.fromRectAndRadius(
@@ -373,6 +444,8 @@ class _LayoutWireframePainter extends CustomPainter {
           ),
           paint,
         );
+      case WorkspaceModuleType.spacer:
+        break;
     }
   }
 

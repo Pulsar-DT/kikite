@@ -317,8 +317,9 @@ class _EmptyInspectorPlaceholder extends StatelessWidget {
   }
 }
 
-/// Scrollable module palette used in the desktop side panel and mobile sheet.
-class LayoutModulePaletteContent extends StatelessWidget {
+/// Scrollable, categorized module palette used in the desktop side panel and
+/// mobile sheet.
+class LayoutModulePaletteContent extends StatefulWidget {
   const LayoutModulePaletteContent({
     super.key,
     required this.onAddModule,
@@ -329,73 +330,211 @@ class LayoutModulePaletteContent extends StatelessWidget {
   final ScrollController? scrollController;
 
   @override
+  State<LayoutModulePaletteContent> createState() =>
+      _LayoutModulePaletteContentState();
+}
+
+class _LayoutModulePaletteContentState
+    extends State<LayoutModulePaletteContent> {
+  final Set<WorkspaceModuleCategory> _collapsed = <WorkspaceModuleCategory>{};
+
+  static String _categoryTitle(WorkspaceModuleCategory category) =>
+      switch (category) {
+        WorkspaceModuleCategory.media => 'Media & Visuals',
+        WorkspaceModuleCategory.info => 'Track Info & Specs',
+        WorkspaceModuleCategory.controls => 'Playback Controls',
+        WorkspaceModuleCategory.actions => 'Actions & Buttons',
+        WorkspaceModuleCategory.panels => 'Panels',
+      };
+
+  static IconData _categoryIcon(WorkspaceModuleCategory category) =>
+      switch (category) {
+        WorkspaceModuleCategory.media => LucideIcons.disc3,
+        WorkspaceModuleCategory.info => LucideIcons.info,
+        WorkspaceModuleCategory.controls => LucideIcons.play,
+        WorkspaceModuleCategory.actions => LucideIcons.sparkles,
+        WorkspaceModuleCategory.panels => LucideIcons.layoutPanelLeft,
+      };
+
+  @override
   Widget build(BuildContext context) {
     final c = context.colors;
-    return ListView.separated(
-      controller: scrollController,
-      padding: const EdgeInsets.all(10),
-      itemCount: WorkspaceModuleType.values.length,
-      separatorBuilder: (_, _) => const SizedBox(height: 6),
-      itemBuilder: (context, index) {
-        final type = WorkspaceModuleType.values[index];
-        return Material(
-          color: c.elevated,
-          borderRadius: BorderRadius.circular(AppTokens.radiusSm),
-          child: InkWell(
-            borderRadius: BorderRadius.circular(AppTokens.radiusSm),
-            onTap: () {
-              AppHaptics.light();
-              onAddModule(type);
-            },
-            child: Container(
-              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 9),
-              decoration: BoxDecoration(
-                borderRadius: BorderRadius.circular(AppTokens.radiusSm),
-                border: Border.all(color: c.line),
-              ),
-              child: Row(
+    return ListView(
+      controller: widget.scrollController,
+      padding: const EdgeInsets.fromLTRB(10, 8, 10, 20),
+      children: [
+        for (final category in WorkspaceModuleCategory.values) ...[
+          Builder(
+            builder: (context) {
+              final items = WorkspaceModuleType.values
+                  .where((t) => t.category == category)
+                  .toList(growable: false);
+              if (items.isEmpty) return const SizedBox.shrink();
+              final isCollapsed = _collapsed.contains(category);
+              return Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  Container(
-                    width: 28,
-                    height: 28,
-                    decoration: BoxDecoration(
-                      color: c.accentDim.withValues(alpha: 0.45),
-                      borderRadius: BorderRadius.circular(6),
+                  InkWell(
+                    key: Key('module-palette-category-${category.name}'),
+                    borderRadius: BorderRadius.circular(AppTokens.radiusSm),
+                    onTap: () {
+                      AppHaptics.selection();
+                      setState(() {
+                        if (isCollapsed) {
+                          _collapsed.remove(category);
+                        } else {
+                          _collapsed.add(category);
+                        }
+                      });
+                    },
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 4,
+                        vertical: 6,
+                      ),
+                      child: Row(
+                        children: [
+                          Icon(
+                            _categoryIcon(category),
+                            size: 12,
+                            color: c.accent,
+                          ),
+                          const SizedBox(width: 6),
+                          Expanded(
+                            child: Text(
+                              _categoryTitle(category).toUpperCase(),
+                              style: TextStyle(
+                                fontSize: 10,
+                                fontWeight: FontWeight.w700,
+                                letterSpacing: 0.6,
+                                color: c.dim,
+                              ),
+                            ),
+                          ),
+                          Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 5,
+                              vertical: 1,
+                            ),
+                            decoration: BoxDecoration(
+                              color: c.bg,
+                              borderRadius: BorderRadius.circular(8),
+                              border: Border.all(color: c.line),
+                            ),
+                            child: Text(
+                              '${items.length}',
+                              style: TextStyle(
+                                fontSize: 9.5,
+                                fontWeight: FontWeight.w600,
+                                fontFeatures: const [
+                                  FontFeature.tabularFigures(),
+                                ],
+                                color: c.dim,
+                              ),
+                            ),
+                          ),
+                          const SizedBox(width: 4),
+                          Icon(
+                            isCollapsed
+                                ? LucideIcons.chevronRight
+                                : LucideIcons.chevronDown,
+                            size: 13,
+                            color: c.dim,
+                          ),
+                        ],
+                      ),
                     ),
-                    alignment: Alignment.center,
-                    child: Icon(type.icon, size: 15, color: c.accent),
                   ),
-                  const SizedBox(width: 10),
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Text(
-                          type.label,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: TextStyle(
-                            fontSize: 12,
-                            fontWeight: FontWeight.w600,
-                            color: c.text,
+                  if (!isCollapsed) ...[
+                    const SizedBox(height: 2),
+                    for (final type in items) ...[
+                      Material(
+                        color: c.elevated,
+                        borderRadius: BorderRadius.circular(AppTokens.radiusSm),
+                        child: InkWell(
+                          key: Key('module-palette-item-${type.name}'),
+                          borderRadius: BorderRadius.circular(
+                            AppTokens.radiusSm,
+                          ),
+                          onTap: () {
+                            AppHaptics.light();
+                            widget.onAddModule(type);
+                          },
+                          child: Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 10,
+                              vertical: 8,
+                            ),
+                            decoration: BoxDecoration(
+                              borderRadius: BorderRadius.circular(
+                                AppTokens.radiusSm,
+                              ),
+                              border: Border.all(color: c.line),
+                            ),
+                            child: Row(
+                              children: [
+                                Container(
+                                  width: 28,
+                                  height: 28,
+                                  decoration: BoxDecoration(
+                                    color: c.accentDim.withValues(alpha: 0.45),
+                                    borderRadius: BorderRadius.circular(6),
+                                  ),
+                                  alignment: Alignment.center,
+                                  child: Icon(
+                                    type.icon,
+                                    size: 15,
+                                    color: c.accent,
+                                  ),
+                                ),
+                                const SizedBox(width: 10),
+                                Expanded(
+                                  child: Column(
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.start,
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: [
+                                      Text(
+                                        type.label,
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: TextStyle(
+                                          fontSize: 12,
+                                          fontWeight: FontWeight.w600,
+                                          color: c.text,
+                                        ),
+                                      ),
+                                      const SizedBox(height: 1),
+                                      Text(
+                                        'Default ${type.defaultColSpan}×${type.defaultRowSpan} · Min ${type.minColSpan}×${type.minRowSpan}',
+                                        style: TextStyle(
+                                          fontSize: 10,
+                                          color: c.dim,
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                                Icon(
+                                  LucideIcons.plus,
+                                  size: 15,
+                                  color: c.accent,
+                                ),
+                              ],
+                            ),
                           ),
                         ),
-                        const SizedBox(height: 1),
-                        Text(
-                          'Default ${type.defaultColSpan}×${type.defaultRowSpan} · Min ${type.minColSpan}×${type.minRowSpan}',
-                          style: TextStyle(fontSize: 10, color: c.dim),
-                        ),
-                      ],
-                    ),
-                  ),
-                  Icon(LucideIcons.plus, size: 15, color: c.accent),
+                      ),
+                      const SizedBox(height: 6),
+                    ],
+                  ],
+                  const SizedBox(height: 6),
                 ],
-              ),
-            ),
+              );
+            },
           ),
-        );
-      },
+        ],
+      ],
     );
   }
 }
@@ -445,8 +584,66 @@ class _LayoutTileInspectorContentState
     '#000000',
   ];
 
+  static const List<String> _fgSwatchHexes = <String>[
+    '#F8F9FA',
+    '#E2E8F0',
+    '#FDE68A',
+    '#A7F3D0',
+    '#121318',
+    '#94A3B8',
+  ];
+
+  static const List<String> _accentSwatchHexes = <String>[
+    '#2DD4BF',
+    '#60A5FA',
+    '#A78BFA',
+    '#F472B6',
+    '#FB923C',
+    '#4ADE80',
+  ];
+
+  static const List<String> _borderSwatchHexes = <String>[
+    '#FFFFFF',
+    '#2DD4BF',
+    '#60A5FA',
+    '#A78BFA',
+    '#3F3F46',
+    '#18181B',
+  ];
+
+  static const Set<WorkspaceModuleType> _headerModules = <WorkspaceModuleType>{
+    WorkspaceModuleType.queue,
+    WorkspaceModuleType.lyrics,
+    WorkspaceModuleType.visualizer,
+    WorkspaceModuleType.equalizer,
+    WorkspaceModuleType.audioSpecs,
+    WorkspaceModuleType.sessions,
+    WorkspaceModuleType.albumTracklist,
+    WorkspaceModuleType.signalPath,
+  };
+
+  static const Set<WorkspaceModuleType> _compactControlModules =
+      <WorkspaceModuleType>{
+        WorkspaceModuleType.transport,
+        WorkspaceModuleType.playbackButtons,
+        WorkspaceModuleType.equalizer,
+        WorkspaceModuleType.actionBar,
+      };
+
+  static const Set<WorkspaceModuleType> _compactRowModules =
+      <WorkspaceModuleType>{
+        WorkspaceModuleType.queue,
+        WorkspaceModuleType.audioSpecs,
+        WorkspaceModuleType.library,
+        WorkspaceModuleType.albumTracklist,
+      };
+
   late final TextEditingController _hexController;
   late final TextEditingController _buttonLabelController;
+  late final TextEditingController _headerSubtitleController;
+  bool _colorsExpanded = false;
+  int? _editingActionIconIndex;
+  bool _showAddActionPicker = false;
 
   @override
   void initState() {
@@ -457,7 +654,17 @@ class _LayoutTileInspectorContentState
     _buttonLabelController = TextEditingController(
       text: widget.tile.buttonLabel,
     );
+    _headerSubtitleController = TextEditingController(
+      text: widget.tile.headerSubtitle,
+    );
+    _colorsExpanded = _hasAnyColorOverride(widget.tile);
   }
+
+  static bool _hasAnyColorOverride(WorkspaceTile tile) =>
+      tile.fgColorHex != null ||
+      tile.accentColorHex != null ||
+      tile.iconColorHex != null ||
+      tile.borderColorHex != null;
 
   @override
   void didUpdateWidget(covariant LayoutTileInspectorContent oldWidget) {
@@ -465,6 +672,13 @@ class _LayoutTileInspectorContentState
     if (oldWidget.tile.id != widget.tile.id) {
       _hexController.text = widget.tile.customBgHex ?? '#1A1C22';
       _buttonLabelController.text = widget.tile.buttonLabel;
+      _headerSubtitleController.text = widget.tile.headerSubtitle;
+      _colorsExpanded = _hasAnyColorOverride(widget.tile);
+      _editingActionIconIndex = null;
+      _showAddActionPicker = false;
+    } else if (oldWidget.tile.headerSubtitle != widget.tile.headerSubtitle &&
+        _headerSubtitleController.text.trim() != widget.tile.headerSubtitle) {
+      _headerSubtitleController.text = widget.tile.headerSubtitle;
     }
   }
 
@@ -472,6 +686,7 @@ class _LayoutTileInspectorContentState
   void dispose() {
     _hexController.dispose();
     _buttonLabelController.dispose();
+    _headerSubtitleController.dispose();
     super.dispose();
   }
 
@@ -886,34 +1101,160 @@ class _LayoutTileInspectorContentState
               _patchConfig(<String, dynamic>{'showBorder': v ? null : false}),
         ),
 
-        // Display toggles
-        const SizedBox(height: 10),
-        _SectionLabel('Display'),
-        const SizedBox(height: 2),
-        _CompactSwitchRow(
-          label: 'Show header',
-          value: tile.showHeader,
-          onChanged: (v) =>
-              _patchConfig(<String, dynamic>{'showHeader': v ? null : false}),
+        // Universal per-tile color overrides (collapsible)
+        const SizedBox(height: 4),
+        Container(
+          decoration: BoxDecoration(
+            color: c.bg,
+            borderRadius: BorderRadius.circular(AppTokens.radiusSm),
+            border: Border.all(color: c.line),
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              InkWell(
+                key: const Key('tile-colors-toggle'),
+                borderRadius: BorderRadius.circular(AppTokens.radiusSm),
+                onTap: () {
+                  AppHaptics.selection();
+                  setState(() => _colorsExpanded = !_colorsExpanded);
+                },
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 8,
+                    vertical: 7,
+                  ),
+                  child: Row(
+                    children: [
+                      Icon(LucideIcons.palette, size: 12, color: c.accent),
+                      const SizedBox(width: 6),
+                      Text(
+                        'Colors',
+                        style: TextStyle(
+                          fontSize: 11.5,
+                          fontWeight: FontWeight.w600,
+                          color: c.text,
+                        ),
+                      ),
+                      const Spacer(),
+                      for (final hex in [
+                        tile.fgColorHex,
+                        tile.accentColorHex,
+                        tile.iconColorHex,
+                        tile.borderColorHex,
+                      ])
+                        if (parseTileHexColor(hex) != null)
+                          Container(
+                            width: 10,
+                            height: 10,
+                            margin: const EdgeInsets.only(right: 4),
+                            decoration: BoxDecoration(
+                              color: parseTileHexColor(hex),
+                              shape: BoxShape.circle,
+                              border: Border.all(color: c.line, width: 0.8),
+                            ),
+                          ),
+                      Icon(
+                        _colorsExpanded
+                            ? LucideIcons.chevronDown
+                            : LucideIcons.chevronRight,
+                        size: 13,
+                        color: c.dim,
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+              if (_colorsExpanded)
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(8, 0, 8, 8),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      Divider(height: 1, color: c.line),
+                      const SizedBox(height: 8),
+                      _TileColorOverrideEditor(
+                        fieldKey: const Key('tile-color-fg'),
+                        label: 'Foreground / Text',
+                        currentHex: tile.fgColorHex,
+                        swatches: _fgSwatchHexes,
+                        onChanged: (hex) =>
+                            _patchConfig(<String, dynamic>{'fgColor': hex}),
+                      ),
+                      const SizedBox(height: 10),
+                      _TileColorOverrideEditor(
+                        fieldKey: const Key('tile-color-accent'),
+                        label: 'Accent',
+                        currentHex: tile.accentColorHex,
+                        swatches: _accentSwatchHexes,
+                        onChanged: (hex) =>
+                            _patchConfig(<String, dynamic>{'accentColor': hex}),
+                      ),
+                      const SizedBox(height: 10),
+                      _TileColorOverrideEditor(
+                        fieldKey: const Key('tile-color-icon'),
+                        label: 'Icon',
+                        currentHex: tile.iconColorHex,
+                        swatches: _fgSwatchHexes,
+                        onChanged: (hex) =>
+                            _patchConfig(<String, dynamic>{'iconColor': hex}),
+                      ),
+                      const SizedBox(height: 10),
+                      _TileColorOverrideEditor(
+                        fieldKey: const Key('tile-color-border'),
+                        label: 'Border',
+                        currentHex: tile.borderColorHex,
+                        swatches: _borderSwatchHexes,
+                        onChanged: (hex) =>
+                            _patchConfig(<String, dynamic>{'borderColor': hex}),
+                      ),
+                    ],
+                  ),
+                ),
+            ],
+          ),
         ),
-        _CompactSwitchRow(
-          label: 'Compact controls',
-          value: tile.compactControls,
-          onChanged: (v) => _patchConfig(<String, dynamic>{
-            'compactControls': v ? true : null,
-          }),
-        ),
-        _CompactSwitchRow(
-          label: 'Compact rows',
-          value: tile.compactRows,
-          onChanged: (v) =>
-              _patchConfig(<String, dynamic>{'compactRows': v ? true : null}),
-        ),
+
+        // Context-aware Display toggles
+        if (_headerModules.contains(tile.type) ||
+            _compactControlModules.contains(tile.type) ||
+            _compactRowModules.contains(tile.type)) ...[
+          const SizedBox(height: 10),
+          const _SectionLabel('Display'),
+          const SizedBox(height: 2),
+          if (_headerModules.contains(tile.type))
+            _CompactSwitchRow(
+              key: const Key('tile-show-header-switch'),
+              label: 'Show header',
+              value: tile.showHeader,
+              onChanged: (v) => _patchConfig(<String, dynamic>{
+                'showHeader': v ? null : false,
+              }),
+            ),
+          if (_compactControlModules.contains(tile.type))
+            _CompactSwitchRow(
+              key: const Key('tile-compact-controls-switch'),
+              label: 'Compact controls',
+              value: tile.compactControls,
+              onChanged: (v) => _patchConfig(<String, dynamic>{
+                'compactControls': v ? true : null,
+              }),
+            ),
+          if (_compactRowModules.contains(tile.type))
+            _CompactSwitchRow(
+              key: const Key('tile-compact-rows-switch'),
+              label: 'Compact rows',
+              value: tile.compactRows,
+              onChanged: (v) => _patchConfig(<String, dynamic>{
+                'compactRows': v ? true : null,
+              }),
+            ),
+        ],
 
         // Module-specific options
         if (tile.type == WorkspaceModuleType.artwork) ...[
           const SizedBox(height: 12),
-          _SectionLabel('Artwork'),
+          const _SectionLabel('Artwork'),
           const SizedBox(height: 6),
           Wrap(
             spacing: 6,
@@ -939,7 +1280,7 @@ class _LayoutTileInspectorContentState
             ],
           ),
           const SizedBox(height: 8),
-          _SectionLabel('Artwork Fit'),
+          const _SectionLabel('Artwork Fit'),
           const SizedBox(height: 6),
           Wrap(
             spacing: 6,
@@ -962,11 +1303,1067 @@ class _LayoutTileInspectorContentState
                 ),
             ],
           ),
+          const SizedBox(height: 8),
+          const _SectionLabel('Artwork Shape'),
+          const SizedBox(height: 6),
+          Wrap(
+            spacing: 6,
+            runSpacing: 6,
+            children: [
+              for (final opt in const [
+                ('rounded', 'Rounded'),
+                ('square', 'Square'),
+                ('circle', 'Circle'),
+                ('vinyl', 'Vinyl'),
+              ])
+                ChoiceChip(
+                  key: Key('tile-art-shape-${opt.$1}'),
+                  label: Text(opt.$2, style: const TextStyle(fontSize: 11)),
+                  visualDensity: VisualDensity.compact,
+                  selected: tile.artShape == opt.$1,
+                  onSelected: (_) {
+                    AppHaptics.selection();
+                    _patchConfig(<String, dynamic>{
+                      'artShape': opt.$1 == 'rounded' ? null : opt.$1,
+                    });
+                  },
+                ),
+            ],
+          ),
+          const SizedBox(height: 8),
+          const _SectionLabel('Edge Fade'),
+          const SizedBox(height: 6),
+          Wrap(
+            spacing: 6,
+            runSpacing: 6,
+            children: [
+              for (final opt in const [
+                ('none', 'None'),
+                ('bottom', 'Bottom'),
+                ('radial', 'Radial'),
+              ])
+                ChoiceChip(
+                  key: Key('tile-art-fade-${opt.$1}'),
+                  label: Text(opt.$2, style: const TextStyle(fontSize: 11)),
+                  visualDensity: VisualDensity.compact,
+                  selected: tile.artEdgeFade == opt.$1,
+                  onSelected: (_) {
+                    AppHaptics.selection();
+                    _patchConfig(<String, dynamic>{
+                      'artEdgeFade': opt.$1 == 'none' ? null : opt.$1,
+                    });
+                  },
+                ),
+            ],
+          ),
+          const SizedBox(height: 6),
+          _CompactSwitchRow(
+            key: const Key('tile-art-shadow-switch'),
+            label: 'Elevated shadow',
+            subtitle: 'Soft drop shadow behind cover art',
+            value: tile.elevatedShadow,
+            onChanged: (v) =>
+                _patchConfig(<String, dynamic>{'shadow': v ? true : null}),
+          ),
+        ],
+
+        if (tile.type == WorkspaceModuleType.trackInfo) ...[
+          const SizedBox(height: 12),
+          const _SectionLabel('Track Info'),
+          const SizedBox(height: 6),
+          Text('Alignment', style: TextStyle(fontSize: 11, color: c.dim)),
+          const SizedBox(height: 5),
+          Wrap(
+            spacing: 6,
+            runSpacing: 6,
+            children: [
+              for (final opt in const [
+                ('left', 'Left'),
+                ('center', 'Center'),
+                ('right', 'Right'),
+              ])
+                ChoiceChip(
+                  key: Key('tile-info-align-${opt.$1}'),
+                  label: Text(opt.$2, style: const TextStyle(fontSize: 11)),
+                  visualDensity: VisualDensity.compact,
+                  selected: tile.infoAlign == opt.$1,
+                  onSelected: (_) {
+                    AppHaptics.selection();
+                    _patchConfig(<String, dynamic>{
+                      'infoAlign': opt.$1 == 'left' ? null : opt.$1,
+                    });
+                  },
+                ),
+            ],
+          ),
+          const SizedBox(height: 6),
+          _CompactSliderRow(
+            sliderKey: const Key('tile-info-scale-slider'),
+            label: 'Text scale',
+            valueLabel: '${tile.infoScale.toStringAsFixed(2)}×',
+            value: tile.infoScale.clamp(0.7, 1.6),
+            min: 0.7,
+            max: 1.6,
+            divisions: 18,
+            onChanged: (v) => _patchConfig(<String, dynamic>{
+              'infoScale': (v - 1.0).abs() < 0.01
+                  ? null
+                  : double.parse(v.toStringAsFixed(2)),
+            }),
+          ),
+          _CompactSwitchRow(
+            label: 'Show artist',
+            value: tile.showArtist,
+            onChanged: (v) =>
+                _patchConfig(<String, dynamic>{'showArtist': v ? null : false}),
+          ),
+          _CompactSwitchRow(
+            label: 'Show album',
+            value: tile.showAlbum,
+            onChanged: (v) =>
+                _patchConfig(<String, dynamic>{'showAlbum': v ? null : false}),
+          ),
+          _CompactSwitchRow(
+            label: 'Combine artist & album',
+            subtitle: 'Display on one line separated by a dot',
+            value: tile.combineArtistAlbum,
+            onChanged: (v) => _patchConfig(<String, dynamic>{
+              'combineArtistAlbum': v ? true : null,
+            }),
+          ),
+          _CompactSwitchRow(
+            label: 'Accent artist name',
+            value: tile.accentArtist,
+            onChanged: (v) => _patchConfig(<String, dynamic>{
+              'accentArtist': v ? true : null,
+            }),
+          ),
+          _CompactSwitchRow(
+            label: 'Show inline audio specs',
+            value: tile.showInlineSpecs,
+            onChanged: (v) => _patchConfig(<String, dynamic>{
+              'showInlineSpecs': v ? true : null,
+            }),
+          ),
+          _CompactSwitchRow(
+            label: 'Show trailing actions',
+            subtitle: 'Favorite & menu buttons alongside title',
+            value: tile.showTrailingActions,
+            onChanged: (v) => _patchConfig(<String, dynamic>{
+              'showTrailingActions': v ? true : null,
+            }),
+          ),
+          const SizedBox(height: 8),
+          Text('Header subtitle', style: TextStyle(fontSize: 11, color: c.dim)),
+          const SizedBox(height: 5),
+          Wrap(
+            spacing: 6,
+            runSpacing: 6,
+            children: [
+              for (final preset in const [
+                ('', 'None'),
+                ('NOW PLAYING', 'Now Playing'),
+                ('PLAYING FROM ALBUM', 'From Album'),
+              ])
+                ChoiceChip(
+                  label: Text(preset.$2, style: const TextStyle(fontSize: 11)),
+                  visualDensity: VisualDensity.compact,
+                  selected: tile.headerSubtitle == preset.$1,
+                  onSelected: (_) {
+                    AppHaptics.selection();
+                    _headerSubtitleController.text = preset.$1;
+                    _patchConfig(<String, dynamic>{
+                      'headerSubtitle': preset.$1.isEmpty ? null : preset.$1,
+                    });
+                  },
+                ),
+            ],
+          ),
+          const SizedBox(height: 6),
+          TextField(
+            controller: _headerSubtitleController,
+            style: TextStyle(fontSize: 12, color: c.text),
+            decoration: InputDecoration(
+              labelText: 'Custom subtitle (optional)',
+              hintText: 'e.g. NOW PLAYING',
+              isDense: true,
+              filled: true,
+              fillColor: c.bg,
+              border: OutlineInputBorder(borderSide: BorderSide(color: c.line)),
+            ),
+            onChanged: (val) {
+              final trimmed = val.trim();
+              _patchConfig(<String, dynamic>{
+                'headerSubtitle': trimmed.isEmpty ? null : trimmed,
+              });
+            },
+          ),
+        ],
+
+        if (tile.type == WorkspaceModuleType.seekbar) ...[
+          const SizedBox(height: 12),
+          const _SectionLabel('Seekbar'),
+          const SizedBox(height: 6),
+          Text('Style', style: TextStyle(fontSize: 11, color: c.dim)),
+          const SizedBox(height: 5),
+          Wrap(
+            spacing: 6,
+            runSpacing: 6,
+            children: [
+              for (final opt in const [
+                ('slider', 'Slider'),
+                ('thick_pill', 'Thick Pill'),
+                ('waveform', 'Waveform'),
+                ('minimal_line', 'Minimal Line'),
+              ])
+                ChoiceChip(
+                  key: Key('tile-seekbar-style-${opt.$1}'),
+                  label: Text(opt.$2, style: const TextStyle(fontSize: 11)),
+                  visualDensity: VisualDensity.compact,
+                  selected: tile.seekbarStyle == opt.$1,
+                  onSelected: (_) {
+                    AppHaptics.selection();
+                    _patchConfig(<String, dynamic>{
+                      'seekbarStyle': opt.$1 == 'slider' ? null : opt.$1,
+                    });
+                  },
+                ),
+            ],
+          ),
+          const SizedBox(height: 8),
+          Text(
+            'Timestamp position',
+            style: TextStyle(fontSize: 11, color: c.dim),
+          ),
+          const SizedBox(height: 5),
+          Wrap(
+            spacing: 6,
+            runSpacing: 6,
+            children: [
+              for (final opt in const [
+                ('below', 'Below'),
+                ('inline', 'Inline'),
+                ('above', 'Above'),
+                ('hidden', 'Hidden'),
+              ])
+                ChoiceChip(
+                  key: Key('tile-seekbar-ts-${opt.$1}'),
+                  label: Text(opt.$2, style: const TextStyle(fontSize: 11)),
+                  visualDensity: VisualDensity.compact,
+                  selected: tile.timestampPosition == opt.$1,
+                  onSelected: (_) {
+                    AppHaptics.selection();
+                    _patchConfig(<String, dynamic>{
+                      'timestampPosition': opt.$1 == 'below' ? null : opt.$1,
+                    });
+                  },
+                ),
+            ],
+          ),
+          const SizedBox(height: 4),
+          _CompactSwitchRow(
+            label: 'Show remaining time',
+            subtitle: 'Display countdown (-mm:ss) instead of total duration',
+            value: tile.showRemainingTime,
+            onChanged: (v) => _patchConfig(<String, dynamic>{
+              'showRemainingTime': v ? true : null,
+            }),
+          ),
+        ],
+
+        if (tile.type == WorkspaceModuleType.playbackButtons) ...[
+          const SizedBox(height: 12),
+          const _SectionLabel('Playback Buttons'),
+          const SizedBox(height: 6),
+          Text('Button set', style: TextStyle(fontSize: 11, color: c.dim)),
+          const SizedBox(height: 5),
+          Wrap(
+            spacing: 6,
+            runSpacing: 6,
+            children: [
+              for (final opt in const [
+                ('play_only', 'Play Only'),
+                ('prev_play_next', 'Prev / Play / Next'),
+                ('full_5', 'Full 5'),
+                ('with_skip15', 'Skip 15s'),
+              ])
+                ChoiceChip(
+                  key: Key('tile-pb-set-${opt.$1}'),
+                  label: Text(opt.$2, style: const TextStyle(fontSize: 11)),
+                  visualDensity: VisualDensity.compact,
+                  selected: tile.buttonSet == opt.$1,
+                  onSelected: (_) {
+                    AppHaptics.selection();
+                    _patchConfig(<String, dynamic>{
+                      'buttonSet': opt.$1 == 'full_5' ? null : opt.$1,
+                    });
+                  },
+                ),
+            ],
+          ),
+          const SizedBox(height: 8),
+          Text(
+            'Play button style',
+            style: TextStyle(fontSize: 11, color: c.dim),
+          ),
+          const SizedBox(height: 5),
+          Wrap(
+            spacing: 6,
+            runSpacing: 6,
+            children: [
+              for (final opt in const [
+                ('filled_circle', 'Filled Circle'),
+                ('white_circle', 'White Circle'),
+                ('squircle', 'Squircle'),
+                ('plain_icon', 'Plain Icon'),
+                ('outlined', 'Outlined'),
+              ])
+                ChoiceChip(
+                  key: Key('tile-pb-style-${opt.$1}'),
+                  label: Text(opt.$2, style: const TextStyle(fontSize: 11)),
+                  visualDensity: VisualDensity.compact,
+                  selected: tile.playButtonStyle == opt.$1,
+                  onSelected: (_) {
+                    AppHaptics.selection();
+                    _patchConfig(<String, dynamic>{
+                      'playButtonStyle':
+                          opt.$1 == 'filled_circle' ? null : opt.$1,
+                    });
+                  },
+                ),
+            ],
+          ),
+          const SizedBox(height: 8),
+          Text('Spacing', style: TextStyle(fontSize: 11, color: c.dim)),
+          const SizedBox(height: 5),
+          Wrap(
+            spacing: 6,
+            runSpacing: 6,
+            children: [
+              for (final opt in const [
+                ('spread', 'Spread'),
+                ('clustered', 'Clustered'),
+              ])
+                ChoiceChip(
+                  label: Text(opt.$2, style: const TextStyle(fontSize: 11)),
+                  visualDensity: VisualDensity.compact,
+                  selected: tile.buttonSpacing == opt.$1,
+                  onSelected: (_) {
+                    AppHaptics.selection();
+                    _patchConfig(<String, dynamic>{
+                      'buttonSpacing': opt.$1 == 'spread' ? null : opt.$1,
+                    });
+                  },
+                ),
+            ],
+          ),
+          const SizedBox(height: 6),
+          _CompactSliderRow(
+            sliderKey: const Key('tile-pb-scale-slider'),
+            label: 'Button scale',
+            valueLabel: '${tile.buttonScale.toStringAsFixed(2)}×',
+            value: tile.buttonScale.clamp(0.7, 1.5),
+            min: 0.7,
+            max: 1.5,
+            divisions: 16,
+            onChanged: (v) => _patchConfig(<String, dynamic>{
+              'buttonScale': (v - 1.0).abs() < 0.01
+                  ? null
+                  : double.parse(v.toStringAsFixed(2)),
+            }),
+          ),
+        ],
+
+        if (tile.type == WorkspaceModuleType.volumeSlider) ...[
+          const SizedBox(height: 12),
+          const _SectionLabel('Volume Slider'),
+          const SizedBox(height: 6),
+          Text('Orientation', style: TextStyle(fontSize: 11, color: c.dim)),
+          const SizedBox(height: 5),
+          Wrap(
+            spacing: 6,
+            runSpacing: 6,
+            children: [
+              for (final opt in const [
+                ('horizontal', 'Horizontal'),
+                ('vertical', 'Vertical'),
+              ])
+                ChoiceChip(
+                  label: Text(opt.$2, style: const TextStyle(fontSize: 11)),
+                  visualDensity: VisualDensity.compact,
+                  selected: tile.volumeOrientation == opt.$1,
+                  onSelected: (_) {
+                    AppHaptics.selection();
+                    _patchConfig(<String, dynamic>{
+                      'volumeOrientation':
+                          opt.$1 == 'horizontal' ? null : opt.$1,
+                    });
+                  },
+                ),
+            ],
+          ),
+          const SizedBox(height: 8),
+          Text('Style', style: TextStyle(fontSize: 11, color: c.dim)),
+          const SizedBox(height: 5),
+          Wrap(
+            spacing: 6,
+            runSpacing: 6,
+            children: [
+              for (final opt in const [
+                ('slider', 'Slider'),
+                ('thick_pill', 'Thick Pill'),
+                ('compact', 'Compact'),
+              ])
+                ChoiceChip(
+                  label: Text(opt.$2, style: const TextStyle(fontSize: 11)),
+                  visualDensity: VisualDensity.compact,
+                  selected: tile.volumeStyle == opt.$1,
+                  onSelected: (_) {
+                    AppHaptics.selection();
+                    _patchConfig(<String, dynamic>{
+                      'volumeStyle': opt.$1 == 'slider' ? null : opt.$1,
+                    });
+                  },
+                ),
+            ],
+          ),
+          const SizedBox(height: 4),
+          _CompactSwitchRow(
+            label: 'Show volume icons',
+            value: tile.showVolumeIcons,
+            onChanged: (v) => _patchConfig(<String, dynamic>{
+              'showVolumeIcons': v ? null : false,
+            }),
+          ),
+        ],
+
+        if (tile.type == WorkspaceModuleType.transport) ...[
+          const SizedBox(height: 12),
+          const _SectionLabel('Transport Overrides'),
+          const SizedBox(height: 6),
+          _TriStateChips(
+            label: 'Show Seekbar',
+            value: tile.transportShowScrubber,
+            onChanged: (v) =>
+                _patchConfig(<String, dynamic>{'showScrubber': v}),
+          ),
+          const SizedBox(height: 8),
+          _TriStateChips(
+            label: 'Show Volume',
+            value: tile.transportShowVolume,
+            onChanged: (v) => _patchConfig(<String, dynamic>{'showVolume': v}),
+          ),
+          const SizedBox(height: 8),
+          _TriStateChips(
+            label: 'Show Shuffle / Repeat',
+            value: tile.transportShowShuffleRepeat,
+            onChanged: (v) =>
+                _patchConfig(<String, dynamic>{'showShuffleRepeat': v}),
+          ),
+          const SizedBox(height: 8),
+          Text(
+            'Timestamp position',
+            style: TextStyle(fontSize: 11, color: c.dim),
+          ),
+          const SizedBox(height: 5),
+          Wrap(
+            spacing: 6,
+            runSpacing: 6,
+            children: [
+              for (final opt in const [
+                ('below', 'Below'),
+                ('inline', 'Inline'),
+                ('above', 'Above'),
+                ('hidden', 'Hidden'),
+              ])
+                ChoiceChip(
+                  label: Text(opt.$2, style: const TextStyle(fontSize: 11)),
+                  visualDensity: VisualDensity.compact,
+                  selected: tile.timestampPosition == opt.$1,
+                  onSelected: (_) {
+                    AppHaptics.selection();
+                    _patchConfig(<String, dynamic>{
+                      'timestampPosition': opt.$1 == 'below' ? null : opt.$1,
+                    });
+                  },
+                ),
+            ],
+          ),
+          const SizedBox(height: 8),
+          Text(
+            'Play button style',
+            style: TextStyle(fontSize: 11, color: c.dim),
+          ),
+          const SizedBox(height: 5),
+          Wrap(
+            spacing: 6,
+            runSpacing: 6,
+            children: [
+              for (final opt in const [
+                ('filled_circle', 'Filled Circle'),
+                ('white_circle', 'White Circle'),
+                ('squircle', 'Squircle'),
+                ('plain_icon', 'Plain Icon'),
+                ('outlined', 'Outlined'),
+              ])
+                ChoiceChip(
+                  label: Text(opt.$2, style: const TextStyle(fontSize: 11)),
+                  visualDensity: VisualDensity.compact,
+                  selected: tile.playButtonStyle == opt.$1,
+                  onSelected: (_) {
+                    AppHaptics.selection();
+                    _patchConfig(<String, dynamic>{
+                      'playButtonStyle':
+                          opt.$1 == 'filled_circle' ? null : opt.$1,
+                    });
+                  },
+                ),
+            ],
+          ),
+        ],
+
+        if (tile.type == WorkspaceModuleType.actionBar) ...[
+          const SizedBox(height: 12),
+          const _SectionLabel('Action Bar'),
+          const SizedBox(height: 6),
+          Text('Style', style: TextStyle(fontSize: 11, color: c.dim)),
+          const SizedBox(height: 5),
+          Wrap(
+            spacing: 6,
+            runSpacing: 6,
+            children: [
+              for (final opt in const [
+                ('icon_only', 'Icons'),
+                ('icon_with_label', 'Icon + Label'),
+                ('pills', 'Pills'),
+                ('segmented', 'Segmented'),
+              ])
+                ChoiceChip(
+                  key: Key('tile-actionbar-style-${opt.$1}'),
+                  label: Text(opt.$2, style: const TextStyle(fontSize: 11)),
+                  visualDensity: VisualDensity.compact,
+                  selected: tile.actionBarStyle == opt.$1,
+                  onSelected: (_) {
+                    AppHaptics.selection();
+                    _patchConfig(<String, dynamic>{
+                      'actionBarStyle': opt.$1 == 'icon_only' ? null : opt.$1,
+                    });
+                  },
+                ),
+            ],
+          ),
+          const SizedBox(height: 8),
+          Text('Direction', style: TextStyle(fontSize: 11, color: c.dim)),
+          const SizedBox(height: 5),
+          Wrap(
+            spacing: 6,
+            runSpacing: 6,
+            children: [
+              for (final opt in const [
+                ('horizontal', 'Horizontal'),
+                ('vertical', 'Vertical'),
+              ])
+                ChoiceChip(
+                  label: Text(opt.$2, style: const TextStyle(fontSize: 11)),
+                  visualDensity: VisualDensity.compact,
+                  selected: tile.actionBarAxis == opt.$1,
+                  onSelected: (_) {
+                    AppHaptics.selection();
+                    _patchConfig(<String, dynamic>{
+                      'actionBarAxis': opt.$1 == 'horizontal' ? null : opt.$1,
+                    });
+                  },
+                ),
+            ],
+          ),
+          const SizedBox(height: 10),
+          Builder(
+            builder: (context) {
+              final items = List<String>.of(tile.actionItems);
+              final iconOverrides = Map<String, String>.of(
+                tile.actionIconOverrides,
+              );
+              return Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Row(
+                    children: [
+                      const _SectionLabel('Action Items'),
+                      const Spacer(),
+                      Text(
+                        '${items.length}',
+                        style: TextStyle(
+                          fontSize: 10,
+                          fontFeatures: const [FontFeature.tabularFigures()],
+                          color: c.dim,
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 6),
+                  for (var i = 0; i < items.length; i++) ...[
+                    Container(
+                      margin: const EdgeInsets.only(bottom: 5),
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 6,
+                        vertical: 4,
+                      ),
+                      decoration: BoxDecoration(
+                        color: c.bg,
+                        borderRadius: BorderRadius.circular(AppTokens.radiusSm),
+                        border: Border.all(
+                          color: _editingActionIconIndex == i
+                              ? c.accent
+                              : c.line,
+                        ),
+                      ),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          Row(
+                            children: [
+                              InkWell(
+                                borderRadius: BorderRadius.circular(4),
+                                onTap: () {
+                                  AppHaptics.selection();
+                                  setState(() {
+                                    _editingActionIconIndex =
+                                        _editingActionIconIndex == i ? null : i;
+                                  });
+                                },
+                                child: Tooltip(
+                                  message: 'Customize icon',
+                                  child: Container(
+                                    width: 24,
+                                    height: 24,
+                                    decoration: BoxDecoration(
+                                      color: c.elevated,
+                                      borderRadius: BorderRadius.circular(4),
+                                      border: Border.all(
+                                        color:
+                                            iconOverrides.containsKey(items[i])
+                                            ? c.accent
+                                            : c.line,
+                                      ),
+                                    ),
+                                    alignment: Alignment.center,
+                                    child: Icon(
+                                      workspaceIconForKey(
+                                            iconOverrides[items[i]],
+                                          ) ??
+                                          _defaultIconForAction(items[i]),
+                                      size: 13,
+                                      color: c.text,
+                                    ),
+                                  ),
+                                ),
+                              ),
+                              const SizedBox(width: 8),
+                              Expanded(
+                                child: Text(
+                                  WorkspaceActionId.fromId(items[i])?.label ??
+                                      items[i],
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(
+                                    fontSize: 11.5,
+                                    fontWeight: FontWeight.w500,
+                                    color: c.text,
+                                  ),
+                                ),
+                              ),
+                              _LayerIconButton(
+                                icon: LucideIcons.chevronUp,
+                                tooltip: 'Move up',
+                                onTap: () {
+                                  if (i == 0) return;
+                                  final next = List<String>.of(items);
+                                  final moved = next.removeAt(i);
+                                  next.insert(i - 1, moved);
+                                  if (_editingActionIconIndex == i) {
+                                    _editingActionIconIndex = i - 1;
+                                  }
+                                  _patchConfig(<String, dynamic>{
+                                    'actionItems': next,
+                                  });
+                                },
+                              ),
+                              _LayerIconButton(
+                                icon: LucideIcons.chevronDown,
+                                tooltip: 'Move down',
+                                onTap: () {
+                                  if (i >= items.length - 1) return;
+                                  final next = List<String>.of(items);
+                                  final moved = next.removeAt(i);
+                                  next.insert(i + 1, moved);
+                                  if (_editingActionIconIndex == i) {
+                                    _editingActionIconIndex = i + 1;
+                                  }
+                                  _patchConfig(<String, dynamic>{
+                                    'actionItems': next,
+                                  });
+                                },
+                              ),
+                              if (items.length > 1)
+                                _LayerIconButton(
+                                  icon: LucideIcons.x,
+                                  tooltip: 'Remove action',
+                                  onTap: () {
+                                    final next = List<String>.of(items)
+                                      ..removeAt(i);
+                                    if (_editingActionIconIndex == i) {
+                                      setState(
+                                        () => _editingActionIconIndex = null,
+                                      );
+                                    }
+                                    _patchConfig(<String, dynamic>{
+                                      'actionItems': next,
+                                    });
+                                  },
+                                ),
+                            ],
+                          ),
+                          if (_editingActionIconIndex == i) ...[
+                            const SizedBox(height: 6),
+                            Divider(height: 1, color: c.line),
+                            const SizedBox(height: 6),
+                            _CustomIconPickerGrid(
+                              selectedKey: iconOverrides[items[i]],
+                              allowAuto: true,
+                              onSelected: (iconKey) {
+                                final nextOverrides = Map<String, String>.of(
+                                  iconOverrides,
+                                );
+                                if (iconKey == null) {
+                                  nextOverrides.remove(items[i]);
+                                } else {
+                                  nextOverrides[items[i]] = iconKey;
+                                }
+                                _patchConfig(<String, dynamic>{
+                                  'actionIconOverrides': nextOverrides.isEmpty
+                                      ? null
+                                      : nextOverrides,
+                                });
+                              },
+                            ),
+                          ],
+                        ],
+                      ),
+                    ),
+                  ],
+                  const SizedBox(height: 4),
+                  OutlinedButton.icon(
+                    key: const Key('tile-actionbar-add-btn'),
+                    style: OutlinedButton.styleFrom(
+                      visualDensity: VisualDensity.compact,
+                      side: BorderSide(color: c.line),
+                      foregroundColor: c.text,
+                    ),
+                    onPressed: () {
+                      AppHaptics.selection();
+                      setState(
+                        () => _showAddActionPicker = !_showAddActionPicker,
+                      );
+                    },
+                    icon: Icon(
+                      _showAddActionPicker ? LucideIcons.x : LucideIcons.plus,
+                      size: 13,
+                    ),
+                    label: Text(
+                      _showAddActionPicker ? 'Close picker' : 'Add Action',
+                      style: const TextStyle(fontSize: 11.5),
+                    ),
+                  ),
+                  if (_showAddActionPicker) ...[
+                    const SizedBox(height: 6),
+                    Container(
+                      padding: const EdgeInsets.all(6),
+                      decoration: BoxDecoration(
+                        color: c.bg,
+                        borderRadius: BorderRadius.circular(AppTokens.radiusSm),
+                        border: Border.all(color: c.line),
+                      ),
+                      child: Wrap(
+                        spacing: 5,
+                        runSpacing: 5,
+                        children: [
+                          for (final id in kWorkspaceActionIds)
+                            ActionChip(
+                              avatar: Icon(
+                                _defaultIconForAction(id),
+                                size: 12,
+                                color: c.accent,
+                              ),
+                              label: Text(
+                                WorkspaceActionId.fromId(id)?.label ?? id,
+                                style: const TextStyle(fontSize: 10.5),
+                              ),
+                              visualDensity: VisualDensity.compact,
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 4,
+                              ),
+                              onPressed: () {
+                                AppHaptics.selection();
+                                final next = <String>[...items, id];
+                                _patchConfig(<String, dynamic>{
+                                  'actionItems': next,
+                                });
+                                setState(() => _showAddActionPicker = false);
+                              },
+                            ),
+                        ],
+                      ),
+                    ),
+                  ],
+                ],
+              );
+            },
+          ),
+        ],
+
+        if (tile.type == WorkspaceModuleType.actionButton) ...[
+          const SizedBox(height: 12),
+          const _SectionLabel('Single Button'),
+          const SizedBox(height: 6),
+          DropdownButtonFormField<String>(
+            key: ValueKey('action_id_${tile.id}_${tile.actionId}'),
+            initialValue: kWorkspaceActionIds.contains(tile.actionId)
+                ? tile.actionId
+                : kWorkspaceActionIds.first,
+            isExpanded: true,
+            dropdownColor: c.elevated,
+            style: TextStyle(fontSize: 12, color: c.text),
+            decoration: InputDecoration(
+              labelText: 'Action',
+              isDense: true,
+              filled: true,
+              fillColor: c.bg,
+              border: OutlineInputBorder(borderSide: BorderSide(color: c.line)),
+            ),
+            items: [
+              for (final id in kWorkspaceActionIds)
+                DropdownMenuItem<String>(
+                  value: id,
+                  child: Row(
+                    children: [
+                      Icon(_defaultIconForAction(id), size: 13, color: c.dim),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: Text(
+                          WorkspaceActionId.fromId(id)?.label ?? id,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+            ],
+            onChanged: (v) {
+              if (v != null) {
+                _patchConfig(<String, dynamic>{
+                  'actionId': v == 'favorite' ? null : v,
+                });
+              }
+            },
+          ),
+          if (tile.actionId == 'layoutSwitch' &&
+              validSwitchTargets.isNotEmpty) ...[
+            const SizedBox(height: 8),
+            DropdownButtonFormField<String>(
+              key: ValueKey(
+                'action_target_${tile.id}_${bucket.id}_${currentBucketLayout.aspectLabel(bucket)}_$dropdownTarget',
+              ),
+              initialValue: dropdownTarget,
+              isExpanded: true,
+              dropdownColor: c.elevated,
+              style: TextStyle(fontSize: 12, color: c.text),
+              decoration: InputDecoration(
+                labelText: 'Target layout',
+                isDense: true,
+                filled: true,
+                fillColor: c.bg,
+                border: OutlineInputBorder(
+                  borderSide: BorderSide(color: c.line),
+                ),
+              ),
+              items: [
+                for (final saved in matchingSaved)
+                  DropdownMenuItem<String>(
+                    value: saved.id,
+                    child: Text(
+                      saved.name,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: isSubLayoutName(saved.name)
+                          ? TextStyle(color: c.dim)
+                          : null,
+                    ),
+                  ),
+                for (final id in matchingBuiltIns)
+                  DropdownMenuItem<String>(
+                    value: id,
+                    child: Text(playerLayoutLabel(id)),
+                  ),
+              ],
+              onChanged: (v) {
+                if (v != null) {
+                  _patchConfig(<String, dynamic>{'targetLayout': v});
+                }
+              },
+            ),
+          ],
+          const SizedBox(height: 8),
+          Text('Button style', style: TextStyle(fontSize: 11, color: c.dim)),
+          const SizedBox(height: 5),
+          Wrap(
+            spacing: 6,
+            runSpacing: 6,
+            children: [
+              for (final opt in const [
+                ('icon_only', 'Icon Only'),
+                ('filled_circle', 'Filled Circle'),
+                ('white_circle', 'White Circle'),
+                ('squircle', 'Squircle'),
+                ('pill', 'Pill'),
+                ('outlined', 'Outlined'),
+              ])
+                ChoiceChip(
+                  key: Key('tile-actionbtn-style-${opt.$1}'),
+                  label: Text(opt.$2, style: const TextStyle(fontSize: 11)),
+                  visualDensity: VisualDensity.compact,
+                  selected: tile.actionButtonStyle == opt.$1,
+                  onSelected: (_) {
+                    AppHaptics.selection();
+                    _patchConfig(<String, dynamic>{
+                      'actionButtonStyle':
+                          opt.$1 == 'icon_only' ? null : opt.$1,
+                    });
+                  },
+                ),
+            ],
+          ),
+          const SizedBox(height: 10),
+          const _SectionLabel('Custom Icon'),
+          const SizedBox(height: 6),
+          _CustomIconPickerGrid(
+            selectedKey: tile.customIcon,
+            allowAuto: true,
+            onSelected: (iconKey) => _patchConfig(<String, dynamic>{
+              'customIcon': iconKey,
+              'buttonIcon': null,
+            }),
+          ),
+          const SizedBox(height: 10),
+          TextField(
+            controller: _buttonLabelController,
+            style: TextStyle(fontSize: 12, color: c.text),
+            decoration: InputDecoration(
+              labelText: 'Button label (optional)',
+              hintText:
+                  WorkspaceActionId.fromId(tile.actionId)?.label ??
+                  tile.actionId,
+              isDense: true,
+              filled: true,
+              fillColor: c.bg,
+              border: OutlineInputBorder(borderSide: BorderSide(color: c.line)),
+            ),
+            onChanged: (val) {
+              final trimmed = val.trim();
+              _patchConfig(<String, dynamic>{
+                'buttonLabel': trimmed.isEmpty ? null : trimmed,
+              });
+            },
+          ),
+        ],
+
+        if (tile.type == WorkspaceModuleType.audioSpecs) ...[
+          const SizedBox(height: 12),
+          const _SectionLabel('Audio Specs'),
+          const SizedBox(height: 6),
+          Text('Display style', style: TextStyle(fontSize: 11, color: c.dim)),
+          const SizedBox(height: 5),
+          Wrap(
+            spacing: 6,
+            runSpacing: 6,
+            children: [
+              for (final opt in const [
+                ('auto', 'Auto'),
+                ('inline_line', 'Inline Line'),
+                ('badge_pill', 'Badge Pill'),
+                ('pills', 'Pills'),
+                ('table', 'Table'),
+              ])
+                ChoiceChip(
+                  key: Key('tile-specs-style-${opt.$1}'),
+                  label: Text(opt.$2, style: const TextStyle(fontSize: 11)),
+                  visualDensity: VisualDensity.compact,
+                  selected: tile.specsStyle == opt.$1,
+                  onSelected: (_) {
+                    AppHaptics.selection();
+                    _patchConfig(<String, dynamic>{
+                      'specsStyle': opt.$1 == 'auto' ? null : opt.$1,
+                    });
+                  },
+                ),
+            ],
+          ),
+        ],
+
+        if (tile.type == WorkspaceModuleType.spacer) ...[
+          const SizedBox(height: 12),
+          const _SectionLabel('Spacer / Backdrop'),
+          const SizedBox(height: 6),
+          Wrap(
+            spacing: 6,
+            runSpacing: 6,
+            children: [
+              for (final opt in const [
+                ('empty', 'Empty'),
+                ('divider_h', 'Horizontal Divider'),
+                ('divider_v', 'Vertical Divider'),
+                ('glass_card', 'Glass Card'),
+              ])
+                ChoiceChip(
+                  key: Key('tile-spacer-style-${opt.$1}'),
+                  label: Text(opt.$2, style: const TextStyle(fontSize: 11)),
+                  visualDensity: VisualDensity.compact,
+                  selected: tile.spacerStyle == opt.$1,
+                  onSelected: (_) {
+                    AppHaptics.selection();
+                    _patchConfig(<String, dynamic>{
+                      'spacerStyle': opt.$1 == 'empty' ? null : opt.$1,
+                    });
+                  },
+                ),
+            ],
+          ),
+        ],
+
+        if (tile.type == WorkspaceModuleType.clock) ...[
+          const SizedBox(height: 12),
+          const _SectionLabel('Ambient Clock'),
+          const SizedBox(height: 4),
+          _CompactSwitchRow(
+            key: const Key('tile-clock-24h-switch'),
+            label: '24-hour format',
+            value: tile.clock24h,
+            onChanged: (v) =>
+                _patchConfig(<String, dynamic>{'clock24h': v ? true : null}),
+          ),
+          _CompactSwitchRow(
+            key: const Key('tile-clock-date-switch'),
+            label: 'Show date',
+            value: tile.clockShowDate,
+            onChanged: (v) => _patchConfig(<String, dynamic>{
+              'clockShowDate': v ? true : null,
+            }),
+          ),
         ],
 
         if (tile.type == WorkspaceModuleType.lyrics) ...[
           const SizedBox(height: 12),
-          _SectionLabel('Lyrics'),
+          const _SectionLabel('Lyrics'),
           const SizedBox(height: 6),
           Text(
             'Display style',
@@ -1009,7 +2406,7 @@ class _LayoutTileInspectorContentState
             },
           ),
           const SizedBox(height: 8),
-          _SectionLabel('Alignment'),
+          const _SectionLabel('Alignment'),
           const SizedBox(height: 6),
           Wrap(
             spacing: 6,
@@ -1074,7 +2471,7 @@ class _LayoutTileInspectorContentState
                 _patchConfig(<String, dynamic>{'lyricsOnly': v ? true : null}),
           ),
           const SizedBox(height: 6),
-          _SectionLabel('On tap'),
+          const _SectionLabel('On tap'),
           const SizedBox(height: 6),
           Wrap(
             spacing: 6,
@@ -1098,6 +2495,60 @@ class _LayoutTileInspectorContentState
                 ),
             ],
           ),
+          if (lyricsTapAction == 'open_lyrics' &&
+              validSwitchTargets.isNotEmpty) ...[
+            const SizedBox(height: 8),
+            DropdownButtonFormField<String>(
+              key: ValueKey(
+                'lyrics_tap_target_${tile.id}_${tile.lyricsTapTarget ?? ''}',
+              ),
+              initialValue:
+                  tile.lyricsTapTarget != null &&
+                      validSwitchTargets.contains(tile.lyricsTapTarget)
+                  ? tile.lyricsTapTarget!
+                  : '',
+              isExpanded: true,
+              dropdownColor: c.elevated,
+              style: TextStyle(fontSize: 12, color: c.text),
+              decoration: InputDecoration(
+                labelText: 'Full lyrics layout target',
+                isDense: true,
+                filled: true,
+                fillColor: c.bg,
+                border: OutlineInputBorder(
+                  borderSide: BorderSide(color: c.line),
+                ),
+              ),
+              items: [
+                const DropdownMenuItem<String>(
+                  value: '',
+                  child: Text('Auto (Default _Lyrics)'),
+                ),
+                for (final saved in matchingSaved)
+                  DropdownMenuItem<String>(
+                    value: saved.id,
+                    child: Text(
+                      saved.name,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: isSubLayoutName(saved.name)
+                          ? TextStyle(color: c.dim)
+                          : null,
+                    ),
+                  ),
+                for (final id in matchingBuiltIns)
+                  DropdownMenuItem<String>(
+                    value: id,
+                    child: Text(playerLayoutLabel(id)),
+                  ),
+              ],
+              onChanged: (v) {
+                _patchConfig(<String, dynamic>{
+                  'lyricsTapTarget': (v == null || v.isEmpty) ? null : v,
+                });
+              },
+            ),
+          ],
         ],
 
         if (tile.type == WorkspaceModuleType.visualizer) ...[
@@ -1107,14 +2558,17 @@ class _LayoutTileInspectorContentState
           Builder(
             builder: (context) {
               final vis = tile.visualizerConfig;
+              final activeVisStyle = tile.config['style'] is String
+                  ? (tile.config['style'] as String).trim().toLowerCase()
+                  : vis.style;
               final barStopIndex = nearestVisualizerBarCountStopIndex(
                 vis.barCount,
               );
               final smoothingPct = (vis.smoothing * 100).round();
               final isBarStyle =
-                  vis.style == kVisualizerStyleBars ||
-                  vis.style == kVisualizerStyleLed ||
-                  vis.style == kVisualizerStyleMirrored;
+                  activeVisStyle == kVisualizerStyleBars ||
+                  activeVisStyle == kVisualizerStyleLed ||
+                  activeVisStyle == kVisualizerStyleMirrored;
               final gapVal = vis.barGap;
               final gapLabel =
                   '${gapVal.toStringAsFixed((gapVal - gapVal.roundToDouble()).abs() < 0.05 ? 0 : 1)} px';
@@ -1137,6 +2591,8 @@ class _LayoutTileInspectorContentState
                         (kVisualizerStyleLed, 'LED'),
                         (kVisualizerStyleMirrored, 'Mirrored'),
                         (kVisualizerStyleLine, 'Line'),
+                        ('radial', 'Radial'),
+                        ('waveform', 'Waveform'),
                       ])
                         ChoiceChip(
                           key: Key('tile-vis-style-${opt.$1}'),
@@ -1145,7 +2601,7 @@ class _LayoutTileInspectorContentState
                             style: const TextStyle(fontSize: 11),
                           ),
                           visualDensity: VisualDensity.compact,
-                          selected: vis.style == opt.$1,
+                          selected: activeVisStyle == opt.$1,
                           onSelected: (_) {
                             AppHaptics.selection();
                             _patchConfig(<String, dynamic>{'style': opt.$1});
@@ -1272,7 +2728,7 @@ class _LayoutTileInspectorContentState
 
         if (tile.type == WorkspaceModuleType.layoutSwitch) ...[
           const SizedBox(height: 12),
-          _SectionLabel('Button Action'),
+          const _SectionLabel('Button Action'),
           const SizedBox(height: 6),
           Wrap(
             spacing: 6,
@@ -1390,7 +2846,7 @@ class _LayoutTileInspectorContentState
               style: TextStyle(fontSize: 10.5, color: c.dim),
             ),
           ] else ...[
-            _SectionLabel('Back Steps'),
+            const _SectionLabel('Back Steps'),
             const SizedBox(height: 6),
             Wrap(
               spacing: 6,
@@ -1418,29 +2874,45 @@ class _LayoutTileInspectorContentState
             ),
           ],
           const SizedBox(height: 10),
-          _SectionLabel('Button Icon'),
+          const _SectionLabel('Button Style'),
           const SizedBox(height: 6),
           Wrap(
             spacing: 6,
             runSpacing: 6,
             children: [
-              for (final entry in kLayoutButtonIcons.entries)
+              for (final opt in const [
+                ('pill', 'Pill'),
+                ('icon_only', 'Icon Only'),
+                ('text_tab', 'Text Tab'),
+                ('fab', 'FAB'),
+              ])
                 ChoiceChip(
-                  label: Icon(
-                    entry.value,
-                    size: 14,
-                    color: tile.buttonIcon == entry.key ? c.onAccent : c.text,
-                  ),
+                  key: Key('tile-switch-style-${opt.$1}'),
+                  label: Text(opt.$2, style: const TextStyle(fontSize: 11)),
                   visualDensity: VisualDensity.compact,
-                  selected: tile.buttonIcon == entry.key,
+                  selected: tile.switchStyle == opt.$1,
                   onSelected: (_) {
                     AppHaptics.selection();
                     _patchConfig(<String, dynamic>{
-                      'buttonIcon': entry.key == 'layers' ? null : entry.key,
+                      'switchStyle': opt.$1 == 'pill' ? null : opt.$1,
                     });
                   },
                 ),
             ],
+          ),
+          const SizedBox(height: 10),
+          const _SectionLabel('Button Icon'),
+          const SizedBox(height: 6),
+          _CustomIconPickerGrid(
+            selectedKey: tile.customIcon ?? tile.buttonIcon,
+            allowAuto: false,
+            onSelected: (iconKey) {
+              if (iconKey == null) return;
+              _patchConfig(<String, dynamic>{
+                'buttonIcon': iconKey == 'layers' ? null : iconKey,
+                'customIcon': null,
+              });
+            },
           ),
           const SizedBox(height: 10),
           TextField(
@@ -1730,6 +3202,7 @@ class _LayoutStyleInspectorContentState
   late final TextEditingController _surfaceHexCtrl;
   late final TextEditingController _accentHexCtrl;
   late final TextEditingController _fgHexCtrl;
+  late final TextEditingController _drawerBgHexCtrl;
   late final TextEditingController _aspectWCtrl;
   late final TextEditingController _aspectHCtrl;
 
@@ -1745,6 +3218,9 @@ class _LayoutStyleInspectorContentState
     );
     _fgHexCtrl = TextEditingController(
       text: widget.style.foregroundHex ?? '#F8F9FA',
+    );
+    _drawerBgHexCtrl = TextEditingController(
+      text: widget.style.drawerBgHex ?? '#181B24',
     );
     _aspectWCtrl = TextEditingController(
       text: '${widget.bucketLayout.effectiveAspectWidth(widget.bucket)}',
@@ -1777,6 +3253,11 @@ class _LayoutStyleInspectorContentState
         _fgHexCtrl.text.trim() != widget.style.foregroundHex) {
       _fgHexCtrl.text = widget.style.foregroundHex!;
     }
+    if (oldWidget.style.drawerBgHex != widget.style.drawerBgHex &&
+        widget.style.drawerBgHex != null &&
+        _drawerBgHexCtrl.text.trim() != widget.style.drawerBgHex) {
+      _drawerBgHexCtrl.text = widget.style.drawerBgHex!;
+    }
     final oldW = oldWidget.bucketLayout.effectiveAspectWidth(oldWidget.bucket);
     final oldH = oldWidget.bucketLayout.effectiveAspectHeight(oldWidget.bucket);
     final newW = widget.bucketLayout.effectiveAspectWidth(widget.bucket);
@@ -1799,6 +3280,7 @@ class _LayoutStyleInspectorContentState
     _surfaceHexCtrl.dispose();
     _accentHexCtrl.dispose();
     _fgHexCtrl.dispose();
+    _drawerBgHexCtrl.dispose();
     _aspectWCtrl.dispose();
     _aspectHCtrl.dispose();
     super.dispose();
@@ -2159,6 +3641,149 @@ class _LayoutStyleInspectorContentState
           max: 24.0,
           divisions: 12,
           onChanged: (v) => widget.onUpdateStyle(style.copyWith(tileRadius: v)),
+        ),
+
+        // 5b. Player Chrome
+        const SizedBox(height: 16),
+        Divider(height: 1, color: c.line),
+        const SizedBox(height: 12),
+        const _SectionLabel('Player Chrome'),
+        const SizedBox(height: 6),
+        Text('Header Style', style: TextStyle(fontSize: 11, color: c.dim)),
+        const SizedBox(height: 5),
+        Wrap(
+          spacing: 6,
+          runSpacing: 6,
+          children: [
+            for (final mode in WorkspaceHeaderStyle.values)
+              ChoiceChip(
+                key: Key('layout-header-style-${mode.id}'),
+                label: Text(mode.label, style: const TextStyle(fontSize: 11)),
+                visualDensity: VisualDensity.compact,
+                selected: style.headerStyle == mode,
+                onSelected: (_) {
+                  AppHaptics.selection();
+                  widget.onUpdateStyle(style.copyWith(headerStyle: mode));
+                },
+              ),
+          ],
+        ),
+        const SizedBox(height: 8),
+        Text('Bottom Queue Bar', style: TextStyle(fontSize: 11, color: c.dim)),
+        const SizedBox(height: 5),
+        Wrap(
+          spacing: 6,
+          runSpacing: 6,
+          children: [
+            for (final mode in WorkspaceBottomDrawerMode.values)
+              ChoiceChip(
+                key: Key('layout-bottom-drawer-${mode.id}'),
+                label: Text(mode.label, style: const TextStyle(fontSize: 11)),
+                visualDensity: VisualDensity.compact,
+                selected: style.bottomDrawerMode == mode,
+                onSelected: (_) {
+                  AppHaptics.selection();
+                  widget.onUpdateStyle(style.copyWith(bottomDrawerMode: mode));
+                },
+              ),
+          ],
+        ),
+
+        // 5c. Pullout Drawer & Bar Styling
+        const SizedBox(height: 16),
+        Divider(height: 1, color: c.line),
+        const SizedBox(height: 12),
+        const _SectionLabel('Pullout Drawer & Bar Styling'),
+        const SizedBox(height: 6),
+        Text('Drawer Background', style: TextStyle(fontSize: 11, color: c.dim)),
+        const SizedBox(height: 5),
+        Wrap(
+          spacing: 6,
+          runSpacing: 6,
+          children: [
+            for (final mode in WorkspaceDrawerBgMode.values)
+              ChoiceChip(
+                key: Key('layout-drawer-bg-${mode.id}'),
+                label: Text(mode.label, style: const TextStyle(fontSize: 11)),
+                visualDensity: VisualDensity.compact,
+                selected: style.drawerBgMode == mode,
+                onSelected: (_) {
+                  AppHaptics.selection();
+                  if (mode == WorkspaceDrawerBgMode.staticColor) {
+                    final hex =
+                        parseWorkspaceHexColor(_drawerBgHexCtrl.text) != null
+                        ? _drawerBgHexCtrl.text.trim()
+                        : _surfaceSwatches.first;
+                    widget.onUpdateStyle(
+                      style.copyWith(drawerBgMode: mode, drawerBgHex: hex),
+                    );
+                  } else {
+                    widget.onUpdateStyle(style.copyWith(drawerBgMode: mode));
+                  }
+                },
+              ),
+          ],
+        ),
+        if (style.drawerBgMode == WorkspaceDrawerBgMode.staticColor) ...[
+          const SizedBox(height: 8),
+          _StyleColorPickerBlock(
+            swatches: _surfaceSwatches,
+            currentHex: style.drawerBgHex,
+            controller: _drawerBgHexCtrl,
+            onPickHex: (hex) => widget.onUpdateStyle(
+              style.copyWith(
+                drawerBgMode: WorkspaceDrawerBgMode.staticColor,
+                drawerBgHex: hex,
+              ),
+            ),
+          ),
+        ],
+        const SizedBox(height: 10),
+        _TileColorOverrideEditor(
+          fieldKey: const Key('layout-drawer-fg'),
+          label: 'Drawer Text Color',
+          currentHex: style.drawerFgHex,
+          swatches: _fgSwatches,
+          onChanged: (hex) => widget.onUpdateStyle(
+            hex == null
+                ? style.copyWith(clearDrawerFgHex: true)
+                : style.copyWith(drawerFgHex: hex),
+          ),
+        ),
+        const SizedBox(height: 10),
+        _TileColorOverrideEditor(
+          fieldKey: const Key('layout-drawer-accent'),
+          label: 'Drawer Accent Color',
+          currentHex: style.drawerAccentHex,
+          swatches: _accentSwatches,
+          onChanged: (hex) => widget.onUpdateStyle(
+            hex == null
+                ? style.copyWith(clearDrawerAccentHex: true)
+                : style.copyWith(drawerAccentHex: hex),
+          ),
+        ),
+        const SizedBox(height: 8),
+        _CompactSliderRow(
+          sliderKey: const Key('layout-drawer-opacity-slider'),
+          label: 'Drawer Opacity',
+          valueLabel: '${(style.clampedDrawerOpacity * 100).round()}%',
+          value: style.clampedDrawerOpacity,
+          min: WorkspaceStyleConfig.minDrawerOpacity,
+          max: WorkspaceStyleConfig.maxDrawerOpacity,
+          divisions: 16,
+          onChanged: (v) =>
+              widget.onUpdateStyle(style.copyWith(drawerOpacity: v)),
+        ),
+        _CompactSliderRow(
+          sliderKey: const Key('layout-drawer-radius-slider'),
+          label: 'Drawer Corner Radius',
+          valueLabel: '${style.clampedDrawerRadius.round()} px',
+          value: style.clampedDrawerRadius,
+          min: WorkspaceStyleConfig.minDrawerRadius,
+          max: WorkspaceStyleConfig.maxDrawerRadius,
+          divisions: 16,
+          onChanged: (v) =>
+              widget.onUpdateStyle(style.copyWith(drawerRadius: v)),
         ),
 
         // 6. Canvas Aspect Ratio
@@ -2712,3 +4337,308 @@ class _CompactSliderRow extends StatelessWidget {
     );
   }
 }
+
+class _TileColorOverrideEditor extends StatefulWidget {
+  const _TileColorOverrideEditor({
+    required this.fieldKey,
+    required this.label,
+    required this.currentHex,
+    required this.swatches,
+    required this.onChanged,
+  });
+
+  final Key fieldKey;
+  final String label;
+  final String? currentHex;
+  final List<String> swatches;
+  final ValueChanged<String?> onChanged;
+
+  @override
+  State<_TileColorOverrideEditor> createState() =>
+      _TileColorOverrideEditorState();
+}
+
+class _TileColorOverrideEditorState extends State<_TileColorOverrideEditor> {
+  late final TextEditingController _ctrl;
+
+  @override
+  void initState() {
+    super.initState();
+    _ctrl = TextEditingController(text: widget.currentHex ?? '');
+  }
+
+  @override
+  void didUpdateWidget(covariant _TileColorOverrideEditor oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    final nextText = widget.currentHex ?? '';
+    if (oldWidget.currentHex != widget.currentHex &&
+        _ctrl.text.trim() != nextText) {
+      _ctrl.text = nextText;
+    }
+  }
+
+  @override
+  void dispose() {
+    _ctrl.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.colors;
+    final parsed = parseWorkspaceHexColor(widget.currentHex);
+    final hasOverride = widget.currentHex != null && widget.currentHex!.isNotEmpty;
+
+    return Column(
+      key: widget.fieldKey,
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Row(
+          children: [
+            if (parsed != null)
+              Container(
+                width: 11,
+                height: 11,
+                margin: const EdgeInsets.only(right: 6),
+                decoration: BoxDecoration(
+                  color: parsed,
+                  shape: BoxShape.circle,
+                  border: Border.all(color: c.line),
+                ),
+              ),
+            Expanded(
+              child: Text(
+                widget.label,
+                style: TextStyle(fontSize: 11, color: c.dim),
+              ),
+            ),
+            if (hasOverride)
+              InkWell(
+                borderRadius: BorderRadius.circular(4),
+                onTap: () {
+                  AppHaptics.selection();
+                  _ctrl.clear();
+                  widget.onChanged(null);
+                },
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 5,
+                    vertical: 1,
+                  ),
+                  child: Text(
+                    'Auto',
+                    style: TextStyle(
+                      fontSize: 10,
+                      fontWeight: FontWeight.w600,
+                      color: c.accent,
+                    ),
+                  ),
+                ),
+              )
+            else
+              Text('Auto', style: TextStyle(fontSize: 10, color: c.faint)),
+          ],
+        ),
+        const SizedBox(height: 5),
+        Wrap(
+          spacing: 7,
+          runSpacing: 7,
+          children: [
+            for (final hex in widget.swatches)
+              InkWell(
+                borderRadius: BorderRadius.circular(12),
+                onTap: () {
+                  AppHaptics.selection();
+                  _ctrl.text = hex;
+                  widget.onChanged(hex);
+                },
+                child: Container(
+                  width: 22,
+                  height: 22,
+                  decoration: BoxDecoration(
+                    color: parseWorkspaceHexColor(hex),
+                    shape: BoxShape.circle,
+                    border: Border.all(
+                      color:
+                          (widget.currentHex ?? '').toUpperCase() ==
+                              hex.toUpperCase()
+                          ? c.accent
+                          : c.line,
+                      width:
+                          (widget.currentHex ?? '').toUpperCase() ==
+                              hex.toUpperCase()
+                          ? 2
+                          : 1,
+                    ),
+                  ),
+                ),
+              ),
+          ],
+        ),
+        const SizedBox(height: 6),
+        TextField(
+          controller: _ctrl,
+          style: TextStyle(
+            fontSize: 11.5,
+            fontFamily: 'monospace',
+            color: c.text,
+          ),
+          decoration: InputDecoration(
+            hintText: 'Auto (#RRGGBB)',
+            hintStyle: TextStyle(fontSize: 11, color: c.faint),
+            isDense: true,
+            contentPadding: const EdgeInsets.symmetric(
+              horizontal: 8,
+              vertical: 7,
+            ),
+            filled: true,
+            fillColor: c.elevated,
+            border: OutlineInputBorder(borderSide: BorderSide(color: c.line)),
+          ),
+          onChanged: (val) {
+            final trimmed = val.trim();
+            if (trimmed.isEmpty) {
+              widget.onChanged(null);
+            } else if (parseWorkspaceHexColor(trimmed) != null) {
+              widget.onChanged(trimmed);
+            }
+          },
+        ),
+      ],
+    );
+  }
+}
+
+class _CustomIconPickerGrid extends StatelessWidget {
+  const _CustomIconPickerGrid({
+    required this.selectedKey,
+    required this.allowAuto,
+    required this.onSelected,
+  });
+
+  final String? selectedKey;
+  final bool allowAuto;
+  final ValueChanged<String?> onSelected;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.colors;
+    return Wrap(
+      spacing: 5,
+      runSpacing: 5,
+      children: [
+        if (allowAuto)
+          ChoiceChip(
+            label: const Text('Auto', style: TextStyle(fontSize: 10.5)),
+            visualDensity: VisualDensity.compact,
+            padding: const EdgeInsets.symmetric(horizontal: 4),
+            selected: selectedKey == null || selectedKey!.isEmpty,
+            onSelected: (_) {
+              AppHaptics.selection();
+              onSelected(null);
+            },
+          ),
+        for (final entry in kWorkspaceCustomIcons.entries)
+          Tooltip(
+            message: entry.key,
+            child: InkWell(
+              borderRadius: BorderRadius.circular(6),
+              onTap: () {
+                AppHaptics.selection();
+                onSelected(entry.key);
+              },
+              child: Container(
+                width: 30,
+                height: 30,
+                decoration: BoxDecoration(
+                  color: selectedKey == entry.key ? c.accent : c.bg,
+                  borderRadius: BorderRadius.circular(6),
+                  border: Border.all(
+                    color: selectedKey == entry.key ? c.accent : c.line,
+                  ),
+                ),
+                alignment: Alignment.center,
+                child: Icon(
+                  entry.value,
+                  size: 14,
+                  color: selectedKey == entry.key ? c.onAccent : c.text,
+                ),
+              ),
+            ),
+          ),
+      ],
+    );
+  }
+}
+
+class _TriStateChips extends StatelessWidget {
+  const _TriStateChips({
+    required this.label,
+    required this.value,
+    required this.onChanged,
+  });
+
+  final String label;
+  final bool? value;
+  final ValueChanged<bool?> onChanged;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.colors;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(label, style: TextStyle(fontSize: 11, color: c.dim)),
+        const SizedBox(height: 4),
+        Wrap(
+          spacing: 6,
+          runSpacing: 6,
+          children: [
+            for (final opt in const [
+              (null, 'Auto'),
+              (true, 'Show'),
+              (false, 'Hide'),
+            ])
+              ChoiceChip(
+                label: Text(opt.$2, style: const TextStyle(fontSize: 11)),
+                visualDensity: VisualDensity.compact,
+                selected: value == opt.$1,
+                onSelected: (_) {
+                  AppHaptics.selection();
+                  onChanged(opt.$1);
+                },
+              ),
+          ],
+        ),
+      ],
+    );
+  }
+}
+
+IconData _defaultIconForAction(String actionId) => switch (actionId) {
+  'dismiss' => LucideIcons.chevronDown,
+  'playPause' => LucideIcons.play,
+  'previous' => LucideIcons.skipBack,
+  'next' => LucideIcons.skipForward,
+  'shuffle' => LucideIcons.shuffle,
+  'repeat' => LucideIcons.repeat,
+  'skipBack15' => LucideIcons.rotateCcw,
+  'skipForward15' => LucideIcons.rotateCw,
+  'favorite' => LucideIcons.heart,
+  'more' => LucideIcons.ellipsisVertical,
+  'queue' => LucideIcons.listMusic,
+  'lyrics' => LucideIcons.micVocal,
+  'devices' => LucideIcons.monitorSpeaker,
+  'cast' => LucideIcons.cast,
+  'speed' => LucideIcons.gauge,
+  'sleepTimer' => LucideIcons.timer,
+  'quality' => LucideIcons.sparkles,
+  'equalizer' => LucideIcons.slidersVertical,
+  'addToPlaylist' => LucideIcons.listPlus,
+  'share' => LucideIcons.share2,
+  'mute' => LucideIcons.volumeX,
+  'layoutSwitch' => LucideIcons.layers,
+  'layoutBack' => LucideIcons.undo2,
+  'editLayout' => LucideIcons.pencil,
+  _ => LucideIcons.mousePointerClick,
+};

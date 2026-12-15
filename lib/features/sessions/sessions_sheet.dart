@@ -15,22 +15,71 @@ import '../../core/theme/haptics.dart';
 import '../../core/theme/tokens.dart';
 import '../player/airplay_route_picker.dart';
 import '../player/cast_sheet.dart';
+import 'guest_join_dialog.dart';
+
+/// Resolves an opaque, high-contrast [ThemeData] for the Listening Sessions
+/// modal so opening it from a transparent/ambient modular workspace or
+/// tile-themed context never inherits a translucent `AppColors.elevated` or
+/// `AppColors.card` surface.
+ThemeData _resolveSessionsModalTheme(BuildContext context) {
+  final rootContext =
+      Navigator.maybeOf(context, rootNavigator: true)?.context ?? context;
+  final baseTheme = Theme.of(rootContext);
+  final baseColors = baseTheme.extension<AppColors>() ?? context.colors;
+  final fallbackSurface = baseColors.isLight
+      ? const Color(0xFFF6F6FA)
+      : const Color(0xFF17181E);
+  final fallbackCard = baseColors.isLight
+      ? const Color(0xFFFFFFFF)
+      : const Color(0xFF1F2028);
+
+  Color opaqueColor(Color color, Color fallback) {
+    if (color.a >= 0.99) return color;
+    if (color.a <= 0.01) return fallback;
+    return Color.alphaBlend(color, fallback).withValues(alpha: 1.0);
+  }
+
+  final opaqueElevated = opaqueColor(baseColors.elevated, fallbackSurface);
+  final opaqueCard = opaqueColor(baseColors.card, fallbackCard);
+  final opaqueBg = opaqueColor(baseColors.bg, fallbackSurface);
+  final opaqueLine = baseColors.line.a < 0.12
+      ? (baseColors.isLight ? Colors.black : Colors.white).withValues(
+          alpha: 0.14,
+        )
+      : baseColors.line;
+
+  final modalColors = baseColors.copyWith(
+    bg: opaqueBg,
+    elevated: opaqueElevated,
+    card: opaqueCard,
+    line: opaqueLine,
+  );
+  return baseTheme.copyWith(extensions: [modalColors]);
+}
 
 /// Opens the Listening Sessions modal dialog (desktop/wide) or bottom sheet (mobile).
 Future<void> showSessionsSheet(BuildContext context, WidgetRef ref) {
   final isWide = MediaQuery.sizeOf(context).width >= AppLayoutClass.compactMax;
+  final modalTheme = _resolveSessionsModalTheme(context);
+  final modalColors = modalTheme.extension<AppColors>()!;
   if (isWide) {
     return showDialog<void>(
       context: context,
       useRootNavigator: true,
-      builder: (ctx) => Dialog(
-        backgroundColor: ctx.colors.elevated,
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(AppTokens.radiusXl),
-        ),
-        child: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 460, maxHeight: 620),
-          child: const _SessionsSheetBody(isDialog: true),
+      builder: (ctx) => Theme(
+        data: modalTheme,
+        child: Dialog(
+          backgroundColor: modalColors.elevated,
+          surfaceTintColor: Colors.transparent,
+          clipBehavior: Clip.antiAlias,
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(AppTokens.radiusXl),
+            side: BorderSide(color: modalColors.line),
+          ),
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 460, maxHeight: 620),
+            child: const _SessionsSheetBody(isDialog: true),
+          ),
         ),
       ),
     );
@@ -39,15 +88,19 @@ Future<void> showSessionsSheet(BuildContext context, WidgetRef ref) {
     context: context,
     useRootNavigator: true,
     isScrollControlled: true,
-    backgroundColor: context.colors.elevated,
+    backgroundColor: modalColors.elevated,
+    clipBehavior: Clip.antiAlias,
     shape: const RoundedRectangleBorder(
       borderRadius: BorderRadius.vertical(
         top: Radius.circular(AppTokens.radiusXl),
       ),
     ),
-    builder: (ctx) => Padding(
-      padding: EdgeInsets.only(bottom: MediaQuery.viewInsetsOf(ctx).bottom),
-      child: const SafeArea(child: _SessionsSheetBody(isDialog: false)),
+    builder: (ctx) => Theme(
+      data: modalTheme,
+      child: Padding(
+        padding: EdgeInsets.only(bottom: MediaQuery.viewInsetsOf(ctx).bottom),
+        child: const SafeArea(child: _SessionsSheetBody(isDialog: false)),
+      ),
     ),
   );
 }
@@ -60,17 +113,18 @@ class SessionStatusStrip extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final s = ref.watch(sharedSessionProvider);
-    if (!s.supported || !s.shouldShowStatusStrip) {
+    if ((!s.supported && !s.isGuestSession) || !s.shouldShowStatusStrip) {
       return const SizedBox.shrink();
     }
     final c = context.colors;
     final ctrl = ref.read(sharedSessionControllerProvider);
     final isRemote = s.isRemoteControlling;
+    final isGuest = s.isGuestSession;
     final session = s.session;
     final remoteName = s.primaryRemoteOutputDevice?.name ?? session?.name ?? 'device';
     final count = session?.totalListenerCount ?? 0;
     final isFederated = session?.isFederated ?? false;
-    final remoteServerHost = session?.remoteServerHost;
+    final remoteServerHost = isGuest ? s.guestServerHost : session?.remoteServerHost;
     final countLabel = count == 1 ? '1 listener' : '$count listeners';
 
     return Material(
@@ -87,9 +141,11 @@ class SessionStatusStrip extends ConsumerWidget {
           child: Row(
             children: [
               Icon(
-                isRemote
-                    ? LucideIcons.monitorSpeaker
-                    : (isFederated ? LucideIcons.globe : LucideIcons.users),
+                isGuest
+                    ? LucideIcons.headphones
+                    : (isRemote
+                        ? LucideIcons.monitorSpeaker
+                        : (isFederated ? LucideIcons.globe : LucideIcons.users)),
                 size: 14,
                 color: c.accent,
               ),
@@ -99,9 +155,11 @@ class SessionStatusStrip extends ConsumerWidget {
                   children: [
                     Flexible(
                       child: Text(
-                        isRemote
-                            ? 'Controlling "$remoteName"'
-                            : 'Listening together ($countLabel)',
+                        isGuest
+                            ? 'Guest Listen-Along ($countLabel)'
+                            : (isRemote
+                                ? 'Controlling "$remoteName"'
+                                : 'Listening together ($countLabel)'),
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                         style: TextStyle(
@@ -111,14 +169,14 @@ class SessionStatusStrip extends ConsumerWidget {
                         ),
                       ),
                     ),
-                    if (isFederated && remoteServerHost != null) ...[
+                    if ((isFederated || isGuest) && remoteServerHost != null) ...[
                       const SizedBox(width: 8),
                       _FederatedHostBadge(host: remoteServerHost),
                     ],
                   ],
                 ),
               ),
-              if (isRemote)
+              if (isRemote || isGuest)
                 TextButton(
                   style: TextButton.styleFrom(
                     visualDensity: VisualDensity.compact,
@@ -191,18 +249,34 @@ class _SessionsSheetBodyState extends ConsumerState<_SessionsSheetBody> {
   }
 
   Future<void> _submitJoinCode() async {
-    final parsed = parseJoinCodeInput(_codeCtrl.text);
-    if (parsed.code.isEmpty || _joiningCode) return;
-    final supportsFederated =
-        ref.read(activeServerProvider)?.supportsFederatedSessions ?? false;
+    if (_joiningCode) return;
+    final raw = _codeCtrl.text.trim();
+    if (raw.isEmpty) return;
+
+    String code;
+    String? remoteServer;
+    final maybeUri = Uri.tryParse(raw);
+    final deepLink =
+        (maybeUri != null && maybeUri.hasScheme) ? parseDeepLinkUri(maybeUri) : null;
+    if (deepLink is JoinSessionDeepLink) {
+      code = deepLink.code;
+      remoteServer = deepLink.server;
+    } else {
+      final parsed = parseJoinCodeInput(raw);
+      code = parsed.code;
+      remoteServer = parsed.remoteServer;
+    }
+    if (code.isEmpty) return;
+
     setState(() => _joiningCode = true);
     AppHaptics.medium();
-    final ok = await ref
-        .read(sharedSessionControllerProvider)
-        .joinByCode(
-          parsed.code,
-          remoteServer: supportsFederated ? parsed.remoteServer : null,
-        );
+    final ok = await executeListenAlongJoin(
+      getContext: () => context.mounted ? context : null,
+      widgetRef: ref,
+      providerRef: null,
+      code: code,
+      serverUrl: remoteServer,
+    );
     if (!mounted) return;
     setState(() => _joiningCode = false);
     if (ok) {
@@ -315,13 +389,19 @@ class _SessionsSheetBodyState extends ConsumerState<_SessionsSheetBody> {
                       ],
                     ),
                     if (session != null &&
-                        session.isFederated &&
-                        session.remoteServerHost != null) ...[
+                        ((session.isFederated && session.remoteServerHost != null) ||
+                            (state.isGuestSession &&
+                                state.guestServerHost != null))) ...[
                       const SizedBox(height: 3),
                       Row(
                         children: [
-                          _FederatedHostBadge(host: session.remoteServerHost!),
-                          if (session.remoteDeviceCount > 0) ...[
+                          _FederatedHostBadge(
+                            host: state.isGuestSession
+                                ? 'Guest · ${state.guestServerHost!}'
+                                : session.remoteServerHost!,
+                          ),
+                          if (!state.isGuestSession &&
+                              session.remoteDeviceCount > 0) ...[
                             const SizedBox(width: 8),
                             Flexible(
                               child: Text(
@@ -616,7 +696,8 @@ class _SessionsSheetBodyState extends ConsumerState<_SessionsSheetBody> {
                     ],
                     if (session.devices.length > 1 ||
                         state.isRemoteControlling ||
-                        session.isFederated) ...[
+                        session.isFederated ||
+                        state.isGuestSession) ...[
                       Divider(height: 1, color: c.line),
                       Align(
                         alignment: Alignment.centerLeft,
@@ -817,21 +898,11 @@ class _SessionsSheetBodyState extends ConsumerState<_SessionsSheetBody> {
                       Expanded(
                         child: TextField(
                           controller: _codeCtrl,
-                          maxLength: supportsFederated ? null : 6,
-                          textCapitalization: supportsFederated
-                              ? TextCapitalization.none
-                              : TextCapitalization.characters,
-                          inputFormatters: supportsFederated
-                              ? null
-                              : [
-                                  FilteringTextInputFormatter.allow(
-                                    RegExp(r'[a-zA-Z0-9]'),
-                                  ),
-                                ],
+                          textCapitalization: TextCapitalization.none,
                           decoration: InputDecoration(
-                            hintText: supportsFederated
+                            hintText: state.supported
                                 ? 'K7M9P2 or K7M9P2@server.example.com'
-                                : 'K7M9P2',
+                                : 'K7M9P2@server.example.com',
                             counterText: '',
                             isDense: true,
                             contentPadding: const EdgeInsets.symmetric(
@@ -839,9 +910,8 @@ class _SessionsSheetBodyState extends ConsumerState<_SessionsSheetBody> {
                               vertical: 10,
                             ),
                           ),
-                          style: TextStyle(
+                          style: const TextStyle(
                             fontFamily: 'monospace',
-                            letterSpacing: supportsFederated ? null : 2,
                             fontWeight: FontWeight.w600,
                           ),
                           onSubmitted: (_) => unawaited(_submitJoinCode()),
@@ -862,11 +932,37 @@ class _SessionsSheetBodyState extends ConsumerState<_SessionsSheetBody> {
                       ),
                     ],
                   ),
-                  if (supportsFederated) ...[
-                    const SizedBox(height: 6),
-                    Text(
-                      'Accepts CODE or CODE@server.example.com for federated servers.',
-                      style: TextStyle(fontSize: 11.5, color: c.dim),
+                  const SizedBox(height: 6),
+                  Text(
+                    supportsFederated
+                        ? 'Accepts CODE or CODE@server.example.com for federated servers.'
+                        : 'Enter CODE@server.example.com to join a remote Onzoku Listen-Along as a temporary guest.',
+                    style: TextStyle(fontSize: 11.5, color: c.dim),
+                  ),
+                  if (!state.supported || !supportsFederated) ...[
+                    const SizedBox(height: 8),
+                    Align(
+                      alignment: Alignment.centerLeft,
+                      child: TextButton.icon(
+                        key: const Key('sessions-sheet-join-guest-button'),
+                        style: TextButton.styleFrom(
+                          visualDensity: VisualDensity.compact,
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 6,
+                            vertical: 4,
+                          ),
+                        ),
+                        onPressed: () async {
+                          final joined = await showGuestListenAlongDialog(
+                            context,
+                          );
+                          if (joined && context.mounted) {
+                            Navigator.of(context).pop();
+                          }
+                        },
+                        icon: const Icon(LucideIcons.headphones, size: 14),
+                        label: const Text('Join remote Listen-Along as Guest'),
+                      ),
                     ),
                   ],
                 ],

@@ -311,7 +311,7 @@ void main() {
           buildHarness(
             db: db,
             fakePlayer: fakePlayer,
-            editingPresetId: 'saved:preset_foobar_studio',
+            editingPresetId: 'saved:preset_console',
           ),
         );
         await tester.pumpAndSettle();
@@ -325,29 +325,36 @@ void main() {
         expect(find.text('Preview'), findsOneWidget);
         expect(find.text('Save'), findsOneWidget);
 
-        // Select one tile (velvet_l_queue on landscape) to reveal its floating action pill, then remove it.
-        await tester.tap(find.byKey(const ValueKey('tile_velvet_l_queue')));
+        // Select one tile (fb_l_queue on landscape) to reveal its floating action pill, then remove it.
+        await tester.tap(find.byKey(const ValueKey('tile_fb_l_queue')));
         await tester.pumpAndSettle();
-        final removeQueue = find.byKey(const ValueKey('remove_velvet_l_queue'));
+        final removeQueue = find.byKey(const ValueKey('remove_fb_l_queue'));
         expect(removeQueue, findsOneWidget);
         await tester.tap(removeQueue);
         await tester.pumpAndSettle();
-        expect(find.byKey(const ValueKey('tile_velvet_l_queue')), findsNothing);
+        expect(find.byKey(const ValueKey('tile_fb_l_queue')), findsNothing);
 
         // Undo restores the removed tile.
         await tester.tap(find.byTooltip('Undo (Ctrl+Z)'));
         await tester.pumpAndSettle();
-        expect(find.byKey(const ValueKey('tile_velvet_l_queue')), findsOneWidget);
+        expect(find.byKey(const ValueKey('tile_fb_l_queue')), findsOneWidget);
 
         // Redo removes it again.
         await tester.tap(find.byTooltip('Redo (Ctrl+Shift+Z)'));
         await tester.pumpAndSettle();
-        expect(find.byKey(const ValueKey('tile_velvet_l_queue')), findsNothing);
+        expect(find.byKey(const ValueKey('tile_fb_l_queue')), findsNothing);
 
-        // Add Equalizer module from the desktop Add palette.
+        // Add Equalizer module from the desktop Add palette (scroll down to Panels category).
         await tester.tap(find.text('Add'));
         await tester.pumpAndSettle();
-        await tester.tap(find.text('10-Band Equalizer').first);
+        final eqTile = find.text('10-Band Equalizer');
+        await tester.scrollUntilVisible(
+          eqTile,
+          200,
+          scrollable: find.byType(Scrollable).last,
+        );
+        await tester.pumpAndSettle();
+        await tester.tap(eqTile.first);
         await tester.pumpAndSettle();
 
         // Toggle live Preview mode.
@@ -693,33 +700,24 @@ void main() {
 
   group('Unified seeded defaults, CRUD, and smart grid helpers', () {
     test(
-      'defaultSeededPlayerLayoutPresets contains all 21 v7 presets with valid tiles, bespoke & shared sub-layout links, inline lyrics modes, and non-trademarked names',
+      'defaultSeededPlayerLayoutPresets contains all 12 v8 presets with valid tiles, shared sub-layouts, and non-trademarked names',
       () {
         final seeded = defaultSeededPlayerLayoutPresets();
         expect(
           seeded.map((p) => (p.id, p.name)).toList(),
           equals([
-            ('saved:preset_immersive', 'Lumina'),
-            ('saved:preset_classic_immersive', 'Immersive'),
-            ('saved:preset_lyrics_focus', 'Spectrum'),
-            ('saved:preset_minimal', 'Wave'),
-            ('saved:preset_docked_specs', 'Hi-Res'),
-            ('saved:preset_pocket', 'Aura'),
-            ('saved:preset_deck', 'Prism'),
-            ('saved:preset_streamline', 'Stage'),
-            ('saved:preset_audio_engineer', 'Console'),
-            ('saved:preset_foobar_studio', 'Velvet'),
+            ('saved:preset_immersive', 'Immersive'),
+            ('saved:preset_lumina', 'Lumina'),
+            ('saved:preset_pulse', 'Pulse'),
+            ('saved:preset_horizon', 'Horizon'),
+            ('saved:preset_wave', 'Wave'),
+            ('saved:preset_hires', 'Hi-Res'),
+            ('saved:preset_prism', 'Prism'),
+            ('saved:preset_aura', 'Aura'),
+            ('saved:preset_console', 'Console'),
+            ('saved:preset_turntable', 'Turntable'),
             ('saved:preset_sub_lyrics', '_Lyrics'),
-            ('saved:preset_queue_view', '_Queue'),
-            ('saved:preset_console_lyrics', '_Console Lyrics'),
-            ('saved:preset_spectrum_lyrics', '_Spectrum Lyrics'),
-            ('saved:preset_spectrum_queue', '_Spectrum Queue'),
-            ('saved:preset_wave_lyrics', '_Wave Lyrics'),
-            ('saved:preset_wave_queue', '_Wave Queue'),
-            ('saved:preset_prism_lyrics', '_Prism Lyrics'),
-            ('saved:preset_prism_queue', '_Prism Queue'),
-            ('saved:preset_hires_lyrics', '_Hi-Res Lyrics'),
-            ('saved:preset_hires_queue', '_Hi-Res Queue'),
+            ('saved:preset_sub_queue', '_Queue'),
           ]),
         );
 
@@ -741,46 +739,32 @@ void main() {
         };
 
         final byId = {for (final p in seeded) p.id: p};
-        expect(byId['saved:preset_immersive']!.style.bgMode, WorkspaceBgMode.ambientBlur);
-        expect(byId['saved:preset_immersive']!.style.accentMode, WorkspaceAccentMode.coverDominant);
-        final classicImmersive = byId['saved:preset_classic_immersive']!;
-        expect(classicImmersive.style.bgMode, WorkspaceBgMode.ambientBlur);
-        expect(classicImmersive.style.surfaceMode, WorkspaceSurfaceMode.transparent);
-        expect(classicImmersive.style.accentMode, WorkspaceAccentMode.coverDominant);
+        final immersive = byId['saved:preset_immersive']!;
+        expect(immersive.style.bgMode, WorkspaceBgMode.ambientGradient);
+        expect(immersive.style.surfaceMode, WorkspaceSurfaceMode.transparent);
+        expect(immersive.style.headerStyle, WorkspaceHeaderStyle.minimal);
+        expect(immersive.style.bottomDrawerMode, WorkspaceBottomDrawerMode.never);
         for (final bucket in WorkspaceAspectBucket.values) {
-          final tiles = classicImmersive.layoutFor(bucket).tiles;
-          expect(tiles, hasLength(4));
+          final tiles = immersive.layoutFor(bucket).tiles;
           final artTile = tiles.firstWhere((t) => t.type == WorkspaceModuleType.artwork);
           expect(artTile.elevatedShadow, isTrue);
         }
-        expect(byId['saved:preset_lyrics_focus']!.style.bgMode, WorkspaceBgMode.ambientBlur);
-        expect(byId['saved:preset_minimal']!.style.bgMode, WorkspaceBgMode.ambientGradient);
-        expect(byId['saved:preset_docked_specs']!.style.bgMode, WorkspaceBgMode.ambientGradient);
-        expect(byId['saved:preset_pocket']!.style.bgMode, WorkspaceBgMode.ambientBlur);
-        expect(byId['saved:preset_deck']!.style.bgMode, WorkspaceBgMode.ambientGradient);
-        expect(byId['saved:preset_streamline']!.style.bgMode, WorkspaceBgMode.ambientGradient);
-        expect(byId['saved:preset_audio_engineer']!.style.bgMode, WorkspaceBgMode.staticColor);
-        expect(byId['saved:preset_foobar_studio']!.style.bgMode, WorkspaceBgMode.ambientGradient);
+        expect(byId['saved:preset_lumina']!.style.bgMode, WorkspaceBgMode.ambientBlur);
+        expect(byId['saved:preset_pulse']!.style.bgMode, WorkspaceBgMode.ambientGradient);
+        expect(byId['saved:preset_horizon']!.style.bgMode, WorkspaceBgMode.ambientGradient);
+        expect(byId['saved:preset_wave']!.style.bgMode, WorkspaceBgMode.ambientGradient);
+        expect(byId['saved:preset_hires']!.style.bgMode, WorkspaceBgMode.ambientGradient);
+        expect(byId['saved:preset_prism']!.style.bgMode, WorkspaceBgMode.ambientGradient);
+        expect(byId['saved:preset_aura']!.style.bgMode, WorkspaceBgMode.ambientBlur);
+        expect(byId['saved:preset_console']!.style.bgMode, WorkspaceBgMode.staticColor);
+        expect(byId['saved:preset_turntable']!.style.bgMode, WorkspaceBgMode.ambientBlur);
 
-        // Verify inline lyrics modes on Wave (spotlight) and Prism portrait (caption).
-        for (final bucket in WorkspaceAspectBucket.values) {
-          final waveLyrics = byId['saved:preset_minimal']!
-              .layoutFor(bucket)
-              .tiles
-              .firstWhere((t) => t.type == WorkspaceModuleType.lyrics);
-          expect(waveLyrics.lyricsStyle, 'spotlight');
-          expect(waveLyrics.lyricsAlign, 'center');
-          expect(waveLyrics.lyricsTapAction, 'open_lyrics');
-          expect(waveLyrics.lyricsTapTarget, 'saved:preset_wave_lyrics');
+        // Verify shared _Lyrics and _Queue sub-layouts use minimal header + no bottom drawer.
+        for (final subId in const ['saved:preset_sub_lyrics', 'saved:preset_sub_queue']) {
+          final sub = byId[subId]!;
+          expect(sub.style.headerStyle, WorkspaceHeaderStyle.minimal);
+          expect(sub.style.bottomDrawerMode, WorkspaceBottomDrawerMode.never);
         }
-        final prismPortLyrics = byId['saved:preset_deck']!
-            .layoutFor(WorkspaceAspectBucket.portrait)
-            .tiles
-            .firstWhere((t) => t.type == WorkspaceModuleType.lyrics);
-        expect(prismPortLyrics.lyricsStyle, 'caption');
-        expect(prismPortLyrics.lyricsAlign, 'center');
-        expect(prismPortLyrics.lyricsTapAction, 'open_lyrics');
-        expect(prismPortLyrics.lyricsTapTarget, 'saved:preset_prism_lyrics');
 
         for (final preset in seeded) {
           final lowerName = preset.name.toLowerCase();
@@ -879,18 +863,18 @@ void main() {
         expect(afterSeed.seededDefaults, isTrue);
         expect(afterSeed.savedPresets.any((p) => p.id == 'saved:my_custom'), isTrue);
         expect(
-          afterSeed.savedPresets.any((p) => p.id == 'saved:preset_foobar_studio'),
+          afterSeed.savedPresets.any((p) => p.id == 'saved:preset_console'),
           isTrue,
         );
         expect(
-          afterSeed.savedPresets.any((p) => p.id == 'saved:preset_queue_view'),
+          afterSeed.savedPresets.any((p) => p.id == 'saved:preset_sub_queue'),
           isTrue,
         );
 
         // Delete a seeded preset and verify it stays deleted after reload.
         final deleted = container
             .read(workspaceLayoutProvider.notifier)
-            .deleteSavedPreset('saved:preset_foobar_studio');
+            .deleteSavedPreset('saved:preset_console');
         expect(deleted, isTrue);
         await Future<void>.delayed(const Duration(milliseconds: 30));
 
@@ -904,7 +888,7 @@ void main() {
         final reloaded = container2.read(workspaceLayoutProvider);
         expect(reloaded.seededDefaults, isTrue);
         expect(
-          reloaded.savedPresets.any((p) => p.id == 'saved:preset_foobar_studio'),
+          reloaded.savedPresets.any((p) => p.id == 'saved:preset_console'),
           isFalse,
         );
       },
@@ -941,27 +925,27 @@ void main() {
         );
         expect(
           notifier.updateSavedPreset(
-            'saved:preset_foobar_studio',
+            'saved:preset_console',
             buckets: {WorkspaceAspectBucket.landscape: editedLandscape},
           ),
           isTrue,
         );
 
         // Delete two defaults.
-        expect(notifier.deleteSavedPreset('saved:preset_minimal'), isTrue);
-        expect(notifier.deleteSavedPreset('saved:preset_queue_view'), isTrue);
+        expect(notifier.deleteSavedPreset('saved:preset_wave'), isTrue);
+        expect(notifier.deleteSavedPreset('saved:preset_sub_queue'), isTrue);
 
         // Restore defaults -> only the 2 missing ones should be restored.
         final count = notifier.restoreDefaultPresets();
         expect(count, 2);
 
         final state = container.read(workspaceLayoutProvider);
-        expect(state.savedPresetById('saved:preset_minimal'), isNotNull);
-        expect(state.savedPresetById('saved:preset_queue_view'), isNotNull);
-        // Studio must keep our user edit intact!
-        final studio = state.savedPresetById('saved:preset_foobar_studio')!;
+        expect(state.savedPresetById('saved:preset_wave'), isNotNull);
+        expect(state.savedPresetById('saved:preset_sub_queue'), isNotNull);
+        // Console must keep our user edit intact!
+        final console = state.savedPresetById('saved:preset_console')!;
         expect(
-          studio.layoutFor(WorkspaceAspectBucket.landscape).tiles.single.id,
+          console.layoutFor(WorkspaceAspectBucket.landscape).tiles.single.id,
           'custom_art_only',
         );
       },
@@ -1362,7 +1346,7 @@ void main() {
 
       final state = container.read(workspaceLayoutProvider);
       expect(state.activePresetFor('immersive')?.id, 'saved:preset_immersive');
-      expect(state.activePresetFor('docked_specs')?.id, 'saved:preset_docked_specs');
+      expect(state.activePresetFor('console')?.id, 'saved:preset_console');
       expect(state.activePresetFor('saved:preset_immersive')?.id, 'saved:preset_immersive');
 
       const newStyle = WorkspaceStyleConfig(
@@ -1389,14 +1373,11 @@ void main() {
     });
 
     test(
-      'seededDefaultsVersion v1->v2 migration adds Immersive, Docked + Specs, _Lyrics and renames _Lyrics->Lyrics Focus without re-adding deleted v1 presets',
+      'seededDefaultsVersion v1->v8 migration upgrades legacy seeded presets to all 12 v8 presets cleanly',
       () async {
         final db = AppDatabase(NativeDatabase.memory());
         addTearDown(db.close);
 
-        // Simulate a v0.0.31 (v1) user who had seededDefaults: true (no version field),
-        // kept Pocket + _Lyrics (saved:preset_lyrics_focus) + _Queue, and intentionally
-        // deleted Studio and Minimal.
         final baseBuckets = WorkspaceLayoutState.defaults(
           loaded: true,
         ).layoutsByBucket;
@@ -1441,32 +1422,20 @@ void main() {
         expect(migrated.seededDefaults, isTrue);
         expect(migrated.seededDefaultsVersion, kCurrentSeededDefaultsVersion);
 
-        // Newly restored v2 defaults must be present.
-        expect(migrated.savedPresetById('saved:preset_immersive'), isNotNull);
-        expect(migrated.savedPresetById('saved:preset_docked_specs'), isNotNull);
+        // All 12 v8 seeded presets are installed and legacy seeded IDs removed.
+        expect(migrated.savedPresetById('saved:preset_immersive')?.name, 'Immersive');
+        expect(migrated.savedPresetById('saved:preset_lumina')?.name, 'Lumina');
+        expect(migrated.savedPresetById('saved:preset_turntable')?.name, 'Turntable');
         expect(migrated.savedPresetById('saved:preset_sub_lyrics')?.name, '_Lyrics');
-
-        // Existing saved:preset_lyrics_focus upgraded to v5 Spectrum.
-        expect(
-          migrated.savedPresetById('saved:preset_lyrics_focus')?.name,
-          'Spectrum',
-        );
-
-        // User-deleted v1 presets must NOT be re-added!
-        expect(migrated.savedPresetById('saved:preset_foobar_studio'), isNull);
-        expect(migrated.savedPresetById('saved:preset_minimal'), isNull);
-
-        // Existing v1 presets kept and upgraded to v5 Aura / _Queue.
-        final pocket = migrated.savedPresetById('saved:preset_pocket');
-        expect(pocket, isNotNull);
-        expect(pocket!.name, 'Aura');
-        expect(pocket.style.bgMode, WorkspaceBgMode.ambientBlur);
-        expect(migrated.savedPresetById('saved:preset_queue_view'), isNotNull);
+        expect(migrated.savedPresetById('saved:preset_sub_queue')?.name, '_Queue');
+        expect(migrated.savedPresetById('saved:preset_pocket'), isNull);
+        expect(migrated.savedPresetById('saved:preset_lyrics_focus'), isNull);
+        expect(migrated.savedPresetById('saved:preset_queue_view'), isNull);
       },
     );
 
     test(
-      'v4 -> v5 migration replaces seeded presets, drops obsolete saved:preset_* IDs, and preserves custom user presets untouched',
+      'v7 -> v8 migration replaces seeded presets, drops obsolete saved:preset_* IDs, and preserves custom user presets untouched',
       () async {
         final db = AppDatabase(NativeDatabase.memory());
         addTearDown(db.close);
@@ -1502,17 +1471,17 @@ void main() {
           ),
         };
 
-        final v4State = WorkspaceLayoutState(
+        final v7State = WorkspaceLayoutState(
           layoutsByBucket: opaqueBuckets,
           savedPresets: <SavedPlayerLayoutPreset>[
             SavedPlayerLayoutPreset(
               id: 'saved:preset_immersive',
-              name: 'Immersive',
+              name: 'Lumina',
               layoutsByBucket: opaqueBuckets,
             ),
             SavedPlayerLayoutPreset(
               id: 'saved:preset_docked_specs',
-              name: 'Docked + Specs',
+              name: 'Hi-Res',
               layoutsByBucket: opaqueBuckets,
               style: const WorkspaceStyleConfig(
                 bgMode: WorkspaceBgMode.ambientGradient,
@@ -1535,11 +1504,11 @@ void main() {
           ],
           loaded: true,
           seededDefaults: true,
-          seededDefaultsVersion: 4,
+          seededDefaultsVersion: 7,
         );
         await db.setSetting(
           kWorkspaceLayoutsByAspectKey,
-          encodeLayoutsByAspectJson(v4State),
+          encodeLayoutsByAspectJson(v7State),
         );
 
         final container = ProviderContainer(
@@ -1553,12 +1522,12 @@ void main() {
         final migrated = container.read(workspaceLayoutProvider);
         expect(migrated.seededDefaultsVersion, kCurrentSeededDefaultsVersion);
 
-        // Refreshed v5 seeded presets replace old versions in place.
-        final lumina = migrated.savedPresetById('saved:preset_immersive')!;
-        expect(lumina.name, 'Lumina');
-        expect(lumina.style.bgMode, WorkspaceBgMode.ambientBlur);
+        // Fresh v8 seeded presets replace old versions in place.
+        final immersive = migrated.savedPresetById('saved:preset_immersive')!;
+        expect(immersive.name, 'Immersive');
+        expect(immersive.style.bgMode, WorkspaceBgMode.ambientGradient);
 
-        final hires = migrated.savedPresetById('saved:preset_docked_specs')!;
+        final hires = migrated.savedPresetById('saved:preset_hires')!;
         expect(hires.name, 'Hi-Res');
         expect(hires.style.bgMode, WorkspaceBgMode.ambientGradient);
         expect(hires.style.surfaceMode, WorkspaceSurfaceMode.transparent);
@@ -1567,23 +1536,17 @@ void main() {
           greaterThan(1),
         );
 
-        // Obsolete saved:preset_* ID removed cleanly; activePresetFor falls back to Lumina.
+        // Obsolete saved:preset_* IDs removed cleanly; activePresetFor falls back to Immersive.
+        expect(migrated.savedPresetById('saved:preset_docked_specs'), isNull);
         expect(migrated.savedPresetById('saved:preset_obsolete_legacy'), isNull);
         expect(
           migrated.activePresetFor('saved:preset_obsolete_legacy')?.id,
           'saved:preset_immersive',
         );
 
-        // Bespoke Hi-Res sub-layouts referenced by Hi-Res are automatically added on v6 migration.
-        expect(migrated.savedPresetById('saved:preset_hires_lyrics'), isNotNull);
-        expect(migrated.savedPresetById('saved:preset_hires_queue'), isNotNull);
-
-        // Restored Immersive preset is automatically added on v7 migration.
-        final classicImmersive = migrated.savedPresetById(
-          'saved:preset_classic_immersive',
-        );
-        expect(classicImmersive, isNotNull);
-        expect(classicImmersive!.name, 'Immersive');
+        // Shared _Lyrics and _Queue sub-layouts are installed on v8 migration.
+        expect(migrated.savedPresetById('saved:preset_sub_lyrics'), isNotNull);
+        expect(migrated.savedPresetById('saved:preset_sub_queue'), isNotNull);
 
         // User-created custom preset must remain completely untouched.
         final custom = migrated.savedPresetById('saved:my_custom_layout')!;

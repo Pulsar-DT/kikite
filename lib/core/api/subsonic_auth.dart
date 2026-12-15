@@ -219,6 +219,152 @@ Uri? buildPublicShareStreamUri(
   );
 }
 
+/// Builds a guest-authenticated `/rest/onzoku/sessions/guest/events` SSE URI.
+Uri? buildGuestSessionEventsUri(
+  String baseUrl, {
+  required String sessionId,
+  required String deviceId,
+  required String code,
+  required String guestToken,
+}) {
+  if (sessionId.isEmpty || deviceId.isEmpty || code.isEmpty || guestToken.isEmpty) {
+    return null;
+  }
+  final base = normalizeServerUrl(baseUrl);
+  if (base.isEmpty) return null;
+  final baseUri = Uri.tryParse(base);
+  if (baseUri == null || baseUri.host.isEmpty) return null;
+  return baseUri.replace(
+    path: '${baseUri.path}/rest/onzoku/sessions/guest/events',
+    queryParameters: {
+      'sessionId': sessionId,
+      'deviceId': deviceId,
+      'code': code.trim().toUpperCase(),
+      'guestToken': guestToken,
+    },
+  );
+}
+
+/// Builds a guest-authenticated `/rest/onzoku/sessions/guest/track` URI.
+Uri? buildGuestSessionTrackUri(
+  String baseUrl, {
+  required String sessionId,
+  required String code,
+  required String trackId,
+  required String guestToken,
+}) {
+  if (sessionId.isEmpty || code.isEmpty || trackId.isEmpty || guestToken.isEmpty) {
+    return null;
+  }
+  final base = normalizeServerUrl(baseUrl);
+  if (base.isEmpty) return null;
+  final baseUri = Uri.tryParse(base);
+  if (baseUri == null || baseUri.host.isEmpty) return null;
+  return baseUri.replace(
+    path: '${baseUri.path}/rest/onzoku/sessions/guest/track',
+    queryParameters: {
+      'sessionId': sessionId,
+      'code': code.trim().toUpperCase(),
+      'id': trackId,
+      'guestToken': guestToken,
+    },
+  );
+}
+
+/// Builds a guest-authenticated `/rest/onzoku/sessions/guest/stream` URI.
+Uri? buildGuestSessionStreamUri(
+  String baseUrl, {
+  required String sessionId,
+  required String code,
+  required String trackId,
+  required String guestToken,
+  int? maxBitRate,
+  String? format,
+}) {
+  if (sessionId.isEmpty || code.isEmpty || trackId.isEmpty || guestToken.isEmpty) {
+    return null;
+  }
+  final base = normalizeServerUrl(baseUrl);
+  if (base.isEmpty) return null;
+  final baseUri = Uri.tryParse(base);
+  if (baseUri == null || baseUri.host.isEmpty) return null;
+  final query = <String, String>{
+    'sessionId': sessionId,
+    'code': code.trim().toUpperCase(),
+    'id': trackId,
+    'guestToken': guestToken,
+  };
+  if (maxBitRate != null && maxBitRate > 0) {
+    query['maxBitRate'] = maxBitRate.toString();
+  }
+  if (format != null && format.isNotEmpty) {
+    query['format'] = format;
+  }
+  return baseUri.replace(
+    path: '${baseUri.path}/rest/onzoku/sessions/guest/stream',
+    queryParameters: query,
+  );
+}
+
+/// Builds a guest-authenticated `/rest/onzoku/sessions/guest/coverArt` URI.
+Uri? buildGuestSessionCoverArtUri(
+  String baseUrl, {
+  required String sessionId,
+  required String code,
+  required String trackId,
+  required String guestToken,
+  int? size,
+}) {
+  if (sessionId.isEmpty || code.isEmpty || trackId.isEmpty || guestToken.isEmpty) {
+    return null;
+  }
+  final base = normalizeServerUrl(baseUrl);
+  if (base.isEmpty) return null;
+  final baseUri = Uri.tryParse(base);
+  if (baseUri == null || baseUri.host.isEmpty) return null;
+  final query = <String, String>{
+    'sessionId': sessionId,
+    'code': code.trim().toUpperCase(),
+    'id': trackId,
+    'guestToken': guestToken,
+  };
+  if (size != null && size > 0) {
+    query['size'] = size.toString();
+  }
+  return baseUri.replace(
+    path: '${baseUri.path}/rest/onzoku/sessions/guest/coverArt',
+    queryParameters: query,
+  );
+}
+
+/// Builds a guest-authenticated `/rest/onzoku/sessions/guest/lyrics` URI.
+Uri? buildGuestSessionLyricsUri(
+  String baseUrl, {
+  required String sessionId,
+  required String code,
+  required String trackId,
+  required String guestToken,
+  bool enhanced = true,
+}) {
+  if (sessionId.isEmpty || code.isEmpty || trackId.isEmpty || guestToken.isEmpty) {
+    return null;
+  }
+  final base = normalizeServerUrl(baseUrl);
+  if (base.isEmpty) return null;
+  final baseUri = Uri.tryParse(base);
+  if (baseUri == null || baseUri.host.isEmpty) return null;
+  return baseUri.replace(
+    path: '${baseUri.path}/rest/onzoku/sessions/guest/lyrics',
+    queryParameters: {
+      'sessionId': sessionId,
+      'code': code.trim().toUpperCase(),
+      'id': trackId,
+      'guestToken': guestToken,
+      if (enhanced) 'enhanced': 'true',
+    },
+  );
+}
+
 bool _canAppendCoverSize(ServerConfig? server, Uri parsed) {
   if (server != null) {
     final base = normalizeServerUrl(server.baseUrl);
@@ -233,7 +379,8 @@ bool _canAppendCoverSize(ServerConfig? server, Uri parsed) {
   }
   final path = parsed.path;
   return path.endsWith('/rest/publicCover.view') ||
-      path.endsWith('/rest/getCoverArt.view');
+      path.endsWith('/rest/getCoverArt.view') ||
+      path.endsWith('/rest/onzoku/sessions/guest/coverArt');
 }
 
 final Map<String, String> _sessionSalts = {};

@@ -464,6 +464,8 @@ void main() {
           required isOutputActive,
           myDevice,
           primaryRemoteOutput,
+          isExplicitSeek = false,
+          isInitialJoin = false,
         }) async {
           applyCount++;
           lastAppliedOutputActive = isOutputActive;
@@ -682,5 +684,191 @@ void main() {
         'Web',
       );
     });
+
+    test(
+      'retries track metadata hydration on subsequent SSE update after transient Unknown Track fallback',
+      () async {
+        const peerTrackId = 'fed:sess-1:peer-abc123';
+        var getSongAttempts = 0;
+
+        final mockHttp = MockClient((req) async {
+          if (req.url.path.endsWith('/rest/onzoku/sessions/join')) {
+            return http.Response(
+              jsonEncode({
+                'session': {
+                  'id': 'sess-1',
+                  'name': 'Listen Along',
+                  'ownerUsername': 'host',
+                  'joinCode': 'ABC123',
+                  'allowOthers': true,
+                  'guestAccess': 'queue',
+                  'revision': 1,
+                  'queue': [peerTrackId],
+                  'currentIndex': 0,
+                  'playing': true,
+                  'positionMs': 0,
+                  'positionUpdatedAtMs': 1000000,
+                  'shuffle': false,
+                  'repeatMode': 'off',
+                  'devices': [
+                    {
+                      'deviceId': 'dev-guest',
+                      'name': 'Guest Device',
+                      'platform': 'linux',
+                      'username': 'alice',
+                      'isGuest': false,
+                      'isOutputActive': true,
+                      'volume': 1.0,
+                      'lastSeenMs': 1000000,
+                    },
+                  ],
+                  'isFederated': true,
+                  'remoteServer': 'https://host.example.com',
+                  'createdAtMs': 999000,
+                  'updatedAtMs': 1000000,
+                },
+                'serverNowMs': 1000000,
+              }),
+              200,
+              headers: {'content-type': 'application/json'},
+            );
+          }
+          if (req.url.path.endsWith('/rest/getSong.view')) {
+            getSongAttempts++;
+            if (getSongAttempts == 1) {
+              // Simulate transient failure on first hydration attempt.
+              return http.Response(
+                jsonEncode({
+                  'subsonic-response': {
+                    'status': 'failed',
+                    'version': '1.16.1',
+                    'error': {'code': 70, 'message': 'Track not found'},
+                  },
+                }),
+                200,
+                headers: {'content-type': 'application/json'},
+              );
+            }
+            return http.Response(
+              jsonEncode({
+                'subsonic-response': {
+                  'status': 'ok',
+                  'version': '1.16.1',
+                  'song': {
+                    'id': peerTrackId,
+                    'title': 'Guest Routed Track',
+                    'artist': 'Peer Artist',
+                    'album': 'Peer Album',
+                    'duration': 210,
+                    'coverArt': peerTrackId,
+                  },
+                },
+              }),
+              200,
+              headers: {'content-type': 'application/json'},
+            );
+          }
+          return http.Response('{}', 200);
+        });
+
+        final server = _onzokuServer(
+          extensions: const [
+            OpenSubsonicExtension(name: 'sharedSessions', versions: [1]),
+            OpenSubsonicExtension(name: 'federatedSessions', versions: [1]),
+          ],
+        );
+        final client = SubsonicClient(server, httpClient: mockHttp);
+        final sseController = StreamController<SessionSseEvent>.broadcast();
+        final appliedBatches = <List<Track>>[];
+
+        final ctrl = SharedSessionController(
+          getServer: () => server,
+          getClient: () => client,
+          isOnline: () => true,
+          getAudioOutputs: () => const [],
+          getActiveOutputId: () => '',
+          deviceId: 'dev-guest',
+          deviceName: 'Guest Device',
+          platform: 'linux',
+          nowMs: () => 1000000,
+          openEvents: (_, _, _) => sseController.stream,
+        );
+        ctrl.bindPlaybackBridge(
+          onApplyRemoteSession: (
+            session,
+            resolvedTracks, {
+            required estimatedServerNowMs,
+            required isOutputActive,
+            myDevice,
+            primaryRemoteOutput,
+            isExplicitSeek = false,
+            isInitialJoin = false,
+          }) async {
+            appliedBatches.add(resolvedTracks);
+          },
+          onSessionLeft: () {},
+        );
+
+        final ok = await ctrl.joinByCode(
+          'ABC123',
+          remoteServer: 'https://host.example.com',
+        );
+        expect(ok, isTrue);
+        // Wait for initial apply (which gets Unknown Track due to transient 1st failure).
+        await Future<void>.delayed(const Duration(milliseconds: 50));
+        expect(appliedBatches, hasLength(1));
+        expect(appliedBatches.first.single.title, 'Unknown Track');
+
+        // Emit a subsequent SSE state with the same queue & playback fingerprint (rev 2).
+        sseController.add(
+          SessionSseEvent(
+            type: SessionSseEventType.state,
+            session: SharedSession.fromJson({
+              'id': 'sess-1',
+              'name': 'Listen Along',
+              'ownerUsername': 'host',
+              'joinCode': 'ABC123',
+              'allowOthers': true,
+              'guestAccess': 'queue',
+              'revision': 2,
+              'queue': [peerTrackId],
+              'currentIndex': 0,
+              'playing': true,
+              'positionMs': 0,
+              'positionUpdatedAtMs': 1000000,
+              'shuffle': false,
+              'repeatMode': 'off',
+              'devices': [
+                {
+                  'deviceId': 'dev-guest',
+                  'name': 'Guest Device',
+                  'platform': 'linux',
+                  'username': 'alice',
+                  'isGuest': false,
+                  'isOutputActive': true,
+                  'volume': 1.0,
+                  'lastSeenMs': 1001000,
+                },
+              ],
+              'isFederated': true,
+              'remoteServer': 'https://host.example.com',
+              'createdAtMs': 999000,
+              'updatedAtMs': 1001000,
+            }),
+            serverNowMs: 1001000,
+          ),
+        );
+
+        await Future<void>.delayed(const Duration(milliseconds: 50));
+        expect(getSongAttempts, 2);
+        expect(appliedBatches, hasLength(2));
+        expect(appliedBatches.last.single.title, 'Guest Routed Track');
+        expect(appliedBatches.last.single.artist, 'Peer Artist');
+
+        ctrl.dispose();
+        await sseController.close();
+        client.close();
+      },
+    );
   });
 }

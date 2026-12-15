@@ -5,7 +5,6 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 
-import '../core/api/subsonic_auth.dart';
 import '../core/api/subsonic_models.dart';
 import '../core/logging/app_logger.dart';
 import '../core/mix/mix_engine.dart';
@@ -20,6 +19,7 @@ import '../features/library/library_screen.dart';
 import '../features/logs/app_logs_screen.dart';
 import '../features/lyrics/lyrics_editor_screen.dart';
 import '../features/search/search_screen.dart';
+import '../features/sessions/guest_join_dialog.dart';
 import '../features/settings/player_layouts_settings_screen.dart';
 import '../features/settings/settings_screen.dart';
 import '../features/shares/public_share_screen.dart';
@@ -87,6 +87,10 @@ final routerProvider = Provider<GoRouter>((ref) {
     serversProvider.select((s) => (s.loaded, s.servers.isEmpty)),
     (_, _) => refreshNotifier.value++,
   );
+  ref.listen<bool>(
+    sharedSessionProvider.select((s) => s.isGuestSession),
+    (_, _) => refreshNotifier.value++,
+  );
   String? pendingAuthRoute;
   String? lastLoggedLocation;
 
@@ -111,64 +115,22 @@ final routerProvider = Provider<GoRouter>((ref) {
     }
   }
 
+  late final GoRouter router;
+
   Future<void> handleJoinSession(
     BuildContext fallbackContext,
     JoinSessionDeepLink action,
   ) async {
     await waitForServersLoaded();
     if (!ref.mounted) return;
-    final srvState = ref.read(serversProvider);
-    final snackCtx = rootNavigatorKey.currentContext ?? fallbackContext;
-    if (srvState.servers.isEmpty) {
-      if (snackCtx.mounted) {
-        ScaffoldMessenger.maybeOf(snackCtx)?.showSnackBar(
-          SnackBar(
-            content: Text(
-              'Sign in to a server first to join session ${action.code}.',
-            ),
-          ),
-        );
-      }
-      return;
-    }
-    var matchedLocalServer = false;
-    if (action.server != null && action.server!.isNotEmpty) {
-      final targetNorm = normalizeServerUrl(action.server!);
-      for (final s in srvState.servers) {
-        if (normalizeServerUrl(s.baseUrl) == targetNorm) {
-          matchedLocalServer = true;
-          if (s.id != srvState.activeServer?.id) {
-            await ref.read(serversProvider.notifier).switchServer(s.id);
-          }
-          break;
-        }
-      }
-    }
-    if (!ref.mounted) return;
-    final activeServer = ref.read(activeServerProvider);
-    final remoteServer = (!matchedLocalServer &&
-            action.server != null &&
-            action.server!.isNotEmpty &&
-            (activeServer?.supportsFederatedSessions ?? false))
-        ? normalizeServerUrl(action.server!)
-        : null;
-    final ok = await ref
-        .read(sharedSessionControllerProvider)
-        .joinByCode(action.code, remoteServer: remoteServer);
-    if (!ref.mounted) return;
-    final postCtx = rootNavigatorKey.currentContext;
-    if (postCtx != null && postCtx.mounted) {
-      final err = ref.read(sharedSessionProvider).lastError;
-      ScaffoldMessenger.maybeOf(postCtx)?.showSnackBar(
-        SnackBar(
-          content: Text(
-            ok
-                ? 'Joined listening session ${action.code}'
-                : (err ?? 'Could not join session ${action.code}.'),
-          ),
-        ),
-      );
-    }
+    await executeListenAlongJoin(
+      getContext: () => rootNavigatorKey.currentContext ?? fallbackContext,
+      widgetRef: null,
+      providerRef: ref,
+      code: action.code,
+      serverUrl: action.server,
+      onJoinedNavigate: () => router.go('/'),
+    );
   }
 
   String redactRoute(String route) {
@@ -183,7 +145,7 @@ final routerProvider = Provider<GoRouter>((ref) {
     ref.read(appLoggerProvider).info('[nav] $message$suffix');
   }
 
-  final router = GoRouter(
+  router = GoRouter(
     navigatorKey: rootNavigatorKey,
     initialLocation: initialLocationForUri(Uri.base, isWeb: kIsWeb),
     refreshListenable: refreshNotifier,
@@ -213,6 +175,8 @@ final routerProvider = Provider<GoRouter>((ref) {
       if (!srvState.loaded) return null;
       final isShareRoute = loc.startsWith('/share/');
       final isInviteRoute = loc.startsWith('/invite/');
+      final isSessionRoute = loc.startsWith('/session/');
+      final isGuestSession = ref.read(sharedSessionProvider).isGuestSession;
       final isAuthRoute =
           loc == '/onboarding' ||
           loc.startsWith('/auth') ||
@@ -222,20 +186,25 @@ final routerProvider = Provider<GoRouter>((ref) {
           loc == '/logs';
 
       if (srvState.servers.isEmpty &&
+          !isGuestSession &&
           !isAuthRoute &&
           !isShareRoute &&
-          !isInviteRoute) {
+          !isInviteRoute &&
+          !isSessionRoute) {
         if (loc != '/' && !state.uri.hasScheme) {
           pendingAuthRoute = fullUri;
         }
         logNav('Redirect -> /onboarding (no server configured)');
         return '/onboarding';
       }
-      if (srvState.servers.isNotEmpty && loc == '/onboarding') {
-        final target = pendingAuthRoute;
-        pendingAuthRoute = null;
+      if ((srvState.servers.isNotEmpty || isGuestSession) &&
+          loc == '/onboarding') {
+        final target = srvState.servers.isNotEmpty ? pendingAuthRoute : null;
+        if (srvState.servers.isNotEmpty) {
+          pendingAuthRoute = null;
+        }
         logNav(
-          'Redirect -> ${target == null ? '/' : redactRoute(target)} (authenticated)',
+          'Redirect -> ${target == null ? '/' : redactRoute(target)} (${isGuestSession && srvState.servers.isEmpty ? 'guest session' : 'authenticated'})',
         );
         return target ?? '/';
       }
@@ -285,7 +254,11 @@ final routerProvider = Provider<GoRouter>((ref) {
           }
         case JoinSessionDeepLink():
           logNav('Deep link join-session -> ${action.code}');
-          router.go('/');
+          if (ref.read(serversProvider).servers.isNotEmpty) {
+            router.go('/');
+          } else {
+            router.go('/onboarding');
+          }
           unawaited(handleJoinSession(context, action));
           return;
         case PlayTrackDeepLink():

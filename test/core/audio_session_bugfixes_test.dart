@@ -248,6 +248,8 @@ void main() {
             required isOutputActive,
             myDevice,
             primaryRemoteOutput,
+            isExplicitSeek = false,
+            isInitialJoin = false,
           }) async {
             applyCount++;
           },

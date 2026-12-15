@@ -263,4 +263,199 @@ void main() {
       );
     },
   );
+
+  testWidgets(
+    'dialog renders opaque surface and cards when opened from transparent modular workspace theme',
+    (tester) async {
+      tester.view.physicalSize = const Size(1280, 800);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.reset);
+
+      final db = AppDatabase(NativeDatabase.memory());
+      final fakePlayer = FakePlayerService();
+      const selfDevice = SessionDevice(
+        deviceId: 'dev-self',
+        name: 'Studio Linux',
+        platform: 'linux',
+        username: 'alice',
+        isOutputActive: true,
+      );
+      const soloSession = SharedSession(
+        id: 'sess-transparent-dialog',
+        name: 'Studio Linux',
+        ownerUsername: 'alice',
+        joinCode: 'K7M9P2',
+        playing: true,
+        devices: [selfDevice],
+      );
+      const state = SharedSessionState(
+        supported: true,
+        deviceId: 'dev-self',
+        deviceName: 'Studio Linux',
+        session: soloSession,
+      );
+      final stubCtrl = _StubSharedSessionController(
+        deviceId: state.deviceId,
+        deviceName: state.deviceName,
+      );
+
+      try {
+        await tester.pumpWidget(
+          ProviderScope(
+            overrides: [
+              appDatabaseProvider.overrideWithValue(db),
+              playerServiceProvider.overrideWithValue(fakePlayer),
+              sharedSessionControllerProvider.overrideWithValue(stubCtrl),
+              sharedSessionProvider.overrideWith(
+                () => _FixedSharedSessionNotifier(state),
+              ),
+            ],
+            child: MaterialApp(
+              theme: buildAppTheme(AppThemeMode.dark, AppAccent.teal),
+              home: Builder(
+                builder: (rootCtx) {
+                  // Simulate ModularWorkspaceScreen with WorkspaceSurfaceMode.transparent.
+                  final transparentWorkspaceColors = rootCtx.colors.copyWith(
+                    elevated: Colors.black.withValues(alpha: 0.16),
+                    card: Colors.transparent,
+                    line: Colors.white.withValues(alpha: 0.14),
+                  );
+                  return Theme(
+                    data: Theme.of(rootCtx).copyWith(
+                      extensions: [transparentWorkspaceColors],
+                    ),
+                    child: Scaffold(
+                      body: Consumer(
+                        builder: (context, ref, _) => FilledButton(
+                          onPressed: () => showSessionsSheet(context, ref),
+                          child: const Text('Open Sessions'),
+                        ),
+                      ),
+                    ),
+                  );
+                },
+              ),
+            ),
+          ),
+        );
+        await tester.pump();
+        await tester.tap(find.text('Open Sessions'));
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 150));
+
+        final dialog = tester.widget<Dialog>(find.byType(Dialog));
+        expect(dialog.backgroundColor, isNotNull);
+        expect(dialog.backgroundColor!.a, greaterThanOrEqualTo(0.99));
+
+        final sheetCtx = tester.element(find.text('CURRENT SESSION'));
+        expect(sheetCtx.colors.elevated.a, greaterThanOrEqualTo(0.99));
+        expect(sheetCtx.colors.card.a, greaterThanOrEqualTo(0.99));
+
+        await tester.pumpWidget(const SizedBox.shrink());
+        await tester.pump();
+      } finally {
+        stubCtrl.dispose();
+        await tester.runAsync(fakePlayer.dispose);
+        await tester.runAsync(db.close);
+      }
+    },
+  );
+
+  testWidgets(
+    'bottom sheet renders opaque surface and cards when opened from transparent modular workspace theme',
+    (tester) async {
+      tester.view.physicalSize = const Size(390, 844);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.reset);
+
+      final db = AppDatabase(NativeDatabase.memory());
+      final fakePlayer = FakePlayerService();
+      const selfDevice = SessionDevice(
+        deviceId: 'dev-self',
+        name: 'Pocket Phone',
+        platform: 'android',
+        username: 'alice',
+        isOutputActive: true,
+      );
+      const soloSession = SharedSession(
+        id: 'sess-transparent-sheet',
+        name: 'Pocket Phone',
+        ownerUsername: 'alice',
+        joinCode: 'K7M9P2',
+        playing: true,
+        devices: [selfDevice],
+      );
+      const state = SharedSessionState(
+        supported: true,
+        deviceId: 'dev-self',
+        deviceName: 'Pocket Phone',
+        session: soloSession,
+      );
+      final stubCtrl = _StubSharedSessionController(
+        deviceId: state.deviceId,
+        deviceName: state.deviceName,
+      );
+
+      try {
+        await tester.pumpWidget(
+          ProviderScope(
+            overrides: [
+              appDatabaseProvider.overrideWithValue(db),
+              playerServiceProvider.overrideWithValue(fakePlayer),
+              sharedSessionControllerProvider.overrideWithValue(stubCtrl),
+              sharedSessionProvider.overrideWith(
+                () => _FixedSharedSessionNotifier(state),
+              ),
+            ],
+            child: MaterialApp(
+              theme: buildAppTheme(AppThemeMode.dark, AppAccent.teal),
+              home: Builder(
+                builder: (rootCtx) {
+                  final transparentWorkspaceColors = rootCtx.colors.copyWith(
+                    elevated: Colors.black.withValues(alpha: 0.16),
+                    card: Colors.transparent,
+                    line: Colors.white.withValues(alpha: 0.14),
+                  );
+                  return Theme(
+                    data: Theme.of(rootCtx).copyWith(
+                      extensions: [transparentWorkspaceColors],
+                    ),
+                    child: Scaffold(
+                      body: Consumer(
+                        builder: (context, ref, _) => FilledButton(
+                          onPressed: () => showSessionsSheet(context, ref),
+                          child: const Text('Open Sessions'),
+                        ),
+                      ),
+                    ),
+                  );
+                },
+              ),
+            ),
+          ),
+        );
+        await tester.pump();
+        await tester.tap(find.text('Open Sessions'));
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 250));
+
+        final bottomSheet = tester.widget<BottomSheet>(
+          find.byType(BottomSheet),
+        );
+        expect(bottomSheet.backgroundColor, isNotNull);
+        expect(bottomSheet.backgroundColor!.a, greaterThanOrEqualTo(0.99));
+
+        final sheetCtx = tester.element(find.text('CURRENT SESSION'));
+        expect(sheetCtx.colors.elevated.a, greaterThanOrEqualTo(0.99));
+        expect(sheetCtx.colors.card.a, greaterThanOrEqualTo(0.99));
+
+        await tester.pumpWidget(const SizedBox.shrink());
+        await tester.pump();
+      } finally {
+        stubCtrl.dispose();
+        await tester.runAsync(fakePlayer.dispose);
+        await tester.runAsync(db.close);
+      }
+    },
+  );
 }

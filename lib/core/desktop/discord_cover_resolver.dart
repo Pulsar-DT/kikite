@@ -141,6 +141,9 @@ class DiscordCoverResolver {
     return true;
   }
 
+  static bool _isFederatedTrack(Track track) =>
+      track.id.startsWith('fed:') || track.coverArt.startsWith('fed:');
+
   /// Resolves the best cover URL for [track], caching by `(priority, album, artist)`.
   Future<String?> resolveCoverUrl({
     required Track track,
@@ -151,8 +154,12 @@ class DiscordCoverResolver {
     if (priority == DiscordImagePriority.none) {
       return null;
     }
+    final isFederated = _isFederatedTrack(track);
+    final albumKey = isFederated
+        ? 'fed:${track.coverArt.isNotEmpty ? track.coverArt : track.id}'
+        : (track.albumId.isNotEmpty ? track.albumId : track.coverArt);
     final key =
-        '${priority.id}|${server?.id ?? ''}|${track.albumId}|${track.album}|${track.artist}';
+        '${priority.id}|${server?.id ?? ''}|$albumKey|${track.album}|${track.artist}';
     final cached = _cache[key];
     if (cached != null) return cached.isEmpty ? null : cached;
 
@@ -162,6 +169,7 @@ class DiscordCoverResolver {
     final future = _resolveUncached(
       key: key,
       track: track,
+      isFederated: isFederated,
       priority: priority,
       server: server,
       client: client,
@@ -179,6 +187,7 @@ class DiscordCoverResolver {
   Future<String?> _resolveUncached({
     required String key,
     required Track track,
+    required bool isFederated,
     required DiscordImagePriority priority,
     required ServerConfig? server,
     SubsonicClient? client,
@@ -186,15 +195,41 @@ class DiscordCoverResolver {
     var hadTransientError = false;
     String? serverUrl;
     AlbumInfo? albumInfo;
-    if (server != null && client != null && track.albumId.isNotEmpty) {
-      try {
-        albumInfo = await client.getAlbumInfo2(track.albumId);
-        serverUrl = _normalizeServerImageUrl(
-          endpointUrl: albumInfo.largeImageUrl,
-          server: server,
-        );
-      } catch (_) {
-        hadTransientError = true;
+
+    final rawCoverArt = track.coverArt.trim();
+    if (rawCoverArt.isNotEmpty &&
+        (rawCoverArt.startsWith('http://') ||
+            rawCoverArt.startsWith('https://'))) {
+      serverUrl = server != null
+          ? _normalizeServerImageUrl(endpointUrl: rawCoverArt, server: server)
+          : (isPublicUrl(rawCoverArt) ? rawCoverArt : null);
+    }
+
+    if (serverUrl == null && server != null && client != null) {
+      if (isFederated) {
+        final fedId = track.coverArt.startsWith('fed:')
+            ? track.coverArt
+            : track.id;
+        try {
+          albumInfo = await client.getAlbumInfo2(fedId);
+          serverUrl = _normalizeServerImageUrl(
+            endpointUrl: albumInfo.largeImageUrl,
+            server: server,
+          );
+        } catch (_) {
+          // Expected on servers without federated getAlbumInfo2 support:
+          // fall through cleanly to MusicBrainz/CAA without flagging transient error.
+        }
+      } else if (track.albumId.isNotEmpty) {
+        try {
+          albumInfo = await client.getAlbumInfo2(track.albumId);
+          serverUrl = _normalizeServerImageUrl(
+            endpointUrl: albumInfo.largeImageUrl,
+            server: server,
+          );
+        } catch (_) {
+          hadTransientError = true;
+        }
       }
     }
     final mbzFirst =

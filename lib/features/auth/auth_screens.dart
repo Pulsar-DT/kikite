@@ -11,6 +11,7 @@ import '../../core/api/subsonic_models.dart';
 import '../../core/routing/deep_link.dart';
 import '../../core/theme/tokens.dart';
 import '../../core/theme/widgets.dart';
+import '../sessions/guest_join_dialog.dart';
 
 /// Shows an explicit confirmation dialog before saving an incoming
 /// `kikite://add-server?...&apiKey=...` deep link. Never silently saves a
@@ -470,6 +471,23 @@ class OnboardingScreen extends ConsumerWidget {
                     child: const _ServerConnectForm(),
                   ),
                 ),
+                SizedBox(height: compact ? 10 : AppTokens.spaceMd),
+                Center(
+                  child: TextButton.icon(
+                    key: const Key('onboarding-join-guest-button'),
+                    onPressed: () async {
+                      final joined = await showGuestListenAlongDialog(context);
+                      if (joined && context.mounted) {
+                        context.go('/');
+                      }
+                    },
+                    icon: Icon(LucideIcons.headphones, size: 15, color: c.dim),
+                    label: Text(
+                      'Join a Listen-Along as Guest',
+                      style: TextStyle(fontSize: 13, color: c.dim),
+                    ),
+                  ),
+                ),
               ],
             ),
           ),
@@ -508,7 +526,37 @@ class AddServerScreen extends StatelessWidget {
               AppTokens.spaceLg,
               bottomInset + 32,
             ),
-            child: _ServerConnectForm(existing: existing),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                _ServerConnectForm(existing: existing),
+                if (existing == null) ...[
+                  const SizedBox(height: AppTokens.spaceMd),
+                  Center(
+                    child: TextButton.icon(
+                      key: const Key('add-server-join-guest-button'),
+                      onPressed: () async {
+                        final joined = await showGuestListenAlongDialog(
+                          context,
+                        );
+                        if (joined && context.mounted) {
+                          context.go('/');
+                        }
+                      },
+                      icon: Icon(
+                        LucideIcons.headphones,
+                        size: 15,
+                        color: c.dim,
+                      ),
+                      label: Text(
+                        'Join a Listen-Along as Guest',
+                        style: TextStyle(fontSize: 13, color: c.dim),
+                      ),
+                    ),
+                  ),
+                ],
+              ],
+            ),
           ),
         ),
       ),

@@ -4,6 +4,21 @@ All notable changes to Kikite are documented in this file. Release versions foll
 
 ## [Unreleased]
 
+## [0.0.48] - 2026-12-15
+
+### Added
+- **Modular Player Layout Engine v2 (23 Atomic Modules):** Split monolithic controls and metadata into 13 new atomic rearrangeable modules (`trackInfo`, `seekbar` with `slider`/`thick_pill`/`waveform`/`minimal_line`, `playbackButtons`, `volumeSlider`, `actionBar`, `actionButton`, `upNextPreview`, `signalPath`, `rating`, `quickChips`, `albumTracklist`, `clock`, `spacer`) plus spinning `vinyl` artwork, `edgeFade`, and `radial`/`waveform` visualizer styles.
+- **Universal Per-Tile Colors, Icons & Pullout Drawer Styling:** Added per-tile `fgColor`, `accentColor`, `iconColor`, `borderColor`, and ~40 custom Lucide icons, per-layout `headerStyle` (`standard`/`minimal`/`hidden`) and `bottomDrawerMode` (`auto`/`always`/`never`), customizable pullout bar & queue drawer colors/opacity/radius, and a categorized, context-aware Layout Editor inspector.
+- **10 Redesigned Reference Player Presets (v8):** Replaced default presets with 10 visually verified v2 presets (`Immersive` matching the classic mobile layout 1:1, `Lumina`, `Pulse`, `Horizon`, `Wave`, `Hi-Res`, `Prism`, `Aura`, `Console`, `Turntable`) plus shared `_Lyrics` and `_Queue` sub-layouts and a new 6-phone side-by-side README mobile showcase banner.
+- **Temporary Guest Listen-Along Mode:** Clients without an Onzoku server configured (or without federation enabled) can now join any Onzoku Listen-Along directly via `kikite://session/<CODE>?server=<url>` or the Guest Join prompt using a temporary session-scoped `guestToken`, with automatic cleanup on leave/end.
+
+### Fixed
+- **Full-Bleed Ambient Header Seam:** Painted modular preset backgrounds edge-to-edge behind the status bar, top header, and bottom area so there is no hard dark seam above the gradient.
+- **Smooth Listen-Along Sync:** Removed periodic mid-song drift pauses/seeks; playback now only repositions mid-song on explicit user seeks (`seekRevision`) and resyncs cleanly on join and track starts.
+- **Session UI Readability:** Resolved an opaque root theme for `showSessionsSheet` so the Listen-Along modal/sheet is always crisp and high-contrast when opened from transparent modular layouts.
+- **Adaptive Mobile Data Streaming Quality Picker:** Player UI streaming quality sheet now reads and updates `mobileAudioQuality` (with a `"Mobile Data (Adaptive)"` badge) when network-adaptive transcoding is active on cellular data.
+- **Discord RPC Listen-Along Thumbnails & Guest Queue Hydration:** Isolated federated track cover lookups from local album IDs in `DiscordCoverResolver` and retried track hydration instead of sticking on `"Unknown Track"`.
+
 ## [0.0.47] - 2026-12-15
 
 ### Added

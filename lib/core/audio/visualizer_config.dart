@@ -39,6 +39,8 @@ const String kVisualizerStyleArea = 'area';
 const String kVisualizerStyleLed = 'led';
 const String kVisualizerStyleMirrored = 'mirrored';
 const String kVisualizerStyleLine = 'line';
+const String kVisualizerStyleRadial = 'radial';
+const String kVisualizerStyleWaveform = 'waveform';
 const String kDefaultVisualizerStyle = kVisualizerStyleBars;
 
 const List<String> kVisualizerStyles = <String>[
@@ -47,6 +49,8 @@ const List<String> kVisualizerStyles = <String>[
   kVisualizerStyleLed,
   kVisualizerStyleMirrored,
   kVisualizerStyleLine,
+  kVisualizerStyleRadial,
+  kVisualizerStyleWaveform,
 ];
 
 const String kVisualizerColorModeAccent = 'accent';

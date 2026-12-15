@@ -88,6 +88,73 @@ enum WorkspaceForegroundMode {
   }
 }
 
+/// Top header chrome mode for a modular workspace preset inside the player.
+enum WorkspaceHeaderStyle {
+  standard('standard', 'Standard'),
+  minimal('minimal', 'Minimal'),
+  hidden('hidden', 'Hidden');
+
+  const WorkspaceHeaderStyle(this.id, this.label);
+
+  final String id;
+  final String label;
+
+  static WorkspaceHeaderStyle fromId(String? id) {
+    if (id == null) return WorkspaceHeaderStyle.standard;
+    for (final value in values) {
+      if (value.id == id) return value;
+    }
+    return WorkspaceHeaderStyle.standard;
+  }
+}
+
+/// Bottom pull-out queue drawer bar visibility mode for a modular preset.
+enum WorkspaceBottomDrawerMode {
+  auto('auto', 'Auto'),
+  always('always', 'Always'),
+  never('never', 'Never');
+
+  const WorkspaceBottomDrawerMode(this.id, this.label);
+
+  final String id;
+  final String label;
+
+  static WorkspaceBottomDrawerMode fromId(String? id) {
+    if (id == null) return WorkspaceBottomDrawerMode.auto;
+    for (final value in values) {
+      if (value.id == id) return value;
+    }
+    return WorkspaceBottomDrawerMode.auto;
+  }
+}
+
+/// Background coloring mode for the modular pull-out bar and queue/lyrics drawer.
+enum WorkspaceDrawerBgMode {
+  auto('auto', 'Auto'),
+  coverTinted('cover_tinted', 'Cover Tinted'),
+  transparent('transparent', 'Transparent'),
+  staticColor('static_color', 'Static Color');
+
+  const WorkspaceDrawerBgMode(this.id, this.label);
+
+  final String id;
+  final String label;
+
+  static WorkspaceDrawerBgMode fromId(String? id) {
+    if (id == null) return WorkspaceDrawerBgMode.auto;
+    switch (id) {
+      case 'coverTinted':
+        return WorkspaceDrawerBgMode.coverTinted;
+      case 'staticColor':
+        return WorkspaceDrawerBgMode.staticColor;
+    }
+    for (final value in values) {
+      if (value.id == id) return value;
+    }
+    return WorkspaceDrawerBgMode.auto;
+  }
+}
+
 /// Safely parses a hex color string (`#RGB`, `#RRGGBB`, or `#AARRGGBB`, with
 /// optional `#` or `0x` prefix). Returns `null` if invalid.
 Color? parseWorkspaceHexColor(String? hex) {
@@ -136,6 +203,14 @@ class WorkspaceStyleConfig {
     this.canvasPadding = defaultCanvasPadding,
     this.tileGap = defaultTileGap,
     this.tileRadius = defaultTileRadius,
+    this.headerStyle = WorkspaceHeaderStyle.standard,
+    this.bottomDrawerMode = WorkspaceBottomDrawerMode.auto,
+    this.drawerBgMode = WorkspaceDrawerBgMode.auto,
+    this.drawerBgHex,
+    this.drawerFgHex,
+    this.drawerAccentHex,
+    this.drawerOpacity = defaultDrawerOpacity,
+    this.drawerRadius = defaultDrawerRadius,
   });
 
   static const double defaultBgScrim = 0.45;
@@ -154,6 +229,14 @@ class WorkspaceStyleConfig {
   static const double minTileRadius = 0.0;
   static const double maxTileRadius = 28.0;
 
+  static const double defaultDrawerOpacity = 0.92;
+  static const double minDrawerOpacity = 0.2;
+  static const double maxDrawerOpacity = 1.0;
+
+  static const double defaultDrawerRadius = 24.0;
+  static const double minDrawerRadius = 0.0;
+  static const double maxDrawerRadius = 32.0;
+
   final WorkspaceBgMode bgMode;
   final String? bgHex;
   final double bgScrim;
@@ -166,6 +249,14 @@ class WorkspaceStyleConfig {
   final double canvasPadding;
   final double tileGap;
   final double tileRadius;
+  final WorkspaceHeaderStyle headerStyle;
+  final WorkspaceBottomDrawerMode bottomDrawerMode;
+  final WorkspaceDrawerBgMode drawerBgMode;
+  final String? drawerBgHex;
+  final String? drawerFgHex;
+  final String? drawerAccentHex;
+  final double drawerOpacity;
+  final double drawerRadius;
 
   double get clampedBgScrim => bgScrim.clamp(minBgScrim, maxBgScrim);
   double get clampedCanvasPadding =>
@@ -174,6 +265,10 @@ class WorkspaceStyleConfig {
       tileGap.clamp(minTileGap, maxTileGap).toDouble();
   double get clampedTileRadius =>
       tileRadius.clamp(minTileRadius, maxTileRadius).toDouble();
+  double get clampedDrawerOpacity =>
+      drawerOpacity.clamp(minDrawerOpacity, maxDrawerOpacity).toDouble();
+  double get clampedDrawerRadius =>
+      drawerRadius.clamp(minDrawerRadius, maxDrawerRadius).toDouble();
 
   /// True when all fields equal their default values.
   bool get isDefault =>
@@ -188,7 +283,15 @@ class WorkspaceStyleConfig {
       _normalizeHex(foregroundHex) == null &&
       clampedCanvasPadding < 0.0001 &&
       clampedTileGap < 0.0001 &&
-      clampedTileRadius < 0.0001;
+      clampedTileRadius < 0.0001 &&
+      headerStyle == WorkspaceHeaderStyle.standard &&
+      bottomDrawerMode == WorkspaceBottomDrawerMode.auto &&
+      drawerBgMode == WorkspaceDrawerBgMode.auto &&
+      _normalizeHex(drawerBgHex) == null &&
+      _normalizeHex(drawerFgHex) == null &&
+      _normalizeHex(drawerAccentHex) == null &&
+      (clampedDrawerOpacity - defaultDrawerOpacity).abs() < 0.0001 &&
+      (clampedDrawerRadius - defaultDrawerRadius).abs() < 0.0001;
 
   /// Concise human-readable summary label for preset cards and pickers.
   String get summaryLabel {
@@ -240,6 +343,17 @@ class WorkspaceStyleConfig {
     double? canvasPadding,
     double? tileGap,
     double? tileRadius,
+    WorkspaceHeaderStyle? headerStyle,
+    WorkspaceBottomDrawerMode? bottomDrawerMode,
+    WorkspaceDrawerBgMode? drawerBgMode,
+    String? drawerBgHex,
+    bool clearDrawerBgHex = false,
+    String? drawerFgHex,
+    bool clearDrawerFgHex = false,
+    String? drawerAccentHex,
+    bool clearDrawerAccentHex = false,
+    double? drawerOpacity,
+    double? drawerRadius,
   }) {
     final nextScrim = (bgScrim ?? this.bgScrim).clamp(minBgScrim, maxBgScrim);
     final nextCanvasPadding = (canvasPadding ?? this.canvasPadding)
@@ -250,6 +364,12 @@ class WorkspaceStyleConfig {
         .toDouble();
     final nextTileRadius = (tileRadius ?? this.tileRadius)
         .clamp(minTileRadius, maxTileRadius)
+        .toDouble();
+    final nextDrawerOpacity = (drawerOpacity ?? this.drawerOpacity)
+        .clamp(minDrawerOpacity, maxDrawerOpacity)
+        .toDouble();
+    final nextDrawerRadius = (drawerRadius ?? this.drawerRadius)
+        .clamp(minDrawerRadius, maxDrawerRadius)
         .toDouble();
     return WorkspaceStyleConfig(
       bgMode: bgMode ?? this.bgMode,
@@ -270,6 +390,20 @@ class WorkspaceStyleConfig {
       canvasPadding: nextCanvasPadding,
       tileGap: nextTileGap,
       tileRadius: nextTileRadius,
+      headerStyle: headerStyle ?? this.headerStyle,
+      bottomDrawerMode: bottomDrawerMode ?? this.bottomDrawerMode,
+      drawerBgMode: drawerBgMode ?? this.drawerBgMode,
+      drawerBgHex: clearDrawerBgHex
+          ? null
+          : _normalizeHex(drawerBgHex ?? this.drawerBgHex),
+      drawerFgHex: clearDrawerFgHex
+          ? null
+          : _normalizeHex(drawerFgHex ?? this.drawerFgHex),
+      drawerAccentHex: clearDrawerAccentHex
+          ? null
+          : _normalizeHex(drawerAccentHex ?? this.drawerAccentHex),
+      drawerOpacity: nextDrawerOpacity,
+      drawerRadius: nextDrawerRadius,
     );
   }
 
@@ -320,6 +454,35 @@ class WorkspaceStyleConfig {
     if (rad >= 0.0001) {
       map['tileRadius'] = double.parse(rad.toStringAsFixed(2));
     }
+    if (headerStyle != WorkspaceHeaderStyle.standard) {
+      map['headerStyle'] = headerStyle.id;
+    }
+    if (bottomDrawerMode != WorkspaceBottomDrawerMode.auto) {
+      map['bottomDrawerMode'] = bottomDrawerMode.id;
+    }
+    if (drawerBgMode != WorkspaceDrawerBgMode.auto) {
+      map['drawerBgMode'] = drawerBgMode.id;
+    }
+    final normDrawerBg = _normalizeHex(drawerBgHex);
+    if (normDrawerBg != null) {
+      map['drawerBgHex'] = normDrawerBg;
+    }
+    final normDrawerFg = _normalizeHex(drawerFgHex);
+    if (normDrawerFg != null) {
+      map['drawerFgHex'] = normDrawerFg;
+    }
+    final normDrawerAcc = _normalizeHex(drawerAccentHex);
+    if (normDrawerAcc != null) {
+      map['drawerAccentHex'] = normDrawerAcc;
+    }
+    final dOp = clampedDrawerOpacity;
+    if ((dOp - defaultDrawerOpacity).abs() >= 0.0001) {
+      map['drawerOpacity'] = double.parse(dOp.toStringAsFixed(3));
+    }
+    final dRad = clampedDrawerRadius;
+    if ((dRad - defaultDrawerRadius).abs() >= 0.0001) {
+      map['drawerRadius'] = double.parse(dRad.toStringAsFixed(2));
+    }
     return map;
   }
 
@@ -367,6 +530,18 @@ class WorkspaceStyleConfig {
       min: minTileRadius,
       max: maxTileRadius,
     );
+    final drawerOpacity = _parseClampedDouble(
+      raw['drawerOpacity'],
+      fallback: defaultDrawerOpacity,
+      min: minDrawerOpacity,
+      max: maxDrawerOpacity,
+    );
+    final drawerRadius = _parseClampedDouble(
+      raw['drawerRadius'],
+      fallback: defaultDrawerRadius,
+      min: minDrawerRadius,
+      max: maxDrawerRadius,
+    );
     return WorkspaceStyleConfig(
       bgMode: WorkspaceBgMode.fromId(
         raw['bgMode'] is String ? raw['bgMode'] as String : null,
@@ -398,6 +573,30 @@ class WorkspaceStyleConfig {
       canvasPadding: canvasPadding,
       tileGap: tileGap,
       tileRadius: tileRadius,
+      headerStyle: WorkspaceHeaderStyle.fromId(
+        raw['headerStyle'] is String ? raw['headerStyle'] as String : null,
+      ),
+      bottomDrawerMode: WorkspaceBottomDrawerMode.fromId(
+        raw['bottomDrawerMode'] is String
+            ? raw['bottomDrawerMode'] as String
+            : null,
+      ),
+      drawerBgMode: WorkspaceDrawerBgMode.fromId(
+        raw['drawerBgMode'] is String ? raw['drawerBgMode'] as String : null,
+      ),
+      drawerBgHex: _normalizeHex(
+        raw['drawerBgHex'] is String ? raw['drawerBgHex'] as String : null,
+      ),
+      drawerFgHex: _normalizeHex(
+        raw['drawerFgHex'] is String ? raw['drawerFgHex'] as String : null,
+      ),
+      drawerAccentHex: _normalizeHex(
+        raw['drawerAccentHex'] is String
+            ? raw['drawerAccentHex'] as String
+            : null,
+      ),
+      drawerOpacity: drawerOpacity,
+      drawerRadius: drawerRadius,
     );
   }
 
@@ -416,7 +615,16 @@ class WorkspaceStyleConfig {
           _normalizeHex(other.foregroundHex) == _normalizeHex(foregroundHex) &&
           (other.clampedCanvasPadding - clampedCanvasPadding).abs() < 0.0001 &&
           (other.clampedTileGap - clampedTileGap).abs() < 0.0001 &&
-          (other.clampedTileRadius - clampedTileRadius).abs() < 0.0001;
+          (other.clampedTileRadius - clampedTileRadius).abs() < 0.0001 &&
+          other.headerStyle == headerStyle &&
+          other.bottomDrawerMode == bottomDrawerMode &&
+          other.drawerBgMode == drawerBgMode &&
+          _normalizeHex(other.drawerBgHex) == _normalizeHex(drawerBgHex) &&
+          _normalizeHex(other.drawerFgHex) == _normalizeHex(drawerFgHex) &&
+          _normalizeHex(other.drawerAccentHex) ==
+              _normalizeHex(drawerAccentHex) &&
+          (other.clampedDrawerOpacity - clampedDrawerOpacity).abs() < 0.0001 &&
+          (other.clampedDrawerRadius - clampedDrawerRadius).abs() < 0.0001;
 
   @override
   int get hashCode => Object.hash(
@@ -432,6 +640,14 @@ class WorkspaceStyleConfig {
     (clampedCanvasPadding * 100).round(),
     (clampedTileGap * 100).round(),
     (clampedTileRadius * 100).round(),
+    headerStyle,
+    bottomDrawerMode,
+    drawerBgMode,
+    _normalizeHex(drawerBgHex),
+    _normalizeHex(drawerFgHex),
+    _normalizeHex(drawerAccentHex),
+    (clampedDrawerOpacity * 1000).round(),
+    (clampedDrawerRadius * 100).round(),
   );
 }
 
@@ -710,5 +926,225 @@ ResolvedWorkspaceTheme resolveWorkspaceTheme({
     solidBackgroundColor: solidBackgroundColor,
     scrimOpacity: scrim,
     previewSwatchColor: previewSwatchColor,
+  );
+}
+
+/// Shared edge-to-edge backdrop renderer for a modular workspace preset.
+///
+/// Paints the preset's [WorkspaceStyleConfig] background (`ambientBlur`,
+/// `ambientGradient` + scrim, `coverDominant`, `coverSecondary`, `staticColor`,
+/// or optional [fallbackAmbienceStyle] when `bgMode == WorkspaceBgMode.theme`)
+/// seamlessly across the entire viewport so headers, tiles, and bottom chrome
+/// share one unified surface without hard seams.
+class WorkspaceStyleBackdrop extends StatelessWidget {
+  const WorkspaceStyleBackdrop({
+    super.key,
+    required this.baseColors,
+    required this.style,
+    required this.resolvedTheme,
+    required this.palette,
+    required this.isDesktopLayout,
+    required this.child,
+    this.fallbackAmbienceStyle,
+    this.paintThemeSolidBackground = true,
+  });
+
+  final AppColors baseColors;
+  final WorkspaceStyleConfig style;
+  final ResolvedWorkspaceTheme resolvedTheme;
+  final AmbiencePalette? palette;
+  final bool isDesktopLayout;
+  final Widget child;
+
+  /// Optional player-level ambience style to use when
+  /// `style.bgMode == WorkspaceBgMode.theme`.
+  final AmbienceStyle? fallbackAmbienceStyle;
+
+  /// When `false` and `style.bgMode == WorkspaceBgMode.theme` with no fallback
+  /// ambience, skips painting a solid `baseColors.bg` box (useful when an outer
+  /// container already painted the theme background).
+  final bool paintThemeSolidBackground;
+
+  @override
+  Widget build(BuildContext context) {
+    final effectivePalette =
+        palette ?? AmbiencePalette(baseColors.accent, baseColors.elevated);
+
+    if (resolvedTheme.ambienceStyle != null) {
+      return AmbienceBackdrop(
+        style: resolvedTheme.ambienceStyle!,
+        palette: effectivePalette,
+        isDesktop: isDesktopLayout,
+        fullBleed: true,
+        child: Stack(
+          fit: StackFit.expand,
+          children: [
+            if (resolvedTheme.scrimOpacity > 0)
+              IgnorePointer(
+                child: ColoredBox(
+                  color: Colors.black.withValues(
+                    alpha: resolvedTheme.scrimOpacity,
+                  ),
+                ),
+              ),
+            child,
+          ],
+        ),
+      );
+    }
+
+    if (style.bgMode == WorkspaceBgMode.theme &&
+        fallbackAmbienceStyle != null &&
+        fallbackAmbienceStyle != AmbienceStyle.none) {
+      return AmbienceBackdrop(
+        style: fallbackAmbienceStyle!,
+        palette: effectivePalette,
+        isDesktop: isDesktopLayout,
+        fullBleed: true,
+        child: child,
+      );
+    }
+
+    if (resolvedTheme.solidBackgroundColor != null &&
+        (paintThemeSolidBackground || style.bgMode != WorkspaceBgMode.theme)) {
+      return ColoredBox(
+        color: resolvedTheme.solidBackgroundColor!,
+        child: child,
+      );
+    }
+
+    return child;
+  }
+}
+
+/// Resolved colors and geometry for the modular pull-out bar and queue drawer.
+@immutable
+class ResolvedWorkspaceDrawerTheme {
+  const ResolvedWorkspaceDrawerTheme({
+    required this.colors,
+    required this.sheetColor,
+    required this.barBackgroundColor,
+    required this.pillColor,
+    required this.borderColor,
+    required this.radius,
+  });
+
+  final AppColors colors;
+  final Color sheetColor;
+  final Color barBackgroundColor;
+  final Color pillColor;
+  final Color borderColor;
+  final double radius;
+}
+
+/// Resolves the pull-out queue bar and sheet styling from [style], [base], and
+/// the current track's [palette].
+ResolvedWorkspaceDrawerTheme resolveWorkspaceDrawerTheme({
+  required AppColors base,
+  required WorkspaceStyleConfig style,
+  required AmbiencePalette? palette,
+}) {
+  final workspaceTheme = resolveWorkspaceTheme(
+    base: base,
+    style: style,
+    palette: palette,
+  );
+  final wc = workspaceTheme.colors;
+  final opacity = style.clampedDrawerOpacity;
+  final radius = style.clampedDrawerRadius;
+
+  // 1. Resolve base sheet background color.
+  final Color baseSheet;
+  switch (style.drawerBgMode) {
+    case WorkspaceDrawerBgMode.auto:
+      if (style.surfaceMode == WorkspaceSurfaceMode.transparent) {
+        final tintSource = palette?.primary ?? wc.accent;
+        final darkBase = wc.isLight ? Colors.white : const Color(0xFF14151B);
+        baseSheet =
+            Color.lerp(darkBase, tintSource, wc.isLight ? 0.10 : 0.18) ??
+            darkBase;
+      } else {
+        baseSheet = wc.elevated.a < 0.35 ? wc.bg : wc.elevated;
+      }
+    case WorkspaceDrawerBgMode.coverTinted:
+      final tintSource = palette?.primary ?? base.accent;
+      final surface = wc.isLight ? Colors.white : const Color(0xFF121319);
+      baseSheet =
+          Color.lerp(surface, tintSource, wc.isLight ? 0.14 : 0.24) ?? surface;
+    case WorkspaceDrawerBgMode.transparent:
+      baseSheet = wc.isLight ? Colors.white : Colors.black;
+    case WorkspaceDrawerBgMode.staticColor:
+      baseSheet = parseWorkspaceHexColor(style.drawerBgHex) ?? wc.elevated;
+  }
+
+  final effectiveSheetOpacity =
+      style.drawerBgMode == WorkspaceDrawerBgMode.transparent
+      ? (opacity * 0.55).clamp(0.15, 0.78)
+      : opacity;
+  final sheetColor = baseSheet.withValues(alpha: effectiveSheetOpacity);
+
+  // 2. Resolve foreground & accent overrides.
+  final bool drawerIsLight = style.drawerBgMode == WorkspaceDrawerBgMode.staticColor
+      ? baseSheet.computeLuminance() > 0.45
+      : wc.isLight;
+
+  final parsedFg = parseWorkspaceHexColor(style.drawerFgHex);
+  final Color text;
+  final Color dim;
+  final Color faint;
+  if (parsedFg != null) {
+    text = parsedFg;
+    dim = parsedFg.withValues(alpha: 0.72);
+    faint = parsedFg.withValues(alpha: 0.50);
+  } else if (style.drawerBgMode == WorkspaceDrawerBgMode.staticColor) {
+    text = drawerIsLight ? const Color(0xFF121318) : const Color(0xFFF8F9FA);
+    dim = drawerIsLight ? const Color(0xFF474A57) : const Color(0xFFC4C7D4);
+    faint = drawerIsLight ? const Color(0xFF6B6F80) : const Color(0xFF9398AA);
+  } else {
+    text = wc.text;
+    dim = wc.dim;
+    faint = wc.faint;
+  }
+
+  final parsedAccent = parseWorkspaceHexColor(style.drawerAccentHex);
+  final accent = parsedAccent ?? wc.accent;
+  final accentDim = accent.withValues(alpha: 0.15);
+  final accentLine = accent.withValues(alpha: 0.40);
+  final onAccent = parsedAccent != null
+      ? AppAccent.onAccentFor(parsedAccent)
+      : wc.onAccent;
+
+  final borderColor = (drawerIsLight ? Colors.black : Colors.white).withValues(
+    alpha: drawerIsLight ? 0.12 : 0.16,
+  );
+  final barBackgroundColor = baseSheet.withValues(
+    alpha: (effectiveSheetOpacity * 0.48).clamp(0.12, 0.65),
+  );
+  final pillColor = baseSheet.withValues(
+    alpha: (effectiveSheetOpacity * 0.65).clamp(0.18, 0.85),
+  );
+
+  final drawerColors = wc.copyWith(
+    bg: sheetColor,
+    elevated: sheetColor,
+    card: baseSheet.withValues(alpha: (effectiveSheetOpacity * 0.85).clamp(0.2, 1.0)),
+    line: borderColor,
+    text: text,
+    dim: dim,
+    faint: faint,
+    accent: accent,
+    accentDim: accentDim,
+    accentLine: accentLine,
+    onAccent: onAccent,
+    isLight: drawerIsLight,
+  );
+
+  return ResolvedWorkspaceDrawerTheme(
+    colors: drawerColors,
+    sheetColor: sheetColor,
+    barBackgroundColor: barBackgroundColor,
+    pillColor: pillColor,
+    borderColor: borderColor,
+    radius: radius,
   );
 }

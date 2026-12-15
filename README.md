@@ -34,8 +34,8 @@
 ### Modular Now Playing Layouts (Desktop & Landscape)
 
 <p align="center">
-  <img src="docs/images/layout-spectrum.png" alt="Kikite Spectrum Player Layout with Overlapping Full-Bleed Visualizer and Synced Lyrics" width="100%" />
-  <sub><strong><code>Spectrum</code> — Overlapping Full-Bleed Visualizer &amp; Synced Lyrics</strong> · Full-bleed bars with reflection layered cleanly behind transport controls (<code>allowOverlap</code> + <code>zIndex</code>) alongside real-time synced lyrics.</sub>
+  <img src="docs/images/layout-immersive.png" alt="Kikite Immersive Default Player Layout" width="100%" />
+  <sub><strong><code>Immersive</code> — Default Ambient Player</strong> · Full-bleed cover-art gradient ambience with crisp rounded artwork, inline audio specs, and distraction-free transport controls.</sub>
 </p>
 
 <p align="center">
@@ -44,42 +44,40 @@
 </p>
 
 <details>
-  <summary><strong>More Built-In Desktop Player Layouts (<code>Lumina</code>, <code>Hi-Res</code> &amp; <code>Wave</code>)</strong></summary>
+  <summary><strong>More Built-In Desktop Player Layouts (<code>Lumina</code>, <code>Turntable</code>, <code>Horizon</code>, <code>Hi-Res</code> &amp; <code>Wave</code>)</strong></summary>
   <br />
   <p align="center">
-    <img src="docs/images/layout-lumina.png" alt="Kikite Lumina Borderless Ambient Player Layout" width="100%" />
-    <sub><strong><code>Lumina</code> — Borderless Ambient Lyrics</strong> · Dynamic cover-art ambience with distraction-free synced lyrics and one-tap <code>_Queue</code> sub-layout switch.</sub>
+    <img src="docs/images/layout-lumina.png" alt="Kikite Lumina Borderless Ambient Lyrics Layout" width="100%" />
+    <sub><strong><code>Lumina</code> — Borderless Ambient Lyrics</strong> · Dynamic cover-art ambience with real-time synced lyrics, volume slider, and one-tap <code>_Queue</code> sub-layout switch.</sub>
   </p>
   <br />
   <p align="center">
-    <img src="docs/images/layout-hires.png" alt="Kikite Hi-Res Player Layout with Codec Badges, Line Visualizer, and Queue" width="100%" />
-    <sub><strong><code>Hi-Res</code> — Audiophile Focus</strong> · Codec, bitrate, quality profile &amp; ReplayGain badges paired with a smooth line visualizer, queue, and bottom transport bar.</sub>
+    <img src="docs/images/layout-turntable.png" alt="Kikite Turntable Vinyl Lounge Player Layout with Radial Visualizer" width="100%" />
+    <sub><strong><code>Turntable</code> — Vinyl Lounge</strong> · Spinning vinyl artwork centered inside a radial audio visualizer with spotlight lyrics and clock.</sub>
   </p>
   <br />
   <p align="center">
-    <img src="docs/images/layout-wave.png" alt="Kikite Wave Player Layout with Full-Bleed Area Waveform Visualizer" width="100%" />
-    <sub><strong><code>Wave</code> — Minimal Area Waveform</strong> · Centered artwork over a full-bleed layered area spectrum with composable <code>_Lyrics</code> &amp; <code>_Queue</code> pills.</sub>
+    <img src="docs/images/layout-horizon.png" alt="Kikite Horizon Player Layout with Inline Lyrics and Queue" width="100%" />
+    <sub><strong><code>Horizon</code> — Rich Split Dashboard</strong> · Balanced multi-panel layout pairing cover art, signal path, spotlight lyrics, and quick actions.</sub>
+  </p>
+  <br />
+  <p align="center">
+    <img src="docs/images/layout-hires.png" alt="Kikite Hi-Res Audiophile Player Layout" width="100%" />
+    <sub><strong><code>Hi-Res</code> — Audiophile Focus</strong> · Codec, bitrate, quality profile &amp; ReplayGain signal path paired with queue and precision transport bar.</sub>
+  </p>
+  <br />
+  <p align="center">
+    <img src="docs/images/layout-wave.png" alt="Kikite Wave Player Layout with Area Waveform Visualizer" width="100%" />
+    <sub><strong><code>Wave</code> — Ambient Waveform</strong> · Expressive artwork paired with a smooth area spectrum visualizer and quick-access <code>_Lyrics</code> &amp; <code>_Queue</code> actions.</sub>
   </p>
 </details>
 
 ### Mobile & Portrait Layouts
 
-<table>
-  <tr>
-    <td width="33%" align="center">
-      <img src="docs/images/layout-aura-portrait.png" alt="Kikite Aura Mobile Portrait Layout" width="100%" />
-      <sub><strong><code>Aura</code></strong> · Clean portrait art, codec badges &amp; sub-layout pills</sub>
-    </td>
-    <td width="33%" align="center">
-      <img src="docs/images/layout-prism-portrait.png" alt="Kikite Prism Mobile Portrait Layout" width="100%" />
-      <sub><strong><code>Prism</code></strong> · Title-overlaid art &amp; mirrored spectrum visualizer</sub>
-    </td>
-    <td width="33%" align="center">
-      <img src="docs/images/layout-spectrum-portrait.png" alt="Kikite Spectrum Mobile Portrait Layout" width="100%" />
-      <sub><strong><code>Spectrum</code></strong> · Overlapping full-bleed bars with bottom reflection</sub>
-    </td>
-  </tr>
-</table>
+<p align="center">
+  <img src="docs/images/mobile-layouts-showcase.png" alt="Kikite Mobile Portrait Layouts: Immersive, Lumina, Pulse, Horizon, Wave, and Turntable" width="100%" />
+  <sub><strong>Built-In Mobile Layouts (<code>Immersive</code>, <code>Lumina</code>, <code>Pulse</code>, <code>Horizon</code>, <code>Wave</code> &amp; <code>Turntable</code>)</strong> · Rearrangeable atomic portrait modules with waveform &amp; thick-pill seekbars, spinning vinyl radial visualizers, Up Next previews, inline ratings, and customizable pullout drawers.</sub>
+</p>
 
 ### Platform & Power Features
 
@@ -120,7 +118,7 @@
 - **Cross-Platform Playback Engines** — `media_kit` on Desktop & Web; `just_audio` + `audio_service` on Android & iOS with background playback, lock-screen controls, and hardened gapless/crossfade transitions.
 - **Fast Pre-Caching & Instant Skips** — 500 MiB LRU audio stream cache with next-2-tracks prefetch & live cache upgrade, 500 MiB cover art disk cache with cross-bucket reuse, upcoming lyrics pre-loading, and an L2 SQLite server cache for instant library browsing and zero-stutter skips.
 - **AudioMotion-Inspired Real-Time Visualizer** — True low-latency FFT spectrum visualization across **Desktop, Web, Android, and iOS** (`MTAudioProcessingTap` on iOS, `Visualizer` on Android, `AnalyserNode` on Web, and 16-band FFT extraction on Desktop), `dt`-normalized for 60 / 120 / 240 / 480 Hz displays. Features **5 styles** (`bars`, `area`, `led`, `mirrored`, `line`), **3 color modes** (`accent`, `spectrum`, `heat`), **12–1024 log-spaced bands**, gravity peak-hold physics, bottom reflection, and per-layout/per-tile customization.
-- **Shared & Federated Listen-Along Sessions** — Host or join real-time multi-device and cross-server listening sessions right from the sidebar or fullscreen player, with NTP clock offset estimation, adaptive RTT-scheduled `startAtMs` playback, periodic drift correction, federated queue thumbnails & lyrics, and Discord Rich Presence `Join Listen-Along` invites.
+- **Shared, Federated & Temporary Guest Listen-Along Sessions** — Host or join real-time multi-device and cross-server listening sessions right from the sidebar or fullscreen player, with **Temporary Guest Listen-Along Mode** (join any Onzoku Listen-Along directly via `kikite://session/<CODE>?server=<url>` even without an Onzoku server or federation configured), NTP clock offset estimation, adaptive RTT-scheduled `startAtMs` playback with smooth track-start sync, periodic drift correction, federated queue thumbnails & lyrics, and Discord Rich Presence `Join Listen-Along` invites.
 - **Onzoku Server Transcode Profiles** — Automatically discovers and displays your Onzoku server's enabled transcode profiles in Streaming Quality and Mobile Data Quality settings (with seamless fallback to built-in presets on other OpenSubsonic servers).
 - **Desktop 10-Band Equalizer & Output Routing** — Parametric EQ presets/custom bands and live audio output device switching.
 - **Crossfade, ReplayGain & Gapless** — Smooth configurable crossfades, linear dB track/album ReplayGain loudness normalization, and hardened gapless playback.
@@ -131,7 +129,7 @@
 - **Streaming Uploads** — Stream single files, whole folders (preserving relative paths + `cover.jpg`/`.lrc`), and `.zip`/`.tar.*` archives directly from disk with live byte progress, cancel, and Beets album batching.
 
 ### Modular Player Layouts, Design & Desktop Polish
-- **Modular Player Layouts & Visual Editor** — Craft your ideal Now Playing screen in **Settings → Player Layouts** with dedicated **Portrait (`6×12`)** and **Landscape (`12×8`)** aspect buckets, **overlapping tiles (`allowOverlap`)**, **per-tile z-order (`zIndex`)**, **1×–4× normalized snap grid density** (switching density never shifts existing tiles), **full-bleed tiles (`bleed`)**, per-tile opacity, corner radius & surface overrides, and canvas padding/gap/radius tokens. Ships with **9 redesigned borderless presets** (`Lumina`, `Spectrum`, `Wave`, `Hi-Res`, `Aura`, `Prism`, `Stage`, `Console`, `Velvet`) plus shared `_Lyrics` & `_Queue` sub-layouts, composable Layout Switch & Back buttons, synced account preset CRUD, and cycle-safe Base64 clipboard sharing.
+- **Modular Player Layouts & Visual Editor** — Craft your ideal Now Playing screen in **Settings → Player Layouts** with dedicated **Portrait (`6×12`)** and **Landscape (`12×8`)** aspect buckets, **23 atomic rearrangeable player modules** (`trackInfo`, `seekbar` with `waveform`/`thick-pill`/`minimal` styles, `playbackButtons`, `volumeSlider`, `actionBar`, `actionButton`, `upNextPreview`, `signalPath`, `rating`, `quickChips`, `albumTracklist`, `clock`, `spacer`, spinning `vinyl` artwork, `radial`/`waveform` visualizer, and more), **universal per-tile colors & icons**, customizable **pullout drawer** & top chrome (`standard`/`minimal`/`hidden`), **overlapping tiles (`allowOverlap`)**, **per-tile z-order (`zIndex`)**, **1×–4× normalized snap grid density** (switching density never shifts existing tiles), **full-bleed tiles (`bleed`)**, per-tile opacity, corner radius & surface overrides, and canvas padding/gap/radius tokens. Ships with **10 redesigned presets** (`Immersive`, `Lumina`, `Pulse`, `Horizon`, `Wave`, `Hi-Res`, `Prism`, `Aura`, `Console`, `Turntable`) plus shared `_Lyrics` & `_Queue` sub-layouts, synced account preset CRUD, and cycle-safe Base64 clipboard sharing.
 - **8 Curated Multi-Tone Themes & Synced Per-User Preferences** — `Dark`, `Light`, `AMOLED`, `Midnight`, `Nordic`, `Espresso`, `Sakura`, and `Forest` palettes with 6 accent presets, dynamic cover-art ambience (`Blur`, `Gradient`, `Solid`, `None`), and automatic per-user preference sync on Onzoku while keeping hardware/device settings local.
 - **Full Artist Discography & Desktop Polish** — Complete artist **Top Songs**, **Play**, and **Shuffle** across full discographies, flush Fitts'-law custom titlebar buttons, and frameless/native desktop window chrome on Linux (including live Wayland CSD/native titlebar switching & edge resize), macOS, and Windows (Win32 DWM + edge resize).
 - **Foldables & Unconventional Displays** — Native `MediaQuery.displayFeaturesOf` support for **Book mode** (hinge-aligned split panes in Expanded Player & Server Admin), **Tabletop / Flex mode** (top artwork/lyrics + bottom controls), ultra-narrow cover screens (`< 340dp`), and ultra-wide monitors (`>= 1920dp`).

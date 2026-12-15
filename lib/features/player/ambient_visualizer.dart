@@ -685,11 +685,15 @@ class AmbientVisualizerPainter extends CustomPainter {
     final showReflection =
         reflection &&
         resolvedStyle != kVisualizerStyleMirrored &&
+        resolvedStyle != kVisualizerStyleRadial &&
+        resolvedStyle != kVisualizerStyleWaveform &&
         size.height >= 16.0;
 
     final mainH = showReflection ? size.height * 0.76 : size.height;
     final reflexH = showReflection ? (size.height - mainH) : 0.0;
-    final baselineY = resolvedStyle == kVisualizerStyleMirrored
+    final baselineY =
+        (resolvedStyle == kVisualizerStyleMirrored ||
+            resolvedStyle == kVisualizerStyleWaveform)
         ? size.height * 0.5
         : mainH;
 
@@ -723,6 +727,10 @@ class AmbientVisualizerPainter extends CustomPainter {
           showReflection: showReflection,
           drawPeaks: drawPeaks,
         );
+      case kVisualizerStyleRadial:
+        _paintRadial(canvas, size, drawPeaks: drawPeaks);
+      case kVisualizerStyleWaveform:
+        _paintWaveform(canvas, size, drawPeaks: drawPeaks);
       case kVisualizerStyleBars:
       default:
         _paintBars(
@@ -735,11 +743,13 @@ class AmbientVisualizerPainter extends CustomPainter {
         );
     }
 
-    if (baselineColor != null) {
+    if (baselineColor != null && resolvedStyle != kVisualizerStyleRadial) {
       final basePaint = Paint()
         ..color = baselineColor!
         ..strokeWidth = 1.0;
-      final lineY = resolvedStyle == kVisualizerStyleMirrored
+      final lineY =
+          (resolvedStyle == kVisualizerStyleMirrored ||
+              resolvedStyle == kVisualizerStyleWaveform)
           ? baselineY
           : math.min(size.height - 0.5, baselineY);
       canvas.drawLine(Offset(0, lineY), Offset(size.width, lineY), basePaint);
@@ -1358,6 +1368,182 @@ class AmbientVisualizerPainter extends CustomPainter {
         ..color = _luminousTip.withValues(alpha: 0.68)
         ..strokeWidth = 1.3;
       canvas.drawPath(peakPath, _strokePaint);
+    }
+
+    _strokePaint.shader = null;
+  }
+
+  void _paintRadial(
+    Canvas canvas,
+    Size size, {
+    required bool drawPeaks,
+  }) {
+    final center = Offset(size.width * 0.5, size.height * 0.5);
+    final maxR = math.min(size.width, size.height) * 0.5;
+    if (maxR <= 6.0) return;
+
+    final innerR = maxR * 0.52;
+    final maxBarLen = math.max(2.0, maxR - innerR - 2.0);
+    final minBarLen = math.min(2.5, maxBarLen * 0.10);
+
+    // Subtle inner ring guide.
+    _strokePaint
+      ..shader = null
+      ..color = _colorAt(0.5, 0.35, alpha: 0.22)
+      ..strokeWidth = 1.2;
+    canvas.drawCircle(center, innerR, _strokePaint);
+
+    // Cap spoke count for visual clarity at high barCounts.
+    final step = barCount > 128 ? (barCount / 128).ceil() : 1;
+    final spokeCount = math.max(1, (barCount / step).ceil());
+    final circumference = 2.0 * math.pi * innerR;
+    final rawStroke = (circumference / spokeCount) - clampVisualizerBarGap(barGap) * 0.45;
+    final strokeW = rawStroke.clamp(1.2, 6.0);
+    final denom = math.max(1, spokeCount - 1);
+
+    _strokePaint
+      ..shader = null
+      ..strokeCap = StrokeCap.round;
+
+    var spokeIdx = 0;
+    for (var i = 0; i < barCount; i += step) {
+      final level = realBands[i].clamp(0.0, 1.0);
+      final angle = -math.pi * 0.5 + (spokeIdx / spokeCount) * 2.0 * math.pi;
+      final cosA = math.cos(angle);
+      final sinA = math.sin(angle);
+      final xNorm = spokeIdx / denom;
+      final len = minBarLen + (maxBarLen - minBarLen) * level;
+
+      final p0 = Offset(center.dx + cosA * innerR, center.dy + sinA * innerR);
+      final p1 = Offset(
+        center.dx + cosA * (innerR + len),
+        center.dy + sinA * (innerR + len),
+      );
+
+      if (level > 0.55 && spokeCount <= 96) {
+        _strokePaint
+          ..color = _colorAt(xNorm, level, alpha: 0.22 * level)
+          ..strokeWidth = strokeW + 3.0;
+        canvas.drawLine(p0, p1, _strokePaint);
+      }
+
+      _strokePaint
+        ..color = _colorAt(
+          xNorm,
+          level,
+          alpha: (0.48 + level * 0.50).clamp(0.48, 0.98),
+        )
+        ..strokeWidth = strokeW;
+      canvas.drawLine(p0, p1, _strokePaint);
+
+      if (drawPeaks) {
+        final peakLevel = peakBands![i].clamp(0.0, 1.0);
+        if (peakLevel > 0.02) {
+          final peakR = innerR + minBarLen + (maxBarLen - minBarLen) * peakLevel + 2.0;
+          final capPos = Offset(
+            center.dx + cosA * math.min(maxR - 1.0, peakR),
+            center.dy + sinA * math.min(maxR - 1.0, peakR),
+          );
+          _peakPaint.color = Color.lerp(
+            _colorAt(xNorm, peakLevel),
+            Colors.white,
+            0.45,
+          )!.withValues(alpha: 0.94);
+          canvas.drawCircle(capPos, math.max(1.2, strokeW * 0.42), _peakPaint);
+        }
+      }
+
+      spokeIdx++;
+    }
+  }
+
+  void _paintWaveform(
+    Canvas canvas,
+    Size size, {
+    required bool drawPeaks,
+  }) {
+    final centerY = size.height * 0.5;
+    final maxAmp = math.max(2.0, centerY - 4.0);
+    final n = realBands.length;
+    if (n == 0) return;
+
+    final step = n > 192 ? (n / 192).ceil() : 1;
+    final pts = <Offset>[];
+    final denom = math.max(1, n - 1);
+    var sampleIdx = 0;
+    for (var i = 0; i < n; i += step) {
+      final level = realBands[i].clamp(0.0, 1.0);
+      final x = (i / denom) * size.width;
+      // Smooth bipolar oscilloscope envelope modulated by band energy.
+      final phase = sampleIdx * 0.85;
+      final polarity = math.sin(phase);
+      final envelope = math.sin((i / denom) * math.pi).clamp(0.25, 1.0);
+      final y = centerY - polarity * level * maxAmp * envelope;
+      pts.add(Offset(x, y));
+      sampleIdx++;
+    }
+    if ((n - 1) % step != 0) {
+      pts.add(Offset(size.width, centerY));
+    }
+
+    if (pts.length < 2) return;
+
+    final path = Path()..moveTo(pts.first.dx, pts.first.dy);
+    for (var i = 0; i < pts.length - 1; i++) {
+      final cur = pts[i];
+      final next = pts[i + 1];
+      final midX = (cur.dx + next.dx) * 0.5;
+      final midY = (cur.dy + next.dy) * 0.5;
+      path.quadraticBezierTo(cur.dx, cur.dy, midX, midY);
+    }
+    path.lineTo(pts.last.dx, pts.last.dy);
+
+    final shader = _buildMainShader(
+      width: size.width,
+      topY: 0,
+      bottomY: size.height,
+      alphaScale: 1.0,
+    );
+
+    // Soft ambient glow halo.
+    _strokePaint
+      ..shader = _buildMainShader(
+        width: size.width,
+        topY: 0,
+        bottomY: size.height,
+        alphaScale: 0.24,
+      )
+      ..strokeWidth = 6.0;
+    canvas.drawPath(path, _strokePaint);
+
+    // Crisp luminous oscilloscope trace.
+    _strokePaint
+      ..shader = shader
+      ..strokeWidth = 2.2;
+    canvas.drawPath(path, _strokePaint);
+
+    if (drawPeaks && peakBands != null) {
+      final upper = _buildSplinePath(
+        peakBands!,
+        width: size.width,
+        baselineY: centerY,
+        headroom: 2.0,
+        amplitudeH: maxAmp * 0.85,
+      );
+      final lower = _buildSplinePath(
+        peakBands!,
+        width: size.width,
+        baselineY: centerY,
+        headroom: 0.0,
+        amplitudeH: maxAmp * 0.85,
+        downward: true,
+      );
+      _strokePaint
+        ..shader = null
+        ..color = _luminousTip.withValues(alpha: 0.35)
+        ..strokeWidth = 1.1;
+      canvas.drawPath(upper, _strokePaint);
+      canvas.drawPath(lower, _strokePaint);
     }
 
     _strokePaint.shader = null;

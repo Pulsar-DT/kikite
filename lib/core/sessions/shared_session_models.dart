@@ -49,6 +49,7 @@ class SessionDevice {
     required this.name,
     this.platform = '',
     this.username = '',
+    this.isGuest = false,
     this.audioOutputs = const [],
     this.activeOutputId = '',
     this.isOutputActive = false,
@@ -60,6 +61,7 @@ class SessionDevice {
   final String name;
   final String platform;
   final String username;
+  final bool isGuest;
   final List<SessionAudioOutput> audioOutputs;
   final String activeOutputId;
   final bool isOutputActive;
@@ -73,6 +75,7 @@ class SessionDevice {
       name: _asString(json['name']),
       platform: _asString(json['platform']),
       username: _asString(json['username']),
+      isGuest: json['isGuest'] == true,
       audioOutputs: rawOutputs
           .whereType<Map<String, dynamic>>()
           .map(SessionAudioOutput.fromJson)
@@ -89,6 +92,7 @@ class SessionDevice {
     'name': name,
     'platform': platform,
     'username': username,
+    'isGuest': isGuest,
     'audioOutputs': [for (final o in audioOutputs) o.toJson()],
     'activeOutputId': activeOutputId,
     'isOutputActive': isOutputActive,
@@ -101,6 +105,7 @@ class SessionDevice {
     String? name,
     String? platform,
     String? username,
+    bool? isGuest,
     List<SessionAudioOutput>? audioOutputs,
     String? activeOutputId,
     bool? isOutputActive,
@@ -111,6 +116,7 @@ class SessionDevice {
     name: name ?? this.name,
     platform: platform ?? this.platform,
     username: username ?? this.username,
+    isGuest: isGuest ?? this.isGuest,
     audioOutputs: audioOutputs ?? this.audioOutputs,
     activeOutputId: activeOutputId ?? this.activeOutputId,
     isOutputActive: isOutputActive ?? this.isOutputActive,
@@ -126,6 +132,7 @@ class SessionDevice {
         other.name == name &&
         other.platform == platform &&
         other.username == username &&
+        other.isGuest == isGuest &&
         other.activeOutputId == activeOutputId &&
         other.isOutputActive == isOutputActive &&
         other.volume == volume &&
@@ -139,6 +146,7 @@ class SessionDevice {
     name,
     platform,
     username,
+    isGuest,
     Object.hashAll(audioOutputs),
     activeOutputId,
     isOutputActive,
@@ -220,6 +228,7 @@ class SharedSession {
     this.positionMs = 0,
     this.positionUpdatedAtMs = 0,
     this.startAtMs = 0,
+    this.seekRevision = 0,
     this.shuffle = false,
     this.repeatMode = 'off',
     this.devices = const [],
@@ -246,6 +255,7 @@ class SharedSession {
   final int positionMs;
   final int positionUpdatedAtMs;
   final int startAtMs;
+  final int seekRevision;
   final bool shuffle;
   final String repeatMode;
   final List<SessionDevice> devices;
@@ -337,6 +347,7 @@ class SharedSession {
       positionMs: _asInt(json['positionMs']),
       positionUpdatedAtMs: _asInt(json['positionUpdatedAtMs']),
       startAtMs: _asInt(json['startAtMs']),
+      seekRevision: _asInt(json['seekRevision']),
       shuffle: json['shuffle'] == true,
       repeatMode: _asString(json['repeatMode']).isEmpty
           ? 'off'
@@ -370,6 +381,7 @@ class SharedSession {
     'positionMs': positionMs,
     'positionUpdatedAtMs': positionUpdatedAtMs,
     'startAtMs': startAtMs,
+    'seekRevision': seekRevision,
     'shuffle': shuffle,
     'repeatMode': repeatMode,
     'devices': [for (final d in devices) d.toJson()],
@@ -397,6 +409,7 @@ class SharedSession {
     int? positionMs,
     int? positionUpdatedAtMs,
     int? startAtMs,
+    int? seekRevision,
     bool? shuffle,
     String? repeatMode,
     List<SessionDevice>? devices,
@@ -422,6 +435,7 @@ class SharedSession {
     positionMs: positionMs ?? this.positionMs,
     positionUpdatedAtMs: positionUpdatedAtMs ?? this.positionUpdatedAtMs,
     startAtMs: startAtMs ?? this.startAtMs,
+    seekRevision: seekRevision ?? this.seekRevision,
     shuffle: shuffle ?? this.shuffle,
     repeatMode: repeatMode ?? this.repeatMode,
     devices: devices ?? this.devices,
@@ -451,6 +465,7 @@ class SharedSession {
         other.positionMs == positionMs &&
         other.positionUpdatedAtMs == positionUpdatedAtMs &&
         other.startAtMs == startAtMs &&
+        other.seekRevision == seekRevision &&
         other.shuffle == shuffle &&
         other.repeatMode == repeatMode &&
         other.createdAtMs == createdAtMs &&
@@ -480,6 +495,7 @@ class SharedSession {
     positionMs,
     positionUpdatedAtMs,
     startAtMs,
+    seekRevision,
     shuffle,
     repeatMode,
     Object.hashAll(devices),
@@ -531,6 +547,73 @@ class SessionResponse {
     final sessMap = json['session'] as Map<String, dynamic>? ?? const {};
     return SessionResponse(
       session: SharedSession.fromJson(sessMap),
+      serverNowMs: _asInt(json['serverNowMs']),
+    );
+  }
+}
+
+/// Ephemeral in-memory credentials for Temporary Guest Listen-Along Mode.
+/// Never persisted as a permanent server in `AppDatabase`.
+@immutable
+class GuestSessionCredentials {
+  const GuestSessionCredentials({
+    required this.serverUrl,
+    required this.sessionId,
+    required this.joinCode,
+    required this.guestToken,
+    this.displayName = '',
+  });
+
+  final String serverUrl;
+  final String sessionId;
+  final String joinCode;
+  final String guestToken;
+  final String displayName;
+
+  /// Human-readable host (and non-default port) of [serverUrl].
+  String get serverHost {
+    final trimmed = serverUrl.trim();
+    if (trimmed.isEmpty) return '';
+    final uri = Uri.tryParse(trimmed);
+    if (uri != null && uri.host.isNotEmpty) {
+      return uri.hasPort ? '${uri.host}:${uri.port}' : uri.host;
+    }
+    return trimmed;
+  }
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is GuestSessionCredentials &&
+          other.serverUrl == serverUrl &&
+          other.sessionId == sessionId &&
+          other.joinCode == joinCode &&
+          other.guestToken == guestToken &&
+          other.displayName == displayName;
+
+  @override
+  int get hashCode =>
+      Object.hash(serverUrl, sessionId, joinCode, guestToken, displayName);
+}
+
+/// Response from `POST /rest/onzoku/sessions/guest/join`.
+@immutable
+class GuestSessionJoinResponse {
+  const GuestSessionJoinResponse({
+    required this.session,
+    required this.guestToken,
+    required this.serverNowMs,
+  });
+
+  final SharedSession session;
+  final String guestToken;
+  final int serverNowMs;
+
+  factory GuestSessionJoinResponse.fromJson(Map<String, dynamic> json) {
+    final sessMap = json['session'] as Map<String, dynamic>? ?? const {};
+    return GuestSessionJoinResponse(
+      session: SharedSession.fromJson(sessMap),
+      guestToken: _asString(json['guestToken']),
       serverNowMs: _asInt(json['serverNowMs']),
     );
   }

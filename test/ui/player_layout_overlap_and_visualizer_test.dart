@@ -289,35 +289,29 @@ void main() {
       expect(nudgedDown.firstWhere((t) => t.id == 'a').zIndex, -1);
     });
 
-    test('Redesigned seeded presets include layered overlap, bleed, and per-tile visualizer config', () {
+    test('Redesigned v8 seeded presets include layered overlap and per-tile visualizer config', () {
       final presets = defaultSeededPlayerLayoutPresets();
       final byId = <String, SavedPlayerLayoutPreset>{
         for (final p in presets) p.id: p,
       };
 
-      final lumina = byId['saved:preset_immersive']!;
-      expect(lumina.name, 'Lumina');
-      expect(lumina.style.canvasPadding, 24);
-      expect(lumina.style.tileGap, 16);
-      expect(lumina.style.tileRadius, 18);
-      expect(
-        lumina.layoutFor(WorkspaceAspectBucket.landscape).allowOverlap,
-        isTrue,
-      );
+      final immersive = byId['saved:preset_immersive']!;
+      expect(immersive.name, 'Immersive');
+      expect(immersive.style.headerStyle, WorkspaceHeaderStyle.minimal);
+      expect(immersive.style.bottomDrawerMode, WorkspaceBottomDrawerMode.never);
 
-      final wave = byId['saved:preset_minimal']!;
-      expect(wave.name, 'Wave');
-      final waveLandscape = wave.layoutFor(WorkspaceAspectBucket.landscape);
-      expect(waveLandscape.allowOverlap, isTrue);
-      final waveVis = waveLandscape.tiles.firstWhere(
+      final turntable = byId['saved:preset_turntable']!;
+      expect(turntable.name, 'Turntable');
+      final turntableLandscape = turntable.layoutFor(WorkspaceAspectBucket.landscape);
+      expect(turntableLandscape.allowOverlap, isTrue);
+      final turntableVis = turntableLandscape.tiles.firstWhere(
         (t) => t.type == WorkspaceModuleType.visualizer,
       );
-      expect(waveVis.zIndex, 0);
-      expect(waveVis.bleed, isTrue);
-      expect(waveVis.visualizerConfig.style, kVisualizerStyleArea);
-      expect(waveVis.visualizerConfig.reflection, isFalse);
+      expect(turntableVis.zIndex, 1);
+      expect(turntableVis.visualizerConfig.style, kVisualizerStyleRadial);
+      expect(turntableVis.visualizerConfig.barCount, 64);
 
-      final console = byId['saved:preset_audio_engineer']!;
+      final console = byId['saved:preset_console']!;
       expect(console.name, 'Console');
       final consoleVis = console
           .layoutFor(WorkspaceAspectBucket.landscape)
@@ -325,8 +319,7 @@ void main() {
           .firstWhere((t) => t.type == WorkspaceModuleType.visualizer);
       expect(consoleVis.visualizerConfig.style, kVisualizerStyleLed);
       expect(consoleVis.visualizerConfig.barCount, 48);
-      expect(consoleVis.visualizerConfig.colorMode, kVisualizerColorModeHeat);
-      expect(consoleVis.visualizerConfig.peakHold, isTrue);
+      expect(consoleVis.visualizerConfig.colorMode, kVisualizerColorModeSpectrum);
     });
   });
 

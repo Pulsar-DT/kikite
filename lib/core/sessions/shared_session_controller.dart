@@ -5,10 +5,12 @@ import 'dart:math';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 
+import '../api/subsonic_auth.dart';
 import '../api/subsonic_client.dart';
 import '../api/subsonic_models.dart';
 import '../audio/player_service.dart';
 import '../logging/app_logger.dart';
+import 'guest_session_client.dart';
 import 'session_sse_client_io.dart' show SessionSseHttpException;
 import 'shared_session_models.dart';
 
@@ -183,6 +185,7 @@ class SharedSessionState {
     this.deviceId = '',
     this.deviceName = '',
     this.session,
+    this.guestCredentials,
     this.availableSessions = const [],
     this.loadingSessions = false,
     this.sseConnected = false,
@@ -194,6 +197,7 @@ class SharedSessionState {
   final String deviceId;
   final String deviceName;
   final SharedSession? session;
+  final GuestSessionCredentials? guestCredentials;
   final List<SharedSession> availableSessions;
   final bool loadingSessions;
   final bool sseConnected;
@@ -201,6 +205,49 @@ class SharedSessionState {
   final String? lastError;
 
   bool get isInSession => session != null;
+
+  /// True when joined to a remote Onzoku Listen-Along via Temporary Guest Mode
+  /// (using an ephemeral in-memory `guestToken` with no saved server required).
+  bool get isGuestSession => guestCredentials != null && session != null;
+
+  /// Human-readable host of the active guest session server, or `null`.
+  String? get guestServerHost {
+    final host = guestCredentials?.serverHost ?? '';
+    return host.isEmpty ? null : host;
+  }
+
+  /// Builds the guest-authenticated stream URI for [trackId] when in Guest Mode.
+  Uri? guestStreamUriForTrack(
+    String trackId, {
+    int? maxBitRate,
+    String? format,
+  }) {
+    final creds = guestCredentials;
+    if (creds == null || session == null || trackId.isEmpty) return null;
+    return buildGuestSessionStreamUri(
+      creds.serverUrl,
+      sessionId: creds.sessionId,
+      code: creds.joinCode,
+      trackId: trackId,
+      guestToken: creds.guestToken,
+      maxBitRate: maxBitRate,
+      format: format,
+    );
+  }
+
+  /// Builds the guest-authenticated cover art URI for [trackId] when in Guest Mode.
+  Uri? guestCoverArtUriForTrack(String trackId, {int? size}) {
+    final creds = guestCredentials;
+    if (creds == null || session == null || trackId.isEmpty) return null;
+    return buildGuestSessionCoverArtUri(
+      creds.serverUrl,
+      sessionId: creds.sessionId,
+      code: creds.joinCode,
+      trackId: trackId,
+      guestToken: creds.guestToken,
+      size: size,
+    );
+  }
 
   SessionDevice? get myDevice =>
       session == null || deviceId.isEmpty ? null : session!.deviceById(deviceId);
@@ -218,7 +265,7 @@ class SharedSessionState {
   bool get isOwner {
     final s = session;
     final me = myDevice;
-    if (s == null || me == null || s.isFederated) return false;
+    if (s == null || me == null || s.isFederated || isGuestSession) return false;
     return s.ownerUsername.isNotEmpty && s.ownerUsername == me.username;
   }
 
@@ -243,6 +290,7 @@ class SharedSessionState {
   bool canSwitchOutputFor(String targetDeviceId) {
     final s = session;
     if (s == null) return true;
+    if (isGuestSession) return targetDeviceId == deviceId;
     if (isOwner) return true;
     if (targetDeviceId == deviceId) return true;
     final me = myDevice;
@@ -273,11 +321,17 @@ class SharedSessionState {
 
   /// True when the subtle attached session strip should be visible.
   bool get shouldShowStatusStrip =>
-      isRemoteControlling || isMultiDevice || (session?.isFederated ?? false);
+      isRemoteControlling ||
+      isMultiDevice ||
+      (session?.isFederated ?? false) ||
+      isGuestSession;
 
   /// True when the player-bar session icon should be accent-tinted.
   bool get isHighlightActive =>
-      isRemoteControlling || isMultiDevice || (session?.isFederated ?? false);
+      isRemoteControlling ||
+      isMultiDevice ||
+      (session?.isFederated ?? false) ||
+      isGuestSession;
 
   int estimatedServerNowMs([int? localNowMs]) =>
       (localNowMs ?? DateTime.now().toUtc().millisecondsSinceEpoch) +
@@ -295,6 +349,8 @@ class SharedSessionState {
     String? deviceName,
     SharedSession? session,
     bool clearSession = false,
+    GuestSessionCredentials? guestCredentials,
+    bool clearGuestCredentials = false,
     List<SharedSession>? availableSessions,
     bool? loadingSessions,
     bool? sseConnected,
@@ -306,6 +362,9 @@ class SharedSessionState {
     deviceId: deviceId ?? this.deviceId,
     deviceName: deviceName ?? this.deviceName,
     session: clearSession ? null : (session ?? this.session),
+    guestCredentials: (clearSession || clearGuestCredentials)
+        ? null
+        : (guestCredentials ?? this.guestCredentials),
     availableSessions: availableSessions ?? this.availableSessions,
     loadingSessions: loadingSessions ?? this.loadingSessions,
     sseConnected: sseConnected ?? this.sseConnected,
@@ -321,11 +380,19 @@ typedef ApplyRemoteSessionCallback = Future<void> Function(
   required bool isOutputActive,
   SessionDevice? myDevice,
   SessionDevice? primaryRemoteOutput,
+  bool isExplicitSeek,
+  bool isInitialJoin,
 });
 
 typedef OpenSessionEventsFn = Stream<SessionSseEvent> Function(
   SubsonicClient client,
   String sessionId,
+  String deviceId,
+);
+
+typedef OpenGuestSessionEventsFn = Stream<SessionSseEvent> Function(
+  GuestSessionClient client,
+  GuestSessionCredentials credentials,
   String deviceId,
 );
 
@@ -336,18 +403,24 @@ class SharedSessionController {
     required ServerConfig? Function() getServer,
     required this._getClient,
     required this._isOnline,
+    this._isDeviceOffline,
     required this._getAudioOutputs,
     required this._getActiveOutputId,
     required String deviceId,
     required String deviceName,
     String? platform,
     OpenSessionEventsFn? openEvents,
+    GuestSessionClient? guestClient,
+    OpenGuestSessionEventsFn? openGuestEvents,
     int Function()? nowMs,
     this._heartbeatInterval = const Duration(seconds: 35),
     this._logger,
   }) : _getServer = getServer,
        _platform = platform ?? defaultSessionPlatform(),
        _openEvents = openEvents ?? _defaultOpenEvents,
+       _guestClient = guestClient ?? GuestSessionClient(),
+       _ownsGuestClient = guestClient == null,
+       _openGuestEvents = openGuestEvents ?? _defaultOpenGuestEvents,
        _nowMs = nowMs ?? _defaultNowMs,
        _state = SharedSessionState(
          supported: getServer()?.supportsSharedSessions ?? false,
@@ -361,15 +434,25 @@ class SharedSessionController {
     String deviceId,
   ) => client.openSharedSessionEvents(sessionId, deviceId: deviceId);
 
+  static Stream<SessionSseEvent> _defaultOpenGuestEvents(
+    GuestSessionClient client,
+    GuestSessionCredentials credentials,
+    String deviceId,
+  ) => client.openGuestEvents(credentials: credentials, deviceId: deviceId);
+
   static int _defaultNowMs() => DateTime.now().toUtc().millisecondsSinceEpoch;
 
   final ServerConfig? Function() _getServer;
   final SubsonicClient? Function() _getClient;
   final bool Function() _isOnline;
+  final bool Function()? _isDeviceOffline;
   final List<SessionAudioOutput> Function() _getAudioOutputs;
   final String Function() _getActiveOutputId;
   final String _platform;
   final OpenSessionEventsFn _openEvents;
+  final GuestSessionClient _guestClient;
+  final bool _ownsGuestClient;
+  final OpenGuestSessionEventsFn _openGuestEvents;
   final int Function() _nowMs;
   final Duration _heartbeatInterval;
   final AppLogger? _logger;
@@ -416,15 +499,18 @@ class SharedSessionController {
     return false;
   }
   int _lastAppliedRevision = -1;
+  int? _lastAppliedSeekRevision;
+  SharedSession? _lastAppliedSession;
   String? _lastAppliedSessionId;
   bool? _lastAppliedOutputActive;
   String? _lastAppliedPlaybackFingerprint;
+  bool _hasUnresolvedTracks = false;
 
   static String _playbackFingerprint(SharedSession s) {
     final trackId = s.currentTrackId ?? '';
     return '${s.id}|$trackId|${s.queue.length}|${s.queue.join(",")}|'
         '${s.currentIndex}|${s.playing}|${s.shuffle}|${s.repeatMode}|'
-        '${s.positionMs}|${s.positionUpdatedAtMs}|${s.startAtMs}';
+        '${s.positionMs}|${s.positionUpdatedAtMs}|${s.startAtMs}|${s.seekRevision}';
   }
   bool _isApplyingSession = false;
   SharedSession? _pendingApplySession;
@@ -481,6 +567,8 @@ class SharedSessionController {
       _lastMeasuredRttMs = 0;
       _hasClockSample = false;
       _lastAppliedRevision = -1;
+      _lastAppliedSeekRevision = null;
+      _lastAppliedSession = null;
       _lastAppliedSessionId = null;
       _lastAppliedOutputActive = null;
       _lastAppliedPlaybackFingerprint = null;
@@ -530,6 +618,10 @@ class SharedSessionController {
       (_getServer()?.supportsSharedSessions ?? false) &&
       _getClient() != null &&
       _isOnline();
+
+  bool get _canCommunicateAsGuest =>
+      !_disposed &&
+      (_isDeviceOffline != null ? !_isDeviceOffline() : _isOnline());
 
   /// Refreshes the list of active sessions on the user's account.
   Future<List<SharedSession>> refreshSessions() async {
@@ -627,6 +719,8 @@ class SharedSessionController {
       }
       _lastAppliedSessionId = resp.session.id;
       _lastAppliedRevision = resp.session.revision;
+      _lastAppliedSeekRevision = resp.session.seekRevision;
+      _lastAppliedSession = resp.session;
       _lastAppliedOutputActive = resp.session.deviceById(_state.deviceId)?.isOutputActive;
       _lastAppliedPlaybackFingerprint = _playbackFingerprint(resp.session);
       _emit(_state.copyWith(session: resp.session, clearError: true));
@@ -707,6 +801,7 @@ class SharedSessionController {
       if (_disposed) return false;
 
       // Leave previous session only after the new join succeeds and targets a different session.
+      final prevGuestCreds = _state.guestCredentials;
       if (prevId != null &&
           !isSameById &&
           !isSameByCode &&
@@ -714,21 +809,39 @@ class SharedSessionController {
         _disconnectSse();
         _stopHeartbeat();
         _lastAppliedRevision = -1;
+        _lastAppliedSeekRevision = null;
+        _lastAppliedSession = null;
         _lastAppliedSessionId = null;
         _lastAppliedOutputActive = null;
         _lastAppliedPlaybackFingerprint = null;
+        if (prevGuestCreds != null) {
+          _trackCache.clear();
+        }
         try {
-          await client.leaveSharedSession(
-            sessionId: prevId,
-            deviceId: _state.deviceId,
-          );
+          if (prevGuestCreds != null) {
+            await _guestClient.leaveGuestSession(
+              credentials: prevGuestCreds,
+              deviceId: _state.deviceId,
+            );
+          } else {
+            await client.leaveSharedSession(
+              sessionId: prevId,
+              deviceId: _state.deviceId,
+            );
+          }
         } catch (e) {
           _logger?.warn('[sessions] Leave previous session failed (ignored): $e');
         }
         if (_disposed) return false;
       }
 
-      _emit(_state.copyWith(session: resp.session, clearError: true));
+      _emit(
+        _state.copyWith(
+          session: resp.session,
+          clearGuestCredentials: true,
+          clearError: true,
+        ),
+      );
       await _applyIncomingSession(resp.session, force: true);
       _connectSse(resp.session.id);
       _startHeartbeat();
@@ -741,29 +854,218 @@ class SharedSessionController {
     }
   }
 
+  /// Joins a remote Onzoku Listen-Along session in Temporary Guest Mode using
+  /// an ephemeral, in-memory `guestToken` (no saved server required and nothing
+  /// persisted to `AppDatabase`).
+  Future<bool> joinGuestSession({
+    required String serverUrl,
+    required String joinCode,
+    required String displayName,
+    bool enableLocalOutput = true,
+  }) async {
+    if (_disposed) return false;
+    if (!_canCommunicateAsGuest) {
+      _emit(_state.copyWith(lastError: 'Device is offline.'));
+      return false;
+    }
+    var cleanServer = serverUrl.trim();
+    if (cleanServer.isNotEmpty && !cleanServer.contains('://')) {
+      cleanServer = 'https://$cleanServer';
+    }
+    cleanServer = normalizeServerUrl(cleanServer);
+    final parsedServer = Uri.tryParse(cleanServer);
+    if (cleanServer.isEmpty ||
+        parsedServer == null ||
+        (parsedServer.scheme != 'http' && parsedServer.scheme != 'https') ||
+        parsedServer.host.isEmpty) {
+      _emit(_state.copyWith(lastError: 'Enter a valid server URL.'));
+      return false;
+    }
+    final cleanCode = joinCode.trim().toUpperCase();
+    if (cleanCode.isEmpty) {
+      _emit(_state.copyWith(lastError: 'Enter a 6-character session code.'));
+      return false;
+    }
+    final effectiveDeviceId = _state.deviceId.isNotEmpty
+        ? _state.deviceId
+        : generateSessionDeviceId();
+    if (_state.deviceId.isEmpty) {
+      _emit(_state.copyWith(deviceId: effectiveDeviceId));
+    }
+    final cleanDisplayName = displayName.trim().isNotEmpty
+        ? displayName.trim()
+        : (_state.deviceName.isNotEmpty
+            ? _state.deviceName
+            : defaultSessionDeviceName());
+
+    final prevSession = _state.session;
+    final prevId = prevSession?.id;
+    final prevGuestCreds = _state.guestCredentials;
+    final reuseToken = (prevGuestCreds != null &&
+            prevGuestCreds.serverUrl == cleanServer &&
+            prevGuestCreds.joinCode == cleanCode)
+        ? prevGuestCreds.guestToken
+        : null;
+
+    _emit(_state.copyWith(clearError: true));
+    try {
+      final reqStartMs = _nowMs();
+      final resp = await _guestClient.joinGuestSession(
+        serverUrl: cleanServer,
+        code: cleanCode,
+        deviceId: effectiveDeviceId,
+        displayName: cleanDisplayName,
+        platform: _platform,
+        audioOutputs: _getAudioOutputs(),
+        activeOutputId: _getActiveOutputId(),
+        rttMs: _lastMeasuredRttMs > 0 ? _lastMeasuredRttMs : null,
+        guestToken: reuseToken,
+      );
+      _recordClockSample(
+        resp.serverNowMs,
+        requestStartMs: reqStartMs,
+        requestEndMs: _nowMs(),
+      );
+      if (_disposed) return false;
+
+      if (resp.guestToken.isEmpty || resp.session.id.isEmpty) {
+        _emit(
+          _state.copyWith(
+            lastError: 'Server did not return a valid guest session token.',
+          ),
+        );
+        return false;
+      }
+
+      // Leave previous session only after the new guest join succeeds.
+      if (prevId != null && prevId != resp.session.id) {
+        _disconnectSse();
+        _stopHeartbeat();
+        _lastAppliedRevision = -1;
+        _lastAppliedSeekRevision = null;
+        _lastAppliedSession = null;
+        _lastAppliedSessionId = null;
+        _lastAppliedOutputActive = null;
+        _lastAppliedPlaybackFingerprint = null;
+        try {
+          if (prevGuestCreds != null) {
+            await _guestClient.leaveGuestSession(
+              credentials: prevGuestCreds,
+              deviceId: effectiveDeviceId,
+            );
+          } else {
+            final authClient = _getClient();
+            if (authClient != null) {
+              await authClient.leaveSharedSession(
+                sessionId: prevId,
+                deviceId: effectiveDeviceId,
+              );
+            }
+          }
+        } catch (e) {
+          _logger?.warn('[sessions] Leave previous session failed (ignored): $e');
+        }
+        if (_disposed) return false;
+      }
+
+      final creds = GuestSessionCredentials(
+        serverUrl: cleanServer,
+        sessionId: resp.session.id,
+        joinCode: cleanCode,
+        guestToken: resp.guestToken,
+        displayName: cleanDisplayName,
+      );
+      _trackCache.clear();
+      _emit(
+        _state.copyWith(
+          session: resp.session,
+          guestCredentials: creds,
+          clearError: true,
+        ),
+      );
+      await _applyIncomingSession(resp.session, force: true);
+      if (_disposed || _state.session?.id != resp.session.id) return false;
+      _connectSse(resp.session.id);
+      _startHeartbeat();
+
+      final myDev = _state.session?.deviceById(effectiveDeviceId);
+      if (enableLocalOutput && myDev != null && !myDev.isOutputActive) {
+        await sendCommand(
+          'setOutput',
+          targetDeviceId: effectiveDeviceId,
+          exclusive: false,
+          active: true,
+          applyResponse: true,
+        );
+      }
+
+      _logger?.info(
+        '[sessions] Joined temporary guest session ${resp.session.id} on ${creds.serverHost}',
+      );
+      return true;
+    } catch (e) {
+      _logger?.warn('[sessions] Guest join failed: $e');
+      _emit(_state.copyWith(lastError: _friendlyError(e)));
+      return false;
+    }
+  }
+
+  /// Fetches structured lyrics for [trackId] from the active temporary guest
+  /// session server, or returns empty if not in Guest Mode.
+  Future<List<StructuredLyrics>> fetchGuestLyrics(
+    String trackId, {
+    bool enhanced = true,
+  }) async {
+    final creds = _state.guestCredentials;
+    if (_disposed || creds == null || _state.session == null || trackId.isEmpty) {
+      return const [];
+    }
+    return _guestClient.getGuestLyrics(
+      credentials: creds,
+      trackId: trackId,
+      enhanced: enhanced,
+    );
+  }
+
   /// Leaves the current session cleanly without stopping playback on other devices.
   Future<void> leaveSession() async {
     final current = _state.session;
+    final guestCreds = _state.guestCredentials;
     _disconnectSse();
     _stopHeartbeat();
     _lastAppliedRevision = -1;
+    _lastAppliedSeekRevision = null;
+    _lastAppliedSession = null;
     _lastAppliedSessionId = null;
     _lastAppliedOutputActive = null;
     _lastAppliedPlaybackFingerprint = null;
+    _hasUnresolvedTracks = false;
     _pendingApplySession = null;
     _pendingApplyForce = false;
     _needsForceReconcile = false;
 
-    if (current != null) {
-      final client = _getClient();
-      if (client != null && _state.deviceId.isNotEmpty) {
+    if (current != null && _state.deviceId.isNotEmpty) {
+      if (guestCreds != null) {
+        _trackCache.clear();
         try {
-          await client.leaveSharedSession(
-            sessionId: current.id,
+          await _guestClient.leaveGuestSession(
+            credentials: guestCreds,
             deviceId: _state.deviceId,
           );
         } catch (e) {
-          _logger?.warn('[sessions] Leave request failed (ignored): $e');
+          _logger?.warn('[sessions] Guest leave request failed (ignored): $e');
+        }
+      } else {
+        final client = _getClient();
+        if (client != null) {
+          try {
+            await client.leaveSharedSession(
+              sessionId: current.id,
+              deviceId: _state.deviceId,
+            );
+          } catch (e) {
+            _logger?.warn('[sessions] Leave request failed (ignored): $e');
+          }
         }
       }
     }
@@ -772,6 +1074,7 @@ class SharedSessionController {
       _emit(
         _state.copyWith(
           clearSession: true,
+          clearGuestCredentials: true,
           sseConnected: false,
           clearError: true,
         ),
@@ -812,7 +1115,9 @@ class SharedSessionController {
     bool applyResponse = false,
   }) {
     final sess = _state.session;
-    if (sess == null || _getClient() == null || _disposed) {
+    if (sess == null ||
+        (!_state.isGuestSession && _getClient() == null) ||
+        _disposed) {
       return Future<SharedSession?>.value(null);
     }
     final sessionId = sess.id;
@@ -884,8 +1189,11 @@ class SharedSessionController {
     int? rttMs,
     bool applyResponse = false,
   }) async {
+    final guestCreds = _state.guestCredentials;
     final client = _getClient();
-    if (_disposed || _state.session?.id != sessionId || client == null) {
+    if (_disposed ||
+        _state.session?.id != sessionId ||
+        (guestCreds == null && client == null)) {
       return null;
     }
     final effectiveDeviceId =
@@ -895,33 +1203,64 @@ class SharedSessionController {
 
     try {
       final reqStartMs = _nowMs();
-      final resp = await client.sendSharedSessionCommand(
-        sessionId: sessionId,
-        command: command,
-        positionMs: positionMs,
-        index: index,
-        fromIndex: fromIndex,
-        toIndex: toIndex,
-        trackIds: trackIds,
-        currentIndex: currentIndex,
-        playing: playing,
-        mode: mode,
-        shuffle: shuffle,
-        repeatMode: repeatMode,
-        targetDeviceId: targetDeviceId,
-        exclusive: exclusive,
-        active: active,
-        audioOutputId: audioOutputId,
-        volume: volume,
-        allowOthers: allowOthers,
-        showInDiscordRpc: showInDiscordRpc,
-        guestAccess: guestAccess,
-        deviceId: effectiveDeviceId,
-        deviceName: deviceName,
-        audioOutputs: audioOutputs,
-        activeOutputId: activeOutputId,
-        rttMs: rttMs,
-      );
+      final SessionResponse resp;
+      if (guestCreds != null) {
+        if (effectiveDeviceId == null || effectiveDeviceId.isEmpty) {
+          return null;
+        }
+        resp = await _guestClient.sendGuestCommand(
+          credentials: guestCreds,
+          deviceId: effectiveDeviceId,
+          command: command,
+          positionMs: positionMs,
+          index: index,
+          fromIndex: fromIndex,
+          toIndex: toIndex,
+          trackIds: trackIds,
+          currentIndex: currentIndex,
+          playing: playing,
+          mode: mode,
+          shuffle: shuffle,
+          repeatMode: repeatMode,
+          targetDeviceId: targetDeviceId,
+          exclusive: exclusive,
+          active: active,
+          audioOutputId: audioOutputId,
+          volume: volume,
+          deviceName: deviceName,
+          audioOutputs: audioOutputs,
+          activeOutputId: activeOutputId,
+          rttMs: rttMs,
+        );
+      } else {
+        resp = await client!.sendSharedSessionCommand(
+          sessionId: sessionId,
+          command: command,
+          positionMs: positionMs,
+          index: index,
+          fromIndex: fromIndex,
+          toIndex: toIndex,
+          trackIds: trackIds,
+          currentIndex: currentIndex,
+          playing: playing,
+          mode: mode,
+          shuffle: shuffle,
+          repeatMode: repeatMode,
+          targetDeviceId: targetDeviceId,
+          exclusive: exclusive,
+          active: active,
+          audioOutputId: audioOutputId,
+          volume: volume,
+          allowOthers: allowOthers,
+          showInDiscordRpc: showInDiscordRpc,
+          guestAccess: guestAccess,
+          deviceId: effectiveDeviceId,
+          deviceName: deviceName,
+          audioOutputs: audioOutputs,
+          activeOutputId: activeOutputId,
+          rttMs: rttMs,
+        );
+      }
       _recordClockSample(
         resp.serverNowMs,
         requestStartMs: reqStartMs,
@@ -942,6 +1281,11 @@ class SharedSessionController {
         if (resp.session.revision > _lastAppliedRevision) {
           _lastAppliedRevision = resp.session.revision;
         }
+        if (_lastAppliedSeekRevision == null ||
+            resp.session.seekRevision > _lastAppliedSeekRevision!) {
+          _lastAppliedSeekRevision = resp.session.seekRevision;
+        }
+        _lastAppliedSession = resp.session;
         _lastAppliedPlaybackFingerprint = _playbackFingerprint(resp.session);
       }
       return resp.session;
@@ -1026,10 +1370,11 @@ class SharedSessionController {
   /// Sends a lightweight heartbeat with current device name and desktop OS audio outputs.
   Future<void> sendHeartbeat() async {
     if (!_state.isInSession || _state.deviceId.isEmpty) return;
+    final guestName = _state.guestCredentials?.displayName ?? '';
     await sendCommand(
       'heartbeat',
       deviceId: _state.deviceId,
-      deviceName: _state.deviceName,
+      deviceName: guestName.isNotEmpty ? guestName : _state.deviceName,
       audioOutputs: _getAudioOutputs(),
       activeOutputId: _getActiveOutputId(),
       rttMs: _lastMeasuredRttMs > 0 ? _lastMeasuredRttMs : null,
@@ -1110,6 +1455,16 @@ class SharedSessionController {
     final sessionId = _state.session?.id;
     if (_disposed || sessionId == null) return;
     if (!forceReconnect && _state.sseConnected && _sseSub != null) return;
+    final guestCreds = _state.guestCredentials;
+    if (guestCreds != null) {
+      if (!_canCommunicateAsGuest) return;
+      _disconnectSse();
+      _reconnectAttempts = 0;
+      _needsForceReconcile = true;
+      _openGuestSseAttempt(guestCreds, sessionId);
+      unawaited(sendHeartbeat());
+      return;
+    }
     final client = _getClient();
     if (client == null || !_isOnline()) return;
     _disconnectSse();
@@ -1121,12 +1476,60 @@ class SharedSessionController {
 
   void _connectSse(String sessionId) {
     _disconnectSse();
+    if (_disposed) return;
+    final guestCreds = _state.guestCredentials;
+    if (guestCreds != null) {
+      _reconnectAttempts = 0;
+      _needsForceReconcile = false;
+      _openGuestSseAttempt(guestCreds, sessionId);
+      return;
+    }
     final client = _getClient();
-    if (client == null || _disposed) return;
+    if (client == null) return;
 
     _reconnectAttempts = 0;
     _needsForceReconcile = false;
     _openSseAttempt(client, sessionId);
+  }
+
+  void _openGuestSseAttempt(
+    GuestSessionCredentials credentials,
+    String sessionId,
+  ) {
+    if (_disposed ||
+        _state.session?.id != sessionId ||
+        _state.guestCredentials?.guestToken != credentials.guestToken) {
+      return;
+    }
+    unawaited(_sseSub?.cancel().catchError((Object _) {}));
+    _sseSub = null;
+    _sseSub = _openGuestEvents(_guestClient, credentials, _state.deviceId)
+        .listen(
+          (event) {
+            _reconnectAttempts = 0;
+            unawaited(handleSseEvent(event));
+          },
+          onError: (Object err) {
+            _logger?.warn('[sessions] Guest SSE error: $err');
+            if ((err is SessionSseHttpException &&
+                    (err.statusCode == 404 || err.statusCode == 403)) ||
+                (err is SubsonicException &&
+                    (err.code == 404 ||
+                        err.code == 403 ||
+                        err.code == 70 ||
+                        err.code == 50))) {
+              _handleSessionClosed();
+              return;
+            }
+            _scheduleSseReconnect(sessionId);
+          },
+          onDone: () {
+            if (!_disposed && _state.session?.id == sessionId) {
+              _scheduleSseReconnect(sessionId);
+            }
+          },
+          cancelOnError: true,
+        );
   }
 
   void _openSseAttempt(SubsonicClient client, String sessionId) {
@@ -1175,6 +1578,15 @@ class SharedSessionController {
     final delayMs = attempt == 0 ? 400 : min(10, 1 << min(attempt, 4)) * 1000;
     _reconnectTimer = Timer(Duration(milliseconds: delayMs), () {
       if (_disposed || _state.session?.id != sessionId) return;
+      final guestCreds = _state.guestCredentials;
+      if (guestCreds != null) {
+        if (_canCommunicateAsGuest) {
+          _openGuestSseAttempt(guestCreds, sessionId);
+        } else {
+          _scheduleSseReconnect(sessionId);
+        }
+        return;
+      }
       final client = _getClient();
       if (client != null && _isOnline()) {
         _openSseAttempt(client, sessionId);
@@ -1204,19 +1616,27 @@ class SharedSessionController {
   }
 
   void _handleSessionClosed() {
+    final wasGuest = _state.isGuestSession;
     _disconnectSse();
     _stopHeartbeat();
     _lastAppliedRevision = -1;
+    _lastAppliedSeekRevision = null;
+    _lastAppliedSession = null;
     _lastAppliedSessionId = null;
     _lastAppliedOutputActive = null;
     _lastAppliedPlaybackFingerprint = null;
+    _hasUnresolvedTracks = false;
     _pendingApplySession = null;
     _pendingApplyForce = false;
     _needsForceReconcile = false;
+    if (wasGuest) {
+      _trackCache.clear();
+    }
     if (!_disposed) {
       _emit(
         _state.copyWith(
           clearSession: true,
+          clearGuestCredentials: true,
           sseConnected: false,
         ),
       );
@@ -1336,6 +1756,11 @@ class SharedSessionController {
       if (session.revision > _lastAppliedRevision) {
         _lastAppliedRevision = session.revision;
       }
+      if (_lastAppliedSeekRevision == null ||
+          session.seekRevision > _lastAppliedSeekRevision!) {
+        _lastAppliedSeekRevision = session.seekRevision;
+      }
+      _lastAppliedSession = session;
       _lastAppliedPlaybackFingerprint = _playbackFingerprint(session);
       return;
     }
@@ -1344,6 +1769,7 @@ class SharedSessionController {
     if (!force &&
         !sessionChanged &&
         !outputModeChanged &&
+        !_hasUnresolvedTracks &&
         _lastAppliedPlaybackFingerprint == fingerprint) {
       if (session.revision > _lastAppliedRevision) {
         _lastAppliedRevision = session.revision;
@@ -1363,8 +1789,38 @@ class SharedSessionController {
       return;
     }
 
+    final serverNowMs = _state.estimatedServerNowMs(_nowMs());
+    final isInitialJoin =
+        sessionChanged || (outputModeChanged && isOutputActive);
+    var isExplicitSeek =
+        !sessionChanged &&
+        _lastAppliedSeekRevision != null &&
+        session.seekRevision > _lastAppliedSeekRevision!;
+    if (!isExplicitSeek &&
+        !sessionChanged &&
+        session.seekRevision == 0 &&
+        (_lastAppliedSeekRevision ?? 0) == 0 &&
+        _lastAppliedSession != null &&
+        _lastAppliedSession!.id == session.id &&
+        _lastAppliedSession!.currentTrackId == session.currentTrackId &&
+        _lastAppliedSession!.playing &&
+        session.playing &&
+        session.lastCommandDeviceId.isNotEmpty &&
+        session.lastCommandDeviceId != _state.deviceId) {
+      // Legacy server fallback (servers without seekRevision): only treat a
+      // remote command as an explicit seek if the server's own playback
+      // timeline jumped discontinuously (> 1.5s).
+      final prevServerPos = _lastAppliedSession!.livePositionMs(serverNowMs);
+      final nextServerPos = session.livePositionMs(serverNowMs);
+      if ((nextServerPos - prevServerPos).abs() > 1500) {
+        isExplicitSeek = true;
+      }
+    }
+
     _lastAppliedSessionId = session.id;
     _lastAppliedRevision = session.revision;
+    _lastAppliedSeekRevision = session.seekRevision;
+    _lastAppliedSession = session;
     _lastAppliedOutputActive = isOutputActive;
     _lastAppliedPlaybackFingerprint = fingerprint;
 
@@ -1373,16 +1829,21 @@ class SharedSessionController {
       await cb(
         session,
         resolvedTracks,
-        estimatedServerNowMs: _state.estimatedServerNowMs(_nowMs()),
+        estimatedServerNowMs: serverNowMs,
         isOutputActive: isOutputActive,
         myDevice: myDev,
         primaryRemoteOutput: _state.primaryRemoteOutputDevice,
+        isExplicitSeek: isExplicitSeek,
+        isInitialJoin: isInitialJoin,
       );
     }
   }
 
   Future<List<Track>> _resolveTracks(List<String> trackIds) async {
-    if (trackIds.isEmpty) return const [];
+    if (trackIds.isEmpty) {
+      _hasUnresolvedTracks = false;
+      return const [];
+    }
     final missing = <String>[];
     final seenMissing = <String>{};
     for (final id in trackIds) {
@@ -1391,8 +1852,9 @@ class SharedSessionController {
       }
     }
 
+    final guestCreds = _state.guestCredentials;
     final client = _getClient();
-    if (missing.isNotEmpty && client != null) {
+    if (missing.isNotEmpty && (guestCreds != null || client != null)) {
       const batchSize = 6;
       for (var i = 0; i < missing.length; i += batchSize) {
         final end = min(i + batchSize, missing.length);
@@ -1400,7 +1862,12 @@ class SharedSessionController {
         await Future.wait(
           batch.map((id) async {
             try {
-              final track = await client.getSong(id);
+              final track = guestCreds != null
+                  ? await _guestClient.getGuestTrack(
+                      credentials: guestCreds,
+                      trackId: id,
+                    )
+                  : await client!.getSong(id);
               _trackCache[id] = track;
             } catch (_) {
               // Keep placeholder fallback below.
@@ -1410,10 +1877,19 @@ class SharedSessionController {
       }
     }
 
-    return [
+    var anyUnresolved = false;
+    final out = <Track>[
       for (final id in trackIds)
-        _trackCache[id] ?? Track(id: id, title: 'Unknown Track'),
+        if (_trackCache.containsKey(id))
+          _trackCache[id]!
+        else
+          () {
+            anyUnresolved = true;
+            return Track(id: id, title: 'Unknown Track');
+          }(),
     ];
+    _hasUnresolvedTracks = anyUnresolved;
+    return out;
   }
 
   String _friendlyError(Object err) {
@@ -1443,6 +1919,9 @@ class SharedSessionController {
     _disposed = true;
     _disconnectSse();
     _stopHeartbeat();
+    if (_ownsGuestClient) {
+      _guestClient.close();
+    }
     _pendingApplySession = null;
     _pendingApplyForce = false;
     _onApplyRemoteSession = null;

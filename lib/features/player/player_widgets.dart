@@ -173,6 +173,15 @@ class _QualityPickerContent extends ConsumerWidget {
               : (activeTrack?.bitRate ?? 0));
     final isTranscoding =
         eq != null && eq.requestFormat != null && eq.requestFormat!.isNotEmpty;
+    final isAdaptive = settings.adaptiveQuality;
+    final isMobileAdaptive =
+        isAdaptive && settings.networkCondition == NetworkCondition.cellular;
+    final activePreset = isMobileAdaptive
+        ? settings.mobileAudioQuality
+        : settings.audioQuality;
+    final activeServerProfile = isMobileAdaptive
+        ? settings.mobileServerTranscodeProfile
+        : settings.serverTranscodeProfile;
 
     return Padding(
       padding: const EdgeInsets.all(AppTokens.spaceLg),
@@ -184,11 +193,44 @@ class _QualityPickerContent extends ConsumerWidget {
             children: [
               Icon(LucideIcons.audioLines, size: 18, color: c.accent),
               const SizedBox(width: 8),
-              Text(
-                'Streaming quality',
-                style: Theme.of(context).textTheme.titleMedium,
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text(
+                      'Streaming quality',
+                      style: Theme.of(context).textTheme.titleMedium,
+                    ),
+                    if (isAdaptive) ...[
+                      const SizedBox(height: 2),
+                      Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Icon(
+                            isMobileAdaptive
+                                ? LucideIcons.signal
+                                : LucideIcons.wifi,
+                            size: 12,
+                            color: isMobileAdaptive ? c.accent : c.dim,
+                          ),
+                          const SizedBox(width: 4),
+                          Text(
+                            isMobileAdaptive
+                                ? 'Mobile Data (Adaptive)'
+                                : 'Wi-Fi (Adaptive)',
+                            style: TextStyle(
+                              fontSize: 11.5,
+                              fontWeight: FontWeight.w500,
+                              color: isMobileAdaptive ? c.accent : c.dim,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ],
+                  ],
+                ),
               ),
-              const Spacer(),
               IconButton(
                 tooltip: 'Close',
                 visualDensity:
@@ -237,11 +279,10 @@ class _QualityPickerContent extends ConsumerWidget {
                   ],
                   const SizedBox(height: 2),
                   Text(
-                    isMobilePlatform &&
-                            settings.adaptiveQuality &&
-                            settings.networkCondition ==
-                                NetworkCondition.cellular
-                        ? 'Adaptive mobile data preset active (${settings.mobileAudioQuality.label}) · applies next track'
+                    isMobileAdaptive
+                        ? 'Editing mobile data quality (${activeServerProfile?.label ?? activePreset.label}) · applies next track'
+                        : isAdaptive
+                        ? 'Editing Wi-Fi quality (${activeServerProfile?.label ?? activePreset.label}) · applies next track'
                         : 'Quality changes apply seamlessly on the next track',
                     style: TextStyle(color: c.dim, fontSize: 11.5),
                   ),
@@ -253,11 +294,14 @@ class _QualityPickerContent extends ConsumerWidget {
           for (final preset in AudioQualityPreset.values) ...[
             _QualityOptionTile(
               preset: preset,
-              selected: settings.audioQuality == preset,
+              selected: activeServerProfile == null && activePreset == preset,
               onTap: () async {
-                await ref
-                    .read(settingsProvider.notifier)
-                    .setAudioQuality(preset);
+                final notifier = ref.read(settingsProvider.notifier);
+                if (isMobileAdaptive) {
+                  await notifier.setMobileAudioQuality(preset);
+                } else {
+                  await notifier.setAudioQuality(preset);
+                }
                 if (context.mounted) Navigator.of(context).pop();
               },
             ),
@@ -689,14 +733,25 @@ class MiniPlayerBar extends ConsumerWidget {
                           sharedSessionProvider.select(
                             (s) => (
                               supported: s.supported,
+                              isGuest: s.isGuestSession,
                               highlight: s.isHighlightActive,
                               isRemote: s.isRemoteControlling,
                               remoteName: s.primaryRemoteOutputDevice?.name,
                             ),
                           ),
                         );
-                        if (!sessionInfo.supported) {
-                          return const SizedBox.shrink();
+                        if (!sessionInfo.supported && !sessionInfo.isGuest) {
+                          return IconButton(
+                            tooltip: 'Join Listen-Along as Guest',
+                            visualDensity: iconDensity,
+                            onPressed: () =>
+                                unawaited(showSessionsSheet(context, ref)),
+                            icon: Icon(
+                              LucideIcons.monitorSpeaker,
+                              size: 16 * s,
+                              color: c.dim,
+                            ),
+                          );
                         }
                         return IconButton(
                           tooltip: sessionInfo.isRemote &&

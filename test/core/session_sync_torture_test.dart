@@ -42,6 +42,7 @@ SharedSession _makeSession({
   required int positionMs,
   required int positionUpdatedAtMs,
   int startAtMs = 0,
+  int seekRevision = 0,
   required bool shuffle,
   required String repeatMode,
   bool isOutputActive = true,
@@ -60,6 +61,7 @@ SharedSession _makeSession({
   positionMs: positionMs,
   positionUpdatedAtMs: positionUpdatedAtMs,
   startAtMs: startAtMs,
+  seekRevision: seekRevision,
   shuffle: shuffle,
   repeatMode: repeatMode,
   lastCommandDeviceId: lastCommandDeviceId,
@@ -103,6 +105,7 @@ Map<String, dynamic> _sessionToJson(SharedSession s) => {
   'positionMs': s.positionMs,
   'positionUpdatedAtMs': s.positionUpdatedAtMs,
   'startAtMs': s.startAtMs,
+  'seekRevision': s.seekRevision,
   'shuffle': s.shuffle,
   'repeatMode': s.repeatMode,
   'devices': [
@@ -145,6 +148,7 @@ class _FakePlayerService implements PlayerService {
   final List<double> speedHistory = [];
   RepeatMode _repeatMode = RepeatMode.off;
   final List<Duration> seekHistory = [];
+  int pauseCount = 0;
 
   @override
   Stream<bool> get playingStream => _playingCtrl.stream;
@@ -261,6 +265,7 @@ class _FakePlayerService implements PlayerService {
 
   @override
   Future<void> pause() async {
+    pauseCount++;
     _playing = false;
     _playingCtrl.add(false);
   }
@@ -405,6 +410,8 @@ void main() {
             required isOutputActive,
             myDevice,
             primaryRemoteOutput,
+            isExplicitSeek = false,
+            isInitialJoin = false,
           }) async {
             activeApplies++;
             maxConcurrentApplies = max(maxConcurrentApplies, activeApplies);
@@ -784,6 +791,8 @@ void main() {
             required isOutputActive,
             myDevice,
             primaryRemoteOutput,
+            isExplicitSeek = false,
+            isInitialJoin = false,
           }) async {},
           onSessionLeft: () => leftCalled = true,
         );
@@ -1445,6 +1454,262 @@ void main() {
         expect(playback.isPlaybackSpeedLockedBySession, isFalse);
         expect(playback.playbackSpeed, closeTo(1.5, 0.001));
         expect(player.playbackSpeed, closeTo(1.5, 0.001));
+
+        await playback.dispose();
+        sessionCtrl.dispose();
+        await player.dispose();
+        await sseController.close();
+        client.close();
+      },
+    );
+
+    test(
+      'Mid-song drift/heartbeat/queue snapshots on same playing track do NOT seek or pause; explicit seek DOES reposition; track change resyncs cleanly at song start',
+      () async {
+        final server = _onzokuServer();
+        final sseController = StreamController<SessionSseEvent>.broadcast();
+        const baseNow = 2000000;
+        var currentNow = baseNow;
+
+        final initialSession = _makeSession(
+          revision: 1,
+          queue: const ['t1', 't2', 't3'],
+          currentIndex: 0,
+          playing: true,
+          positionMs: 30000,
+          positionUpdatedAtMs: baseNow,
+          seekRevision: 0,
+          shuffle: false,
+          repeatMode: 'off',
+          isOutputActive: true,
+          multiDevice: true,
+        );
+
+        final mockHttp = MockClient((req) async {
+          if (req.url.path.endsWith('/rest/onzoku/sessions/join')) {
+            return http.Response(
+              jsonEncode({
+                'session': _sessionToJson(initialSession),
+                'serverNowMs': currentNow,
+              }),
+              200,
+            );
+          }
+          if (req.url.path.endsWith('/rest/getSong.view')) {
+            final id = req.url.queryParameters['id'] ?? 't1';
+            return http.Response(
+              jsonEncode({
+                'subsonic-response': {
+                  'status': 'ok',
+                  'version': '1.16.1',
+                  'song': {'id': id, 'title': 'Track $id', 'duration': 240},
+                },
+              }),
+              200,
+            );
+          }
+          return http.Response('{}', 200);
+        });
+
+        final client = SubsonicClient(server, httpClient: mockHttp);
+        final player = _FakePlayerService();
+        final sessionCtrl = SharedSessionController(
+          getServer: () => server,
+          getClient: () => client,
+          isOnline: () => true,
+          getAudioOutputs: () => const [],
+          getActiveOutputId: () => 'auto',
+          deviceId: 'dev-local',
+          deviceName: 'Linux Desktop',
+          platform: 'linux',
+          nowMs: () => currentNow,
+          openEvents: (_, _, _) => sseController.stream,
+        );
+        final playback = PlaybackController(
+          player: player,
+          getServer: () => server,
+          getClient: () => client,
+          getQualityPreset: () => AudioQualityPreset.max,
+          getReplayGainMode: () => ReplayGainMode.off,
+          getGaplessEnabled: () => true,
+        );
+        playback.attachSharedSession(sessionCtrl);
+
+        // 1. Initial join syncs to session position (30s) and starts playing.
+        final joined = await sessionCtrl.joinSession(joinCode: 'TRT123');
+        expect(joined, isTrue);
+        expect(player.playing, isTrue);
+        expect(player.position, const Duration(milliseconds: 30000));
+        final seeksAfterJoin = player.seekHistory.length;
+        final pausesAfterJoin = player.pauseCount;
+
+        // 2. Routine mid-song drift snapshot (e.g. peer heartbeat/join/refresh)
+        // on the SAME track with 5s local player drift and unchanged seekRevision
+        // must NOT seek or pause local playback!
+        currentNow = baseNow + 5000;
+        await sessionCtrl.handleSseEvent(
+          SessionSseEvent(
+            type: SessionSseEventType.state,
+            session: _makeSession(
+              revision: 2,
+              queue: const ['t1', 't2', 't3'],
+              currentIndex: 0,
+              playing: true,
+              positionMs: 35000, // 5s ahead of local player's 30s position
+              positionUpdatedAtMs: currentNow,
+              seekRevision: 0,
+              shuffle: false,
+              repeatMode: 'off',
+              isOutputActive: true,
+              multiDevice: true,
+              lastCommandDeviceId: 'dev-peer',
+            ),
+            serverNowMs: currentNow,
+          ),
+        );
+        expect(player.playing, isTrue);
+        expect(player.pauseCount, pausesAfterJoin);
+        expect(player.seekHistory.length, seeksAfterJoin);
+
+        // Routine queue addition around the currently playing track also must NOT seek or pause.
+        currentNow = baseNow + 7000;
+        await sessionCtrl.handleSseEvent(
+          SessionSseEvent(
+            type: SessionSseEventType.state,
+            session: _makeSession(
+              revision: 3,
+              queue: const ['t1', 't2', 't3', 't4'],
+              currentIndex: 0,
+              playing: true,
+              positionMs: 37000,
+              positionUpdatedAtMs: currentNow,
+              seekRevision: 0,
+              shuffle: false,
+              repeatMode: 'off',
+              isOutputActive: true,
+              multiDevice: true,
+              lastCommandDeviceId: 'dev-peer',
+            ),
+            serverNowMs: currentNow,
+          ),
+        );
+        expect(player.playing, isTrue);
+        expect(player.pauseCount, pausesAfterJoin);
+        expect(player.seekHistory.length, seeksAfterJoin);
+
+        // 3. Explicit user seek (seekRevision increments 0 -> 1) DOES reposition
+        // active playback immediately without pausing!
+        currentNow = baseNow + 9000;
+        await sessionCtrl.handleSseEvent(
+          SessionSseEvent(
+            type: SessionSseEventType.state,
+            session: _makeSession(
+              revision: 4,
+              queue: const ['t1', 't2', 't3', 't4'],
+              currentIndex: 0,
+              playing: true,
+              positionMs: 95000,
+              positionUpdatedAtMs: currentNow,
+              seekRevision: 1,
+              shuffle: false,
+              repeatMode: 'off',
+              isOutputActive: true,
+              multiDevice: true,
+              lastCommandDeviceId: 'dev-peer',
+            ),
+            serverNowMs: currentNow,
+          ),
+        );
+        expect(player.playing, isTrue);
+        expect(player.pauseCount, pausesAfterJoin);
+        expect(player.seekHistory.length, seeksAfterJoin + 1);
+        expect(player.position, const Duration(milliseconds: 95000));
+
+        // Follow-up routine snapshot with same seekRevision == 1 must NOT re-seek.
+        currentNow = baseNow + 12000;
+        await sessionCtrl.handleSseEvent(
+          SessionSseEvent(
+            type: SessionSseEventType.state,
+            session: _makeSession(
+              revision: 5,
+              queue: const ['t1', 't2', 't3', 't4'],
+              currentIndex: 0,
+              playing: true,
+              positionMs: 101000,
+              positionUpdatedAtMs: currentNow,
+              seekRevision: 1,
+              shuffle: false,
+              repeatMode: 'all',
+              isOutputActive: true,
+              multiDevice: true,
+              lastCommandDeviceId: 'dev-peer',
+            ),
+            serverNowMs: currentNow,
+          ),
+        );
+        expect(player.playing, isTrue);
+        expect(player.pauseCount, pausesAfterJoin);
+        expect(player.seekHistory.length, seeksAfterJoin + 1);
+
+        // 4. Track transition (next -> index 1) resyncs cleanly at song start (0ms)
+        // with scheduled startAtMs pre-roll so everyone starts the new track in lockstep.
+        currentNow = baseNow + 15000;
+        await sessionCtrl.handleSseEvent(
+          SessionSseEvent(
+            type: SessionSseEventType.state,
+            session: _makeSession(
+              revision: 6,
+              queue: const ['t1', 't2', 't3', 't4'],
+              currentIndex: 1,
+              playing: true,
+              positionMs: 0,
+              positionUpdatedAtMs: currentNow,
+              startAtMs: currentNow + 120,
+              seekRevision: 1,
+              shuffle: false,
+              repeatMode: 'all',
+              isOutputActive: true,
+              multiDevice: true,
+              lastCommandDeviceId: 'dev-peer',
+            ),
+            serverNowMs: currentNow,
+          ),
+        );
+        expect(player.currentIndex, 1);
+        expect(player.position, Duration.zero);
+        expect(player.playing, isFalse);
+
+        // Once startAtMs elapses, playback begins cleanly from 0:00.
+        currentNow = baseNow + 15150;
+        await Future<void>.delayed(const Duration(milliseconds: 160));
+        expect(player.playing, isTrue);
+        expect(player.currentIndex, 1);
+        expect(player.position, Duration.zero);
+
+        // 5. Explicit pause and resume are still honored immediately.
+        currentNow = baseNow + 20000;
+        await sessionCtrl.handleSseEvent(
+          SessionSseEvent(
+            type: SessionSseEventType.state,
+            session: _makeSession(
+              revision: 7,
+              queue: const ['t1', 't2', 't3', 't4'],
+              currentIndex: 1,
+              playing: false,
+              positionMs: 4800,
+              positionUpdatedAtMs: currentNow,
+              seekRevision: 1,
+              shuffle: false,
+              repeatMode: 'all',
+              isOutputActive: true,
+              multiDevice: true,
+              lastCommandDeviceId: 'dev-peer',
+            ),
+            serverNowMs: currentNow,
+          ),
+        );
+        expect(player.playing, isFalse);
+        expect(player.position, const Duration(milliseconds: 4800));
 
         await playback.dispose();
         sessionCtrl.dispose();

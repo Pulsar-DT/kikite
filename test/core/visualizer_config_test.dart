@@ -28,7 +28,15 @@ void main() {
 
       expect(
         kVisualizerStyles,
-        equals(const ['bars', 'area', 'led', 'mirrored', 'line']),
+        equals(const [
+          'bars',
+          'area',
+          'led',
+          'mirrored',
+          'line',
+          'radial',
+          'waveform',
+        ]),
       );
       expect(
         kVisualizerColorModes,

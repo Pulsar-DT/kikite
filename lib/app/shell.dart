@@ -480,6 +480,7 @@ class _AppShellState extends ConsumerState<AppShell> {
       sharedSessionProvider.select(
         (s) => (
           supported: s.supported,
+          isGuest: s.isGuestSession,
           highlight: s.isHighlightActive,
           isRemote: s.isRemoteControlling,
           remoteName: s.primaryRemoteOutputDevice?.name,
@@ -762,7 +763,8 @@ class _AppShellState extends ConsumerState<AppShell> {
                 label: const Text('Sign in'),
               ),
             if (isNarrowMobile) ...[
-              if (sessionInfo.supported && sessionInfo.highlight)
+              if ((sessionInfo.supported || sessionInfo.isGuest) &&
+                  sessionInfo.highlight)
                 IconButton(
                   tooltip:
                       sessionInfo.isRemote && sessionInfo.remoteName != null
@@ -817,7 +819,7 @@ class _AppShellState extends ConsumerState<AppShell> {
                         ],
                       ),
                     ),
-                  if (sessionInfo.supported)
+                  if (sessionInfo.supported || sessionInfo.isGuest || hasAccount)
                     PopupMenuItem<String>(
                       value: 'session',
                       child: Row(
@@ -859,7 +861,7 @@ class _AppShellState extends ConsumerState<AppShell> {
                     size: 19,
                   ),
                 ),
-              if (sessionInfo.supported)
+              if (sessionInfo.supported || sessionInfo.isGuest || hasAccount)
                 IconButton(
                   tooltip:
                       sessionInfo.isRemote && sessionInfo.remoteName != null

@@ -557,81 +557,119 @@ class _PreviewPlayerShell extends ConsumerWidget {
     final c = context.colors;
     final width = MediaQuery.sizeOf(context).width;
     final isWide = width >= 720;
-    final useOuterAmbience = preset.style.bgMode == WorkspaceBgMode.theme;
     final resolvedHeaderTheme = resolveWorkspaceTheme(
       base: c,
       style: preset.style,
       palette: palette,
     );
     final headerColors = resolvedHeaderTheme.colors;
+    final headerStyle = preset.style.headerStyle;
 
     return RepaintBoundary(
       key: captureKey,
       child: Material(
-        color: useOuterAmbience
-            ? c.bg
-            : (resolvedHeaderTheme.solidBackgroundColor ?? c.bg),
-        child: AmbienceBackdrop(
-          style: useOuterAmbience ? AmbienceStyle.blur : AmbienceStyle.none,
+        color: resolvedHeaderTheme.solidBackgroundColor ?? c.bg,
+        child: WorkspaceStyleBackdrop(
+          baseColors: c,
+          style: preset.style,
+          resolvedTheme: resolvedHeaderTheme,
           palette: palette,
-          isDesktop: isWide,
-          fullBleed: true,
+          isDesktopLayout: isWide,
+          fallbackAmbienceStyle: AmbienceStyle.blur,
           child: SafeArea(
+            top: headerStyle != WorkspaceHeaderStyle.hidden,
             child: Column(
               children: [
-                Theme(
-                  data: Theme.of(context).copyWith(extensions: [headerColors]),
-                  child: SizedBox(
-                    height: 44,
-                    child: Padding(
-                      padding: const EdgeInsets.symmetric(horizontal: 14),
-                      child: Row(
-                        children: [
-                          Icon(
+                if (headerStyle == WorkspaceHeaderStyle.minimal)
+                  Theme(
+                    data: Theme.of(context).copyWith(extensions: [headerColors]),
+                    child: SizedBox(
+                      height: 44,
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 14),
+                        child: NavigationToolbar(
+                          centerMiddle: true,
+                          leading: Icon(
                             LucideIcons.chevronDown,
-                            size: 18,
-                            color: headerColors.dim,
+                            size: 20,
+                            color: headerColors.text.withValues(alpha: 0.9),
                           ),
-                          const SizedBox(width: 10),
-                          Expanded(
-                            child: Text(
-                              'NOW PLAYING · ${preset.name.toUpperCase()}',
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: TextStyle(
-                                fontSize: 11,
-                                fontWeight: FontWeight.w700,
-                                letterSpacing: 1.0,
-                                color: headerColors.dim,
-                              ),
+                          middle: Text(
+                            'NOW PLAYING',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              fontSize: 10.5,
+                              fontWeight: FontWeight.w700,
+                              letterSpacing: 1.5,
+                              color: headerColors.text.withValues(alpha: 0.72),
                             ),
                           ),
-                          QualityChip(
-                            dense: true,
-                            accentColor: headerColors.accent,
+                          trailing: Icon(
+                            LucideIcons.ellipsisVertical,
+                            size: 18,
+                            color: headerColors.text.withValues(alpha: 0.85),
                           ),
-                          const SizedBox(width: 10),
-                          Icon(
-                            LucideIcons.cast,
-                            size: 16,
-                            color: headerColors.dim,
-                          ),
-                          const SizedBox(width: 10),
-                          Icon(
-                            LucideIcons.ellipsis,
-                            size: 16,
-                            color: headerColors.dim,
-                          ),
-                        ],
+                        ),
+                      ),
+                    ),
+                  )
+                else if (headerStyle == WorkspaceHeaderStyle.standard)
+                  Theme(
+                    data: Theme.of(context).copyWith(extensions: [headerColors]),
+                    child: SizedBox(
+                      height: 44,
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 14),
+                        child: Row(
+                          children: [
+                            Icon(
+                              LucideIcons.chevronDown,
+                              size: 18,
+                              color: headerColors.dim,
+                            ),
+                            const SizedBox(width: 10),
+                            Expanded(
+                              child: Text(
+                                'NOW PLAYING · ${preset.name.toUpperCase()}',
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                  fontSize: 11,
+                                  fontWeight: FontWeight.w700,
+                                  letterSpacing: 1.0,
+                                  color: headerColors.dim,
+                                ),
+                              ),
+                            ),
+                            QualityChip(
+                              dense: true,
+                              accentColor: headerColors.accent,
+                            ),
+                            const SizedBox(width: 10),
+                            Icon(
+                              LucideIcons.cast,
+                              size: 16,
+                              color: headerColors.dim,
+                            ),
+                            const SizedBox(width: 10),
+                            Icon(
+                              LucideIcons.ellipsis,
+                              size: 16,
+                              color: headerColors.dim,
+                            ),
+                          ],
+                        ),
                       ),
                     ),
                   ),
-                ),
                 Expanded(
                   child: ModularWorkspaceScreen(
                     key: ValueKey('preview-${preset.id}'),
                     embeddedInPlayer: true,
-                    hasExternalTitleBar: true,
+                    hasExternalTitleBar:
+                        headerStyle != WorkspaceHeaderStyle.hidden,
+                    paintOwnBackdrop: false,
                     layoutIdOverride: preset.id,
                   ),
                 ),

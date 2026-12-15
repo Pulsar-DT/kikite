@@ -58,3 +58,6 @@ android/key.properties
 
 # Local release/packaging output
 dist/
+
+# Local reference layout screenshots & renders
+test/tools/reference_layouts/

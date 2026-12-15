@@ -295,6 +295,8 @@ void main() {
             required bool isOutputActive,
             SessionDevice? myDevice,
             SessionDevice? primaryRemoteOutput,
+            bool isExplicitSeek = false,
+            bool isInitialJoin = false,
           }) async {
             appliedRevisions.add(session.revision);
           },

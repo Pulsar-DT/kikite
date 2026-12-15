@@ -26,6 +26,7 @@ bool _isExpectedSseDisconnectError(Object err) =>
 Stream<SessionSseEvent> openSessionSseStream(
   Uri uri, {
   http.Client? httpClient,
+  Map<String, String>? headers,
 }) {
   late StreamController<SessionSseEvent> controller;
   http.Client? ownedClient;
@@ -77,6 +78,9 @@ Stream<SessionSseEvent> openSessionSseStream(
           final req = http.Request('GET', uri)
             ..headers['Accept'] = 'text/event-stream'
             ..headers['Cache-Control'] = 'no-cache';
+          if (headers != null && headers.isNotEmpty) {
+            req.headers.addAll(headers);
+          }
           final resp = await client.send(req);
           if (cancelled) {
             unawaited(

@@ -459,13 +459,10 @@ class PlaybackController {
   bool get _applyingSharedSession => _applyingSharedSessionDepth > 0;
   bool _inForeignSharedSession = false;
   Timer? _remoteSessionPosTimer;
-  Timer? _sharedSessionDriftTimer;
-  Timer? _postStartDriftTimer;
   Timer? _scheduledPlayTimer;
   int _scheduledPlayRev = 0;
   int _latestAppliedSessionRev = -1;
   String? _latestAppliedSessionId;
-  DateTime? _lastDriftSeekAt;
   bool? _lastLocalSessionPlaying;
   DateTime? _lastLocalSessionPlayingAt;
   bool? _lastSentSessionPlaying;
@@ -485,6 +482,19 @@ class PlaybackController {
   bool get _isRemoteSessionControlling =>
       _sharedSession?.state.isRemoteControlling == true;
   bool get _inSharedSession => _sharedSession?.state.isInSession == true;
+  bool get _isGuestSharedSession =>
+      _sharedSession?.state.isGuestSession == true;
+
+  /// Resolves an external (non-saved-server) stream URL for [track], preferring
+  /// active Temporary Guest Listen-Along session streams before public share links.
+  String? _resolveExternalStreamUrl(Track track) {
+    final guestState = _sharedSession?.state;
+    if (guestState != null && guestState.isGuestSession) {
+      final guestUri = guestState.guestStreamUriForTrack(track.id);
+      if (guestUri != null) return guestUri.toString();
+    }
+    return _getPublicStreamUrl?.call(track);
+  }
   bool get _canControlSharedPlayback =>
       !_inSharedSession ||
       _applyingSharedSession ||
@@ -1479,9 +1489,6 @@ class PlaybackController {
       '(track=${_state.currentTrack?.id ?? 'none'}, '
       'mode=${_isCasting ? 'cast' : (needsReanchor ? 'transcode-reanchor' : 'direct')})',
     );
-    if (_inSharedSession && !_applyingSharedSession) {
-      _lastDriftSeekAt = DateTime.now();
-    }
     if (_isCasting) {
       _emit(_state.copyWith(position: clamped));
       await _cast!.seek(clamped);
@@ -1505,7 +1512,6 @@ class PlaybackController {
     }
     _markQueueDirtyAndScheduleSync();
     if (_inSharedSession && !_applyingSharedSession) {
-      _lastDriftSeekAt = DateTime.now();
       unawaited(
         _sharedSession!.sendCommand(
           'seek',
@@ -2197,7 +2203,7 @@ class PlaybackController {
       final gen = ++_qualityHandoffGen;
       if (expected == null || expected == current) return;
       if (expected.source == PlaybackSource.download) return;
-      final publicUrl = _getPublicStreamUrl?.call(activeItem.track);
+      final publicUrl = _resolveExternalStreamUrl(activeItem.track);
       if (publicUrl != null && publicUrl.isNotEmpty) return;
       unawaited(_handoffActiveQuality(gen, activeItem, expected));
     }
@@ -2838,7 +2844,7 @@ class PlaybackController {
       final track = items[idx].track;
       if (track.id.isEmpty) continue;
       if (ScrobbleTracker.isFederatedTrackId(track.id)) continue;
-      if ((_getPublicStreamUrl?.call(track) ?? '').isNotEmpty) continue;
+      if ((_resolveExternalStreamUrl(track) ?? '').isNotEmpty) continue;
       if (_prefetchedLyricsTrackIds.contains(track.id)) continue;
       while (_prefetchedLyricsTrackIds.length >= _maxPrefetchedLyricsTrackIds) {
         _prefetchedLyricsTrackIds.remove(_prefetchedLyricsTrackIds.first);
@@ -2881,7 +2887,7 @@ class PlaybackController {
       if (!seenUids.add(item.uid)) continue;
       final track = item.track;
       if ((_getLocalAudioPath?.call(track.id) ?? '').isNotEmpty) continue;
-      if ((_getPublicStreamUrl?.call(track) ?? '').isNotEmpty) continue;
+      if ((_resolveExternalStreamUrl(track) ?? '').isNotEmpty) continue;
 
       final quality = resolveEffectiveQuality(
         _getQualityPreset(),
@@ -2992,7 +2998,7 @@ class PlaybackController {
       position: position,
     );
     final isPublicTrack =
-        (_getPublicStreamUrl?.call(activeTrack) ?? '').isNotEmpty;
+        (_resolveExternalStreamUrl(activeTrack) ?? '').isNotEmpty;
     if (isPublicTrack || ScrobbleTracker.isFederatedTrackId(activeTrack.id)) {
       return;
     }
@@ -3345,6 +3351,12 @@ class PlaybackController {
   }
 
   ResolvedQuality? _expectedQualityFor(Track track) {
+    if (_isGuestSharedSession) {
+      final guestUrl = _resolveExternalStreamUrl(track);
+      if (guestUrl != null && guestUrl.isNotEmpty) {
+        return resolveEffectiveQuality(AudioQualityPreset.max, track);
+      }
+    }
     final localPath = _getLocalAudioPath?.call(track.id);
     if (localPath != null && localPath.isNotEmpty) {
       return resolveEffectiveQuality(
@@ -3358,7 +3370,7 @@ class PlaybackController {
         isDownloaded: true,
       );
     }
-    final publicUrl = _getPublicStreamUrl?.call(track);
+    final publicUrl = _resolveExternalStreamUrl(track);
     if (publicUrl != null && publicUrl.isNotEmpty) {
       return resolveEffectiveQuality(AudioQualityPreset.max, track);
     }
@@ -3431,6 +3443,23 @@ class PlaybackController {
     QueueItem item, {
     int? timeOffsetSeconds,
   }) {
+    if (_isGuestSharedSession) {
+      final guestUrl = _resolveExternalStreamUrl(item.track);
+      if (guestUrl != null && guestUrl.isNotEmpty) {
+        final quality = resolveEffectiveQuality(
+          AudioQualityPreset.max,
+          item.track,
+        );
+        _resolvedQualityByUid[item.uid] = quality;
+        _cachedAudioUids.remove(item.uid);
+        return PlaybackTrackSource(
+          uid: item.uid,
+          track: item.track,
+          uri: guestUrl,
+          quality: quality,
+        );
+      }
+    }
     final localPath = _getLocalAudioPath?.call(item.track.id);
     if (localPath != null && localPath.isNotEmpty) {
       final quality = resolveEffectiveQuality(
@@ -3456,7 +3485,7 @@ class PlaybackController {
         localCoverPath: _getLocalCoverPath?.call(item.track),
       );
     }
-    final publicUrl = _getPublicStreamUrl?.call(item.track);
+    final publicUrl = _resolveExternalStreamUrl(item.track);
     if (publicUrl != null && publicUrl.isNotEmpty) {
       final quality = resolveEffectiveQuality(
         AudioQualityPreset.max,
@@ -3608,9 +3637,9 @@ class PlaybackController {
     if (remaining >= 2) return;
     final seed = _state.queue.items.last.track;
     final currentTrack = _state.currentTrack;
-    if ((_getPublicStreamUrl?.call(seed) ?? '').isNotEmpty ||
+    if ((_resolveExternalStreamUrl(seed) ?? '').isNotEmpty ||
         (currentTrack != null &&
-            (_getPublicStreamUrl?.call(currentTrack) ?? '').isNotEmpty)) {
+            (_resolveExternalStreamUrl(currentTrack) ?? '').isNotEmpty)) {
       return;
     }
     final client = _getClient();
@@ -3863,10 +3892,9 @@ class PlaybackController {
       // listen-along, remote-controlled, federated, or multi-device session queue.
       return false;
     }
-    final getPublicStreamUrl = _getPublicStreamUrl;
-    if (getPublicStreamUrl != null &&
+    if (_isGuestSharedSession ||
         _state.queue.items.any(
-          (item) => (getPublicStreamUrl(item.track) ?? '').isNotEmpty,
+          (item) => (_resolveExternalStreamUrl(item.track) ?? '').isNotEmpty,
         )) {
       return false;
     }
@@ -4268,10 +4296,6 @@ class PlaybackController {
 
   void _cancelSharedSessionDriftTimers() {
     _cancelScheduledPlay();
-    _sharedSessionDriftTimer?.cancel();
-    _sharedSessionDriftTimer = null;
-    _postStartDriftTimer?.cancel();
-    _postStartDriftTimer = null;
   }
 
   Duration _clampToDuration(Duration raw, Duration trackDuration) {
@@ -4347,11 +4371,9 @@ class PlaybackController {
           _latestAppliedSessionRev > session.revision) {
         return;
       }
-      _schedulePostStartDriftCheck();
       if (kIsWeb && (_sharedSession?.state.shouldShowStatusStrip == true)) {
         _preloadNextWebTrack();
       }
-      _syncSharedSessionDriftTimer(playing: true, isOutputActive: true);
     } finally {
       _applyingSharedSessionDepth--;
     }
@@ -4377,109 +4399,8 @@ class PlaybackController {
       _emit(_state.copyWith(position: projected));
     }
     await _player.play();
-    _schedulePostStartDriftCheck();
     if (kIsWeb && (_sharedSession?.state.shouldShowStatusStrip == true)) {
       _preloadNextWebTrack();
-    }
-    _syncSharedSessionDriftTimer(playing: true, isOutputActive: true);
-  }
-
-  void _schedulePostStartDriftCheck() {
-    _postStartDriftTimer?.cancel();
-    final session = _sharedSession?.state.session;
-    if (_disposed || !_inSharedSession || !_needsMultiDeviceSync(session)) {
-      _postStartDriftTimer = null;
-      return;
-    }
-    _postStartDriftTimer = Timer(const Duration(milliseconds: 450), () {
-      _postStartDriftTimer = null;
-      unawaited(_checkSharedSessionDrift(ignoreCooldown: true));
-    });
-  }
-
-  void _syncSharedSessionDriftTimer({
-    required bool playing,
-    required bool isOutputActive,
-  }) {
-    final session = _sharedSession?.state.session;
-    if (!playing ||
-        !isOutputActive ||
-        _disposed ||
-        !_inSharedSession ||
-        !_needsMultiDeviceSync(session)) {
-      _sharedSessionDriftTimer?.cancel();
-      _sharedSessionDriftTimer = null;
-      if (!playing || !isOutputActive || !_needsMultiDeviceSync(session)) {
-        _postStartDriftTimer?.cancel();
-        _postStartDriftTimer = null;
-      }
-      return;
-    }
-    _sharedSessionDriftTimer ??= Timer.periodic(
-      const Duration(milliseconds: 2500),
-      (_) => unawaited(_checkSharedSessionDrift()),
-    );
-  }
-
-  Future<void> _checkSharedSessionDrift({bool ignoreCooldown = false}) async {
-    if (_disposed ||
-        _applyingSharedSession ||
-        _reanchoringSeek ||
-        _directSeekInFlight ||
-        _state.buffering ||
-        _scheduledPlayTimer?.isActive == true) {
-      return;
-    }
-    final sessCtrl = _sharedSession;
-    if (sessCtrl == null) return;
-    final sessState = sessCtrl.state;
-    final session = sessState.session;
-    if (session == null ||
-        !_needsMultiDeviceSync(session) ||
-        !session.playing ||
-        !sessState.isOutputActive ||
-        !_player.playing) {
-      return;
-    }
-    final serverNowMs = sessCtrl.currentEstimatedServerNowMs();
-    final rawTarget = Duration(
-      milliseconds: session.livePositionMs(serverNowMs),
-    );
-    final dur = _state.duration;
-    final targetPos =
-        dur > Duration.zero && rawTarget > dur ? dur : rawTarget;
-    final driftMs =
-        (_player.position.inMilliseconds - targetPos.inMilliseconds).abs();
-    final now = DateTime.now();
-    if (_usesTranscodeOffsetSeeking) {
-      final transcodeCooldownElapsed =
-          _lastDriftSeekAt == null ||
-          now.difference(_lastDriftSeekAt!) >=
-              const Duration(milliseconds: 5000);
-      if (driftMs >= 3000 && transcodeCooldownElapsed) {
-        _lastDriftSeekAt = now;
-        _applyingSharedSessionDepth++;
-        try {
-          await _handleSeekBeforeOffset(targetPos);
-        } finally {
-          _applyingSharedSessionDepth--;
-        }
-      }
-      return;
-    }
-    final cooldownElapsed =
-        ignoreCooldown ||
-        _lastDriftSeekAt == null ||
-        now.difference(_lastDriftSeekAt!) >=
-            const Duration(milliseconds: 2500);
-    if (driftMs > 280 && cooldownElapsed) {
-      _lastDriftSeekAt = now;
-      _applyingSharedSessionDepth++;
-      try {
-        await _player.seek(targetPos);
-      } finally {
-        _applyingSharedSessionDepth--;
-      }
     }
   }
 
@@ -4490,6 +4411,8 @@ class PlaybackController {
     required bool isOutputActive,
     SessionDevice? myDevice,
     SessionDevice? primaryRemoteOutput,
+    bool isExplicitSeek = false,
+    bool isInitialJoin = false,
   }) async {
     if (_disposed) return;
     _cancelScheduledPlay();
@@ -4497,7 +4420,8 @@ class PlaybackController {
     _latestAppliedSessionRev = session.revision;
     final sessState = _sharedSession?.state;
     if (sessState != null) {
-      _inForeignSharedSession = !sessState.isOwner || session.isFederated;
+      _inForeignSharedSession =
+          !sessState.isOwner || session.isFederated || sessState.isGuestSession;
     }
     _applyingSharedSessionDepth++;
     try {
@@ -4617,7 +4541,9 @@ class PlaybackController {
           _state.queue.items.length == resolvedTracks.length &&
           List.generate(
             resolvedTracks.length,
-            (i) => _state.queue.items[i].track.id == resolvedTracks[i].id,
+            (i) =>
+                _state.queue.items[i].track.id == resolvedTracks[i].id &&
+                _state.queue.items[i].track.title == resolvedTracks[i].title,
           ).every((ok) => ok);
 
       var reconciledKeepingCurrent = false;
@@ -4799,7 +4725,6 @@ class PlaybackController {
               }
               if (session.playing) {
                 await _player.play();
-                _schedulePostStartDriftCheck();
               }
             }
           });
@@ -4813,10 +4738,6 @@ class PlaybackController {
               (_sharedSession?.state.shouldShowStatusStrip == true)) {
             _preloadNextWebTrack();
           }
-          _syncSharedSessionDriftTimer(
-            playing: session.playing,
-            isOutputActive: true,
-          );
           return;
         }
       }
@@ -4892,19 +4813,24 @@ class PlaybackController {
               _offsetSourceUids.remove(prevUid);
             }
           }
-          final freshPos = _freshSessionPosition(
-            session,
-            dur,
-            estimatedServerNowMs,
-          );
-          if (freshPos > Duration.zero) {
-            if (_isCurrentTrackTranscoded() && _canUseTranscodeOffset()) {
-              if (freshPos.inSeconds > 0) {
-                await _handleSeekBeforeOffset(freshPos, playOverride: false);
+          if (!isScheduledStart) {
+            final freshPos = _freshSessionPosition(
+              session,
+              dur,
+              estimatedServerNowMs,
+            );
+            if (freshPos > Duration.zero) {
+              if (_isCurrentTrackTranscoded() && _canUseTranscodeOffset()) {
+                if (freshPos.inSeconds > 0) {
+                  await _handleSeekBeforeOffset(freshPos, playOverride: false);
+                }
+              } else {
+                await _player.seek(freshPos);
+                _lastObservedPosition = freshPos;
               }
-            } else {
-              await _player.seek(freshPos);
-              _lastObservedPosition = freshPos;
+            } else if (_player.position > Duration.zero) {
+              await _player.seek(Duration.zero);
+              _lastObservedPosition = Duration.zero;
             }
           }
         });
@@ -4948,11 +4874,6 @@ class PlaybackController {
       );
       final usesTranscodeOffset = _usesTranscodeOffsetSeeking;
 
-      final isExplicitRemoteCommand =
-          (session.lastCommandDeviceId.isNotEmpty &&
-              session.lastCommandDeviceId != sessState?.deviceId) ||
-          session.isFederated ||
-          session.remoteDeviceCount > 0;
       if (session.playing && !_player.playing) {
         final drift = (_player.position - clampedPos).abs();
         if (usesTranscodeOffset) {
@@ -4964,7 +4885,6 @@ class PlaybackController {
           _emit(_state.copyWith(position: clampedPos));
         }
         await _player.play();
-        _schedulePostStartDriftCheck();
       } else if (!session.playing && _player.playing) {
         if (!_applyingSharedSession) {
           _cancelScheduledPlay();
@@ -4991,35 +4911,18 @@ class PlaybackController {
         }
       } else if (session.playing &&
           _player.playing &&
-          (multiDeviceSync || isExplicitRemoteCommand)) {
+          (isExplicitSeek || isInitialJoin)) {
+        // Only reposition an actively playing client on the same track when
+        // a user explicitly moved the playhead or on initial session join.
         final driftMs =
             (_player.position.inMilliseconds - clampedPos.inMilliseconds).abs();
-        final now = DateTime.now();
         if (usesTranscodeOffset) {
-          final transcodeThresholdMs = isExplicitRemoteCommand ? 1000 : 3000;
-          final transcodeCooldownElapsed =
-              isExplicitRemoteCommand ||
-              _lastDriftSeekAt == null ||
-              now.difference(_lastDriftSeekAt!) >=
-                  const Duration(milliseconds: 5000);
-          if (driftMs >= transcodeThresholdMs && transcodeCooldownElapsed) {
-            _lastDriftSeekAt = now;
+          if (driftMs >= 1000) {
             await _handleSeekBeforeOffset(clampedPos);
           }
-        } else {
-          // Drift correction with 250ms threshold and 2.5s cooldown; explicit
-          // remote commands (e.g. seek from another device) apply immediately.
-          final cooldownElapsed =
-              isExplicitRemoteCommand ||
-              _lastDriftSeekAt == null ||
-              now.difference(_lastDriftSeekAt!) >=
-                  const Duration(milliseconds: 2500);
-          if (driftMs > 250 && cooldownElapsed) {
-            _lastDriftSeekAt = now;
-            await _player.seek(clampedPos);
-            _emit(_state.copyWith(position: clampedPos));
-            _schedulePostStartDriftCheck();
-          }
+        } else if (driftMs > 120) {
+          await _player.seek(clampedPos);
+          _emit(_state.copyWith(position: clampedPos));
         }
       }
       if (kIsWeb &&
@@ -5027,10 +4930,6 @@ class PlaybackController {
           (_sharedSession?.state.shouldShowStatusStrip == true)) {
         _preloadNextWebTrack();
       }
-      _syncSharedSessionDriftTimer(
-        playing: session.playing,
-        isOutputActive: true,
-      );
     } finally {
       _applyingSharedSessionDepth--;
     }

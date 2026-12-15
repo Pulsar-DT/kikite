@@ -90,22 +90,22 @@ void main() {
       expect(find.text('3:4'), findsNothing);
       expect(find.text('21:9'), findsNothing);
 
-      // Visual wireframe previews rendered for every seeded preset (10 primary + 11 sub = 21).
-      expect(find.byType(LayoutWireframePreview), findsNWidgets(21));
+      // Visual wireframe previews rendered for every seeded preset (10 primary + 2 sub = 12).
+      expect(find.byType(LayoutWireframePreview), findsNWidgets(12));
 
       // Primary layouts appear above the Sub-layouts (_) section header.
       final subHeaderY = tester.getTopLeft(find.text('Sub-layouts (_)')).dy;
       for (final name in const [
-        'Lumina',
         'Immersive',
-        'Spectrum',
+        'Lumina',
+        'Pulse',
+        'Horizon',
         'Wave',
         'Hi-Res',
-        'Aura',
         'Prism',
-        'Stage',
+        'Aura',
         'Console',
-        'Velvet',
+        'Turntable',
       ]) {
         expect(find.text(name), findsOneWidget);
         expect(tester.getTopLeft(find.text(name)).dy, lessThan(subHeaderY));
@@ -232,22 +232,22 @@ void main() {
       await tester.pumpWidget(_buildTestApp(db: db, router: router));
       await tester.pumpAndSettle();
 
-      expect(find.text('Lumina'), findsOneWidget);
+      expect(find.text('Immersive'), findsOneWidget);
 
-      // Open overflow menu on the first row (Lumina) and delete it.
+      // Open overflow menu on the first row (Immersive) and delete it.
       await tester.tap(find.byTooltip('Layout options').first);
       await tester.pumpAndSettle();
       await tester.tap(find.text('Delete'));
       await tester.pumpAndSettle();
 
-      expect(find.text('Lumina'), findsNothing);
+      expect(find.text('Immersive'), findsNothing);
       expect(find.text('Undo'), findsOneWidget);
 
-      // Restore defaults brings Lumina back and shows SnackBar feedback.
+      // Restore defaults brings Immersive back and shows SnackBar feedback.
       await tester.tap(find.text('Restore defaults'));
       await tester.pumpAndSettle();
 
-      expect(find.text('Lumina'), findsOneWidget);
+      expect(find.text('Immersive'), findsOneWidget);
       expect(find.text('Restored 1 default layout'), findsOneWidget);
 
       // Calling Restore defaults again reports all defaults are present.

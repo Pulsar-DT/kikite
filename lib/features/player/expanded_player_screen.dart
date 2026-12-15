@@ -174,9 +174,13 @@ class _ExpandedPlayerOverlayState extends ConsumerState<ExpandedPlayerOverlay> {
             ),
           )
         : const WorkspaceStyleConfig();
-    final modularBgMode = modularStyle.bgMode;
-    final usePlayerAmbience =
-        !isModularLayout || modularBgMode == WorkspaceBgMode.theme;
+    final modularHeaderStyle = isModularLayout
+        ? modularStyle.headerStyle
+        : WorkspaceHeaderStyle.standard;
+    final isHiddenModularHeader =
+        isModularLayout && modularHeaderStyle == WorkspaceHeaderStyle.hidden;
+    final isMinimalModularHeader =
+        isModularLayout && modularHeaderStyle == WorkspaceHeaderStyle.minimal;
     final isDockedSpecs = effectiveLayoutId == 'docked_specs';
     final showRightPanel = !isModularLayout && layoutCfg.showSidePanel;
     final showBottomBar = !isModularLayout && layoutCfg.showBottomBar;
@@ -207,13 +211,20 @@ class _ExpandedPlayerOverlayState extends ConsumerState<ExpandedPlayerOverlay> {
             palette: paletteAsync.asData?.value,
           )
         : null;
+    final resolvedDrawerTheme = isModularLayout
+        ? resolveWorkspaceDrawerTheme(
+            base: c,
+            style: modularStyle,
+            palette: paletteAsync.asData?.value,
+          )
+        : null;
     final headerColors = resolvedHeaderTheme?.colors ?? c;
     final dynamicAccent =
         resolvedHeaderTheme?.colors.accent ??
         paletteAsync.asData?.value?.controlsColor(c.isLight) ??
         c.accent;
     final topology = DisplayTopology.of(context);
-    final activeModularHasQueueTile =
+    final activeModularHasQueueAccess =
         isModularLayout &&
         ref.watch(
           workspaceLayoutProvider.select((s) {
@@ -223,10 +234,16 @@ class _ExpandedPlayerOverlayState extends ConsumerState<ExpandedPlayerOverlay> {
             );
             return s
                 .activeBucketLayoutFor(effectiveLayoutId, bucket)
-                .tiles
-                .any((t) => t.type == WorkspaceModuleType.queue);
+                .hasQueueAccess;
           }),
         );
+    final showModularBottomDrawer =
+        isModularLayout &&
+        switch (modularStyle.bottomDrawerMode) {
+          WorkspaceBottomDrawerMode.never => false,
+          WorkspaceBottomDrawerMode.always => true,
+          WorkspaceBottomDrawerMode.auto => !activeModularHasQueueAccess,
+        };
     final width = topology.screenSize.width;
     final isWide = width >= 720;
     final usesCompactSections =
@@ -269,7 +286,9 @@ class _ExpandedPlayerOverlayState extends ConsumerState<ExpandedPlayerOverlay> {
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
-              if (compactDragTarget && !customTitleBar)
+              if (compactDragTarget &&
+                  !customTitleBar &&
+                  !isMinimalModularHeader)
                 Padding(
                   padding: const EdgeInsets.only(top: 6),
                   child: Container(
@@ -281,7 +300,46 @@ class _ExpandedPlayerOverlayState extends ConsumerState<ExpandedPlayerOverlay> {
                     ),
                   ),
                 ),
-              _PlayerHeader(
+              if (isMinimalModularHeader)
+                _MinimalModularHeader(
+                  customTitleBar: customTitleBar,
+                  isWide: isWide && !topology.isTabletopMode,
+                  fullscreen: fullscreen,
+                  sleepTimerActive: sleepTimerActive,
+                  playbackSpeed: playbackSpeed,
+                  dynamicAccent: dynamicAccent,
+                  isSwappedLayout: isSwappedLayout,
+                  primaryLayoutLabel: isSwappedLayout
+                      ? playerLayoutLabel(
+                          layoutCfg.layout,
+                          savedPresets: ref.watch(
+                            workspaceLayoutProvider.select(
+                              (s) => s.savedPresets,
+                            ),
+                          ),
+                        )
+                      : '',
+                  onCollapse: () {
+                    if (_popInternalBackState(withHaptics: false)) {
+                      return;
+                    }
+                    ref.read(playerSurfaceProvider.notifier).collapseToMini();
+                  },
+                  onReturnToPrimaryLayout: () {
+                    AppHaptics.selection();
+                    setState(() {
+                      _swappedLayoutStack.clear();
+                      _compactSection = null;
+                    });
+                  },
+                  onToggleFullscreen: () => ref
+                      .read(playerSurfaceProvider.notifier)
+                      .toggleFullscreen(),
+                  onOpenQuality: () => showQualityPicker(context, ref),
+                  onOpenSleepTimer: () => showSleepAndSpeedSheet(context, ref),
+                )
+              else
+                _PlayerHeader(
                 track: track,
                 fullscreen: fullscreen,
                 customTitleBar: customTitleBar,
@@ -412,17 +470,34 @@ class _ExpandedPlayerOverlayState extends ConsumerState<ExpandedPlayerOverlay> {
             ),
           )
         : SafeArea(
+            top: !isHiddenModularHeader,
             child: Column(
               children: [
-                buildHeader(compactDragTarget: !isWide && !topology.isBookMode),
+                if (!isHiddenModularHeader)
+                  buildHeader(
+                    compactDragTarget: !isWide && !topology.isBookMode,
+                  ),
                 if (lastError != null) buildErrorBanner(),
                 Expanded(
                   child: isModularLayout
-                      ? ModularWorkspaceScreen(
-                          key: ValueKey('modular-$effectiveLayoutId'),
-                          embeddedInPlayer: true,
-                          hasExternalTitleBar: true,
-                          layoutIdOverride: effectiveLayoutId,
+                      ? GestureDetector(
+                          behavior: HitTestBehavior.translucent,
+                          onVerticalDragUpdate: isHiddenModularHeader
+                              ? _handleVerticalDragUpdate
+                              : null,
+                          onVerticalDragEnd: isHiddenModularHeader
+                              ? (d) =>
+                                    _handleVerticalDragEnd(d, isWide: isWide)
+                              : null,
+                          onVerticalDragCancel: isHiddenModularHeader
+                              ? () => _dragOffsetY.value = 0
+                              : null,
+                          child: ModularWorkspaceScreen(
+                            key: ValueKey('modular-$effectiveLayoutId'),
+                            embeddedInPlayer: true,
+                            hasExternalTitleBar: !isHiddenModularHeader,
+                            paintOwnBackdrop: false,
+                            layoutIdOverride: effectiveLayoutId,
                           onSwitchLayout: (targetId, {int backSteps = 1}) {
                             setState(() {
                               if (targetId == kLayoutSwitchBackTarget) {
@@ -448,11 +523,12 @@ class _ExpandedPlayerOverlayState extends ConsumerState<ExpandedPlayerOverlay> {
                               }
                               _swappedLayoutStack.add(targetId);
                               while (_swappedLayoutStack.length >
-                                  _maxLayoutSwapDepth) {
-                                _swappedLayoutStack.removeAt(0);
-                              }
-                            });
-                          },
+                                    _maxLayoutSwapDepth) {
+                                  _swappedLayoutStack.removeAt(0);
+                                }
+                              });
+                            },
+                          ),
                         )
                       : topology.isBookMode
                       ? _BookModeBody(
@@ -559,10 +635,15 @@ class _ExpandedPlayerOverlayState extends ConsumerState<ExpandedPlayerOverlay> {
                                 },
                               )),
                 ),
-                if (isModularLayout && !activeModularHasQueueTile)
+                if (showModularBottomDrawer)
                   _ModularBottomDrawerBar(
-                    onOpenQueueDrawer: () =>
-                        unawaited(_showPulloutQueueDrawer(context)),
+                    drawerTheme: resolvedDrawerTheme,
+                    onOpenQueueDrawer: () => unawaited(
+                      _showPulloutQueueDrawer(
+                        context,
+                        drawerTheme: resolvedDrawerTheme,
+                      ),
+                    ),
                   ),
                 if (showBottomBar)
                   _DockedBottomTransportBar(
@@ -600,16 +681,24 @@ class _ExpandedPlayerOverlayState extends ConsumerState<ExpandedPlayerOverlay> {
             ),
             child: RepaintBoundary(
               child: Material(
-                color: c.bg,
-                child: AmbienceBackdrop(
-                  style: usePlayerAmbience
-                      ? layoutCfg.ambienceStyle
-                      : AmbienceStyle.none,
-                  palette: palette,
-                  isDesktop: width > AppLayoutClass.mediumMax,
-                  fullBleed: true,
-                  child: overlayBody,
-                ),
+                color: resolvedHeaderTheme?.solidBackgroundColor ?? c.bg,
+                child: isModularLayout && resolvedHeaderTheme != null
+                    ? WorkspaceStyleBackdrop(
+                        baseColors: c,
+                        style: modularStyle,
+                        resolvedTheme: resolvedHeaderTheme,
+                        palette: paletteAsync.asData?.value,
+                        isDesktopLayout: width > AppLayoutClass.mediumMax,
+                        fallbackAmbienceStyle: layoutCfg.ambienceStyle,
+                        child: overlayBody,
+                      )
+                    : AmbienceBackdrop(
+                        style: layoutCfg.ambienceStyle,
+                        palette: palette,
+                        isDesktop: width > AppLayoutClass.mediumMax,
+                        fullBleed: true,
+                        child: overlayBody,
+                      ),
               ),
             ),
           ),
@@ -624,6 +713,206 @@ class _ExpandedPlayerOverlayState extends ConsumerState<ExpandedPlayerOverlay> {
       );
     }
     return popHandledBody;
+  }
+}
+
+/// Clean transparent minimal header used when a modular layout configures
+/// [WorkspaceHeaderStyle.minimal].
+class _MinimalModularHeader extends ConsumerWidget {
+  const _MinimalModularHeader({
+    required this.customTitleBar,
+    required this.isWide,
+    required this.fullscreen,
+    required this.sleepTimerActive,
+    required this.playbackSpeed,
+    required this.dynamicAccent,
+    required this.onCollapse,
+    required this.onToggleFullscreen,
+    required this.onOpenQuality,
+    required this.onOpenSleepTimer,
+    this.isSwappedLayout = false,
+    this.primaryLayoutLabel = '',
+    this.onReturnToPrimaryLayout,
+  });
+
+  final bool customTitleBar;
+  final bool isWide;
+  final bool fullscreen;
+  final bool sleepTimerActive;
+  final double playbackSpeed;
+  final Color dynamicAccent;
+  final VoidCallback onCollapse;
+  final VoidCallback onToggleFullscreen;
+  final VoidCallback onOpenQuality;
+  final VoidCallback onOpenSleepTimer;
+  final bool isSwappedLayout;
+  final String primaryLayoutLabel;
+  final VoidCallback? onReturnToPrimaryLayout;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final c = context.colors;
+    final s = AppScale.of(context);
+    final sessionsSupported = ref.watch(
+      sharedSessionProvider.select((st) => st.supported),
+    );
+    final (isCastConnected, castDeviceName) = ref.watch(
+      castProvider.select(
+        (st) => (st.isConnected, st.connectedDevice?.name),
+      ),
+    );
+
+    return DesktopWindowDragArea(
+      enabled: customTitleBar,
+      child: SizedBox(
+        height: (52 * s).roundToDouble(),
+        child: Padding(
+          padding: EdgeInsets.fromLTRB(
+            AppTokens.spaceMd,
+            0,
+            customTitleBar ? 0 : AppTokens.spaceMd,
+            0,
+          ),
+          child: NavigationToolbar(
+            centerMiddle: true,
+            middleSpacing: 8,
+            leading: IconButton(
+              tooltip: 'Collapse player (Esc)',
+              onPressed: onCollapse,
+              icon: Icon(
+                LucideIcons.chevronDown,
+                size: 22 * s,
+                color: c.text.withValues(alpha: 0.9),
+              ),
+            ),
+            middle: InkWell(
+              onTap: isCastConnected ? () => showCastSheet(context, ref) : null,
+              borderRadius: BorderRadius.circular(8),
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                child: Text(
+                  isCastConnected && castDeviceName != null
+                      ? 'CASTING · ${castDeviceName.toUpperCase()}'
+                      : 'NOW PLAYING',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  textAlign: TextAlign.center,
+                  style: TextStyle(
+                    fontSize: 10.5 * s,
+                    fontWeight: FontWeight.w700,
+                    letterSpacing: 1.5,
+                    color: isCastConnected
+                        ? dynamicAccent
+                        : c.text.withValues(alpha: 0.72),
+                  ),
+                ),
+              ),
+            ),
+            trailing: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                if (isSwappedLayout && onReturnToPrimaryLayout != null)
+                  Tooltip(
+                    message: 'Back to $primaryLayoutLabel',
+                    child: IconButton(
+                      onPressed: onReturnToPrimaryLayout,
+                      icon: Icon(
+                        LucideIcons.undo2,
+                        size: 18 * s,
+                        color: dynamicAccent,
+                      ),
+                    ),
+                  ),
+                PopupMenuButton<String>(
+                  tooltip: 'More options',
+                  padding: EdgeInsets.zero,
+                  icon: Icon(
+                    LucideIcons.ellipsisVertical,
+                    size: 19 * s,
+                    color: c.text.withValues(alpha: 0.85),
+                  ),
+                  onSelected: (value) {
+                    switch (value) {
+                      case 'sleep_speed':
+                        onOpenSleepTimer();
+                      case 'sessions':
+                        unawaited(showSessionsSheet(context, ref));
+                      case 'quality':
+                        onOpenQuality();
+                      case 'fullscreen':
+                        onToggleFullscreen();
+                    }
+                  },
+                  itemBuilder: (context) => [
+                    PopupMenuItem<String>(
+                      value: 'sleep_speed',
+                      child: Row(
+                        children: [
+                          Icon(
+                            LucideIcons.timer,
+                            size: 17,
+                            color: (sleepTimerActive || playbackSpeed != 1.0)
+                                ? dynamicAccent
+                                : null,
+                          ),
+                          const SizedBox(width: 10),
+                          Text(
+                            playbackSpeed != 1.0
+                                ? 'Speed (${playbackSpeed.toStringAsFixed(2).replaceFirst(RegExp(r'\.?0+$'), '')}x) & Sleep timer'
+                                : 'Speed & Sleep timer',
+                          ),
+                        ],
+                      ),
+                    ),
+                    if (sessionsSupported)
+                      const PopupMenuItem<String>(
+                        value: 'sessions',
+                        child: Row(
+                          children: [
+                            Icon(LucideIcons.monitorSpeaker, size: 17),
+                            SizedBox(width: 10),
+                            Text('Listening Sessions'),
+                          ],
+                        ),
+                      ),
+                    const PopupMenuItem<String>(
+                      value: 'quality',
+                      child: Row(
+                        children: [
+                          Icon(LucideIcons.audioLines, size: 17),
+                          SizedBox(width: 10),
+                          Text('Streaming quality'),
+                        ],
+                      ),
+                    ),
+                    if (isWide)
+                      PopupMenuItem<String>(
+                        value: 'fullscreen',
+                        child: Row(
+                          children: [
+                            Icon(
+                              fullscreen
+                                  ? LucideIcons.minimize2
+                                  : LucideIcons.maximize2,
+                              size: 17,
+                            ),
+                            const SizedBox(width: 10),
+                            Text(fullscreen ? 'Exit fullscreen' : 'Fullscreen'),
+                          ],
+                        ),
+                      ),
+                  ],
+                ),
+                if (customTitleBar)
+                  DesktopWindowButtons(
+                    iconColor: c.text.withValues(alpha: 0.8),
+                  ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
   }
 }
 
@@ -3281,26 +3570,32 @@ class _AutoExtendToggleButton extends ConsumerWidget {
   }
 }
 
-Future<void> _showPulloutQueueDrawer(BuildContext context) async {
+Future<void> _showPulloutQueueDrawer(
+  BuildContext context, {
+  ResolvedWorkspaceDrawerTheme? drawerTheme,
+}) async {
   AppHaptics.selection();
   await showModalBottomSheet<void>(
     context: context,
     isScrollControlled: true,
     backgroundColor: Colors.transparent,
     builder: (ctx) {
-      final c = ctx.colors;
-      return DraggableScrollableSheet(
+      final c = drawerTheme?.colors ?? ctx.colors;
+      final sheetColor = drawerTheme?.sheetColor ?? c.elevated;
+      final borderColor = drawerTheme?.borderColor ?? c.line;
+      final radius = drawerTheme?.radius ?? AppTokens.radiusXl;
+      Widget sheet = DraggableScrollableSheet(
         initialChildSize: 0.62,
         minChildSize: 0.35,
         maxChildSize: 0.92,
         expand: false,
         builder: (ctx, scrollController) => Container(
           decoration: BoxDecoration(
-            color: c.elevated,
-            borderRadius: const BorderRadius.vertical(
-              top: Radius.circular(AppTokens.radiusXl),
+            color: sheetColor,
+            borderRadius: BorderRadius.vertical(
+              top: Radius.circular(radius),
             ),
-            border: Border(top: BorderSide(color: c.line)),
+            border: Border(top: BorderSide(color: borderColor)),
           ),
           child: SafeArea(
             top: false,
@@ -3330,6 +3625,13 @@ Future<void> _showPulloutQueueDrawer(BuildContext context) async {
           ),
         ),
       );
+      if (drawerTheme != null) {
+        sheet = Theme(
+          data: Theme.of(ctx).copyWith(extensions: [drawerTheme.colors]),
+          child: sheet,
+        );
+      }
+      return sheet;
     },
   );
 }
@@ -3337,13 +3639,21 @@ Future<void> _showPulloutQueueDrawer(BuildContext context) async {
 class _ModularBottomDrawerBar extends ConsumerWidget {
   const _ModularBottomDrawerBar({
     required this.onOpenQueueDrawer,
+    this.drawerTheme,
   });
 
   final VoidCallback onOpenQueueDrawer;
+  final ResolvedWorkspaceDrawerTheme? drawerTheme;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final c = context.colors;
+    final c = drawerTheme?.colors ?? context.colors;
+    final barBg =
+        drawerTheme?.barBackgroundColor ?? c.bg.withValues(alpha: 0.45);
+    final pillBg =
+        drawerTheme?.pillColor ?? c.elevated.withValues(alpha: 0.55);
+    final borderColor =
+        drawerTheme?.borderColor ?? c.line.withValues(alpha: 0.45);
     final nextTitle = ref.watch(
       playbackProvider.select((s) {
         final q = s.queue;
@@ -3365,9 +3675,9 @@ class _ModularBottomDrawerBar extends ConsumerWidget {
       child: Container(
         padding: const EdgeInsets.fromLTRB(14, 6, 14, 8),
         decoration: BoxDecoration(
-          color: c.bg.withValues(alpha: 0.45),
+          color: barBg,
           border: Border(
-            top: BorderSide(color: c.line.withValues(alpha: 0.35)),
+            top: BorderSide(color: borderColor.withValues(alpha: 0.65)),
           ),
         ),
         child: InkWell(
@@ -3379,9 +3689,9 @@ class _ModularBottomDrawerBar extends ConsumerWidget {
               vertical: 7,
             ),
             decoration: BoxDecoration(
-              color: c.elevated.withValues(alpha: 0.55),
+              color: pillBg,
               borderRadius: BorderRadius.circular(999),
-              border: Border.all(color: c.line.withValues(alpha: 0.45)),
+              border: Border.all(color: borderColor),
             ),
             child: Row(
               mainAxisSize: MainAxisSize.min,
