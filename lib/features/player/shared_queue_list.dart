@@ -262,112 +262,136 @@ class SharedQueueList extends ConsumerWidget {
                   ),
                 ),
               )
-            : ListTile(
-                dense: true,
-                contentPadding: const EdgeInsets.symmetric(
-                  horizontal: AppTokens.spaceMd,
-                  vertical: 2,
-                ),
-                leading: showArtwork
-                    ? CoverArtView(
-                        coverIdOrUrl: trackCoverId(item.track),
-                        size: artSize,
-                        radius: artRadius,
-                      )
-                    : null,
-                title: Row(
-                  children: [
-                    if (showPlayingIndicator && isCurrent) ...[
-                      PlayingIndicator(
-                        isPlaying: isPlaying,
-                        color: c.accent,
-                        size: 13,
-                      ),
-                      const SizedBox(width: 6),
-                    ],
-                    Expanded(
-                      child: Text(
-                        item.track.title,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(
-                          fontSize: 14,
-                          fontWeight: isCurrent
-                              ? FontWeight.w700
-                              : FontWeight.w500,
-                          color: isCurrent ? c.accent : c.text,
+            : InkWell(
+                onTap: () => unawaited(ctrl.jumpToQueueIndex(queueIndex)),
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: AppTokens.spaceMd,
+                    vertical: 6,
+                  ),
+                  child: Row(
+                    crossAxisAlignment: CrossAxisAlignment.center,
+                    children: [
+                      if (showArtwork) ...[
+                        SizedBox.square(
+                          dimension: artSize,
+                          child: CoverArtView(
+                            coverIdOrUrl: trackCoverId(item.track),
+                            size: artSize,
+                            radius: artRadius,
+                          ),
+                        ),
+                        const SizedBox(width: 14),
+                      ],
+                      Expanded(
+                        child: Column(
+                          mainAxisAlignment: MainAxisAlignment.center,
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Row(
+                              children: [
+                                if (showPlayingIndicator && isCurrent) ...[
+                                  PlayingIndicator(
+                                    isPlaying: isPlaying,
+                                    color: c.accent,
+                                    size: 13,
+                                  ),
+                                  const SizedBox(width: 6),
+                                ],
+                                Expanded(
+                                  child: Text(
+                                    item.track.title,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: TextStyle(
+                                      fontSize: 14,
+                                      fontWeight: isCurrent
+                                          ? FontWeight.w700
+                                          : FontWeight.w500,
+                                      color: isCurrent ? c.accent : c.text,
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ),
+                            const SizedBox(height: 2),
+                            Text(
+                              item.track.formattedArtist,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                fontSize: 12.5,
+                                color: c.text.withValues(alpha: 0.72),
+                              ),
+                            ),
+                          ],
                         ),
                       ),
-                    ),
-                  ],
-                ),
-                subtitle: Text(
-                  item.track.formattedArtist,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
-                    fontSize: 12.5,
-                    color: c.text.withValues(alpha: 0.72),
+                      const SizedBox(width: 8),
+                      Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          if (showDuration) ...[
+                            Text(
+                              item.track.formattedDuration,
+                              style: TextStyle(
+                                fontSize: 12,
+                                color: c.text.withValues(alpha: 0.65),
+                                fontFeatures: const [
+                                  FontFeature.tabularFigures(),
+                                ],
+                              ),
+                            ),
+                            const SizedBox(width: 4),
+                          ],
+                          removeButton,
+                          if (showOverflowMenu)
+                            Builder(
+                              builder: (btnCtx) => IconButton(
+                                visualDensity: VisualDensity.compact,
+                                style: IconButton.styleFrom(
+                                  tapTargetSize:
+                                      MaterialTapTargetSize.shrinkWrap,
+                                ),
+                                padding: EdgeInsets.zero,
+                                constraints: const BoxConstraints(
+                                  minWidth: 28,
+                                  minHeight: 28,
+                                ),
+                                tooltip: 'Queue actions',
+                                onPressed: () {
+                                  final box =
+                                      btnCtx.findRenderObject() as RenderBox?;
+                                  if (box == null) return;
+                                  final pos = box.localToGlobal(
+                                    box.size.center(Offset.zero),
+                                  );
+                                  unawaited(
+                                    showQueueItemContextMenu(
+                                      context,
+                                      ref,
+                                      item.track,
+                                      queueIndex,
+                                      currentIndex,
+                                      pos,
+                                      onBeforeNavigate: onBeforeNavigate,
+                                    ),
+                                  );
+                                },
+                                icon: Icon(
+                                  LucideIcons.moreVertical,
+                                  size: 15,
+                                  color: c.text.withValues(alpha: 0.68),
+                                ),
+                              ),
+                            ),
+                          ?dragHandle,
+                        ],
+                      ),
+                    ],
                   ),
                 ),
-                trailing: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    if (showDuration) ...[
-                      Text(
-                        item.track.formattedDuration,
-                        style: TextStyle(
-                          fontSize: 12,
-                          color: c.text.withValues(alpha: 0.65),
-                          fontFeatures: const [FontFeature.tabularFigures()],
-                        ),
-                      ),
-                      const SizedBox(width: 4),
-                    ],
-                    removeButton,
-                    if (showOverflowMenu)
-                      Builder(
-                        builder: (btnCtx) => IconButton(
-                          visualDensity: VisualDensity.compact,
-                          style: IconButton.styleFrom(
-                            tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                          ),
-                          padding: EdgeInsets.zero,
-                          constraints: const BoxConstraints(
-                            minWidth: 28,
-                            minHeight: 28,
-                          ),
-                          tooltip: 'Queue actions',
-                          onPressed: () {
-                            final box =
-                                btnCtx.findRenderObject() as RenderBox?;
-                            if (box == null) return;
-                            final pos = box.localToGlobal(
-                              box.size.center(Offset.zero),
-                            );
-                            unawaited(
-                              showQueueItemContextMenu(
-                                context,
-                                ref,
-                                item.track,
-                                queueIndex,
-                                currentIndex,
-                                pos,
-                                onBeforeNavigate: onBeforeNavigate,
-                              ),
-                            );
-                          },
-                          icon: Icon(
-                            LucideIcons.moreVertical,
-                            size: 15,
-                            color: c.text.withValues(alpha: 0.68),
-                          ),
-                        ),
-                      ),
-                    ?dragHandle,
-                  ],
-                ),
-                onTap: () => unawaited(ctrl.jumpToQueueIndex(queueIndex)),
               ),
       ),
     );

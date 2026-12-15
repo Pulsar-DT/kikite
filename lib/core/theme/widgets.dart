@@ -110,15 +110,20 @@ class CoverArtView extends ConsumerWidget {
       );
     }
 
+    final Widget clipped;
     if (isCircular) {
-      return ClipOval(child: img);
+      clipped = ClipOval(child: img);
+    } else if (radius <= 0) {
+      clipped = img;
+    } else {
+      clipped = ClipRRect(
+        borderRadius: BorderRadius.circular(radius),
+        child: img,
+      );
     }
-    if (radius <= 0) {
-      return img;
-    }
-    return ClipRRect(
-      borderRadius: BorderRadius.circular(radius),
-      child: img,
+    return SizedBox.square(
+      dimension: size,
+      child: AspectRatio(aspectRatio: 1, child: clipped),
     );
   }
 }
