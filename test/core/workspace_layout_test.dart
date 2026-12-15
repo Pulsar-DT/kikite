@@ -693,7 +693,7 @@ void main() {
 
   group('Unified seeded defaults, CRUD, and smart grid helpers', () {
     test(
-      'defaultSeededPlayerLayoutPresets contains all 11 redesigned presets with valid tiles, shared sub-layout links, and non-trademarked names',
+      'defaultSeededPlayerLayoutPresets contains all 20 v6 presets with valid tiles, bespoke & shared sub-layout links, inline lyrics modes, and non-trademarked names',
       () {
         final seeded = defaultSeededPlayerLayoutPresets();
         expect(
@@ -710,6 +710,15 @@ void main() {
             ('saved:preset_foobar_studio', 'Velvet'),
             ('saved:preset_sub_lyrics', '_Lyrics'),
             ('saved:preset_queue_view', '_Queue'),
+            ('saved:preset_console_lyrics', '_Console Lyrics'),
+            ('saved:preset_spectrum_lyrics', '_Spectrum Lyrics'),
+            ('saved:preset_spectrum_queue', '_Spectrum Queue'),
+            ('saved:preset_wave_lyrics', '_Wave Lyrics'),
+            ('saved:preset_wave_queue', '_Wave Queue'),
+            ('saved:preset_prism_lyrics', '_Prism Lyrics'),
+            ('saved:preset_prism_queue', '_Prism Queue'),
+            ('saved:preset_hires_lyrics', '_Hi-Res Lyrics'),
+            ('saved:preset_hires_queue', '_Hi-Res Queue'),
           ]),
         );
 
@@ -724,9 +733,9 @@ void main() {
           'finamp',
           'symfonium',
         ];
-        const allowedSwitchTargets = <String>{
-          'saved:preset_sub_lyrics',
-          'saved:preset_queue_view',
+        final allowedSwitchTargets = <String>{
+          for (final p in seeded)
+            if (isSubLayoutName(p.name)) p.id,
           kLayoutSwitchBackTarget,
         };
 
@@ -741,6 +750,26 @@ void main() {
         expect(byId['saved:preset_streamline']!.style.bgMode, WorkspaceBgMode.ambientGradient);
         expect(byId['saved:preset_audio_engineer']!.style.bgMode, WorkspaceBgMode.staticColor);
         expect(byId['saved:preset_foobar_studio']!.style.bgMode, WorkspaceBgMode.ambientGradient);
+
+        // Verify inline lyrics modes on Wave (spotlight) and Prism portrait (caption).
+        for (final bucket in WorkspaceAspectBucket.values) {
+          final waveLyrics = byId['saved:preset_minimal']!
+              .layoutFor(bucket)
+              .tiles
+              .firstWhere((t) => t.type == WorkspaceModuleType.lyrics);
+          expect(waveLyrics.lyricsStyle, 'spotlight');
+          expect(waveLyrics.lyricsAlign, 'center');
+          expect(waveLyrics.lyricsTapAction, 'open_lyrics');
+          expect(waveLyrics.lyricsTapTarget, 'saved:preset_wave_lyrics');
+        }
+        final prismPortLyrics = byId['saved:preset_deck']!
+            .layoutFor(WorkspaceAspectBucket.portrait)
+            .tiles
+            .firstWhere((t) => t.type == WorkspaceModuleType.lyrics);
+        expect(prismPortLyrics.lyricsStyle, 'caption');
+        expect(prismPortLyrics.lyricsAlign, 'center');
+        expect(prismPortLyrics.lyricsTapAction, 'open_lyrics');
+        expect(prismPortLyrics.lyricsTapTarget, 'saved:preset_prism_lyrics');
 
         for (final preset in seeded) {
           final lowerName = preset.name.toLowerCase();
@@ -767,6 +796,15 @@ void main() {
                 isTrue,
                 reason: '${preset.id}/${bucket.id} tile ${a.id} out of bounds',
               );
+              if (a.type == WorkspaceModuleType.lyrics &&
+                  a.lyricsStyle == 'scrolling') {
+                expect(
+                  a.lyricsEdgeFade,
+                  isTrue,
+                  reason:
+                      '${preset.id}/${bucket.id} scrolling lyrics tile ${a.id} should enable lyricsEdgeFade',
+                );
+              }
               if (a.type == WorkspaceModuleType.layoutSwitch) {
                 expect(
                   allowedSwitchTargets.contains(a.targetLayoutId),
@@ -1524,6 +1562,10 @@ void main() {
           migrated.activePresetFor('saved:preset_obsolete_legacy')?.id,
           'saved:preset_immersive',
         );
+
+        // Bespoke Hi-Res sub-layouts referenced by Hi-Res are automatically added on v6 migration.
+        expect(migrated.savedPresetById('saved:preset_hires_lyrics'), isNotNull);
+        expect(migrated.savedPresetById('saved:preset_hires_queue'), isNotNull);
 
         // User-created custom preset must remain completely untouched.
         final custom = migrated.savedPresetById('saved:my_custom_layout')!;

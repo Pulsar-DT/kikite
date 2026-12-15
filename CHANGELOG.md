@@ -2,7 +2,16 @@
 
 All notable changes to Kikite are documented in this file. Release versions follow the `v0.0.x` tags published on GitHub Releases.
 
-## [Unreleased] / [0.0.44]
+## [Unreleased]
+
+## [0.0.45] - 2026-12-15
+
+### Added
+- **Integrated Per-Tile Lyrics Modes & Edge Fade:** Added `Scrolling` (with smooth vertical `ShaderMask` edge fade), `Spotlight` (3-line floating window), and `Caption` (single active line) lyrics styles, plus per-tile alignment, text scale, karaoke toggle, and tap-to-open-lyrics support in the Layout Editor inspector.
+- **Bespoke Per-Layout Sub-Layouts:** Restored visually cohesive sub-layouts for distinct presets (`_Console Lyrics`, `_Spectrum Lyrics`/`_Queue`, `_Wave Lyrics`/`_Queue` with inline `Spotlight`, `_Prism Lyrics`/`_Queue` with portrait inline `Caption`, and `_Hi-Res Lyrics`/`_Queue`), while keeping `_Lyrics`/`_Queue` shared across similar borderless ambient presets.
+- **Live Preset Preview:** Added an interactive full-screen Preview button (`eye`) on every preset card in Settings → Player Layouts with `<`/`>` (and arrow-key) cycling, live sub-layout navigation, and one-tap **Use Layout**.
+
+## [0.0.44] - 2026-12-14
 
 ### Added
 - **Overlapping Tiles, Z-Order & Normalized Snap Grid:** Added `allowOverlap`, per-tile `zIndex` layering, full-bleed tiles (`bleed`), per-tile opacity/corner-radius overrides, canvas padding/gap/radius tokens, and a 1×–4× normalized snap grid density where switching density never shifts existing tiles.

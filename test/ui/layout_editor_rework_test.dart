@@ -90,8 +90,8 @@ void main() {
       expect(find.text('3:4'), findsNothing);
       expect(find.text('21:9'), findsNothing);
 
-      // Visual wireframe previews rendered for every seeded preset (9 primary + 2 sub = 11).
-      expect(find.byType(LayoutWireframePreview), findsNWidgets(11));
+      // Visual wireframe previews rendered for every seeded preset (9 primary + 11 sub = 20).
+      expect(find.byType(LayoutWireframePreview), findsNWidgets(20));
 
       // Primary layouts appear above the Sub-layouts (_) section header.
       final subHeaderY = tester.getTopLeft(find.text('Sub-layouts (_)')).dy;

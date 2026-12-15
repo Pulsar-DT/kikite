@@ -2866,7 +2866,19 @@ class _WorkspaceModuleBody extends StatelessWidget {
           compactRows: tile.compactRows,
         );
       case WorkspaceModuleType.lyrics:
-        return _LyricsModule(lyricsOnly: tile.lyricsOnly);
+        return _LyricsModule(
+          lyricsOnly: tile.lyricsOnly,
+          lyricsStyle: tile.lyricsStyle,
+          lyricsAlign: tile.lyricsAlign,
+          karaoke: tile.karaoke,
+          lyricsScale: tile.lyricsScale,
+          lyricsEdgeFade: tile.lyricsEdgeFade,
+          onTap: tile.lyricsTapAction == 'open_lyrics'
+              ? () => onSwitchLayout?.call(
+                  tile.lyricsTapTarget ?? 'saved:preset_sub_lyrics',
+                )
+              : null,
+        );
       case WorkspaceModuleType.visualizer:
         return _VisualizerModule(
           config: tile.visualizerConfig,
@@ -3893,19 +3905,53 @@ class _QueueModule extends ConsumerWidget {
 // ---------------------------------------------------------------------------
 
 class _LyricsModule extends StatelessWidget {
-  const _LyricsModule({this.lyricsOnly = false});
+  const _LyricsModule({
+    this.lyricsOnly = false,
+    this.lyricsStyle = 'scrolling',
+    this.lyricsAlign = 'left',
+    this.karaoke = true,
+    this.lyricsScale = 1.0,
+    this.lyricsEdgeFade = true,
+    this.onTap,
+  });
 
   final bool lyricsOnly;
+  final String lyricsStyle;
+  final String lyricsAlign;
+  final bool karaoke;
+  final double lyricsScale;
+  final bool lyricsEdgeFade;
+  final VoidCallback? onTap;
 
   @override
   Widget build(BuildContext context) {
+    final displayStyle = switch (lyricsStyle) {
+      'spotlight' => LyricsDisplayStyle.spotlight,
+      'caption' => LyricsDisplayStyle.caption,
+      _ => LyricsDisplayStyle.scrolling,
+    };
+    final textAlign = switch (lyricsAlign) {
+      'center' => TextAlign.center,
+      'right' => TextAlign.right,
+      _ => TextAlign.left,
+    };
     return LayoutBuilder(
       builder: (context, constraints) {
         final compact =
             lyricsOnly ||
             constraints.maxHeight < 140 ||
             constraints.maxWidth < 260;
-        return ClipRect(child: LyricsView(hideToolbar: compact));
+        return ClipRect(
+          child: LyricsView(
+            hideToolbar: compact,
+            displayStyle: displayStyle,
+            textAlign: textAlign,
+            karaoke: karaoke,
+            fontScale: lyricsScale,
+            edgeFade: lyricsEdgeFade,
+            onTap: onTap,
+          ),
+        );
       },
     );
   }

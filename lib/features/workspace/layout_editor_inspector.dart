@@ -516,10 +516,12 @@ class _LayoutTileInspectorContentState
     final artFit = tile.config['artFit'] is String
         ? tile.config['artFit'] as String
         : 'contain';
-    final lyricsAlign = tile.config['lyricsAlign'] is String
-        ? tile.config['lyricsAlign'] as String
-        : 'left';
-    final karaokeEnabled = tile.config['karaoke'] != false;
+    final lyricsStyle = tile.lyricsStyle;
+    final lyricsAlign = tile.lyricsAlign;
+    final karaokeEnabled = tile.karaoke;
+    final lyricsScale = tile.lyricsScale;
+    final lyricsEdgeFade = tile.lyricsEdgeFade;
+    final lyricsTapAction = tile.lyricsTapAction;
 
     final validSwitchTargets = <String>[
       for (final p in matchingSaved) p.id,
@@ -965,22 +967,48 @@ class _LayoutTileInspectorContentState
         if (tile.type == WorkspaceModuleType.lyrics) ...[
           const SizedBox(height: 12),
           _SectionLabel('Lyrics'),
-          const SizedBox(height: 2),
-          _CompactSwitchRow(
-            label: 'Lyrics-only mode',
-            subtitle: 'Hide provider toolbar',
-            value: tile.lyricsOnly,
-            onChanged: (v) =>
-                _patchConfig(<String, dynamic>{'lyricsOnly': v ? true : null}),
-          ),
-          _CompactSwitchRow(
-            label: 'Karaoke highlight',
-            subtitle: 'Emphasize active line progression',
-            value: karaokeEnabled,
-            onChanged: (v) =>
-                _patchConfig(<String, dynamic>{'karaoke': v ? null : false}),
-          ),
           const SizedBox(height: 6),
+          Text(
+            'Display style',
+            style: TextStyle(fontSize: 11, color: c.dim),
+          ),
+          const SizedBox(height: 5),
+          SegmentedButton<String>(
+            key: const Key('tile-lyrics-style-segmented'),
+            showSelectedIcon: false,
+            style: ButtonStyle(
+              visualDensity: VisualDensity.compact,
+              padding: const WidgetStatePropertyAll(
+                EdgeInsets.symmetric(horizontal: 6),
+              ),
+              textStyle: const WidgetStatePropertyAll(TextStyle(fontSize: 11)),
+            ),
+            segments: const [
+              ButtonSegment<String>(
+                value: 'scrolling',
+                label: Text('Scrolling'),
+              ),
+              ButtonSegment<String>(
+                value: 'spotlight',
+                label: Text('Spotlight'),
+              ),
+              ButtonSegment<String>(
+                value: 'caption',
+                label: Text('Caption'),
+              ),
+            ],
+            selected: <String>{lyricsStyle},
+            onSelectionChanged: (sel) {
+              if (sel.isNotEmpty) {
+                AppHaptics.selection();
+                final next = sel.first;
+                _patchConfig(<String, dynamic>{
+                  'lyricsStyle': next == 'scrolling' ? null : next,
+                });
+              }
+            },
+          ),
+          const SizedBox(height: 8),
           _SectionLabel('Alignment'),
           const SizedBox(height: 6),
           Wrap(
@@ -1000,6 +1028,71 @@ class _LayoutTileInspectorContentState
                     AppHaptics.selection();
                     _patchConfig(<String, dynamic>{
                       'lyricsAlign': opt.$1 == 'left' ? null : opt.$1,
+                    });
+                  },
+                ),
+            ],
+          ),
+          const SizedBox(height: 6),
+          _CompactSliderRow(
+            sliderKey: const Key('tile-lyrics-scale-slider'),
+            label: 'Text size',
+            valueLabel: '${lyricsScale.toStringAsFixed(2)}×',
+            value: lyricsScale.clamp(0.7, 1.5),
+            min: 0.7,
+            max: 1.5,
+            divisions: 16,
+            onChanged: (v) => _patchConfig(<String, dynamic>{
+              'lyricsScale': (v - 1.0).abs() < 0.01
+                  ? null
+                  : double.parse(v.toStringAsFixed(2)),
+            }),
+          ),
+          _CompactSwitchRow(
+            key: const Key('tile-lyrics-karaoke-switch'),
+            label: 'Karaoke word highlight',
+            subtitle: 'Sweep active words in time with playback',
+            value: karaokeEnabled,
+            onChanged: (v) =>
+                _patchConfig(<String, dynamic>{'karaoke': v ? null : false}),
+          ),
+          if (lyricsStyle == 'scrolling')
+            _CompactSwitchRow(
+              key: const Key('tile-lyrics-edge-fade-switch'),
+              label: 'Edge fade',
+              subtitle: 'Fade lines softly at top and bottom edges',
+              value: lyricsEdgeFade,
+              onChanged: (v) => _patchConfig(<String, dynamic>{
+                'lyricsEdgeFade': v ? null : false,
+              }),
+            ),
+          _CompactSwitchRow(
+            label: 'Lyrics-only mode',
+            subtitle: 'Hide provider toolbar',
+            value: tile.lyricsOnly,
+            onChanged: (v) =>
+                _patchConfig(<String, dynamic>{'lyricsOnly': v ? true : null}),
+          ),
+          const SizedBox(height: 6),
+          _SectionLabel('On tap'),
+          const SizedBox(height: 6),
+          Wrap(
+            spacing: 6,
+            runSpacing: 6,
+            children: [
+              for (final opt in const [
+                ('seek', 'Seek line'),
+                ('open_lyrics', 'Open full lyrics'),
+              ])
+                ChoiceChip(
+                  key: Key('tile-lyrics-tap-${opt.$1}'),
+                  label: Text(opt.$2, style: const TextStyle(fontSize: 11)),
+                  visualDensity: VisualDensity.compact,
+                  selected: lyricsTapAction == opt.$1,
+                  onSelected: (_) {
+                    AppHaptics.selection();
+                    _patchConfig(<String, dynamic>{
+                      'lyricsTapAction': opt.$1 == 'seek' ? null : opt.$1,
                     });
                   },
                 ),

@@ -283,16 +283,30 @@ class _LyricsOptionsDialogState extends ConsumerState<_LyricsOptionsDialog> {
   }
 }
 
+enum LyricsDisplayStyle { scrolling, spotlight, caption }
+
 class LyricsView extends ConsumerStatefulWidget {
   const LyricsView({
     super.key,
     this.hideToolbar = false,
     this.fullscreen = false,
+    this.displayStyle = LyricsDisplayStyle.scrolling,
+    this.textAlign,
+    this.karaoke = true,
+    this.fontScale = 1.0,
+    this.edgeFade = false,
+    this.onTap,
     @visibleForTesting this.clockUs,
   });
 
   final bool hideToolbar;
   final bool fullscreen;
+  final LyricsDisplayStyle displayStyle;
+  final TextAlign? textAlign;
+  final bool karaoke;
+  final double fontScale;
+  final bool edgeFade;
+  final VoidCallback? onTap;
   final int Function()? clockUs;
 
   @override
@@ -303,11 +317,13 @@ class _LyricsViewState extends ConsumerState<LyricsView>
     with SingleTickerProviderStateMixin {
   late final Ticker _ticker;
   final ScrollController _scrollCtrl = ScrollController();
+  final ValueNotifier<int> _focusIndexNotifier = ValueNotifier<int>(-1);
 
   String _trackId = '';
   bool _autoScroll = true;
   Timer? _scrollResumeTimer;
   int _lastFocusIndex = -2;
+  int _currentFocusIndex = -1;
   final Map<int, GlobalKey> _lineKeys = {};
   final Map<int, ValueNotifier<LineTickState?>> _lineNotifiers = {};
 
@@ -345,6 +361,7 @@ class _LyricsViewState extends ConsumerState<LyricsView>
     _scrollResumeTimer?.cancel();
     _refetchConfirmTimer?.cancel();
     _scrollCtrl.dispose();
+    _focusIndexNotifier.dispose();
     for (final n in _lineNotifiers.values) {
       n.dispose();
     }
@@ -488,9 +505,16 @@ class _LyricsViewState extends ConsumerState<LyricsView>
       }
     }
 
+    _currentFocusIndex = snap.focusIndex;
+    if (_focusIndexNotifier.value != snap.focusIndex) {
+      _focusIndexNotifier.value = snap.focusIndex;
+    }
+
     if (snap.focusIndex != _lastFocusIndex) {
       _lastFocusIndex = snap.focusIndex;
-      if (_autoScroll && snap.focusIndex >= 0) {
+      if (_autoScroll &&
+          widget.displayStyle == LyricsDisplayStyle.scrolling &&
+          snap.focusIndex >= 0) {
         _centerLine(snap.focusIndex);
       }
     }
@@ -616,6 +640,437 @@ class _LyricsViewState extends ConsumerState<LyricsView>
     }
   }
 
+  Widget _wrapWithOnTap(Widget child) {
+    final onTap = widget.onTap;
+    if (onTap == null) return child;
+    return MouseRegion(
+      cursor: SystemMouseCursors.click,
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: onTap,
+        child: child,
+      ),
+    );
+  }
+
+  Alignment _alignmentForTextAlign(TextAlign align) => switch (align) {
+        TextAlign.center => Alignment.center,
+        TextAlign.right => Alignment.centerRight,
+        _ => Alignment.centerLeft,
+      };
+
+  CrossAxisAlignment _crossAxisForTextAlign(TextAlign align) => switch (align) {
+        TextAlign.center => CrossAxisAlignment.center,
+        TextAlign.right => CrossAxisAlignment.end,
+        _ => CrossAxisAlignment.start,
+      };
+
+  Widget _buildCompactStatus(
+    BuildContext context, {
+    required String spotlightText,
+    required String? captionText,
+  }) {
+    final c = context.colors;
+    if (widget.displayStyle == LyricsDisplayStyle.caption) {
+      if (captionText == null || captionText.isEmpty) {
+        return _wrapWithOnTap(const SizedBox.shrink());
+      }
+      final align = widget.textAlign ?? TextAlign.center;
+      return _wrapWithOnTap(
+        ClipRect(
+          child: Align(
+            alignment: _alignmentForTextAlign(align),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
+              child: FittedBox(
+                fit: BoxFit.scaleDown,
+                alignment: _alignmentForTextAlign(align),
+                child: Text(
+                  captionText,
+                  textAlign: align,
+                  maxLines: 1,
+                  style: TextStyle(
+                    fontSize: 13 * widget.fontScale.clamp(0.7, 1.5),
+                    fontWeight: FontWeight.w500,
+                    color: c.text.withValues(alpha: 0.36),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+    }
+
+    final align = widget.textAlign ?? TextAlign.center;
+    return _wrapWithOnTap(
+      ClipRect(
+        child: Center(
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+            child: FittedBox(
+              fit: BoxFit.scaleDown,
+              alignment: _alignmentForTextAlign(align),
+              child: Text(
+                spotlightText,
+                textAlign: align,
+                maxLines: 1,
+                style: TextStyle(
+                  fontSize: 13.5 * widget.fontScale.clamp(0.7, 1.5),
+                  fontWeight: FontWeight.w500,
+                  color: c.text.withValues(alpha: 0.42),
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildSpotlightView(
+    BuildContext context, {
+    required PreparedLyrics prep,
+    required LyricsTickSnapshot snap,
+  }) {
+    final c = context.colors;
+    final align = widget.textAlign ?? TextAlign.center;
+    final alignGeom = _alignmentForTextAlign(align);
+    final crossAxis = _crossAxisForTextAlign(align);
+    final isUnsynced = prep.mode == LyricsMode.unsynced;
+    final scale = widget.fontScale.clamp(0.7, 1.5);
+    final seekCallback = widget.onTap != null ? null : _seekToMs;
+
+    return _wrapWithOnTap(
+      ClipRect(
+        child: LayoutBuilder(
+          builder: (context, constraints) {
+            final h = constraints.maxHeight.isFinite
+                ? constraints.maxHeight
+                : 160.0;
+            final w = constraints.maxWidth.isFinite
+                ? constraints.maxWidth
+                : 400.0;
+            final uiScale = AppScale.of(context);
+            final horizPad = (w * 0.04).clamp(8.0, 18.0);
+            final vertPad = (h * 0.06).clamp(4.0, 12.0);
+            final contentWidth = math.max(1.0, w - horizPad * 2);
+
+            final rawActive = (h * 0.18).clamp(13.0, 26.0) * uiScale * scale;
+            final activeFontSize =
+                rawActive.clamp(11.0, (h * 0.34).clamp(13.0, 42.0));
+            final neighborFontSize =
+                (activeFontSize * 0.74).clamp(9.5, activeFontSize - 1.0);
+            final gap = (h * 0.04).clamp(2.0, 8.0);
+            final neighborMaxLines = h < 110 ? 1 : 2;
+            final activeMaxLines = h < 95 ? 1 : 2;
+
+            return ValueListenableBuilder<int>(
+              valueListenable: _focusIndexNotifier,
+              builder: (context, _, _) {
+                final focusIdx = _currentFocusIndex;
+                final lineCount = prep.lines.length;
+                if (lineCount == 0) {
+                  return _buildCompactStatus(
+                    context,
+                    spotlightText:
+                        prep.instrumental ? '♪ Instrumental' : 'No lyrics',
+                    captionText: prep.instrumental ? '♪' : null,
+                  );
+                }
+
+                final int? prevIdx;
+                final int? activeIdx;
+                final int? nextIdx;
+                final int switchKey;
+
+                if (isUnsynced) {
+                  prevIdx = null;
+                  activeIdx = 0;
+                  nextIdx = lineCount > 1 ? 1 : null;
+                  switchKey = -100;
+                } else if (focusIdx < 0) {
+                  prevIdx = null;
+                  activeIdx = null;
+                  nextIdx = 0;
+                  switchKey = -1;
+                } else {
+                  prevIdx = focusIdx > 0 ? focusIdx - 1 : null;
+                  activeIdx = focusIdx < lineCount ? focusIdx : null;
+                  nextIdx = focusIdx + 1 < lineCount ? focusIdx + 1 : null;
+                  switchKey = focusIdx;
+                }
+
+                Widget buildNeighborLine(int idx, double opacity) {
+                  final line = prep.lines[idx];
+                  final text = _plainTextForPreparedLine(line);
+                  final child = AnimatedOpacity(
+                    duration: const Duration(milliseconds: 220),
+                    opacity: opacity,
+                    child: Text(
+                      text.isEmpty ? '♪' : text,
+                      textAlign: align,
+                      maxLines: neighborMaxLines,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: neighborFontSize,
+                        height: 1.28,
+                        fontWeight: FontWeight.w500,
+                        color: c.text,
+                      ),
+                    ),
+                  );
+                  if (seekCallback != null &&
+                      !isUnsynced &&
+                      line.start != null) {
+                    return GestureDetector(
+                      behavior: HitTestBehavior.opaque,
+                      onTap: () => seekCallback(line.start!),
+                      child: child,
+                    );
+                  }
+                  return child;
+                }
+
+                Widget buildActiveLine() {
+                  if (activeIdx == null) {
+                    return Text(
+                      '♪',
+                      textAlign: align,
+                      maxLines: 1,
+                      style: TextStyle(
+                        fontSize: activeFontSize,
+                        height: 1.25,
+                        fontWeight: FontWeight.w700,
+                        color: c.text.withValues(alpha: 0.45),
+                      ),
+                    );
+                  }
+                  final line = prep.lines[activeIdx];
+                  final initialState =
+                      activeIdx < snap.lines.length ? snap.lines[activeIdx] : null;
+                  return ValueListenableBuilder<LineTickState?>(
+                    valueListenable: _notifierForLine(activeIdx, initialState),
+                    builder: (_, lineState, _) {
+                      final col = line.columns.first;
+                      final cueStates =
+                          lineState != null && lineState.cueStates.isNotEmpty
+                              ? lineState.cueStates.first
+                              : const <CueTickState>[];
+                      return _LyricColumnWidget(
+                        column: col,
+                        cueStates: cueStates,
+                        isActiveLine: !isUnsynced,
+                        isPastLine: false,
+                        isIdleColumn: false,
+                        isBg: line.isBg,
+                        isInstrumental:
+                            line.type.toLowerCase() == 'instrumental',
+                        isUnsynced: isUnsynced,
+                        fullscreen: widget.fullscreen,
+                        karaoke: widget.karaoke,
+                        fontScale: scale,
+                        fontSizeOverride: activeFontSize,
+                        maxLines: activeMaxLines,
+                        textAlign: align,
+                        fallbackStartMs: line.start,
+                        onSeekMs: seekCallback,
+                      );
+                    },
+                  );
+                }
+
+                return Padding(
+                  padding: EdgeInsets.symmetric(
+                    horizontal: horizPad,
+                    vertical: vertPad,
+                  ),
+                  child: Align(
+                    alignment: alignGeom,
+                    child: FittedBox(
+                      fit: BoxFit.scaleDown,
+                      alignment: alignGeom,
+                      child: ConstrainedBox(
+                        constraints: BoxConstraints(maxWidth: contentWidth),
+                        child: AnimatedSwitcher(
+                          duration: const Duration(milliseconds: 220),
+                          switchInCurve: Curves.easeOutCubic,
+                          switchOutCurve: Curves.easeInCubic,
+                          child: Column(
+                            key: ValueKey<int>(switchKey),
+                            mainAxisSize: MainAxisSize.min,
+                            crossAxisAlignment: crossAxis,
+                            children: [
+                              if (prevIdx != null) ...[
+                                buildNeighborLine(prevIdx, 0.42),
+                                SizedBox(height: gap),
+                              ],
+                              buildActiveLine(),
+                              if (nextIdx != null) ...[
+                                SizedBox(height: gap),
+                                buildNeighborLine(nextIdx, 0.48),
+                              ],
+                              if (isUnsynced && lineCount > 2) ...[
+                                SizedBox(height: gap),
+                                buildNeighborLine(2, 0.36),
+                              ],
+                            ],
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                );
+              },
+            );
+          },
+        ),
+      ),
+    );
+  }
+
+  Widget _buildCaptionView(
+    BuildContext context, {
+    required PreparedLyrics prep,
+    required LyricsTickSnapshot snap,
+  }) {
+    final c = context.colors;
+    final align = widget.textAlign ?? TextAlign.center;
+    final alignGeom = _alignmentForTextAlign(align);
+    final isUnsynced = prep.mode == LyricsMode.unsynced;
+    final scale = widget.fontScale.clamp(0.7, 1.5);
+    final seekCallback = widget.onTap != null ? null : _seekToMs;
+
+    return _wrapWithOnTap(
+      ClipRect(
+        child: LayoutBuilder(
+          builder: (context, constraints) {
+            final h = constraints.maxHeight.isFinite
+                ? constraints.maxHeight
+                : 70.0;
+            final w = constraints.maxWidth.isFinite
+                ? constraints.maxWidth
+                : 400.0;
+            final uiScale = AppScale.of(context);
+            final horizPad = (w * 0.04).clamp(8.0, 18.0);
+            final vertPad = (h * 0.06).clamp(2.0, 10.0);
+            final contentWidth = math.max(1.0, w - horizPad * 2);
+
+            final rawFont = (h * 0.30).clamp(13.0, 28.0) * uiScale * scale;
+            final activeFontSize =
+                rawFont.clamp(11.0, (h * 0.52).clamp(13.0, 44.0));
+
+            return ValueListenableBuilder<int>(
+              valueListenable: _focusIndexNotifier,
+              builder: (context, _, _) {
+                final focusIdx = _currentFocusIndex;
+                final lineCount = prep.lines.length;
+                if (lineCount == 0) {
+                  return const SizedBox.shrink();
+                }
+
+                final int? activeIdx;
+                if (isUnsynced) {
+                  activeIdx = 0;
+                } else if (focusIdx >= 0 && focusIdx < lineCount) {
+                  activeIdx = focusIdx;
+                } else {
+                  activeIdx = null;
+                }
+
+                Widget content;
+                if (activeIdx == null) {
+                  content = Text(
+                    '♪',
+                    key: const ValueKey<int>(-1),
+                    textAlign: align,
+                    maxLines: 1,
+                    style: TextStyle(
+                      fontSize: activeFontSize * 0.85,
+                      height: 1.25,
+                      fontWeight: FontWeight.w500,
+                      color: c.text.withValues(alpha: 0.36),
+                    ),
+                  );
+                } else {
+                  final line = prep.lines[activeIdx];
+                  final initialState =
+                      activeIdx < snap.lines.length ? snap.lines[activeIdx] : null;
+                  content = ValueListenableBuilder<LineTickState?>(
+                    key: ValueKey<int>(activeIdx),
+                    valueListenable: _notifierForLine(activeIdx, initialState),
+                    builder: (_, lineState, _) {
+                      final col = line.columns.first;
+                      final cueStates =
+                          lineState != null && lineState.cueStates.isNotEmpty
+                              ? lineState.cueStates.first
+                              : const <CueTickState>[];
+                      return _LyricColumnWidget(
+                        column: col,
+                        cueStates: cueStates,
+                        isActiveLine: !isUnsynced,
+                        isPastLine: false,
+                        isIdleColumn: false,
+                        isBg: line.isBg,
+                        isInstrumental:
+                            line.type.toLowerCase() == 'instrumental',
+                        isUnsynced: isUnsynced,
+                        fullscreen: widget.fullscreen,
+                        karaoke: widget.karaoke,
+                        fontScale: scale,
+                        fontSizeOverride: activeFontSize,
+                        maxLines: 2,
+                        textAlign: align,
+                        fallbackStartMs: line.start,
+                        onSeekMs: seekCallback,
+                      );
+                    },
+                  );
+                }
+
+                return Padding(
+                  padding: EdgeInsets.symmetric(
+                    horizontal: horizPad,
+                    vertical: vertPad,
+                  ),
+                  child: Align(
+                    alignment: alignGeom,
+                    child: FittedBox(
+                      fit: BoxFit.scaleDown,
+                      alignment: alignGeom,
+                      child: ConstrainedBox(
+                        constraints: BoxConstraints(maxWidth: contentWidth),
+                        child: AnimatedSwitcher(
+                          duration: const Duration(milliseconds: 220),
+                          switchInCurve: Curves.easeOutCubic,
+                          switchOutCurve: Curves.easeInCubic,
+                          transitionBuilder: (child, animation) {
+                            final slide = Tween<Offset>(
+                              begin: const Offset(0, 0.14),
+                              end: Offset.zero,
+                            ).animate(animation);
+                            return FadeTransition(
+                              opacity: animation,
+                              child: SlideTransition(
+                                position: slide,
+                                child: child,
+                              ),
+                            );
+                          },
+                          child: content,
+                        ),
+                      ),
+                    ),
+                  ),
+                );
+              },
+            );
+          },
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final c = context.colors;
@@ -652,13 +1107,23 @@ class _LyricsViewState extends ConsumerState<LyricsView>
       }
     });
 
+    final isCompactStyle = widget.displayStyle != LyricsDisplayStyle.scrolling;
+
     if (track == null) {
       _clearLyricsCache();
       _syncTickerState(false, LyricsMode.none);
-      return const _LyricsEmptyState(
+      if (isCompactStyle) {
+        return _buildCompactStatus(
+          context,
+          spotlightText: '♪',
+          captionText: null,
+        );
+      }
+      return _LyricsEmptyState(
         icon: LucideIcons.micVocal,
         title: 'No track playing',
         subtitle: 'Start playing a track to load synced lyrics.',
+        textAlign: widget.textAlign,
       );
     }
 
@@ -700,16 +1165,31 @@ class _LyricsViewState extends ConsumerState<LyricsView>
       loading: () {
         _clearLyricsCache();
         _syncTickerState(false, LyricsMode.none);
+        if (isCompactStyle) {
+          return _buildCompactStatus(
+            context,
+            spotlightText: '♪',
+            captionText: null,
+          );
+        }
         return const Center(child: CircularProgressIndicator());
       },
       error: (err, _) {
         _clearLyricsCache();
         _syncTickerState(false, LyricsMode.none);
+        if (isCompactStyle) {
+          return _buildCompactStatus(
+            context,
+            spotlightText: 'No lyrics',
+            captionText: null,
+          );
+        }
         return _LyricsEmptyState(
           icon: LucideIcons.alertCircle,
           title: 'Could not load lyrics',
           subtitle: err.toString(),
           onRetry: () => ref.invalidate(trackLyricsProvider(track.id)),
+          textAlign: widget.textAlign,
         );
       },
       data: (entries) {
@@ -737,6 +1217,13 @@ class _LyricsViewState extends ConsumerState<LyricsView>
         if (entries.isEmpty) {
           _clearLyricsCache();
           _syncTickerState(false, LyricsMode.none);
+          if (isCompactStyle) {
+            return _buildCompactStatus(
+              context,
+              spotlightText: 'No lyrics',
+              captionText: null,
+            );
+          }
           return _LyricsEmptyState(
             icon: LucideIcons.micOff,
             title: 'No lyrics found',
@@ -745,6 +1232,7 @@ class _LyricsViewState extends ConsumerState<LyricsView>
             refetching: _refetchingLyrics,
             refetchArmed: _refetchConfirmArmed,
             onEdit: onEdit,
+            textAlign: widget.textAlign,
           );
         }
 
@@ -756,6 +1244,13 @@ class _LyricsViewState extends ConsumerState<LyricsView>
         );
         if (entry == null || prep == null) {
           _syncTickerState(false, LyricsMode.none);
+          if (isCompactStyle) {
+            return _buildCompactStatus(
+              context,
+              spotlightText: 'No lyrics',
+              captionText: null,
+            );
+          }
           return _LyricsEmptyState(
             icon: LucideIcons.micOff,
             title: 'No lyrics found',
@@ -764,6 +1259,7 @@ class _LyricsViewState extends ConsumerState<LyricsView>
             refetching: _refetchingLyrics,
             refetchArmed: _refetchConfirmArmed,
             onEdit: onEdit,
+            textAlign: widget.textAlign,
           );
         }
         _syncTickerState(playing, prep.mode);
@@ -776,7 +1272,23 @@ class _LyricsViewState extends ConsumerState<LyricsView>
           manualOffsetMs: manualOffsetMs,
         );
 
+        _currentFocusIndex = snap.focusIndex;
+        if (_focusIndexNotifier.value != snap.focusIndex) {
+          WidgetsBinding.instance.addPostFrameCallback((_) {
+            if (mounted && _focusIndexNotifier.value != _currentFocusIndex) {
+              _focusIndexNotifier.value = _currentFocusIndex;
+            }
+          });
+        }
+
         if (prep.instrumental && prep.lines.isEmpty) {
+          if (isCompactStyle) {
+            return _buildCompactStatus(
+              context,
+              spotlightText: '♪ Instrumental',
+              captionText: '♪',
+            );
+          }
           return _LyricsEmptyState(
             icon: LucideIcons.music,
             title: 'Instrumental',
@@ -785,10 +1297,18 @@ class _LyricsViewState extends ConsumerState<LyricsView>
             refetching: _refetchingLyrics,
             refetchArmed: _refetchConfirmArmed,
             onEdit: onEdit,
+            textAlign: widget.textAlign,
           );
         }
 
         if (prep.mode == LyricsMode.none) {
+          if (isCompactStyle) {
+            return _buildCompactStatus(
+              context,
+              spotlightText: 'No lyrics',
+              captionText: null,
+            );
+          }
           return _LyricsEmptyState(
             icon: LucideIcons.micOff,
             title: 'No lyrics lines',
@@ -797,7 +1317,15 @@ class _LyricsViewState extends ConsumerState<LyricsView>
             refetching: _refetchingLyrics,
             refetchArmed: _refetchConfirmArmed,
             onEdit: onEdit,
+            textAlign: widget.textAlign,
           );
+        }
+
+        if (widget.displayStyle == LyricsDisplayStyle.spotlight) {
+          return _buildSpotlightView(context, prep: prep, snap: snap);
+        }
+        if (widget.displayStyle == LyricsDisplayStyle.caption) {
+          return _buildCaptionView(context, prep: prep, snap: snap);
         }
 
         if (_autoScroll &&
@@ -814,28 +1342,37 @@ class _LyricsViewState extends ConsumerState<LyricsView>
           LyricsMode.unsynced => ('Unsynced', LucideIcons.alignLeft),
           LyricsMode.none => ('', LucideIcons.alignLeft),
         };
+        final effectiveAlign = widget.textAlign ?? TextAlign.left;
         final footerFontSize = _lyricFontSize(
           context,
           isBg: false,
           fullscreen: widget.fullscreen,
+          fontScale: widget.fontScale,
         ) * 0.64;
 
         final scrollChild = ScrollConfiguration(
           behavior: ScrollConfiguration.of(context).copyWith(scrollbars: false),
           child: SingleChildScrollView(
             controller: _scrollCtrl,
-            padding: const EdgeInsets.fromLTRB(
-              AppTokens.spaceLg,
-              44,
-              AppTokens.spaceLg,
-              140,
-            ),
+            padding: widget.hideToolbar
+                ? const EdgeInsets.fromLTRB(
+                    AppTokens.spaceMd,
+                    16,
+                    AppTokens.spaceMd,
+                    36,
+                  )
+                : const EdgeInsets.fromLTRB(
+                    AppTokens.spaceLg,
+                    44,
+                    AppTokens.spaceLg,
+                    140,
+                  ),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
                 if (syncLabel.isNotEmpty)
                   Align(
-                    alignment: Alignment.centerLeft,
+                    alignment: _alignmentForTextAlign(effectiveAlign),
                     child: Padding(
                       padding: const EdgeInsets.only(bottom: 14),
                       child: Row(
@@ -873,7 +1410,10 @@ class _LyricsViewState extends ConsumerState<LyricsView>
                         state: lineState,
                         isUnsynced: prep.mode == LyricsMode.unsynced,
                         fullscreen: widget.fullscreen,
-                        onSeekMs: _seekToMs,
+                        textAlignOverride: widget.textAlign,
+                        karaoke: widget.karaoke,
+                        fontScale: widget.fontScale,
+                        onSeekMs: widget.onTap != null ? null : _seekToMs,
                       ),
                     ),
                   ),
@@ -881,6 +1421,11 @@ class _LyricsViewState extends ConsumerState<LyricsView>
                   Padding(
                     padding: const EdgeInsets.only(top: 28, bottom: 16),
                     child: Wrap(
+                      alignment: switch (effectiveAlign) {
+                        TextAlign.center => WrapAlignment.center,
+                        TextAlign.right => WrapAlignment.end,
+                        _ => WrapAlignment.start,
+                      },
                       crossAxisAlignment: WrapCrossAlignment.center,
                       spacing: 10,
                       runSpacing: 6,
@@ -999,48 +1544,72 @@ class _LyricsViewState extends ConsumerState<LyricsView>
           ),
         );
 
-        return Stack(
-          children: [
-            Listener(
-              onPointerSignal: (event) {
-                if (event is PointerScrollEvent &&
-                    prep.mode != LyricsMode.unsynced) {
-                  _pauseAutoScrollTemporarily();
-                }
-              },
-              child: NotificationListener<UserScrollNotification>(
-                onNotification: (n) {
-                  if (n.direction != ScrollDirection.idle &&
-                      prep.mode != LyricsMode.unsynced) {
-                    _pauseAutoScrollTemporarily();
-                  }
-                  return false;
-                },
-                child: scrollChild,
-              ),
-            ),
-            if (!_autoScroll && prep.mode != LyricsMode.unsynced && !widget.hideToolbar)
-              Positioned(
-                right: AppTokens.spaceLg,
-                bottom: AppTokens.spaceLg,
-                child: ActionChip(
-                  avatar: Icon(
-                    LucideIcons.locateFixed,
-                    size: 14,
-                    color: c.accent,
+        Widget scrollArea = Listener(
+          onPointerSignal: (event) {
+            if (event is PointerScrollEvent &&
+                prep.mode != LyricsMode.unsynced) {
+              _pauseAutoScrollTemporarily();
+            }
+          },
+          child: NotificationListener<UserScrollNotification>(
+            onNotification: (n) {
+              if (n.direction != ScrollDirection.idle &&
+                  prep.mode != LyricsMode.unsynced) {
+                _pauseAutoScrollTemporarily();
+              }
+              return false;
+            },
+            child: scrollChild,
+          ),
+        );
+
+        if (widget.edgeFade) {
+          scrollArea = ShaderMask(
+            blendMode: BlendMode.dstIn,
+            shaderCallback: (Rect bounds) => const LinearGradient(
+              begin: Alignment.topCenter,
+              end: Alignment.bottomCenter,
+              colors: <Color>[
+                Colors.transparent,
+                Colors.white,
+                Colors.white,
+                Colors.transparent,
+              ],
+              stops: <double>[0.0, 0.08, 0.90, 1.0],
+            ).createShader(bounds),
+            child: scrollArea,
+          );
+        }
+
+        return _wrapWithOnTap(
+          Stack(
+            children: [
+              scrollArea,
+              if (!_autoScroll &&
+                  prep.mode != LyricsMode.unsynced &&
+                  !widget.hideToolbar)
+                Positioned(
+                  right: AppTokens.spaceLg,
+                  bottom: AppTokens.spaceLg,
+                  child: ActionChip(
+                    avatar: Icon(
+                      LucideIcons.locateFixed,
+                      size: 14,
+                      color: c.accent,
+                    ),
+                    label: const Text('Follow'),
+                    backgroundColor: c.elevated.withValues(alpha: 0.92),
+                    onPressed: () {
+                      _scrollResumeTimer?.cancel();
+                      setState(() => _autoScroll = true);
+                      if (_lastFocusIndex >= 0) {
+                        _centerLine(_lastFocusIndex);
+                      }
+                    },
                   ),
-                  label: const Text('Follow'),
-                  backgroundColor: c.elevated.withValues(alpha: 0.92),
-                  onPressed: () {
-                    _scrollResumeTimer?.cancel();
-                    setState(() => _autoScroll = true);
-                    if (_lastFocusIndex >= 0) {
-                      _centerLine(_lastFocusIndex);
-                    }
-                  },
                 ),
-              ),
-          ],
+            ],
+          ),
         );
       },
     );
@@ -1054,14 +1623,20 @@ class _LyricLineRow extends StatelessWidget {
     required this.state,
     required this.isUnsynced,
     this.fullscreen = false,
-    required this.onSeekMs,
+    this.textAlignOverride,
+    this.karaoke = true,
+    this.fontScale = 1.0,
+    this.onSeekMs,
   });
 
   final PreparedLine line;
   final LineTickState? state;
   final bool isUnsynced;
   final bool fullscreen;
-  final ValueChanged<int> onSeekMs;
+  final TextAlign? textAlignOverride;
+  final bool karaoke;
+  final double fontScale;
+  final ValueChanged<int>? onSeekMs;
 
   @override
   Widget build(BuildContext context) {
@@ -1070,15 +1645,21 @@ class _LyricLineRow extends StatelessWidget {
     final isActive = phase == LinePhase.active;
     final isInstrumental = line.type.toLowerCase() == 'instrumental';
 
-    final textAlign = switch (line.side) {
-      1 => TextAlign.center,
-      2 => TextAlign.right,
-      _ => TextAlign.left,
-    };
-    final align = switch (line.side) {
-      1 => Alignment.center,
-      2 => Alignment.centerRight,
+    final textAlign = textAlignOverride ??
+        switch (line.side) {
+          1 => TextAlign.center,
+          2 => TextAlign.right,
+          _ => TextAlign.left,
+        };
+    final align = switch (textAlign) {
+      TextAlign.center => Alignment.center,
+      TextAlign.right => Alignment.centerRight,
       _ => Alignment.centerLeft,
+    };
+    final crossAxis = switch (textAlign) {
+      TextAlign.center => CrossAxisAlignment.center,
+      TextAlign.right => CrossAxisAlignment.end,
+      _ => CrossAxisAlignment.start,
     };
 
     final topPad = line.isBg ? 3.0 : 10.0;
@@ -1087,17 +1668,14 @@ class _LyricLineRow extends StatelessWidget {
     return Padding(
       padding: EdgeInsets.only(top: topPad, bottom: bottomPad),
       child: Column(
-        crossAxisAlignment: switch (line.side) {
-          1 => CrossAxisAlignment.center,
-          2 => CrossAxisAlignment.end,
-          _ => CrossAxisAlignment.start,
-        },
+        crossAxisAlignment: crossAxis,
         children: [
           if (line.type.isNotEmpty && !line.isBg) ...[
             Padding(
               padding: const EdgeInsets.only(bottom: 4),
               child: Text(
                 line.type.toUpperCase(),
+                textAlign: textAlign,
                 style: TextStyle(
                   fontSize: 9.5,
                   fontWeight: FontWeight.w700,
@@ -1130,7 +1708,9 @@ class _LyricLineRow extends StatelessWidget {
                       isInstrumental: isInstrumental,
                       isUnsynced: isUnsynced,
                       fullscreen: fullscreen,
-                      textAlign: TextAlign.left,
+                      karaoke: karaoke,
+                      fontScale: fontScale,
+                      textAlign: textAlignOverride ?? TextAlign.left,
                       fallbackStartMs: line.start,
                       onSeekMs: onSeekMs,
                     ),
@@ -1154,6 +1734,8 @@ class _LyricLineRow extends StatelessWidget {
                 isInstrumental: isInstrumental,
                 isUnsynced: isUnsynced,
                 fullscreen: fullscreen,
+                karaoke: karaoke,
+                fontScale: fontScale,
                 textAlign: textAlign,
                 fallbackStartMs: line.start,
                 onSeekMs: onSeekMs,
@@ -1165,14 +1747,25 @@ class _LyricLineRow extends StatelessWidget {
   }
 }
 
+String _plainTextForPreparedLine(PreparedLine line) {
+  final parts = <String>[];
+  for (final col in line.columns) {
+    final t = (col.cues.isEmpty ? col.value : col.plainText).trim();
+    if (t.isNotEmpty) parts.add(t);
+  }
+  return parts.join(' ');
+}
+
 double _lyricFontSize(
   BuildContext context, {
   required bool isBg,
   required bool fullscreen,
+  double fontScale = 1.0,
 }) {
   final size = MediaQuery.sizeOf(context);
   final textScale = MediaQuery.textScalerOf(context).scale(1.0);
   final scaleNorm = textScale > 1.0 ? textScale : 1.0;
+  final uiScale = AppScale.of(context);
 
   final double visualPx;
   if (size.width < AppLayoutClass.compactMax) {
@@ -1185,7 +1778,7 @@ double _lyricFontSize(
         .clamp(fullscreen ? 26.0 : 22.0, fullscreen ? 52.0 : 42.0);
   }
 
-  final mainFont = visualPx / scaleNorm;
+  final mainFont = (visualPx / scaleNorm) * uiScale * fontScale.clamp(0.7, 1.5);
   return isBg ? mainFont * 0.67 : mainFont;
 }
 
@@ -1220,9 +1813,13 @@ class _LyricColumnWidget extends StatelessWidget {
     required this.isInstrumental,
     required this.isUnsynced,
     this.fullscreen = false,
+    this.karaoke = true,
+    this.fontScale = 1.0,
+    this.fontSizeOverride,
+    this.maxLines,
     required this.textAlign,
     required this.fallbackStartMs,
-    required this.onSeekMs,
+    this.onSeekMs,
   });
 
   final PreparedColumn column;
@@ -1234,18 +1831,24 @@ class _LyricColumnWidget extends StatelessWidget {
   final bool isInstrumental;
   final bool isUnsynced;
   final bool fullscreen;
+  final bool karaoke;
+  final double fontScale;
+  final double? fontSizeOverride;
+  final int? maxLines;
   final TextAlign textAlign;
   final int? fallbackStartMs;
-  final ValueChanged<int> onSeekMs;
+  final ValueChanged<int>? onSeekMs;
 
   @override
   Widget build(BuildContext context) {
     final c = context.colors;
-    final fontSize = _lyricFontSize(
-      context,
-      isBg: isBg,
-      fullscreen: fullscreen,
-    );
+    final fontSize = fontSizeOverride ??
+        _lyricFontSize(
+          context,
+          isBg: isBg,
+          fullscreen: fullscreen,
+          fontScale: fontScale,
+        );
     final lineAlpha = isInstrumental
         ? 0.36
         : isUnsynced
@@ -1257,40 +1860,54 @@ class _LyricColumnWidget extends StatelessWidget {
                     : 0.34;
     final baseStyle = TextStyle(
       fontSize: fontSize,
-      height: 1.38,
+      height: fontSizeOverride != null ? 1.28 : 1.38,
       fontWeight: isBg ? FontWeight.w500 : FontWeight.w700,
       color: c.text.withValues(alpha: lineAlpha),
     );
 
+    Widget wrapSeek(int? seekMs, Widget child) {
+      if (onSeekMs == null || seekMs == null) return child;
+      return InkWell(
+        borderRadius: BorderRadius.circular(8),
+        onTap: () => onSeekMs!(seekMs),
+        child: child,
+      );
+    }
+
     final Widget body;
     if (column.cues.isEmpty || isUnsynced) {
       final text = column.value.trim();
-      body = InkWell(
-        borderRadius: BorderRadius.circular(8),
-        onTap: fallbackStartMs != null ? () => onSeekMs(fallbackStartMs!) : null,
-        child: Padding(
+      body = wrapSeek(
+        fallbackStartMs,
+        Padding(
           padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 2),
           child: Text(
             text.isEmpty ? '♪' : text,
             textAlign: textAlign,
+            maxLines: maxLines,
+            overflow: maxLines != null ? TextOverflow.ellipsis : null,
             style: baseStyle,
           ),
         ),
       );
-    } else if (column.synthetic) {
-      final cue = column.cues.first;
-      final litColor = c.isLight ? Colors.black : Colors.white;
-      // Line-synced lyrics rely on clean editorial contrast rather than a
-      // whole-line blur glow (reserving subtle glow strictly for word-synced
-      // karaoke sweeps).
-      body = InkWell(
-        borderRadius: BorderRadius.circular(8),
-        onTap: () => onSeekMs(cue.start),
-        child: Padding(
+    } else if (column.synthetic || !karaoke) {
+      final seekMs = column.cues.first.start;
+      final text = column.synthetic ? column.cues.first.value : column.plainText;
+      final litColor = isIdleColumn
+          ? c.text.withValues(alpha: 0.48)
+          : (c.isLight ? Colors.black : Colors.white);
+      // Line-synced lyrics (and non-karaoke mode) rely on clean editorial
+      // contrast rather than a whole-line blur glow (reserving subtle glow
+      // strictly for word-synced karaoke sweeps).
+      body = wrapSeek(
+        seekMs,
+        Padding(
           padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 2),
           child: Text(
-            cue.value,
+            text.isEmpty ? '♪' : text,
             textAlign: textAlign,
+            maxLines: maxLines,
+            overflow: maxLines != null ? TextOverflow.ellipsis : null,
             style: baseStyle.copyWith(
               color: isActiveLine
                   ? litColor
@@ -1307,12 +1924,13 @@ class _LyricColumnWidget extends StatelessWidget {
               : 0.34;
       final seekMs = column.cues.first.start;
       final text = column.plainText;
-      body = InkWell(
-        borderRadius: BorderRadius.circular(8),
-        onTap: () => onSeekMs(seekMs),
-        child: Text(
+      body = wrapSeek(
+        seekMs,
+        Text(
           text.isEmpty ? '♪' : text,
           textAlign: textAlign,
+          maxLines: maxLines,
+          overflow: maxLines != null ? TextOverflow.ellipsis : null,
           style: baseStyle.copyWith(
             color: c.text.withValues(alpha: inactiveAlpha),
           ),
@@ -1337,7 +1955,9 @@ class _LyricColumnWidget extends StatelessWidget {
               fontSize: fontSize,
               fontWeight: isBg ? FontWeight.w500 : FontWeight.w700,
               textAlign: textAlign,
-              onTap: () => onSeekMs(column.cues[j].start),
+              onTap: onSeekMs != null
+                  ? () => onSeekMs!(column.cues[j].start)
+                  : null,
             ),
         ],
       );
@@ -1390,7 +2010,7 @@ class _WordCueSpan extends StatelessWidget {
   final double fontSize;
   final FontWeight fontWeight;
   final TextAlign textAlign;
-  final VoidCallback onTap;
+  final VoidCallback? onTap;
 
   @override
   Widget build(BuildContext context) {
@@ -1487,6 +2107,7 @@ class _WordCueSpan extends StatelessWidget {
       );
     }
 
+    if (onTap == null) return spanChild;
     return GestureDetector(
       onTap: onTap,
       behavior: HitTestBehavior.opaque,
@@ -1505,6 +2126,7 @@ class _LyricsEmptyState extends StatelessWidget {
     this.refetching = false,
     this.refetchArmed = false,
     this.onEdit,
+    this.textAlign,
   });
 
   final IconData icon;
@@ -1515,23 +2137,40 @@ class _LyricsEmptyState extends StatelessWidget {
   final bool refetching;
   final bool refetchArmed;
   final VoidCallback? onEdit;
+  final TextAlign? textAlign;
 
   @override
   Widget build(BuildContext context) {
     final c = context.colors;
+    final align = textAlign ?? TextAlign.center;
+    final crossAxis = switch (align) {
+      TextAlign.left => CrossAxisAlignment.start,
+      TextAlign.right => CrossAxisAlignment.end,
+      _ => CrossAxisAlignment.center,
+    };
+    final wrapAlign = switch (align) {
+      TextAlign.left => WrapAlignment.start,
+      TextAlign.right => WrapAlignment.end,
+      _ => WrapAlignment.center,
+    };
     return Center(
       child: SingleChildScrollView(
         padding: const EdgeInsets.all(AppTokens.spaceXl),
         child: Column(
           mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: crossAxis,
           children: [
             Icon(icon, size: 36, color: c.text.withValues(alpha: 0.4)),
             const SizedBox(height: AppTokens.spaceMd),
-            Text(title, style: Theme.of(context).textTheme.titleMedium),
+            Text(
+              title,
+              textAlign: align,
+              style: Theme.of(context).textTheme.titleMedium,
+            ),
             const SizedBox(height: 6),
             Text(
               subtitle,
-              textAlign: TextAlign.center,
+              textAlign: align,
               style: TextStyle(
                 color: c.text.withValues(alpha: 0.68),
                 fontSize: 12.5,
@@ -1543,7 +2182,7 @@ class _LyricsEmptyState extends StatelessWidget {
                 onEdit != null) ...[
               const SizedBox(height: AppTokens.spaceMd),
               Wrap(
-                alignment: WrapAlignment.center,
+                alignment: wrapAlign,
                 spacing: AppTokens.spaceSm,
                 runSpacing: AppTokens.spaceSm,
                 children: [

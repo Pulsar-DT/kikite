@@ -1,5 +1,7 @@
 import 'dart:async';
+import 'dart:ui' show ImageFilter;
 
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
@@ -54,6 +56,36 @@ class _PlayerLayoutsSettingsSectionState
   ) =>
       preset.id == activeLayoutId ||
       preset.id == 'saved:preset_$activeLayoutId';
+
+  Future<void> _showLayoutPreviewDialog(
+    BuildContext context, {
+    required List<SavedPlayerLayoutPreset> presets,
+    required SavedPlayerLayoutPreset initialPreset,
+  }) async {
+    final initialIndex = presets.indexWhere((p) => p.id == initialPreset.id);
+    if (initialIndex < 0) return;
+
+    await showGeneralDialog<void>(
+      context: context,
+      barrierDismissible: true,
+      barrierLabel: 'Dismiss layout preview',
+      barrierColor: Colors.black.withValues(alpha: 0.72),
+      transitionDuration: const Duration(milliseconds: 200),
+      pageBuilder: (dialogContext, _, _) => _LayoutLivePreviewOverlay(
+        presets: presets,
+        initialIndex: initialIndex,
+        isPresetActive: _isPresetActive,
+        onApplyPreset: _activatePreset,
+      ),
+      transitionBuilder: (_, animation, _, child) => FadeTransition(
+        opacity: CurvedAnimation(
+          parent: animation,
+          curve: Curves.easeOutCubic,
+        ),
+        child: child,
+      ),
+    );
+  }
 
   Future<void> _showNewLayoutDialog(
     BuildContext context,
@@ -231,6 +263,13 @@ class _PlayerLayoutsSettingsSectionState
                   isActiveCheck: (preset) =>
                       _isPresetActive(preset, activeLayoutId),
                   onTapRow: _activatePreset,
+                  onPreviewRow: (preset) => unawaited(
+                    _showLayoutPreviewDialog(
+                      context,
+                      presets: primaryLayouts,
+                      initialPreset: preset,
+                    ),
+                  ),
                   onEditRow: (preset) =>
                       _openEditorForPreset(context, preset.id, selectedBucket),
                   onAction: (preset, action) => unawaited(
@@ -286,6 +325,13 @@ class _PlayerLayoutsSettingsSectionState
                   isActiveCheck: (_) => false,
                   onTapRow: (preset) =>
                       _openEditorForPreset(context, preset.id, selectedBucket),
+                  onPreviewRow: (preset) => unawaited(
+                    _showLayoutPreviewDialog(
+                      context,
+                      presets: subLayouts,
+                      initialPreset: preset,
+                    ),
+                  ),
                   onEditRow: (preset) =>
                       _openEditorForPreset(context, preset.id, selectedBucket),
                   onAction: (preset, action) => unawaited(
@@ -642,6 +688,7 @@ class _LayoutRowGrid extends StatelessWidget {
     required this.isSubLayoutSection,
     required this.isActiveCheck,
     required this.onTapRow,
+    required this.onPreviewRow,
     required this.onEditRow,
     required this.onAction,
   });
@@ -651,6 +698,7 @@ class _LayoutRowGrid extends StatelessWidget {
   final bool isSubLayoutSection;
   final bool Function(SavedPlayerLayoutPreset) isActiveCheck;
   final ValueChanged<SavedPlayerLayoutPreset> onTapRow;
+  final ValueChanged<SavedPlayerLayoutPreset> onPreviewRow;
   final ValueChanged<SavedPlayerLayoutPreset> onEditRow;
   final void Function(SavedPlayerLayoutPreset, _LayoutCardAction) onAction;
 
@@ -678,6 +726,7 @@ class _LayoutRowGrid extends StatelessWidget {
                   isActive: isActiveCheck(preset),
                   isSubLayout: isSubLayoutSection,
                   onTap: () => onTapRow(preset),
+                  onPreview: () => onPreviewRow(preset),
                   onEdit: () => onEditRow(preset),
                   onAction: (action) => onAction(preset, action),
                 ),
@@ -696,6 +745,7 @@ class _CompactLayoutRow extends StatelessWidget {
     required this.isActive,
     required this.isSubLayout,
     required this.onTap,
+    required this.onPreview,
     required this.onEdit,
     required this.onAction,
   });
@@ -705,6 +755,7 @@ class _CompactLayoutRow extends StatelessWidget {
   final bool isActive;
   final bool isSubLayout;
   final VoidCallback onTap;
+  final VoidCallback onPreview;
   final VoidCallback onEdit;
   final ValueChanged<_LayoutCardAction> onAction;
 
@@ -827,6 +878,15 @@ class _CompactLayoutRow extends StatelessWidget {
                 ),
               ),
               const SizedBox(width: 4),
+              IconButton(
+                key: Key('layout-preview-btn-${preset.id}'),
+                tooltip: 'Preview layout',
+                visualDensity: VisualDensity.compact,
+                constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
+                padding: const EdgeInsets.all(6),
+                onPressed: onPreview,
+                icon: Icon(LucideIcons.eye, size: 15, color: c.dim),
+              ),
               IconButton(
                 tooltip: 'Edit layout',
                 visualDensity: VisualDensity.compact,
@@ -1142,6 +1202,360 @@ class _RenameLayoutDialogState extends State<_RenameLayoutDialog> {
           child: const Text('Rename'),
         ),
       ],
+    );
+  }
+}
+
+class _LayoutLivePreviewOverlay extends ConsumerStatefulWidget {
+  const _LayoutLivePreviewOverlay({
+    required this.presets,
+    required this.initialIndex,
+    required this.isPresetActive,
+    required this.onApplyPreset,
+  });
+
+  final List<SavedPlayerLayoutPreset> presets;
+  final int initialIndex;
+  final bool Function(SavedPlayerLayoutPreset preset, String activeLayoutId)
+      isPresetActive;
+  final ValueChanged<SavedPlayerLayoutPreset> onApplyPreset;
+
+  @override
+  ConsumerState<_LayoutLivePreviewOverlay> createState() =>
+      _LayoutLivePreviewOverlayState();
+}
+
+class _LayoutLivePreviewOverlayState
+    extends ConsumerState<_LayoutLivePreviewOverlay> {
+  static const int _maxPreviewStackDepth = 16;
+
+  late int _currentIndex;
+  final List<String> _previewStack = <String>[];
+
+  @override
+  void initState() {
+    super.initState();
+    _currentIndex = widget.initialIndex.clamp(0, widget.presets.length - 1);
+  }
+
+  SavedPlayerLayoutPreset get _currentPreset => widget.presets[_currentIndex];
+
+  String get _effectiveLayoutId =>
+      _previewStack.isEmpty ? _currentPreset.id : _previewStack.last;
+
+  void _stepPreset(int delta) {
+    if (widget.presets.length <= 1) return;
+    setState(() {
+      _currentIndex =
+          (_currentIndex + delta + widget.presets.length) %
+          widget.presets.length;
+      _previewStack.clear();
+    });
+  }
+
+  void _handleSwitchLayout(String targetId, {int backSteps = 1}) {
+    setState(() {
+      if (targetId == kLayoutSwitchBackTarget) {
+        if (backSteps <= 0 || backSteps >= _previewStack.length) {
+          _previewStack.clear();
+        } else {
+          _previewStack.removeRange(
+            _previewStack.length - backSteps,
+            _previewStack.length,
+          );
+        }
+        return;
+      }
+      if (targetId == _currentPreset.id) {
+        _previewStack.clear();
+        return;
+      }
+      if (_previewStack.isNotEmpty && _previewStack.last == targetId) {
+        _previewStack.removeLast();
+        return;
+      }
+      _previewStack.add(targetId);
+      while (_previewStack.length > _maxPreviewStackDepth) {
+        _previewStack.removeAt(0);
+      }
+    });
+  }
+
+  void _popSubLayout() {
+    if (_previewStack.isEmpty) return;
+    setState(() => _previewStack.removeLast());
+  }
+
+  void _applyCurrentPreset() {
+    widget.onApplyPreset(_currentPreset);
+    Navigator.of(context).pop();
+  }
+
+  void _close() {
+    Navigator.of(context).pop();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.colors;
+    final activeLayoutId = ref.watch(
+      settingsProvider.select((s) => s.expandedPlayerLayout),
+    );
+    final wsState = ref.watch(workspaceLayoutProvider);
+    final currentPreset = _currentPreset;
+    final effectiveLayoutId = _effectiveLayoutId;
+    final inSubLayout = _previewStack.isNotEmpty;
+    final isSubLayoutPreset = isSubLayoutName(currentPreset.name);
+    final isActive =
+        !isSubLayoutPreset &&
+        widget.isPresetActive(currentPreset, activeLayoutId);
+
+    final displayName = inSubLayout
+        ? (wsState.savedPresetById(effectiveLayoutId)?.name ??
+              WorkspacePreset.tryFromId(effectiveLayoutId)?.label ??
+              currentPreset.name)
+        : currentPreset.name;
+
+    final shortcuts = <ShortcutActivator, VoidCallback>{
+      const SingleActivator(LogicalKeyboardKey.escape): _close,
+      if (widget.presets.length > 1) ...{
+        const SingleActivator(LogicalKeyboardKey.arrowLeft): () =>
+            _stepPreset(-1),
+        const SingleActivator(LogicalKeyboardKey.arrowRight): () =>
+            _stepPreset(1),
+      },
+    };
+
+    return CallbackShortcuts(
+      bindings: shortcuts,
+      child: Focus(
+        autofocus: true,
+        child: Scaffold(
+          key: const Key('layout-live-preview-overlay'),
+          backgroundColor: c.bg,
+          body: Stack(
+            fit: StackFit.expand,
+            children: [
+              Positioned.fill(
+                child: SafeArea(
+                  child: ModularWorkspaceScreen(
+                    key: ValueKey('preview-modular-$effectiveLayoutId'),
+                    embeddedInPlayer: true,
+                    hasExternalTitleBar: true,
+                    layoutIdOverride: effectiveLayoutId,
+                    onSwitchLayout: _handleSwitchLayout,
+                  ),
+                ),
+              ),
+              Positioned(
+                top: 0,
+                left: 0,
+                right: 0,
+                child: SafeArea(
+                  bottom: false,
+                  child: Align(
+                    alignment: Alignment.topCenter,
+                    child: Padding(
+                      padding: const EdgeInsets.fromLTRB(12, 10, 12, 0),
+                      child: ConstrainedBox(
+                        constraints: const BoxConstraints(maxWidth: 640),
+                        child: ClipRRect(
+                          borderRadius: BorderRadius.circular(999),
+                          child: BackdropFilter(
+                            filter: ImageFilter.blur(sigmaX: 16, sigmaY: 16),
+                            child: Material(
+                              key: const Key('layout-preview-pill'),
+                              color: c.elevated.withValues(alpha: 0.84),
+                              shape: StadiumBorder(
+                                side: BorderSide(
+                                  color: c.line.withValues(alpha: 0.75),
+                                ),
+                              ),
+                              child: Padding(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 8,
+                                  vertical: 5,
+                                ),
+                                child: Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    if (widget.presets.length > 1) ...[
+                                      IconButton(
+                                        key: const Key('layout-preview-prev'),
+                                        tooltip: 'Previous preset',
+                                        visualDensity: VisualDensity.compact,
+                                        constraints: const BoxConstraints(
+                                          minWidth: 28,
+                                          minHeight: 28,
+                                        ),
+                                        padding: const EdgeInsets.all(4),
+                                        onPressed: () => _stepPreset(-1),
+                                        icon: Icon(
+                                          LucideIcons.chevronLeft,
+                                          size: 16,
+                                          color: c.text,
+                                        ),
+                                      ),
+                                      IconButton(
+                                        key: const Key('layout-preview-next'),
+                                        tooltip: 'Next preset',
+                                        visualDensity: VisualDensity.compact,
+                                        constraints: const BoxConstraints(
+                                          minWidth: 28,
+                                          minHeight: 28,
+                                        ),
+                                        padding: const EdgeInsets.all(4),
+                                        onPressed: () => _stepPreset(1),
+                                        icon: Icon(
+                                          LucideIcons.chevronRight,
+                                          size: 16,
+                                          color: c.text,
+                                        ),
+                                      ),
+                                      const SizedBox(width: 4),
+                                    ],
+                                    if (inSubLayout) ...[
+                                      InkWell(
+                                        key: const Key('layout-preview-back'),
+                                        borderRadius: BorderRadius.circular(
+                                          999,
+                                        ),
+                                        onTap: _popSubLayout,
+                                        child: Container(
+                                          padding: const EdgeInsets.symmetric(
+                                            horizontal: 8,
+                                            vertical: 4,
+                                          ),
+                                          decoration: BoxDecoration(
+                                            color: c.accentDim,
+                                            borderRadius: BorderRadius.circular(
+                                              999,
+                                            ),
+                                            border: Border.all(
+                                              color: c.accentLine,
+                                            ),
+                                          ),
+                                          child: Row(
+                                            mainAxisSize: MainAxisSize.min,
+                                            children: [
+                                              Icon(
+                                                LucideIcons.arrowLeft,
+                                                size: 12,
+                                                color: c.accent,
+                                              ),
+                                              const SizedBox(width: 4),
+                                              Text(
+                                                'Back',
+                                                style: TextStyle(
+                                                  color: c.accent,
+                                                  fontSize: 11.5,
+                                                  fontWeight: FontWeight.w600,
+                                                ),
+                                              ),
+                                            ],
+                                          ),
+                                        ),
+                                      ),
+                                      const SizedBox(width: 8),
+                                    ],
+                                    Flexible(
+                                      child: Padding(
+                                        padding: const EdgeInsets.symmetric(
+                                          horizontal: 4,
+                                        ),
+                                        child: Text(
+                                          'Preview · $displayName',
+                                          maxLines: 1,
+                                          overflow: TextOverflow.ellipsis,
+                                          style: TextStyle(
+                                            color: c.text,
+                                            fontSize: 12.5,
+                                            fontWeight: FontWeight.w600,
+                                          ),
+                                        ),
+                                      ),
+                                    ),
+                                    const SizedBox(width: 8),
+                                    if (!isSubLayoutPreset) ...[
+                                      if (isActive)
+                                        Container(
+                                          key: const Key(
+                                            'layout-preview-active-badge',
+                                          ),
+                                          padding: const EdgeInsets.symmetric(
+                                            horizontal: 9,
+                                            vertical: 4,
+                                          ),
+                                          decoration: BoxDecoration(
+                                            color: c.accentDim,
+                                            borderRadius: BorderRadius.circular(
+                                              999,
+                                            ),
+                                            border: Border.all(
+                                              color: c.accentLine,
+                                            ),
+                                          ),
+                                          child: Text(
+                                            'Active',
+                                            style: TextStyle(
+                                              color: c.accent,
+                                              fontSize: 11.5,
+                                              fontWeight: FontWeight.w600,
+                                            ),
+                                          ),
+                                        )
+                                      else
+                                        FilledButton(
+                                          key: const Key('layout-preview-use'),
+                                          style: FilledButton.styleFrom(
+                                            visualDensity:
+                                                VisualDensity.compact,
+                                            minimumSize: const Size(0, 28),
+                                            padding: const EdgeInsets.symmetric(
+                                              horizontal: 12,
+                                              vertical: 4,
+                                            ),
+                                            textStyle: const TextStyle(
+                                              fontSize: 12,
+                                              fontWeight: FontWeight.w600,
+                                            ),
+                                          ),
+                                          onPressed: _applyCurrentPreset,
+                                          child: const Text('Use Layout'),
+                                        ),
+                                      const SizedBox(width: 4),
+                                    ],
+                                    IconButton(
+                                      key: const Key('layout-preview-close'),
+                                      tooltip: 'Close preview',
+                                      visualDensity: VisualDensity.compact,
+                                      constraints: const BoxConstraints(
+                                        minWidth: 28,
+                                        minHeight: 28,
+                                      ),
+                                      padding: const EdgeInsets.all(4),
+                                      onPressed: _close,
+                                      icon: Icon(
+                                        LucideIcons.x,
+                                        size: 16,
+                                        color: c.dim,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
     );
   }
 }
