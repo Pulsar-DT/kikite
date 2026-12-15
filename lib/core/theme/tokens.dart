@@ -1,7 +1,10 @@
+import 'dart:math' as math;
+import 'dart:ui' show PlatformDispatcher;
+
 import 'package:material_ui/material_ui.dart';
 
-/// Supported visual themes — includes neutral modes plus curated multi-tone
-/// palettes with distinct canvas, surface, secondary, and tertiary identities.
+/// Supported visual themes — includes neutral modes, curated multi-tone
+/// palettes, and a live system Material You dynamic theme.
 enum AppThemeMode {
   dark('dark', 'Dark'),
   light('light', 'Light'),
@@ -10,11 +13,17 @@ enum AppThemeMode {
   nordic('nordic', 'Nordic'),
   espresso('espresso', 'Espresso'),
   sakura('sakura', 'Sakura'),
-  forest('forest', 'Forest');
+  forest('forest', 'Forest'),
+  materialYou(
+    'material_you',
+    'Material You',
+    subtitle: 'Auto-follows system Material You / matugen / OS accent colors',
+  );
 
-  const AppThemeMode(this.id, this.label);
+  const AppThemeMode(this.id, this.label, {this.subtitle});
   final String id;
   final String label;
+  final String? subtitle;
 
   static AppThemeMode fromId(String? id) => values.firstWhere(
     (e) => e.id == id,
@@ -195,6 +204,203 @@ class AppColors extends ThemeExtension<AppColors> {
   static const Color semanticWarnLight = Color(0xFF92400E);
   static const Color semanticErrLight = Color(0xFFB91C1C);
 
+  /// Computes the WCAG 2.1 contrast ratio between [a] and [b] (1.0 to 21.0).
+  static double contrastRatio(Color a, Color b) {
+    final l1 = a.computeLuminance();
+    final l2 = b.computeLuminance();
+    final lighter = math.max(l1, l2);
+    final darker = math.min(l1, l2);
+    return (lighter + 0.05) / (darker + 0.05);
+  }
+
+  /// Ensures [foreground] has at least [minRatio] WCAG contrast against
+  /// [background] by adjusting lightness toward white/black if needed.
+  static Color ensureContrast(
+    Color foreground,
+    Color background, {
+    double minRatio = 4.5,
+  }) {
+    final opaqueFg = foreground.withValues(alpha: 1.0);
+    final opaqueBg = background.withValues(alpha: 1.0);
+    if (contrastRatio(opaqueFg, opaqueBg) >= minRatio) return opaqueFg;
+
+    final target = opaqueBg.computeLuminance() < 0.5
+        ? Colors.white
+        : const Color(0xFF0B0B0E);
+    // Binary search minimal blend toward target that satisfies minRatio.
+    var lo = 0.0;
+    var hi = 1.0;
+    var best = target;
+    for (var i = 0; i < 12; i++) {
+      final mid = (lo + hi) * 0.5;
+      final candidate = Color.lerp(opaqueFg, target, mid)!;
+      if (contrastRatio(candidate, opaqueBg) >= minRatio) {
+        best = candidate;
+        hi = mid;
+      } else {
+        lo = mid;
+      }
+    }
+    return best;
+  }
+
+  /// Maps a Material 3 [ColorScheme] into Kikite's [AppColors] tokens with
+  /// WCAG-verified foreground/background contrast.
+  factory AppColors.fromColorScheme(ColorScheme scheme) {
+    final isLight = scheme.brightness == Brightness.light;
+    final bg = isLight ? scheme.surfaceContainer : scheme.surface;
+    final shellSurface = isLight
+        ? scheme.surfaceContainerLow
+        : scheme.surfaceContainerLow;
+    final elevated = isLight ? scheme.surface : scheme.surfaceContainer;
+    final card = isLight
+        ? scheme.surfaceContainerLowest
+        : scheme.surfaceContainerHigh;
+
+    final rawLine = scheme.outlineVariant;
+    final line = contrastRatio(rawLine, card) >= 1.18
+        ? rawLine
+        : (Color.lerp(rawLine, scheme.outline, 0.45) ?? rawLine);
+
+    final text = ensureContrast(
+      ensureContrast(scheme.onSurface, bg, minRatio: 7.0),
+      card,
+      minRatio: 7.0,
+    );
+    final dim = ensureContrast(
+      ensureContrast(scheme.onSurfaceVariant, bg, minRatio: 4.5),
+      card,
+      minRatio: 4.5,
+    );
+    final faintBase = Color.lerp(dim, bg, isLight ? 0.16 : 0.18) ?? dim;
+    final faint = ensureContrast(
+      ensureContrast(faintBase, bg, minRatio: 3.2),
+      card,
+      minRatio: 3.2,
+    );
+
+    final accent = scheme.primary;
+    final onAccent = ensureContrast(scheme.onPrimary, accent, minRatio: 4.5);
+
+    return AppColors(
+      bg: bg,
+      elevated: elevated,
+      card: card,
+      line: line,
+      text: text,
+      dim: dim,
+      faint: faint,
+      accent: accent,
+      accentDim: accent.withValues(alpha: 0.15),
+      accentLine: accent.withValues(alpha: 0.40),
+      onAccent: onAccent,
+      secondary: scheme.secondary,
+      tertiary: scheme.tertiary,
+      ok: isLight ? semanticOkLight : semanticOk,
+      warn: isLight ? semanticWarnLight : semanticWarn,
+      err: scheme.error,
+      shellSurface: shellSurface,
+      isLight: isLight,
+    );
+  }
+
+  /// Builds [AppColors] from a map of Material 3 / matugen token names
+  /// (e.g. `background`, `surface`, `surface_container`, `primary`, ...),
+  /// filling any missing roles from a seeded Material 3 [ColorScheme].
+  factory AppColors.fromMatugenTokens(
+    Map<String, Color> tokens, {
+    Brightness? brightnessOverride,
+    Color fallbackSeed = const Color(0xFF2DD4BF),
+  }) {
+    final bgHint = tokens['background'] ?? tokens['surface'];
+    final brightness =
+        brightnessOverride ??
+        (bgHint != null
+            ? (bgHint.computeLuminance() >= 0.45
+                  ? Brightness.light
+                  : Brightness.dark)
+            : Brightness.dark);
+    final isLight = brightness == Brightness.light;
+    final seed = tokens['primary'] ?? tokens['accent'] ?? fallbackSeed;
+    final seeded = ColorScheme.fromSeed(seedColor: seed, brightness: brightness);
+
+    final bg =
+        tokens['background'] ??
+        tokens['surface'] ??
+        (isLight ? seeded.surfaceContainer : seeded.surface);
+    final shellSurface =
+        tokens['surface_container_low'] ??
+        Color.lerp(bg, tokens['surface_container'] ?? seeded.surfaceContainer, 0.5) ??
+        seeded.surfaceContainerLow;
+    final elevated =
+        tokens['surface_container'] ??
+        tokens['surface'] ??
+        seeded.surfaceContainer;
+    final card =
+        tokens['surface_container_high'] ??
+        tokens['surface_container_highest'] ??
+        (isLight ? seeded.surfaceContainerLowest : seeded.surfaceContainerHigh);
+
+    final rawLine =
+        tokens['outline_variant'] ?? tokens['outline'] ?? seeded.outlineVariant;
+    final line = contrastRatio(rawLine, card) >= 1.18
+        ? rawLine
+        : (Color.lerp(
+                rawLine,
+                tokens['outline'] ?? seeded.outline,
+                0.45,
+              ) ??
+              rawLine);
+
+    final rawText =
+        tokens['on_surface'] ?? tokens['on_background'] ?? seeded.onSurface;
+    final text = ensureContrast(
+      ensureContrast(rawText, bg, minRatio: 7.0),
+      card,
+      minRatio: 7.0,
+    );
+    final rawDim = tokens['on_surface_variant'] ?? seeded.onSurfaceVariant;
+    final dim = ensureContrast(
+      ensureContrast(rawDim, bg, minRatio: 4.5),
+      card,
+      minRatio: 4.5,
+    );
+    final faintBase = Color.lerp(dim, bg, isLight ? 0.16 : 0.18) ?? dim;
+    final faint = ensureContrast(
+      ensureContrast(faintBase, bg, minRatio: 3.2),
+      card,
+      minRatio: 3.2,
+    );
+
+    final accent = tokens['primary'] ?? seeded.primary;
+    final onAccent = ensureContrast(
+      tokens['on_primary'] ?? seeded.onPrimary,
+      accent,
+      minRatio: 4.5,
+    );
+
+    return AppColors(
+      bg: bg,
+      elevated: elevated,
+      card: card,
+      line: line,
+      text: text,
+      dim: dim,
+      faint: faint,
+      accent: accent,
+      accentDim: accent.withValues(alpha: 0.15),
+      accentLine: accent.withValues(alpha: 0.40),
+      onAccent: onAccent,
+      secondary: tokens['secondary'] ?? seeded.secondary,
+      tertiary: tokens['tertiary'] ?? seeded.tertiary,
+      ok: tokens['success'] ?? (isLight ? semanticOkLight : semanticOk),
+      warn: tokens['warning'] ?? (isLight ? semanticWarnLight : semanticWarn),
+      err: tokens['error'] ?? seeded.error,
+      shellSurface: shellSurface,
+      isLight: isLight,
+    );
+  }
+
   factory AppColors.from(AppThemeMode mode, AppAccent accent) {
     final accentColor = accent.colorFor(mode);
     final accentDim = accentColor.withValues(alpha: 0.15);
@@ -367,6 +573,14 @@ class AppColors extends ThemeExtension<AppColors> {
           shellSurface: const Color(0xFF121B17),
           isLight: false,
         );
+      case AppThemeMode.materialYou:
+        final brightness = PlatformDispatcher.instance.platformBrightness;
+        final seed = brightness == Brightness.light
+            ? accent.lightColor
+            : accent.color;
+        return AppColors.fromColorScheme(
+          ColorScheme.fromSeed(seedColor: seed, brightness: brightness),
+        );
       case AppThemeMode.dark:
         return AppColors(
           bg: tint(const Color(0xFF0E0F12), 0.025),
@@ -456,6 +670,52 @@ class AppColors extends ThemeExtension<AppColors> {
       isLight: t < 0.5 ? isLight : other.isLight,
     );
   }
+
+  @override
+  bool operator ==(Object other) {
+    if (identical(this, other)) return true;
+    return other is AppColors &&
+        other.bg == bg &&
+        other.elevated == elevated &&
+        other.card == card &&
+        other.line == line &&
+        other.text == text &&
+        other.dim == dim &&
+        other.faint == faint &&
+        other.accent == accent &&
+        other.accentDim == accentDim &&
+        other.accentLine == accentLine &&
+        other.onAccent == onAccent &&
+        other.secondary == secondary &&
+        other.tertiary == tertiary &&
+        other.ok == ok &&
+        other.warn == warn &&
+        other.err == err &&
+        other.shellSurface == shellSurface &&
+        other.isLight == isLight;
+  }
+
+  @override
+  int get hashCode => Object.hash(
+    bg,
+    elevated,
+    card,
+    line,
+    text,
+    dim,
+    faint,
+    accent,
+    accentDim,
+    accentLine,
+    onAccent,
+    secondary,
+    tertiary,
+    ok,
+    warn,
+    err,
+    shellSurface,
+    isLight,
+  );
 }
 
 extension AppColorsBuildContext on BuildContext {

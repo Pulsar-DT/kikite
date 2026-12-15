@@ -2,7 +2,7 @@
 
 Kikite is a cross-platform music player for **Onzoku** and any **OpenSubsonic / Subsonic** server (such as Navidrome, Gonic, or Subsonic). You can also launch Kikite without configuring a server at all to join a friend's Onzoku Listen-Along session as a temporary guest.
 
-![Kikite Desktop Home](./images/desktop-hero.jpg)
+![Kikite Desktop Home](./images/desktop-hero.png)
 
 ---
 

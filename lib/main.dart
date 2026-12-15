@@ -22,6 +22,7 @@ import 'core/persistence/app_database.dart';
 import 'core/persistence/theme_bootstrap_cache.dart';
 import 'core/routing/deep_link.dart';
 import 'core/theme/app_theme.dart';
+import 'core/theme/system_material_theme_provider.dart';
 import 'core/theme/tokens.dart';
 import 'features/auth/auth_screens.dart';
 import 'features/sessions/guest_join_dialog.dart';
@@ -127,7 +128,8 @@ class KikiteApp extends ConsumerStatefulWidget {
   ConsumerState<KikiteApp> createState() => _KikiteAppState();
 }
 
-class _KikiteAppState extends ConsumerState<KikiteApp> {
+class _KikiteAppState extends ConsumerState<KikiteApp>
+    with WidgetsBindingObserver {
   static const _deepLinkChannel = MethodChannel('kikite/deeplink');
 
   late bool _showSplash = widget.enableSplash;
@@ -140,9 +142,13 @@ class _KikiteAppState extends ConsumerState<KikiteApp> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _lifecycle = AppLifecycleListener(
       onResume: () {
         if (!mounted) return;
+        if (ref.read(settingsProvider).themeMode == AppThemeMode.materialYou) {
+          unawaited(ref.read(systemMaterialThemeProvider.notifier).refresh());
+        }
         unawaited(
           ref
               .read(serversProvider.notifier)
@@ -443,7 +449,17 @@ class _KikiteAppState extends ConsumerState<KikiteApp> {
   }
 
   @override
+  void didChangePlatformBrightness() {
+    super.didChangePlatformBrightness();
+    if (!mounted) return;
+    if (ref.read(settingsProvider).themeMode == AppThemeMode.materialYou) {
+      unawaited(ref.read(systemMaterialThemeProvider.notifier).refresh());
+    }
+  }
+
+  @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _observedRouter?.routerDelegate.removeListener(_onRouterLocationChanged);
     _observedRouter = null;
     if (!kIsWeb) {
@@ -523,7 +539,15 @@ class _KikiteAppState extends ConsumerState<KikiteApp> {
     ref.watch(networkMonitorProvider);
     ref.watch(automotiveCoordinatorProvider);
     ref.watch(lyricsPreloaderProvider);
-    final theme = buildAppTheme(themePrefs.$1, themePrefs.$2);
+    final systemPalette = themePrefs.$1 == AppThemeMode.materialYou
+        ? ref.watch(systemMaterialThemeProvider)
+        : null;
+    final theme = buildAppTheme(
+      themePrefs.$1,
+      themePrefs.$2,
+      overrideColors: systemPalette?.colors,
+      overrideColorScheme: systemPalette?.colorScheme,
+    );
 
     ref.listen<PlayerSurfaceMode>(playerSurfaceProvider, _syncPlayerRoute);
     ref.listen<bool>(playbackProvider.select((s) => s.hasTrack), (

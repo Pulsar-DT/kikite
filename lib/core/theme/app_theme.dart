@@ -5,38 +5,76 @@ import 'tokens.dart';
 final Map<(AppThemeMode, AppAccent), ThemeData> _themeCache = {};
 
 /// Builds (and caches) the Material ThemeData from Kikite's token set.
-ThemeData buildAppTheme(AppThemeMode mode, AppAccent accent) {
-  return _themeCache.putIfAbsent((mode, accent), () => _buildAppThemeUncached(mode, accent));
+///
+/// When [overrideColors] or [overrideColorScheme] is supplied (e.g. for live
+/// [AppThemeMode.materialYou] palettes), the static preset cache is bypassed so
+/// hot-reloaded system colors take effect immediately.
+ThemeData buildAppTheme(
+  AppThemeMode mode,
+  AppAccent accent, {
+  AppColors? overrideColors,
+  ColorScheme? overrideColorScheme,
+}) {
+  if (overrideColors != null ||
+      overrideColorScheme != null ||
+      mode == AppThemeMode.materialYou) {
+    return _buildAppThemeUncached(
+      mode,
+      accent,
+      overrideColors: overrideColors,
+      overrideColorScheme: overrideColorScheme,
+    );
+  }
+  return _themeCache.putIfAbsent(
+    (mode, accent),
+    () => _buildAppThemeUncached(mode, accent),
+  );
 }
 
-ThemeData _buildAppThemeUncached(AppThemeMode mode, AppAccent accent) {
-  final c = AppColors.from(mode, accent);
+ThemeData _buildAppThemeUncached(
+  AppThemeMode mode,
+  AppAccent accent, {
+  AppColors? overrideColors,
+  ColorScheme? overrideColorScheme,
+}) {
+  final c =
+      overrideColors ??
+      (overrideColorScheme != null
+          ? AppColors.fromColorScheme(overrideColorScheme)
+          : AppColors.from(mode, accent));
   final brightness = c.isLight ? Brightness.light : Brightness.dark;
 
-  final seeded = ColorScheme.fromSeed(
-    seedColor: c.accent,
-    brightness: brightness,
-  );
+  final seeded =
+      overrideColorScheme ??
+      ColorScheme.fromSeed(
+        seedColor: c.accent,
+        brightness: brightness,
+      );
   final surfaceHighest =
       Color.lerp(c.card, c.text, c.isLight ? 0.04 : 0.06) ?? c.card;
 
   final colorScheme = seeded.copyWith(
+    brightness: brightness,
     primary: c.accent,
     onPrimary: c.onAccent,
     secondary: c.secondary,
     onSecondary: AppAccent.onAccentFor(c.secondary),
-    secondaryContainer: Color.alphaBlend(
-      c.secondary.withValues(alpha: c.isLight ? 0.16 : 0.22),
-      c.card,
-    ),
-    onSecondaryContainer: c.text,
+    secondaryContainer:
+        overrideColorScheme?.secondaryContainer ??
+        Color.alphaBlend(
+          c.secondary.withValues(alpha: c.isLight ? 0.16 : 0.22),
+          c.card,
+        ),
+    onSecondaryContainer: overrideColorScheme?.onSecondaryContainer ?? c.text,
     tertiary: c.tertiary,
     onTertiary: AppAccent.onAccentFor(c.tertiary),
-    tertiaryContainer: Color.alphaBlend(
-      c.tertiary.withValues(alpha: c.isLight ? 0.15 : 0.20),
-      c.card,
-    ),
-    onTertiaryContainer: c.text,
+    tertiaryContainer:
+        overrideColorScheme?.tertiaryContainer ??
+        Color.alphaBlend(
+          c.tertiary.withValues(alpha: c.isLight ? 0.15 : 0.20),
+          c.card,
+        ),
+    onTertiaryContainer: overrideColorScheme?.onTertiaryContainer ?? c.text,
     error: c.err,
     onError: AppAccent.onAccentFor(c.err),
     surface: c.elevated,

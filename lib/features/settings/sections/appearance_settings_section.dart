@@ -7,6 +7,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../../app/providers.dart';
 import '../../../core/desktop/desktop_shortcuts.dart';
+import '../../../core/theme/system_material_theme_provider.dart';
 import '../../../core/theme/tokens.dart';
 import '../settings_widgets.dart';
 
@@ -17,12 +18,19 @@ class AppearanceSettingsSection extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final c = context.colors;
     final settings = ref.watch(settingsProvider);
+    final systemPalette = settings.themeMode == AppThemeMode.materialYou
+        ? ref.watch(systemMaterialThemeProvider)
+        : null;
 
     return SettingsEditorialList(
       children: [
         SettingsControlRow(
           title: 'Theme',
-          subtitle: 'Choose the base surface palette across Kikite',
+          subtitle: settings.themeMode == AppThemeMode.materialYou
+              ? (systemPalette != null
+                    ? '${AppThemeMode.materialYou.subtitle!} · Active: ${systemPalette.sourceLabel}'
+                    : AppThemeMode.materialYou.subtitle!)
+              : 'Choose the base surface palette across Kikite',
           alwaysStacked: true,
           control: Wrap(
             spacing: 8,
@@ -31,9 +39,12 @@ class AppearanceSettingsSection extends ConsumerWidget {
               for (final m in AppThemeMode.values)
                 Builder(
                   builder: (context) {
-                    final preview = AppColors.from(m, settings.accent);
+                    final preview =
+                        m == AppThemeMode.materialYou && systemPalette != null
+                        ? systemPalette.colors
+                        : AppColors.from(m, settings.accent);
                     final selected = settings.themeMode == m;
-                    return InkWell(
+                    final chip = InkWell(
                       borderRadius: BorderRadius.circular(AppTokens.radiusMd),
                       onTap: () =>
                           ref.read(settingsProvider.notifier).setTheme(m),
@@ -96,6 +107,9 @@ class AppearanceSettingsSection extends ConsumerWidget {
                         ),
                       ),
                     );
+                    return m.subtitle != null
+                        ? Tooltip(message: m.subtitle!, child: chip)
+                        : chip;
                   },
                 ),
             ],
@@ -103,8 +117,9 @@ class AppearanceSettingsSection extends ConsumerWidget {
         ),
         SettingsControlRow(
           title: 'Accent color',
-          subtitle:
-              'Highlight color for active controls, indicators, and focus states',
+          subtitle: settings.themeMode == AppThemeMode.materialYou
+              ? 'Fallback seed color when the OS does not expose a dynamic accent'
+              : 'Highlight color for active controls, indicators, and focus states',
           alwaysStacked: true,
           control: Wrap(
             spacing: 10,

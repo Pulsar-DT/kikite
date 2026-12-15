@@ -25,7 +25,7 @@
 </div>
 
 <p align="center">
-  <img src="docs/images/desktop-hero.jpg" alt="Kikite Desktop Home & Quick Picks" width="100%" />
+  <img src="docs/images/desktop-hero.png" alt="Kikite Desktop Home & Quick Picks" width="100%" />
 </p>
 
 ---
@@ -39,7 +39,7 @@ Full user guides are available on the **[Kikite GitHub Wiki](https://github.com/
 - **[Audio Visualizer & Playback](docs/audio-visualizer-and-playback.md)** — 7-style FFT visualizer, 500 MiB audio/cover caches, adaptive Mobile Data picker, 10-band EQ, ReplayGain & `SharedQueueList`
 - **[Listen-Along & Discord RPC](docs/listen-along-and-discord-rpc.md)** — Shared/Federated/Guest Listen-Along sessions, NTP/RTT/`seekRevision` sync, Client & Server-Side Discord Rich Presence
 - **[Lyrics, Metadata & Uploads](docs/lyrics-metadata-and-uploads.md)** — Synced lyrics & editor, inline tag editor, streaming uploads & Beets re-tagging, CarPlay/Android Auto/MPRIS/SMTC
-- **[Themes & Customization](docs/themes-and-customization.md)** — 8 curated themes, dynamic album-art palettes, full-bleed backdrops & window chrome
+- **[Themes & Customization](docs/themes-and-customization.md)** — 9 themes (8 curated multi-tone palettes + live **Material You** system dynamic theme), dynamic album-art palettes, full-bleed backdrops & window chrome
 - **[Troubleshooting & FAQ](docs/troubleshooting-and-faq.md)** — Transcoding vs. raw streaming, cache management, desktop tips & guest session privacy
 
 ---
@@ -97,12 +97,12 @@ Full user guides are available on the **[Kikite GitHub Wiki](https://github.com/
 ### Platform & Power Features
 
 <p align="center">
-  <img src="docs/images/modular-sessions.jpg" alt="Federated Listen-Along Sessions & Live Synced Queue" width="100%" />
+  <img src="docs/images/modular-sessions.png" alt="Federated Listen-Along Sessions & Live Synced Queue" width="100%" />
   <sub><strong>Federated Listen-Along Sessions</strong> — Real-time multi-device &amp; cross-server listen-along sessions with NTP clock offset estimation, adaptive RTT-scheduled playback, synced queues, and Discord Join invites.</sub>
 </p>
 
 <p align="center">
-  <img src="docs/images/lyrics-editor.jpg" alt="Synced Lyrics Editor & Enhanced Now Playing" width="100%" />
+  <img src="docs/images/lyrics-editor.png" alt="Synced Lyrics Editor & Enhanced Now Playing" width="100%" />
   <sub><strong>Synced Lyrics Editor</strong> — Built-in Plain, Line-Synced, and Word-Synced lyrics editor with per-track timing offsets, sync-kind badges, and inline two-tap Re-fetch.</sub>
 </p>
 
@@ -110,17 +110,17 @@ Full user guides are available on the **[Kikite GitHub Wiki](https://github.com/
   <summary><strong>More Feature Showcases (Mobile &amp; Automotive, Themes &amp; Foldables, Uploads &amp; Server Admin)</strong></summary>
   <br />
   <p align="center">
-    <img src="docs/images/mobile-auto.jpg" alt="Kikite Mobile, Android Auto & Apple CarPlay" width="100%" />
-    <sub><strong>Mobile &amp; Automotive</strong> — Native iOS &amp; Android experience with offline downloads, Chromecast, Android Auto, Apple CarPlay, and Siri voice playback.</sub>
+    <img src="docs/images/mobile-shell.png" alt="Kikite Mobile Experience: Home, Album Detail & Up Next Queue" width="100%" />
+    <sub><strong>Mobile Experience (Home, Album Detail &amp; Queue)</strong> — Native iOS &amp; Android experience with offline downloads, Chromecast, Android Auto, Apple CarPlay, and Siri voice playback.</sub>
   </p>
   <br />
   <p align="center">
-    <img src="docs/images/themes-editorial.jpg" alt="8 Multi-Tone Curated Themes & Foldable Book Mode" width="100%" />
-    <sub><strong>8 Multi-Tone Themes &amp; Foldables</strong> — Curated palettes (Dark, Light, AMOLED, Midnight, Nordic, Espresso, Sakura, Forest) with per-user synced preferences plus Book &amp; Tabletop foldable layouts.</sub>
+    <img src="docs/images/themes-editorial.png" alt="Kikite Themes: Midnight, Light, Espresso, Sakura & Material You (Dynamic)" width="100%" />
+    <sub><strong>9 Multi-Tone &amp; Material You Themes</strong> — 8 curated palettes (Dark, Light, AMOLED, Midnight, Nordic, Espresso, Sakura, Forest) plus live-reloading <strong>Material You</strong> system dynamic theming (<code>~/.config/kikite/colors.json</code>, GTK4/GTK3 CSS, XDG Portal, Android 12+ <code>CorePalette</code>, Windows/macOS accent) and Book &amp; Tabletop foldable layouts.</sub>
   </p>
   <br />
   <p align="center">
-    <img src="docs/images/tagger-uploads.jpg" alt="Streaming Folder Uploads & Native Onzoku Beets Tagger" width="100%" />
+    <img src="docs/images/tagger-uploads.png" alt="Streaming Folder Uploads & Native Onzoku Beets Tagger" width="100%" />
     <sub><strong>Streaming Uploads, In-App Tag Editor &amp; Server Admin</strong> — Stream folders &amp; archives with live progress, edit track/album/artist tags in-app, and manage Onzoku's Sonic Analyzer, MusicBrainz enrichment, and Visual Beets Tagger.</sub>
   </p>
 </details>

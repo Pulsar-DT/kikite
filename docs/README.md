@@ -2,7 +2,7 @@
 
 Welcome to the official documentation for **Kikite** (`v0.0.48`), a unified, cross-platform OpenSubsonic music player built with Flutter and the official companion client for [Onzoku](https://github.com/Pulsar-DT/onzoku).
 
-![Kikite Desktop Home and Quick Picks](./images/desktop-hero.jpg)
+![Kikite Desktop Home and Quick Picks](./images/desktop-hero.png)
 
 ---
 
@@ -15,7 +15,7 @@ Welcome to the official documentation for **Kikite** (`v0.0.48`), a unified, cro
 | **[Audio Visualizer & Playback](./audio-visualizer-and-playback.md)** | 7-style real-time FFT audio visualizer, gapless playback & crossfade, 500 MiB `AudioStreamCache` with next-2-tracks prefetch, 500 MiB `CoverDiskCache`, L2 SQLite `ServerCache`, adaptive Wi-Fi & Mobile Data quality picker, 10-band EQ, ReplayGain, Sleep Timer, Playback Speed, and the unified `SharedQueueList`. |
 | **[Listen-Along & Discord RPC](./listen-along-and-discord-rpc.md)** | Shared Sessions, Federated Listen-Along, Temporary Guest Mode (`guestToken`), NTP/RTT clock sync with smooth track-start & explicit `seekRevision` mid-song sync, peer-track routing, opaque high-contrast Sessions UI, Client & Server-Side Discord Rich Presence with Join invites, and `kikite://session/<CODE>` deep links. |
 | **[Lyrics, Metadata & Uploads](./lyrics-metadata-and-uploads.md)** | Plain, line-synced, and word-synced lyrics, upcoming track lyrics pre-loading, built-in Synced Lyrics Editor, per-layout lyrics modules, inline tag editor, streaming uploads & Beets re-tagging, library browsing & smart playlists, and CarPlay / Android Auto / MPRIS / SMTC. |
-| **[Themes & Customization](./themes-and-customization.md)** | 8 curated multi-tone themes, 6 accent palettes, dynamic album-art ambience & color palettes, full-bleed edge-to-edge backdrops, custom vs. native desktop titlebar, foldables, and synced per-user preferences. |
+| **[Themes & Customization](./themes-and-customization.md)** | 9 themes (8 curated multi-tone themes + live Material You system dynamic theme), 6 accent palettes, dynamic album-art ambience & color palettes, full-bleed edge-to-edge backdrops, custom vs. native desktop titlebar, foldables, and synced per-user preferences. |
 | **[Troubleshooting & FAQ](./troubleshooting-and-faq.md)** | Common questions, raw streaming vs. server transcoding, clearing audio/cover/metadata caches, desktop window & audio engine tips, privacy, and guest session cleanup. |
 
 ---

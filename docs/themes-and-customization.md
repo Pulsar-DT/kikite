@@ -1,12 +1,12 @@
 # Themes & Customization
 
-Kikite pairs **8 curated multi-tone themes** and **6 accent palettes** with dynamic album-art color extraction, full-bleed edge-to-edge backdrops, and desktop window chrome controls.
+Kikite pairs **9 themes** (**8 curated multi-tone themes** + an auto-detected **Material You** system dynamic theme) and **6 accent palettes** with dynamic album-art color extraction, full-bleed edge-to-edge backdrops, and desktop window chrome controls.
 
-![8 Curated Themes and Foldable Book Mode](./images/themes-editorial.jpg)
+![Kikite Themes: Midnight, Light, Espresso, Sakura and Material You (Dynamic)](./images/themes-editorial.png)
 
 ---
 
-## 8 Curated Multi-Tone Themes
+## 9 Themes (8 Curated Multi-Tone + Material You Dynamic)
 
 Choose your base surface palette in **Settings → Appearance → Theme**:
 
@@ -20,10 +20,61 @@ Choose your base surface palette in **Settings → Appearance → Theme**:
 | **`Espresso`** | Warm roasted coffee and dark amber surfaces. |
 | **`Sakura`** | Soft rose-tinted evening aesthetic. |
 | **`Forest`** | Rich evergreen and deep moss palette. |
+| **`Material You`** | Live-reloading dynamic palette auto-detected from your OS, desktop environment, or `matugen` / GTK color tokens. |
 
-Every theme subtly harmonizes its neutral surfaces, borders, and analogous secondary/tertiary tones with your chosen **Accent Color** (`Teal`, `Green`, `Blue`, `Purple`, `Orange`, or `Pink`).
+Every curated theme subtly harmonizes its neutral surfaces, borders, and analogous secondary/tertiary tones with your chosen **Accent Color** (`Teal`, `Green`, `Blue`, `Purple`, `Orange`, or `Pink`).
 
 On mobile, Kikite can also update its **dynamic app icon** to match your selected accent color.
+
+---
+
+## Material You (System Dynamic Theme & Live Hot-Reload)
+
+Selecting **Material You** in **Settings → Appearance → Theme** automatically detects your system's dynamic color palette and updates Kikite in real time without restarting.
+
+### Auto-Detection Priority Order
+
+1. **`~/.config/kikite/colors.json`** — Dedicated JSON token file (ideal for `matugen`, `wallust`, or custom wallpaper-driven scripts).
+2. **GTK4 / GTK3 CSS (`@define-color`)** — Parses `~/.config/gtk-4.0/gtk.css` and `~/.config/gtk-3.0/gtk.css` (following `@import` directives) for Material You / adw-gtk3 / matugen color definitions.
+3. **XDG Desktop Portal** — Queries `org.freedesktop.portal.Settings` for accent color and color-scheme preference on Linux desktops (GNOME, KDE Plasma, Hyprland, Sway, Cosmic, etc.).
+4. **Native Platform Dynamic Palettes** — Reads Android 12+ `CorePalette` (Material You wallpaper colors) and Windows / macOS native system accent colors.
+5. **Platform Brightness Fallback** — Gracefully falls back to a clean Material 3 `ColorScheme` matching system dark/light mode on Web and iOS.
+
+### Live Hot-Reload (`Directory.watch()`)
+
+On desktop, Kikite watches `~/.config/kikite/` and your GTK config directories with `Directory.watch()` (debounced), so changing your wallpaper or regenerating colors with `matugen` hot-reloads the entire Kikite UI immediately.
+
+### Ready-to-Paste `matugen` Template
+
+Add this template to `~/.config/matugen/templates/kikite-colors.json`:
+
+```json
+{
+  "brightness": "{{mode}}",
+  "primary": "{{colors.primary.default.hex}}",
+  "on_primary": "{{colors.on_primary.default.hex}}",
+  "secondary": "{{colors.secondary.default.hex}}",
+  "tertiary": "{{colors.tertiary.default.hex}}",
+  "background": "{{colors.background.default.hex}}",
+  "surface": "{{colors.surface.default.hex}}",
+  "surface_container_low": "{{colors.surface_container_low.default.hex}}",
+  "surface_container": "{{colors.surface_container.default.hex}}",
+  "surface_container_high": "{{colors.surface_container_high.default.hex}}",
+  "on_surface": "{{colors.on_surface.default.hex}}",
+  "on_surface_variant": "{{colors.on_surface_variant.default.hex}}",
+  "outline": "{{colors.outline.default.hex}}",
+  "outline_variant": "{{colors.outline_variant.default.hex}}",
+  "error": "{{colors.error.default.hex}}"
+}
+```
+
+And register it in `~/.config/matugen/config.toml`:
+
+```toml
+[templates.kikite]
+input_path = "~/.config/matugen/templates/kikite-colors.json"
+output_path = "~/.config/kikite/colors.json"
+```
 
 ---
 

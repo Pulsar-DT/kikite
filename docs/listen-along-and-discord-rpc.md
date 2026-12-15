@@ -2,7 +2,7 @@
 
 Kikite supports real-time multi-device playback handoff, **Federated Listen-Along** across separate Onzoku servers, **Temporary Guest Listen-Along** with zero account setup, and both **Local Desktop** and **Server-Side Discord Rich Presence**.
 
-![Federated Listen-Along Sessions](./images/modular-sessions.jpg)
+![Federated Listen-Along Sessions](./images/modular-sessions.png)
 
 ---
 
