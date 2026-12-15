@@ -46,6 +46,7 @@ class LayoutWireframePreview extends StatelessWidget {
             bgColor = resolved.solidBackgroundColor!;
           }
         case WorkspaceBgMode.ambientBlur:
+        case WorkspaceBgMode.coverBlur:
         case WorkspaceBgMode.ambientGradient:
           bgGradient = LinearGradient(
             begin: Alignment.topLeft,

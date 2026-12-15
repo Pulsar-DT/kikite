@@ -77,7 +77,7 @@ Every modular layout is composed from **23 rearrangeable modules** organized int
 17. **`quickChips` (Quick Action Chips)** — Compact row of quick-access utility chips.
 
 ### Panels
-18. **`lyrics` (Synced Lyrics)** — Modes (`scrolling`, `spotlight`, `caption`), alignment (`left`, `center`, `right`), karaoke word-sync toggle, scale (`0.7×`–`1.5×`), top/bottom edge fade, and tap action (`seek` or `open_lyrics` to jump to a full lyrics sub-layout).
+18. **`lyrics` (Synced Lyrics)** — Modes (`scrolling`, `spotlight`, `caption`), alignment (`left`, `center`, `right`), karaoke word-sync toggle, scale (`0.7×`–`1.5×`), top/bottom edge fade, tap action (`seek` or `open_lyrics`), optional tabbed `Queue | Lyrics` switcher (`showQueueTab`) with independent **Lyrics tab background** (`lyricsBackgroundStyle`), and **Hide background in fullscreen** (`hideBgInFullscreen`, enabled by default).
 19. **`queue` (Queue)** — Powered by the unified `SharedQueueList` with drag-to-reorder, 1-tap remove, swipe-to-dismiss, and compact row density.
 20. **`equalizer` (10-Band Equalizer)** — Live interactive 10-band parametric EQ panel.
 21. **`sessions` (Listening Sessions & Outputs)** — Live Listen-Along session & audio output switcher panel.

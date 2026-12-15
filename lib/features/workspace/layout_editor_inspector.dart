@@ -639,6 +639,7 @@ class _LayoutTileInspectorContentState
       };
 
   late final TextEditingController _hexController;
+  late final TextEditingController _lyricsBgHexController;
   late final TextEditingController _buttonLabelController;
   late final TextEditingController _headerSubtitleController;
   bool _colorsExpanded = false;
@@ -650,6 +651,9 @@ class _LayoutTileInspectorContentState
     super.initState();
     _hexController = TextEditingController(
       text: widget.tile.customBgHex ?? '#1A1C22',
+    );
+    _lyricsBgHexController = TextEditingController(
+      text: widget.tile.lyricsCustomBgHex ?? '#1A1C22',
     );
     _buttonLabelController = TextEditingController(
       text: widget.tile.buttonLabel,
@@ -671,6 +675,7 @@ class _LayoutTileInspectorContentState
     super.didUpdateWidget(oldWidget);
     if (oldWidget.tile.id != widget.tile.id) {
       _hexController.text = widget.tile.customBgHex ?? '#1A1C22';
+      _lyricsBgHexController.text = widget.tile.lyricsCustomBgHex ?? '#1A1C22';
       _buttonLabelController.text = widget.tile.buttonLabel;
       _headerSubtitleController.text = widget.tile.headerSubtitle;
       _colorsExpanded = _hasAnyColorOverride(widget.tile);
@@ -685,6 +690,7 @@ class _LayoutTileInspectorContentState
   @override
   void dispose() {
     _hexController.dispose();
+    _lyricsBgHexController.dispose();
     _buttonLabelController.dispose();
     _headerSubtitleController.dispose();
     super.dispose();
@@ -2455,6 +2461,134 @@ class _LayoutTileInspectorContentState
             onChanged: (v) =>
                 _patchConfig(<String, dynamic>{'lyricsOnly': v ? true : null}),
           ),
+          _CompactSwitchRow(
+            key: const Key('tile-lyrics-hide-bg-fullscreen-switch'),
+            label: 'Hide background in fullscreen',
+            subtitle:
+                'Float lyrics directly over the player backdrop in fullscreen',
+            value: tile.hideBgInFullscreen,
+            onChanged: (v) => _patchConfig(<String, dynamic>{
+              'hideBgInFullscreen': v ? null : false,
+            }),
+          ),
+          if (tile.showQueueTab) ...[
+            const SizedBox(height: 8),
+            const _SectionLabel('Lyrics tab background'),
+            const SizedBox(height: 6),
+            Wrap(
+              spacing: 6,
+              runSpacing: 6,
+              children: [
+                for (final opt in const [
+                  ('inherit', 'Inherit'),
+                  ('transparent', 'Transparent'),
+                  ('blur', 'Frosted Blur'),
+                  ('panel', 'Panel'),
+                  ('solid', 'Solid'),
+                  ('accent', 'Accent'),
+                  ('custom', 'Custom'),
+                ])
+                  ChoiceChip(
+                    key: Key('tile-lyrics-bg-${opt.$1}'),
+                    label: Text(opt.$2, style: const TextStyle(fontSize: 11)),
+                    visualDensity: VisualDensity.compact,
+                    selected: tile.lyricsBackgroundStyle == opt.$1,
+                    onSelected: (_) {
+                      AppHaptics.selection();
+                      if (opt.$1 == 'inherit') {
+                        _patchConfig(<String, dynamic>{
+                          'lyricsBackgroundStyle': null,
+                          'lyricsCustomBgHex': null,
+                        });
+                      } else if (opt.$1 == 'custom') {
+                        final parsed = parseTileHexColor(
+                          _lyricsBgHexController.text,
+                        );
+                        _patchConfig(<String, dynamic>{
+                          'lyricsBackgroundStyle': 'custom',
+                          'lyricsCustomBgHex': parsed != null
+                              ? _lyricsBgHexController.text.trim()
+                              : '#1A1C22',
+                        });
+                      } else {
+                        _patchConfig(<String, dynamic>{
+                          'lyricsBackgroundStyle': opt.$1,
+                          'lyricsCustomBgHex': null,
+                        });
+                      }
+                    },
+                  ),
+              ],
+            ),
+            if (tile.lyricsBackgroundStyle == 'custom') ...[
+              const SizedBox(height: 8),
+              Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                children: [
+                  for (final hex in _swatchHexes)
+                    InkWell(
+                      borderRadius: BorderRadius.circular(14),
+                      onTap: () {
+                        AppHaptics.selection();
+                        _lyricsBgHexController.text = hex;
+                        _patchConfig(<String, dynamic>{
+                          'lyricsBackgroundStyle': 'custom',
+                          'lyricsCustomBgHex': hex,
+                        });
+                      },
+                      child: Container(
+                        width: 24,
+                        height: 24,
+                        decoration: BoxDecoration(
+                          color: parseTileHexColor(hex),
+                          shape: BoxShape.circle,
+                          border: Border.all(
+                            color:
+                                (tile.lyricsCustomBgHex ?? '').toUpperCase() ==
+                                    hex.toUpperCase()
+                                ? c.accent
+                                : c.line,
+                            width:
+                                (tile.lyricsCustomBgHex ?? '').toUpperCase() ==
+                                    hex.toUpperCase()
+                                ? 2
+                                : 1,
+                          ),
+                        ),
+                      ),
+                    ),
+                ],
+              ),
+              const SizedBox(height: 8),
+              TextField(
+                key: const Key('tile-lyrics-bg-hex-field'),
+                controller: _lyricsBgHexController,
+                style: TextStyle(
+                  fontSize: 12,
+                  fontFamily: 'monospace',
+                  color: c.text,
+                ),
+                decoration: InputDecoration(
+                  labelText: 'Lyrics tab hex (#RRGGBB)',
+                  isDense: true,
+                  filled: true,
+                  fillColor: c.bg,
+                  border: OutlineInputBorder(
+                    borderSide: BorderSide(color: c.line),
+                  ),
+                ),
+                onChanged: (val) {
+                  if (parseTileHexColor(val) != null) {
+                    _patchConfig(<String, dynamic>{
+                      'lyricsBackgroundStyle': 'custom',
+                      'lyricsCustomBgHex': val.trim(),
+                    });
+                  }
+                },
+              ),
+            ],
+          ],
           const SizedBox(height: 6),
           const _SectionLabel('On tap'),
           const SizedBox(height: 6),
@@ -3277,6 +3411,7 @@ class _LayoutStyleInspectorContentState
     final bucketLayout = widget.bucketLayout;
     final showScrimSlider =
         style.bgMode == WorkspaceBgMode.ambientBlur ||
+        style.bgMode == WorkspaceBgMode.coverBlur ||
         style.bgMode == WorkspaceBgMode.ambientGradient ||
         style.bgMode == WorkspaceBgMode.coverDominant ||
         style.bgMode == WorkspaceBgMode.coverSecondary;
@@ -3354,6 +3489,43 @@ class _LayoutStyleInspectorContentState
             controller: _bgHexCtrl,
             onPickHex: (hex) => widget.onUpdateStyle(
               style.copyWith(bgMode: WorkspaceBgMode.staticColor, bgHex: hex),
+            ),
+          ),
+        ],
+        if (style.bgMode == WorkspaceBgMode.coverBlur) ...[
+          const SizedBox(height: 8),
+          Row(
+            children: [
+              Text(
+                'Blur strength',
+                style: TextStyle(fontSize: 11, color: c.dim),
+              ),
+              const Spacer(),
+              Text(
+                '${style.effectiveBgBlur.round()}',
+                style: TextStyle(
+                  fontSize: 11,
+                  fontWeight: FontWeight.w600,
+                  fontFeatures: const [FontFeature.tabularFigures()],
+                  color: c.text,
+                ),
+              ),
+            ],
+          ),
+          SliderTheme(
+            data: SliderTheme.of(context).copyWith(
+              trackHeight: 3,
+              thumbShape: const RoundSliderThumbShape(enabledThumbRadius: 6),
+              overlayShape: const RoundSliderOverlayShape(overlayRadius: 12),
+            ),
+            child: Slider(
+              key: const Key('preset-bg-blur-slider'),
+              min: WorkspaceStyleConfig.minBgBlur,
+              max: WorkspaceStyleConfig.maxBgBlur,
+              divisions: 48,
+              value: style.effectiveBgBlur,
+              onChanged: (v) =>
+                  widget.onUpdateStyle(style.copyWith(bgBlur: v)),
             ),
           ),
         ],

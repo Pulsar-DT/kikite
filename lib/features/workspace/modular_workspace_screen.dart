@@ -44,6 +44,8 @@ class ModularWorkspaceScreen extends ConsumerStatefulWidget {
     this.embeddedInPlayer = false,
     this.hasExternalTitleBar = false,
     this.paintOwnBackdrop = true,
+    this.fullscreen = false,
+    this.controlsVisible = true,
     this.initialEditMode = false,
     this.layoutIdOverride,
     this.editingPresetId,
@@ -63,6 +65,13 @@ class ModularWorkspaceScreen extends ConsumerStatefulWidget {
   /// shell (such as `ExpandedPlayerOverlay`) already paints the full-bleed
   /// [WorkspaceStyleBackdrop] behind the header and canvas without seams.
   final bool paintOwnBackdrop;
+
+  /// Whether the enclosing player is currently in fullscreen presentation mode.
+  final bool fullscreen;
+
+  /// Whether interactive player chrome/controls are currently visible (used in
+  /// fullscreen mode to auto-hide lyrics toolbars and tab bars when idle).
+  final bool controlsVisible;
 
   /// When `true`, opens directly in interactive drag/resize edit mode (used
   /// when launched from Settings → Player Layout → Customize Layout).
@@ -854,36 +863,13 @@ class _ModularWorkspaceScreenState
     WorkspaceTile tile,
     AppColors c,
     WorkspaceSurfaceMode surfaceMode,
-  ) {
-    switch (tile.backgroundStyle) {
-      case 'transparent':
-        return Colors.transparent;
-      case 'blur':
-      case 'translucent':
-        return c.elevated.withValues(alpha: 0.46);
-      case 'solid':
-        return c.elevated;
-      case 'panel':
-        return c.bg.withValues(alpha: 0.74);
-      case 'accent':
-        return c.accent.withValues(alpha: 0.14);
-      case 'custom':
-        return parseTileHexColor(tile.customBgHex) ??
-            (widget.embeddedInPlayer ? c.bg.withValues(alpha: 0.42) : c.bg);
-      default:
-        switch (surfaceMode) {
-          case WorkspaceSurfaceMode.transparent:
-            return Colors.transparent;
-          case WorkspaceSurfaceMode.coverTinted:
-          case WorkspaceSurfaceMode.staticColor:
-            return c.card;
-          case WorkspaceSurfaceMode.theme:
-            return widget.embeddedInPlayer
-                ? c.bg.withValues(alpha: 0.42)
-                : c.bg;
-        }
-    }
-  }
+  ) => resolveWorkspaceTileBackgroundColor(
+    bgStyle: tile.backgroundStyle,
+    customBgHex: tile.customBgHex,
+    colors: c,
+    surfaceMode: surfaceMode,
+    embeddedInPlayer: widget.embeddedInPlayer,
+  );
 
   Widget _wrapWorkspaceCanvasThemeAndBackdrop({
     required BuildContext context,
@@ -891,6 +877,7 @@ class _ModularWorkspaceScreenState
     required WorkspaceStyleConfig activeStyle,
     required ResolvedWorkspaceTheme resolvedTheme,
     required AmbiencePalette? palette,
+    required ImageProvider<Object>? coverImageProvider,
     required bool isDesktopLayout,
     required Widget child,
   }) {
@@ -900,6 +887,7 @@ class _ModularWorkspaceScreenState
             style: activeStyle,
             resolvedTheme: resolvedTheme,
             palette: palette,
+            coverImageProvider: coverImageProvider,
             isDesktopLayout: isDesktopLayout,
             paintThemeSolidBackground: !widget.embeddedInPlayer,
             child: child,
@@ -927,6 +915,9 @@ class _ModularWorkspaceScreenState
     final activePlayerLayoutId =
         widget.layoutIdOverride ?? watchedPlayerLayoutId;
     final palette = ref.watch(playerAmbiencePaletteProvider).asData?.value;
+    final coverImageProvider =
+        ref.watch(playerCoverImageProvider).asData?.value ??
+        palette?.coverImageProvider;
 
     // Fast path for embedded player mode.
     if (widget.embeddedInPlayer) {
@@ -978,6 +969,7 @@ class _ModularWorkspaceScreenState
             activeStyle: activeStyle,
             resolvedTheme: resolvedTheme,
             palette: palette,
+            coverImageProvider: coverImageProvider,
             isDesktopLayout: isDesktopLayout,
             child: needsTopDragStrip
                 ? Stack(
@@ -1103,6 +1095,7 @@ class _ModularWorkspaceScreenState
                     activeStyle: activeStyle,
                     resolvedTheme: resolvedTheme,
                     palette: palette,
+                    coverImageProvider: coverImageProvider,
                     isDesktopLayout: isDesktop,
                     child: _buildGridCanvas(
                       context: context,
@@ -1788,10 +1781,26 @@ class _ModularWorkspaceScreenState
     );
     final borderColor = tileColors.borderColor;
 
+    final isFullscreenActive = !isEditingCanvas && widget.fullscreen;
+    final isControlsVisible = isEditingCanvas || widget.controlsVisible;
+    final panelOwnsSurface =
+        tile.type == WorkspaceModuleType.lyrics && tile.showQueueTab;
+    final hideSurfaceForFullscreen =
+        isFullscreenActive &&
+        tile.type == WorkspaceModuleType.lyrics &&
+        !tile.showQueueTab &&
+        tile.hideBgInFullscreen;
+
     Widget moduleBody = _WorkspaceModuleBody(
       key: ValueKey('body_${tile.id}'),
       tile: tile,
       tileColors: tileColors,
+      fullscreen: isFullscreenActive,
+      controlsVisible: isControlsVisible,
+      surfaceMode: activeStyle.surfaceMode,
+      embeddedInPlayer: widget.embeddedInPlayer,
+      effectiveRadius: effectiveRadius,
+      borderColor: borderColor,
       onSwitchLayout: widget.onSwitchLayout,
     );
     if (tileColors.hasThemeOverride) {
@@ -1804,15 +1813,19 @@ class _ModularWorkspaceScreenState
     }
     final tileBg = _resolveTileBackground(tile, c, activeStyle.surfaceMode);
     final isBlurBg = tile.backgroundStyle == 'blur';
+    final hideOuterSurface = panelOwnsSurface || hideSurfaceForFullscreen;
+    final effectiveTileBg = hideOuterSurface ? Colors.transparent : tileBg;
+    final effectiveIsBlurBg = !hideOuterSurface && isBlurBg;
+    final showOuterBorder = !hideOuterSurface && tile.showBorder;
 
     // Exact live module surface (WYSIWYG: no 26px header bar!).
     Widget tileSurface = Container(
       decoration: BoxDecoration(
-        color: isBlurBg ? Colors.transparent : tileBg,
+        color: effectiveIsBlurBg ? Colors.transparent : effectiveTileBg,
         borderRadius: effectiveRadius > 0
             ? BorderRadius.circular(effectiveRadius)
             : null,
-        border: tile.showBorder
+        border: showOuterBorder
             ? (effectiveRadius > 0
                   ? Border.all(color: borderColor, width: 1)
                   : Border(
@@ -1824,11 +1837,11 @@ class _ModularWorkspaceScreenState
       child: Stack(
         fit: StackFit.expand,
         children: [
-          if (isBlurBg)
+          if (effectiveIsBlurBg)
             ClipRect(
               child: BackdropFilter(
                 filter: ImageFilter.blur(sigmaX: 14, sigmaY: 14),
-                child: ColoredBox(color: tileBg),
+                child: ColoredBox(color: effectiveTileBg),
               ),
             ),
           IgnorePointer(
@@ -2850,16 +2863,68 @@ class _SnapGridPainter extends CustomPainter {
       oldDelegate.lineColor != lineColor;
 }
 
+/// Resolves a workspace tile (or tabbed lyrics panel) background color from its
+/// configured [bgStyle], optional [customBgHex], active [colors], and preset
+/// [surfaceMode].
+Color resolveWorkspaceTileBackgroundColor({
+  required String bgStyle,
+  required String? customBgHex,
+  required AppColors colors,
+  required WorkspaceSurfaceMode surfaceMode,
+  required bool embeddedInPlayer,
+}) {
+  switch (bgStyle) {
+    case 'transparent':
+      return Colors.transparent;
+    case 'blur':
+    case 'translucent':
+      return colors.elevated.withValues(alpha: 0.46);
+    case 'solid':
+      return colors.elevated;
+    case 'panel':
+      return colors.bg.withValues(alpha: 0.74);
+    case 'accent':
+      return colors.accent.withValues(alpha: 0.14);
+    case 'custom':
+      return parseTileHexColor(customBgHex) ??
+          (embeddedInPlayer ? colors.bg.withValues(alpha: 0.42) : colors.bg);
+    default:
+      switch (surfaceMode) {
+        case WorkspaceSurfaceMode.transparent:
+          return Colors.transparent;
+        case WorkspaceSurfaceMode.coverTinted:
+        case WorkspaceSurfaceMode.staticColor:
+          return colors.card;
+        case WorkspaceSurfaceMode.theme:
+          return embeddedInPlayer
+              ? colors.bg.withValues(alpha: 0.42)
+              : colors.bg;
+      }
+  }
+}
+
 class _WorkspaceModuleBody extends StatelessWidget {
   const _WorkspaceModuleBody({
     super.key,
     required this.tile,
     required this.tileColors,
+    this.fullscreen = false,
+    this.controlsVisible = true,
+    this.surfaceMode = WorkspaceSurfaceMode.theme,
+    this.embeddedInPlayer = false,
+    this.effectiveRadius = 0.0,
+    this.borderColor = Colors.transparent,
     this.onSwitchLayout,
   });
 
   final WorkspaceTile tile;
   final WorkspaceTileColors tileColors;
+  final bool fullscreen;
+  final bool controlsVisible;
+  final WorkspaceSurfaceMode surfaceMode;
+  final bool embeddedInPlayer;
+  final double effectiveRadius;
+  final Color borderColor;
   final void Function(String targetLayoutId, {int backSteps})? onSwitchLayout;
 
   @override
@@ -2893,6 +2958,18 @@ class _WorkspaceModuleBody extends StatelessWidget {
           lyricsScale: tile.lyricsScale,
           lyricsEdgeFade: tile.lyricsEdgeFade,
           showQueueTab: tile.showQueueTab,
+          fullscreen: fullscreen,
+          controlsVisible: controlsVisible,
+          hideBgInFullscreen: tile.hideBgInFullscreen,
+          tileBackgroundStyle: tile.backgroundStyle,
+          tileCustomBgHex: tile.customBgHex,
+          lyricsBackgroundStyle: tile.lyricsBackgroundStyle,
+          lyricsCustomBgHex: tile.lyricsCustomBgHex,
+          showBorder: tile.showBorder,
+          effectiveRadius: effectiveRadius,
+          borderColor: borderColor,
+          surfaceMode: surfaceMode,
+          embeddedInPlayer: embeddedInPlayer,
           onTap: tile.lyricsTapAction == 'open_lyrics'
               ? () => onSwitchLayout?.call(
                   tile.lyricsTapTarget ?? 'saved:preset_sub_lyrics',
@@ -3432,6 +3509,18 @@ class _LyricsModule extends StatelessWidget {
     this.lyricsScale = 1.0,
     this.lyricsEdgeFade = true,
     this.showQueueTab = false,
+    this.fullscreen = false,
+    this.controlsVisible = true,
+    this.hideBgInFullscreen = true,
+    this.tileBackgroundStyle = 'default',
+    this.tileCustomBgHex,
+    this.lyricsBackgroundStyle = 'inherit',
+    this.lyricsCustomBgHex,
+    this.showBorder = true,
+    this.effectiveRadius = 0.0,
+    this.borderColor = Colors.transparent,
+    this.surfaceMode = WorkspaceSurfaceMode.theme,
+    this.embeddedInPlayer = false,
     this.onTap,
   });
 
@@ -3442,6 +3531,18 @@ class _LyricsModule extends StatelessWidget {
   final double lyricsScale;
   final bool lyricsEdgeFade;
   final bool showQueueTab;
+  final bool fullscreen;
+  final bool controlsVisible;
+  final bool hideBgInFullscreen;
+  final String tileBackgroundStyle;
+  final String? tileCustomBgHex;
+  final String lyricsBackgroundStyle;
+  final String? lyricsCustomBgHex;
+  final bool showBorder;
+  final double effectiveRadius;
+  final Color borderColor;
+  final WorkspaceSurfaceMode surfaceMode;
+  final bool embeddedInPlayer;
   final VoidCallback? onTap;
 
   @override
@@ -3463,6 +3564,18 @@ class _LyricsModule extends StatelessWidget {
         karaoke: karaoke,
         fontScale: lyricsScale,
         edgeFade: lyricsEdgeFade,
+        fullscreen: fullscreen,
+        controlsVisible: controlsVisible,
+        hideBgInFullscreen: hideBgInFullscreen,
+        tileBackgroundStyle: tileBackgroundStyle,
+        tileCustomBgHex: tileCustomBgHex,
+        lyricsBackgroundStyle: lyricsBackgroundStyle,
+        lyricsCustomBgHex: lyricsCustomBgHex,
+        showBorder: showBorder,
+        effectiveRadius: effectiveRadius,
+        borderColor: borderColor,
+        surfaceMode: surfaceMode,
+        embeddedInPlayer: embeddedInPlayer,
       );
     }
     return LayoutBuilder(
@@ -3473,7 +3586,8 @@ class _LyricsModule extends StatelessWidget {
             constraints.maxWidth < 260;
         return ClipRect(
           child: LyricsView(
-            hideToolbar: compact,
+            fullscreen: fullscreen,
+            hideToolbar: compact || (fullscreen && !controlsVisible),
             displayStyle: displayStyle,
             textAlign: textAlign,
             karaoke: karaoke,
@@ -3494,6 +3608,18 @@ class _TabbedQueueLyricsPanel extends ConsumerStatefulWidget {
     required this.karaoke,
     required this.fontScale,
     required this.edgeFade,
+    this.fullscreen = false,
+    this.controlsVisible = true,
+    this.hideBgInFullscreen = true,
+    this.tileBackgroundStyle = 'default',
+    this.tileCustomBgHex,
+    this.lyricsBackgroundStyle = 'inherit',
+    this.lyricsCustomBgHex,
+    this.showBorder = true,
+    this.effectiveRadius = 0.0,
+    this.borderColor = Colors.transparent,
+    this.surfaceMode = WorkspaceSurfaceMode.theme,
+    this.embeddedInPlayer = false,
   });
 
   final LyricsDisplayStyle displayStyle;
@@ -3501,6 +3627,18 @@ class _TabbedQueueLyricsPanel extends ConsumerStatefulWidget {
   final bool karaoke;
   final double fontScale;
   final bool edgeFade;
+  final bool fullscreen;
+  final bool controlsVisible;
+  final bool hideBgInFullscreen;
+  final String tileBackgroundStyle;
+  final String? tileCustomBgHex;
+  final String lyricsBackgroundStyle;
+  final String? lyricsCustomBgHex;
+  final bool showBorder;
+  final double effectiveRadius;
+  final Color borderColor;
+  final WorkspaceSurfaceMode surfaceMode;
+  final bool embeddedInPlayer;
 
   @override
   ConsumerState<_TabbedQueueLyricsPanel> createState() =>
@@ -3533,6 +3671,29 @@ class _TabbedQueueLyricsPanelState
       },
     );
 
+    final isLyricsTab = _tab == 1;
+    final isFullscreenLyrics =
+        widget.fullscreen && isLyricsTab && widget.hideBgInFullscreen;
+    final useCustomLyricsBg =
+        isLyricsTab && widget.lyricsBackgroundStyle != 'inherit';
+    final effectiveBgStyle = useCustomLyricsBg
+        ? widget.lyricsBackgroundStyle
+        : widget.tileBackgroundStyle;
+    final effectiveCustomHex = useCustomLyricsBg
+        ? widget.lyricsCustomBgHex
+        : widget.tileCustomBgHex;
+    final bgColor = isFullscreenLyrics
+        ? Colors.transparent
+        : resolveWorkspaceTileBackgroundColor(
+            bgStyle: effectiveBgStyle,
+            customBgHex: effectiveCustomHex,
+            colors: c,
+            surfaceMode: widget.surfaceMode,
+            embeddedInPlayer: widget.embeddedInPlayer,
+          );
+    final isBlurBg = !isFullscreenLyrics && effectiveBgStyle == 'blur';
+    final showPanelBorder = !isFullscreenLyrics && widget.showBorder;
+
     Widget buildTabButton({
       required String label,
       required bool selected,
@@ -3564,47 +3725,101 @@ class _TabbedQueueLyricsPanelState
       );
     }
 
-    return Column(
-      children: [
-        Padding(
-          padding: const EdgeInsets.fromLTRB(
-            AppTokens.spaceLg,
-            AppTokens.spaceMd,
-            AppTokens.spaceLg,
-            0,
-          ),
-          child: Row(
-            children: [
-              buildTabButton(
-                label: 'Queue ($queueCount)',
-                selected: _tab == 0,
-                onTap: () => setState(() => _tab = 0),
+    return Container(
+      key: const Key('tabbed-queue-lyrics-surface'),
+      decoration: BoxDecoration(
+        color: isBlurBg ? Colors.transparent : bgColor,
+        borderRadius: widget.effectiveRadius > 0
+            ? BorderRadius.circular(widget.effectiveRadius)
+            : null,
+        border: showPanelBorder
+            ? (widget.effectiveRadius > 0
+                  ? Border.all(color: widget.borderColor, width: 1)
+                  : Border(
+                      right: BorderSide(color: widget.borderColor, width: 1),
+                      bottom: BorderSide(color: widget.borderColor, width: 1),
+                    ))
+            : null,
+      ),
+      child: Stack(
+        fit: StackFit.expand,
+        children: [
+          if (isBlurBg)
+            ClipRect(
+              child: BackdropFilter(
+                filter: ImageFilter.blur(sigmaX: 14, sigmaY: 14),
+                child: ColoredBox(color: bgColor),
               ),
-              const SizedBox(width: 8),
-              buildTabButton(
-                label: 'Lyrics',
-                selected: _tab == 1,
-                onTap: () => setState(() => _tab = 1),
+            ),
+          Column(
+            children: [
+              AnimatedSize(
+                duration: const Duration(milliseconds: 300),
+                curve: Curves.easeOutCubic,
+                child: (isFullscreenLyrics && !widget.controlsVisible)
+                    ? const SizedBox.shrink()
+                    : AnimatedOpacity(
+                        opacity: (widget.fullscreen && !widget.controlsVisible)
+                            ? 0.0
+                            : 1.0,
+                        duration: const Duration(milliseconds: 420),
+                        child: IgnorePointer(
+                          ignoring:
+                              widget.fullscreen && !widget.controlsVisible,
+                          child: Column(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Padding(
+                                padding: const EdgeInsets.fromLTRB(
+                                  AppTokens.spaceLg,
+                                  AppTokens.spaceMd,
+                                  AppTokens.spaceLg,
+                                  0,
+                                ),
+                                child: Row(
+                                  children: [
+                                    buildTabButton(
+                                      label: 'Queue ($queueCount)',
+                                      selected: _tab == 0,
+                                      onTap: () => setState(() => _tab = 0),
+                                    ),
+                                    const SizedBox(width: 8),
+                                    buildTabButton(
+                                      label: 'Lyrics',
+                                      selected: _tab == 1,
+                                      onTap: () => setState(() => _tab = 1),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                              const SizedBox(height: AppTokens.spaceSm),
+                              if (!isFullscreenLyrics)
+                                Divider(color: c.line, height: 1),
+                            ],
+                          ),
+                        ),
+                      ),
+              ),
+              Expanded(
+                child: ClipRect(
+                  child: _tab == 0
+                      ? const QueuePanel(keyPrefix: 'mod-tab-q')
+                      : LyricsView(
+                          fullscreen: widget.fullscreen,
+                          hideToolbar:
+                              isFullscreenLyrics && !widget.controlsVisible,
+                          displayStyle: widget.displayStyle,
+                          textAlign: widget.textAlign,
+                          karaoke: widget.karaoke,
+                          fontScale: widget.fontScale,
+                          edgeFade: widget.edgeFade,
+                        ),
+                ),
               ),
             ],
           ),
-        ),
-        const SizedBox(height: AppTokens.spaceSm),
-        Divider(color: c.line, height: 1),
-        Expanded(
-          child: ClipRect(
-            child: _tab == 0
-                ? const QueuePanel(keyPrefix: 'mod-tab-q')
-                : LyricsView(
-                    displayStyle: widget.displayStyle,
-                    textAlign: widget.textAlign,
-                    karaoke: widget.karaoke,
-                    fontScale: widget.fontScale,
-                    edgeFade: widget.edgeFade,
-                  ),
-          ),
-        ),
-      ],
+        ],
+      ),
     );
   }
 }

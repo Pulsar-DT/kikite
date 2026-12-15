@@ -629,6 +629,7 @@ class _AppShellState extends ConsumerState<AppShell> {
       final desktopBody = AmbienceBackdrop(
         style: useAmbience ? shellSettings.ambienceStyle : AmbienceStyle.none,
         palette: useAmbience ? palette : null,
+        coverImageProvider: useAmbience ? palette?.coverImageProvider : null,
         isDesktop: true,
         child: desktopMainArea,
       );
@@ -707,6 +708,7 @@ class _AppShellState extends ConsumerState<AppShell> {
       final mobileBody = AmbienceBackdrop(
         style: useAmbience ? shellSettings.ambienceStyle : AmbienceStyle.none,
         palette: useAmbience ? palette : null,
+        coverImageProvider: useAmbience ? palette?.coverImageProvider : null,
         isDesktop: false,
         child: contentWithBanner,
       );

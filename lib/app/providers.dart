@@ -4927,6 +4927,77 @@ final playerAmbiencePaletteProvider = FutureProvider<AmbiencePalette?>((
   return _extractTrackAmbience(ref, track);
 });
 
+Future<ImageProvider<Object>?> _resolveTrackCoverImageProvider(
+  Ref ref,
+  Track track,
+) async {
+  final srv = ref.watch(activeServerProvider);
+  final share = ref.watch(publicShareSessionProvider);
+  final coverId = track.coverArt.isNotEmpty
+      ? track.coverArt
+      : (track.albumId.isNotEmpty ? 'al-${track.albumId}' : '');
+  final localLookupKey = coverId.isNotEmpty ? coverId : track.id;
+  final localPath = ref.watch(
+    downloadsProvider.select((d) => d.localCoverPathFor(localLookupKey)),
+  );
+  if (!kIsWeb && localPath != null && localPath.isNotEmpty) {
+    final localProvider = DownloadStorage.localImageProvider(localPath);
+    if (localProvider != null) return localProvider;
+  }
+  if (coverId.isEmpty) return null;
+  final isAbsoluteUrl =
+      coverId.startsWith('http://') || coverId.startsWith('https://');
+  Uri? uri;
+  if (isAbsoluteUrl) {
+    uri = buildCoverArtUri(null, coverId, size: 384);
+  } else if (usesPublicShareFor(srv, share, track.id)) {
+    uri = buildPublicShareCoverUri(
+      share!.baseUrl,
+      share.shareId,
+      coverId,
+      password: share.password,
+      size: 384,
+    );
+  } else if (srv != null) {
+    uri = buildCoverArtUri(srv, coverId, size: 384);
+  } else if (share != null) {
+    uri = buildPublicShareCoverUri(
+      share.baseUrl,
+      share.shareId,
+      coverId,
+      password: share.password,
+      size: 384,
+    );
+  }
+  if (uri == null) return null;
+  final url = uri.toString();
+  final diskCache = ref.read(coverDiskCacheProvider);
+  if (!kIsWeb && diskCache.isSupported) {
+    try {
+      final cachedPath =
+          diskCache.getCachedPathSync(url, 384) ??
+          await diskCache.getOrFetch(uri, 384);
+      if (cachedPath != null && cachedPath.isNotEmpty) {
+        final fileProvider = DownloadStorage.localImageProvider(cachedPath);
+        if (fileProvider != null) return fileProvider;
+      }
+    } catch (_) {
+      // Fallback to NetworkImage if disk cache is unavailable.
+    }
+  }
+  return NetworkImage(url);
+}
+
+/// Cached medium-res cover art [ImageProvider] for the active playing track,
+/// used by Cover Blur backdrops without duplicate network requests.
+final playerCoverImageProvider = FutureProvider<ImageProvider<Object>?>((
+  ref,
+) async {
+  final track = ref.watch(playbackProvider.select((s) => s.currentTrack));
+  if (track == null) return null;
+  return _resolveTrackCoverImageProvider(ref, track);
+});
+
 /// Pre-extracts the next queued track's artwork palette + blurred backdrop
 /// texture ahead of time so switching tracks is an instant cache hit.
 final nextTrackAmbiencePreloaderProvider = FutureProvider<AmbiencePalette?>((

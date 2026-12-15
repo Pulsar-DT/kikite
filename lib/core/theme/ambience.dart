@@ -20,6 +20,7 @@ class AmbiencePalette {
     this.secondary, {
     this.imageUrl,
     this.blurredImage,
+    this.coverImageProvider,
   }) : _imageState = null;
 
   AmbiencePalette._managed(
@@ -27,12 +28,14 @@ class AmbiencePalette {
     this.secondary, {
     this.imageUrl,
     this.blurredImage,
+    this.coverImageProvider,
   }) : _imageState = blurredImage != null ? _BlurredImageState() : null;
 
   final Color primary;
   final Color secondary;
   final String? imageUrl;
   final ui.Image? blurredImage;
+  final ImageProvider<Object>? coverImageProvider;
   final _BlurredImageState? _imageState;
 
   /// Whether [blurredImage] is non-null and has not been disposed (safe in release builds).
@@ -210,6 +213,7 @@ class AmbienceExtractor {
         base.secondary,
         imageUrl: imageUrl,
         blurredImage: blurredImg,
+        coverImageProvider: provider,
       );
       _store(key, palette);
       return palette;
@@ -422,12 +426,86 @@ class _ColorBucket {
   }
 }
 
+/// Default Gaussian blur sigma used by Cover Blur backdrops.
+const double kDefaultCoverBlurSigma = 18.0;
+
+/// Default dark scrim opacity painted above Cover Blur backdrops.
+const double kDefaultCoverBlurScrim = 0.45;
+
+/// Renders an actual album cover decoded at medium resolution (~300px wide)
+/// with a smooth GPU Gaussian blur ([ui.ImageFilter.blur]) and crossfade on
+/// cover change. When [blurSigma] <= 0.1, skips [ImageFiltered] so `0` blur
+/// renders the sharp cover cleanly.
+class CoverBlurLayer extends StatelessWidget {
+  const CoverBlurLayer({
+    super.key,
+    required this.coverImageProvider,
+    this.blurSigma = kDefaultCoverBlurSigma,
+  });
+
+  final ImageProvider<Object> coverImageProvider;
+  final double blurSigma;
+
+  @override
+  Widget build(BuildContext context) {
+    final sigma = blurSigma.clamp(0.0, 48.0).toDouble();
+    final resized = ResizeImage.resizeIfNeeded(300, null, coverImageProvider);
+    final Widget imageSwitcher = AnimatedSwitcher(
+      duration: AppTokens.ambienceFade,
+      switchInCurve: Curves.easeOutCubic,
+      switchOutCurve: Curves.easeOutCubic,
+      layoutBuilder: (currentChild, previousChildren) => Stack(
+        fit: StackFit.expand,
+        children: [
+          ...previousChildren,
+          ?currentChild,
+        ],
+      ),
+      child: Image(
+        key: ValueKey<Object>(coverImageProvider),
+        image: resized,
+        fit: BoxFit.cover,
+        width: double.infinity,
+        height: double.infinity,
+        gaplessPlayback: true,
+        filterQuality: FilterQuality.medium,
+        frameBuilder: (context, child, frame, wasSynchronouslyLoaded) {
+          if (wasSynchronouslyLoaded) return child;
+          return AnimatedOpacity(
+            opacity: frame == null ? 0.0 : 1.0,
+            duration: AppTokens.ambienceFade,
+            curve: Curves.easeOutCubic,
+            child: child,
+          );
+        },
+        errorBuilder: (_, _, _) => const SizedBox.shrink(),
+      ),
+    );
+
+    final Widget content = sigma > 0.1
+        ? ImageFiltered(
+            imageFilter: ui.ImageFilter.blur(
+              sigmaX: sigma,
+              sigmaY: sigma,
+              tileMode: TileMode.clamp,
+            ),
+            child: imageSwitcher,
+          )
+        : imageSwitcher;
+
+    return RepaintBoundary(child: ClipRect(child: content));
+  }
+}
+
 class AmbienceBackdrop extends StatefulWidget {
   const AmbienceBackdrop({
     super.key,
     required this.style,
     required this.palette,
     required this.child,
+    this.coverImageProvider,
+    this.blurSigma = kDefaultCoverBlurSigma,
+    this.scrimOpacity,
     this.isDesktop = false,
     this.fullBleed = false,
   });
@@ -435,6 +513,9 @@ class AmbienceBackdrop extends StatefulWidget {
   final AmbienceStyle style;
   final AmbiencePalette? palette;
   final Widget child;
+  final ImageProvider<Object>? coverImageProvider;
+  final double blurSigma;
+  final double? scrimOpacity;
   final bool isDesktop;
   final bool fullBleed;
 
@@ -505,6 +586,7 @@ class _AmbienceBackdropState extends State<AmbienceBackdrop>
       source.secondary,
       imageUrl: source.imageUrl,
       blurredImage: cloned,
+      coverImageProvider: source.coverImageProvider,
     );
   }
 
@@ -518,6 +600,7 @@ class _AmbienceBackdropState extends State<AmbienceBackdrop>
     return a.primary == b.primary &&
         a.secondary == b.secondary &&
         a.imageUrl == b.imageUrl &&
+        a.coverImageProvider == b.coverImageProvider &&
         a.hasLiveBlurredImage == b.hasLiveBlurredImage &&
         identical(a.blurredImage, b.blurredImage);
   }
@@ -536,6 +619,64 @@ class _AmbienceBackdropState extends State<AmbienceBackdrop>
   @override
   Widget build(BuildContext context) {
     final c = context.colors;
+    final effectiveCover =
+        widget.coverImageProvider ?? widget.palette?.coverImageProvider;
+    final useCoverBlur =
+        widget.style == AmbienceStyle.coverBlur && effectiveCover != null;
+
+    if (useCoverBlur) {
+      final effectiveScrim =
+          (widget.scrimOpacity ?? kDefaultCoverBlurScrim).clamp(0.0, 0.9);
+      return Stack(
+        children: [
+          Positioned.fill(
+            child: IgnorePointer(
+              child: Stack(
+                fit: StackFit.expand,
+                children: [
+                  if (_toPalette != null)
+                    RepaintBoundary(
+                      child: CustomPaint(
+                        painter: _BackdropCrossfadePainter(
+                          fromStyle: AmbienceStyle.none,
+                          toStyle: AmbienceStyle.blur,
+                          from: null,
+                          to: _toPalette,
+                          progress: 1.0,
+                          bg: c.bg,
+                          isLight: c.isLight,
+                          isDesktop: widget.isDesktop,
+                          fullBleed: widget.fullBleed,
+                        ),
+                        child: const SizedBox.expand(),
+                      ),
+                    ),
+                  CoverBlurLayer(
+                    coverImageProvider: effectiveCover,
+                    blurSigma: widget.blurSigma,
+                  ),
+                  if (widget.fullBleed) ...[
+                    if (effectiveScrim > 0)
+                      ColoredBox(
+                        color: Colors.black.withValues(alpha: effectiveScrim),
+                      ),
+                  ] else
+                    CustomPaint(
+                      painter: _CoverBlurCosineScrimPainter(
+                        bg: c.bg,
+                        isLight: c.isLight,
+                        isDesktop: widget.isDesktop,
+                      ),
+                      child: const SizedBox.expand(),
+                    ),
+                ],
+              ),
+            ),
+          ),
+          widget.child,
+        ],
+      );
+    }
 
     return Stack(
       children: [
@@ -577,6 +718,67 @@ class _AmbienceBackdropState extends State<AmbienceBackdrop>
       ],
     );
   }
+}
+
+class _CoverBlurCosineScrimPainter extends CustomPainter {
+  const _CoverBlurCosineScrimPainter({
+    required this.bg,
+    required this.isLight,
+    required this.isDesktop,
+  });
+
+  final Color bg;
+  final bool isLight;
+  final bool isDesktop;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    if (size.isEmpty) return;
+    final rect = Offset.zero & size;
+    final minAlpha = isLight
+        ? (isDesktop ? 0.52 : 0.46)
+        : (isDesktop ? 0.34 : 0.28);
+    final fadeEnd = isDesktop ? 0.78 : 0.86;
+    final midAlpha = minAlpha + (1.0 - minAlpha) * 0.42;
+    const stops = <double>[0.0, 0.52, 1.0];
+    final colors = <Color>[
+      bg.withValues(alpha: minAlpha),
+      bg.withValues(alpha: midAlpha),
+      bg,
+    ];
+    final fadeHeight = (rect.height * fadeEnd).clamp(0.0, rect.height);
+    if (fadeHeight > 0.0) {
+      final fadeRect = Rect.fromLTWH(
+        rect.left,
+        rect.top,
+        rect.width,
+        fadeHeight,
+      );
+      final gradient = LinearGradient(
+        begin: Alignment.topCenter,
+        end: Alignment.bottomCenter,
+        stops: stops,
+        colors: colors,
+      );
+      canvas.drawRect(
+        fadeRect,
+        Paint()..shader = gradient.createShader(fadeRect),
+      );
+    }
+    if (fadeHeight < rect.height) {
+      final solidTop = math.max(rect.top, rect.top + fadeHeight - 1.0);
+      canvas.drawRect(
+        Rect.fromLTRB(rect.left, solidTop, rect.right, rect.bottom),
+        Paint()..color = bg,
+      );
+    }
+  }
+
+  @override
+  bool shouldRepaint(covariant _CoverBlurCosineScrimPainter oldDelegate) =>
+      oldDelegate.bg != bg ||
+      oldDelegate.isLight != isLight ||
+      oldDelegate.isDesktop != isDesktop;
 }
 
 /// Zero-saveLayer backdrop renderer: paints the blurred artwork texture (or
@@ -714,6 +916,7 @@ class _BackdropCrossfadePainter extends CustomPainter {
     if (alpha <= 0.001) return;
     switch (style) {
       case AmbienceStyle.blur:
+      case AmbienceStyle.coverBlur:
         if (p.hasLiveBlurredImage) {
           final img = p.blurredImage!;
           final src = _coverSrcRect(

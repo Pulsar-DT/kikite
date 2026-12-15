@@ -68,6 +68,7 @@ enum AppAccent {
 /// Dynamic cover-art ambience rendering modes.
 enum AmbienceStyle {
   blur('blur', 'Blur'),
+  coverBlur('cover_blur', 'Cover Blur'),
   gradient('gradient', 'Gradient'),
   solid('solid', 'Solid'),
   none('none', 'None');

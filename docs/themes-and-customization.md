@@ -82,7 +82,8 @@ output_path = "~/.config/kikite/colors.json"
 
 Configure global backdrop ambience in **Settings → Appearance → Background ambience**:
 
-- **`Blur`** — Soft, full-bleed blurred album artwork behind detail and player views.
+- **`Blur`** — Soft, full-bleed color wash derived from the album artwork behind detail and player views.
+- **`Cover Blur`** — Actual recognizable album cover rendered full-bleed with a smooth Gaussian blur and contrast scrim.
 - **`Gradient`** — Smooth multi-stop gradient derived from the active cover art's dominant and secondary colors.
 - **`Solid`** — Clean solid surface tinted from the cover palette.
 - **`None`** — Pure theme surface with no artwork tinting.
@@ -90,7 +91,7 @@ Configure global backdrop ambience in **Settings → Appearance → Background a
 ### Per-Preset & Full-Bleed Edge-to-Edge Backdrops
 
 Inside the [Visual Layout Editor](./player-layouts-and-editor.md), each modular player preset can independently override:
-- **Background Mode (`bgMode`):** `theme`, `ambient_blur`, `ambient_gradient`, `cover_dominant`, `cover_secondary`, or `static_color` (with configurable `bgScrim` `0.0–0.9`).
+- **Background Mode (`bgMode`):** `theme`, `cover_blur` (with adjustable `bgBlur` sigma `0–48`), `ambient_blur`, `ambient_gradient`, `cover_dominant`, `cover_secondary`, or `static_color` (with configurable `bgScrim` `0.0–0.9`).
 - **Surface Mode (`surfaceMode`):** `theme`, `cover_tinted`, `transparent`, or `static_color`.
 - **Accent & Foreground Modes:** Follow the app theme, dynamically track `cover_dominant` / `cover_secondary`, or lock to a custom hex color (`auto` contrast foreground ensures text stays readable over any artwork).
 - **Full-Bleed (`bleed`):** Set `bleed: true` on artwork, visualizers, or backdrops and `headerStyle: hidden` to create edge-to-edge full-bleed Now Playing layouts.

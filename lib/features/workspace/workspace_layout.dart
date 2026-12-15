@@ -728,6 +728,32 @@ class WorkspaceTile {
       (config['titleStyle'] is String ? config['titleStyle'] as String : 'below');
   bool get lyricsOnly => config['lyricsOnly'] == true;
   bool get showQueueTab => config['showQueueTab'] == true;
+  bool get hideBgInFullscreen =>
+      config['hideBgInFullscreen'] is bool
+          ? config['hideBgInFullscreen'] as bool
+          : true;
+
+  String get lyricsBackgroundStyle {
+    final raw = config['lyricsBackgroundStyle'];
+    if (raw is String &&
+        const {
+          'inherit',
+          'transparent',
+          'blur',
+          'panel',
+          'solid',
+          'accent',
+          'custom',
+        }.contains(raw)) {
+      return raw;
+    }
+    return 'inherit';
+  }
+
+  String? get lyricsCustomBgHex =>
+      config['lyricsCustomBgHex'] is String
+          ? config['lyricsCustomBgHex'] as String
+          : null;
   String get lyricsStyle {
     final raw = config['lyricsStyle'];
     if (raw is String &&

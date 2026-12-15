@@ -7,6 +7,7 @@ import '../../core/theme/tokens.dart';
 enum WorkspaceBgMode {
   theme('theme', 'Theme'),
   ambientBlur('ambient_blur', 'Ambient Blur'),
+  coverBlur('cover_blur', 'Cover Blur'),
   ambientGradient('ambient_gradient', 'Ambient Gradient'),
   coverDominant('cover_dominant', 'Cover Dominant'),
   coverSecondary('cover_secondary', 'Cover Secondary'),
@@ -194,6 +195,7 @@ class WorkspaceStyleConfig {
     this.bgMode = WorkspaceBgMode.theme,
     this.bgHex,
     this.bgScrim = defaultBgScrim,
+    this.bgBlur,
     this.surfaceMode = WorkspaceSurfaceMode.theme,
     this.surfaceHex,
     this.accentMode = WorkspaceAccentMode.theme,
@@ -216,6 +218,10 @@ class WorkspaceStyleConfig {
   static const double defaultBgScrim = 0.45;
   static const double minBgScrim = 0.0;
   static const double maxBgScrim = 0.9;
+
+  static const double defaultBgBlur = kDefaultCoverBlurSigma;
+  static const double minBgBlur = 0.0;
+  static const double maxBgBlur = 48.0;
 
   static const double defaultCanvasPadding = 0.0;
   static const double minCanvasPadding = 0.0;
@@ -240,6 +246,7 @@ class WorkspaceStyleConfig {
   final WorkspaceBgMode bgMode;
   final String? bgHex;
   final double bgScrim;
+  final double? bgBlur;
   final WorkspaceSurfaceMode surfaceMode;
   final String? surfaceHex;
   final WorkspaceAccentMode accentMode;
@@ -259,6 +266,10 @@ class WorkspaceStyleConfig {
   final double drawerRadius;
 
   double get clampedBgScrim => bgScrim.clamp(minBgScrim, maxBgScrim);
+  double? get clampedBgBlur =>
+      bgBlur?.clamp(minBgBlur, maxBgBlur).toDouble();
+  double get effectiveBgBlur =>
+      (bgBlur ?? defaultBgBlur).clamp(minBgBlur, maxBgBlur).toDouble();
   double get clampedCanvasPadding =>
       canvasPadding.clamp(minCanvasPadding, maxCanvasPadding).toDouble();
   double get clampedTileGap =>
@@ -275,6 +286,7 @@ class WorkspaceStyleConfig {
       bgMode == WorkspaceBgMode.theme &&
       _normalizeHex(bgHex) == null &&
       (clampedBgScrim - defaultBgScrim).abs() < 0.0001 &&
+      clampedBgBlur == null &&
       surfaceMode == WorkspaceSurfaceMode.theme &&
       _normalizeHex(surfaceHex) == null &&
       accentMode == WorkspaceAccentMode.theme &&
@@ -298,6 +310,8 @@ class WorkspaceStyleConfig {
     switch (bgMode) {
       case WorkspaceBgMode.ambientBlur:
         return 'Ambient Blur';
+      case WorkspaceBgMode.coverBlur:
+        return 'Cover Blur';
       case WorkspaceBgMode.ambientGradient:
         return 'Ambient Gradient';
       case WorkspaceBgMode.coverDominant:
@@ -331,6 +345,8 @@ class WorkspaceStyleConfig {
     String? bgHex,
     bool clearBgHex = false,
     double? bgScrim,
+    double? bgBlur,
+    bool clearBgBlur = false,
     WorkspaceSurfaceMode? surfaceMode,
     String? surfaceHex,
     bool clearSurfaceHex = false,
@@ -356,6 +372,9 @@ class WorkspaceStyleConfig {
     double? drawerRadius,
   }) {
     final nextScrim = (bgScrim ?? this.bgScrim).clamp(minBgScrim, maxBgScrim);
+    final nextBgBlur = clearBgBlur
+        ? null
+        : (bgBlur ?? this.bgBlur)?.clamp(minBgBlur, maxBgBlur).toDouble();
     final nextCanvasPadding = (canvasPadding ?? this.canvasPadding)
         .clamp(minCanvasPadding, maxCanvasPadding)
         .toDouble();
@@ -375,6 +394,7 @@ class WorkspaceStyleConfig {
       bgMode: bgMode ?? this.bgMode,
       bgHex: clearBgHex ? null : _normalizeHex(bgHex ?? this.bgHex),
       bgScrim: nextScrim,
+      bgBlur: nextBgBlur,
       surfaceMode: surfaceMode ?? this.surfaceMode,
       surfaceHex: clearSurfaceHex
           ? null
@@ -420,6 +440,10 @@ class WorkspaceStyleConfig {
     final scrim = clampedBgScrim;
     if ((scrim - defaultBgScrim).abs() >= 0.0001) {
       map['bgScrim'] = double.parse(scrim.toStringAsFixed(3));
+    }
+    final blur = clampedBgBlur;
+    if (blur != null) {
+      map['bgBlur'] = double.parse(blur.toStringAsFixed(2));
     }
     if (surfaceMode != WorkspaceSurfaceMode.theme) {
       map['surfaceMode'] = surfaceMode.id;
@@ -504,6 +528,23 @@ class WorkspaceStyleConfig {
     return fallback;
   }
 
+  static double? _parseOptionalClampedDouble(
+    Object? raw, {
+    required double min,
+    required double max,
+  }) {
+    if (raw is num && raw.isFinite) {
+      return raw.toDouble().clamp(min, max).toDouble();
+    }
+    if (raw is String) {
+      final parsed = double.tryParse(raw.trim());
+      if (parsed != null && parsed.isFinite) {
+        return parsed.clamp(min, max).toDouble();
+      }
+    }
+    return null;
+  }
+
   static WorkspaceStyleConfig fromJson(Object? raw) {
     if (raw is! Map<String, dynamic>) return const WorkspaceStyleConfig();
     final scrim = _parseClampedDouble(
@@ -511,6 +552,11 @@ class WorkspaceStyleConfig {
       fallback: defaultBgScrim,
       min: minBgScrim,
       max: maxBgScrim,
+    );
+    final bgBlur = _parseOptionalClampedDouble(
+      raw['bgBlur'],
+      min: minBgBlur,
+      max: maxBgBlur,
     );
     final canvasPadding = _parseClampedDouble(
       raw['canvasPadding'],
@@ -550,6 +596,7 @@ class WorkspaceStyleConfig {
         raw['bgHex'] is String ? raw['bgHex'] as String : null,
       ),
       bgScrim: scrim,
+      bgBlur: bgBlur,
       surfaceMode: WorkspaceSurfaceMode.fromId(
         raw['surfaceMode'] is String ? raw['surfaceMode'] as String : null,
       ),
@@ -600,6 +647,12 @@ class WorkspaceStyleConfig {
     );
   }
 
+  static bool _sameOptionalDouble(double? a, double? b) {
+    if (a == null && b == null) return true;
+    if (a == null || b == null) return false;
+    return (a - b).abs() < 0.0001;
+  }
+
   @override
   bool operator ==(Object other) =>
       identical(this, other) ||
@@ -607,6 +660,7 @@ class WorkspaceStyleConfig {
           other.bgMode == bgMode &&
           _normalizeHex(other.bgHex) == _normalizeHex(bgHex) &&
           (other.clampedBgScrim - clampedBgScrim).abs() < 0.0001 &&
+          _sameOptionalDouble(other.clampedBgBlur, clampedBgBlur) &&
           other.surfaceMode == surfaceMode &&
           _normalizeHex(other.surfaceHex) == _normalizeHex(surfaceHex) &&
           other.accentMode == accentMode &&
@@ -627,10 +681,11 @@ class WorkspaceStyleConfig {
           (other.clampedDrawerRadius - clampedDrawerRadius).abs() < 0.0001;
 
   @override
-  int get hashCode => Object.hash(
+  int get hashCode => Object.hashAll([
     bgMode,
     _normalizeHex(bgHex),
     (clampedBgScrim * 1000).round(),
+    clampedBgBlur == null ? null : (clampedBgBlur! * 100).round(),
     surfaceMode,
     _normalizeHex(surfaceHex),
     accentMode,
@@ -648,7 +703,7 @@ class WorkspaceStyleConfig {
     _normalizeHex(drawerAccentHex),
     (clampedDrawerOpacity * 1000).round(),
     (clampedDrawerRadius * 100).round(),
-  );
+  ]);
 }
 
 /// Resolved runtime colors and ambience rendering instructions derived from a
@@ -727,6 +782,13 @@ ResolvedWorkspaceTheme resolveWorkspaceTheme({
               palette.primary,
             )
           : base.bg;
+    case WorkspaceBgMode.coverBlur:
+      ambienceStyle = AmbienceStyle.coverBlur;
+      solidBackgroundColor = null;
+      effectiveBg = Color.alphaBlend(
+        Colors.black.withValues(alpha: scrim),
+        palette?.primary ?? const Color(0xFF181A22),
+      );
     case WorkspaceBgMode.ambientGradient:
       ambienceStyle = AmbienceStyle.gradient;
       solidBackgroundColor = null;
@@ -945,6 +1007,7 @@ class WorkspaceStyleBackdrop extends StatelessWidget {
     required this.palette,
     required this.isDesktopLayout,
     required this.child,
+    this.coverImageProvider,
     this.fallbackAmbienceStyle,
     this.paintThemeSolidBackground = true,
   });
@@ -955,6 +1018,10 @@ class WorkspaceStyleBackdrop extends StatelessWidget {
   final AmbiencePalette? palette;
   final bool isDesktopLayout;
   final Widget child;
+
+  /// Optional album cover [ImageProvider] used when rendering [WorkspaceBgMode.coverBlur]
+  /// or [AmbienceStyle.coverBlur].
+  final ImageProvider<Object>? coverImageProvider;
 
   /// Optional player-level ambience style to use when
   /// `style.bgMode == WorkspaceBgMode.theme`.
@@ -969,10 +1036,27 @@ class WorkspaceStyleBackdrop extends StatelessWidget {
   Widget build(BuildContext context) {
     final effectivePalette =
         palette ?? AmbiencePalette(baseColors.accent, baseColors.elevated);
+    final effectiveCover =
+        coverImageProvider ?? palette?.coverImageProvider;
 
     if (resolvedTheme.ambienceStyle != null) {
+      if (resolvedTheme.ambienceStyle == AmbienceStyle.coverBlur &&
+          effectiveCover != null) {
+        return AmbienceBackdrop(
+          style: AmbienceStyle.coverBlur,
+          palette: effectivePalette,
+          coverImageProvider: effectiveCover,
+          blurSigma: style.effectiveBgBlur,
+          scrimOpacity: resolvedTheme.scrimOpacity,
+          isDesktop: isDesktopLayout,
+          fullBleed: true,
+          child: child,
+        );
+      }
       return AmbienceBackdrop(
-        style: resolvedTheme.ambienceStyle!,
+        style: resolvedTheme.ambienceStyle == AmbienceStyle.coverBlur
+            ? AmbienceStyle.blur
+            : resolvedTheme.ambienceStyle!,
         palette: effectivePalette,
         isDesktop: isDesktopLayout,
         fullBleed: true,
@@ -999,6 +1083,8 @@ class WorkspaceStyleBackdrop extends StatelessWidget {
       return AmbienceBackdrop(
         style: fallbackAmbienceStyle!,
         palette: effectivePalette,
+        coverImageProvider: effectiveCover,
+        blurSigma: style.effectiveBgBlur,
         isDesktop: isDesktopLayout,
         fullBleed: true,
         child: child,

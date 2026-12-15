@@ -208,6 +208,10 @@ class _ExpandedPlayerOverlayState extends ConsumerState<ExpandedPlayerOverlay> {
       playbackProvider.select((s) => s.isPlaybackSpeedLockedBySession),
     );
     final paletteAsync = ref.watch(playerAmbiencePaletteProvider);
+    final coverImageAsync = ref.watch(playerCoverImageProvider);
+    final coverImageProvider =
+        coverImageAsync.asData?.value ??
+        paletteAsync.asData?.value?.coverImageProvider;
     final palette =
         paletteAsync.asData?.value ?? AmbiencePalette(c.accent, c.elevated);
     final resolvedHeaderTheme = isModularLayout
@@ -532,6 +536,8 @@ class _ExpandedPlayerOverlayState extends ConsumerState<ExpandedPlayerOverlay> {
                             embeddedInPlayer: true,
                             hasExternalTitleBar: !isHiddenModularHeader,
                             paintOwnBackdrop: false,
+                            fullscreen: fullscreen,
+                            controlsVisible: !fullscreen || chromeVisible,
                             layoutIdOverride: effectiveLayoutId,
                           onSwitchLayout: (targetId, {int backSteps = 1}) {
                             setState(() {
@@ -713,6 +719,7 @@ class _ExpandedPlayerOverlayState extends ConsumerState<ExpandedPlayerOverlay> {
                         style: modularStyle,
                         resolvedTheme: resolvedHeaderTheme,
                         palette: paletteAsync.asData?.value,
+                        coverImageProvider: coverImageProvider,
                         isDesktopLayout: width > AppLayoutClass.mediumMax,
                         fallbackAmbienceStyle: layoutCfg.ambienceStyle,
                         child: overlayBody,
@@ -720,6 +727,7 @@ class _ExpandedPlayerOverlayState extends ConsumerState<ExpandedPlayerOverlay> {
                     : AmbienceBackdrop(
                         style: layoutCfg.ambienceStyle,
                         palette: palette,
+                        coverImageProvider: coverImageProvider,
                         isDesktop: width > AppLayoutClass.mediumMax,
                         fullBleed: true,
                         child: overlayBody,

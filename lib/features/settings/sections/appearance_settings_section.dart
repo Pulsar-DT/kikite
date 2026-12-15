@@ -171,7 +171,7 @@ class AppearanceSettingsSection extends ConsumerWidget {
           title: 'Background ambience',
           subtitle:
               'Artwork-derived backdrop style behind detail and player views',
-          desktopControlWidth: 320,
+          desktopControlWidth: 420,
           control: SegmentedButton<AmbienceStyle>(
             showSelectedIcon: false,
             style: const ButtonStyle(
