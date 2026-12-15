@@ -561,29 +561,38 @@ class MiniPlayerBar extends ConsumerWidget {
                           ),
                         ),
                         const SizedBox(width: 4),
-                        FilledButton(
-                          onPressed: track != null ? ctrl.togglePlayPause : null,
-                          style: FilledButton.styleFrom(
-                            shape: const CircleBorder(),
-                            padding: EdgeInsets.zero,
-                            minimumSize: const Size(40, 40),
-                            tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                        Semantics(
+                          label: playing ? 'Pause' : 'Play',
+                          button: true,
+                          child: Tooltip(
+                            message: playing ? 'Pause' : 'Play',
+                            excludeFromSemantics: true,
+                            child: FilledButton(
+                              onPressed:
+                                  track != null ? ctrl.togglePlayPause : null,
+                              style: FilledButton.styleFrom(
+                                shape: const CircleBorder(),
+                                padding: EdgeInsets.zero,
+                                minimumSize: const Size(40, 40),
+                                tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                              ),
+                              child: buffering && track != null
+                                  ? SizedBox(
+                                      width: 16,
+                                      height: 16,
+                                      child: CircularProgressIndicator(
+                                        strokeWidth: 2,
+                                        color: c.onAccent,
+                                      ),
+                                    )
+                                  : Icon(
+                                      playing
+                                          ? Icons.pause_rounded
+                                          : Icons.play_arrow_rounded,
+                                      size: 22,
+                                    ),
+                            ),
                           ),
-                          child: buffering && track != null
-                              ? SizedBox(
-                                  width: 16,
-                                  height: 16,
-                                  child: CircularProgressIndicator(
-                                    strokeWidth: 2,
-                                    color: c.onAccent,
-                                  ),
-                                )
-                              : Icon(
-                                  playing
-                                      ? Icons.pause_rounded
-                                      : Icons.play_arrow_rounded,
-                                  size: 22,
-                                ),
                         ),
                         const SizedBox(width: 4),
                         IconButton(

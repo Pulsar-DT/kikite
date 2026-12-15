@@ -356,6 +356,14 @@ class MediaKitPlayerService implements PlayerService {
     return false;
   }
 
+  static bool _isBenignMpvError(String prefix, String text) {
+    if (prefix == 'media_kit' &&
+        text.contains('property not found _setProperty(osc')) {
+      return true;
+    }
+    return false;
+  }
+
   void _logInfo(String message) {
     final l = _logger;
     if (l != null) {
@@ -831,6 +839,9 @@ class MediaKitPlayerService implements PlayerService {
         final text = entry.text.trim();
         if (text.isEmpty) return;
         if (level == 'error' || level == 'fatal') {
+          if (level == 'error' && _isBenignMpvError(prefix, text)) {
+            return;
+          }
           _logError(
             '[media_kit] mpv[$level]'
             '${prefix.isNotEmpty ? '($prefix)' : ''}: $text',

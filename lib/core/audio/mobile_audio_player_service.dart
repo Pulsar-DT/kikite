@@ -46,7 +46,13 @@ ja.AudioSource buildMobileAudioSource(
 /// Singleton background audio handler registered with Android `audio_service`.
 class KikiteMobileAudioHandler extends asvc.BaseAudioHandler
     with asvc.QueueHandler, asvc.SeekHandler {
-  KikiteMobileAudioHandler() {
+  KikiteMobileAudioHandler({@visibleForTesting ja.AudioPlayer? player})
+    : _player =
+          player ??
+          ja.AudioPlayer(
+            audioLoadConfiguration: loadConfig,
+            handleInterruptions: false,
+          ) {
     _bindPlayerEvents(_player);
   }
 
@@ -58,10 +64,7 @@ class KikiteMobileAudioHandler extends asvc.BaseAudioHandler
         ),
       );
 
-  ja.AudioPlayer _player = ja.AudioPlayer(
-    audioLoadConfiguration: loadConfig,
-    handleInterruptions: false,
-  );
+  ja.AudioPlayer _player;
   final StreamController<bool> _playingController =
       StreamController<bool>.broadcast();
   final StreamController<Duration> _positionController =
@@ -154,8 +157,52 @@ class KikiteMobileAudioHandler extends asvc.BaseAudioHandler
   bool suppressStreamEvents = false;
   double? _preDuckVolume;
   bool _isCurrentTrackStarred = false;
+  final Map<String, bool> _starredOverridesByTrackId = {};
+  int? _lastEmittedIndex;
+  String? _lastEmittedUid;
   RepeatMode _repeatMode = RepeatMode.off;
   bool _shuffleEnabled = false;
+
+  static String? _mediaItemUid(asvc.MediaItem? item) =>
+      item?.extras?['uid'] as String?;
+
+  static bool _isSameMediaItem(asvc.MediaItem? a, asvc.MediaItem b) {
+    if (a == null) return false;
+    final aUid = _mediaItemUid(a);
+    final bUid = _mediaItemUid(b);
+    if (aUid != null && bUid != null) {
+      return aUid == bUid && a.id == b.id;
+    }
+    return a.id == b.id;
+  }
+
+  static bool _mediaItemsEquivalent(asvc.MediaItem? a, asvc.MediaItem b) {
+    if (a == null) return false;
+    return a.id == b.id &&
+        a.title == b.title &&
+        a.artist == b.artist &&
+        a.album == b.album &&
+        a.duration == b.duration &&
+        a.artUri == b.artUri &&
+        mapEquals(a.extras, b.extras);
+  }
+
+  void resetIndexTracking() {
+    _lastEmittedIndex = null;
+    _lastEmittedUid = null;
+  }
+
+  void clearTrackStarredOverrides() {
+    _starredOverridesByTrackId.clear();
+  }
+
+  void setTrackStarredOverride(String trackId, bool starred) {
+    if (trackId.isEmpty) return;
+    _starredOverridesByTrackId[trackId] = starred;
+    if (mediaItem.value?.id == trackId) {
+      setCurrentTrackStarred(starred);
+    }
+  }
 
   static asvc.AudioServiceRepeatMode _mapRepeatMode(RepeatMode mode) =>
       switch (mode) {
@@ -181,23 +228,65 @@ class KikiteMobileAudioHandler extends asvc.BaseAudioHandler
     _rebroadcastPlaybackState();
   }
 
-  void setActiveMediaItem(asvc.MediaItem item) {
-    final starred = item.extras?['starred'];
+  void setActiveMediaItem(
+    asvc.MediaItem item, {
+    bool fromEngineTag = false,
+  }) {
+    final current = mediaItem.value;
+    final sameItem = _isSameMediaItem(current, item);
+    final bool? resolvedStarred;
+    if (fromEngineTag) {
+      if (_starredOverridesByTrackId.containsKey(item.id)) {
+        resolvedStarred = _starredOverridesByTrackId[item.id];
+      } else if (sameItem) {
+        resolvedStarred = _isCurrentTrackStarred;
+      } else {
+        final raw = item.extras?['starred'];
+        resolvedStarred = raw is bool ? raw : null;
+      }
+    } else {
+      final raw = item.extras?['starred'];
+      resolvedStarred = raw is bool ? raw : null;
+      if (resolvedStarred != null && item.id.isNotEmpty) {
+        _starredOverridesByTrackId[item.id] = resolvedStarred;
+      }
+    }
     var starredChanged = false;
-    if (starred is bool && _isCurrentTrackStarred != starred) {
-      _isCurrentTrackStarred = starred;
+    if (resolvedStarred != null && _isCurrentTrackStarred != resolvedStarred) {
+      _isCurrentTrackStarred = resolvedStarred;
       starredChanged = true;
     }
-    mediaItem.add(item);
+    final effectiveItem =
+        (resolvedStarred != null && item.extras?['starred'] != resolvedStarred)
+            ? item.copyWith(
+                extras: <String, dynamic>{
+                  ...?item.extras,
+                  'starred': resolvedStarred,
+                },
+              )
+            : item;
+    if (!_mediaItemsEquivalent(current, effectiveItem)) {
+      mediaItem.add(effectiveItem);
+    }
     if (starredChanged) {
       _rebroadcastPlaybackState();
     }
   }
 
   void setCurrentTrackStarred(bool starred) {
-    if (_isCurrentTrackStarred == starred) return;
+    final changed = _isCurrentTrackStarred != starred;
     _isCurrentTrackStarred = starred;
-    _rebroadcastPlaybackState();
+    final current = mediaItem.value;
+    if (current != null && current.extras?['starred'] != starred) {
+      mediaItem.add(
+        current.copyWith(
+          extras: <String, dynamic>{...?current.extras, 'starred': starred},
+        ),
+      );
+    }
+    if (changed) {
+      _rebroadcastPlaybackState();
+    }
   }
 
   void updateRepeatMode(RepeatMode mode) {
@@ -325,8 +414,8 @@ class KikiteMobileAudioHandler extends asvc.BaseAudioHandler
           _broadcastPlaybackState(event, target);
           final source = target.sequenceState.currentSource;
           final tag = source?.tag;
-          if (tag is asvc.MediaItem && mediaItem.value?.id != tag.id) {
-            setActiveMediaItem(tag);
+          if (tag is asvc.MediaItem && !_isSameMediaItem(mediaItem.value, tag)) {
+            setActiveMediaItem(tag, fromEngineTag: true);
           }
         },
         onError: (Object err, StackTrace _) {
@@ -340,27 +429,7 @@ class KikiteMobileAudioHandler extends asvc.BaseAudioHandler
 
     _playerSubs.add(
       target.currentIndexStream.listen((idx) {
-        if (idx == null || _indexController.isClosed) return;
-        final seq = target.sequence;
-        String? uid;
-        if (idx >= 0 && idx < seq.length) {
-          final tag = seq[idx].tag;
-          if (tag is asvc.MediaItem) {
-            uid = tag.extras?['uid'] as String?;
-            setActiveMediaItem(tag);
-          }
-        }
-        if (!suppressOffsetSync) {
-          _activeStartOffset =
-              (uid != null && _offsetByUid.containsKey(uid))
-                  ? _offsetByUid[uid]!
-                  : Duration.zero;
-        }
-        _logInfo(
-          '[mobile-audio] Engine index transition -> $idx/${seq.length}'
-          '${uid != null ? ' (uid=$uid)' : ''}',
-        );
-        _indexController.add(EngineIndexEvent(index: idx, uid: uid));
+        handleEngineIndexEvent(idx, sequence: target.sequence);
       }),
     );
 
@@ -381,6 +450,42 @@ class KikiteMobileAudioHandler extends asvc.BaseAudioHandler
         }
       }),
     );
+  }
+
+  @visibleForTesting
+  void handleEngineIndexEvent(
+    int? idx, {
+    required List<ja.IndexedAudioSource> sequence,
+  }) {
+    if (idx == null || _indexController.isClosed) return;
+    String? uid;
+    asvc.MediaItem? tagItem;
+    if (idx >= 0 && idx < sequence.length) {
+      final tag = sequence[idx].tag;
+      if (tag is asvc.MediaItem) {
+        tagItem = tag;
+        uid = tag.extras?['uid'] as String?;
+      }
+    }
+    if (_lastEmittedIndex == idx && _lastEmittedUid == uid) {
+      return;
+    }
+    _lastEmittedIndex = idx;
+    _lastEmittedUid = uid;
+    if (tagItem != null) {
+      setActiveMediaItem(tagItem, fromEngineTag: true);
+    }
+    if (!suppressOffsetSync) {
+      _activeStartOffset =
+          (uid != null && _offsetByUid.containsKey(uid))
+              ? _offsetByUid[uid]!
+              : Duration.zero;
+    }
+    _logInfo(
+      '[mobile-audio] Engine index transition -> $idx/${sequence.length}'
+      '${uid != null ? ' (uid=$uid)' : ''}',
+    );
+    _indexController.add(EngineIndexEvent(index: idx, uid: uid));
   }
 
   void bindAudioSession(AudioSession session) {
@@ -543,6 +648,7 @@ class KikiteMobileAudioHandler extends asvc.BaseAudioHandler
     }
 
     await nextPlayer.setVolume(targetVolume);
+    resetIndexTracking();
     _player = nextPlayer;
     _bindPlayerEvents(nextPlayer);
 
@@ -663,6 +769,7 @@ class KikiteMobileAudioHandler extends asvc.BaseAudioHandler
   @override
   Future<void> stop() async {
     _activeStartOffset = Duration.zero;
+    resetIndexTracking();
     await _player.stop();
     await super.stop();
   }
@@ -1194,6 +1301,10 @@ class MobileAudioPlayerService implements PlayerService {
     _handler.setCurrentTrackStarred(starred);
   }
 
+  void updateTrackStarred(String trackId, bool starred) {
+    _handler.setTrackStarredOverride(trackId, starred);
+  }
+
   @override
   void setShuffleModeEnabled(bool enabled) {
     _handler.setShuffleModeEnabled(enabled);
@@ -1221,6 +1332,8 @@ class MobileAudioPlayerService implements PlayerService {
   }) async {
     if (sources.isEmpty) {
       _sources.clear();
+      _handler.resetIndexTracking();
+      _handler.clearTrackStarredOverrides();
       _handler.syncSourceOffsetsByUid(const {}, activeUid: '');
       await _player.stop();
       await _player.clearAudioSources();
@@ -1234,6 +1347,8 @@ class MobileAudioPlayerService implements PlayerService {
     _handler.suppressStreamEvents = true;
     _handler.suppressOffsetSync = true;
     try {
+      _handler.resetIndexTracking();
+      _handler.clearTrackStarredOverrides();
       if (switchingOffset) {
         await _player.stop();
       }
@@ -1657,6 +1772,7 @@ class MobileAudioPlayerService implements PlayerService {
   Future<void> stop() {
     return _runPlaylistMutation(() async {
       _handler._activeStartOffset = Duration.zero;
+      _handler.resetIndexTracking();
       await _player.stop();
     });
   }

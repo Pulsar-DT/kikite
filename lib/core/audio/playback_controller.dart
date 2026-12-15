@@ -490,6 +490,9 @@ class PlaybackController {
         QueueItem(uid: item.uid, track: updateTrack(item.track)),
     ];
     if (!changed) return;
+    if (_player is MobileAudioPlayerService) {
+      _player.updateTrackStarred(trackId, starred);
+    }
     _emit(
       _state.copyWith(
         queue: _state.queue.copyWith(

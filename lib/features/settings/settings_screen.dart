@@ -459,7 +459,8 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
           icon: LucideIcons.hardDriveDownload,
           keywords: 'offline downloads manage storage tracks',
         ),
-        if (DownloadFolderService.isSupported)
+        if (DownloadFolderService.isSupported &&
+            !(!kIsWeb && defaultTargetPlatform == TargetPlatform.iOS))
           const _SettingSearchEntry(
             title: 'Downloads folder',
             subtitle: 'Choose a custom folder for downloaded offline tracks',

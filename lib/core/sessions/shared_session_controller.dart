@@ -1131,7 +1131,8 @@ class SharedSessionController {
 
   void _openSseAttempt(SubsonicClient client, String sessionId) {
     if (_disposed || _state.session?.id != sessionId) return;
-    _sseSub?.cancel();
+    unawaited(_sseSub?.cancel().catchError((Object _) {}));
+    _sseSub = null;
     _sseSub = _openEvents(client, sessionId, _state.deviceId).listen(
       (event) {
         _reconnectAttempts = 0;
@@ -1186,7 +1187,7 @@ class SharedSessionController {
   void _disconnectSse() {
     _reconnectTimer?.cancel();
     _reconnectTimer = null;
-    unawaited(_sseSub?.cancel());
+    unawaited(_sseSub?.cancel().catchError((Object _) {}));
     _sseSub = null;
   }
 

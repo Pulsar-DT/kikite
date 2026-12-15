@@ -7,6 +7,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:kikite/core/api/subsonic_auth.dart';
 import 'package:kikite/core/api/subsonic_client.dart';
 import 'package:kikite/core/api/subsonic_models.dart';
+import 'package:kikite/core/logging/app_logger.dart';
 import 'package:kikite/core/theme/ambience.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
@@ -575,7 +576,65 @@ void main() {
       );
       expect(await okClient.downloadOnzokuLogsText(), 'line1\nline2');
     });
+
+    test('supportsUpload suppresses expected API error 10 probe warning in AppLogger', () async {
+      final logger = _RecordingApiLogger();
+      const srv = ServerConfig(
+        id: 'onzoku-upload',
+        name: 'Onzoku',
+        baseUrl: 'http://192.168.1.5:4500',
+        authMode: AuthMode.apiKey,
+        credential: 'secret',
+        extensions: [OpenSubsonicExtension(name: 'formPost', versions: [1])],
+      );
+      final mock = MockClient((req) async {
+        return http.Response(
+          jsonEncode({
+            'subsonic-response': {
+              'status': 'failed',
+              'error': {'code': 10, 'message': 'Missing parameter'},
+            },
+          }),
+          200,
+        );
+      });
+
+      final client = SubsonicClient(
+        srv,
+        httpClient: mock,
+        preferFormPost: true,
+        logger: logger,
+      );
+
+      expect(await client.supportsUpload(), isTrue);
+      expect(logger.warnMessages, isEmpty);
+      expect(logger.errorMessages, isEmpty);
+
+      // Normal API calls still log API error 10 as a warning.
+      await expectLater(
+        client.call('getAlbum'),
+        throwsA(isA<SubsonicException>().having((e) => e.code, 'code', 10)),
+      );
+      expect(
+        logger.warnMessages.any((m) => m.contains('API error (10)') && m.contains('/rest/getAlbum.view')),
+        isTrue,
+      );
+    });
   });
+}
+
+class _RecordingApiLogger implements AppLogger {
+  final List<String> warnMessages = [];
+  final List<String> errorMessages = [];
+
+  @override
+  void warn(String message) => warnMessages.add(message);
+
+  @override
+  void error(String message) => errorMessages.add(message);
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }
 
 class _TrackingHttpClient extends http.BaseClient {

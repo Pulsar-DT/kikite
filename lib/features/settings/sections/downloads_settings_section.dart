@@ -1,5 +1,7 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart'
+    show TargetPlatform, defaultTargetPlatform, kIsWeb;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
@@ -127,7 +129,8 @@ class DownloadsSettingsSection extends ConsumerWidget {
               '${formatDownloadBytes(dl.totalCompletedBytes)} used · ${dl.completedTracks.length} tracks',
           onTap: () => context.go('/downloads'),
         ),
-        if (DownloadFolderService.isSupported)
+        if (DownloadFolderService.isSupported &&
+            !(!kIsWeb && defaultTargetPlatform == TargetPlatform.iOS))
           _DownloadsFolderTile(settings: settings),
       ],
     );

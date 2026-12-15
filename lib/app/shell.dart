@@ -1568,6 +1568,11 @@ class _UpdateBanner extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final c = context.colors;
+    final isCompact = MediaQuery.sizeOf(context).width < 520;
+    final displayActionLabel =
+        isCompact && actionLabel.startsWith('Download & ')
+            ? 'Update'
+            : actionLabel;
     return Container(
       margin: const EdgeInsets.fromLTRB(
         AppTokens.spaceLg,
@@ -1575,8 +1580,8 @@ class _UpdateBanner extends StatelessWidget {
         AppTokens.spaceLg,
         0,
       ),
-      padding: const EdgeInsets.symmetric(
-        horizontal: AppTokens.spaceMd,
+      padding: EdgeInsets.symmetric(
+        horizontal: isCompact ? AppTokens.spaceSm + 2 : AppTokens.spaceMd,
         vertical: AppTokens.spaceXs,
       ),
       decoration: BoxDecoration(
@@ -1591,7 +1596,7 @@ class _UpdateBanner extends StatelessWidget {
           Expanded(
             child: Text(
               'Kikite v$version is available',
-              maxLines: 1,
+              maxLines: 2,
               overflow: TextOverflow.ellipsis,
               style: TextStyle(
                 color: c.text,
@@ -1601,8 +1606,15 @@ class _UpdateBanner extends StatelessWidget {
             ),
           ),
           TextButton(
+            style: isCompact
+                ? TextButton.styleFrom(
+                    padding: const EdgeInsets.symmetric(horizontal: 10),
+                    minimumSize: const Size(0, 36),
+                    tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                  )
+                : null,
             onPressed: onDownload,
-            child: Text(actionLabel),
+            child: Text(displayActionLabel),
           ),
           IconButton(
             tooltip: 'Dismiss',

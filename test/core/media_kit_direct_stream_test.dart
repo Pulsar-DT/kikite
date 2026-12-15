@@ -805,5 +805,59 @@ void main() {
         isFalse,
       );
     });
+
+    test('filters benign macOS media_kit _setProperty(osc) error noise while keeping real errors', () async {
+      final logger = _RecordingAppLogger();
+      final native = _FakeNativePlayer();
+      final fakePlayer = _FakeDirectStreamPlayer(nativePlatform: native);
+      final service = MediaKitPlayerService(
+        player: fakePlayer,
+        logger: logger,
+      );
+      addTearDown(service.dispose);
+
+      // Benign macOS audio-only libmpv osc property error should be suppressed.
+      fakePlayer._stream.logCtrl.add(
+        const PlayerLog(
+          prefix: 'media_kit',
+          level: 'error',
+          text: 'error: property not found _setProperty(osc, 1)',
+        ),
+      );
+      // Other media_kit errors and real libmpv errors/fatals must still be logged.
+      fakePlayer._stream.logCtrl.add(
+        const PlayerLog(
+          prefix: 'media_kit',
+          level: 'error',
+          text: 'error: audio device initialization failed',
+        ),
+      );
+      fakePlayer._stream.logCtrl.add(
+        const PlayerLog(
+          prefix: 'ao/coreaudio',
+          level: 'fatal',
+          text: 'CoreAudio output disconnected',
+        ),
+      );
+
+      await Future<void>.delayed(Duration.zero);
+
+      expect(
+        logger.errorMessages.any((m) => m.contains('_setProperty(osc')),
+        isFalse,
+      );
+      expect(
+        logger.errorMessages,
+        contains(
+          '[media_kit] mpv[error](media_kit): error: audio device initialization failed',
+        ),
+      );
+      expect(
+        logger.errorMessages,
+        contains(
+          '[media_kit] mpv[fatal](ao/coreaudio): CoreAudio output disconnected',
+        ),
+      );
+    });
   });
 }

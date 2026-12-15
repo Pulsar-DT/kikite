@@ -1297,6 +1297,7 @@ class _LyricColumnWidget extends StatelessWidget {
               isIdleColumn: isIdleColumn,
               fontSize: fontSize,
               fontWeight: isBg ? FontWeight.w500 : FontWeight.w700,
+              textAlign: textAlign,
               onTap: () => onSeekMs(column.cues[j].start),
             ),
         ],
@@ -1338,6 +1339,7 @@ class _WordCueSpan extends StatelessWidget {
     required this.isIdleColumn,
     required this.fontSize,
     required this.fontWeight,
+    required this.textAlign,
     required this.onTap,
   });
 
@@ -1348,6 +1350,7 @@ class _WordCueSpan extends StatelessWidget {
   final bool isIdleColumn;
   final double fontSize;
   final FontWeight fontWeight;
+  final TextAlign textAlign;
   final VoidCallback onTap;
 
   @override
@@ -1384,6 +1387,7 @@ class _WordCueSpan extends StatelessWidget {
         children: [
           Text(
             cue.value,
+            textAlign: textAlign,
             style: style.copyWith(
               color: dimColor,
               shadows: glowAlpha > 0.01
@@ -1401,6 +1405,7 @@ class _WordCueSpan extends StatelessWidget {
               clipper: _WidthFractionClipper(p),
               child: Text(
                 cue.value,
+                textAlign: textAlign,
                 style: style.copyWith(color: litColor),
               ),
             ),
@@ -1411,6 +1416,7 @@ class _WordCueSpan extends StatelessWidget {
       final sung = isActiveLine && (st?.isDone ?? false);
       wordWidget = Text(
         cue.value,
+        textAlign: textAlign,
         style: TextStyle(
           fontSize: fontSize,
           height: 1.38,
@@ -1420,35 +1426,32 @@ class _WordCueSpan extends StatelessWidget {
       );
     }
 
+    final hasLeadingGap = cue.leadingGap.isNotEmpty;
+    final hasTrailingGap = cue.trailingGap.isNotEmpty;
+    final Widget spanChild;
+    if (!hasLeadingGap && !hasTrailingGap) {
+      spanChild = wordWidget;
+    } else {
+      final gapStyle = TextStyle(
+        fontSize: fontSize,
+        height: 1.38,
+        fontWeight: fontWeight,
+        color: dimColor,
+      );
+      spanChild = Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          if (hasLeadingGap) Text(cue.leadingGap, style: gapStyle),
+          Flexible(child: wordWidget),
+          if (hasTrailingGap) Text(cue.trailingGap, style: gapStyle),
+        ],
+      );
+    }
+
     return GestureDetector(
       onTap: onTap,
       behavior: HitTestBehavior.opaque,
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          if (cue.leadingGap.isNotEmpty)
-            Text(
-              cue.leadingGap,
-              style: TextStyle(
-                fontSize: fontSize,
-                height: 1.38,
-                fontWeight: fontWeight,
-                color: dimColor,
-              ),
-            ),
-          wordWidget,
-          if (cue.trailingGap.isNotEmpty)
-            Text(
-              cue.trailingGap,
-              style: TextStyle(
-                fontSize: fontSize,
-                height: 1.38,
-                fontWeight: fontWeight,
-                color: dimColor,
-              ),
-            ),
-        ],
-      ),
+      child: spanChild,
     );
   }
 }

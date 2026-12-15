@@ -408,13 +408,16 @@ class OnboardingScreen extends ConsumerWidget {
     final webCfg = ref.watch(webSettingsProvider);
     final serverLocked =
         webCfg.serverLock && webCfg.effectiveServerUrl.isNotEmpty;
-    final compact = MediaQuery.sizeOf(context).height < 860;
+    final compact = MediaQuery.sizeOf(context).height < 900;
     final bottomInset = MediaQuery.paddingOf(context).bottom;
     return Scaffold(
       backgroundColor: c.bg,
       appBar: AppBar(
-        backgroundColor: Colors.transparent,
-        surfaceTintColor: Colors.transparent,
+        toolbarHeight: compact ? 44 : null,
+        backgroundColor: c.bg,
+        elevation: 0,
+        scrolledUnderElevation: 2,
+        surfaceTintColor: c.text,
         actions: [
           IconButton(
             tooltip: 'Settings',
@@ -427,7 +430,7 @@ class OnboardingScreen extends ConsumerWidget {
         child: SingleChildScrollView(
           padding: EdgeInsets.fromLTRB(
             AppTokens.spaceLg,
-            compact ? AppTokens.spaceSm : AppTokens.spaceLg,
+            compact ? 2 : AppTokens.spaceLg,
             AppTokens.spaceLg,
             bottomInset + 24,
           ),
@@ -436,8 +439,8 @@ class OnboardingScreen extends ConsumerWidget {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                Center(child: KikiteLogo(size: compact ? 44 : 56)),
-                SizedBox(height: compact ? AppTokens.spaceSm : AppTokens.spaceMd),
+                Center(child: KikiteLogo(size: compact ? 36 : 56)),
+                SizedBox(height: compact ? 6 : AppTokens.spaceMd),
                 Text(
                   serverLocked
                       ? 'Sign in to ${webCfg.serverName}'
@@ -445,7 +448,7 @@ class OnboardingScreen extends ConsumerWidget {
                   textAlign: TextAlign.center,
                   style: Theme.of(context).textTheme.titleLarge,
                 ),
-                SizedBox(height: compact ? 4 : 6),
+                SizedBox(height: compact ? 2 : 6),
                 Text(
                   serverLocked
                       ? 'Enter your credentials to start listening.'
@@ -453,7 +456,7 @@ class OnboardingScreen extends ConsumerWidget {
                   textAlign: TextAlign.center,
                   style: Theme.of(context).textTheme.bodySmall,
                 ),
-                SizedBox(height: compact ? AppTokens.spaceMd : AppTokens.spaceXl),
+                SizedBox(height: compact ? 10 : AppTokens.spaceXl),
                 Material(
                   color: c.elevated,
                   shape: RoundedRectangleBorder(
@@ -462,7 +465,7 @@ class OnboardingScreen extends ConsumerWidget {
                   ),
                   child: Padding(
                     padding: EdgeInsets.all(
-                      compact ? AppTokens.spaceMd : AppTokens.spaceLg,
+                      compact ? 14 : AppTokens.spaceLg,
                     ),
                     child: const _ServerConnectForm(),
                   ),
@@ -485,12 +488,14 @@ class AddServerScreen extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final c = context.colors;
-    final compact = MediaQuery.sizeOf(context).height < 860;
+    final compact = MediaQuery.sizeOf(context).height < 900;
     final bottomInset = MediaQuery.paddingOf(context).bottom;
     return Scaffold(
       appBar: AppBar(
         backgroundColor: c.bg,
-        surfaceTintColor: Colors.transparent,
+        elevation: 0,
+        scrolledUnderElevation: 2,
+        surfaceTintColor: c.text,
         title: Text(existing == null ? 'Add server' : 'Edit server'),
       ),
       body: Center(
@@ -499,9 +504,9 @@ class AddServerScreen extends StatelessWidget {
           child: SingleChildScrollView(
             padding: EdgeInsets.fromLTRB(
               AppTokens.spaceLg,
-              compact ? AppTokens.spaceMd : AppTokens.spaceLg,
+              compact ? AppTokens.spaceSm : AppTokens.spaceLg,
               AppTokens.spaceLg,
-              bottomInset + 24,
+              bottomInset + 32,
             ),
             child: _ServerConnectForm(existing: existing),
           ),
@@ -634,9 +639,16 @@ class _ServerConnectFormState extends ConsumerState<_ServerConnectForm> {
     final c = context.colors;
     final webCfg = ref.watch(webSettingsProvider);
     final serverLocked = webCfg.serverLock && webCfg.effectiveServerUrl.isNotEmpty;
-    final compact = MediaQuery.sizeOf(context).height < 860;
-    final fieldGap = compact ? 10.0 : AppTokens.spaceMd;
-    final labelGap = compact ? 4.0 : 6.0;
+    final compact = MediaQuery.sizeOf(context).height < 900;
+    final fieldGap = compact ? 8.0 : AppTokens.spaceMd;
+    final labelGap = compact ? 3.0 : 6.0;
+    InputDecoration fieldDecoration(String hint) => InputDecoration(
+      hintText: hint,
+      isDense: compact,
+      contentPadding: compact
+          ? const EdgeInsets.symmetric(horizontal: 12, vertical: 10)
+          : null,
+    );
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       mainAxisSize: MainAxisSize.min,
@@ -646,7 +658,7 @@ class _ServerConnectFormState extends ConsumerState<_ServerConnectForm> {
           SizedBox(height: labelGap),
           TextField(
             controller: _nameCtrl,
-            decoration: const InputDecoration(hintText: 'Onzoku Home'),
+            decoration: fieldDecoration('Onzoku Home'),
           ),
           SizedBox(height: fieldGap),
           Text('URL', style: Theme.of(context).textTheme.labelSmall),
@@ -654,9 +666,7 @@ class _ServerConnectFormState extends ConsumerState<_ServerConnectForm> {
           TextField(
             controller: _urlCtrl,
             keyboardType: TextInputType.url,
-            decoration: const InputDecoration(
-              hintText: 'https://music.example.com',
-            ),
+            decoration: fieldDecoration('https://music.example.com'),
           ),
           SizedBox(height: fieldGap),
         ] else ...[
@@ -707,6 +717,12 @@ class _ServerConnectFormState extends ConsumerState<_ServerConnectForm> {
         SizedBox(height: labelGap),
         SegmentedButton<bool>(
           showSelectedIcon: false,
+          style: compact
+              ? SegmentedButton.styleFrom(
+                  visualDensity: VisualDensity.compact,
+                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                )
+              : null,
           segments: const [
             ButtonSegment(value: true, label: Text('API Token')),
             ButtonSegment(
@@ -721,7 +737,7 @@ class _ServerConnectFormState extends ConsumerState<_ServerConnectForm> {
           onSelectionChanged: (sel) =>
               setState(() => _useApiToken = sel.first),
         ),
-        SizedBox(height: compact ? 6 : 8),
+        SizedBox(height: compact ? 4 : 8),
         Text(
           _useApiToken
               ? 'Recommended. Create an API key in your server settings; works across all endpoints.'
@@ -738,7 +754,7 @@ class _ServerConnectFormState extends ConsumerState<_ServerConnectForm> {
           TextField(
             controller: _userCtrl,
             autofillHints: const [AutofillHints.username],
-            decoration: const InputDecoration(hintText: 'username'),
+            decoration: fieldDecoration('username'),
           ),
           SizedBox(height: fieldGap),
         ],
@@ -751,16 +767,17 @@ class _ServerConnectFormState extends ConsumerState<_ServerConnectForm> {
           controller: _credCtrl,
           obscureText: true,
           autofillHints: _useApiToken ? null : const [AutofillHints.password],
-          decoration: InputDecoration(
-            hintText: _useApiToken ? 'Paste API key' : '••••••••',
+          decoration: fieldDecoration(
+            _useApiToken ? 'Paste API key' : '••••••••',
           ),
           onSubmitted: (_) => _submitting ? null : _connect(),
         ),
         if (!_useApiToken) ...[
-          SizedBox(height: compact ? 4 : AppTokens.spaceSm),
+          SizedBox(height: compact ? 2 : AppTokens.spaceSm),
           SwitchListTile.adaptive(
             contentPadding: EdgeInsets.zero,
             dense: true,
+            visualDensity: compact ? VisualDensity.compact : null,
             title: Text(
               'Legacy u/p auth',
               style: TextStyle(color: c.text, fontSize: 12.5),
@@ -796,7 +813,7 @@ class _ServerConnectFormState extends ConsumerState<_ServerConnectForm> {
             ),
           ),
         ],
-        SizedBox(height: compact ? AppTokens.spaceMd : AppTokens.spaceXl),
+        SizedBox(height: compact ? 10 : AppTokens.spaceXl),
         FilledButton(
           onPressed: _submitting ? null : _connect,
           child: _submitting

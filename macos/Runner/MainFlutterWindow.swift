@@ -110,7 +110,7 @@ class MainFlutterWindow: NSWindow {
 }
 
 private final class MacAirPlayRoutePickerFactory: NSObject, FlutterPlatformViewFactory {
-  func createArgsCodec() -> (FlutterMessageCodec & NSObjectProtocol) {
+  func createArgsCodec() -> (FlutterMessageCodec & NSObjectProtocol)? {
     FlutterStandardMessageCodec.sharedInstance()
   }
 

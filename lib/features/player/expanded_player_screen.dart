@@ -2128,33 +2128,41 @@ class _InlineTransportControls extends ConsumerWidget {
                       },
                       icon: Icon(LucideIcons.skipBack, size: 25, color: c.text),
                     ),
-                    FilledButton(
-                      onPressed: () {
-                        AppHaptics.light();
-                        unawaited(ctrl.togglePlayPause());
-                      },
-                      style: FilledButton.styleFrom(
-                        backgroundColor: dynamicAccent,
-                        foregroundColor: onDynAccent,
-                        shape: const CircleBorder(),
-                        padding: EdgeInsets.zero,
-                        minimumSize: const Size(62, 62),
+                    Semantics(
+                      label: playing ? 'Pause' : 'Play',
+                      button: true,
+                      child: Tooltip(
+                        message: playing ? 'Pause' : 'Play',
+                        excludeFromSemantics: true,
+                        child: FilledButton(
+                          onPressed: () {
+                            AppHaptics.light();
+                            unawaited(ctrl.togglePlayPause());
+                          },
+                          style: FilledButton.styleFrom(
+                            backgroundColor: dynamicAccent,
+                            foregroundColor: onDynAccent,
+                            shape: const CircleBorder(),
+                            padding: EdgeInsets.zero,
+                            minimumSize: const Size(62, 62),
+                          ),
+                          child: buffering
+                              ? SizedBox(
+                                  width: 22,
+                                  height: 22,
+                                  child: CircularProgressIndicator(
+                                    strokeWidth: 2.5,
+                                    color: onDynAccent,
+                                  ),
+                                )
+                              : Icon(
+                                  playing
+                                      ? Icons.pause_rounded
+                                      : Icons.play_arrow_rounded,
+                                  size: 32,
+                                ),
+                        ),
                       ),
-                      child: buffering
-                          ? SizedBox(
-                              width: 22,
-                              height: 22,
-                              child: CircularProgressIndicator(
-                                strokeWidth: 2.5,
-                                color: onDynAccent,
-                              ),
-                            )
-                          : Icon(
-                              playing
-                                  ? Icons.pause_rounded
-                                  : Icons.play_arrow_rounded,
-                              size: 32,
-                            ),
                     ),
                     IconButton(
                       tooltip: 'Next',
@@ -2233,6 +2241,34 @@ class _InlineTransportControls extends ConsumerWidget {
   }
 }
 
+@visibleForTesting
+Color readableArtistAccentColor(
+  Color accent, {
+  required bool isLight,
+}) {
+  final hsl = HSLColor.fromColor(accent);
+  if (isLight) {
+    final targetLightness = math.min(hsl.lightness, 0.34);
+    var adjusted = hsl.withLightness(targetLightness).toColor();
+    if (adjusted.computeLuminance() > 0.16) {
+      adjusted = Color.lerp(adjusted, Colors.black, 0.35)!;
+    }
+    return adjusted;
+  }
+
+  var adjusted = accent;
+  if (hsl.lightness < 0.76) {
+    adjusted = hsl.withLightness(0.76).toColor();
+  }
+  if (adjusted.computeLuminance() < 0.52) {
+    adjusted = Color.lerp(adjusted, Colors.white, 0.45)!;
+  }
+  if (hsl.saturation < 0.28) {
+    adjusted = Color.lerp(adjusted, Colors.white, 0.55)!;
+  }
+  return adjusted;
+}
+
 class _TrackArtistAlbumLine extends StatefulWidget {
   const _TrackArtistAlbumLine({
     required this.track,
@@ -2271,6 +2307,10 @@ class _TrackArtistAlbumLineState extends State<_TrackArtistAlbumLine> {
     _clearRecognizers();
     final c = context.colors;
     final track = widget.track;
+    final artistLinkColor = readableArtistAccentColor(
+      widget.accentColor,
+      isLight: c.isLight,
+    );
     final sepStyle = TextStyle(
       color: c.text.withValues(alpha: 0.52),
       fontSize: 14.5,
@@ -2296,7 +2336,7 @@ class _TrackArtistAlbumLineState extends State<_TrackArtistAlbumLine> {
             text: a.name.isNotEmpty ? a.name : track.formattedArtist,
             style: TextStyle(
               color: canTap
-                  ? widget.accentColor
+                  ? artistLinkColor
                   : c.text.withValues(alpha: 0.80),
               fontSize: 15,
               fontWeight: FontWeight.w600,
@@ -4528,31 +4568,39 @@ class _DockedBottomTransportBar extends ConsumerWidget {
           icon: Icon(LucideIcons.skipBack, size: 22, color: c.text),
         ),
         SizedBox(width: tightCompact ? 2 : 6),
-        FilledButton(
-          onPressed: () {
-            AppHaptics.light();
-            unawaited(ctrl.togglePlayPause());
-          },
-          style: FilledButton.styleFrom(
-            backgroundColor: dynamicAccent,
-            foregroundColor: onDynAccent,
-            shape: const CircleBorder(),
-            padding: EdgeInsets.zero,
-            minimumSize: const Size(48, 48),
+        Semantics(
+          label: playing ? 'Pause' : 'Play',
+          button: true,
+          child: Tooltip(
+            message: playing ? 'Pause' : 'Play',
+            excludeFromSemantics: true,
+            child: FilledButton(
+              onPressed: () {
+                AppHaptics.light();
+                unawaited(ctrl.togglePlayPause());
+              },
+              style: FilledButton.styleFrom(
+                backgroundColor: dynamicAccent,
+                foregroundColor: onDynAccent,
+                shape: const CircleBorder(),
+                padding: EdgeInsets.zero,
+                minimumSize: const Size(48, 48),
+              ),
+              child: buffering
+                  ? SizedBox(
+                      width: 18,
+                      height: 18,
+                      child: CircularProgressIndicator(
+                        strokeWidth: 2.2,
+                        color: onDynAccent,
+                      ),
+                    )
+                  : Icon(
+                      playing ? Icons.pause_rounded : Icons.play_arrow_rounded,
+                      size: 26,
+                    ),
+            ),
           ),
-          child: buffering
-              ? SizedBox(
-                  width: 18,
-                  height: 18,
-                  child: CircularProgressIndicator(
-                    strokeWidth: 2.2,
-                    color: onDynAccent,
-                  ),
-                )
-              : Icon(
-                  playing ? Icons.pause_rounded : Icons.play_arrow_rounded,
-                  size: 26,
-                ),
         ),
         SizedBox(width: tightCompact ? 2 : 6),
         IconButton(

@@ -1,0 +1,684 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:audio_service/audio_service.dart' as asvc;
+import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
+import 'package:just_audio/just_audio.dart' as ja;
+import 'package:kikite/core/api/subsonic_client.dart';
+import 'package:kikite/core/api/subsonic_models.dart';
+import 'package:kikite/core/audio/mobile_audio_player_service.dart';
+import 'package:kikite/core/audio/playback_quality.dart';
+import 'package:kikite/core/audio/player_service.dart';
+import 'package:kikite/core/mobile/android_auto_service.dart';
+import 'package:kikite/core/sessions/session_sse_client_io.dart';
+import 'package:kikite/core/sessions/shared_session_controller.dart';
+import 'package:kikite/core/sessions/shared_session_models.dart';
+
+class _FakeAudioPlayer implements ja.AudioPlayer {
+  final StreamController<bool> playingCtrl = StreamController<bool>.broadcast();
+  final StreamController<Duration> positionCtrl =
+      StreamController<Duration>.broadcast();
+  final StreamController<Duration?> durationCtrl =
+      StreamController<Duration?>.broadcast();
+  final StreamController<Duration> bufferedPositionCtrl =
+      StreamController<Duration>.broadcast();
+  final StreamController<ja.ProcessingState> processingStateCtrl =
+      StreamController<ja.ProcessingState>.broadcast();
+  final StreamController<ja.PlaybackEvent> playbackEventCtrl =
+      StreamController<ja.PlaybackEvent>.broadcast();
+  final StreamController<int?> currentIndexCtrl =
+      StreamController<int?>.broadcast();
+  final StreamController<ja.PlayerState> playerStateCtrl =
+      StreamController<ja.PlayerState>.broadcast();
+  final StreamController<ja.IcyMetadata?> icyMetadataCtrl =
+      StreamController<ja.IcyMetadata?>.broadcast();
+
+  bool _playing = false;
+  ja.ProcessingState _processingState = ja.ProcessingState.ready;
+  Duration _position = Duration.zero;
+  final Duration _bufferedPosition = Duration.zero;
+  double _speed = 1.0;
+  double _volume = 1.0;
+  int? _currentIndex = 0;
+  List<ja.IndexedAudioSource> _sequence = const [];
+  ja.PlaybackEvent _playbackEvent = ja.PlaybackEvent(currentIndex: 0);
+
+  void setSequence(
+    List<ja.IndexedAudioSource> sources, {
+    int? currentIndex = 0,
+  }) {
+    _sequence = sources;
+    _currentIndex = currentIndex;
+    _playbackEvent = ja.PlaybackEvent(currentIndex: currentIndex);
+  }
+
+  void emitPlaying(bool value) {
+    _playing = value;
+    playingCtrl.add(value);
+  }
+
+  void emitPlaybackEvent(ja.PlaybackEvent event) {
+    _playbackEvent = event;
+    _currentIndex = event.currentIndex;
+    playbackEventCtrl.add(event);
+  }
+
+  void emitCurrentIndex(int? index) {
+    _currentIndex = index;
+    _playbackEvent = ja.PlaybackEvent(currentIndex: index);
+    currentIndexCtrl.add(index);
+  }
+
+  @override
+  bool get playing => _playing;
+
+  @override
+  ja.ProcessingState get processingState => _processingState;
+
+  @override
+  Duration get position => _position;
+
+  @override
+  Duration get bufferedPosition => _bufferedPosition;
+
+  @override
+  double get speed => _speed;
+
+  @override
+  double get volume => _volume;
+
+  @override
+  int? get currentIndex => _currentIndex;
+
+  @override
+  List<ja.IndexedAudioSource> get sequence => _sequence;
+
+  @override
+  List<ja.AudioSource> get audioSources => _sequence;
+
+  @override
+  ja.SequenceState get sequenceState => ja.SequenceState(
+    sequence: _sequence,
+    currentIndex: _currentIndex,
+    shuffleIndices: List<int>.generate(_sequence.length, (i) => i),
+    shuffleModeEnabled: false,
+    loopMode: ja.LoopMode.off,
+  );
+
+  @override
+  ja.PlaybackEvent get playbackEvent => _playbackEvent;
+
+  @override
+  Stream<bool> get playingStream => playingCtrl.stream;
+
+  @override
+  Stream<Duration> get positionStream => positionCtrl.stream;
+
+  @override
+  Stream<Duration?> get durationStream => durationCtrl.stream;
+
+  @override
+  Stream<Duration> get bufferedPositionStream => bufferedPositionCtrl.stream;
+
+  @override
+  Stream<ja.ProcessingState> get processingStateStream =>
+      processingStateCtrl.stream;
+
+  @override
+  Stream<ja.PlaybackEvent> get playbackEventStream => playbackEventCtrl.stream;
+
+  @override
+  Stream<int?> get currentIndexStream => currentIndexCtrl.stream;
+
+  @override
+  Stream<ja.PlayerState> get playerStateStream => playerStateCtrl.stream;
+
+  @override
+  Stream<ja.IcyMetadata?> get icyMetadataStream => icyMetadataCtrl.stream;
+
+  @override
+  Future<void> pause() async {
+    emitPlaying(false);
+    emitPlaybackEvent(ja.PlaybackEvent(currentIndex: _currentIndex));
+    emitCurrentIndex(_currentIndex);
+  }
+
+  @override
+  Future<void> play() async {
+    emitPlaying(true);
+    emitPlaybackEvent(ja.PlaybackEvent(currentIndex: _currentIndex));
+  }
+
+  @override
+  Future<void> stop() async {
+    _playing = false;
+    _processingState = ja.ProcessingState.idle;
+  }
+
+  @override
+  Future<void> setVolume(double volume) async {
+    _volume = volume;
+  }
+
+  @override
+  Future<void> setSpeed(double speed) async {
+    _speed = speed;
+  }
+
+  @override
+  Future<Duration?> setAudioSources(
+    List<ja.AudioSource> audioSources, {
+    bool preload = true,
+    int? initialIndex,
+    Duration? initialPosition,
+    ja.ShuffleOrder? shuffleOrder,
+  }) async {
+    setSequence(
+      audioSources.whereType<ja.IndexedAudioSource>().toList(growable: false),
+      currentIndex: initialIndex ?? 0,
+    );
+    _position = initialPosition ?? Duration.zero;
+    emitCurrentIndex(_currentIndex);
+    return const Duration(seconds: 180);
+  }
+
+  @override
+  Future<void> clearAudioSources() async {
+    setSequence(const [], currentIndex: null);
+  }
+
+  @override
+  Future<void> dispose() async {
+    await playingCtrl.close();
+    await positionCtrl.close();
+    await durationCtrl.close();
+    await bufferedPositionCtrl.close();
+    await processingStateCtrl.close();
+    await playbackEventCtrl.close();
+    await currentIndexCtrl.close();
+    await playerStateCtrl.close();
+    await icyMetadataCtrl.close();
+  }
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
+class _DummyBrowseDelegate implements AndroidAutoBrowseDelegate {
+  @override
+  Future<List<asvc.MediaItem>> getChildren(
+    String parentMediaId, [
+    Map<String, dynamic>? options,
+  ]) async => const [];
+
+  @override
+  Future<asvc.MediaItem?> getMediaItem(String mediaId) async => null;
+
+  @override
+  Future<void> handleCustomAction(
+    String name, [
+    Map<String, dynamic>? extras,
+  ]) async {}
+
+  @override
+  Future<void> playFromMediaId(
+    String mediaId, [
+    Map<String, dynamic>? extras,
+  ]) async {}
+
+  @override
+  Future<void> playFromSearch(
+    String query, [
+    Map<String, dynamic>? extras,
+  ]) async {}
+
+  @override
+  Future<List<asvc.MediaItem>> search(
+    String query, [
+    Map<String, dynamic>? extras,
+  ]) async => const [];
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
+class _RealHttpOverrides extends HttpOverrides {}
+
+class _FailingOnCancelHttpClient extends http.BaseClient {
+  _FailingOnCancelHttpClient(this.errorOnCancel);
+
+  final Object errorOnCancel;
+  late StreamController<List<int>> _bodyCtrl;
+  bool closed = false;
+
+  @override
+  Future<http.StreamedResponse> send(http.BaseRequest request) async {
+    _bodyCtrl = StreamController<List<int>>(
+      onCancel: () {
+        throw errorOnCancel;
+      },
+    );
+    _bodyCtrl.add(utf8.encode('event: ping\ndata: {"serverNowMs":1000}\n\n'));
+    return http.StreamedResponse(_bodyCtrl.stream, 200);
+  }
+
+  @override
+  void close() {
+    closed = true;
+    if (!_bodyCtrl.isClosed) {
+      if (_bodyCtrl.hasListener) {
+        _bodyCtrl.addError(errorOnCancel);
+      }
+      unawaited(_bodyCtrl.close());
+    }
+  }
+}
+
+asvc.MediaControl? _favoriteControl(asvc.PlaybackState state) {
+  for (final c in state.controls) {
+    if (c.customAction?.name == AndroidAutoCustomActions.toggleFavorite) {
+      return c;
+    }
+  }
+  return null;
+}
+
+void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+
+  group('Android MediaSession Favorite custom action stability', () {
+    test(
+      'keeps Unfavorite custom action after Pause even when engine emits stale tag',
+      () async {
+        final fakePlayer = _FakeAudioPlayer();
+        final handler = KikiteMobileAudioHandler(player: fakePlayer);
+        addTearDown(() => handler.shutdown());
+        handler.setBrowseDelegate(_DummyBrowseDelegate());
+
+        final staleTag0 = const asvc.MediaItem(
+          id: 'track-1',
+          title: 'Song One',
+          artist: 'Artist A',
+          extras: {'uid': 'uid-1', 'starred': false},
+        );
+        final source0 = ja.AudioSource.uri(
+          Uri.parse('https://example.com/t1.flac'),
+          tag: staleTag0,
+        );
+        fakePlayer.setSequence([source0], currentIndex: 0);
+        handler.setActiveMediaItem(staleTag0);
+        fakePlayer.emitPlaying(true);
+        fakePlayer.emitCurrentIndex(0);
+        await Future<void>.delayed(Duration.zero);
+
+        expect(
+          _favoriteControl(handler.playbackState.value)?.label,
+          'Favorite',
+        );
+
+        // User taps Heart -> MediaSession switches to Unfavorite.
+        handler.setTrackStarredOverride('track-1', true);
+        expect(
+          _favoriteControl(handler.playbackState.value)?.label,
+          'Unfavorite',
+        );
+
+        // User taps Pause -> engine emits playing=false, playbackEvent, and
+        // redundant currentIndex=0 referencing the stale AudioSource.tag.
+        await fakePlayer.pause();
+        await Future<void>.delayed(Duration.zero);
+
+        expect(handler.playbackState.value.playing, isFalse);
+        expect(
+          _favoriteControl(handler.playbackState.value)?.label,
+          'Unfavorite',
+        );
+
+        // Even if setActiveMediaItem is invoked directly from an engine tag
+        // for the same item, starred state must not revert.
+        handler.setActiveMediaItem(staleTag0, fromEngineTag: true);
+        expect(
+          _favoriteControl(handler.playbackState.value)?.label,
+          'Unfavorite',
+        );
+      },
+    );
+
+    test(
+      'preserves updated starred state when skipping away and back to a track',
+      () async {
+        final fakePlayer = _FakeAudioPlayer();
+        final handler = KikiteMobileAudioHandler(player: fakePlayer);
+        addTearDown(() => handler.shutdown());
+        handler.setBrowseDelegate(_DummyBrowseDelegate());
+
+        final tag0 = const asvc.MediaItem(
+          id: 'track-1',
+          title: 'Song One',
+          extras: {'uid': 'uid-1', 'starred': false},
+        );
+        final tag1 = const asvc.MediaItem(
+          id: 'track-2',
+          title: 'Song Two',
+          extras: {'uid': 'uid-2', 'starred': false},
+        );
+        fakePlayer.setSequence([
+          ja.AudioSource.uri(
+            Uri.parse('https://example.com/t1.flac'),
+            tag: tag0,
+          ),
+          ja.AudioSource.uri(
+            Uri.parse('https://example.com/t2.flac'),
+            tag: tag1,
+          ),
+        ], currentIndex: 0);
+
+        handler.setActiveMediaItem(tag0);
+        fakePlayer.emitCurrentIndex(0);
+        await Future<void>.delayed(Duration.zero);
+
+        // Star track-1, skip to track-2, then skip back to track-1.
+        handler.setTrackStarredOverride('track-1', true);
+        expect(
+          _favoriteControl(handler.playbackState.value)?.label,
+          'Unfavorite',
+        );
+
+        fakePlayer.emitCurrentIndex(1);
+        await Future<void>.delayed(Duration.zero);
+        expect(
+          _favoriteControl(handler.playbackState.value)?.label,
+          'Favorite',
+        );
+
+        fakePlayer.emitCurrentIndex(0);
+        await Future<void>.delayed(Duration.zero);
+        expect(
+          _favoriteControl(handler.playbackState.value)?.label,
+          'Unfavorite',
+        );
+      },
+    );
+  });
+
+  group('Engine index transition & MediaSession deduplication', () {
+    test(
+      'deduplicates repeated (index, uid) emissions and resets on stop/openPlaylist',
+      () async {
+        final fakePlayer = _FakeAudioPlayer();
+        final handler = KikiteMobileAudioHandler(player: fakePlayer);
+        final service = MobileAudioPlayerService(
+          getActiveServer: () => null,
+          handler: handler,
+        );
+        addTearDown(() async {
+          await service.dispose();
+          await handler.shutdown();
+        });
+
+        final emittedIndexEvents = <EngineIndexEvent>[];
+        final emittedMediaItems = <asvc.MediaItem?>[];
+        final idxSub = handler.indexStream.listen(emittedIndexEvents.add);
+        final mediaSub = handler.mediaItem.listen(emittedMediaItems.add);
+        addTearDown(() async {
+          await idxSub.cancel();
+          await mediaSub.cancel();
+        });
+
+        final tag0 = const asvc.MediaItem(
+          id: 'track-1',
+          title: 'Song One',
+          extras: {'uid': 'uid-1', 'starred': false},
+        );
+        final tag1 = const asvc.MediaItem(
+          id: 'track-2',
+          title: 'Song Two',
+          extras: {'uid': 'uid-2', 'starred': false},
+        );
+        fakePlayer.setSequence([
+          ja.AudioSource.uri(
+            Uri.parse('https://example.com/t1.flac'),
+            tag: tag0,
+          ),
+          ja.AudioSource.uri(
+            Uri.parse('https://example.com/t2.flac'),
+            tag: tag1,
+          ),
+        ], currentIndex: 0);
+
+        await Future<void>.delayed(Duration.zero);
+        emittedMediaItems.clear();
+        for (var i = 0; i < 10; i++) {
+          fakePlayer.emitCurrentIndex(0);
+        }
+        await Future<void>.delayed(Duration.zero);
+
+        expect(emittedIndexEvents, hasLength(1));
+        expect(emittedIndexEvents.single.index, 0);
+        expect(emittedIndexEvents.single.uid, 'uid-1');
+        expect(emittedMediaItems.whereType<asvc.MediaItem>(), hasLength(1));
+
+        // Transitioning to a different (index, uid) emits normally.
+        fakePlayer.emitCurrentIndex(1);
+        fakePlayer.emitCurrentIndex(1);
+        await Future<void>.delayed(Duration.zero);
+
+        expect(emittedIndexEvents, hasLength(2));
+        expect(emittedIndexEvents.last.index, 1);
+        expect(emittedIndexEvents.last.uid, 'uid-2');
+        expect(emittedMediaItems.whereType<asvc.MediaItem>(), hasLength(2));
+
+        // stop() resets deduplication so the same (index, uid) can emit again.
+        await service.stop();
+        fakePlayer.emitCurrentIndex(1);
+        await Future<void>.delayed(Duration.zero);
+
+        expect(emittedIndexEvents, hasLength(3));
+        expect(emittedIndexEvents.last.index, 1);
+        expect(emittedIndexEvents.last.uid, 'uid-2');
+
+        // openPlaylist with empty queue resets tracking, and opening a new
+        // playlist emits once without duplicating mediaItem updates.
+        await service.openPlaylist(const []);
+        const newTrack = Track(id: 'track-new', title: 'New Track');
+        await service.openPlaylist([
+          PlaybackTrackSource(
+            uid: 'uid-new',
+            track: newTrack,
+            uri: 'https://example.com/new.flac',
+            quality: resolveEffectiveQuality(AudioQualityPreset.max, newTrack),
+          ),
+        ], play: false);
+        for (var i = 0; i < 5; i++) {
+          fakePlayer.emitCurrentIndex(0);
+        }
+        await Future<void>.delayed(Duration.zero);
+
+        expect(emittedIndexEvents.last.index, 0);
+        expect(emittedIndexEvents.last.uid, 'uid-new');
+        expect(
+          emittedIndexEvents.where((e) => e.uid == 'uid-new'),
+          hasLength(1),
+        );
+      },
+    );
+  });
+
+  group('SSE disconnect cleanup error handling', () {
+    test(
+      'openSessionSseStream closes live HTTP SSE connection without unhandled zone errors',
+      () async {
+        await HttpOverrides.runWithHttpOverrides(() async {
+          final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+          server.listen((req) {
+            req.response.statusCode = HttpStatus.ok;
+            req.response.bufferOutput = false;
+            req.response.headers.set(
+              HttpHeaders.contentTypeHeader,
+              'text/event-stream',
+            );
+            req.response.write('event: ping\ndata: {"serverNowMs":12345}\n\n');
+            unawaited(req.response.flush());
+          });
+          addTearDown(() async {
+            await server.close(force: true);
+          });
+
+          final uncaught = <Object>[];
+          final done = Completer<void>();
+          unawaited(
+            runZonedGuarded(
+              () async {
+                try {
+                  final uri = Uri.parse(
+                    'http://${server.address.address}:${server.port}/events',
+                  );
+                  final gotEvent = Completer<SessionSseEvent>();
+                  final sub = openSessionSseStream(uri).listen(
+                    (event) {
+                      if (!gotEvent.isCompleted) gotEvent.complete(event);
+                    },
+                    onError: (Object err, StackTrace st) {
+                      if (!gotEvent.isCompleted) {
+                        gotEvent.completeError(err, st);
+                      }
+                    },
+                  );
+
+                  final first = await gotEvent.future.timeout(
+                    const Duration(seconds: 5),
+                  );
+                  expect(first.type, SessionSseEventType.ping);
+
+                  // Cancel while the server is still holding the chunked SSE stream open.
+                  await sub.cancel();
+                  await Future<void>.delayed(const Duration(milliseconds: 50));
+                  if (!done.isCompleted) done.complete();
+                } catch (e, st) {
+                  if (!done.isCompleted) done.completeError(e, st);
+                }
+              },
+              (error, stack) {
+                uncaught.add(error);
+              },
+            ),
+          );
+          await done.future;
+
+          expect(uncaught, isEmpty);
+        }, _RealHttpOverrides());
+      },
+    );
+
+    test(
+      'openSessionSseStream swallows ClientException/HttpException/SocketException during cancel',
+      () async {
+        for (final err in <Object>[
+          http.ClientException('Connection closed while receiving data'),
+          const HttpException('Connection closed'),
+          const SocketException('Broken pipe'),
+        ]) {
+          final uncaught = <Object>[];
+          await runZonedGuarded(
+            () async {
+              final client = _FailingOnCancelHttpClient(err);
+              final gotEvent = Completer<SessionSseEvent>();
+              final sub = openSessionSseStream(
+                Uri.parse('https://example.com/events'),
+                httpClient: client,
+              ).listen((event) {
+                if (!gotEvent.isCompleted) gotEvent.complete(event);
+              });
+
+              await gotEvent.future.timeout(const Duration(seconds: 2));
+              await sub.cancel();
+              client.close();
+              await Future<void>.delayed(const Duration(milliseconds: 20));
+            },
+            (error, stack) {
+              uncaught.add(error);
+            },
+          );
+          expect(uncaught, isEmpty, reason: 'Failed for $err');
+        }
+      },
+    );
+
+    test(
+      'SharedSessionController._disconnectSse swallows cancel errors cleanly',
+      () async {
+        final uncaught = <Object>[];
+        await runZonedGuarded(
+          () async {
+            final sseCtrl = StreamController<SessionSseEvent>(
+              onCancel: () {
+                throw http.ClientException(
+                  'Connection closed while receiving data',
+                );
+              },
+            );
+            addTearDown(() => sseCtrl.close());
+            final server = const ServerConfig(
+              id: 'srv-1',
+              name: 'Onzoku',
+              baseUrl: 'https://example.com',
+              authMode: AuthMode.apiKey,
+              username: 'alice',
+              credential: 'key',
+              isActive: true,
+              serverType: 'onzoku',
+              extensions: [
+                OpenSubsonicExtension(name: 'sharedSessions', versions: [1]),
+              ],
+            );
+            final client = SubsonicClient(server);
+            final ctrl = SharedSessionController(
+              getServer: () => server,
+              getClient: () => client,
+              isOnline: () => true,
+              getAudioOutputs: () => const [],
+              getActiveOutputId: () => 'auto',
+              deviceId: 'dev-1',
+              deviceName: 'Pixel',
+              openEvents: (_, _, _) => sseCtrl.stream,
+            );
+
+            // Seed a session via handleSseEvent and trigger reconnect/disconnect.
+            await ctrl.handleSseEvent(
+              SessionSseEvent(
+                type: SessionSseEventType.snapshot,
+                serverNowMs: 1000,
+                session: SharedSession.fromJson({
+                  'id': 'sess-1',
+                  'name': 'Room',
+                  'ownerUsername': 'alice',
+                  'joinCode': 'ABC123',
+                  'revision': 1,
+                  'queue': ['t1'],
+                  'currentIndex': 0,
+                  'playing': true,
+                  'positionMs': 0,
+                  'positionUpdatedAtMs': 1000,
+                  'devices': const [],
+                }),
+              ),
+            );
+            ctrl.ensureConnected(forceReconnect: true);
+            await Future<void>.delayed(Duration.zero);
+
+            // Disposing calls _disconnectSse -> _sseSub.cancel() which throws ClientException.
+            ctrl.dispose();
+            await Future<void>.delayed(const Duration(milliseconds: 20));
+          },
+          (error, stack) {
+            uncaught.add(error);
+          },
+        );
+
+        expect(uncaught, isEmpty);
+      },
+    );
+  });
+}

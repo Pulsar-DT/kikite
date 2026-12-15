@@ -132,6 +132,7 @@ class SubsonicClient {
     String endpoint, {
     Map<String, String> params = const {},
     Map<String, List<String>> multiParams = const {},
+    bool logApiErrors = true,
   }) async {
     final baseUri = _parseBaseUri(server.baseUrl);
     final cleanEndpoint = endpoint.endsWith('.view')
@@ -147,7 +148,14 @@ class SubsonicClient {
     if (usePost) {
       final postUri = baseUri.replace(path: '${baseUri.path}/rest/$cleanEndpoint');
       final formBody = _encodeQuery(authParams, multiParams);
-      return _performPost(_http, postUri, formBody, timeout, logger: logger);
+      return _performPost(
+        _http,
+        postUri,
+        formBody,
+        timeout,
+        logger: logger,
+        logApiErrors: logApiErrors,
+      );
     }
 
     final uri = multiParams.isEmpty
@@ -160,7 +168,13 @@ class SubsonicClient {
             query: _encodeQuery(authParams, multiParams),
           );
 
-    return _performGet(_http, uri, timeout, logger: logger);
+    return _performGet(
+      _http,
+      uri,
+      timeout,
+      logger: logger,
+      logApiErrors: logApiErrors,
+    );
   }
 
   /// Calls an unauthenticated public Subsonic/Onzoku endpoint (e.g. `getShare.view`).
@@ -438,11 +452,13 @@ class SubsonicClient {
     Uri uri,
     Duration timeout, {
     AppLogger? logger,
+    bool logApiErrors = true,
   }) => _sendRequest(
     () => client.get(uri).timeout(timeout),
     uri: uri,
     method: 'GET',
     logger: logger,
+    logApiErrors: logApiErrors,
   );
 
   static Future<Map<String, dynamic>> _performPost(
@@ -451,6 +467,7 @@ class SubsonicClient {
     String formBody,
     Duration timeout, {
     AppLogger? logger,
+    bool logApiErrors = true,
   }) => _sendRequest(
     () => client
         .post(
@@ -462,6 +479,7 @@ class SubsonicClient {
     uri: uri,
     method: 'POST',
     logger: logger,
+    logApiErrors: logApiErrors,
   );
 
   static Future<Map<String, dynamic>> _sendRequest(
@@ -469,6 +487,7 @@ class SubsonicClient {
     required Uri uri,
     required String method,
     AppLogger? logger,
+    bool logApiErrors = true,
   }) async {
     final sw = Stopwatch()..start();
     http.Response resp;
@@ -568,14 +587,16 @@ class SubsonicClient {
       final msg =
           errObj?['message']?.toString() ?? 'Unknown OpenSubsonic error';
       final err = SubsonicException(code: code, message: msg);
-      if (err.isAuthError || err.isPermissionError) {
-        logger?.error(
-          '[api] Auth/permission error ($code) on $method ${AppLogger.redactUri(uri)}: $msg',
-        );
-      } else {
-        logger?.warn(
-          '[api] API error ($code) on $method ${AppLogger.redactUri(uri)}: $msg',
-        );
+      if (logApiErrors) {
+        if (err.isAuthError || err.isPermissionError) {
+          logger?.error(
+            '[api] Auth/permission error ($code) on $method ${AppLogger.redactUri(uri)}: $msg',
+          );
+        } else {
+          logger?.warn(
+            '[api] API error ($code) on $method ${AppLogger.redactUri(uri)}: $msg',
+          );
+        }
       }
       throw err;
     }
@@ -1120,7 +1141,7 @@ class SubsonicClient {
   /// Feature-detects whether the server exposes `upload.view`.
   Future<bool> supportsUpload() async {
     try {
-      await call('upload');
+      await call('upload', logApiErrors: false);
       return true;
     } on SubsonicException catch (e) {
       if (e.isNetworkError) rethrow;
