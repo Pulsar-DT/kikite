@@ -35,14 +35,14 @@
 
 Pre-built installers and packages are published automatically on **[GitHub Releases](https://github.com/Pulsar-DT/kikite/releases)**:
 
-| Platform | Package Format | Notes |
+| Platform | Direct Download (Latest Release) | Notes |
 |---|---|---|
-| **Windows** | `-setup.exe` / `.zip` | Inno Setup installer & portable archive |
-| **macOS** | `.dmg` | Apple Silicon native app bundle |
-| **Linux** | `.AppImage` / `.tar.gz` | `x86_64` & `ARM64` (Wayland & X11 + `.desktop` deep-link installer) |
-| **Android** | `.apk` (`arm64` / `armv7`) | Android Auto, Chromecast, Foldables & Shizuku/PackageInstaller self-updater |
-| **iOS** | `.ipa` | Apple CarPlay & Siri voice playback |
-| **Web** | Static SPA / Docker | Also **bundled out of the box** in [`ghcr.io/pulsar-dt/onzoku`](https://github.com/Pulsar-DT/onzoku) |
+| **Windows** | [`.exe` Installer](https://github.com/Pulsar-DT/kikite/releases/latest/download/kikite-windows-x64-setup.exe) · [`.zip` Portable](https://github.com/Pulsar-DT/kikite/releases/latest/download/kikite-windows-x64.zip) | x64 Inno Setup installer & portable archive |
+| **macOS** | [`.dmg`](https://github.com/Pulsar-DT/kikite/releases/latest/download/kikite-macos.dmg) · [`.zip`](https://github.com/Pulsar-DT/kikite/releases/latest/download/kikite-macos.zip) | Apple Silicon native app bundle |
+| **Linux** | [`x64 .AppImage`](https://github.com/Pulsar-DT/kikite/releases/latest/download/kikite-linux-x64.AppImage) · [`x64 .tar.gz`](https://github.com/Pulsar-DT/kikite/releases/latest/download/kikite-linux-x64.tar.gz) · [`ARM64 .AppImage`](https://github.com/Pulsar-DT/kikite/releases/latest/download/kikite-linux-arm64.AppImage) · [`ARM64 .tar.gz`](https://github.com/Pulsar-DT/kikite/releases/latest/download/kikite-linux-arm64.tar.gz) | Wayland & X11 + `.desktop` deep-link installer |
+| **Android** | [`arm64 .apk`](https://github.com/Pulsar-DT/kikite/releases/latest/download/kikite-android-arm64.apk) · [`armv7 .apk`](https://github.com/Pulsar-DT/kikite/releases/latest/download/kikite-android-armv7.apk) | Android Auto, Chromecast, Foldables & Shizuku/PackageInstaller self-updater |
+| **iOS** | [`.ipa` (Unsigned)](https://github.com/Pulsar-DT/kikite/releases/latest/download/kikite-ios-unsigned.ipa) | Apple CarPlay & Siri voice playback |
+| **Web** | [`.tar.gz` Static SPA](https://github.com/Pulsar-DT/kikite/releases/latest/download/kikite-web.tar.gz) · [`ghcr.io/pulsar-dt/kikite`](https://github.com/Pulsar-DT/kikite/pkgs/container/kikite) | Also **bundled out of the box** in [`ghcr.io/pulsar-dt/onzoku`](https://github.com/Pulsar-DT/onzoku) |
 
 Works with **any OpenSubsonic / Subsonic server** ([Onzoku](https://github.com/Pulsar-DT/onzoku), Navidrome, Gonic, Subsonic) — or join a friend's Onzoku Listen-Along directly with **zero server setup** using [Temporary Guest Mode](docs/listen-along-and-discord-rpc.md).
 
