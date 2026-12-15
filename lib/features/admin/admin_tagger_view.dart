@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:go_router/go_router.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -7,19 +8,17 @@ import '../../core/api/subsonic_client.dart';
 import '../../core/theme/tokens.dart';
 import 'admin_widgets.dart';
 
-/// Admin tab for Onzoku's Beets Tagger: backend status, settings, and visual review queue.
+/// Admin tab for Onzoku's Beets Tagger: server-wide backend status and configuration.
 class AdminTaggerTab extends StatefulWidget {
   const AdminTaggerTab({
     super.key,
     required this.client,
     required this.status,
-    required this.queue,
     required this.onRefresh,
   });
 
   final SubsonicClient client;
   final TaggerStatus? status;
-  final List<TaggerQueueItem> queue;
   final Future<void> Function() onRefresh;
 
   @override
@@ -34,8 +33,6 @@ class _AdminTaggerTabState extends State<AdminTaggerTab> {
   bool _installingAction = false;
   bool _previewing = false;
   List<String> _previewSamples = const [];
-  final Set<String> _busyItems = <String>{};
-  final Map<String, String> _selectedCandidates = <String, String>{};
   String? _actionError;
   Timer? _installPollTimer;
 
@@ -177,59 +174,6 @@ class _AdminTaggerTabState extends State<AdminTaggerTab> {
       if (mounted) setState(() => _actionError = '$e');
     } finally {
       if (mounted) setState(() => _previewing = false);
-    }
-  }
-
-  Future<void> _applyItem(TaggerQueueItem item, TaggerCandidate? cand) async {
-    setState(() {
-      _busyItems.add(item.id);
-      _actionError = null;
-    });
-    try {
-      await widget.client.applyTagger(
-        queueId: item.id,
-        candidateId: cand?.id,
-      );
-      await widget.onRefresh();
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('Tags applied successfully')),
-        );
-      }
-    } catch (e) {
-      if (mounted) setState(() => _actionError = '$e');
-    } finally {
-      if (mounted) setState(() => _busyItems.remove(item.id));
-    }
-  }
-
-  Future<void> _skipItem(TaggerQueueItem item) async {
-    setState(() {
-      _busyItems.add(item.id);
-      _actionError = null;
-    });
-    try {
-      await widget.client.skipTagger(item.id);
-      await widget.onRefresh();
-    } catch (e) {
-      if (mounted) setState(() => _actionError = '$e');
-    } finally {
-      if (mounted) setState(() => _busyItems.remove(item.id));
-    }
-  }
-
-  Future<void> _deleteItem(TaggerQueueItem item) async {
-    setState(() {
-      _busyItems.add(item.id);
-      _actionError = null;
-    });
-    try {
-      await widget.client.deleteTaggerQueueItem(item.id);
-      await widget.onRefresh();
-    } catch (e) {
-      if (mounted) setState(() => _actionError = '$e');
-    } finally {
-      if (mounted) setState(() => _busyItems.remove(item.id));
     }
   }
 
@@ -476,345 +420,33 @@ class _AdminTaggerTabState extends State<AdminTaggerTab> {
         ),
         const SizedBox(height: AppTokens.spaceLg),
         AdminSectionCard(
-          title: 'Review Queue (${widget.queue.length})',
-          trailing: TextButton.icon(
-            onPressed: () => unawaited(widget.onRefresh()),
-            icon: const Icon(LucideIcons.refreshCw, size: 14),
-            label: const Text('Refresh'),
-          ),
-          child: widget.queue.isEmpty
-              ? Padding(
-                  padding: const EdgeInsets.symmetric(vertical: 20),
-                  child: Center(
-                    child: Text(
-                      'No items in the tagger queue.',
-                      style: TextStyle(color: c.dim, fontSize: 13),
-                    ),
-                  ),
-                )
-              : Column(
-                  children: [
-                    for (var i = 0; i < widget.queue.length; i++) ...[
-                      if (i > 0) const SizedBox(height: AppTokens.spaceMd),
-                      _buildQueueCard(context, widget.queue[i]),
-                    ],
-                  ],
-                ),
-        ),
-      ],
-    );
-  }
-
-  Widget _buildQueueCard(BuildContext context, TaggerQueueItem item) {
-    final c = context.colors;
-    final busy = _busyItems.contains(item.id);
-    final selectedId =
-        _selectedCandidates[item.id] ?? item.bestCandidate?.id ?? '';
-    TaggerCandidate? activeCandidate;
-    for (final cand in item.candidates) {
-      if (cand.id == selectedId) {
-        activeCandidate = cand;
-        break;
-      }
-    }
-    activeCandidate ??= item.bestCandidate;
-
-    final statusColor = switch (item.status) {
-      'applied' => c.ok,
-      'pending_review' => c.warn,
-      'error' => c.err,
-      _ => c.dim,
-    };
-
-    final titleLabel = item.sourceDir.isNotEmpty
-        ? item.sourceDir.split('/').where((s) => s.isNotEmpty).lastOrNull ??
-              item.sourceDir
-        : (item.files.isNotEmpty
-              ? item.files.first.split('/').last
-              : item.id);
-
-    return Container(
-      padding: const EdgeInsets.all(AppTokens.spaceMd),
-      decoration: BoxDecoration(
-        color: c.bg,
-        borderRadius: BorderRadius.circular(AppTokens.radiusMd),
-        border: Border.all(color: c.line),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Row(
+          title: 'Library Tagging & Review Queue',
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.center,
             children: [
+              Icon(LucideIcons.tags, size: 18, color: c.accent),
+              const SizedBox(width: 12),
               Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      titleLabel,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        color: c.text,
-                        fontSize: 14,
-                        fontWeight: FontWeight.w700,
-                      ),
-                    ),
-                    const SizedBox(height: 2),
-                    Text(
-                      '${item.files.length} ${item.files.length == 1 ? 'file' : 'files'}',
-                      style: TextStyle(color: c.dim, fontSize: 12),
-                    ),
-                  ],
-                ),
-              ),
-              const SizedBox(width: 8),
-              _StatusBadge(
-                label: item.status.replaceAll('_', ' ').toUpperCase(),
-                color: statusColor,
-              ),
-            ],
-          ),
-          if (item.error.isNotEmpty) ...[
-            const SizedBox(height: AppTokens.spaceSm),
-            Text(
-              item.error,
-              style: TextStyle(color: c.err, fontSize: 12),
-            ),
-          ],
-          if (item.candidates.length > 1) ...[
-            const SizedBox(height: AppTokens.spaceSm),
-            SingleChildScrollView(
-              scrollDirection: Axis.horizontal,
-              child: Row(
-                children: [
-                  for (var idx = 0; idx < item.candidates.length; idx++) ...[
-                    if (idx > 0) const SizedBox(width: 6),
-                    ChoiceChip(
-                      label: Text(
-                        '${item.candidates[idx].album.isNotEmpty ? item.candidates[idx].album : 'Match ${idx + 1}'} (${item.candidates[idx].confidencePercent}%)',
-                      ),
-                      selected: activeCandidate?.id == item.candidates[idx].id,
-                      onSelected: (_) => setState(
-                        () => _selectedCandidates[item.id] =
-                            item.candidates[idx].id,
-                      ),
-                    ),
-                  ],
-                ],
-              ),
-            ),
-          ],
-          if (activeCandidate != null) ...[
-            const SizedBox(height: AppTokens.spaceMd),
-            _CandidateSummaryCard(candidate: activeCandidate),
-          ],
-          const SizedBox(height: AppTokens.spaceMd),
-          Wrap(
-            spacing: 8,
-            runSpacing: 8,
-            alignment: WrapAlignment.end,
-            children: [
-              TextButton.icon(
-                onPressed: busy ? null : () => _deleteItem(item),
-                icon: Icon(LucideIcons.trash2, size: 14, color: c.err),
-                label: Text('Delete', style: TextStyle(color: c.err)),
-              ),
-              if (item.status == 'pending_review') ...[
-                OutlinedButton.icon(
-                  onPressed: busy ? null : () => _skipItem(item),
-                  icon: const Icon(LucideIcons.skipForward, size: 14),
-                  label: const Text('Skip'),
-                ),
-                FilledButton.icon(
-                  onPressed: busy || activeCandidate == null
-                      ? null
-                      : () => _applyItem(item, activeCandidate),
-                  icon: busy
-                      ? const SizedBox(
-                          width: 14,
-                          height: 14,
-                          child: CircularProgressIndicator(strokeWidth: 2),
-                        )
-                      : const Icon(LucideIcons.check, size: 15),
-                  label: const Text('Apply'),
-                ),
-              ],
-            ],
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-class _CandidateSummaryCard extends StatelessWidget {
-  const _CandidateSummaryCard({required this.candidate});
-
-  final TaggerCandidate candidate;
-
-  @override
-  Widget build(BuildContext context) {
-    final c = context.colors;
-    final pct = candidate.confidencePercent;
-    final confColor = pct >= 90
-        ? c.ok
-        : (pct >= 70 ? c.warn : c.err);
-
-    final metaParts = <String>[
-      if (candidate.year > 0) '${candidate.year}',
-      if (candidate.country.isNotEmpty) candidate.country,
-      if (candidate.media.isNotEmpty) candidate.media,
-      if (candidate.dataSource.isNotEmpty) candidate.dataSource,
-    ];
-
-    return Container(
-      padding: const EdgeInsets.all(AppTokens.spaceSm),
-      decoration: BoxDecoration(
-        color: c.elevated,
-        borderRadius: BorderRadius.circular(AppTokens.radiusSm),
-        border: Border.all(color: c.line),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              ClipRRect(
-                borderRadius: BorderRadius.circular(AppTokens.radiusSm),
-                child: SizedBox(
-                  width: 56,
-                  height: 56,
-                  child: candidate.coverUrl.isNotEmpty
-                      ? Image.network(
-                          candidate.coverUrl,
-                          fit: BoxFit.cover,
-                          cacheWidth:
-                              (56 * MediaQuery.devicePixelRatioOf(context))
-                                  .round(),
-                          cacheHeight:
-                              (56 * MediaQuery.devicePixelRatioOf(context))
-                                  .round(),
-                          gaplessPlayback: true,
-                          errorBuilder: (_, _, _) => _ArtPlaceholder(),
-                        )
-                      : const _ArtPlaceholder(),
+                child: Text(
+                  'Review queued Beets matches and edit song, album, or artist tags in Settings → Tagging.',
+                  style: TextStyle(color: c.dim, fontSize: 13, height: 1.35),
                 ),
               ),
               const SizedBox(width: 12),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      candidate.album.isNotEmpty
-                          ? candidate.album
-                          : 'Untitled Release',
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        color: c.text,
-                        fontSize: 13.5,
-                        fontWeight: FontWeight.w700,
-                      ),
-                    ),
-                    const SizedBox(height: 2),
-                    Text(
-                      candidate.artist.isNotEmpty
-                          ? candidate.artist
-                          : 'Unknown Artist',
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(color: c.dim, fontSize: 12.5),
-                    ),
-                    if (metaParts.isNotEmpty) ...[
-                      const SizedBox(height: 2),
-                      Text(
-                        metaParts.join(' · '),
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(color: c.faint, fontSize: 11.5),
-                      ),
-                    ],
-                  ],
-                ),
+              OutlinedButton.icon(
+                onPressed: () {
+                  final router = GoRouter.maybeOf(context);
+                  if (router != null) {
+                    router.go('/settings');
+                  }
+                },
+                icon: const Icon(LucideIcons.arrowUpRight, size: 14),
+                label: const Text('Open Settings'),
               ),
-              const SizedBox(width: 8),
-              _StatusBadge(label: '$pct%', color: confColor),
             ],
           ),
-          if (candidate.tracks.isNotEmpty) ...[
-            const SizedBox(height: AppTokens.spaceSm),
-            Divider(height: 1, color: c.line),
-            const SizedBox(height: 6),
-            for (final tm in candidate.tracks.take(6)) ...[
-              Padding(
-                padding: const EdgeInsets.symmetric(vertical: 3),
-                child: Row(
-                  children: [
-                    Expanded(
-                      child: Text(
-                        tm.before.title.isNotEmpty
-                            ? tm.before.title
-                            : (tm.before.filename.isNotEmpty
-                                  ? tm.before.filename
-                                  : tm.sourcePath.split('/').last),
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(color: c.dim, fontSize: 12),
-                      ),
-                    ),
-                    Padding(
-                      padding: const EdgeInsets.symmetric(horizontal: 6),
-                      child: Icon(
-                        LucideIcons.arrowRight,
-                        size: 12,
-                        color: c.faint,
-                      ),
-                    ),
-                    Expanded(
-                      child: Text(
-                        tm.after.track > 0
-                            ? '${tm.after.track.toString().padLeft(2, '0')} · ${tm.after.title}'
-                            : tm.after.title,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(
-                          color: c.text,
-                          fontSize: 12,
-                          fontWeight: FontWeight.w600,
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-            ],
-            if (candidate.tracks.length > 6)
-              Padding(
-                padding: const EdgeInsets.only(top: 4),
-                child: Text(
-                  '+ ${candidate.tracks.length - 6} more tracks',
-                  style: TextStyle(color: c.dim, fontSize: 11.5),
-                ),
-              ),
-          ],
-        ],
-      ),
-    );
-  }
-}
-
-class _ArtPlaceholder extends StatelessWidget {
-  const _ArtPlaceholder();
-
-  @override
-  Widget build(BuildContext context) {
-    final c = context.colors;
-    return Container(
-      color: c.bg,
-      alignment: Alignment.center,
-      child: Icon(LucideIcons.disc3, size: 22, color: c.dim),
+        ),
+      ],
     );
   }
 }
@@ -848,34 +480,6 @@ class _StatusChip extends StatelessWidget {
             ),
           ),
         ],
-      ),
-    );
-  }
-}
-
-class _StatusBadge extends StatelessWidget {
-  const _StatusBadge({required this.label, required this.color});
-
-  final String label;
-  final Color color;
-
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2.5),
-      decoration: BoxDecoration(
-        color: color.withValues(alpha: 0.12),
-        borderRadius: BorderRadius.circular(5),
-      ),
-      child: Text(
-        label,
-        style: TextStyle(
-          color: color,
-          fontSize: 10.5,
-          fontWeight: FontWeight.w700,
-          letterSpacing: 0.4,
-          fontFeatures: const [FontFeature.tabularFigures()],
-        ),
       ),
     );
   }

@@ -103,12 +103,12 @@ void _showBeetsQueuedSnackBar(BuildContext context, int count) {
   messenger.showSnackBar(
     SnackBar(
       content: Text(
-        'Queued $itemLabel for Beets tagging — review in Server Admin → Tagger',
+        'Queued $itemLabel for Beets tagging — review in Settings → Tagging',
       ),
       action: router != null
           ? SnackBarAction(
-              label: 'Open Tagger',
-              onPressed: () => unawaited(router.push('/admin')),
+              label: 'Open Settings',
+              onPressed: () => unawaited(router.push('/settings')),
             )
           : null,
     ),

@@ -13,7 +13,6 @@ import '../../core/theme/tokens.dart';
 import '../../core/theme/widgets.dart';
 import 'admin_integrations_transcode_views.dart';
 import 'admin_logs_view.dart';
-import 'admin_lyrics_view.dart';
 import 'admin_overview_scan_views.dart';
 import 'admin_settings_view.dart';
 import 'admin_sonic_view.dart';
@@ -27,7 +26,6 @@ enum AdminArea {
   users('Users', LucideIcons.users),
   keys('Keys', LucideIcons.keyRound),
   integrations('Integrations', LucideIcons.plug),
-  lyrics('Lyrics', LucideIcons.micVocal),
   tagger('Tagger', LucideIcons.tags),
   sonic('Sonic', LucideIcons.audioWaveform),
   transcode('Transcode', LucideIcons.slidersHorizontal),
@@ -63,9 +61,7 @@ class _ServerAdminScreenState extends ConsumerState<ServerAdminScreen> {
   List<SubsonicUser> _users = const [];
   List<OnzokuApiKeyItem> _keys = const [];
   OnzokuIntegrationsStatus? _integrations;
-  OnzokuLyricProviders _lyricProvidersConfig = const OnzokuLyricProviders();
   TaggerStatus? _taggerStatus;
-  List<TaggerQueueItem> _taggerQueue = const [];
   OnzokuSonicStatus? _sonicStatus;
   OnzokuTranscodeList? _transcode;
   OnzokuRuntimeSettings? _runtimeSettings;
@@ -174,9 +170,7 @@ class _ServerAdminScreenState extends ConsumerState<ServerAdminScreen> {
     List<SubsonicUser>? users;
     List<OnzokuApiKeyItem>? keys;
     OnzokuIntegrationsStatus? integrations;
-    OnzokuLyricProviders? lyricProvidersConfig;
     TaggerStatus? taggerStatus;
-    List<TaggerQueueItem>? taggerQueue;
     OnzokuSonicStatus? sonicStatus;
     OnzokuTranscodeList? transcode;
     OnzokuRuntimeSettings? runtimeSettings;
@@ -213,20 +207,10 @@ class _ServerAdminScreenState extends ConsumerState<ServerAdminScreen> {
         areaErrors,
       ).then((v) => integrations = v),
       _guardEndpoint(
-        AdminArea.lyrics,
-        client.getLyricProvidersConfig,
-        areaErrors,
-      ).then((v) => lyricProvidersConfig = v),
-      _guardEndpoint(
         AdminArea.tagger,
         client.getTaggerStatus,
         areaErrors,
       ).then((v) => taggerStatus = v),
-      _guardEndpoint(
-        AdminArea.tagger,
-        client.getTaggerQueue,
-        areaErrors,
-      ).then((v) => taggerQueue = v),
       _guardEndpoint(
         AdminArea.sonic,
         client.getSonicStatus,
@@ -252,11 +236,7 @@ class _ServerAdminScreenState extends ConsumerState<ServerAdminScreen> {
       if (users != null) _users = users!;
       if (keys != null) _keys = keys!;
       if (integrations != null) _integrations = integrations;
-      if (lyricProvidersConfig != null) {
-        _lyricProvidersConfig = lyricProvidersConfig!;
-      }
       if (taggerStatus != null) _taggerStatus = taggerStatus;
-      if (taggerQueue != null) _taggerQueue = taggerQueue!;
       if (sonicStatus != null) _sonicStatus = sonicStatus;
       if (transcode != null) _transcode = transcode;
       if (runtimeSettings != null) _runtimeSettings = runtimeSettings;
@@ -318,16 +298,9 @@ class _ServerAdminScreenState extends ConsumerState<ServerAdminScreen> {
         },
         onRefresh: _loadAll,
       ),
-      AdminArea.lyrics => AdminLyricsTab(
-        client: client,
-        lyricProviders: _lyricProvidersConfig.providers,
-        allowByModel: _lyricProvidersConfig.allowByModel,
-        onRefresh: _loadAll,
-      ),
       AdminArea.tagger => AdminTaggerTab(
         client: client,
         status: _taggerStatus,
-        queue: _taggerQueue,
         onRefresh: _loadAll,
       ),
       AdminArea.sonic => AdminSonicTab(

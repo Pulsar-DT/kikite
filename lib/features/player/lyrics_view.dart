@@ -86,7 +86,6 @@ class _LyricsOptionsDialogState extends ConsumerState<_LyricsOptionsDialog> {
     final sel = ref.watch(lyricsSelectionProvider);
     final srv = ref.watch(activeServerProvider);
     final isOnzoku = srv?.isOnzoku ?? false;
-    final isOnzokuAdmin = srv?.canOpenAdmin ?? false;
     final entries =
         ref.watch(trackLyricsProvider(widget.trackId)).asData?.value ??
         const [];
@@ -240,16 +239,14 @@ class _LyricsOptionsDialogState extends ConsumerState<_LyricsOptionsDialog> {
               icon: const Icon(LucideIcons.slidersHorizontal, size: 15),
               label: const Text('Open Synced Lyrics Editor'),
             ),
-            if (!isOnzokuAdmin) ...[
+            if (!isOnzoku) ...[
               const SizedBox(height: 6),
               Text(
-                isOnzoku
-                    ? 'Read-only preview — admin permission is required to save edits.'
-                    : 'Synced Lyrics Editor requires an Onzoku server.',
+                'Synced Lyrics Editor requires an Onzoku server.',
                 style: TextStyle(fontSize: 11.5, color: c.dim),
               ),
             ],
-            if (isOnzokuAdmin) ...[
+            if (isOnzoku) ...[
               const SizedBox(height: 8),
               OutlinedButton.icon(
                 onPressed: _refetching ? null : () => unawaited(_refetch()),
@@ -551,7 +548,7 @@ class _LyricsViewState extends ConsumerState<LyricsView>
     _refetchConfirmTimer?.cancel();
     final client = ref.read(subsonicClientProvider);
     final srv = ref.read(activeServerProvider);
-    if (client == null || srv == null || !srv.canOpenAdmin) return;
+    if (client == null || srv == null || !srv.isOnzoku) return;
     final cache = ref.read(serverCacheProvider);
     final dm = ref.read(downloadManagerProvider);
     AppHaptics.light();
@@ -695,7 +692,7 @@ class _LyricsViewState extends ConsumerState<LyricsView>
         final canManageOnzokuLyrics =
             activeSrv?.isOnzoku == true && !track.id.startsWith('fed:');
         final canRefetchOnzokuLyrics =
-            activeSrv?.canOpenAdmin == true && !track.id.startsWith('fed:');
+            activeSrv?.isOnzoku == true && !track.id.startsWith('fed:');
         final onRefetch = canRefetchOnzokuLyrics && !_refetchingLyrics
             ? () => unawaited(_onTapInlineRefetch(track.id))
             : null;

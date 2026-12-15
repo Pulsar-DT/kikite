@@ -1654,7 +1654,7 @@ Future<void> showTrackContextMenuAt({
   final hasAccount =
       activeSrv != null && !usesPublicShareFor(activeSrv, publicShare, track.id);
   final canEditTags =
-      hasAccount && activeSrv.canOpenAdmin && !track.id.startsWith('fed:');
+      hasAccount && activeSrv.isOnzoku && !track.id.startsWith('fed:');
   final dlState = ref.read(downloadsProvider);
   final isTrackOffline = dlState.isTrackQueuedOrDone(track.id);
   final canPlayFromList = includePlay && trackList.isNotEmpty;
@@ -1887,7 +1887,7 @@ Future<void> showAlbumContextMenu(
   final ctrl = ref.read(playbackControllerProvider);
   final activeSrv = ref.read(activeServerProvider);
   final canEditTags =
-      activeSrv?.canOpenAdmin == true && !album.id.startsWith('fed:');
+      activeSrv?.isOnzoku == true && !album.id.startsWith('fed:');
   final isAlbumSaved = ref
       .read(downloadsProvider)
       .albums
@@ -2233,7 +2233,7 @@ Future<void> showArtistContextMenu(
   final ctrl = ref.read(playbackControllerProvider);
   final activeSrv = ref.read(activeServerProvider);
   final canEditTags =
-      activeSrv?.canOpenAdmin == true && !artist.id.startsWith('fed:');
+      activeSrv?.isOnzoku == true && !artist.id.startsWith('fed:');
   final selected = await _showAdaptiveActionMenu(
     context: context,
     globalPos: globalPos,

@@ -797,7 +797,7 @@ void main() {
     expect(find.text('Server admin'), findsOneWidget);
     expect(
       find.text(
-        'Overview, scan, users, keys, integrations, lyrics, transcode & logs',
+        'Overview, scan, users, keys, integrations, sonic, transcode & logs',
       ),
       findsOneWidget,
     );
@@ -1201,7 +1201,6 @@ void main() {
       'Users',
       'Keys',
       'Integrations',
-      'Lyrics',
       'Sonic',
       'Transcode',
       'Settings',
@@ -1211,12 +1210,14 @@ void main() {
       await tester.pumpAndSettle();
     }
 
+    expect(find.text('Lyrics'), findsNothing);
     expect(find.textContaining('server listening on :4500'), findsOneWidget);
 
     await tester.tap(find.text('Integrations'));
     await tester.pumpAndSettle();
-    expect(find.text('ListenBrainz'), findsOneWidget);
     expect(find.text('MusicBrainz enrichment'), findsOneWidget);
+    expect(find.text('Personal ListenBrainz'), findsOneWidget);
+    expect(find.textContaining('Settings → Server & Account'), findsOneWidget);
     expect(find.textContaining('AudioMuse'), findsNothing);
     expect(find.textContaining('Internal Sonic'), findsNothing);
 
@@ -1225,11 +1226,12 @@ void main() {
     expect(find.text('Sonic Analyzer'), findsOneWidget);
     expect(find.textContaining('Internal'), findsNothing);
     expect(find.text('4 of 16 cores'), findsOneWidget);
-    expect(find.text('Library Analysis Stats'), findsOneWidget);
-    expect(find.text('1,240 / 1,500 · 83%'), findsOneWidget);
-    expect(find.text('118 BPM'), findsOneWidget);
-    expect(find.text('Mood Distribution'), findsOneWidget);
-    expect(find.text('Energetic'), findsOneWidget);
+    expect(find.text('Per-library Sonic stats & analysis'), findsOneWidget);
+    expect(
+      find.textContaining('1,240 / 1,500 tracks analyzed (83%)'),
+      findsOneWidget,
+    );
+    expect(find.textContaining('Settings → Sonic'), findsOneWidget);
 
     await tester.tap(find.text('Settings'));
     await tester.pumpAndSettle();
@@ -1242,20 +1244,6 @@ void main() {
     await tester.pumpAndSettle();
     expect(savedFederationEnabled, isTrue);
     expect(find.text('Federation enabled live.'), findsOneWidget);
-
-    await tester.tap(find.text('Lyrics'));
-    await tester.pumpAndSettle();
-    expect(find.text('LRCLib'), findsNWidgets(3));
-    expect(find.text('LRC.Red'), findsOneWidget);
-    expect(find.text('Embedded tags & .lrc'), findsOneWidget);
-    expect(find.text('Word'), findsNWidgets(2));
-    expect(find.text('Line'), findsNWidgets(2));
-    expect(find.text('Unsynced'), findsOneWidget);
-    await tester.enterText(find.byType(TextField).first, 'tr-1');
-    await tester.tap(find.text('Trace resolution'));
-    await tester.pumpAndSettle();
-    expect(find.textContaining('Winner: LRCLIB'), findsOneWidget);
-    expect(find.textContaining('matched track'), findsOneWidget);
   });
 
   test('OnzokuSonicStatus and SonicLibraryStats parse JSON and updateSonicConfig sends workers', () async {

@@ -13,6 +13,10 @@ import 'package:kikite/core/theme/app_theme.dart';
 import 'package:kikite/core/theme/tokens.dart';
 import 'package:kikite/features/library/tag_editor_dialog.dart';
 import 'package:kikite/features/player/player_widgets.dart';
+import 'package:kikite/features/settings/sections/lyrics_settings_section.dart';
+import 'package:kikite/features/settings/sections/server_settings_section.dart';
+import 'package:kikite/features/settings/sections/sonic_settings_section.dart';
+import 'package:kikite/features/settings/sections/tagging_settings_section.dart';
 import 'package:material_ui/material_ui.dart' hide RepeatMode;
 
 import '../helpers/fake_player_service.dart';
@@ -167,7 +171,7 @@ void main() {
     expect(posts.first.body, {
       'songIds': ['s-1'],
     });
-    expect(find.textContaining('Server Admin → Tagger'), findsOneWidget);
+    expect(find.textContaining('Settings → Tagging'), findsOneWidget);
 
     // Edit title & save.
     await tester.enterText(
@@ -399,7 +403,7 @@ void main() {
   });
 
   testWidgets(
-    'Track context menu gates Edit tags to Onzoku admins only',
+    'Track context menu shows Edit tags for both admin and non-admin Onzoku users',
     (tester) async {
       final db = AppDatabase(NativeDatabase.memory());
       final player = FakePlayerService();
@@ -448,15 +452,727 @@ void main() {
       await tester.tapAt(const Offset(5, 5));
       await tester.pumpAndSettle();
 
-      // Non-admin Onzoku user does NOT see Edit tags…
+      // Non-admin Onzoku user ALSO sees Edit tags…
       await openMenuFor(_nonAdminOnzokuServer);
-      expect(find.text('Edit tags…'), findsNothing);
+      expect(find.text('Edit tags…'), findsOneWidget);
       await tester.tapAt(const Offset(5, 5));
       await tester.pumpAndSettle();
 
       // Non-Onzoku admin does NOT see Edit tags…
       await openMenuFor(_nonOnzokuAdminServer);
       expect(find.text('Edit tags…'), findsNothing);
+    },
+  );
+
+  testWidgets(
+    'TaggingSettingsSection shows queue and library search/edit/auto-tag for non-admin Onzoku user',
+    (tester) async {
+      tester.view.physicalSize = const Size(1200, 1400);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(() {
+        tester.view.resetPhysicalSize();
+        tester.view.resetDevicePixelRatio();
+      });
+
+      final db = AppDatabase(NativeDatabase.memory());
+      final player = FakePlayerService();
+      addTearDown(db.close);
+      addTearDown(player.dispose);
+
+      final posts = <({String path, Map<String, dynamic> body})>[];
+      final client = SubsonicClient(
+        _nonAdminOnzokuServer,
+        httpClient: MockClient((req) async {
+          if (req.method == 'GET' &&
+              req.url.path == '/rest/onzoku/tagger/status') {
+            return http.Response(
+              jsonEncode({
+                'status': {
+                  'installed': true,
+                  'installing': false,
+                  'pythonAvailable': true,
+                  'fpcalcAvailable': true,
+                  'beetsVersion': '2.0.0',
+                  'config': {'enabled': true},
+                  'pendingCount': 2,
+                  'totalQueueCount': 2,
+                },
+              }),
+              200,
+            );
+          }
+          if (req.method == 'GET' &&
+              req.url.path == '/rest/onzoku/tagger/queue') {
+            return http.Response(
+              jsonEncode({
+                'items': [
+                  {
+                    'id': 'q-import',
+                    'status': 'pending_review',
+                    'isLibraryItem': false,
+                    'sourceDir': '/uploads/NewRelease',
+                    'files': ['/uploads/NewRelease/01.flac'],
+                    'candidates': [
+                      {
+                        'id': 'c-1',
+                        'album': 'New Release',
+                        'artist': 'Synth Artist',
+                        'year': 2025,
+                        'confidence': 0.94,
+                        'dataSource': 'MusicBrainz',
+                      },
+                    ],
+                  },
+                  {
+                    'id': 'q-lib',
+                    'status': 'pending_review',
+                    'isLibraryItem': true,
+                    'label': 'Night Drive (Library Album)',
+                    'files': ['/music/Artist A/Night Drive/01.flac'],
+                    'candidates': [
+                      {
+                        'id': 'c-2',
+                        'album': 'Night Drive',
+                        'artist': 'Artist A',
+                        'year': 2023,
+                        'confidence': 0.91,
+                        'dataSource': 'MusicBrainz',
+                      },
+                    ],
+                  },
+                ],
+              }),
+              200,
+            );
+          }
+          if (req.url.path == '/rest/search3.view') {
+            return http.Response(
+              jsonEncode({
+                'subsonic-response': {
+                  'status': 'ok',
+                  'version': '1.16.1',
+                  'searchResult3': {
+                    'song': [
+                      {
+                        'id': 's-1',
+                        'title': 'Midnight Run',
+                        'artist': 'Artist A',
+                        'album': 'Night Drive',
+                        'albumId': 'al-1',
+                        'artistId': 'ar-1',
+                        'year': 2023,
+                        'duration': 210,
+                      },
+                    ],
+                    'album': [
+                      {
+                        'id': 'al-1',
+                        'name': 'Night Drive',
+                        'artist': 'Artist A',
+                        'year': 2023,
+                        'songCount': 8,
+                      },
+                    ],
+                    'artist': [
+                      {'id': 'ar-1', 'name': 'Artist A', 'albumCount': 2},
+                    ],
+                  },
+                },
+              }),
+              200,
+            );
+          }
+          if (req.method == 'GET' && req.url.path == '/rest/onzoku/tags/song') {
+            return http.Response(
+              jsonEncode({
+                'song': {
+                  'id': 's-1',
+                  'path': '/music/Artist A/Night Drive/01.flac',
+                  'title': 'Midnight Run',
+                  'artist': 'Artist A',
+                  'album': 'Night Drive',
+                  'year': 2023,
+                },
+              }),
+              200,
+            );
+          }
+          if (req.method == 'POST' &&
+              req.url.path == '/rest/onzoku/tagger/enqueue-library') {
+            final body = jsonDecode(req.body) as Map<String, dynamic>;
+            posts.add((path: req.url.path, body: body));
+            return http.Response(
+              jsonEncode({
+                'queued': ['q-new'],
+                'count': 1,
+              }),
+              200,
+            );
+          }
+          return http.Response('{}', 200);
+        }),
+      );
+
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            appDatabaseProvider.overrideWithValue(db),
+            playerServiceProvider.overrideWithValue(player),
+            activeServerProvider.overrideWithValue(_nonAdminOnzokuServer),
+            subsonicClientProvider.overrideWithValue(client),
+            uploadSupportedProvider.overrideWith((ref) async => true),
+            enableDesktopIntegrationsProvider.overrideWithValue(false),
+          ],
+          child: MaterialApp(
+            theme: buildAppTheme(AppThemeMode.dark, AppAccent.teal),
+            home: const Scaffold(
+              body: SingleChildScrollView(child: TaggingSettingsSection()),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // Queue & status visible for non-admin Onzoku user.
+      expect(find.text('Beets Tagging Queue'), findsOneWidget);
+      expect(find.text('Ready'), findsOneWidget);
+      expect(find.text('Upload music'), findsOneWidget);
+      expect(find.text('Import'), findsOneWidget);
+      expect(find.text('Library'), findsOneWidget);
+      expect(find.text('Night Drive (Library Album)'), findsOneWidget);
+      // Only the import item has a Delete button; library item does not.
+      expect(find.text('Delete'), findsOneWidget);
+      // Admin-only section is hidden for non-admin user.
+      expect(find.text('Beets setup & path templates'), findsNothing);
+
+      // Search existing library and trigger Auto-tag & Edit tags.
+      await tester.enterText(
+        find.byKey(const Key('tagging-library-search-field')),
+        'Midnight',
+      );
+      await tester.pump(const Duration(milliseconds: 350));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Midnight Run'), findsOneWidget);
+
+      await tester.tap(find.text('Auto-tag'));
+      await tester.pumpAndSettle();
+      expect(posts.length, 1);
+      expect(posts.first.path, '/rest/onzoku/tagger/enqueue-library');
+      expect(posts.first.body, {
+        'songIds': ['s-1'],
+      });
+
+      await tester.tap(find.text('Edit tags'));
+      await tester.pumpAndSettle();
+      expect(find.text('Edit tags — Midnight Run'), findsOneWidget);
+    },
+  );
+
+  testWidgets(
+    'LyricsSettingsSection lets non-admin Onzoku user view, toggle, reorder, and save providers',
+    (tester) async {
+      tester.view.physicalSize = const Size(1200, 1400);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(() {
+        tester.view.resetPhysicalSize();
+        tester.view.resetDevicePixelRatio();
+      });
+
+      final db = AppDatabase(NativeDatabase.memory());
+      final player = FakePlayerService();
+      addTearDown(db.close);
+      addTearDown(player.dispose);
+
+      Map<String, dynamic>? savedPayload;
+      final client = SubsonicClient(
+        _nonAdminOnzokuServer,
+        httpClient: MockClient((req) async {
+          if (req.url.path == '/rest/getLyricProviders.view') {
+            return http.Response(
+              jsonEncode({
+                'subsonic-response': {
+                  'status': 'ok',
+                  'version': '1.16.1',
+                  'onzokuLyricProviders': {
+                    'allowByModel': false,
+                    'provider': [
+                      {
+                        'provider': 'lrclib',
+                        'enabled': true,
+                        'order': 0,
+                        'quality': 'word',
+                      },
+                      {
+                        'provider': 'lrc.red',
+                        'enabled': true,
+                        'order': 1,
+                        'quality': 'line',
+                      },
+                    ],
+                  },
+                },
+              }),
+              200,
+            );
+          }
+          if (req.url.path == '/rest/setLyricProviders.view') {
+            final q = req.url.queryParameters;
+            savedPayload = Map<String, dynamic>.from(q);
+            if (req.body.isNotEmpty) {
+              try {
+                final decoded = jsonDecode(req.body);
+                if (decoded is Map<String, dynamic>) {
+                  savedPayload = decoded;
+                }
+              } catch (_) {}
+            }
+            return http.Response(
+              jsonEncode({
+                'subsonic-response': {
+                  'status': 'ok',
+                  'version': '1.16.1',
+                  'onzokuLyricProviders': {
+                    'allowByModel': false,
+                    'provider': [
+                      {
+                        'provider': 'lrc.red',
+                        'enabled': false,
+                        'order': 0,
+                        'quality': 'line',
+                      },
+                      {
+                        'provider': 'lrclib',
+                        'enabled': true,
+                        'order': 1,
+                        'quality': 'word',
+                      },
+                    ],
+                  },
+                },
+              }),
+              200,
+            );
+          }
+          return http.Response('{}', 200);
+        }),
+      );
+
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            appDatabaseProvider.overrideWithValue(db),
+            playerServiceProvider.overrideWithValue(player),
+            activeServerProvider.overrideWithValue(_nonAdminOnzokuServer),
+            subsonicClientProvider.overrideWithValue(client),
+            enableDesktopIntegrationsProvider.overrideWithValue(false),
+          ],
+          child: MaterialApp(
+            theme: buildAppTheme(AppThemeMode.dark, AppAccent.teal),
+            home: const Scaffold(
+              body: SingleChildScrollView(child: LyricsSettingsSection()),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.text('LRCLib'), findsOneWidget);
+      expect(find.text('LRC.Red'), findsOneWidget);
+      expect(
+        find.text('Allow lrc.red model-generated (byModel) lyrics'),
+        findsOneWidget,
+      );
+
+      // Disable LRC.Red and move it up to first position.
+      await tester.tap(find.byKey(const Key('lyrics-provider-toggle-lrc.red:line')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('lyrics-provider-up-lrc.red:line')));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.byKey(const Key('settings-lyrics-save-button')));
+      await tester.pumpAndSettle();
+
+      expect(savedPayload, isNotNull);
+      expect(find.text('Lyric provider order saved.'), findsOneWidget);
+    },
+  );
+
+  testWidgets(
+    'LyricsSettingsSection renders track trace, editor, and refetch tools for a non-admin Onzoku user',
+    (tester) async {
+      tester.view.physicalSize = const Size(1200, 1600);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(() {
+        tester.view.resetPhysicalSize();
+        tester.view.resetDevicePixelRatio();
+      });
+
+      final db = AppDatabase(NativeDatabase.memory());
+      final player = FakePlayerService();
+      addTearDown(db.close);
+      addTearDown(player.dispose);
+
+      var refetchedTrackId = '';
+      final client = SubsonicClient(
+        _nonAdminOnzokuServer,
+        httpClient: MockClient((req) async {
+          if (req.url.path == '/rest/getLyricProviders.view') {
+            return http.Response(
+              jsonEncode({
+                'subsonic-response': {
+                  'status': 'ok',
+                  'version': '1.16.1',
+                  'onzokuLyricProviders': {
+                    'allowByModel': false,
+                    'provider': [
+                      {
+                        'provider': 'lrclib',
+                        'enabled': true,
+                        'order': 0,
+                        'quality': 'word',
+                      },
+                    ],
+                  },
+                },
+              }),
+              200,
+            );
+          }
+          if (req.url.path == '/rest/onzoku/lyricsTrace.view') {
+            return http.Response(
+              jsonEncode({
+                'subsonic-response': {
+                  'status': 'ok',
+                  'version': '1.16.1',
+                  'onzokuLyricsTrace': {
+                    'id': 'tr-42',
+                    'title': 'Midnight Run',
+                    'artist': 'Artist A',
+                    'winner': 'lrclib',
+                    'timing': 'word',
+                    'cached': false,
+                    'steps': [
+                      {
+                        'provider': 'lrclib',
+                        'consulted': true,
+                        'outcome': 'hit',
+                        'rank': 'word',
+                        'detail': 'matched track',
+                      },
+                    ],
+                  },
+                },
+              }),
+              200,
+            );
+          }
+          if (req.url.path == '/rest/onzoku/lyrics/refetch') {
+            final body = jsonDecode(req.body) as Map<String, dynamic>;
+            refetchedTrackId = body['id']?.toString() ?? '';
+            return http.Response(
+              jsonEncode({
+                'id': 'tr-42',
+                'title': 'Midnight Run',
+                'artist': 'Artist A',
+                'source': 'lrclib',
+                'lrc': '[00:01.00] Refetched',
+                'writable': true,
+              }),
+              200,
+            );
+          }
+          return http.Response(
+            '{"subsonic-response":{"status":"ok","version":"1.16.1"}}',
+            200,
+          );
+        }),
+      );
+
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            appDatabaseProvider.overrideWithValue(db),
+            playerServiceProvider.overrideWithValue(player),
+            activeServerProvider.overrideWithValue(_nonAdminOnzokuServer),
+            subsonicClientProvider.overrideWithValue(client),
+            enableDesktopIntegrationsProvider.overrideWithValue(false),
+          ],
+          child: MaterialApp(
+            theme: buildAppTheme(AppThemeMode.dark, AppAccent.teal),
+            home: const Scaffold(
+              body: SingleChildScrollView(child: LyricsSettingsSection()),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.text('LRCLib'), findsOneWidget);
+      expect(find.text('Lyrics resolution trace'), findsOneWidget);
+      expect(find.text('Find a track'), findsOneWidget);
+
+      await tester.enterText(
+        find.byKey(const Key('settings-lyrics-trace-id')),
+        'tr-42',
+      );
+      await tester.tap(find.byKey(const Key('settings-lyrics-trace-button')));
+      await tester.pumpAndSettle();
+
+      expect(find.textContaining('Winner: LRCLIB'), findsOneWidget);
+      expect(find.text('Open Editor'), findsOneWidget);
+      expect(find.text('Re-fetch'), findsOneWidget);
+
+      await tester.tap(find.text('Re-fetch'));
+      await tester.pumpAndSettle();
+
+      expect(refetchedTrackId, 'tr-42');
+      expect(find.text('Re-fetched lyrics for track tr-42.'), findsOneWidget);
+    },
+  );
+
+  testWidgets(
+    'SonicSettingsSection renders stats and analyze controls for a non-admin Onzoku user',
+    (tester) async {
+      tester.view.physicalSize = const Size(1200, 1400);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(() {
+        tester.view.resetPhysicalSize();
+        tester.view.resetDevicePixelRatio();
+      });
+
+      final db = AppDatabase(NativeDatabase.memory());
+      final player = FakePlayerService();
+      addTearDown(db.close);
+      addTearDown(player.dispose);
+
+      final analyzedQueries = <Map<String, String>>[];
+      final client = SubsonicClient(
+        _nonAdminOnzokuServer,
+        httpClient: MockClient((req) async {
+          if (req.url.path == '/rest/getMusicFolders.view') {
+            return http.Response(
+              jsonEncode({
+                'subsonic-response': {
+                  'status': 'ok',
+                  'version': '1.16.1',
+                  'musicFolders': {
+                    'musicFolder': [
+                      {'id': 1, 'name': 'Main Library'},
+                      {'id': 2, 'name': 'Lossless'},
+                    ],
+                  },
+                },
+              }),
+              200,
+            );
+          }
+          if (req.url.path == '/rest/onzoku/sonic/status') {
+            return http.Response(
+              jsonEncode({
+                'installed': true,
+                'installing': false,
+                'pythonAvailable': true,
+                'ffmpegAvailable': true,
+                'enabled': true,
+                'autoAnalyze': true,
+                'running': false,
+                'analyzed': 320,
+                'total': 400,
+                'workers': 4,
+                'maxWorkers': 8,
+                'stats': {
+                  'analyzedCount': 320,
+                  'totalCount': 400,
+                  'avgBpm': 122.0,
+                  'minBpm': 72,
+                  'maxBpm': 174,
+                  'avgEnergy': 0.68,
+                  'avgBrightness': 0.51,
+                  'moodCounts': [
+                    {'mood': 'energetic', 'count': 180},
+                    {'mood': 'calm', 'count': 140},
+                  ],
+                },
+              }),
+              200,
+            );
+          }
+          if (req.url.path == '/rest/onzoku/sonic/analyze') {
+            analyzedQueries.add(Map<String, String>.from(req.url.queryParameters));
+            return http.Response(
+              jsonEncode({
+                'installed': true,
+                'installing': false,
+                'enabled': true,
+                'running': false,
+                'analyzed': 320,
+                'total': 400,
+              }),
+              200,
+            );
+          }
+          return http.Response('{}', 200);
+        }),
+      );
+
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            appDatabaseProvider.overrideWithValue(db),
+            playerServiceProvider.overrideWithValue(player),
+            activeServerProvider.overrideWithValue(_nonAdminOnzokuServer),
+            subsonicClientProvider.overrideWithValue(client),
+            enableDesktopIntegrationsProvider.overrideWithValue(false),
+          ],
+          child: MaterialApp(
+            theme: buildAppTheme(AppThemeMode.dark, AppAccent.teal),
+            home: const Scaffold(
+              body: SingleChildScrollView(child: SonicSettingsSection()),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.text('Ready'), findsOneWidget);
+      expect(find.text('320 / 400 · 80%'), findsOneWidget);
+      expect(find.text('122 BPM'), findsOneWidget);
+      expect(find.text('Mood Distribution'), findsOneWidget);
+      expect(find.text('Energetic'), findsOneWidget);
+      expect(find.text('Analyze New'), findsOneWidget);
+      expect(find.text('Re-analyze'), findsOneWidget);
+      // Non-admin does not see the admin-only configuration link.
+      expect(
+        find.text('Configure Sonic workers & installation'),
+        findsNothing,
+      );
+
+      // Select a specific library and trigger Analyze New.
+      await tester.tap(find.byKey(const Key('settings-sonic-library-picker')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Lossless').last);
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.byKey(const Key('settings-sonic-analyze-new')));
+      await tester.pumpAndSettle();
+
+      expect(analyzedQueries, hasLength(1));
+      expect(analyzedQueries.single['libraryId'], '2');
+      expect(find.text('Sonic analysis started.'), findsOneWidget);
+    },
+  );
+
+  testWidgets(
+    'ServerSettingsSection shows ListenBrainz and API keys for a non-admin Onzoku user',
+    (tester) async {
+      tester.view.physicalSize = const Size(1200, 1200);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(() {
+        tester.view.resetPhysicalSize();
+        tester.view.resetDevicePixelRatio();
+      });
+
+      final db = AppDatabase(NativeDatabase.memory());
+      final player = FakePlayerService();
+      addTearDown(db.close);
+      addTearDown(player.dispose);
+
+      await db.upsertServer(_nonAdminOnzokuServer);
+
+      final client = SubsonicClient(
+        _nonAdminOnzokuServer,
+        httpClient: MockClient((req) async {
+          if (req.url.path == '/rest/onzoku/integrations.view') {
+            return http.Response(
+              jsonEncode({
+                'subsonic-response': {
+                  'status': 'ok',
+                  'version': '1.16.1',
+                  'integrations': {
+                    'listenBrainz': {
+                      'linked': true,
+                      'username': 'listener_one',
+                      'syncing': false,
+                      'lastSynced': '2026-12-10T00:00:00Z',
+                    },
+                  },
+                },
+              }),
+              200,
+            );
+          }
+          if (req.url.path == '/rest/onzoku/apiKey.view') {
+            final action = req.url.queryParameters['action'];
+            if (action == 'list') {
+              return http.Response(
+                jsonEncode({
+                  'subsonic-response': {
+                    'status': 'ok',
+                    'version': '1.16.1',
+                    'onzokuApiKeys': {
+                      'onzokuApiKey': [
+                        {
+                          'id': 'key-1',
+                          'name': 'My Phone',
+                          'prefix': 'ozk_1234',
+                        },
+                      ],
+                    },
+                  },
+                }),
+                200,
+              );
+            }
+          }
+          return http.Response(
+            '{"subsonic-response":{"status":"ok","version":"1.16.1"}}',
+            200,
+          );
+        }),
+      );
+
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            appDatabaseProvider.overrideWithValue(db),
+            playerServiceProvider.overrideWithValue(player),
+            activeServerProvider.overrideWithValue(_nonAdminOnzokuServer),
+            subsonicClientProvider.overrideWithValue(client),
+            uploadSupportedProvider.overrideWith((_) async => false),
+            enableDesktopIntegrationsProvider.overrideWithValue(false),
+          ],
+          child: MaterialApp(
+            theme: buildAppTheme(AppThemeMode.dark, AppAccent.teal),
+            home: const Scaffold(
+              body: SingleChildScrollView(child: ServerSettingsSection()),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.byKey(const Key('settings-server-listenbrainz')), findsOneWidget);
+      expect(find.byKey(const Key('settings-server-api-keys')), findsOneWidget);
+      expect(find.text('Server admin'), findsNothing);
+
+      // Open ListenBrainz dialog and verify linked state.
+      await tester.tap(find.byKey(const Key('settings-server-listenbrainz')));
+      await tester.pumpAndSettle();
+      expect(find.text('Linked (listener_one)'), findsOneWidget);
+      expect(find.text('Sync now'), findsOneWidget);
+      expect(find.text('Unlink'), findsOneWidget);
+      await tester.tap(find.text('Close'));
+      await tester.pumpAndSettle();
+
+      // Open Personal API keys dialog and verify key list.
+      await tester.tap(find.byKey(const Key('settings-server-api-keys')));
+      await tester.pumpAndSettle();
+      expect(find.text('Personal API keys'), findsOneWidget);
+      expect(find.text('My Phone'), findsOneWidget);
+      expect(find.text('Revoke'), findsOneWidget);
+      await tester.tap(find.text('Close'));
+      await tester.pumpAndSettle();
     },
   );
 }

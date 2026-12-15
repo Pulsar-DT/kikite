@@ -1,3 +1,4 @@
+import 'package:go_router/go_router.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -29,16 +30,9 @@ class AdminIntegrationsTab extends StatefulWidget {
 }
 
 class _AdminIntegrationsTabState extends State<AdminIntegrationsTab> {
-  final TextEditingController _lbTokenCtrl = TextEditingController();
   bool _busy = false;
   String? _err;
   String? _infoMsg;
-
-  @override
-  void dispose() {
-    _lbTokenCtrl.dispose();
-    super.dispose();
-  }
 
   Future<void> _runOp(String okMsg, Future<void> Function() op) async {
     setState(() {
@@ -81,114 +75,6 @@ class _AdminIntegrationsTabState extends State<AdminIntegrationsTab> {
           ),
           const SizedBox(height: AppTokens.spaceMd),
         ],
-        if (widget.users.isNotEmpty) ...[
-          AdminSectionCard(
-            title: 'Scoped user',
-            child: DropdownButton<String>(
-              value: (widget.selectedUser.isEmpty ||
-                      widget.users.any(
-                        (u) => u.username == widget.selectedUser,
-                      ))
-                  ? widget.selectedUser
-                  : '',
-              items: [
-                const DropdownMenuItem(value: '', child: Text('Current admin')),
-                for (final u in widget.users)
-                  DropdownMenuItem(value: u.username, child: Text(u.username)),
-              ],
-              onChanged: (v) => widget.onUserChanged(v ?? ''),
-            ),
-          ),
-          const SizedBox(height: AppTokens.spaceMd),
-        ],
-        AdminSectionCard(
-          title: 'ListenBrainz',
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              AdminKvRow(
-                label: 'Status',
-                value: st?.listenBrainzLinked == true
-                    ? 'Linked (${st!.listenBrainzUser})'
-                    : 'Not linked',
-                valueColor: st?.listenBrainzLinked == true ? c.ok : c.dim,
-              ),
-              if (st?.listenBrainzLinked == true) ...[
-                AdminKvRow(
-                  label: 'Feedback sync',
-                  value: st!.listenBrainzSyncing
-                      ? 'Syncing (${st.listenBrainzTotal})'
-                      : (st.listenBrainzLastSynced.isNotEmpty
-                            ? 'Synced ${st.listenBrainzLastSynced.split('T').first}'
-                            : 'Idle'),
-                ),
-                const SizedBox(height: 10),
-                Wrap(
-                  spacing: AppTokens.spaceSm,
-                  children: [
-                    FilledButton.icon(
-                      onPressed: _busy
-                          ? null
-                          : () => _runOp(
-                              'ListenBrainz sync started.',
-                              () => widget.client.syncListenBrainz(
-                                user: widget.selectedUser,
-                              ),
-                            ),
-                      icon: const Icon(LucideIcons.refreshCw, size: 15),
-                      label: const Text('Sync now'),
-                    ),
-                    OutlinedButton.icon(
-                      onPressed: _busy
-                          ? null
-                          : () => _runOp(
-                              'ListenBrainz unlinked.',
-                              () => widget.client.unlinkListenBrainz(
-                                user: widget.selectedUser,
-                              ),
-                            ),
-                      icon: Icon(LucideIcons.unlink, size: 15, color: c.err),
-                      label: Text('Unlink', style: TextStyle(color: c.err)),
-                    ),
-                  ],
-                ),
-              ] else ...[
-                const SizedBox(height: 8),
-                Row(
-                  children: [
-                    Expanded(
-                      child: TextField(
-                        controller: _lbTokenCtrl,
-                        decoration: const InputDecoration(
-                          labelText: 'ListenBrainz user token',
-                        ),
-                      ),
-                    ),
-                    const SizedBox(width: 10),
-                    FilledButton.icon(
-                      onPressed: _busy
-                          ? null
-                          : () => _runOp('ListenBrainz linked.', () async {
-                              final tok = _lbTokenCtrl.text.trim();
-                              if (tok.isEmpty) {
-                                throw StateError('Token is required.');
-                              }
-                              await widget.client.linkListenBrainz(
-                                token: tok,
-                                user: widget.selectedUser,
-                              );
-                              if (mounted) _lbTokenCtrl.clear();
-                            }),
-                      icon: const Icon(LucideIcons.link, size: 16),
-                      label: const Text('Link'),
-                    ),
-                  ],
-                ),
-              ],
-            ],
-          ),
-        ),
-        const SizedBox(height: AppTokens.spaceMd),
         AdminSectionCard(
           title: 'MusicBrainz enrichment',
           child: Column(
@@ -232,6 +118,34 @@ class _AdminIntegrationsTabState extends State<AdminIntegrationsTab> {
                     label: const Text('Run album enrichment'),
                   ),
                 ],
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(height: AppTokens.spaceMd),
+        AdminSectionCard(
+          title: 'Personal ListenBrainz',
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.center,
+            children: [
+              Icon(LucideIcons.plug, size: 18, color: c.accent),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Text(
+                  'ListenBrainz account linking and feedback sync are configured per account in Settings → Server & Account.',
+                  style: TextStyle(color: c.dim, fontSize: 13, height: 1.35),
+                ),
+              ),
+              const SizedBox(width: 12),
+              OutlinedButton.icon(
+                onPressed: () {
+                  final router = GoRouter.maybeOf(context);
+                  if (router != null) {
+                    router.go('/settings');
+                  }
+                },
+                icon: const Icon(LucideIcons.arrowUpRight, size: 14),
+                label: const Text('Open Settings'),
               ),
             ],
           ),

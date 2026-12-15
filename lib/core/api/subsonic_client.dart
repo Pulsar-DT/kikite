@@ -2727,8 +2727,12 @@ class SubsonicClient {
   }
 
   /// Fetches Sonic Analyzer status, progress, and library stats.
-  Future<OnzokuSonicStatus> getSonicStatus() async {
-    final data = await _callOnzokuJson('GET', 'onzoku/sonic/status');
+  Future<OnzokuSonicStatus> getSonicStatus({int? libraryId}) async {
+    final data = await _callOnzokuJson(
+      'GET',
+      'onzoku/sonic/status',
+      params: {if (libraryId != null) 'libraryId': '$libraryId'},
+    );
     return _parseSonicStatus(data);
   }
 
@@ -2762,12 +2766,18 @@ class SubsonicClient {
     return _parseSonicStatus(data);
   }
 
-  /// Starts sonic analysis across the library.
-  Future<OnzokuSonicStatus> startSonicAnalysis({bool force = false}) async {
+  /// Starts sonic analysis across the library (or a single [libraryId]).
+  Future<OnzokuSonicStatus> startSonicAnalysis({
+    bool force = false,
+    int? libraryId,
+  }) async {
     final data = await _callOnzokuJson(
       'POST',
       'onzoku/sonic/analyze',
-      params: force ? const {'force': 'true'} : const {},
+      params: {
+        if (force) 'force': 'true',
+        if (libraryId != null) 'libraryId': '$libraryId',
+      },
     );
     return _parseSonicStatus(data);
   }

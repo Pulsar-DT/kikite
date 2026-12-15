@@ -736,7 +736,7 @@ class _AlbumDetailScreenState extends ConsumerState<AlbumDetailScreen> {
                 )
             : null;
         final onEditAlbumTags =
-            (srv?.canOpenAdmin == true && !alb.id.startsWith('fed:'))
+            (srv?.isOnzoku == true && !alb.id.startsWith('fed:'))
             ? () => showAlbumTagEditorDialog(
                   context,
                   ref,
@@ -1175,7 +1175,7 @@ class _ArtistDetailScreenState extends ConsumerState<ArtistDetailScreen> {
                   )
               : null,
           onEditTags:
-              (srv?.canOpenAdmin == true && !art.id.startsWith('fed:'))
+              (srv?.isOnzoku == true && !art.id.startsWith('fed:'))
               ? () => showArtistTagEditorDialog(
                     context,
                     ref,

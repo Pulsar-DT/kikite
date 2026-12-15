@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:math' as math;
 
+import 'package:go_router/go_router.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -18,12 +19,6 @@ String _formatInt(int value) {
     buf.write(digits[i]);
   }
   return neg ? '-${buf.toString()}' : buf.toString();
-}
-
-String _capitalizeMood(String raw) {
-  final trimmed = raw.trim();
-  if (trimmed.isEmpty) return trimmed;
-  return '${trimmed[0].toUpperCase()}${trimmed.substring(1)}';
 }
 
 /// Dedicated admin tab for Onzoku's Sonic Analyzer: lifecycle, parallel
@@ -606,13 +601,36 @@ class _AdminSonicTabState extends State<AdminSonicTab> {
               ),
             ),
           ],
-          if (hasStats) ...[
-            const SizedBox(height: AppTokens.spaceMd),
-            AdminSectionCard(
-              title: 'Library Analysis Stats',
-              child: _SonicStatsSection(stats: stats),
+          const SizedBox(height: AppTokens.spaceMd),
+          AdminSectionCard(
+            title: 'Per-library Sonic stats & analysis',
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.center,
+              children: [
+                Icon(LucideIcons.audioWaveform, size: 18, color: c.accent),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Text(
+                    hasStats && stats.totalCount > 0
+                        ? '${_formatInt(stats.analyzedCount)} / ${_formatInt(stats.totalCount)} tracks analyzed (${((stats.analyzedCount / stats.totalCount) * 100).round().clamp(0, 100)}%). Detailed BPM, energy, mood distribution, and per-library analysis live in Settings → Sonic.'
+                        : 'Detailed BPM, energy, mood distribution, and per-library analysis live in Settings → Sonic.',
+                    style: TextStyle(color: c.dim, fontSize: 13, height: 1.35),
+                  ),
+                ),
+                const SizedBox(width: 12),
+                OutlinedButton.icon(
+                  onPressed: () {
+                    final router = GoRouter.maybeOf(context);
+                    if (router != null) {
+                      router.go('/settings');
+                    }
+                  },
+                  icon: const Icon(LucideIcons.arrowUpRight, size: 14),
+                  label: const Text('Open Settings'),
+                ),
+              ],
             ),
-          ],
+          ),
         ],
       ),
     );
@@ -686,316 +704,6 @@ class _InstallLogExpander extends StatelessWidget {
             ),
           ),
         ],
-      ],
-    );
-  }
-}
-
-class _SonicStatsSection extends StatelessWidget {
-  const _SonicStatsSection({required this.stats});
-
-  final SonicLibraryStats stats;
-
-  @override
-  Widget build(BuildContext context) {
-    final c = context.colors;
-    final coveragePct = stats.totalCount > 0
-        ? ((stats.analyzedCount / stats.totalCount) * 100).round().clamp(0, 100)
-        : 100;
-    final analyzedSummary = stats.totalCount > 0
-        ? '${_formatInt(stats.analyzedCount)} / ${_formatInt(stats.totalCount)} · $coveragePct%'
-        : _formatInt(stats.analyzedCount);
-    final bpmValue = stats.avgBpm > 0 ? '${stats.avgBpm.round()} BPM' : '—';
-    final bpmRange = stats.minBpm > 0 && stats.maxBpm > 0
-        ? '${stats.minBpm.round()}–${stats.maxBpm.round()} BPM range'
-        : null;
-    final energyPct = '${(stats.avgEnergy * 100).round().clamp(0, 100)}%';
-    final brightnessPct =
-        '${(stats.avgBrightness * 100).round().clamp(0, 100)}%';
-
-    final metrics = <_StatMetric>[
-      _StatMetric(
-        label: 'Analyzed tracks',
-        value: analyzedSummary,
-        detail: stats.totalCount > 0 ? 'Library coverage' : null,
-      ),
-      _StatMetric(
-        label: 'Avg BPM',
-        value: bpmValue,
-        detail: bpmRange,
-      ),
-      _StatMetric(
-        label: 'Avg Energy',
-        value: energyPct,
-        detail: '0–100% scale',
-      ),
-      _StatMetric(
-        label: 'Avg Brightness',
-        value: brightnessPct,
-        detail: 'Spectral centroid',
-      ),
-    ];
-
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        LayoutBuilder(
-          builder: (context, constraints) {
-            final wide = constraints.maxWidth >= 640;
-            if (wide) {
-              return Container(
-                decoration: BoxDecoration(
-                  border: Border(
-                    top: BorderSide(color: c.line),
-                    bottom: BorderSide(color: c.line),
-                  ),
-                ),
-                child: IntrinsicHeight(
-                  child: Row(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      for (var i = 0; i < metrics.length; i++) ...[
-                        if (i > 0) VerticalDivider(color: c.line, width: 1),
-                        Expanded(child: _StatMetricCell(metric: metrics[i])),
-                      ],
-                    ],
-                  ),
-                ),
-              );
-            }
-            return Container(
-              decoration: BoxDecoration(
-                border: Border(
-                  top: BorderSide(color: c.line),
-                  bottom: BorderSide(color: c.line),
-                ),
-              ),
-              child: Column(
-                children: [
-                  IntrinsicHeight(
-                    child: Row(
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                      children: [
-                        Expanded(child: _StatMetricCell(metric: metrics[0])),
-                        VerticalDivider(color: c.line, width: 1),
-                        Expanded(child: _StatMetricCell(metric: metrics[1])),
-                      ],
-                    ),
-                  ),
-                  Divider(color: c.line, height: 1),
-                  IntrinsicHeight(
-                    child: Row(
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                      children: [
-                        Expanded(child: _StatMetricCell(metric: metrics[2])),
-                        VerticalDivider(color: c.line, width: 1),
-                        Expanded(child: _StatMetricCell(metric: metrics[3])),
-                      ],
-                    ),
-                  ),
-                ],
-              ),
-            );
-          },
-        ),
-        if (stats.moodCounts.isNotEmpty) ...[
-          const SizedBox(height: AppTokens.spaceLg),
-          Text(
-            'Mood Distribution',
-            style: TextStyle(
-              fontSize: 13.5,
-              fontWeight: FontWeight.w700,
-              color: c.text,
-              letterSpacing: -0.1,
-            ),
-          ),
-          const SizedBox(height: 10),
-          _MoodDistributionList(
-            moodCounts: stats.moodCounts,
-            analyzedCount: stats.analyzedCount,
-          ),
-        ],
-      ],
-    );
-  }
-}
-
-class _StatMetric {
-  const _StatMetric({
-    required this.label,
-    required this.value,
-    this.detail,
-  });
-
-  final String label;
-  final String value;
-  final String? detail;
-}
-
-class _StatMetricCell extends StatelessWidget {
-  const _StatMetricCell({required this.metric});
-
-  final _StatMetric metric;
-
-  @override
-  Widget build(BuildContext context) {
-    final c = context.colors;
-    return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 14),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Text(
-            metric.label,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: TextStyle(
-              fontSize: 11.5,
-              fontWeight: FontWeight.w500,
-              color: c.dim,
-            ),
-          ),
-          const SizedBox(height: 6),
-          Text(
-            metric.value,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: TextStyle(
-              fontSize: 16,
-              fontWeight: FontWeight.w700,
-              color: c.text,
-              letterSpacing: -0.3,
-              fontFeatures: const [FontFeature.tabularFigures()],
-            ),
-          ),
-          if (metric.detail != null) ...[
-            const SizedBox(height: 3),
-            Text(
-              metric.detail!,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: TextStyle(
-                fontSize: 11.5,
-                color: c.faint,
-                fontFeatures: const [FontFeature.tabularFigures()],
-              ),
-            ),
-          ],
-        ],
-      ),
-    );
-  }
-}
-
-class _MoodDistributionList extends StatelessWidget {
-  const _MoodDistributionList({
-    required this.moodCounts,
-    required this.analyzedCount,
-  });
-
-  final List<SonicMoodCount> moodCounts;
-  final int analyzedCount;
-
-  @override
-  Widget build(BuildContext context) {
-    final c = context.colors;
-    final maxCount = moodCounts.fold<int>(
-      1,
-      (acc, m) => m.count > acc ? m.count : acc,
-    );
-    final totalMoods = moodCounts.fold<int>(0, (acc, m) => acc + m.count);
-    final denom = analyzedCount > 0
-        ? analyzedCount
-        : (totalMoods > 0 ? totalMoods : 1);
-
-    return Column(
-      children: [
-        for (var i = 0; i < moodCounts.length; i++) ...[
-          if (i > 0) const SizedBox(height: 8),
-          _MoodBarRow(
-            mood: _capitalizeMood(moodCounts[i].mood),
-            count: moodCounts[i].count,
-            fraction: (moodCounts[i].count / maxCount).clamp(0.0, 1.0),
-            percent: ((moodCounts[i].count / denom) * 100).round().clamp(
-              0,
-              100,
-            ),
-            barColor: c.accent,
-          ),
-        ],
-      ],
-    );
-  }
-}
-
-class _MoodBarRow extends StatelessWidget {
-  const _MoodBarRow({
-    required this.mood,
-    required this.count,
-    required this.fraction,
-    required this.percent,
-    required this.barColor,
-  });
-
-  final String mood;
-  final int count;
-  final double fraction;
-  final int percent;
-  final Color barColor;
-
-  @override
-  Widget build(BuildContext context) {
-    final c = context.colors;
-    return Row(
-      children: [
-        SizedBox(
-          width: 108,
-          child: Text(
-            mood,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: TextStyle(
-              fontSize: 13,
-              fontWeight: FontWeight.w500,
-              color: c.text,
-            ),
-          ),
-        ),
-        const SizedBox(width: 12),
-        Expanded(
-          child: Container(
-            height: 6,
-            decoration: BoxDecoration(
-              color: c.line.withValues(alpha: 0.6),
-              borderRadius: BorderRadius.circular(3),
-            ),
-            alignment: Alignment.centerLeft,
-            child: FractionallySizedBox(
-              widthFactor: fraction,
-              child: Container(
-                decoration: BoxDecoration(
-                  color: barColor,
-                  borderRadius: BorderRadius.circular(3),
-                ),
-              ),
-            ),
-          ),
-        ),
-        const SizedBox(width: 12),
-        SizedBox(
-          width: 92,
-          child: Text(
-            '${_formatInt(count)} · $percent%',
-            textAlign: TextAlign.right,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: TextStyle(
-              fontSize: 12.5,
-              color: c.dim,
-              fontFeatures: const [FontFeature.tabularFigures()],
-            ),
-          ),
-        ),
       ],
     );
   }

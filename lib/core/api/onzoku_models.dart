@@ -658,6 +658,8 @@ class TaggerQueueItem {
     this.status = 'pending_review',
     this.libraryId = 0,
     this.sourceDir = '',
+    this.isLibraryItem = false,
+    this.label = '',
     this.files = const [],
     this.currentTags = const [],
     this.candidates = const [],
@@ -672,6 +674,8 @@ class TaggerQueueItem {
   final String status;
   final int libraryId;
   final String sourceDir;
+  final bool isLibraryItem;
+  final String label;
   final List<String> files;
   final List<TaggerTrackTags> currentTags;
   final List<TaggerCandidate> candidates;
@@ -701,6 +705,8 @@ class TaggerQueueItem {
       status: _asStr(json['status']),
       libraryId: _asInt(json['libraryId']),
       sourceDir: _asStr(json['sourceDir']),
+      isLibraryItem: _asBool(json['isLibraryItem']),
+      label: _asStr(json['label']),
       files: rawFiles.map(_asStr).where((s) => s.isNotEmpty).toList(growable: false),
       currentTags: rawCurrent
           .whereType<Map<String, dynamic>>()

@@ -729,7 +729,7 @@ class _LyricsEditorScreenState extends ConsumerState<LyricsEditorScreen>
     if (_refetching) return;
     final client = ref.read(subsonicClientProvider);
     final srv = ref.read(activeServerProvider);
-    if (client == null || srv?.canOpenAdmin != true) return;
+    if (client == null || srv?.isOnzoku != true) return;
     final cache = ref.read(serverCacheProvider);
     final dm = ref.read(downloadManagerProvider);
     setState(() => _refetching = true);
@@ -885,7 +885,7 @@ class _LyricsEditorScreenState extends ConsumerState<LyricsEditorScreen>
     final pb = ref.watch(playbackProvider);
     final isThisTrack = pb.currentTrack?.id == widget.trackId;
     final writable = _rawLyrics?.writable ?? false;
-    final canRefetch = ref.watch(activeServerProvider)?.canOpenAdmin == true;
+    final canRefetch = ref.watch(activeServerProvider)?.isOnzoku == true;
 
     ref.listen<Duration>(
       playbackProvider.select((s) => s.position),

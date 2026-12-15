@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
@@ -161,6 +162,32 @@ class _ServerSettingsSectionState extends ConsumerState<ServerSettingsSection> {
             subtitle: 'View, copy, or revoke your shared media links',
             onTap: () => showSharesManagerDialog(context, ref),
           ),
+        if (srv != null && srv.isOnzoku)
+          SettingsActionRow(
+            key: const Key('settings-server-listenbrainz'),
+            icon: LucideIcons.plug,
+            title: 'ListenBrainz',
+            subtitle: 'Link account, sync feedback, or unlink ListenBrainz',
+            onTap: () => unawaited(
+              showDialog<void>(
+                context: context,
+                builder: (_) => const _ListenBrainzDialog(),
+              ),
+            ),
+          ),
+        if (srv != null && srv.isOnzoku)
+          SettingsActionRow(
+            key: const Key('settings-server-api-keys'),
+            icon: LucideIcons.keyRound,
+            title: 'API keys',
+            subtitle: 'Generate and revoke personal API keys for your account',
+            onTap: () => unawaited(
+              showDialog<void>(
+                context: context,
+                builder: (_) => const _PersonalApiKeysDialog(),
+              ),
+            ),
+          ),
         if (kIsWeb && srv != null)
           SettingsActionRow(
             icon: LucideIcons.externalLink,
@@ -183,7 +210,7 @@ class _ServerSettingsSectionState extends ConsumerState<ServerSettingsSection> {
             iconColor: c.accent,
             title: 'Server admin',
             subtitle:
-                'Overview, scan, users, keys, integrations, lyrics, transcode & logs',
+                'Overview, scan, users, keys, integrations, sonic, transcode & logs',
             onTap: () => context.push('/admin'),
           ),
         if (srv != null)
@@ -542,6 +569,536 @@ class _AccountManagementDialogState
                   child: CircularProgressIndicator(strokeWidth: 2),
                 )
               : const Text('Save'),
+        ),
+      ],
+    );
+  }
+}
+
+class _ListenBrainzDialog extends ConsumerStatefulWidget {
+  const _ListenBrainzDialog();
+
+  @override
+  ConsumerState<_ListenBrainzDialog> createState() =>
+      _ListenBrainzDialogState();
+}
+
+class _ListenBrainzDialogState extends ConsumerState<_ListenBrainzDialog> {
+  final TextEditingController _tokenCtrl = TextEditingController();
+  OnzokuIntegrationsStatus? _status;
+  bool _loading = true;
+  bool _busy = false;
+  String? _error;
+  String? _infoMsg;
+
+  @override
+  void initState() {
+    super.initState();
+    unawaited(_load());
+  }
+
+  @override
+  void dispose() {
+    _tokenCtrl.dispose();
+    super.dispose();
+  }
+
+  Future<void> _load() async {
+    final client = ref.read(subsonicClientProvider);
+    if (client == null) {
+      if (mounted) {
+        setState(() {
+          _loading = false;
+          _error = 'No active server connection.';
+        });
+      }
+      return;
+    }
+    setState(() {
+      _loading = _status == null;
+      _error = null;
+    });
+    try {
+      final st = await client.getOnzokuIntegrations();
+      if (!mounted) return;
+      setState(() {
+        _status = st;
+        _loading = false;
+      });
+    } on SubsonicException catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _loading = false;
+        _error = e.message;
+      });
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _loading = false;
+        _error = '$e';
+      });
+    }
+  }
+
+  Future<void> _runOp(String okMsg, Future<void> Function() op) async {
+    if (_busy) return;
+    setState(() {
+      _busy = true;
+      _error = null;
+      _infoMsg = null;
+    });
+    try {
+      await op();
+      await _load();
+      if (mounted) setState(() => _infoMsg = okMsg);
+    } on SubsonicException catch (e) {
+      if (mounted) setState(() => _error = e.message);
+    } catch (e) {
+      if (mounted) setState(() => _error = '$e');
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.colors;
+    final st = _status;
+    final client = ref.read(subsonicClientProvider);
+
+    return AlertDialog(
+      backgroundColor: c.elevated,
+      title: const Text('ListenBrainz'),
+      content: SizedBox(
+        width: 440,
+        child: _loading
+            ? const Padding(
+                padding: EdgeInsets.symmetric(vertical: 24),
+                child: Center(child: CircularProgressIndicator()),
+              )
+            : SingleChildScrollView(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    if (_error != null) ...[
+                      Text(
+                        _error!,
+                        style: TextStyle(color: c.err, fontSize: 12.5),
+                      ),
+                      const SizedBox(height: 10),
+                    ],
+                    if (_infoMsg != null) ...[
+                      Text(
+                        _infoMsg!,
+                        style: TextStyle(color: c.accent, fontSize: 12.5),
+                      ),
+                      const SizedBox(height: 10),
+                    ],
+                    Row(
+                      children: [
+                        Text(
+                          'Status',
+                          style: TextStyle(color: c.dim, fontSize: 13),
+                        ),
+                        const Spacer(),
+                        Text(
+                          st?.listenBrainzLinked == true
+                              ? 'Linked (${st!.listenBrainzUser})'
+                              : 'Not linked',
+                          style: TextStyle(
+                            color: st?.listenBrainzLinked == true
+                                ? c.ok
+                                : c.dim,
+                            fontWeight: FontWeight.w600,
+                            fontSize: 13,
+                          ),
+                        ),
+                      ],
+                    ),
+                    if (st?.listenBrainzLinked == true) ...[
+                      const SizedBox(height: 8),
+                      Row(
+                        children: [
+                          Text(
+                            'Feedback sync',
+                            style: TextStyle(color: c.dim, fontSize: 13),
+                          ),
+                          const Spacer(),
+                          Text(
+                            st!.listenBrainzSyncing
+                                ? 'Syncing (${st.listenBrainzTotal})'
+                                : (st.listenBrainzLastSynced.isNotEmpty
+                                      ? 'Synced ${st.listenBrainzLastSynced.split('T').first}'
+                                      : 'Idle'),
+                            style: TextStyle(color: c.text, fontSize: 13),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 14),
+                      Wrap(
+                        spacing: 8,
+                        runSpacing: 8,
+                        children: [
+                          FilledButton.icon(
+                            onPressed: _busy || client == null
+                                ? null
+                                : () => unawaited(
+                                    _runOp(
+                                      'ListenBrainz sync started.',
+                                      () => client.syncListenBrainz(),
+                                    ),
+                                  ),
+                            icon: const Icon(LucideIcons.refreshCw, size: 15),
+                            label: const Text('Sync now'),
+                          ),
+                          OutlinedButton.icon(
+                            onPressed: _busy || client == null
+                                ? null
+                                : () => unawaited(
+                                    _runOp(
+                                      'ListenBrainz unlinked.',
+                                      () => client.unlinkListenBrainz(),
+                                    ),
+                                  ),
+                            icon: Icon(
+                              LucideIcons.unlink,
+                              size: 15,
+                              color: c.err,
+                            ),
+                            label: Text(
+                              'Unlink',
+                              style: TextStyle(color: c.err),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ] else ...[
+                      const SizedBox(height: 12),
+                      TextField(
+                        controller: _tokenCtrl,
+                        enabled: !_busy,
+                        decoration: const InputDecoration(
+                          labelText: 'ListenBrainz user token',
+                        ),
+                      ),
+                      const SizedBox(height: 12),
+                      Align(
+                        alignment: Alignment.centerRight,
+                        child: FilledButton.icon(
+                          onPressed: _busy || client == null
+                              ? null
+                              : () => unawaited(
+                                  _runOp('ListenBrainz linked.', () async {
+                                    final tok = _tokenCtrl.text.trim();
+                                    if (tok.isEmpty) {
+                                      throw StateError('Token is required.');
+                                    }
+                                    await client.linkListenBrainz(token: tok);
+                                    if (mounted) _tokenCtrl.clear();
+                                  }),
+                                ),
+                          icon: const Icon(LucideIcons.link, size: 15),
+                          label: const Text('Link'),
+                        ),
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: _busy ? null : () => Navigator.of(context).pop(),
+          child: const Text('Close'),
+        ),
+      ],
+    );
+  }
+}
+
+class _PersonalApiKeysDialog extends ConsumerStatefulWidget {
+  const _PersonalApiKeysDialog();
+
+  @override
+  ConsumerState<_PersonalApiKeysDialog> createState() =>
+      _PersonalApiKeysDialogState();
+}
+
+class _PersonalApiKeysDialogState
+    extends ConsumerState<_PersonalApiKeysDialog> {
+  final TextEditingController _nameCtrl = TextEditingController();
+  List<OnzokuApiKeyItem> _keys = const [];
+  int _expiryDays = 0;
+  bool _loading = true;
+  bool _busy = false;
+  String? _error;
+  String? _createdKey;
+
+  @override
+  void initState() {
+    super.initState();
+    unawaited(_load());
+  }
+
+  @override
+  void dispose() {
+    _nameCtrl.dispose();
+    super.dispose();
+  }
+
+  Future<void> _load() async {
+    final client = ref.read(subsonicClientProvider);
+    if (client == null) {
+      if (mounted) {
+        setState(() {
+          _loading = false;
+          _error = 'No active server connection.';
+        });
+      }
+      return;
+    }
+    setState(() {
+      _loading = _keys.isEmpty;
+      _error = null;
+    });
+    try {
+      final list = await client.listOnzokuApiKeys();
+      if (!mounted) return;
+      setState(() {
+        _keys = list;
+        _loading = false;
+      });
+    } on SubsonicException catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _loading = false;
+        _error = e.message;
+      });
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _loading = false;
+        _error = '$e';
+      });
+    }
+  }
+
+  Future<void> _createKey() async {
+    final client = ref.read(subsonicClientProvider);
+    if (client == null || _busy) return;
+    final name = _nameCtrl.text.trim();
+    if (name.isEmpty) {
+      setState(() => _error = 'Key label is required.');
+      return;
+    }
+    setState(() {
+      _busy = true;
+      _error = null;
+    });
+    try {
+      final expires = _expiryDays > 0
+          ? DateTime.now()
+                .toUtc()
+                .add(Duration(days: _expiryDays))
+                .toIso8601String()
+          : '';
+      final item = await client.createOnzokuApiKey(
+        name: name,
+        expiresIso: expires,
+      );
+      if (!mounted) return;
+      _nameCtrl.clear();
+      setState(() => _createdKey = item.key);
+      await _load();
+    } on SubsonicException catch (e) {
+      if (mounted) setState(() => _error = e.message);
+    } catch (e) {
+      if (mounted) setState(() => _error = '$e');
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Future<void> _revokeKey(OnzokuApiKeyItem item) async {
+    final client = ref.read(subsonicClientProvider);
+    if (client == null || _busy) return;
+    setState(() {
+      _busy = true;
+      _error = null;
+    });
+    try {
+      await client.revokeOnzokuApiKey(item.id);
+      await _load();
+    } on SubsonicException catch (e) {
+      if (mounted) setState(() => _error = e.message);
+    } catch (e) {
+      if (mounted) setState(() => _error = '$e');
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.colors;
+
+    return AlertDialog(
+      backgroundColor: c.elevated,
+      title: const Text('Personal API keys'),
+      content: SizedBox(
+        width: 500,
+        child: _loading
+            ? const Padding(
+                padding: EdgeInsets.symmetric(vertical: 24),
+                child: Center(child: CircularProgressIndicator()),
+              )
+            : SingleChildScrollView(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    if (_error != null) ...[
+                      Text(
+                        _error!,
+                        style: TextStyle(color: c.err, fontSize: 12.5),
+                      ),
+                      const SizedBox(height: 10),
+                    ],
+                    if (_createdKey != null && _createdKey!.isNotEmpty) ...[
+                      Container(
+                        padding: const EdgeInsets.all(10),
+                        decoration: BoxDecoration(
+                          color: c.accentDim,
+                          borderRadius: BorderRadius.circular(
+                            AppTokens.radiusMd,
+                          ),
+                          border: Border.all(color: c.accentLine),
+                        ),
+                        child: Row(
+                          children: [
+                            Icon(
+                              LucideIcons.keyRound,
+                              size: 16,
+                              color: c.accent,
+                            ),
+                            const SizedBox(width: 8),
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  const Text(
+                                    'Copy your API key now (shown once):',
+                                    style: TextStyle(
+                                      fontWeight: FontWeight.w600,
+                                      fontSize: 12.5,
+                                    ),
+                                  ),
+                                  SelectableText(
+                                    _createdKey!,
+                                    style: TextStyle(
+                                      fontFamily: 'monospace',
+                                      fontSize: 12,
+                                      color: c.accent,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                            IconButton(
+                              tooltip: 'Copy',
+                              onPressed: () => Clipboard.setData(
+                                ClipboardData(text: _createdKey!),
+                              ),
+                              icon: const Icon(LucideIcons.copy, size: 15),
+                            ),
+                          ],
+                        ),
+                      ),
+                      const SizedBox(height: 12),
+                    ],
+                    Wrap(
+                      spacing: 8,
+                      runSpacing: 8,
+                      crossAxisAlignment: WrapCrossAlignment.center,
+                      children: [
+                        SizedBox(
+                          width: 210,
+                          child: TextField(
+                            controller: _nameCtrl,
+                            enabled: !_busy,
+                            decoration: const InputDecoration(
+                              labelText: 'Label',
+                              hintText: 'Kikite Mobile',
+                            ),
+                            onSubmitted: (_) => unawaited(_createKey()),
+                          ),
+                        ),
+                        DropdownButton<int>(
+                          value: _expiryDays,
+                          items: const [
+                            DropdownMenuItem(value: 0, child: Text('No expiry')),
+                            DropdownMenuItem(value: 30, child: Text('30 days')),
+                            DropdownMenuItem(value: 90, child: Text('90 days')),
+                            DropdownMenuItem(value: 365, child: Text('1 year')),
+                          ],
+                          onChanged: _busy
+                              ? null
+                              : (v) => setState(() => _expiryDays = v ?? 0),
+                        ),
+                        FilledButton.icon(
+                          onPressed: _busy ? null : () => unawaited(_createKey()),
+                          icon: const Icon(LucideIcons.plus, size: 15),
+                          label: const Text('Generate'),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 14),
+                    Divider(height: 1, color: c.line),
+                    const SizedBox(height: 8),
+                    if (_keys.isEmpty)
+                      Padding(
+                        padding: const EdgeInsets.symmetric(vertical: 12),
+                        child: Text(
+                          'No API keys yet.',
+                          style: TextStyle(color: c.dim, fontSize: 13),
+                        ),
+                      )
+                    else
+                      for (final k in _keys)
+                        ListTile(
+                          contentPadding: EdgeInsets.zero,
+                          dense: true,
+                          title: Text(k.name.isNotEmpty ? k.name : k.id),
+                          subtitle: Text(
+                            [
+                              if (k.createdAt.isNotEmpty)
+                                'created ${k.createdAt.split('T').first}',
+                              if (k.expiresAt.isNotEmpty)
+                                'expires ${k.expiresAt.split('T').first}'
+                              else
+                                'no expiry',
+                            ].join(' · '),
+                            style: TextStyle(fontSize: 12, color: c.dim),
+                          ),
+                          trailing: TextButton(
+                            onPressed: _busy
+                                ? null
+                                : () => unawaited(_revokeKey(k)),
+                            child: Text(
+                              'Revoke',
+                              style: TextStyle(color: c.err),
+                            ),
+                          ),
+                        ),
+                  ],
+                ),
+              ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: _busy ? null : () => Navigator.of(context).pop(),
+          child: const Text('Close'),
         ),
       ],
     );
