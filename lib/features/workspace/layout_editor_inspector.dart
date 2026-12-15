@@ -3153,6 +3153,131 @@ class _LayoutTileInspectorContentState
           ),
         ],
 
+        // Universal bidirectional stack group & panel-hide expansion
+        const SizedBox(height: 12),
+        const _SectionLabel('Stack Group'),
+        const SizedBox(height: 6),
+        Text(
+          'Group tiles into a responsive vertical or horizontal flex stack in live mode',
+          style: TextStyle(fontSize: 11, color: c.dim),
+        ),
+        const SizedBox(height: 6),
+        SegmentedButton<String>(
+          key: const Key('tile-stack-group-segmented'),
+          showSelectedIcon: false,
+          style: const ButtonStyle(
+            visualDensity: VisualDensity.compact,
+            padding: WidgetStatePropertyAll(
+              EdgeInsets.symmetric(horizontal: 4),
+            ),
+            textStyle: WidgetStatePropertyAll(TextStyle(fontSize: 10.5)),
+          ),
+          segments: const [
+            ButtonSegment<String>(
+              value: 'none',
+              label: Text('None', maxLines: 1, overflow: TextOverflow.ellipsis),
+            ),
+            ButtonSegment<String>(
+              value: 'a',
+              label: Text(
+                'Group A',
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+              ),
+            ),
+            ButtonSegment<String>(
+              value: 'b',
+              label: Text(
+                'Group B',
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+              ),
+            ),
+            ButtonSegment<String>(
+              value: 'c',
+              label: Text(
+                'Group C',
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+              ),
+            ),
+          ],
+          selected: <String>{
+            const {'a', 'b', 'c'}.contains(tile.stackGroup)
+                ? tile.stackGroup!
+                : 'none',
+          },
+          onSelectionChanged: (sel) {
+            if (sel.isNotEmpty) {
+              AppHaptics.selection();
+              final next = sel.first;
+              _patchConfig(<String, dynamic>{
+                'stackGroup': next == 'none' ? null : next,
+              });
+            }
+          },
+        ),
+        if (tile.stackGroup != null) ...[
+          const SizedBox(height: 8),
+          Text(
+            'Direction',
+            style: TextStyle(fontSize: 11, color: c.dim),
+          ),
+          const SizedBox(height: 5),
+          SegmentedButton<String>(
+            key: const Key('tile-stack-direction-segmented'),
+            showSelectedIcon: false,
+            style: const ButtonStyle(
+              visualDensity: VisualDensity.compact,
+              padding: WidgetStatePropertyAll(
+                EdgeInsets.symmetric(horizontal: 6),
+              ),
+              textStyle: WidgetStatePropertyAll(TextStyle(fontSize: 11)),
+            ),
+            segments: const [
+              ButtonSegment<String>(
+                value: 'vertical',
+                label: Text('Vertical'),
+              ),
+              ButtonSegment<String>(
+                value: 'horizontal',
+                label: Text('Horizontal'),
+              ),
+            ],
+            selected: <String>{tile.stackDirection},
+            onSelectionChanged: (sel) {
+              if (sel.isNotEmpty) {
+                AppHaptics.selection();
+                _patchConfig(<String, dynamic>{'stackDirection': sel.first});
+              }
+            },
+          ),
+          const SizedBox(height: 6),
+          _CompactSliderRow(
+            sliderKey: const Key('tile-stack-gap-slider'),
+            label: 'Stack gap',
+            valueLabel: '${tile.stackGap.round()}px',
+            value: tile.stackGap.clamp(0.0, 32.0),
+            min: 0,
+            max: 32,
+            divisions: 32,
+            onChanged: (v) {
+              _patchConfig(<String, dynamic>{'stackGap': v.round()});
+            },
+          ),
+        ],
+        const SizedBox(height: 6),
+        _CompactSwitchRow(
+          key: const Key('tile-expand-when-panel-hidden-switch'),
+          label: 'Expand when side panel hides',
+          subtitle:
+              'Grow to fill the canvas when a collapsible side panel is hidden',
+          value: tile.expandWhenPanelHidden,
+          onChanged: (v) => _patchConfig(<String, dynamic>{
+            'expandWhenPanelHidden': v ? true : null,
+          }),
+        ),
+
         // Universal auto-hide on pointer inactivity
         const SizedBox(height: 12),
         const _SectionLabel('Visibility'),

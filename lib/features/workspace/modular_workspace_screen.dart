@@ -544,15 +544,49 @@ class _ModularWorkspaceScreenState
     final tiles = _draftLayoutFor(bucket).tiles;
     final idx = tiles.indexWhere((t) => t.id == tileId);
     if (idx < 0) return;
+    final prevTile = tiles[idx];
     final cleaned = <String, dynamic>{};
     for (final entry in nextConfig.entries) {
       if (entry.value != null) cleaned[entry.key] = entry.value;
     }
-    final updated = tiles[idx].copyWith(
+    var updated = prevTile.copyWith(
       config: Map<String, dynamic>.unmodifiable(cleaned),
     );
-    if (updated == tiles[idx]) return;
+    if (updated == prevTile) return;
     final next = List<WorkspaceTile>.of(tiles);
+
+    final group = updated.stackGroup;
+    if (group != null) {
+      if (prevTile.stackGroup != group) {
+        // Joining an existing group: inherit its direction & gap if siblings exist.
+        final existingSibling = tiles
+            .where((t) => t.id != tileId && t.stackGroup == group)
+            .firstOrNull;
+        if (existingSibling != null) {
+          final merged = Map<String, dynamic>.of(cleaned);
+          merged['stackDirection'] = existingSibling.stackDirection;
+          merged['stackGap'] = existingSibling.stackGap;
+          updated = updated.copyWith(
+            config: Map<String, dynamic>.unmodifiable(merged),
+          );
+        }
+      } else if (updated.stackDirection != prevTile.stackDirection ||
+          updated.stackGap != prevTile.stackGap) {
+        // Sync direction & gap across sibling tiles in the same stack group.
+        for (var i = 0; i < next.length; i++) {
+          if (i == idx) continue;
+          final sibling = next[i];
+          if (sibling.stackGroup != group) continue;
+          final sibCfg = Map<String, dynamic>.of(sibling.config);
+          sibCfg['stackDirection'] = updated.stackDirection;
+          sibCfg['stackGap'] = updated.stackGap;
+          next[i] = sibling.copyWith(
+            config: Map<String, dynamic>.unmodifiable(sibCfg),
+          );
+        }
+      }
+    }
+
     next[idx] = updated;
     _commitDraftTiles(bucket, next, selectTileId: tileId);
   }
@@ -1804,6 +1838,75 @@ class _ModularWorkspaceScreenState
       }
     }
 
+    // Partition live-mode tiles into stack groups vs ungrouped/collapsed tiles.
+    final hasCollapsedPanel = collapsedTileIds.isNotEmpty;
+    final stackGroupMembers = <String, List<WorkspaceTile>>{};
+    if (!isEditingCanvas) {
+      for (final tile in orderedTiles) {
+        final group = tile.stackGroup;
+        if (group != null && !collapsedTileIds.contains(tile.id)) {
+          stackGroupMembers
+              .putIfAbsent(group, () => <WorkspaceTile>[])
+              .add(tile);
+        }
+      }
+    }
+    final emittedStackGroups = <String>{};
+    final canvasChildren = <Widget>[];
+    for (final tile in orderedTiles) {
+      if (!isEditingCanvas &&
+          tile.stackGroup != null &&
+          !collapsedTileIds.contains(tile.id)) {
+        final groupId = tile.stackGroup!;
+        if (emittedStackGroups.add(groupId)) {
+          final members = stackGroupMembers[groupId]!;
+          canvasChildren.add(
+            _buildStackGroup(
+              context: context,
+              groupId: groupId,
+              members: members,
+              bucket: bucket,
+              canvasWidth: width,
+              canvasHeight: height,
+              canvasPad: canvasPad,
+              tileGap: tileGap,
+              innerW: innerW,
+              innerH: innerH,
+              activeStyle: activeStyle,
+              resolvedColors: resolvedColors,
+              hasCollapsedPanel: hasCollapsedPanel,
+              centerOffsetX: centerOffsetX,
+              animatePosition: anyTileCanCollapse,
+            ),
+          );
+        }
+        continue;
+      }
+      canvasChildren.add(
+        _buildPositionedTile(
+          context: context,
+          bucket: bucket,
+          layout: layout,
+          tile: tile,
+          canvasWidth: width,
+          canvasHeight: height,
+          innerW: innerW,
+          innerH: innerH,
+          cellW: cellW,
+          cellH: cellH,
+          isEditingCanvas: isEditingCanvas,
+          isDesktopLayout: isDesktopLayout,
+          savedPresets: savedPresets,
+          activeStyle: activeStyle,
+          resolvedColors: resolvedColors,
+          isCollapsed: collapsedTileIds.contains(tile.id),
+          hasCollapsedPanel: hasCollapsedPanel,
+          centerOffsetX: centerOffsetX,
+          animatePosition: anyTileCanCollapse,
+        ),
+      );
+    }
+
     Widget canvas = GestureDetector(
       behavior: HitTestBehavior.translucent,
       onTap: isEditingCanvas ? () => _selectTile(bucket, null) : null,
@@ -1864,27 +1967,7 @@ class _ModularWorkspaceScreenState
                   ],
                 ),
               ),
-            for (final tile in orderedTiles)
-              _buildPositionedTile(
-                context: context,
-                bucket: bucket,
-                layout: layout,
-                tile: tile,
-                canvasWidth: width,
-                canvasHeight: height,
-                innerW: innerW,
-                innerH: innerH,
-                cellW: cellW,
-                cellH: cellH,
-                isEditingCanvas: isEditingCanvas,
-                isDesktopLayout: isDesktopLayout,
-                savedPresets: savedPresets,
-                activeStyle: activeStyle,
-                resolvedColors: resolvedColors,
-                isCollapsed: collapsedTileIds.contains(tile.id),
-                centerOffsetX: centerOffsetX,
-                animatePosition: anyTileCanCollapse,
-              ),
+            ...canvasChildren,
             if (resizePreviewRect != null)
               Positioned(
                 left: resizePreviewRect.left,
@@ -1919,46 +2002,61 @@ class _ModularWorkspaceScreenState
     return canvas;
   }
 
-  Widget _buildPositionedTile({
+  static bool _isVerticalExpandingModule(WorkspaceModuleType type) =>
+      switch (type) {
+        WorkspaceModuleType.lyrics ||
+        WorkspaceModuleType.queue ||
+        WorkspaceModuleType.library ||
+        WorkspaceModuleType.albumTracklist ||
+        WorkspaceModuleType.equalizer ||
+        WorkspaceModuleType.sessions => true,
+        _ => false,
+      };
+
+  static double _naturalVerticalStackHeight(
+    WorkspaceTile tile,
+    double scale,
+  ) {
+    return switch (tile.type) {
+      WorkspaceModuleType.trackInfo =>
+        ((tile.showInlineSpecs || tile.headerSubtitle.isNotEmpty)
+                ? 84.0
+                : 64.0) *
+            scale *
+            tile.infoScale.clamp(0.85, 1.25),
+      WorkspaceModuleType.seekbar =>
+        (tile.timestampPosition == 'hidden' ||
+                tile.timestampPosition == 'inline'
+            ? 32.0
+            : 44.0) *
+            scale,
+      WorkspaceModuleType.playbackButtons =>
+        60.0 * scale * tile.buttonScale.clamp(0.85, 1.25),
+      WorkspaceModuleType.volumeSlider => 36.0 * scale,
+      WorkspaceModuleType.transport => 116.0 * scale,
+      WorkspaceModuleType.audioSpecs ||
+      WorkspaceModuleType.signalPath => 56.0 * scale,
+      WorkspaceModuleType.actionBar ||
+      WorkspaceModuleType.quickChips ||
+      WorkspaceModuleType.rating ||
+      WorkspaceModuleType.upNextPreview => 44.0 * scale,
+      WorkspaceModuleType.actionButton ||
+      WorkspaceModuleType.layoutSwitch ||
+      WorkspaceModuleType.clock => 42.0 * scale,
+      WorkspaceModuleType.visualizer => 96.0 * scale,
+      WorkspaceModuleType.spacer => 16.0 * scale,
+      _ => 56.0 * scale,
+    };
+  }
+
+  Widget _buildTileSurface({
     required BuildContext context,
-    required WorkspaceAspectBucket bucket,
-    required WorkspaceBucketLayout layout,
     required WorkspaceTile tile,
-    required double canvasWidth,
-    required double canvasHeight,
-    required double innerW,
-    required double innerH,
-    required double cellW,
-    required double cellH,
     required bool isEditingCanvas,
-    required bool isDesktopLayout,
-    required List<SavedPlayerLayoutPreset> savedPresets,
     required WorkspaceStyleConfig activeStyle,
     required AppColors resolvedColors,
-    bool isCollapsed = false,
-    double centerOffsetX = 0.0,
-    bool animatePosition = false,
   }) {
     final c = resolvedColors;
-    final isInteracting = _activeTileId == tile.id;
-    final isSelected = isEditingCanvas && _selectedTileId == tile.id;
-    final displayTile = (isInteracting && _isResizing && _previewTile != null)
-        ? _previewTile!
-        : tile;
-
-    final tileRect = _computeTileRect(
-      tile: displayTile,
-      bucket: bucket,
-      width: canvasWidth,
-      height: canvasHeight,
-      canvasPad: activeStyle.clampedCanvasPadding,
-      tileGap: activeStyle.clampedTileGap,
-    );
-    final left = tileRect.left;
-    final top = tileRect.top;
-    final tileW = tileRect.width;
-    final tileH = tileRect.height;
-
     final effectiveRadius = tile.bleed
         ? 0.0
         : (tile.tileRadiusOverride ?? activeStyle.clampedTileRadius);
@@ -2011,7 +2109,6 @@ class _ModularWorkspaceScreenState
     final effectiveIsBlurBg = !hideOuterSurface && isBlurBg;
     final showOuterBorder = !hideOuterSurface && tile.showBorder;
 
-    // Exact live module surface (WYSIWYG: no 26px header bar!).
     Widget tileSurface = Container(
       decoration: BoxDecoration(
         color: effectiveIsBlurBg ? Colors.transparent : effectiveTileBg,
@@ -2072,6 +2169,395 @@ class _ModularWorkspaceScreenState
         ),
       );
     }
+
+    return tileSurface;
+  }
+
+  Widget _buildStackGroup({
+    required BuildContext context,
+    required String groupId,
+    required List<WorkspaceTile> members,
+    required WorkspaceAspectBucket bucket,
+    required double canvasWidth,
+    required double canvasHeight,
+    required double canvasPad,
+    required double tileGap,
+    required double innerW,
+    required double innerH,
+    required WorkspaceStyleConfig activeStyle,
+    required AppColors resolvedColors,
+    required bool hasCollapsedPanel,
+    required double centerOffsetX,
+    required bool animatePosition,
+  }) {
+    final direction = members.first.stackDirection;
+    final stackGap = members.first.stackGap;
+    final isHorizontal = direction == 'horizontal';
+
+    final sorted = List<WorkspaceTile>.of(members);
+    sorted.sort((a, b) {
+      if (isHorizontal) {
+        final xCmp = a.effectiveNormX(bucket).compareTo(b.effectiveNormX(bucket));
+        if (xCmp != 0) return xCmp;
+        return a.effectiveNormY(bucket).compareTo(b.effectiveNormY(bucket));
+      } else {
+        final yCmp = a.effectiveNormY(bucket).compareTo(b.effectiveNormY(bucket));
+        if (yCmp != 0) return yCmp;
+        return a.effectiveNormX(bucket).compareTo(b.effectiveNormX(bucket));
+      }
+    });
+
+    var minLeft = double.infinity;
+    var minTop = double.infinity;
+    var maxRight = double.negativeInfinity;
+    var maxBottom = double.negativeInfinity;
+    for (final m in sorted) {
+      final rect = _computeTileRect(
+        tile: m,
+        bucket: bucket,
+        width: canvasWidth,
+        height: canvasHeight,
+        canvasPad: canvasPad,
+        tileGap: tileGap,
+      );
+      if (rect.left < minLeft) minLeft = rect.left;
+      if (rect.top < minTop) minTop = rect.top;
+      if (rect.right > maxRight) maxRight = rect.right;
+      if (rect.bottom > maxBottom) maxBottom = rect.bottom;
+    }
+
+    final groupExpands =
+        sorted.any((t) => t.expandWhenPanelHidden) && hasCollapsedPanel;
+
+    final double groupLeft;
+    final double groupTop;
+    final double groupWidth;
+    final double groupHeight;
+    if (groupExpands) {
+      groupLeft = canvasPad;
+      groupTop = canvasPad;
+      groupWidth = innerW;
+      groupHeight = innerH;
+    } else {
+      groupLeft = hasCollapsedPanel ? minLeft + centerOffsetX : minLeft;
+      groupTop = minTop;
+      groupWidth = math.max(1.0, maxRight - minLeft);
+      groupHeight = math.max(1.0, maxBottom - minTop);
+    }
+
+    final content = isHorizontal
+        ? _buildHorizontalStackGroupContent(
+            context: context,
+            groupId: groupId,
+            members: sorted,
+            bucket: bucket,
+            stackGap: stackGap,
+            activeStyle: activeStyle,
+            resolvedColors: resolvedColors,
+          )
+        : _buildVerticalStackGroupContent(
+            context: context,
+            groupId: groupId,
+            members: sorted,
+            bucket: bucket,
+            stackGap: stackGap,
+            activeStyle: activeStyle,
+            resolvedColors: resolvedColors,
+          );
+
+    if (animatePosition) {
+      return AnimatedPositioned(
+        key: ValueKey('stack_group_$groupId'),
+        duration: const Duration(milliseconds: 320),
+        curve: Curves.easeOutCubic,
+        left: groupLeft,
+        top: groupTop,
+        width: groupWidth,
+        height: groupHeight,
+        child: content,
+      );
+    }
+
+    return Positioned(
+      key: ValueKey('stack_group_$groupId'),
+      left: groupLeft,
+      top: groupTop,
+      width: groupWidth,
+      height: groupHeight,
+      child: content,
+    );
+  }
+
+  Widget _buildVerticalStackGroupContent({
+    required BuildContext context,
+    required String groupId,
+    required List<WorkspaceTile> members,
+    required WorkspaceAspectBucket bucket,
+    required double stackGap,
+    required WorkspaceStyleConfig activeStyle,
+    required AppColors resolvedColors,
+  }) {
+    return LayoutBuilder(
+      builder: (context, box) {
+        final s = AppScale.of(context);
+        final maxColWidth = box.maxWidth > 320.0
+            ? math.min(
+                box.maxWidth * 0.92,
+                (widget.fullscreen ? 560.0 : 500.0) * s,
+              )
+            : box.maxWidth;
+        final gapCount = math.max(0, members.length - 1);
+        final effectiveGap = gapCount == 0
+            ? 0.0
+            : math.min(stackGap, math.max(0.0, (box.maxHeight * 0.25) / gapCount));
+        final totalGaps = effectiveGap * gapCount;
+
+        // Compute natural heights for compact tiles and scale down cleanly if
+        // the viewport is unusually short to prevent any RenderFlex overflow.
+        var hasFlexible = false;
+        var totalFixed = 0.0;
+        final fixedHeights = <String, double>{};
+        for (final tile in members) {
+          if (tile.type == WorkspaceModuleType.artwork ||
+              _isVerticalExpandingModule(tile.type)) {
+            hasFlexible = true;
+          } else {
+            final h = _naturalVerticalStackHeight(tile, s);
+            fixedHeights[tile.id] = h;
+            totalFixed += h;
+          }
+        }
+        final maxFixedBudget = math.max(
+          0.0,
+          (hasFlexible ? box.maxHeight * 0.72 : box.maxHeight) - totalGaps,
+        );
+        final fixedScale = (totalFixed > 0 && totalFixed > maxFixedBudget)
+            ? (maxFixedBudget / totalFixed).clamp(0.25, 1.0)
+            : 1.0;
+
+        final children = <Widget>[];
+        for (var i = 0; i < members.length; i++) {
+          final tile = members[i];
+          final surface = _buildTileSurface(
+            context: context,
+            tile: tile,
+            isEditingCanvas: false,
+            activeStyle: activeStyle,
+            resolvedColors: resolvedColors,
+          );
+
+          if (tile.type == WorkspaceModuleType.artwork) {
+            children.add(
+              Flexible(
+                flex: 10,
+                child: LayoutBuilder(
+                  builder: (context, coverBox) {
+                    final maxCover = math.min(
+                      maxColWidth,
+                      math.min(
+                        box.maxWidth * 0.84,
+                        (widget.fullscreen ? 580.0 : 500.0) * s,
+                      ),
+                    );
+                    final availH = coverBox.maxHeight.isFinite
+                        ? coverBox.maxHeight
+                        : maxCover;
+                    final rawSide = math.min(availH, maxCover);
+                    final side = rawSide <= 0
+                        ? 0.0
+                        : (rawSide < 110.0
+                              ? rawSide
+                              : rawSide
+                                    .clamp(110.0, math.max(110.0, maxCover))
+                                    .toDouble());
+                    return Center(
+                      child: SizedBox(
+                        key: ValueKey('stack_tile_${tile.id}'),
+                        width: side,
+                        height: side,
+                        child: surface,
+                      ),
+                    );
+                  },
+                ),
+              ),
+            );
+          } else if (_isVerticalExpandingModule(tile.type)) {
+            children.add(
+              Flexible(
+                flex: (tile.effectiveNormH(bucket) * 1000).round().clamp(1, 1000),
+                child: SizedBox(
+                  key: ValueKey('stack_tile_${tile.id}'),
+                  width: double.infinity,
+                  child: surface,
+                ),
+              ),
+            );
+          } else {
+            final itemH = (fixedHeights[tile.id] ?? 48.0 * s) * fixedScale;
+            children.add(
+              SizedBox(
+                key: ValueKey('stack_tile_${tile.id}'),
+                width: double.infinity,
+                height: math.max(1.0, itemH),
+                child: surface,
+              ),
+            );
+          }
+
+          if (i < members.length - 1 && effectiveGap > 0) {
+            children.add(SizedBox(height: effectiveGap));
+          }
+        }
+
+        return Center(
+          child: ConstrainedBox(
+            constraints: BoxConstraints(
+              maxWidth: maxColWidth,
+              maxHeight: box.maxHeight,
+            ),
+            child: Column(
+              key: ValueKey('stack_group_col_$groupId'),
+              mainAxisAlignment: MainAxisAlignment.center,
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: children,
+            ),
+          ),
+        );
+      },
+    );
+  }
+
+  Widget _buildHorizontalStackGroupContent({
+    required BuildContext context,
+    required String groupId,
+    required List<WorkspaceTile> members,
+    required WorkspaceAspectBucket bucket,
+    required double stackGap,
+    required WorkspaceStyleConfig activeStyle,
+    required AppColors resolvedColors,
+  }) {
+    return LayoutBuilder(
+      builder: (context, box) {
+        final gapCount = math.max(0, members.length - 1);
+        final effectiveGap = gapCount == 0
+            ? 0.0
+            : math.min(
+                stackGap,
+                math.max(0.0, (box.maxWidth - 40.0) / gapCount),
+              );
+
+        final children = <Widget>[];
+        for (var i = 0; i < members.length; i++) {
+          final tile = members[i];
+          final surface = _buildTileSurface(
+            context: context,
+            tile: tile,
+            isEditingCanvas: false,
+            activeStyle: activeStyle,
+            resolvedColors: resolvedColors,
+          );
+
+          if (tile.type == WorkspaceModuleType.artwork) {
+            children.add(
+              ConstrainedBox(
+                key: ValueKey('stack_tile_${tile.id}'),
+                constraints: BoxConstraints(
+                  maxWidth: math.max(1.0, box.maxWidth * 0.45),
+                  maxHeight: math.max(1.0, box.maxHeight),
+                ),
+                child: AspectRatio(aspectRatio: 1.0, child: surface),
+              ),
+            );
+          } else {
+            children.add(
+              Expanded(
+                flex: (tile.effectiveNormW(bucket) * 1000)
+                    .round()
+                    .clamp(1, 1000),
+                child: SizedBox(
+                  key: ValueKey('stack_tile_${tile.id}'),
+                  height: box.maxHeight,
+                  child: surface,
+                ),
+              ),
+            );
+          }
+
+          if (i < members.length - 1 && effectiveGap > 0) {
+            children.add(SizedBox(width: effectiveGap));
+          }
+        }
+
+        return Center(
+          child: SizedBox(
+            width: box.maxWidth,
+            height: box.maxHeight,
+            child: Row(
+              key: ValueKey('stack_group_row_$groupId'),
+              mainAxisAlignment: MainAxisAlignment.center,
+              crossAxisAlignment: CrossAxisAlignment.center,
+              children: children,
+            ),
+          ),
+        );
+      },
+    );
+  }
+
+  Widget _buildPositionedTile({
+    required BuildContext context,
+    required WorkspaceAspectBucket bucket,
+    required WorkspaceBucketLayout layout,
+    required WorkspaceTile tile,
+    required double canvasWidth,
+    required double canvasHeight,
+    required double innerW,
+    required double innerH,
+    required double cellW,
+    required double cellH,
+    required bool isEditingCanvas,
+    required bool isDesktopLayout,
+    required List<SavedPlayerLayoutPreset> savedPresets,
+    required WorkspaceStyleConfig activeStyle,
+    required AppColors resolvedColors,
+    bool isCollapsed = false,
+    bool hasCollapsedPanel = false,
+    double centerOffsetX = 0.0,
+    bool animatePosition = false,
+  }) {
+    final c = resolvedColors;
+    final isInteracting = _activeTileId == tile.id;
+    final isSelected = isEditingCanvas && _selectedTileId == tile.id;
+    final displayTile = (isInteracting && _isResizing && _previewTile != null)
+        ? _previewTile!
+        : tile;
+
+    final tileRect = _computeTileRect(
+      tile: displayTile,
+      bucket: bucket,
+      width: canvasWidth,
+      height: canvasHeight,
+      canvasPad: activeStyle.clampedCanvasPadding,
+      tileGap: activeStyle.clampedTileGap,
+    );
+    final left = tileRect.left;
+    final top = tileRect.top;
+    final tileW = tileRect.width;
+    final tileH = tileRect.height;
+
+    final effectiveRadius = tile.bleed
+        ? 0.0
+        : (tile.tileRadiusOverride ?? activeStyle.clampedTileRadius);
+
+    Widget tileSurface = _buildTileSurface(
+      context: context,
+      tile: tile,
+      isEditingCanvas: isEditingCanvas,
+      activeStyle: activeStyle,
+      resolvedColors: resolvedColors,
+    );
 
     if (!isEditingCanvas &&
         (tile.collapsiblePanel || tile.autoHideWhenNoLyrics != 'off')) {
@@ -2264,6 +2750,36 @@ class _ModularWorkspaceScreenState
                     ),
                   ),
                 ),
+              // Subtle stack group pill badge in edit mode when tile belongs to a group.
+              if (!isInteracting && tile.stackGroup != null)
+                Positioned(
+                  top: 6,
+                  left: 6,
+                  child: IgnorePointer(
+                    child: Container(
+                      key: ValueKey('stack_badge_${tile.id}'),
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 6,
+                        vertical: 2,
+                      ),
+                      decoration: BoxDecoration(
+                        color: c.elevated.withValues(alpha: 0.9),
+                        borderRadius: BorderRadius.circular(8),
+                        border: Border.all(
+                          color: c.accent.withValues(alpha: 0.6),
+                        ),
+                      ),
+                      child: Text(
+                        '${tile.stackGroup!.toUpperCase()} · ${tile.stackDirection == 'horizontal' ? 'Row' : 'Col'}',
+                        style: TextStyle(
+                          fontSize: 10,
+                          fontWeight: FontWeight.w700,
+                          color: c.accent,
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
               // Live colSpan×rowSpan readout badge while dragging or resizing.
               if (isInteracting)
                 Positioned(
@@ -2396,19 +2912,28 @@ class _ModularWorkspaceScreenState
       );
     }
 
-    final effectiveLeft = (!isEditingCanvas && !isCollapsed)
-        ? left + centerOffsetX
-        : left;
+    final expandsNow =
+        !isEditingCanvas &&
+        !isCollapsed &&
+        tile.expandWhenPanelHidden &&
+        hasCollapsedPanel;
+    final canvasPad = activeStyle.clampedCanvasPadding;
+    final effectiveLeft = expandsNow
+        ? canvasPad
+        : ((!isEditingCanvas && !isCollapsed) ? left + centerOffsetX : left);
+    final effectiveTop = expandsNow ? canvasPad : top;
+    final effectiveW = expandsNow ? innerW : tileW;
+    final effectiveH = expandsNow ? innerH : tileH;
 
     if (!isEditingCanvas && animatePosition) {
       return AnimatedPositioned(
         key: ValueKey('tile_${tile.id}'),
-        duration: const Duration(milliseconds: 300),
+        duration: const Duration(milliseconds: 320),
         curve: Curves.easeOutCubic,
         left: effectiveLeft,
-        top: top,
-        width: tileW,
-        height: tileH,
+        top: effectiveTop,
+        width: effectiveW,
+        height: effectiveH,
         child: tileSurface,
       );
     }
@@ -2416,9 +2941,9 @@ class _ModularWorkspaceScreenState
     return Positioned(
       key: ValueKey('tile_${tile.id}'),
       left: effectiveLeft,
-      top: top,
-      width: tileW,
-      height: tileH,
+      top: effectiveTop,
+      width: effectiveW,
+      height: effectiveH,
       child: tileSurface,
     );
   }

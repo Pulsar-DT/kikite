@@ -16,7 +16,7 @@ export 'workspace_style.dart';
 const String kWorkspaceLayoutsByAspectKey = 'workspace.layoutsByAspect';
 
 /// Current schema version for pre-installed default layout preset seeding.
-const int kCurrentSeededDefaultsVersion = 12;
+const int kCurrentSeededDefaultsVersion = 13;
 
 /// Aspect-ratio buckets that determine grid dimensions and isolate saved
 /// layouts between portrait and landscape orientations.
@@ -851,6 +851,45 @@ class WorkspaceTile {
     }
     return 'off';
   }
+
+  /// Optional stack group identifier (`'a'`, `'b'`, `'c'`, or any non-empty
+  /// lowercase string other than `'none'`). Tiles sharing a [stackGroup] are
+  /// laid out together in a responsive vertical or horizontal flex stack in
+  /// live mode while remaining individually editable on the grid canvas.
+  String? get stackGroup {
+    final raw = config['stackGroup'];
+    if (raw is! String) return null;
+    final trimmed = raw.trim().toLowerCase();
+    if (trimmed.isEmpty || trimmed == 'none') return null;
+    return trimmed;
+  }
+
+  /// Direction of the flex stack when [stackGroup] is set: `'vertical'` or
+  /// `'horizontal'` (default `'vertical'`).
+  String get stackDirection {
+    final raw = config['stackDirection'];
+    if (raw is String) {
+      final normalized = raw.trim().toLowerCase();
+      if (normalized == 'vertical' || normalized == 'horizontal') {
+        return normalized;
+      }
+    }
+    return 'vertical';
+  }
+
+  /// Spacing in logical pixels between tiles in a [stackGroup] (`0..32`,
+  /// default `12.0`).
+  double get stackGap {
+    final raw = config['stackGap'];
+    if (raw is num && raw.isFinite) {
+      return raw.toDouble().clamp(0.0, 32.0);
+    }
+    return 12.0;
+  }
+
+  /// Whether this tile (or its [stackGroup]) expands to fill the canvas when
+  /// a collapsible side panel hides.
+  bool get expandWhenPanelHidden => config['expandWhenPanelHidden'] == true;
   String get targetLayoutId =>
       config['targetLayout'] is String &&
           (config['targetLayout'] as String).trim().isNotEmpty
@@ -2410,9 +2449,9 @@ List<SavedPlayerLayoutPreset> defaultSeededPlayerLayoutPresets() {
         surfaceMode: WorkspaceSurfaceMode.transparent,
         accentMode: WorkspaceAccentMode.coverDominant,
         foregroundMode: WorkspaceForegroundMode.theme,
-        canvasPadding: 12,
+        canvasPadding: 24,
         tileGap: 0,
-        tileRadius: 16,
+        tileRadius: 20,
         headerStyle: WorkspaceHeaderStyle.standard,
         bottomDrawerMode: WorkspaceBottomDrawerMode.never,
       ),
@@ -2437,7 +2476,11 @@ List<SavedPlayerLayoutPreset> defaultSeededPlayerLayoutPresets() {
               'titleStyle': 'hidden',
               'artFit': 'contain',
               'artShape': 'rounded',
-              'radius': 16,
+              'radius': 20,
+              'stackGroup': 'a',
+              'stackDirection': 'vertical',
+              'stackGap': 12,
+              'expandWhenPanelHidden': true,
             },
           ),
           WorkspaceTile(
@@ -2462,6 +2505,10 @@ List<SavedPlayerLayoutPreset> defaultSeededPlayerLayoutPresets() {
               'accentArtist': false,
               'showInlineSpecs': true,
               'showTrailingActions': true,
+              'stackGroup': 'a',
+              'stackDirection': 'vertical',
+              'stackGap': 12,
+              'expandWhenPanelHidden': true,
             },
           ),
           WorkspaceTile(
@@ -2480,6 +2527,10 @@ List<SavedPlayerLayoutPreset> defaultSeededPlayerLayoutPresets() {
               'showBorder': false,
               'seekbarStyle': 'slider',
               'timestampPosition': 'below',
+              'stackGroup': 'a',
+              'stackDirection': 'vertical',
+              'stackGap': 12,
+              'expandWhenPanelHidden': true,
             },
           ),
           WorkspaceTile(
@@ -2500,6 +2551,12 @@ List<SavedPlayerLayoutPreset> defaultSeededPlayerLayoutPresets() {
               'playButtonStyle': 'filled_circle',
               'buttonSpacing': 'spread',
               'buttonScale': 1.18,
+              'stackGroup': 'a',
+              'stackDirection': 'vertical',
+              'stackGap': 12,
+              'expandWhenPanelHidden': true,
+              'autoHideInactivity': 'fullscreen',
+              'autoHideDelaySec': 4,
             },
           ),
           WorkspaceTile(
@@ -2519,6 +2576,12 @@ List<SavedPlayerLayoutPreset> defaultSeededPlayerLayoutPresets() {
               'volumeOrientation': 'horizontal',
               'volumeStyle': 'slider',
               'showVolumeIcons': true,
+              'stackGroup': 'a',
+              'stackDirection': 'vertical',
+              'stackGap': 12,
+              'expandWhenPanelHidden': true,
+              'autoHideInactivity': 'fullscreen',
+              'autoHideDelaySec': 4,
             },
           ),
           WorkspaceTile(
@@ -2535,10 +2598,11 @@ List<SavedPlayerLayoutPreset> defaultSeededPlayerLayoutPresets() {
             config: const <String, dynamic>{
               'bgStyle': 'panel',
               'showBorder': true,
-              'radius': 16,
+              'radius': 20,
               'showQueueTab': true,
               'collapsiblePanel': true,
               'autoHideWhenNoLyrics': 'fullscreen',
+              'hideBgInFullscreen': true,
             },
           ),
         ],
@@ -7829,6 +7893,24 @@ class WorkspaceLayoutNotifier extends Notifier<WorkspaceLayoutState> {
       // Refresh `saved:preset_immersive` with collapsible side panel and
       // fullscreen auto-hide when no lyrics are loaded, without disturbing
       // custom user presets or user edits to other presets.
+      final freshImmersive = allDefaults
+          .where((p) => p.id == 'saved:preset_immersive')
+          .firstOrNull;
+      if (freshImmersive != null) {
+        final idx = merged.indexWhere((p) => p.id == 'saved:preset_immersive');
+        if (idx >= 0) {
+          merged[idx] = freshImmersive;
+        } else {
+          merged.insert(0, freshImmersive);
+        }
+      }
+    }
+
+    if (parsed.seededDefaultsVersion < 13) {
+      // Upgrading from v12 (or earlier) -> v13:
+      // Refresh `saved:preset_immersive` with Bidirectional Stack Group and
+      // expandWhenPanelHidden primitives without disturbing custom user presets
+      // or user edits to other presets.
       final freshImmersive = allDefaults
           .where((p) => p.id == 'saved:preset_immersive')
           .firstOrNull;
