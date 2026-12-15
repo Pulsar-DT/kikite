@@ -57,7 +57,7 @@ bool FlutterWindow::OnCreate() {
             }
           }
           SetFrameless(frameless);
-          result->Success(flutter::EncodableValue(frameless));
+          result->Success(flutter::EncodableValue(true));
         } else if (method == "startDrag") {
           result->Success(flutter::EncodableValue(true));
           ReleaseCapture();

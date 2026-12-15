@@ -141,7 +141,7 @@ class _ExpandedPlayerOverlayState extends ConsumerState<ExpandedPlayerOverlay> {
           showSidePanel: s.expandedShowSidePanel,
           defaultPanelTab: s.expandedDefaultPanelTab,
           showVisualizer: s.expandedShowVisualizer,
-          desktopCustomTitleBar: s.desktopCustomTitleBar,
+          desktopCustomTitleBar: s.effectiveDesktopCustomTitleBar,
         ),
       ),
     );

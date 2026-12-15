@@ -50,14 +50,24 @@ abstract final class DesktopWindow {
   }
 
   /// Toggles OS window decorations (frameless mode).
-  static Future<void> setFrameless(bool enabled) async {
-    if (!isSupported) return;
+  ///
+  /// Returns `true` when applied immediately (or on platforms that do not
+  /// require a restart), and `false` when a restart is required to apply the
+  /// new decoration style (e.g. Linux/Wayland).
+  static Future<bool> setFrameless(bool enabled) async {
+    if (!isSupported) return true;
     try {
-      await _channel.invokeMethod<bool>('setFrameless', enabled);
+      final applied = await _channel.invokeMethod<bool>(
+        'setFrameless',
+        enabled,
+      );
+      return applied ?? true;
     } on MissingPluginException {
       // Headless widget tests / platforms without native handler.
+      return true;
     } on PlatformException {
       // Ignore native errors gracefully.
+      return true;
     }
   }
 

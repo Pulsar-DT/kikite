@@ -245,6 +245,8 @@ class SettingsState {
     this.lastUpdateCheckMs,
     this.wakeLockEnabled = false,
     this.desktopCustomTitleBar = false,
+    this.liveDesktopCustomTitleBar,
+    this.desktopCustomTitleBarRestartPending = false,
     this.discordRpcEnabled = false,
     this.discordShowWhenPaused = true,
     this.discordDisplayType = 0,
@@ -315,6 +317,8 @@ class SettingsState {
   final int? lastUpdateCheckMs;
   final bool wakeLockEnabled;
   final bool desktopCustomTitleBar;
+  final bool? liveDesktopCustomTitleBar;
+  final bool desktopCustomTitleBarRestartPending;
   final bool discordRpcEnabled;
   final bool discordShowWhenPaused;
   final int discordDisplayType;
@@ -349,6 +353,9 @@ class SettingsState {
   final String sessionDeviceId;
   final String sessionDeviceName;
   final bool loaded;
+
+  bool get effectiveDesktopCustomTitleBar =>
+      liveDesktopCustomTitleBar ?? desktopCustomTitleBar;
 
   DiscordRpcConfig get discordRpcConfig => DiscordRpcConfig(
     enabled: discordRpcEnabled,
@@ -398,6 +405,8 @@ class SettingsState {
     bool clearLastUpdateCheckMs = false,
     bool? wakeLockEnabled,
     bool? desktopCustomTitleBar,
+    bool? liveDesktopCustomTitleBar,
+    bool? desktopCustomTitleBarRestartPending,
     bool? discordRpcEnabled,
     bool? discordShowWhenPaused,
     int? discordDisplayType,
@@ -479,6 +488,11 @@ class SettingsState {
         : (lastUpdateCheckMs ?? this.lastUpdateCheckMs),
     wakeLockEnabled: wakeLockEnabled ?? this.wakeLockEnabled,
     desktopCustomTitleBar: desktopCustomTitleBar ?? this.desktopCustomTitleBar,
+    liveDesktopCustomTitleBar:
+        liveDesktopCustomTitleBar ?? this.liveDesktopCustomTitleBar,
+    desktopCustomTitleBarRestartPending:
+        desktopCustomTitleBarRestartPending ??
+        this.desktopCustomTitleBarRestartPending,
     discordRpcEnabled: discordRpcEnabled ?? this.discordRpcEnabled,
     discordShowWhenPaused: discordShowWhenPaused ?? this.discordShowWhenPaused,
     discordDisplayType: discordDisplayType ?? this.discordDisplayType,
@@ -1726,10 +1740,43 @@ class SettingsNotifier extends Notifier<SettingsState> {
     await _persistSetting(_kWakeLock, enabled ? 'true' : 'false');
   }
 
+  Future<void> syncInitialDesktopCustomTitleBar() async {
+    final desired = state.desktopCustomTitleBar;
+    final applied = await DesktopWindow.setFrameless(desired);
+    if (applied) {
+      state = state.copyWith(
+        liveDesktopCustomTitleBar: desired,
+        desktopCustomTitleBarRestartPending: false,
+      );
+    } else {
+      state = state.copyWith(
+        liveDesktopCustomTitleBar: !desired,
+        desktopCustomTitleBarRestartPending: true,
+      );
+    }
+  }
+
   Future<void> setDesktopCustomTitleBar(bool enabled) async {
-    state = state.copyWith(desktopCustomTitleBar: enabled);
+    final previousLive = state.effectiveDesktopCustomTitleBar;
+    state = state.copyWith(
+      desktopCustomTitleBar: enabled,
+      liveDesktopCustomTitleBar: previousLive,
+    );
     await _persistSetting(_kDesktopCustomTitleBar, enabled ? 'true' : 'false');
-    unawaited(DesktopWindow.setFrameless(enabled));
+    final applied = await DesktopWindow.setFrameless(enabled);
+    if (applied) {
+      state = state.copyWith(
+        desktopCustomTitleBar: enabled,
+        liveDesktopCustomTitleBar: enabled,
+        desktopCustomTitleBarRestartPending: false,
+      );
+    } else {
+      state = state.copyWith(
+        desktopCustomTitleBar: enabled,
+        liveDesktopCustomTitleBar: previousLive,
+        desktopCustomTitleBarRestartPending: enabled != previousLive,
+      );
+    }
   }
 
   Future<void> setDiscordRpcEnabled(bool enabled) async {

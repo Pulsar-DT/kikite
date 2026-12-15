@@ -843,7 +843,9 @@ class _ModularWorkspaceScreenState
     );
     final customTitleBar =
         DesktopWindow.isSupported &&
-        ref.watch(settingsProvider.select((s) => s.desktopCustomTitleBar));
+        ref.watch(
+          settingsProvider.select((s) => s.effectiveDesktopCustomTitleBar),
+        );
     final activePlayerLayoutId =
         widget.layoutIdOverride ?? watchedPlayerLayoutId;
     final palette = ref.watch(playerAmbiencePaletteProvider).asData?.value;

@@ -42,6 +42,8 @@ struct _MyApplication {
   GtkWindow* main_window;
   FlView* view;
   GtkGesture* capture_press_gesture;
+  GtkEventController* capture_motion_controller;
+  const gchar* active_resize_cursor;
   FlMethodChannel* window_channel;
   FlMethodChannel* deeplink_channel;
   gboolean is_frameless;
@@ -53,49 +55,81 @@ struct _MyApplication {
 
 G_DEFINE_TYPE(MyApplication, my_application, GTK_TYPE_APPLICATION)
 
-struct WaylandRestoreSizeData {
-  MyApplication* app;
-  gint width;
-  gint height;
-  gboolean restored;
-};
+static constexpr gdouble kResizeBorder = 8.0;
 
-static gboolean wayland_nudge_resize_cb(gpointer user_data) {
-  WaylandRestoreSizeData* data = static_cast<WaylandRestoreSizeData*>(user_data);
-  MyApplication* self = data->app;
-  if (self == nullptr || self->main_window == nullptr) {
-    if (self != nullptr) {
-      g_object_unref(self);
+static void update_resize_cursor(MyApplication* self,
+                                 const gchar* cursor_name) {
+  if (self->main_window == nullptr) {
+    return;
+  }
+  GdkWindow* gdk_win = gtk_widget_get_window(GTK_WIDGET(self->main_window));
+  if (gdk_win == nullptr) {
+    return;
+  }
+  if (g_strcmp0(self->active_resize_cursor, cursor_name) == 0) {
+    return;
+  }
+  self->active_resize_cursor = cursor_name;
+  if (cursor_name == nullptr) {
+    gdk_window_set_cursor(gdk_win, nullptr);
+  } else {
+    GdkDisplay* display = gdk_window_get_display(gdk_win);
+    if (display != nullptr) {
+      g_autoptr(GdkCursor) cursor =
+          gdk_cursor_new_from_name(display, cursor_name);
+      gdk_window_set_cursor(gdk_win, cursor);
     }
-    g_free(data);
-    return G_SOURCE_REMOVE;
   }
-  if (!data->restored) {
-    data->restored = TRUE;
-    if (data->width > 1 && data->height > 1) {
-      gtk_window_resize(self->main_window, data->width + 1, data->height);
-    }
-    if (self->view != nullptr) {
-      gtk_widget_queue_draw(GTK_WIDGET(self->view));
-    }
-    return G_SOURCE_CONTINUE;
+}
+
+static void window_capture_motion_cb(GtkEventControllerMotion* controller,
+                                     gdouble x,
+                                     gdouble y,
+                                     gpointer user_data) {
+  MyApplication* self = MY_APPLICATION(user_data);
+  if (self->main_window == nullptr) {
+    return;
   }
-  if (data->width > 1 && data->height > 1) {
-    gtk_window_resize(self->main_window, data->width, data->height);
+  GdkWindow* gdk_win = gtk_widget_get_window(GTK_WIDGET(self->main_window));
+  gboolean is_max_or_fs =
+      gdk_win != nullptr &&
+      (gdk_window_get_state(gdk_win) &
+       (GDK_WINDOW_STATE_MAXIMIZED | GDK_WINDOW_STATE_FULLSCREEN)) != 0;
+  if (is_max_or_fs) {
+    update_resize_cursor(self, nullptr);
+    return;
   }
-  gtk_widget_queue_resize(GTK_WIDGET(self->main_window));
-  if (self->view != nullptr) {
-    gtk_widget_queue_draw(GTK_WIDGET(self->view));
+
+  GtkAllocation alloc;
+  gtk_widget_get_allocation(GTK_WIDGET(self->main_window), &alloc);
+  const gboolean left = x < kResizeBorder;
+  const gboolean right = x >= alloc.width - kResizeBorder;
+  const gboolean top = self->is_frameless && (y < kResizeBorder);
+  const gboolean bottom = y >= alloc.height - kResizeBorder;
+
+  const gchar* cursor_name = nullptr;
+  if ((top && left) || (bottom && right)) {
+    cursor_name = "nwse-resize";
+  } else if ((top && right) || (bottom && left)) {
+    cursor_name = "nesw-resize";
+  } else if (left || right) {
+    cursor_name = "ew-resize";
+  } else if (top || bottom) {
+    cursor_name = "ns-resize";
   }
-  g_object_unref(self);
-  g_free(data);
-  return G_SOURCE_REMOVE;
+  update_resize_cursor(self, cursor_name);
+}
+
+static void window_capture_leave_cb(GtkEventControllerMotion* controller,
+                                    gpointer user_data) {
+  MyApplication* self = MY_APPLICATION(user_data);
+  update_resize_cursor(self, nullptr);
 }
 
 // Capture-phase press handler attached to the top-level GtkWindow so we see
 // pointer presses BEFORE FlView's internal children consume them. On Wayland,
 // this ensures we always record a valid recent input timestamp/serial for
-// startDrag and initiate frameless edge-resizing immediately with a live serial.
+// startDrag and initiate edge/corner resizing immediately with a live serial.
 static void window_capture_press_cb(GtkGestureMultiPress* gesture,
                                     gint n_press,
                                     gdouble x,
@@ -115,8 +149,7 @@ static void window_capture_press_cb(GtkGestureMultiPress* gesture,
   self->last_button_press_root_y = static_cast<gint>(event->y_root);
   self->last_button_press_button = event->button;
 
-  if (event->button == 1 && n_press == 1 &&
-      self->main_window != nullptr && self->is_frameless) {
+  if (event->button == 1 && n_press == 1 && self->main_window != nullptr) {
     GdkWindow* gdk_win = gtk_widget_get_window(GTK_WIDGET(self->main_window));
     gboolean is_max_or_fs =
         gdk_win != nullptr &&
@@ -125,10 +158,9 @@ static void window_capture_press_cb(GtkGestureMultiPress* gesture,
     if (!is_max_or_fs) {
       GtkAllocation alloc;
       gtk_widget_get_allocation(GTK_WIDGET(self->main_window), &alloc);
-      constexpr gdouble kResizeBorder = 8.0;
       const gboolean left = x < kResizeBorder;
       const gboolean right = x >= alloc.width - kResizeBorder;
-      const gboolean top = y < kResizeBorder;
+      const gboolean top = self->is_frameless && (y < kResizeBorder);
       const gboolean bottom = y >= alloc.height - kResizeBorder;
 
       if (left || right || top || bottom) {
@@ -196,6 +228,8 @@ static void window_destroy_cb(GtkWidget* widget, gpointer user_data) {
   MyApplication* self = MY_APPLICATION(user_data);
   if (GTK_WIDGET(self->main_window) == widget) {
     g_clear_object(&self->capture_press_gesture);
+    g_clear_object(&self->capture_motion_controller);
+    self->active_resize_cursor = nullptr;
     self->main_window = nullptr;
     self->view = nullptr;
   }
@@ -241,10 +275,10 @@ static void window_method_call_cb(FlMethodChannel* channel,
     if (args != nullptr && fl_value_get_type(args) == FL_VALUE_TYPE_BOOL) {
       frameless = fl_value_get_bool(args);
     }
-    self->is_frameless = frameless;
     write_frameless_pref(frameless);
     gboolean was_decorated = gtk_window_get_decorated(self->main_window);
     gboolean want_decorated = !frameless;
+    gboolean applied = TRUE;
     if (was_decorated != want_decorated) {
       GdkDisplay* display = gdk_display_get_default();
       gboolean is_wayland =
@@ -252,24 +286,18 @@ static void window_method_call_cb(FlMethodChannel* channel,
           g_strcmp0(G_OBJECT_TYPE_NAME(display), "GdkWaylandDisplay") == 0;
       gboolean is_mapped = gtk_widget_get_mapped(GTK_WIDGET(self->main_window));
       if (is_wayland && is_mapped) {
-        // On Wayland (e.g. KDE KWin), GTK3's gdk_window_set_decorations is a
-        // no-op on already-mapped windows because xdg_toplevel_decoration is
-        // negotiated at map time. Re-map the window with the new decorated
-        // state, then nudge resize so FlView recreates its EGL surface cleanly.
-        gint width = 0;
-        gint height = 0;
-        gtk_window_get_size(self->main_window, &width, &height);
-        gtk_widget_hide(GTK_WIDGET(self->main_window));
-        apply_frameless_titlebar(self->main_window, frameless);
-        gtk_widget_show(GTK_WIDGET(self->main_window));
-        WaylandRestoreSizeData* data = g_new0(WaylandRestoreSizeData, 1);
-        data->app = MY_APPLICATION(g_object_ref(self));
-        data->width = width;
-        data->height = height;
-        data->restored = FALSE;
-        g_timeout_add(30, wayland_nudge_resize_cb, data);
+        // On Wayland (e.g. KDE KWin), xdg_toplevel_decoration is negotiated
+        // before map. Hiding and re-showing a mapped FlView tears down its
+        // EGL surface and produces a black screen, so persist the pref for
+        // next launch and report applied = FALSE (restart required).
+        self->is_frameless = !was_decorated;
+        applied = FALSE;
       } else {
-        apply_frameless_titlebar(self->main_window, frameless);
+        if (!gtk_widget_get_realized(GTK_WIDGET(self->main_window))) {
+          apply_frameless_titlebar(self->main_window, frameless);
+        } else {
+          gtk_window_set_decorated(self->main_window, want_decorated);
+        }
         GdkWindow* gdk_win =
             gtk_widget_get_window(GTK_WIDGET(self->main_window));
         if (gdk_win != nullptr) {
@@ -280,10 +308,13 @@ static void window_method_call_cb(FlMethodChannel* channel,
         if (self->view != nullptr) {
           gtk_widget_queue_draw(GTK_WIDGET(self->view));
         }
+        self->is_frameless = frameless;
       }
+    } else {
+      self->is_frameless = frameless;
     }
     response = FL_METHOD_RESPONSE(
-        fl_method_success_response_new(fl_value_new_bool(frameless)));
+        fl_method_success_response_new(fl_value_new_bool(applied)));
   } else if (strcmp(method, "startDrag") == 0) {
     gint button = self->last_button_press_button != 0
                       ? static_cast<gint>(self->last_button_press_button)
@@ -413,6 +444,14 @@ static void my_application_activate(GApplication* application) {
       GTK_EVENT_CONTROLLER(self->capture_press_gesture), GTK_PHASE_CAPTURE);
   g_signal_connect(self->capture_press_gesture, "pressed",
                    G_CALLBACK(window_capture_press_cb), self);
+  self->capture_motion_controller =
+      gtk_event_controller_motion_new(GTK_WIDGET(window));
+  gtk_event_controller_set_propagation_phase(self->capture_motion_controller,
+                                             GTK_PHASE_CAPTURE);
+  g_signal_connect(self->capture_motion_controller, "motion",
+                   G_CALLBACK(window_capture_motion_cb), self);
+  g_signal_connect(self->capture_motion_controller, "leave",
+                   G_CALLBACK(window_capture_leave_cb), self);
   g_signal_connect_swapped(view, "first-frame", G_CALLBACK(first_frame_cb),
                            self);
   gtk_widget_realize(GTK_WIDGET(view));
@@ -502,6 +541,9 @@ static void my_application_shutdown(GApplication* application) {
 // Implements GObject::dispose.
 static void my_application_dispose(GObject* object) {
   MyApplication* self = MY_APPLICATION(object);
+  g_clear_object(&self->capture_press_gesture);
+  g_clear_object(&self->capture_motion_controller);
+  self->active_resize_cursor = nullptr;
   g_clear_object(&self->window_channel);
   g_clear_object(&self->deeplink_channel);
   self->main_window = nullptr;

@@ -201,8 +201,9 @@ class AppearanceSettingsSection extends ConsumerWidget {
           SettingsToggleRow(
             icon: LucideIcons.appWindow,
             title: 'Custom window titlebar (frameless)',
-            subtitle:
-                'Hide the OS window frame and use the top bar to drag, minimize, maximize, and close the window.',
+            subtitle: settings.desktopCustomTitleBarRestartPending
+                ? 'Restart Kikite to apply the new window titlebar style.'
+                : 'Hide the OS window frame and use the top bar to drag, minimize, maximize, and close the window.',
             value: settings.desktopCustomTitleBar,
             onChanged: (v) => unawaited(
               ref

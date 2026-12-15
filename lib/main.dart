@@ -133,7 +133,7 @@ class _KikiteAppState extends ConsumerState<KikiteApp> {
   late bool _showSplash = widget.enableSplash;
   Route<void>? _playerRoute;
   double _preMuteVolume = 1.0;
-  bool? _appliedFrameless;
+  bool _syncedInitialFrameless = false;
   late final AppLifecycleListener _lifecycle;
   GoRouter? _observedRouter;
 
@@ -573,17 +573,18 @@ class _KikiteAppState extends ConsumerState<KikiteApp> {
         ref.read(playerSurfaceProvider.notifier).collapseToMini();
       }
     });
-    final framelessPref = ref.watch(
-      settingsProvider.select((s) => (s.loaded, s.desktopCustomTitleBar)),
+    final settingsLoaded = ref.watch(
+      settingsProvider.select((s) => s.loaded),
     );
     if (DesktopWindow.isSupported &&
-        framelessPref.$1 &&
-        _appliedFrameless != framelessPref.$2) {
-      final target = framelessPref.$2;
-      _appliedFrameless = target;
+        settingsLoaded &&
+        !_syncedInitialFrameless) {
+      _syncedInitialFrameless = true;
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (!mounted) return;
-        unawaited(DesktopWindow.setFrameless(target));
+        unawaited(
+          ref.read(settingsProvider.notifier).syncInitialDesktopCustomTitleBar(),
+        );
       });
     }
     ref.listen<ServersState>(serversProvider, (_, next) {

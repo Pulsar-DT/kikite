@@ -446,7 +446,7 @@ class _AppShellState extends ConsumerState<AppShell> {
           showDesktopTopSearchBar: s.showDesktopTopSearchBar,
           rightPanelOpen: s.rightPanelOpen,
           rightPanelWidth: s.rightPanelWidth,
-          desktopCustomTitleBar: s.desktopCustomTitleBar,
+          desktopCustomTitleBar: s.effectiveDesktopCustomTitleBar,
         ),
       ),
     );
