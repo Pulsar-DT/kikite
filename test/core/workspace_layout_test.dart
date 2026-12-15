@@ -793,7 +793,7 @@ void main() {
         for (final bucket in WorkspaceAspectBucket.values) {
           final tiles = immersive.layoutFor(bucket).tiles;
           final artTile = tiles.firstWhere((t) => t.type == WorkspaceModuleType.artwork);
-          expect(artTile.elevatedShadow, isTrue);
+          expect(artTile.elevatedShadow, isFalse);
         }
         expect(byId['saved:preset_lumina']!.style.bgMode, WorkspaceBgMode.ambientBlur);
         expect(byId['saved:preset_pulse']!.style.bgMode, WorkspaceBgMode.ambientGradient);

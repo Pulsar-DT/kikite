@@ -16,7 +16,7 @@ export 'workspace_style.dart';
 const String kWorkspaceLayoutsByAspectKey = 'workspace.layoutsByAspect';
 
 /// Current schema version for pre-installed default layout preset seeding.
-const int kCurrentSeededDefaultsVersion = 10;
+const int kCurrentSeededDefaultsVersion = 11;
 
 /// Aspect-ratio buckets that determine grid dimensions and isolate saved
 /// layouts between portrait and landscape orientations.
@@ -2365,7 +2365,6 @@ List<SavedPlayerLayoutPreset> defaultSeededPlayerLayoutPresets() {
               'artFit': 'contain',
               'artShape': 'rounded',
               'radius': 16,
-              'shadow': true,
             },
           ),
           WorkspaceTile(
@@ -2491,7 +2490,6 @@ List<SavedPlayerLayoutPreset> defaultSeededPlayerLayoutPresets() {
               'artFit': 'contain',
               'artShape': 'rounded',
               'radius': 16,
-              'shadow': true,
             },
           ),
           WorkspaceTile(
@@ -2612,7 +2610,6 @@ List<SavedPlayerLayoutPreset> defaultSeededPlayerLayoutPresets() {
               'artShape': 'rounded',
               'artFit': 'contain',
               'radius': 16,
-              'shadow': true,
               'titleStyle': 'hidden',
               'showBorder': false,
             },
@@ -2768,7 +2765,6 @@ List<SavedPlayerLayoutPreset> defaultSeededPlayerLayoutPresets() {
               'artShape': 'rounded',
               'artFit': 'contain',
               'radius': 16,
-              'shadow': true,
               'titleStyle': 'hidden',
               'showBorder': false,
             },
@@ -2936,7 +2932,6 @@ List<SavedPlayerLayoutPreset> defaultSeededPlayerLayoutPresets() {
               'artShape': 'rounded',
               'artFit': 'contain',
               'radius': 10,
-              'shadow': true,
               'titleStyle': 'hidden',
               'showBorder': false,
               'showHeader': false,
@@ -3063,7 +3058,6 @@ List<SavedPlayerLayoutPreset> defaultSeededPlayerLayoutPresets() {
               'artShape': 'rounded',
               'artFit': 'contain',
               'radius': 10,
-              'shadow': true,
               'titleStyle': 'hidden',
               'showBorder': false,
               'showHeader': false,
@@ -3543,7 +3537,6 @@ List<SavedPlayerLayoutPreset> defaultSeededPlayerLayoutPresets() {
               'artShape': 'rounded',
               'artFit': 'contain',
               'radius': 14,
-              'shadow': true,
               'titleStyle': 'hidden',
             },
           ),
@@ -3730,7 +3723,6 @@ List<SavedPlayerLayoutPreset> defaultSeededPlayerLayoutPresets() {
               'artShape': 'rounded',
               'artFit': 'contain',
               'radius': 14,
-              'shadow': true,
               'titleStyle': 'hidden',
             },
           ),
@@ -3887,7 +3879,6 @@ List<SavedPlayerLayoutPreset> defaultSeededPlayerLayoutPresets() {
               'artShape': 'rounded',
               'artFit': 'contain',
               'radius': 6,
-              'shadow': true,
               'titleStyle': 'hidden',
               'showBorder': false,
               'showHeader': false,
@@ -4053,7 +4044,6 @@ List<SavedPlayerLayoutPreset> defaultSeededPlayerLayoutPresets() {
               'artShape': 'rounded',
               'artFit': 'contain',
               'radius': 6,
-              'shadow': true,
               'titleStyle': 'hidden',
               'showBorder': false,
               'showHeader': false,
@@ -4197,7 +4187,6 @@ List<SavedPlayerLayoutPreset> defaultSeededPlayerLayoutPresets() {
               'artShape': 'rounded',
               'artFit': 'contain',
               'radius': 12,
-              'shadow': true,
               'titleStyle': 'hidden',
               'showBorder': false,
               'showHeader': false,
@@ -4360,7 +4349,6 @@ List<SavedPlayerLayoutPreset> defaultSeededPlayerLayoutPresets() {
               'artShape': 'rounded',
               'artFit': 'contain',
               'radius': 12,
-              'shadow': true,
               'titleStyle': 'hidden',
               'showBorder': false,
               'showHeader': false,
@@ -4500,7 +4488,6 @@ List<SavedPlayerLayoutPreset> defaultSeededPlayerLayoutPresets() {
               'artShape': 'rounded',
               'artFit': 'contain',
               'radius': 20,
-              'shadow': true,
               'titleStyle': 'hidden',
               'bgStyle': 'transparent',
               'showBorder': false,
@@ -4640,7 +4627,6 @@ List<SavedPlayerLayoutPreset> defaultSeededPlayerLayoutPresets() {
               'artShape': 'rounded',
               'artFit': 'contain',
               'radius': 20,
-              'shadow': true,
               'titleStyle': 'hidden',
               'bgStyle': 'transparent',
               'showBorder': false,
@@ -5193,7 +5179,6 @@ List<SavedPlayerLayoutPreset> defaultSeededPlayerLayoutPresets() {
               'artShape': 'vinyl',
               'artFit': 'contain',
               'titleStyle': 'hidden',
-              'shadow': true,
             },
           ),
           WorkspaceTile(
@@ -5417,7 +5402,6 @@ List<SavedPlayerLayoutPreset> defaultSeededPlayerLayoutPresets() {
               'artShape': 'vinyl',
               'artFit': 'contain',
               'titleStyle': 'hidden',
-              'shadow': true,
             },
           ),
           WorkspaceTile(
@@ -5574,7 +5558,6 @@ List<SavedPlayerLayoutPreset> defaultSeededPlayerLayoutPresets() {
               'artFit': 'contain',
               'artShape': 'rounded',
               'radius': 16,
-              'shadow': true,
             },
           ),
           WorkspaceTile(
@@ -5802,7 +5785,6 @@ List<SavedPlayerLayoutPreset> defaultSeededPlayerLayoutPresets() {
               'artFit': 'contain',
               'artShape': 'rounded',
               'radius': 16,
-              'shadow': true,
             },
           ),
           WorkspaceTile(
@@ -7744,6 +7726,25 @@ class WorkspaceLayoutNotifier extends Notifier<WorkspaceLayoutState> {
           merged[idx] = freshImmersive;
         } else {
           merged.insert(0, freshImmersive);
+        }
+      }
+    }
+
+    if (parsed.seededDefaultsVersion < 11) {
+      // Upgrading from v10 (or earlier) -> v11:
+      // Remove cover-art drop shadows from built-in presets while preserving
+      // all custom user presets untouched.
+      final defaultsById = <String, SavedPlayerLayoutPreset>{
+        for (final preset in allDefaults) preset.id: preset,
+      };
+      for (var i = 0; i < merged.length; i++) {
+        final preset = merged[i];
+        if (!preset.id.startsWith('${kSavedPlayerLayoutPrefix}preset_')) {
+          continue;
+        }
+        final fresh = defaultsById[preset.id];
+        if (fresh != null) {
+          merged[i] = fresh;
         }
       }
     }
