@@ -760,7 +760,7 @@ class _PlayerHeader extends ConsumerWidget {
           padding: EdgeInsets.fromLTRB(
             AppTokens.spaceMd,
             0,
-            customTitleBar ? 8 : AppTokens.spaceMd,
+            customTitleBar ? 0 : AppTokens.spaceMd,
             0,
           ),
           child: showTrackBanner

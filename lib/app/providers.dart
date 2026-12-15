@@ -3198,7 +3198,7 @@ final artistDetailProvider = FutureProvider.family<ArtistDetailBundle, String>(
       ).wait;
       var top = <Track>[];
       try {
-        top = await client.getTopSongs(artist.name, count: 10);
+        top = await client.getTopSongs(artist.name, count: 1000);
       } on SubsonicException {
         // Optional top tracks endpoint.
       }
@@ -3222,6 +3222,59 @@ final artistDetailProvider = FutureProvider.family<ArtistDetailBundle, String>(
     }
   },
 );
+
+/// Resolves all tracks for an artist, combining [bundle.topSongs] with tracks
+/// from [bundle.artist.albums] when [bundle.topSongs] does not already cover
+/// the artist's full discography (e.g. third-party servers capping
+/// `getTopSongs`, or popularity endpoints matching only a subset of tracks).
+///
+/// Fast path: when [bundle.topSongs] already has at least as many tracks as
+/// the sum of song counts across [bundle.artist.albums], returns
+/// [bundle.topSongs] immediately with zero extra network requests.
+Future<List<Track>> resolveArtistAllTracks(
+  WidgetRef ref,
+  ArtistDetailBundle bundle,
+) async {
+  final albums = bundle.artist.albums;
+  final topSongs = bundle.topSongs;
+  final expectedAlbumSongs = albums.fold<int>(
+    0,
+    (sum, a) => sum + (a.songCount > 0 ? a.songCount : a.songs.length),
+  );
+
+  if (albums.isEmpty ||
+      (expectedAlbumSongs > 0 && topSongs.length >= expectedAlbumSongs)) {
+    return topSongs;
+  }
+
+  final fetched = await Future.wait(
+    albums.map((album) async {
+      if (album.songs.isNotEmpty) return album.songs;
+      try {
+        final detail = await ref.read(albumDetailProvider(album.id).future);
+        return detail.album.songs;
+      } catch (_) {
+        return const <Track>[];
+      }
+    }),
+  );
+
+  final seen = <String>{};
+  final merged = <Track>[];
+  for (final track in topSongs) {
+    if (seen.add(track.id)) {
+      merged.add(track);
+    }
+  }
+  for (final albumTracks in fetched) {
+    for (final track in albumTracks) {
+      if (seen.add(track.id)) {
+        merged.add(track);
+      }
+    }
+  }
+  return merged;
+}
 
 final playlistDetailProvider = FutureProvider.family<Playlist, String>(
   (ref, playlistId) async {

@@ -918,8 +918,9 @@ class _ModularWorkspaceScreenState
                         ),
                       ),
                       Positioned(
-                        top: 4,
-                        right: 8,
+                        top: 0,
+                        right: 0,
+                        height: 36,
                         child: DesktopWindowButtons(
                           showLeadingDivider: false,
                           iconColor: resolvedTheme.colors.text.withValues(
@@ -1208,73 +1209,71 @@ class _ModularWorkspaceScreenState
                     ),
                   if (_livePreview)
                     Positioned(
-                      top: 12,
-                      right: 12,
+                      top: 0,
+                      right: 0,
                       child: Row(
                         mainAxisSize: MainAxisSize.min,
+                        crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          Material(
-                            color: c.elevated.withValues(alpha: 0.92),
-                            elevation: 4,
-                            borderRadius: BorderRadius.circular(20),
-                            child: InkWell(
+                          Padding(
+                            padding: EdgeInsets.only(
+                              top: 8,
+                              right: customTitleBar ? 8 : 12,
+                            ),
+                            child: Material(
+                              color: c.elevated.withValues(alpha: 0.92),
+                              elevation: 4,
                               borderRadius: BorderRadius.circular(20),
-                              onTap: () {
-                                AppHaptics.selection();
-                                setState(() => _livePreview = false);
-                              },
-                              child: Container(
-                                padding: const EdgeInsets.symmetric(
-                                  horizontal: 12,
-                                  vertical: 7,
-                                ),
-                                decoration: BoxDecoration(
-                                  borderRadius: BorderRadius.circular(20),
-                                  border: Border.all(color: c.accentLine),
-                                ),
-                                child: Row(
-                                  mainAxisSize: MainAxisSize.min,
-                                  children: [
-                                    Icon(
-                                      LucideIcons.eyeOff,
-                                      size: 14,
-                                      color: c.accent,
-                                    ),
-                                    const SizedBox(width: 6),
-                                    Text(
-                                      'Exit Preview',
-                                      style: TextStyle(
-                                        fontSize: 12,
-                                        fontWeight: FontWeight.w600,
-                                        color: c.text,
+                              child: InkWell(
+                                borderRadius: BorderRadius.circular(20),
+                                onTap: () {
+                                  AppHaptics.selection();
+                                  setState(() => _livePreview = false);
+                                },
+                                child: Container(
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 12,
+                                    vertical: 7,
+                                  ),
+                                  decoration: BoxDecoration(
+                                    borderRadius: BorderRadius.circular(20),
+                                    border: Border.all(color: c.accentLine),
+                                  ),
+                                  child: Row(
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: [
+                                      Icon(
+                                        LucideIcons.eyeOff,
+                                        size: 14,
+                                        color: c.accent,
                                       ),
-                                    ),
-                                  ],
+                                      const SizedBox(width: 6),
+                                      Text(
+                                        'Exit Preview',
+                                        style: TextStyle(
+                                          fontSize: 12,
+                                          fontWeight: FontWeight.w600,
+                                          color: c.text,
+                                        ),
+                                      ),
+                                    ],
+                                  ),
                                 ),
                               ),
                             ),
                           ),
-                          if (customTitleBar) ...[
-                            const SizedBox(width: 8),
-                            Material(
-                              color: c.elevated.withValues(alpha: 0.92),
-                              elevation: 4,
-                              borderRadius: BorderRadius.circular(10),
-                              child: Container(
-                                padding: const EdgeInsets.symmetric(
-                                  horizontal: 4,
-                                  vertical: 2,
-                                ),
-                                decoration: BoxDecoration(
-                                  borderRadius: BorderRadius.circular(10),
-                                  border: Border.all(color: c.line),
-                                ),
+                          if (customTitleBar)
+                            SizedBox(
+                              height: 40,
+                              child: Material(
+                                color: c.elevated.withValues(alpha: 0.92),
+                                elevation: 4,
+                                borderRadius: BorderRadius.zero,
                                 child: const DesktopWindowButtons(
                                   showLeadingDivider: false,
                                 ),
                               ),
                             ),
-                          ],
                         ],
                       ),
                     ),
@@ -2072,7 +2071,7 @@ class _EditorTopBar extends StatelessWidget {
         padding: EdgeInsets.fromLTRB(
           isDesktop ? 10 : 6,
           0,
-          customTitleBar ? 8 : (isDesktop ? 10 : 6),
+          customTitleBar ? 0 : (isDesktop ? 10 : 6),
           0,
         ),
         decoration: BoxDecoration(

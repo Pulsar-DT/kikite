@@ -1121,7 +1121,42 @@ class ArtistDetailScreen extends ConsumerStatefulWidget {
 }
 
 class _ArtistDetailScreenState extends ConsumerState<ArtistDetailScreen> {
+  static const int _initialTopSongsCount = 10;
+
   String _lastCoverKey = '';
+  bool _showAllTopSongs = false;
+
+  @override
+  void didUpdateWidget(covariant ArtistDetailScreen oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.artistId != widget.artistId) {
+      _showAllTopSongs = false;
+    }
+  }
+
+  Future<void> _playAllArtistTracks(
+    ArtistDetailBundle bundle, {
+    required bool shuffle,
+  }) async {
+    final tracks = await resolveArtistAllTracks(ref, bundle);
+    if (!mounted || tracks.isEmpty) return;
+    await ref
+        .read(playbackControllerProvider)
+        .playTracks(
+          tracks,
+          startIndex: 0,
+          shuffle: shuffle,
+          pickRandomStart: shuffle,
+        );
+  }
+
+  Future<void> _startArtistRadio(ArtistDetailBundle bundle) async {
+    final tracks = await resolveArtistAllTracks(ref, bundle);
+    if (!mounted || tracks.isEmpty) return;
+    await ref
+        .read(playbackControllerProvider)
+        .startRadio(tracks.first, fallbackPool: tracks);
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -1153,42 +1188,21 @@ class _ArtistDetailScreenState extends ConsumerState<ArtistDetailScreen> {
         final releaseCount = art.albums.isNotEmpty
             ? art.albums.length
             : art.albumCount;
+        final hasPlayable = bundle.topSongs.isNotEmpty || art.albums.isNotEmpty;
+        final hasMoreTopSongs =
+            bundle.topSongs.length > _initialTopSongsCount;
+        final visibleTopSongs = (_showAllTopSongs || !hasMoreTopSongs)
+            ? bundle.topSongs
+            : bundle.topSongs.sublist(0, _initialTopSongsCount);
         final artistActions = ActionPills(
-          onPlay: bundle.topSongs.isNotEmpty
-              ? () => ref
-                  .read(playbackControllerProvider)
-                  .playTracks(bundle.topSongs, startIndex: 0)
-              : (art.albums.isNotEmpty
-                  ? () async {
-                      final b = await ref.read(
-                        albumDetailProvider(
-                          art.albums.first.id,
-                        ).future,
-                      );
-                      if (!mounted) return;
-                      if (b.album.songs.isNotEmpty) {
-                        await ref
-                            .read(playbackControllerProvider)
-                            .playTracks(b.album.songs);
-                      }
-                    }
-                  : null),
-          onShuffle: bundle.topSongs.isNotEmpty
-              ? () => ref
-                  .read(playbackControllerProvider)
-                  .playTracks(
-                    bundle.topSongs,
-                    shuffle: true,
-                    pickRandomStart: true,
-                  )
+          onPlay: hasPlayable
+              ? () => unawaited(_playAllArtistTracks(bundle, shuffle: false))
               : null,
-          onRadio: bundle.topSongs.isNotEmpty
-              ? () => ref
-                  .read(playbackControllerProvider)
-                  .startRadio(
-                    bundle.topSongs.first,
-                    fallbackPool: bundle.topSongs,
-                  )
+          onShuffle: hasPlayable
+              ? () => unawaited(_playAllArtistTracks(bundle, shuffle: true))
+              : null,
+          onRadio: hasPlayable
+              ? () => unawaited(_startArtistRadio(bundle))
               : null,
           onEditTags:
               (srv?.isOnzoku == true && !art.id.startsWith('fed:'))
@@ -1315,16 +1329,40 @@ class _ArtistDetailScreenState extends ConsumerState<ArtistDetailScreen> {
                 if (bundle.topSongs.isNotEmpty) ...[
                   const SizedBox(height: AppTokens.spaceXl),
                   const SectionHeader(title: 'Top songs'),
-                  for (var i = 0; i < bundle.topSongs.length; i++)
+                  for (var i = 0; i < visibleTopSongs.length; i++)
                     buildPlayableTrackRow(
                       context: context,
                       ref: ref,
-                      track: bundle.topSongs[i],
+                      track: visibleTopSongs[i],
                       trackList: bundle.topSongs,
                       listIndex: i,
                       displayIndex: i + 1,
                       showCover: true,
                       includeAlbumAction: true,
+                    ),
+                  if (hasMoreTopSongs)
+                    Padding(
+                      padding: const EdgeInsets.only(top: AppTokens.spaceSm),
+                      child: Align(
+                        alignment: Alignment.centerLeft,
+                        child: TextButton.icon(
+                          key: const ValueKey('artist-top-songs-toggle'),
+                          onPressed: () => setState(
+                            () => _showAllTopSongs = !_showAllTopSongs,
+                          ),
+                          icon: Icon(
+                            _showAllTopSongs
+                                ? LucideIcons.chevronUp
+                                : LucideIcons.chevronDown,
+                            size: 16,
+                          ),
+                          label: Text(
+                            _showAllTopSongs
+                                ? 'Show less'
+                                : 'Show all (${bundle.topSongs.length})',
+                          ),
+                        ),
+                      ),
                     ),
                 ],
                 if (albums.isNotEmpty) ...[

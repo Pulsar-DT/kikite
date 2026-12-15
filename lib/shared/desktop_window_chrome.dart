@@ -70,10 +70,14 @@ class DesktopWindowButtons extends StatefulWidget {
     super.key,
     this.showLeadingDivider = true,
     this.iconColor,
+    this.buttonWidth = 44,
+    this.fallbackHeight = 38,
   });
 
   final bool showLeadingDivider;
   final Color? iconColor;
+  final double buttonWidth;
+  final double fallbackHeight;
 
   @override
   State<DesktopWindowButtons> createState() => _DesktopWindowButtonsState();
@@ -126,38 +130,52 @@ class _DesktopWindowButtonsState extends State<DesktopWindowButtons>
   @override
   Widget build(BuildContext context) {
     final c = context.colors;
-    return Row(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        if (widget.showLeadingDivider) ...[
-          const SizedBox(width: 8),
-          Container(width: 1, height: 18, color: c.line),
-          const SizedBox(width: 4),
-        ],
-        _WindowControlButton(
-          key: const ValueKey('desktop_window_minimize'),
-          tooltip: 'Minimize',
-          icon: LucideIcons.minus,
-          defaultFgColor: widget.iconColor,
-          onTap: () => unawaited(DesktopWindow.minimize()),
-        ),
-        _WindowControlButton(
-          key: const ValueKey('desktop_window_maximize'),
-          tooltip: _isMaximized ? 'Restore' : 'Maximize',
-          icon: _isMaximized ? LucideIcons.copy : LucideIcons.square,
-          iconSize: 13,
-          defaultFgColor: widget.iconColor,
-          onTap: () => unawaited(_handleToggleMaximize()),
-        ),
-        _WindowControlButton(
-          key: const ValueKey('desktop_window_close'),
-          tooltip: 'Close',
-          icon: LucideIcons.x,
-          isClose: true,
-          defaultFgColor: widget.iconColor,
-          onTap: () => unawaited(DesktopWindow.close()),
-        ),
-      ],
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final height = constraints.hasBoundedHeight
+            ? constraints.maxHeight
+            : widget.fallbackHeight;
+        return SizedBox(
+          height: height,
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              if (widget.showLeadingDivider) ...[
+                const SizedBox(width: 8),
+                Center(child: Container(width: 1, height: 18, color: c.line)),
+                const SizedBox(width: 4),
+              ],
+              _WindowControlButton(
+                key: const ValueKey('desktop_window_minimize'),
+                tooltip: 'Minimize',
+                icon: LucideIcons.minus,
+                width: widget.buttonWidth,
+                defaultFgColor: widget.iconColor,
+                onTap: () => unawaited(DesktopWindow.minimize()),
+              ),
+              _WindowControlButton(
+                key: const ValueKey('desktop_window_maximize'),
+                tooltip: _isMaximized ? 'Restore' : 'Maximize',
+                icon: _isMaximized ? LucideIcons.copy : LucideIcons.square,
+                iconSize: 13,
+                width: widget.buttonWidth,
+                defaultFgColor: widget.iconColor,
+                onTap: () => unawaited(_handleToggleMaximize()),
+              ),
+              _WindowControlButton(
+                key: const ValueKey('desktop_window_close'),
+                tooltip: 'Close',
+                icon: LucideIcons.x,
+                isClose: true,
+                width: widget.buttonWidth,
+                defaultFgColor: widget.iconColor,
+                onTap: () => unawaited(DesktopWindow.close()),
+              ),
+            ],
+          ),
+        );
+      },
     );
   }
 }
@@ -168,6 +186,7 @@ class _WindowControlButton extends StatefulWidget {
     required this.tooltip,
     required this.icon,
     required this.onTap,
+    this.width = 44,
     this.iconSize = 14,
     this.isClose = false,
     this.defaultFgColor,
@@ -176,6 +195,7 @@ class _WindowControlButton extends StatefulWidget {
   final String tooltip;
   final IconData icon;
   final VoidCallback onTap;
+  final double width;
   final double iconSize;
   final bool isClose;
   final Color? defaultFgColor;
@@ -191,7 +211,9 @@ class _WindowControlButtonState extends State<_WindowControlButton> {
   Widget build(BuildContext context) {
     final c = context.colors;
     final bgColor = _hovered
-        ? (widget.isClose ? c.err.withValues(alpha: 0.85) : c.elevated)
+        ? (widget.isClose
+            ? c.err.withValues(alpha: 0.9)
+            : c.text.withValues(alpha: 0.12))
         : Colors.transparent;
     final fgColor = _hovered
         ? (widget.isClose ? Colors.white : c.text)
@@ -209,11 +231,11 @@ class _WindowControlButtonState extends State<_WindowControlButton> {
           onTap: widget.onTap,
           child: AnimatedContainer(
             duration: const Duration(milliseconds: 120),
-            width: 32,
-            height: 30,
+            width: widget.width,
+            height: double.infinity,
             decoration: BoxDecoration(
               color: bgColor,
-              borderRadius: BorderRadius.circular(6),
+              borderRadius: BorderRadius.zero,
             ),
             alignment: Alignment.center,
             child: Icon(widget.icon, size: widget.iconSize, color: fgColor),

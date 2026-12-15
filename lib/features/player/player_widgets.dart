@@ -2294,14 +2294,9 @@ Future<void> showArtistContextMenu(
   }
   if (!context.mounted) return;
   final bundle = await ref.read(artistDetailProvider(artist.id).future);
-  var tracks = bundle.topSongs;
-  if (tracks.isEmpty && bundle.artist.albums.isNotEmpty) {
-    if (!context.mounted) return;
-    tracks = (await ref.read(
-      albumDetailProvider(bundle.artist.albums.first.id).future,
-    )).album.songs;
-  }
-  if (tracks.isEmpty) return;
+  if (!context.mounted) return;
+  final tracks = await resolveArtistAllTracks(ref, bundle);
+  if (!context.mounted || tracks.isEmpty) return;
   switch (selected) {
     case 'play':
       await ctrl.playTracks(tracks, startIndex: 0);

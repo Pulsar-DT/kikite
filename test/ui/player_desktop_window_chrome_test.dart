@@ -140,6 +140,13 @@ void main() {
       await tester.pump(const Duration(milliseconds: 100));
       expect(windowCalls, contains('toggleMaximize'));
 
+      // Fitts's Law: Close button is flush to top-right corner and full titlebar height.
+      final closeFinder = find.byKey(const ValueKey('desktop_window_close'));
+      final closeRect = tester.getRect(closeFinder);
+      expect(closeRect.top, 0.0);
+      expect(closeRect.right, 1280.0);
+      expect(closeRect.height, headerRect.height);
+
       // Window control buttons invoke minimize / toggleMaximize / close immediately.
       windowCalls.clear();
       await tester.tap(find.byKey(const ValueKey('desktop_window_minimize')));
@@ -150,7 +157,8 @@ void main() {
       await tester.pump();
       expect(windowCalls, contains('toggleMaximize'));
 
-      await tester.tap(find.byKey(const ValueKey('desktop_window_close')));
+      // Tapping the very top-right corner pixel invokes close.
+      await tester.tapAt(const Offset(1279.5, 0.5));
       await tester.pump();
       expect(windowCalls, contains('close'));
 
@@ -278,6 +286,11 @@ void main() {
         findsOneWidget,
       );
       expect(find.byType(DesktopWindowButtons), findsOneWidget);
+      final editorCloseRect = tester.getRect(
+        find.byKey(const ValueKey('desktop_window_close')),
+      );
+      expect(editorCloseRect.top, 0.0);
+      expect(editorCloseRect.right, 1280.0);
 
       // Enter Live Preview mode — top drag strip and window buttons remain available.
       await tester.tap(find.text('Preview'));
@@ -289,6 +302,11 @@ void main() {
         findsOneWidget,
       );
       expect(find.byType(DesktopWindowButtons), findsOneWidget);
+      final previewCloseRect = tester.getRect(
+        find.byKey(const ValueKey('desktop_window_close')),
+      );
+      expect(previewCloseRect.top, 0.0);
+      expect(previewCloseRect.right, 1280.0);
     },
   );
 
@@ -326,6 +344,12 @@ void main() {
         findsOneWidget,
       );
       expect(find.byType(DesktopWindowButtons), findsOneWidget);
+      final standaloneCloseRect = tester.getRect(
+        find.byKey(const ValueKey('desktop_window_close')),
+      );
+      expect(standaloneCloseRect.top, 0.0);
+      expect(standaloneCloseRect.right, 1280.0);
+      expect(standaloneCloseRect.height, 36.0);
     },
   );
 }

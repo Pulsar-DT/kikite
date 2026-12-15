@@ -1007,7 +1007,7 @@ class _DesktopTopBar extends StatelessWidget {
 
     final barContent = Container(
       height: 52,
-      padding: EdgeInsets.fromLTRB(12, 0, customTitleBar ? 8 : 12, 0),
+      padding: EdgeInsets.fromLTRB(12, 0, customTitleBar ? 0 : 12, 0),
       decoration: BoxDecoration(
         color: c.shellSurface,
         border: Border(bottom: BorderSide(color: c.line)),
@@ -1265,7 +1265,7 @@ class _CompactDesktopTitleBar extends StatelessWidget {
         enabled: true,
         child: Container(
           height: 38,
-          padding: const EdgeInsets.only(left: 12, right: 6),
+          padding: const EdgeInsets.only(left: 12),
           decoration: BoxDecoration(
             border: Border(bottom: BorderSide(color: c.line)),
           ),
