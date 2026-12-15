@@ -4,6 +4,16 @@ All notable changes to Kikite are documented in this file. Release versions foll
 
 ## [Unreleased]
 
+## [0.0.47] - 2026-12-15
+
+### Added
+- **Unified Queue Drag-to-Reorder & Quick Remove (`SharedQueueList`):** Extracted a single shared queue list widget used by both `QueuePanel` and modular layout `_QueueModule` tiles, bringing drag-to-reorder handles, always-accessible 1-tap `×` remove buttons (including compact rows), swipe-to-dismiss, right-click/long-press context menus, and `Clear` with `Undo` everywhere.
+- **Session Deep-Link Polish:** Added Android `/session/` HTTPS intent-filter, Web `Uri.base.origin` fallback for `/session/:code`, and prevented duplicate deep-link joins on Web.
+
+### Fixed
+- **Redundant Queue Pull-Up Bar:** Hidden the expanded player's bottom "Up Next" pull-up bar (`_ModularBottomDrawerBar`) whenever the active modular layout already includes a `queue` tile on screen.
+- **Empty Queue Sheet Dragging:** Attached `ScrollController` to empty and filtered-empty states in `SharedQueueList` so bottom-sheet drag gestures continue to work reliably.
+
 ## [0.0.46] - 2026-12-15
 
 ### Added

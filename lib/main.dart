@@ -190,7 +190,14 @@ class _KikiteAppState extends ConsumerState<KikiteApp> {
 
   void _bindDeepLinks() {
     if (kIsWeb) {
-      final action = parseDeepLinkUri(Uri.base);
+      final base = Uri.base;
+      final hasEmbeddedDeepLink =
+          base.queryParameters['deeplink']?.trim().isNotEmpty ?? false;
+      if (!hasEmbeddedDeepLink &&
+          initialLocationForUri(base, isWeb: true).startsWith('/session/')) {
+        return;
+      }
+      final action = parseDeepLinkUri(base);
       if (action != null) {
         WidgetsBinding.instance.addPostFrameCallback((_) {
           _applyDeepLinkAction(action);

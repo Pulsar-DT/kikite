@@ -28,6 +28,7 @@ import 'ambient_visualizer.dart';
 import 'cast_sheet.dart';
 import 'lyrics_view.dart';
 import 'player_widgets.dart';
+import 'shared_queue_list.dart';
 
 class ExpandedPlayerOverlay extends ConsumerStatefulWidget {
   const ExpandedPlayerOverlay({super.key});
@@ -212,6 +213,20 @@ class _ExpandedPlayerOverlayState extends ConsumerState<ExpandedPlayerOverlay> {
         paletteAsync.asData?.value?.controlsColor(c.isLight) ??
         c.accent;
     final topology = DisplayTopology.of(context);
+    final activeModularHasQueueTile =
+        isModularLayout &&
+        ref.watch(
+          workspaceLayoutProvider.select((s) {
+            final bucket = WorkspaceAspectBucket.fromSize(
+              topology.screenSize.width,
+              topology.screenSize.height,
+            );
+            return s
+                .activeBucketLayoutFor(effectiveLayoutId, bucket)
+                .tiles
+                .any((t) => t.type == WorkspaceModuleType.queue);
+          }),
+        );
     final width = topology.screenSize.width;
     final isWide = width >= 720;
     final usesCompactSections =
@@ -544,7 +559,7 @@ class _ExpandedPlayerOverlayState extends ConsumerState<ExpandedPlayerOverlay> {
                                 },
                               )),
                 ),
-                if (isModularLayout)
+                if (isModularLayout && !activeModularHasQueueTile)
                   _ModularBottomDrawerBar(
                     onOpenQueueDrawer: () =>
                         unawaited(_showPulloutQueueDrawer(context)),
@@ -2769,161 +2784,6 @@ class _QueuePanelState extends ConsumerState<QueuePanel> {
     }
   }
 
-  Widget _buildQueueItemTile({
-    required BuildContext context,
-    required QueueItem item,
-    required int queueIndex,
-    required int currentIndex,
-    required bool isPlaying,
-    required PlaybackController ctrl,
-    required bool showDragHandle,
-    required bool showDuration,
-    required bool isTouchLayout,
-  }) {
-    final c = context.colors;
-    final isCurrent = queueIndex == currentIndex;
-    return Material(
-      key: ValueKey(item.uid),
-      color: isCurrent
-          ? c.accentDim.withValues(alpha: 0.45)
-          : Colors.transparent,
-      child: GestureDetector(
-        behavior: HitTestBehavior.opaque,
-        onSecondaryTapDown: (d) => unawaited(
-          showQueueItemContextMenu(
-            context,
-            ref,
-            item.track,
-            queueIndex,
-            currentIndex,
-            d.globalPosition,
-            onBeforeNavigate: widget.onClose,
-          ),
-        ),
-        onLongPressStart: (d) => unawaited(
-          showQueueItemContextMenu(
-            context,
-            ref,
-            item.track,
-            queueIndex,
-            currentIndex,
-            d.globalPosition,
-            onBeforeNavigate: widget.onClose,
-          ),
-        ),
-        child: ListTile(
-          dense: true,
-          contentPadding: const EdgeInsets.symmetric(
-            horizontal: AppTokens.spaceMd,
-            vertical: 2,
-          ),
-          leading: CoverArtView(
-            coverIdOrUrl: trackCoverId(item.track),
-            size: 46,
-            radius: 7,
-          ),
-          title: Row(
-            children: [
-              if (isCurrent) ...[
-                PlayingIndicator(
-                  isPlaying: isPlaying,
-                  color: c.accent,
-                  size: 13,
-                ),
-                const SizedBox(width: 6),
-              ],
-              Expanded(
-                child: Text(
-                  item.track.title,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
-                    fontSize: 14,
-                    fontWeight: isCurrent ? FontWeight.w700 : FontWeight.w500,
-                    color: isCurrent ? c.accent : c.text,
-                  ),
-                ),
-              ),
-            ],
-          ),
-          subtitle: Text(
-            item.track.formattedArtist,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: TextStyle(
-              fontSize: 12.5,
-              color: c.text.withValues(alpha: 0.72),
-            ),
-          ),
-          trailing: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              if (showDuration) ...[
-                Text(
-                  item.track.formattedDuration,
-                  style: TextStyle(
-                    fontSize: 12,
-                    color: c.text.withValues(alpha: 0.65),
-                    fontFeatures: const [FontFeature.tabularFigures()],
-                  ),
-                ),
-                const SizedBox(width: 4),
-              ],
-              Builder(
-                builder: (btnCtx) => IconButton(
-                  visualDensity: VisualDensity.compact,
-                  tooltip: 'Queue actions',
-                  onPressed: () {
-                    final box = btnCtx.findRenderObject() as RenderBox?;
-                    if (box == null) return;
-                    final pos = box.localToGlobal(
-                      box.size.center(Offset.zero),
-                    );
-                    unawaited(
-                      showQueueItemContextMenu(
-                        context,
-                        ref,
-                        item.track,
-                        queueIndex,
-                        currentIndex,
-                        pos,
-                        onBeforeNavigate: widget.onClose,
-                      ),
-                    );
-                  },
-                  icon: Icon(
-                    LucideIcons.moreVertical,
-                    size: 15,
-                    color: c.text.withValues(alpha: 0.68),
-                  ),
-                ),
-              ),
-              if (showDragHandle)
-                ReorderableDragStartListener(
-                  index: queueIndex,
-                  child: SizedBox(
-                    width: isTouchLayout ? 48 : 24,
-                    height: isTouchLayout ? 48 : 32,
-                    child: ColoredBox(
-                      color: Colors.transparent,
-                      child: Center(
-                        child: Icon(
-                          LucideIcons.gripVertical,
-                          size: 16,
-                          color: c.text.withValues(alpha: 0.68),
-                        ),
-                      ),
-                    ),
-                  ),
-                ),
-            ],
-          ),
-          onTap: () => ctrl.jumpToQueueIndex(queueIndex),
-        ),
-      ),
-    );
-  }
-
   @override
   Widget build(BuildContext context) {
     final c = context.colors;
@@ -2998,26 +2858,8 @@ class _QueuePanelState extends ConsumerState<QueuePanel> {
       );
     }
 
-    void clearUpNextWithUndo() {
-      final removed = [for (final item in queue.upNext) item.track];
-      final messenger = ScaffoldMessenger.of(context);
-      unawaited(ctrl.clearUpNext());
-      messenger
-        ..hideCurrentSnackBar()
-        ..showSnackBar(
-          SnackBar(
-            content: Text(
-              'Cleared ${removed.length} ${removed.length == 1 ? 'track' : 'tracks'} from up next',
-            ),
-            action: SnackBarAction(
-              label: 'Undo',
-              onPressed: () {
-                unawaited(ctrl.addToQueue(removed));
-              },
-            ),
-          ),
-        );
-    }
+    void clearUpNextWithUndo() =>
+        clearQueueUpNextWithUndo(context, ctrl, queue);
 
     return LayoutBuilder(
       builder: (context, panelBox) {
@@ -3383,63 +3225,30 @@ class _QueuePanelState extends ConsumerState<QueuePanel> {
             ),
           ),
         Expanded(
-          child: isFiltered
-              ? (filteredEntries.isEmpty
-                    ? Center(
-                        child: Text(
-                          _downloadedOnly && !hasQuery
-                              ? 'No downloaded tracks in queue'
-                              : (_downloadedOnly
-                                    ? 'No matching downloaded tracks in queue'
-                                    : 'No matching tracks in queue'),
-                          style: TextStyle(fontSize: 13, color: c.dim),
-                        ),
-                      )
-                    : ListView.builder(
-                        controller: widget.scrollController,
-                        padding: const EdgeInsets.symmetric(
-                          vertical: AppTokens.spaceXs,
-                        ),
-                        itemExtent: _queueItemExtent,
-                        itemCount: filteredEntries.length,
-                        itemBuilder: (context, idx) {
-                          final entry = filteredEntries[idx];
-                          return _buildQueueItemTile(
-                            context: context,
-                            item: entry.item,
-                            queueIndex: entry.index,
-                            currentIndex: queue.currentIndex,
-                            isPlaying: pb.playing,
-                            ctrl: ctrl,
-                            showDragHandle: false,
-                            showDuration: showDuration,
-                            isTouchLayout: isTouchLayout,
-                          );
-                        },
-                      ))
-              : ReorderableListView.builder(
-                  scrollController: widget.scrollController,
-                  buildDefaultDragHandles: false,
-                  itemExtent: _queueItemExtent,
-                  padding: const EdgeInsets.symmetric(
-                    vertical: AppTokens.spaceXs,
-                  ),
-                  itemCount: items.length,
-                  onReorderStart: (_) => AppHaptics.medium(),
-                  onReorderEnd: (_) => AppHaptics.light(),
-                  onReorderItem: ctrl.reorderQueue,
-                  itemBuilder: (context, idx) => _buildQueueItemTile(
-                    context: context,
-                    item: items[idx],
-                    queueIndex: idx,
-                    currentIndex: queue.currentIndex,
-                    isPlaying: pb.playing,
-                    ctrl: ctrl,
-                    showDragHandle: true,
-                    showDuration: showDuration,
-                    isTouchLayout: isTouchLayout,
-                  ),
-                ),
+          child: SharedQueueList(
+            filteredEntries: isFiltered ? filteredEntries : null,
+            scrollController: widget.scrollController,
+            onBeforeNavigate: widget.onClose,
+            showDuration: showDuration,
+            showOverflowMenu: true,
+            showPlayingIndicator: true,
+            isTouchLayout: isTouchLayout,
+            itemExtent: _queueItemExtent,
+            padding: const EdgeInsets.symmetric(vertical: AppTokens.spaceXs),
+            keyPrefix: 'panel-q',
+            emptyState: isFiltered
+                ? Center(
+                    child: Text(
+                      _downloadedOnly && !hasQuery
+                          ? 'No downloaded tracks in queue'
+                          : (_downloadedOnly
+                                ? 'No matching downloaded tracks in queue'
+                                : 'No matching tracks in queue'),
+                      style: TextStyle(fontSize: 13, color: c.dim),
+                    ),
+                  )
+                : null,
+          ),
         ),
       ],
     );

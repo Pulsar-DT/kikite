@@ -423,14 +423,15 @@ final routerProvider = Provider<GoRouter>((ref) {
                 return '/';
               }
               final rawServer = state.uri.queryParameters['server']?.trim();
+              final server = (rawServer != null && rawServer.isNotEmpty)
+                  ? rawServer
+                  : (kIsWeb ? Uri.base.origin : null);
               unawaited(
                 handleJoinSession(
                   context,
                   JoinSessionDeepLink(
                     code: rawCode,
-                    server: (rawServer != null && rawServer.isNotEmpty)
-                        ? rawServer
-                        : null,
+                    server: server,
                   ),
                 ),
               );

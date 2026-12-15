@@ -7745,6 +7745,24 @@ class WorkspaceLayoutState {
   WorkspaceStyleConfig activeStyleFor(String? activeLayoutId) =>
       activePresetFor(activeLayoutId)?.style ?? const WorkspaceStyleConfig();
 
+  /// Returns the effective [WorkspaceBucketLayout] rendered for [activeLayoutId]
+  /// in [bucket], handling saved presets, built-in presets, and custom layouts.
+  WorkspaceBucketLayout activeBucketLayoutFor(
+    String? activeLayoutId,
+    WorkspaceAspectBucket bucket,
+  ) {
+    final saved = activePresetFor(activeLayoutId);
+    if (saved != null) return saved.layoutFor(bucket);
+    final preset = WorkspacePreset.tryFromId(activeLayoutId);
+    if (preset != null && preset != WorkspacePreset.custom) {
+      return WorkspaceBucketLayout(
+        preset: preset,
+        tiles: presetTilesFor(preset, bucket),
+      );
+    }
+    return layoutFor(bucket);
+  }
+
   WorkspaceLayoutState withBucketLayout(
     WorkspaceAspectBucket bucket,
     WorkspaceBucketLayout layout, {

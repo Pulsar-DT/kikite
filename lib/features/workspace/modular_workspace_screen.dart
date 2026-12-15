@@ -22,6 +22,7 @@ import '../../shared/desktop_window_chrome.dart';
 import '../player/ambient_visualizer.dart';
 import '../player/lyrics_view.dart';
 import '../player/player_widgets.dart';
+import '../player/shared_queue_list.dart';
 import '../sessions/sessions_sheet.dart';
 import 'layout_editor_inspector.dart';
 import 'workspace_layout.dart';
@@ -3782,8 +3783,17 @@ class _TransportModuleState extends ConsumerState<_TransportModule> {
 }
 
 // ---------------------------------------------------------------------------
-// 3. Queue Module (always scrollable, compact-safe)
+// 3. Queue Module (always scrollable, compact-safe, reorderable & swipeable)
 // ---------------------------------------------------------------------------
+
+@visibleForTesting
+Widget buildWorkspaceQueueModuleForTest({
+  bool showHeader = true,
+  bool compactRows = false,
+}) => _QueueModule(
+  showHeader: showHeader,
+  compactRows: compactRows,
+);
 
 class _QueueModule extends ConsumerWidget {
   const _QueueModule({
@@ -3820,7 +3830,8 @@ class _QueueModule extends ConsumerWidget {
                           minimumSize: const Size(0, 24),
                           foregroundColor: c.dim,
                         ),
-                        onPressed: () => unawaited(ctrl.clearUpNext()),
+                        onPressed: () =>
+                            clearQueueUpNextWithUndo(context, ctrl, queue),
                         child: const Text(
                           'Clear',
                           style: TextStyle(fontSize: 11),
@@ -3829,101 +3840,12 @@ class _QueueModule extends ConsumerWidget {
                     : null,
               ),
             Expanded(
-              child: queue.items.isEmpty
-                  ? Center(
-                      child: Text(
-                        'Queue is empty',
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(fontSize: 12, color: c.dim),
-                      ),
-                    )
-                  : ListView.builder(
-                      itemCount: queue.items.length,
-                      itemBuilder: (context, index) {
-                        final item = queue.items[index];
-                        final active = index == queue.currentIndex;
-                        return InkWell(
-                          onTap: () => unawaited(ctrl.jumpToQueueIndex(index)),
-                          child: Container(
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 8,
-                              vertical: 5,
-                            ),
-                            decoration: BoxDecoration(
-                              color: active
-                                  ? c.accentDim.withValues(alpha: 0.45)
-                                  : null,
-                              border: Border(
-                                bottom: BorderSide(
-                                  color: c.line.withValues(alpha: 0.5),
-                                ),
-                              ),
-                            ),
-                            child: Row(
-                              children: [
-                                if (!compactRow) ...[
-                                  CoverArtView(
-                                    coverIdOrUrl: item.track.coverArt,
-                                    size: 30,
-                                    radius: 4,
-                                  ),
-                                  const SizedBox(width: 8),
-                                ],
-                                Expanded(
-                                  child: Column(
-                                    crossAxisAlignment:
-                                        CrossAxisAlignment.start,
-                                    mainAxisSize: MainAxisSize.min,
-                                    children: [
-                                      Text(
-                                        item.track.title,
-                                        maxLines: 1,
-                                        overflow: TextOverflow.ellipsis,
-                                        style: TextStyle(
-                                          fontSize: 12,
-                                          fontWeight: active
-                                              ? FontWeight.w600
-                                              : FontWeight.w400,
-                                          color: active ? c.accent : c.text,
-                                        ),
-                                      ),
-                                      if (item.track.formattedArtist.isNotEmpty)
-                                        Text(
-                                          item.track.formattedArtist,
-                                          maxLines: 1,
-                                          overflow: TextOverflow.ellipsis,
-                                          style: TextStyle(
-                                            fontSize: 10,
-                                            color: c.dim,
-                                          ),
-                                        ),
-                                    ],
-                                  ),
-                                ),
-                                if (!compactRow)
-                                  IconButton(
-                                    tooltip: 'Remove',
-                                    visualDensity: VisualDensity.compact,
-                                    constraints: const BoxConstraints(
-                                      minWidth: 24,
-                                      minHeight: 24,
-                                    ),
-                                    padding: EdgeInsets.zero,
-                                    onPressed: () =>
-                                        unawaited(ctrl.removeQueueItem(index)),
-                                    icon: Icon(
-                                      LucideIcons.x,
-                                      size: 12,
-                                      color: c.faint,
-                                    ),
-                                  ),
-                              ],
-                            ),
-                          ),
-                        );
-                      },
-                    ),
+              child: SharedQueueList(
+                dense: true,
+                compact: compactRow,
+                showArtwork: !compactRow,
+                keyPrefix: 'mod-q',
+              ),
             ),
           ],
         );
