@@ -11,8 +11,8 @@ Kikite is a self-hosted music player client for Onzoku and OpenSubsonic-compatib
 
 ## Network Connections
 
-- **Your servers only:** Kikite connects only to the music server URL(s) you explicitly configure, plus local-network audio receivers (such as Chromecast devices) when you choose to cast playback.
-- **Credentials & local storage:** Server URLs, authentication tokens/credentials, playback settings, cached artwork, and downloaded offline music are stored locally on your device. On Android and iOS, credentials are kept out of cloud backups.
+- **Your servers only:** Kikite connects only to the music server URL(s) you explicitly configure, a host server you explicitly join via a Listen-Along invite link (using a temporary session-scoped `guestToken` that is discarded when you leave), plus local-network audio receivers (such as Chromecast devices) when you choose to cast playback.
+- **Credentials & local storage:** Server URLs, authentication tokens/credentials, playback settings, cached audio streams and artwork, and downloaded offline music are stored locally on your device. On Android and iOS, credentials are kept out of cloud backups.
 
 ## Permissions
 

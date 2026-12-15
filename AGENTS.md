@@ -9,12 +9,12 @@ Kikite is a cross-platform Flutter OpenSubsonic music player (Desktop, Mobile, W
 - `lib/core/` — Shared domain & infrastructure:
   - `api/` — OpenSubsonic + Onzoku HTTP clients and models.
   - `audio/` — Playback engines, queue/shuffle/repeat, ReplayGain, crossfade, equalizer, visualizer bridge.
-  - `cache/` — Local-first SWR cache and `CoverDiskCache`.
+  - `cache/` — Local-first SWR cache, 500 MiB `AudioStreamCache` (with next-2-tracks prefetch), 500 MiB `CoverDiskCache`, and L2 SQLite `ServerCache`.
   - `cast/` — Chromecast & local offline HTTP Range relay.
   - `desktop/` — Frameless titlebar, MPRIS/SMTC, Discord Rich Presence, shortcuts.
   - `downloads/` — Resumable `.part` offline downloader & LRU eviction.
-  - `logging/`, `lyrics/`, `mix/`, `mobile/`, `persistence/` (Drift SQLite DB), `platform/`, `routing/`, `sessions/` (federated listen-along & NTP/RTT sync), `theme/`, `updates/` (GitHub Releases + Android Shizuku/PackageInstaller self-updater), `utils/`, `version.dart`, `web/` (Web Audio `AnalyserNode` visualizer & settings).
-- `lib/features/` — Feature UIs: `admin/`, `auth/`, `detail/`, `downloads/`, `home/`, `library/`, `logs/`, `lyrics/`, `player/`, `playlists/`, `search/`, `sessions/`, `settings/`, `shares/`, `stats/`, `upload/`, `workspace/`.
+  - `logging/`, `lyrics/`, `mix/`, `mobile/`, `persistence/` (Drift SQLite DB), `platform/`, `routing/`, `sessions/` (federated & temporary guest `guestToken` listen-along with NTP/RTT/`seekRevision` sync), `theme/` (8 multi-tone themes, responsive 4K/HiDPI `AppScale`, Modular Player Layout Engine v2 with 23 atomic modules & 10 v8 presets), `updates/` (GitHub Releases + Android Shizuku/PackageInstaller self-updater), `utils/`, `version.dart`, `web/` (Web Audio `AnalyserNode` visualizer & settings).
+- `lib/features/` — Feature UIs: `admin/`, `auth/`, `detail/`, `downloads/`, `home/`, `library/`, `logs/`, `lyrics/`, `player/` (expanded player, 7-style visualizer, `SharedQueueList`), `playlists/`, `search/`, `sessions/`, `settings/`, `shares/`, `stats/`, `upload/`, `workspace/`.
 - `android/`, `ios/`, `linux/`, `macos/`, `windows/`, `web/` — Platform runners & native plugins (e.g., `VisualizerPlugin.kt`, `VisualizerPlugin.swift`, Shizuku installer, CarPlay/Android Auto).
 - `test/` — Unit & widget tests (`test/helpers/fake_player_service.dart`).
 
