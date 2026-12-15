@@ -72,7 +72,10 @@ class LayoutEditorSidePanel extends StatelessWidget {
     required this.style,
     required this.onUpdateStyle,
     required this.onUpdateBucketAspectRatio,
+    this.onUpdateAllowOverlap,
+    this.onUpdateGridScale,
     required this.onUpdateGeometry,
+    this.onUpdateLayer,
     required this.onUpdateConfig,
     required this.onAddModule,
     required this.onDuplicateTile,
@@ -89,8 +92,11 @@ class LayoutEditorSidePanel extends StatelessWidget {
   final WorkspaceStyleConfig style;
   final ValueChanged<WorkspaceStyleConfig> onUpdateStyle;
   final void Function(int? width, int? height) onUpdateBucketAspectRatio;
+  final ValueChanged<bool>? onUpdateAllowOverlap;
+  final ValueChanged<int>? onUpdateGridScale;
   final void Function({int? col, int? row, int? colSpan, int? rowSpan})
   onUpdateGeometry;
+  final void Function({bool toFront, bool toBack, int delta})? onUpdateLayer;
   final ValueChanged<Map<String, dynamic>> onUpdateConfig;
   final ValueChanged<WorkspaceModuleType> onAddModule;
   final VoidCallback onDuplicateTile;
@@ -180,6 +186,7 @@ class LayoutEditorSidePanel extends StatelessWidget {
                         tile: selectedTile!,
                         savedPresets: savedPresets,
                         onUpdateGeometry: onUpdateGeometry,
+                        onUpdateLayer: onUpdateLayer,
                         onUpdateConfig: onUpdateConfig,
                         onDuplicateTile: onDuplicateTile,
                         onDeleteTile: onDeleteTile,
@@ -193,6 +200,8 @@ class LayoutEditorSidePanel extends StatelessWidget {
                 style: style,
                 onUpdateStyle: onUpdateStyle,
                 onUpdateBucketAspectRatio: onUpdateBucketAspectRatio,
+                onUpdateAllowOverlap: onUpdateAllowOverlap,
+                onUpdateGridScale: onUpdateGridScale,
               ),
             },
           ),
@@ -401,6 +410,7 @@ class LayoutTileInspectorContent extends StatefulWidget {
     required this.tile,
     required this.savedPresets,
     required this.onUpdateGeometry,
+    this.onUpdateLayer,
     required this.onUpdateConfig,
     required this.onDuplicateTile,
     required this.onDeleteTile,
@@ -413,6 +423,7 @@ class LayoutTileInspectorContent extends StatefulWidget {
   final List<SavedPlayerLayoutPreset> savedPresets;
   final void Function({int? col, int? row, int? colSpan, int? rowSpan})
   onUpdateGeometry;
+  final void Function({bool toFront, bool toBack, int delta})? onUpdateLayer;
   final ValueChanged<Map<String, dynamic>> onUpdateConfig;
   final VoidCallback onDuplicateTile;
   final VoidCallback onDeleteTile;
@@ -619,6 +630,141 @@ class _LayoutTileInspectorContentState
             ),
           ],
         ),
+        const SizedBox(height: 14),
+
+        // Layer & Framing (Z-order, Full bleed, Opacity, Corner radius)
+        const _SectionLabel('Layer & Framing'),
+        const SizedBox(height: 6),
+        Container(
+          height: 34,
+          padding: const EdgeInsets.symmetric(horizontal: 8),
+          decoration: BoxDecoration(
+            color: c.bg,
+            borderRadius: BorderRadius.circular(AppTokens.radiusSm),
+            border: Border.all(color: c.line),
+          ),
+          child: Row(
+            children: [
+              Text(
+                'Layer',
+                style: TextStyle(
+                  fontSize: 11,
+                  fontWeight: FontWeight.w600,
+                  color: c.dim,
+                ),
+              ),
+              const SizedBox(width: 6),
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
+                decoration: BoxDecoration(
+                  color: c.elevated,
+                  borderRadius: BorderRadius.circular(4),
+                  border: Border.all(color: c.line),
+                ),
+                child: Text(
+                  'z: ${tile.zIndex}',
+                  key: const Key('tile-z-index-readout'),
+                  style: TextStyle(
+                    fontSize: 10.5,
+                    fontWeight: FontWeight.w600,
+                    fontFeatures: const [FontFeature.tabularFigures()],
+                    color: c.text,
+                  ),
+                ),
+              ),
+              const Spacer(),
+              _LayerIconButton(
+                key: const Key('tile-layer-back'),
+                icon: LucideIcons.arrowDownToLine,
+                tooltip: 'Send to Back',
+                onTap: () => widget.onUpdateLayer?.call(toBack: true),
+              ),
+              _LayerIconButton(
+                key: const Key('tile-layer-down'),
+                icon: LucideIcons.arrowDown,
+                tooltip: 'Backward',
+                onTap: () => widget.onUpdateLayer?.call(delta: -1),
+              ),
+              _LayerIconButton(
+                key: const Key('tile-layer-up'),
+                icon: LucideIcons.arrowUp,
+                tooltip: 'Forward',
+                onTap: () => widget.onUpdateLayer?.call(delta: 1),
+              ),
+              _LayerIconButton(
+                key: const Key('tile-layer-front'),
+                icon: LucideIcons.arrowUpToLine,
+                tooltip: 'Bring to Front',
+                onTap: () => widget.onUpdateLayer?.call(toFront: true),
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(height: 6),
+        _CompactSwitchRow(
+          key: const Key('tile-bleed-switch'),
+          label: 'Full bleed (edge-to-edge)',
+          subtitle: 'Ignore canvas padding & tile gap on outer edges',
+          value: tile.bleed,
+          onChanged: (v) =>
+              _patchConfig(<String, dynamic>{'bleed': v ? true : null}),
+        ),
+        const SizedBox(height: 4),
+        _CompactSliderRow(
+          sliderKey: const Key('tile-opacity-slider'),
+          label: 'Tile opacity',
+          valueLabel: '${(tile.tileOpacity * 100).round()}%',
+          value: tile.tileOpacity.clamp(0.1, 1.0),
+          min: 0.1,
+          max: 1.0,
+          divisions: 18,
+          onChanged: (v) => _patchConfig(<String, dynamic>{
+            'opacity': (v - 1.0).abs() < 0.005
+                ? null
+                : double.parse(v.toStringAsFixed(2)),
+          }),
+        ),
+        if (!tile.bleed) ...[
+          const SizedBox(height: 2),
+          _CompactSliderRow(
+            sliderKey: const Key('tile-radius-slider'),
+            label: 'Corner radius',
+            valueLabel: tile.tileRadiusOverride == null
+                ? 'Preset'
+                : '${tile.tileRadiusOverride!.round()} px',
+            value: (tile.tileRadiusOverride ?? 0.0).clamp(0.0, 24.0),
+            min: 0.0,
+            max: 24.0,
+            divisions: 12,
+            trailingAction: tile.tileRadiusOverride != null
+                ? InkWell(
+                    key: const Key('tile-radius-reset'),
+                    borderRadius: BorderRadius.circular(4),
+                    onTap: () {
+                      AppHaptics.selection();
+                      _patchConfig(<String, dynamic>{'radius': null});
+                    },
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 4,
+                        vertical: 1,
+                      ),
+                      child: Text(
+                        'Auto',
+                        style: TextStyle(
+                          fontSize: 10,
+                          fontWeight: FontWeight.w600,
+                          color: c.accent,
+                        ),
+                      ),
+                    ),
+                  )
+                : null,
+            onChanged: (v) => _patchConfig(<String, dynamic>{
+              'radius': double.parse(v.toStringAsFixed(1)),
+            }),
+          ),
+        ],
         const SizedBox(height: 14),
 
         // Background style & border
@@ -858,6 +1004,176 @@ class _LayoutTileInspectorContentState
                   },
                 ),
             ],
+          ),
+        ],
+
+        if (tile.type == WorkspaceModuleType.visualizer) ...[
+          const SizedBox(height: 12),
+          const _SectionLabel('Visualizer'),
+          const SizedBox(height: 6),
+          Builder(
+            builder: (context) {
+              final vis = tile.visualizerConfig;
+              final barStopIndex = nearestVisualizerBarCountStopIndex(
+                vis.barCount,
+              );
+              final smoothingPct = (vis.smoothing * 100).round();
+              final isBarStyle =
+                  vis.style == kVisualizerStyleBars ||
+                  vis.style == kVisualizerStyleLed ||
+                  vis.style == kVisualizerStyleMirrored;
+              final gapVal = vis.barGap;
+              final gapLabel =
+                  '${gapVal.toStringAsFixed((gapVal - gapVal.roundToDouble()).abs() < 0.05 ? 0 : 1)} px';
+
+              return Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    'Style',
+                    style: TextStyle(fontSize: 11, color: c.dim),
+                  ),
+                  const SizedBox(height: 5),
+                  Wrap(
+                    spacing: 6,
+                    runSpacing: 6,
+                    children: [
+                      for (final opt in const [
+                        (kVisualizerStyleBars, 'Bars'),
+                        (kVisualizerStyleArea, 'Area'),
+                        (kVisualizerStyleLed, 'LED'),
+                        (kVisualizerStyleMirrored, 'Mirrored'),
+                        (kVisualizerStyleLine, 'Line'),
+                      ])
+                        ChoiceChip(
+                          key: Key('tile-vis-style-${opt.$1}'),
+                          label: Text(
+                            opt.$2,
+                            style: const TextStyle(fontSize: 11),
+                          ),
+                          visualDensity: VisualDensity.compact,
+                          selected: vis.style == opt.$1,
+                          onSelected: (_) {
+                            AppHaptics.selection();
+                            _patchConfig(<String, dynamic>{'style': opt.$1});
+                          },
+                        ),
+                    ],
+                  ),
+                  const SizedBox(height: 8),
+                  Text(
+                    'Color mode',
+                    style: TextStyle(fontSize: 11, color: c.dim),
+                  ),
+                  const SizedBox(height: 5),
+                  Wrap(
+                    spacing: 6,
+                    runSpacing: 6,
+                    children: [
+                      for (final opt in const [
+                        (kVisualizerColorModeAccent, 'Ambience'),
+                        (kVisualizerColorModeSpectrum, 'Spectrum'),
+                        (kVisualizerColorModeHeat, 'Heat'),
+                      ])
+                        ChoiceChip(
+                          key: Key('tile-vis-color-${opt.$1}'),
+                          label: Text(
+                            opt.$2,
+                            style: const TextStyle(fontSize: 11),
+                          ),
+                          visualDensity: VisualDensity.compact,
+                          selected: vis.colorMode == opt.$1,
+                          onSelected: (_) {
+                            AppHaptics.selection();
+                            _patchConfig(<String, dynamic>{
+                              'colorMode': opt.$1,
+                            });
+                          },
+                        ),
+                    ],
+                  ),
+                  const SizedBox(height: 8),
+                  _CompactSliderRow(
+                    sliderKey: const Key('tile-vis-bands-slider'),
+                    label: 'Bands',
+                    valueLabel: '${vis.barCount}',
+                    value: barStopIndex.toDouble(),
+                    min: 0,
+                    max: (kVisualizerBarCountStops.length - 1).toDouble(),
+                    divisions: kVisualizerBarCountStops.length - 1,
+                    onChanged: (v) {
+                      final idx = v.round().clamp(
+                        0,
+                        kVisualizerBarCountStops.length - 1,
+                      );
+                      _patchConfig(<String, dynamic>{
+                        'barCount': kVisualizerBarCountStops[idx],
+                      });
+                    },
+                  ),
+                  _CompactSliderRow(
+                    sliderKey: const Key('tile-vis-sensitivity-slider'),
+                    label: 'Sensitivity',
+                    valueLabel: '${vis.sensitivity.toStringAsFixed(2)}×',
+                    value: vis.sensitivity.clamp(
+                      kMinVisualizerSensitivity,
+                      kMaxVisualizerSensitivity,
+                    ),
+                    min: kMinVisualizerSensitivity,
+                    max: kMaxVisualizerSensitivity,
+                    divisions: 30,
+                    onChanged: (v) => _patchConfig(<String, dynamic>{
+                      'sensitivity': double.parse(v.toStringAsFixed(2)),
+                    }),
+                  ),
+                  _CompactSliderRow(
+                    sliderKey: const Key('tile-vis-smoothing-slider'),
+                    label: 'Smoothing',
+                    valueLabel: '$smoothingPct%',
+                    value: vis.smoothing.clamp(
+                      kMinVisualizerSmoothing,
+                      kMaxVisualizerSmoothing,
+                    ),
+                    min: kMinVisualizerSmoothing,
+                    max: kMaxVisualizerSmoothing,
+                    divisions: 20,
+                    onChanged: (v) => _patchConfig(<String, dynamic>{
+                      'smoothing': double.parse(v.toStringAsFixed(2)),
+                    }),
+                  ),
+                  if (isBarStyle)
+                    _CompactSliderRow(
+                      sliderKey: const Key('tile-vis-gap-slider'),
+                      label: 'Bar gap',
+                      valueLabel: gapLabel,
+                      value: vis.barGap.clamp(
+                        kMinVisualizerBarGap,
+                        kMaxVisualizerBarGap,
+                      ),
+                      min: kMinVisualizerBarGap,
+                      max: kMaxVisualizerBarGap,
+                      divisions: 12,
+                      onChanged: (v) => _patchConfig(<String, dynamic>{
+                        'barGap': double.parse(v.toStringAsFixed(1)),
+                      }),
+                    ),
+                  _CompactSwitchRow(
+                    key: const Key('tile-vis-peak-hold-switch'),
+                    label: 'Peak hold',
+                    value: vis.peakHold,
+                    onChanged: (v) =>
+                        _patchConfig(<String, dynamic>{'peakHold': v}),
+                  ),
+                  _CompactSwitchRow(
+                    key: const Key('tile-vis-reflection-switch'),
+                    label: 'Reflection',
+                    value: vis.reflection,
+                    onChanged: (v) =>
+                        _patchConfig(<String, dynamic>{'reflection': v}),
+                  ),
+                ],
+              );
+            },
           ),
         ],
 
@@ -1110,6 +1426,7 @@ Future<void> showMobileTileInspectorSheet({
   required List<SavedPlayerLayoutPreset> savedPresets,
   required void Function({int? col, int? row, int? colSpan, int? rowSpan})
   onUpdateGeometry,
+  void Function({bool toFront, bool toBack, int delta})? onUpdateLayer,
   required ValueChanged<Map<String, dynamic>> onUpdateConfig,
   required VoidCallback onDuplicateTile,
   required VoidCallback onDeleteTile,
@@ -1163,6 +1480,7 @@ Future<void> showMobileTileInspectorSheet({
                     savedPresets: savedPresets,
                     scrollController: scrollController,
                     onUpdateGeometry: onUpdateGeometry,
+                    onUpdateLayer: onUpdateLayer,
                     onUpdateConfig: onUpdateConfig,
                     onDuplicateTile: onDuplicateTile,
                     onDeleteTile: () {
@@ -1255,6 +1573,8 @@ class LayoutStyleInspectorContent extends StatefulWidget {
     required this.style,
     required this.onUpdateStyle,
     required this.onUpdateBucketAspectRatio,
+    this.onUpdateAllowOverlap,
+    this.onUpdateGridScale,
     this.scrollController,
   });
 
@@ -1263,6 +1583,8 @@ class LayoutStyleInspectorContent extends StatefulWidget {
   final WorkspaceStyleConfig style;
   final ValueChanged<WorkspaceStyleConfig> onUpdateStyle;
   final void Function(int? width, int? height) onUpdateBucketAspectRatio;
+  final ValueChanged<bool>? onUpdateAllowOverlap;
+  final ValueChanged<int>? onUpdateGridScale;
   final ScrollController? scrollController;
 
   @override
@@ -1656,7 +1978,97 @@ class _LayoutStyleInspectorContentState
           ),
         ],
 
-        // 5. Canvas Aspect Ratio
+        // 5. Layout & Spacing (Overlap, Grid Density, Padding, Gap, Radius)
+        const SizedBox(height: 16),
+        Divider(height: 1, color: c.line),
+        const SizedBox(height: 12),
+        const _SectionLabel('Layout & Spacing'),
+        const SizedBox(height: 4),
+        _CompactSwitchRow(
+          key: const Key('layout-allow-overlap-switch'),
+          label: 'Allow overlapping tiles',
+          subtitle: 'Layer tiles freely using Z-order and full bleed',
+          value: bucketLayout.allowOverlap,
+          onChanged: (v) => widget.onUpdateAllowOverlap?.call(v),
+        ),
+        const SizedBox(height: 6),
+        Row(
+          children: [
+            Text(
+              'Snap grid density',
+              style: TextStyle(fontSize: 11, color: c.dim),
+            ),
+            const Spacer(),
+            Text(
+              bucketLayout.gridBadge(bucket),
+              style: TextStyle(
+                fontSize: 10.5,
+                fontWeight: FontWeight.w600,
+                fontFeatures: const [FontFeature.tabularFigures()],
+                color: bucketLayout.clampedGridScale > 1 ? c.accent : c.text,
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: 6),
+        SegmentedButton<int>(
+          key: const Key('layout-grid-scale-segmented'),
+          showSelectedIcon: false,
+          style: ButtonStyle(
+            visualDensity: VisualDensity.compact,
+            padding: const WidgetStatePropertyAll(
+              EdgeInsets.symmetric(horizontal: 6),
+            ),
+            textStyle: const WidgetStatePropertyAll(TextStyle(fontSize: 11)),
+          ),
+          segments: const [
+            ButtonSegment<int>(value: 1, label: Text('1×')),
+            ButtonSegment<int>(value: 2, label: Text('2×')),
+            ButtonSegment<int>(value: 3, label: Text('3×')),
+            ButtonSegment<int>(value: 4, label: Text('4×')),
+          ],
+          selected: <int>{bucketLayout.clampedGridScale},
+          onSelectionChanged: (sel) {
+            if (sel.isNotEmpty) {
+              AppHaptics.selection();
+              widget.onUpdateGridScale?.call(sel.first);
+            }
+          },
+        ),
+        const SizedBox(height: 8),
+        _CompactSliderRow(
+          sliderKey: const Key('layout-canvas-padding-slider'),
+          label: 'Canvas padding',
+          valueLabel: '${style.clampedCanvasPadding.round()} px',
+          value: style.clampedCanvasPadding.clamp(0.0, 36.0),
+          min: 0.0,
+          max: 36.0,
+          divisions: 18,
+          onChanged: (v) =>
+              widget.onUpdateStyle(style.copyWith(canvasPadding: v)),
+        ),
+        _CompactSliderRow(
+          sliderKey: const Key('layout-tile-gap-slider'),
+          label: 'Tile gap',
+          valueLabel: '${style.clampedTileGap.round()} px',
+          value: style.clampedTileGap.clamp(0.0, 24.0),
+          min: 0.0,
+          max: 24.0,
+          divisions: 12,
+          onChanged: (v) => widget.onUpdateStyle(style.copyWith(tileGap: v)),
+        ),
+        _CompactSliderRow(
+          sliderKey: const Key('layout-tile-radius-slider'),
+          label: 'Corner radius',
+          valueLabel: '${style.clampedTileRadius.round()} px',
+          value: style.clampedTileRadius.clamp(0.0, 24.0),
+          min: 0.0,
+          max: 24.0,
+          divisions: 12,
+          onChanged: (v) => widget.onUpdateStyle(style.copyWith(tileRadius: v)),
+        ),
+
+        // 6. Canvas Aspect Ratio
         const SizedBox(height: 16),
         Divider(height: 1, color: c.line),
         const SizedBox(height: 12),
@@ -1875,6 +2287,8 @@ Future<void> showMobileStyleInspectorSheet({
   required ValueListenable<WorkspaceBucketLayout> bucketLayoutNotifier,
   required ValueChanged<WorkspaceStyleConfig> onUpdateStyle,
   required void Function(int? width, int? height) onUpdateBucketAspectRatio,
+  ValueChanged<bool>? onUpdateAllowOverlap,
+  ValueChanged<int>? onUpdateGridScale,
 }) {
   return showModalBottomSheet<void>(
     context: context,
@@ -1917,6 +2331,8 @@ Future<void> showMobileStyleInspectorSheet({
                         scrollController: scrollController,
                         onUpdateStyle: onUpdateStyle,
                         onUpdateBucketAspectRatio: onUpdateBucketAspectRatio,
+                        onUpdateAllowOverlap: onUpdateAllowOverlap,
+                        onUpdateGridScale: onUpdateGridScale,
                       ),
                     ),
                   ],
@@ -2043,6 +2459,7 @@ class _GridStepper extends StatelessWidget {
 
 class _CompactSwitchRow extends StatelessWidget {
   const _CompactSwitchRow({
+    super.key,
     required this.label,
     this.subtitle,
     required this.value,
@@ -2098,6 +2515,107 @@ class _CompactSwitchRow extends StatelessWidget {
           ],
         ),
       ),
+    );
+  }
+}
+
+class _LayerIconButton extends StatelessWidget {
+  const _LayerIconButton({
+    super.key,
+    required this.icon,
+    required this.tooltip,
+    required this.onTap,
+  });
+
+  final IconData icon;
+  final String tooltip;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.colors;
+    return Tooltip(
+      message: tooltip,
+      child: InkWell(
+        borderRadius: BorderRadius.circular(4),
+        onTap: () {
+          AppHaptics.selection();
+          onTap();
+        },
+        child: Padding(
+          padding: const EdgeInsets.all(5),
+          child: Icon(icon, size: 14, color: c.text),
+        ),
+      ),
+    );
+  }
+}
+
+class _CompactSliderRow extends StatelessWidget {
+  const _CompactSliderRow({
+    required this.sliderKey,
+    required this.label,
+    required this.valueLabel,
+    required this.value,
+    required this.min,
+    required this.max,
+    required this.divisions,
+    required this.onChanged,
+    this.trailingAction,
+  });
+
+  final Key sliderKey;
+  final String label;
+  final String valueLabel;
+  final double value;
+  final double min;
+  final double max;
+  final int divisions;
+  final ValueChanged<double> onChanged;
+  final Widget? trailingAction;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.colors;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Row(
+          children: [
+            Text(label, style: TextStyle(fontSize: 11, color: c.dim)),
+            const Spacer(),
+            if (trailingAction != null) ...[
+              trailingAction!,
+              const SizedBox(width: 4),
+            ],
+            Text(
+              valueLabel,
+              style: TextStyle(
+                fontSize: 11,
+                fontWeight: FontWeight.w600,
+                fontFeatures: const [FontFeature.tabularFigures()],
+                color: c.text,
+              ),
+            ),
+          ],
+        ),
+        SliderTheme(
+          data: SliderTheme.of(context).copyWith(
+            trackHeight: 3,
+            thumbShape: const RoundSliderThumbShape(enabledThumbRadius: 6),
+            overlayShape: const RoundSliderOverlayShape(overlayRadius: 12),
+          ),
+          child: Slider(
+            key: sliderKey,
+            min: min,
+            max: max,
+            divisions: divisions,
+            value: value.clamp(min, max),
+            onChanged: onChanged,
+          ),
+        ),
+      ],
     );
   }
 }

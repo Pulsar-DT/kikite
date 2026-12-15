@@ -397,6 +397,116 @@ void main() {
       expect(info!.showInDiscordRpc, isTrue);
     });
 
+    test(
+      'solo host with allowOthers + showInDiscordRpc + https emits party and Join Listen-Along button',
+      () {
+        const httpsServer = ServerConfig(
+          id: 'srv-1',
+          name: 'Onzoku',
+          baseUrl: 'https://music.example.com',
+          authMode: AuthMode.apiKey,
+          username: 'alice',
+          credential: 'key',
+          isActive: true,
+        );
+        const soloShareable = SharedSession(
+          id: 'sess-solo-share',
+          name: 'Solo Host Room',
+          ownerUsername: 'alice',
+          joinCode: 'K7M9P2',
+          allowOthers: true,
+          showInDiscordRpc: true,
+          devices: [
+            SessionDevice(
+              deviceId: 'd1',
+              name: 'Linux',
+              isOutputActive: true,
+            ),
+          ],
+        );
+
+        final info = DesktopIntegrationCoordinator.buildDiscordSessionInfo(
+          const SharedSessionState(supported: true, session: soloShareable),
+          httpsServer,
+        );
+        expect(info, isNotNull);
+        expect(info!.listenerCount, 1);
+        expect(info.showInDiscordRpc, isTrue);
+        expect(info.inviteUrl, 'https://music.example.com/session/K7M9P2');
+
+        final rpc = DiscordRpcService();
+        final payload = rpc.buildActivityPayload(
+          config: cfg,
+          track: track,
+          playing: true,
+          position: const Duration(seconds: 10),
+          duration: const Duration(seconds: 240),
+          session: info,
+        );
+        expect(payload['party'], {
+          'id': 'sess-solo-share',
+          'size': [1, 2],
+        });
+        expect(payload['buttons'], [
+          {
+            'label': 'Join Listen-Along',
+            'url': 'https://music.example.com/session/K7M9P2',
+          },
+        ]);
+
+        // Solo host with non-HTTPS URL omits party and buttons.
+        const lanServer = ServerConfig(
+          id: 'srv-lan',
+          name: 'Onzoku LAN',
+          baseUrl: 'http://192.168.1.50:4533',
+          authMode: AuthMode.apiKey,
+          username: 'alice',
+          credential: 'key',
+          isActive: true,
+        );
+        final lanInfo = DesktopIntegrationCoordinator.buildDiscordSessionInfo(
+          const SharedSessionState(supported: true, session: soloShareable),
+          lanServer,
+        );
+        expect(lanInfo, isNotNull);
+        expect(lanInfo!.inviteUrl, isNull);
+        final lanPayload = rpc.buildActivityPayload(
+          config: cfg,
+          track: track,
+          playing: true,
+          position: const Duration(seconds: 10),
+          duration: const Duration(seconds: 240),
+          session: lanInfo,
+        );
+        expect(lanPayload.containsKey('party'), isFalse);
+        expect(lanPayload.containsKey('buttons'), isFalse);
+
+        // Solo host with showInDiscordRpc=false returns null from buildDiscordSessionInfo.
+        const hiddenSolo = SharedSession(
+          id: 'sess-solo-hidden',
+          name: 'Solo Hidden',
+          ownerUsername: 'alice',
+          joinCode: 'K7M9P2',
+          allowOthers: true,
+          showInDiscordRpc: false,
+          devices: [
+            SessionDevice(
+              deviceId: 'd1',
+              name: 'Linux',
+              isOutputActive: true,
+            ),
+          ],
+        );
+        expect(
+          DesktopIntegrationCoordinator.buildDiscordSessionInfo(
+            const SharedSessionState(supported: true, session: hiddenSolo),
+            httpsServer,
+          ),
+          isNull,
+        );
+      },
+    );
+
     test('setOnzokuSessionDiscordRpc calls /rest/onzoku/sessions/command with setDiscordRpc', () async {
       Map<String, dynamic>? capturedBody;
       String? capturedPath;

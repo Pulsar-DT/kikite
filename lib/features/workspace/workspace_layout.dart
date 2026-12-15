@@ -6,15 +6,17 @@ import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../app/providers.dart';
+import '../../core/audio/visualizer_config.dart';
 import 'workspace_style.dart';
 
+export '../../core/audio/visualizer_config.dart';
 export 'workspace_style.dart';
 
 /// KvSettings key for persisting per-aspect-ratio workspace layouts as JSON.
 const String kWorkspaceLayoutsByAspectKey = 'workspace.layoutsByAspect';
 
 /// Current schema version for pre-installed default layout preset seeding.
-const int kCurrentSeededDefaultsVersion = 3;
+const int kCurrentSeededDefaultsVersion = 5;
 
 /// Aspect-ratio buckets that determine grid dimensions and isolate saved
 /// layouts between portrait and landscape orientations.
@@ -387,6 +389,11 @@ class WorkspaceTile {
     required this.row,
     required this.colSpan,
     required this.rowSpan,
+    this.zIndex = 0,
+    this.normX,
+    this.normY,
+    this.normW,
+    this.normH,
     this.config = const <String, dynamic>{},
   });
 
@@ -397,8 +404,32 @@ class WorkspaceTile {
   final int colSpan;
   final int rowSpan;
 
+  /// Layering order on the canvas stack (higher renders in front of lower).
+  final int zIndex;
+
+  /// Optional normalized relative coordinates (`0.0..1.0`) for sub-grid
+  /// precision across editor snap densities (`1×`..`4×`). When `null`,
+  /// positioning falls back seamlessly to `col / bucket.cols`, etc.
+  final double? normX;
+  final double? normY;
+  final double? normW;
+  final double? normH;
+
+  bool get hasNormRect =>
+      normX != null && normY != null && normW != null && normH != null;
+
+  double effectiveNormX(WorkspaceAspectBucket bucket) =>
+      (normX ?? (col / bucket.cols)).clamp(0.0, 1.0).toDouble();
+  double effectiveNormY(WorkspaceAspectBucket bucket) =>
+      (normY ?? (row / bucket.rows)).clamp(0.0, 1.0).toDouble();
+  double effectiveNormW(WorkspaceAspectBucket bucket) =>
+      (normW ?? (colSpan / bucket.cols)).clamp(0.02, 1.0).toDouble();
+  double effectiveNormH(WorkspaceAspectBucket bucket) =>
+      (normH ?? (rowSpan / bucket.rows)).clamp(0.02, 1.0).toDouble();
+
   /// Optional per-tile customization map (background style, custom color,
-  /// border visibility, title display mode, lyrics-only mode, etc.).
+  /// border visibility, title display mode, lyrics-only mode, bleed, opacity,
+  /// corner radius override, visualizer settings, etc.).
   final Map<String, dynamic> config;
 
   String get backgroundStyle =>
@@ -409,6 +440,25 @@ class WorkspaceTile {
       : null;
   bool get showBorder => config['showBorder'] != false;
   bool get showHeader => config['showHeader'] != false;
+  bool get bleed => config['bleed'] == true;
+  double get tileOpacity {
+    final raw = config['opacity'];
+    if (raw is num && raw.isFinite) {
+      return raw.toDouble().clamp(0.05, 1.0);
+    }
+    return 1.0;
+  }
+
+  double? get tileRadiusOverride {
+    final raw = config['radius'];
+    if (raw is num && raw.isFinite) {
+      return raw.toDouble().clamp(0.0, WorkspaceStyleConfig.maxTileRadius);
+    }
+    return null;
+  }
+
+  bool get elevatedShadow => config['shadow'] == true;
+  VisualizerConfig get visualizerConfig => VisualizerConfig.fromMap(config);
   String get titleStyle =>
       (config['titleStyle'] is String ? config['titleStyle'] as String : 'below');
   bool get lyricsOnly => config['lyricsOnly'] == true;
@@ -450,6 +500,26 @@ class WorkspaceTile {
     final safeRowSpan = rowSpan.clamp(minR, rows);
     final safeCol = col.clamp(0, cols - safeColSpan);
     final safeRow = row.clamp(0, rows - safeRowSpan);
+
+    double? safeNormX = normX;
+    double? safeNormY = normY;
+    double? safeNormW = normW;
+    double? safeNormH = normH;
+    if (safeNormX != null &&
+        safeNormY != null &&
+        safeNormW != null &&
+        safeNormH != null) {
+      safeNormW = safeNormW.clamp(0.02, 1.0).toDouble();
+      safeNormH = safeNormH.clamp(0.02, 1.0).toDouble();
+      safeNormX = safeNormX.clamp(0.0, 1.0 - safeNormW).toDouble();
+      safeNormY = safeNormY.clamp(0.0, 1.0 - safeNormH).toDouble();
+    } else {
+      safeNormX = null;
+      safeNormY = null;
+      safeNormW = null;
+      safeNormH = null;
+    }
+
     return WorkspaceTile(
       id: id,
       type: type,
@@ -457,8 +527,73 @@ class WorkspaceTile {
       row: safeRow,
       colSpan: safeColSpan,
       rowSpan: safeRowSpan,
+      zIndex: zIndex,
+      normX: safeNormX,
+      normY: safeNormY,
+      normW: safeNormW,
+      normH: safeNormH,
       config: config,
     );
+  }
+
+  /// Snaps a normalized rectangle ([x], [y], [w], [h]) to the editor grid
+  /// defined by [bucket] × [gridScale] (`1..4`), storing exact `normX/Y/W/H`
+  /// alongside backward-compatible integer `col/row/colSpan/rowSpan`.
+  WorkspaceTile withSnappedNormRect({
+    required double x,
+    required double y,
+    required double w,
+    required double h,
+    required WorkspaceAspectBucket bucket,
+    required int gridScale,
+  }) {
+    final scale = gridScale.clamp(1, 4);
+    final snapCols = bucket.cols * scale;
+    final snapRows = bucket.rows * scale;
+    final minSubW = scale == 1 ? type.minColSpan : 1;
+    final minSubH = scale == 1 ? type.minRowSpan : 1;
+
+    final snappedSubW = (w * snapCols).round().clamp(minSubW, snapCols);
+    final snappedSubH = (h * snapRows).round().clamp(minSubH, snapRows);
+    final snappedSubX = (x * snapCols).round().clamp(0, snapCols - snappedSubW);
+    final snappedSubY = (y * snapRows).round().clamp(0, snapRows - snappedSubH);
+
+    final nextNormX = snappedSubX / snapCols;
+    final nextNormY = snappedSubY / snapRows;
+    final nextNormW = snappedSubW / snapCols;
+    final nextNormH = snappedSubH / snapRows;
+
+    final intColSpan = (nextNormW * bucket.cols).round().clamp(
+      type.minColSpan.clamp(1, bucket.cols),
+      bucket.cols,
+    );
+    final intRowSpan = (nextNormH * bucket.rows).round().clamp(
+      type.minRowSpan.clamp(1, bucket.rows),
+      bucket.rows,
+    );
+    final intCol = (nextNormX * bucket.cols).round().clamp(
+      0,
+      bucket.cols - intColSpan,
+    );
+    final intRow = (nextNormY * bucket.rows).round().clamp(
+      0,
+      bucket.rows - intRowSpan,
+    );
+
+    return WorkspaceTile(
+      id: id,
+      type: type,
+      col: intCol,
+      row: intRow,
+      colSpan: intColSpan,
+      rowSpan: intRowSpan,
+      zIndex: zIndex,
+      normX: double.parse(nextNormX.toStringAsFixed(5)),
+      normY: double.parse(nextNormY.toStringAsFixed(5)),
+      normW: double.parse(nextNormW.toStringAsFixed(5)),
+      normH: double.parse(nextNormH.toStringAsFixed(5)),
+      config: config,
+    ).clamped(cols: bucket.cols, rows: bucket.rows);
   }
 
   /// Returns true if this tile intersects [other] in grid coordinates.
@@ -476,6 +611,12 @@ class WorkspaceTile {
     int? row,
     int? colSpan,
     int? rowSpan,
+    int? zIndex,
+    double? normX,
+    double? normY,
+    double? normW,
+    double? normH,
+    bool clearNormRect = false,
     Map<String, dynamic>? config,
   }) => WorkspaceTile(
     id: id ?? this.id,
@@ -484,6 +625,11 @@ class WorkspaceTile {
     row: row ?? this.row,
     colSpan: colSpan ?? this.colSpan,
     rowSpan: rowSpan ?? this.rowSpan,
+    zIndex: zIndex ?? this.zIndex,
+    normX: clearNormRect ? null : (normX ?? this.normX),
+    normY: clearNormRect ? null : (normY ?? this.normY),
+    normW: clearNormRect ? null : (normW ?? this.normW),
+    normH: clearNormRect ? null : (normH ?? this.normH),
     config: config ?? this.config,
   );
 
@@ -494,6 +640,13 @@ class WorkspaceTile {
     'row': row,
     'colSpan': colSpan,
     'rowSpan': rowSpan,
+    if (zIndex != 0) 'zIndex': zIndex,
+    if (hasNormRect) ...<String, dynamic>{
+      'normX': double.parse(normX!.toStringAsFixed(5)),
+      'normY': double.parse(normY!.toStringAsFixed(5)),
+      'normW': double.parse(normW!.toStringAsFixed(5)),
+      'normH': double.parse(normH!.toStringAsFixed(5)),
+    },
     if (config.isNotEmpty) 'config': config,
   };
 
@@ -513,7 +666,12 @@ class WorkspaceTile {
     final row = _asInt(json['row']);
     final colSpan = _asInt(json['colSpan']) ?? type.defaultColSpan;
     final rowSpan = _asInt(json['rowSpan']) ?? type.defaultRowSpan;
+    final zIndex = _asInt(json['zIndex']) ?? 0;
     if (col == null || row == null) return null;
+    final normX = _asDouble(json['normX']);
+    final normY = _asDouble(json['normY']);
+    final normW = _asDouble(json['normW']);
+    final normH = _asDouble(json['normH']);
     final rawConfig = json['config'];
     final parsedConfig = rawConfig is Map<String, dynamic>
         ? Map<String, dynamic>.unmodifiable(rawConfig)
@@ -525,6 +683,11 @@ class WorkspaceTile {
       row: row,
       colSpan: colSpan,
       rowSpan: rowSpan,
+      zIndex: zIndex,
+      normX: normX,
+      normY: normY,
+      normW: normW,
+      normH: normH,
       config: parsedConfig,
     ).clamped(cols: cols, rows: rows);
   }
@@ -535,6 +698,24 @@ class WorkspaceTile {
     if (raw is String) return int.tryParse(raw.trim());
     return null;
   }
+
+  static double? _asDouble(Object? raw) {
+    if (raw is double && raw.isFinite) return raw;
+    if (raw is num && raw.isFinite) return raw.toDouble();
+    if (raw is String) {
+      final parsed = double.tryParse(raw.trim());
+      if (parsed != null && parsed.isFinite) return parsed;
+    }
+    return null;
+  }
+
+  static bool _optDoubleEq(double? a, double? b) {
+    if (a == null && b == null) return true;
+    if (a == null || b == null) return false;
+    return (a - b).abs() < 0.0001;
+  }
+
+  static int _optDoubleHash(double? v) => v == null ? 0 : (v * 10000).round();
 
   static bool _configEquals(Map<String, dynamic> a, Map<String, dynamic> b) {
     if (identical(a, b)) return true;
@@ -557,6 +738,11 @@ class WorkspaceTile {
           other.row == row &&
           other.colSpan == colSpan &&
           other.rowSpan == rowSpan &&
+          other.zIndex == zIndex &&
+          _optDoubleEq(other.normX, normX) &&
+          _optDoubleEq(other.normY, normY) &&
+          _optDoubleEq(other.normW, normW) &&
+          _optDoubleEq(other.normH, normH) &&
           _configEquals(other.config, config);
 
   @override
@@ -567,6 +753,11 @@ class WorkspaceTile {
     row,
     colSpan,
     rowSpan,
+    zIndex,
+    _optDoubleHash(normX),
+    _optDoubleHash(normY),
+    _optDoubleHash(normW),
+    _optDoubleHash(normH),
     Object.hashAllUnordered(
       config.entries.map((e) => Object.hash(e.key, e.value)),
     ),
@@ -647,6 +838,24 @@ List<WorkspaceTile> _portraitPreset(WorkspacePreset preset) {
     case WorkspacePreset.lyricsFocus:
       return const <WorkspaceTile>[
         WorkspaceTile(
+          id: 'p_lyrics_vis',
+          type: WorkspaceModuleType.visualizer,
+          col: 0,
+          row: 9,
+          colSpan: 6,
+          rowSpan: 3,
+          zIndex: -1,
+          config: <String, dynamic>{
+            'bleed': true,
+            'opacity': 0.4,
+            'style': kVisualizerStyleArea,
+            'barCount': 48,
+            'smoothing': 0.72,
+            'reflection': false,
+            'showHeader': false,
+          },
+        ),
+        WorkspaceTile(
           id: 'p_lyrics_artwork',
           type: WorkspaceModuleType.artwork,
           col: 0,
@@ -668,15 +877,8 @@ List<WorkspaceTile> _portraitPreset(WorkspacePreset preset) {
           col: 0,
           row: 3,
           colSpan: 6,
-          rowSpan: 7,
-        ),
-        WorkspaceTile(
-          id: 'p_lyrics_vis',
-          type: WorkspaceModuleType.visualizer,
-          col: 0,
-          row: 10,
-          colSpan: 6,
-          rowSpan: 2,
+          rowSpan: 9,
+          zIndex: 1,
         ),
       ];
     case WorkspacePreset.audioEngineer:
@@ -720,6 +922,13 @@ List<WorkspaceTile> _portraitPreset(WorkspacePreset preset) {
           row: 8,
           colSpan: 6,
           rowSpan: 2,
+          config: <String, dynamic>{
+            'style': kVisualizerStyleLed,
+            'barCount': 64,
+            'colorMode': kVisualizerColorModeHeat,
+            'peakHold': true,
+            'reflection': true,
+          },
         ),
         WorkspaceTile(
           id: 'p_eng_sessions',
@@ -733,28 +942,48 @@ List<WorkspaceTile> _portraitPreset(WorkspacePreset preset) {
     case WorkspacePreset.minimal:
       return const <WorkspaceTile>[
         WorkspaceTile(
+          id: 'p_min_vis',
+          type: WorkspaceModuleType.visualizer,
+          col: 0,
+          row: 8,
+          colSpan: 6,
+          rowSpan: 4,
+          zIndex: -1,
+          config: <String, dynamic>{
+            'bleed': true,
+            'opacity': 0.45,
+            'style': kVisualizerStyleLine,
+            'barCount': 64,
+            'smoothing': 0.75,
+            'reflection': false,
+            'showHeader': false,
+          },
+        ),
+        WorkspaceTile(
           id: 'p_min_artwork',
           type: WorkspaceModuleType.artwork,
           col: 0,
           row: 0,
           colSpan: 6,
-          rowSpan: 5,
+          rowSpan: 6,
         ),
         WorkspaceTile(
           id: 'p_min_transport',
           type: WorkspaceModuleType.transport,
           col: 0,
-          row: 5,
+          row: 6,
           colSpan: 6,
-          rowSpan: 2,
+          rowSpan: 3,
+          zIndex: 1,
         ),
         WorkspaceTile(
           id: 'p_min_queue',
           type: WorkspaceModuleType.queue,
           col: 0,
-          row: 7,
+          row: 9,
           colSpan: 6,
-          rowSpan: 5,
+          rowSpan: 3,
+          zIndex: 1,
         ),
       ];
     case WorkspacePreset.streamline:
@@ -1009,6 +1238,24 @@ List<WorkspaceTile> _landscapePreset(WorkspacePreset preset) {
     case WorkspacePreset.lyricsFocus:
       return const <WorkspaceTile>[
         WorkspaceTile(
+          id: 'l_lyrics_vis',
+          type: WorkspaceModuleType.visualizer,
+          col: 0,
+          row: 5,
+          colSpan: 12,
+          rowSpan: 3,
+          zIndex: -1,
+          config: <String, dynamic>{
+            'bleed': true,
+            'opacity': 0.4,
+            'style': kVisualizerStyleArea,
+            'barCount': 64,
+            'smoothing': 0.72,
+            'reflection': false,
+            'showHeader': false,
+          },
+        ),
+        WorkspaceTile(
           id: 'l_lyrics_artwork',
           type: WorkspaceModuleType.artwork,
           col: 0,
@@ -1023,6 +1270,7 @@ List<WorkspaceTile> _landscapePreset(WorkspacePreset preset) {
           row: 4,
           colSpan: 4,
           rowSpan: 2,
+          zIndex: 1,
         ),
         WorkspaceTile(
           id: 'l_lyrics_specs',
@@ -1031,6 +1279,7 @@ List<WorkspaceTile> _landscapePreset(WorkspacePreset preset) {
           row: 6,
           colSpan: 4,
           rowSpan: 2,
+          zIndex: 1,
         ),
         WorkspaceTile(
           id: 'l_lyrics_main',
@@ -1038,15 +1287,8 @@ List<WorkspaceTile> _landscapePreset(WorkspacePreset preset) {
           col: 4,
           row: 0,
           colSpan: 8,
-          rowSpan: 6,
-        ),
-        WorkspaceTile(
-          id: 'l_lyrics_vis',
-          type: WorkspaceModuleType.visualizer,
-          col: 4,
-          row: 6,
-          colSpan: 8,
-          rowSpan: 2,
+          rowSpan: 8,
+          zIndex: 1,
         ),
       ];
     case WorkspacePreset.audioEngineer:
@@ -1090,6 +1332,13 @@ List<WorkspaceTile> _landscapePreset(WorkspacePreset preset) {
           row: 6,
           colSpan: 8,
           rowSpan: 2,
+          config: <String, dynamic>{
+            'style': kVisualizerStyleLed,
+            'barCount': 64,
+            'colorMode': kVisualizerColorModeHeat,
+            'peakHold': true,
+            'reflection': true,
+          },
         ),
         WorkspaceTile(
           id: 'l_eng_queue',
@@ -1111,6 +1360,24 @@ List<WorkspaceTile> _landscapePreset(WorkspacePreset preset) {
     case WorkspacePreset.minimal:
       return const <WorkspaceTile>[
         WorkspaceTile(
+          id: 'l_min_vis',
+          type: WorkspaceModuleType.visualizer,
+          col: 0,
+          row: 5,
+          colSpan: 12,
+          rowSpan: 3,
+          zIndex: -1,
+          config: <String, dynamic>{
+            'bleed': true,
+            'opacity': 0.45,
+            'style': kVisualizerStyleLine,
+            'barCount': 64,
+            'smoothing': 0.75,
+            'reflection': false,
+            'showHeader': false,
+          },
+        ),
+        WorkspaceTile(
           id: 'l_min_artwork',
           type: WorkspaceModuleType.artwork,
           col: 0,
@@ -1125,6 +1392,7 @@ List<WorkspaceTile> _landscapePreset(WorkspacePreset preset) {
           row: 5,
           colSpan: 7,
           rowSpan: 3,
+          zIndex: 1,
         ),
         WorkspaceTile(
           id: 'l_min_queue',
@@ -1133,6 +1401,7 @@ List<WorkspaceTile> _landscapePreset(WorkspacePreset preset) {
           row: 0,
           colSpan: 5,
           rowSpan: 8,
+          zIndex: 1,
         ),
       ];
     case WorkspacePreset.streamline:
@@ -1277,6 +1546,12 @@ List<WorkspaceTile> _landscapePreset(WorkspacePreset preset) {
           row: 6,
           colSpan: 4,
           rowSpan: 2,
+          config: <String, dynamic>{
+            'style': kVisualizerStyleMirrored,
+            'barCount': 48,
+            'reflection': false,
+            'showHeader': false,
+          },
         ),
         WorkspaceTile(
           id: 'l_deck_queue',
@@ -1298,77 +1573,9 @@ List<WorkspaceTile> _landscapePreset(WorkspacePreset preset) {
   }
 }
 
-/// Returns the tailored tile list for the pre-installed `_Queue` sub-layout in
-/// [bucket] (artwork + queue + Back layout switch button).
-List<WorkspaceTile> _queueViewSubLayoutTiles(WorkspaceAspectBucket bucket) {
-  const backConfig = <String, dynamic>{
-    'bgStyle': 'translucent',
-    'targetLayout': kLayoutSwitchBackTarget,
-    'buttonIcon': 'arrow_left',
-    'buttonLabel': 'Back',
-  };
-  switch (bucket) {
-    case WorkspaceAspectBucket.portrait:
-      return const <WorkspaceTile>[
-        WorkspaceTile(
-          id: 'p_qview_back',
-          type: WorkspaceModuleType.layoutSwitch,
-          col: 0,
-          row: 0,
-          colSpan: 2,
-          rowSpan: 1,
-          config: backConfig,
-        ),
-        WorkspaceTile(
-          id: 'p_qview_artwork',
-          type: WorkspaceModuleType.artwork,
-          col: 0,
-          row: 1,
-          colSpan: 6,
-          rowSpan: 4,
-        ),
-        WorkspaceTile(
-          id: 'p_qview_queue',
-          type: WorkspaceModuleType.queue,
-          col: 0,
-          row: 5,
-          colSpan: 6,
-          rowSpan: 7,
-        ),
-      ];
-    case WorkspaceAspectBucket.landscape:
-      return const <WorkspaceTile>[
-        WorkspaceTile(
-          id: 'l_qview_back',
-          type: WorkspaceModuleType.layoutSwitch,
-          col: 0,
-          row: 0,
-          colSpan: 2,
-          rowSpan: 1,
-          config: backConfig,
-        ),
-        WorkspaceTile(
-          id: 'l_qview_artwork',
-          type: WorkspaceModuleType.artwork,
-          col: 0,
-          row: 1,
-          colSpan: 5,
-          rowSpan: 7,
-        ),
-        WorkspaceTile(
-          id: 'l_qview_queue',
-          type: WorkspaceModuleType.queue,
-          col: 5,
-          row: 0,
-          colSpan: 7,
-          rowSpan: 8,
-        ),
-      ];
-  }
-}
+bool _presetAllowsOverlap(WorkspacePreset preset) =>
+    preset == WorkspacePreset.minimal || preset == WorkspacePreset.lyricsFocus;
 
-/// Returns a minimal starter multi-aspect layout (artwork + transport) for
-/// newly created blank layouts.
 Map<WorkspaceAspectBucket, WorkspaceBucketLayout> _blankStarterBuckets() {
   return Map<WorkspaceAspectBucket, WorkspaceBucketLayout>.unmodifiable(
     <WorkspaceAspectBucket, WorkspaceBucketLayout>{
@@ -1422,349 +1629,2506 @@ Map<WorkspaceAspectBucket, WorkspaceBucketLayout> _blankStarterBuckets() {
   );
 }
 
-List<WorkspaceTile> _immersivePresetTiles(WorkspaceAspectBucket bucket) {
-  const transparentCfg = <String, dynamic>{
-    'bgStyle': 'transparent',
-    'showBorder': false,
-  };
-  const lyricsBtnCfg = <String, dynamic>{
-    'bgStyle': 'translucent',
-    'showBorder': false,
-    'targetLayout': 'saved:preset_sub_lyrics',
-    'buttonIcon': 'mic',
-    'buttonLabel': 'Lyrics',
-  };
-  const queueBtnCfg = <String, dynamic>{
-    'bgStyle': 'translucent',
-    'showBorder': false,
-    'targetLayout': 'saved:preset_queue_view',
-    'buttonIcon': 'list',
-    'buttonLabel': 'Queue',
-  };
+SavedPlayerLayoutPreset _seededPreset({
+  required String id,
+  required String name,
+  required WorkspaceStyleConfig style,
+  required WorkspaceBucketLayout landscape,
+  required WorkspaceBucketLayout portrait,
+}) => SavedPlayerLayoutPreset(
+  id: id,
+  name: name,
+  style: style,
+  layoutsByBucket:
+      Map<WorkspaceAspectBucket, WorkspaceBucketLayout>.unmodifiable(
+        <WorkspaceAspectBucket, WorkspaceBucketLayout>{
+          WorkspaceAspectBucket.landscape: landscape,
+          WorkspaceAspectBucket.portrait: portrait,
+        },
+      ),
+);
 
-  switch (bucket) {
-    case WorkspaceAspectBucket.portrait:
-      return const <WorkspaceTile>[
-        WorkspaceTile(
-          id: 'p_imm_artwork',
-          type: WorkspaceModuleType.artwork,
-          col: 0,
-          row: 0,
-          colSpan: 6,
-          rowSpan: 7,
-          config: transparentCfg,
-        ),
-        WorkspaceTile(
-          id: 'p_imm_transport',
-          type: WorkspaceModuleType.transport,
-          col: 0,
-          row: 7,
-          colSpan: 6,
-          rowSpan: 3,
-          config: transparentCfg,
-        ),
-        WorkspaceTile(
-          id: 'p_imm_btn_lyrics',
-          type: WorkspaceModuleType.layoutSwitch,
-          col: 0,
-          row: 10,
-          colSpan: 3,
-          rowSpan: 1,
-          config: lyricsBtnCfg,
-        ),
-        WorkspaceTile(
-          id: 'p_imm_btn_queue',
-          type: WorkspaceModuleType.layoutSwitch,
-          col: 3,
-          row: 10,
-          colSpan: 3,
-          rowSpan: 1,
-          config: queueBtnCfg,
-        ),
-      ];
-    case WorkspaceAspectBucket.landscape:
-      return const <WorkspaceTile>[
-        WorkspaceTile(
-          id: 'l_imm_artwork',
-          type: WorkspaceModuleType.artwork,
-          col: 0,
-          row: 0,
-          colSpan: 6,
-          rowSpan: 8,
-          config: transparentCfg,
-        ),
-        WorkspaceTile(
-          id: 'l_imm_transport',
-          type: WorkspaceModuleType.transport,
-          col: 6,
-          row: 1,
-          colSpan: 6,
-          rowSpan: 4,
-          config: transparentCfg,
-        ),
-        WorkspaceTile(
-          id: 'l_imm_btn_lyrics',
-          type: WorkspaceModuleType.layoutSwitch,
-          col: 6,
-          row: 6,
-          colSpan: 3,
-          rowSpan: 1,
-          config: lyricsBtnCfg,
-        ),
-        WorkspaceTile(
-          id: 'l_imm_btn_queue',
-          type: WorkspaceModuleType.layoutSwitch,
-          col: 9,
-          row: 6,
-          colSpan: 3,
-          rowSpan: 1,
-          config: queueBtnCfg,
-        ),
-      ];
-  }
-}
-
-List<WorkspaceTile> _dockedSpecsPresetTiles(WorkspaceAspectBucket bucket) {
-  const lyricsBtnCfg = <String, dynamic>{
-    'bgStyle': 'translucent',
-    'showBorder': false,
-    'targetLayout': 'saved:preset_sub_lyrics',
-    'buttonIcon': 'mic',
-    'buttonLabel': 'Lyrics',
-  };
-  const queueBtnCfg = <String, dynamic>{
-    'bgStyle': 'translucent',
-    'showBorder': false,
-    'targetLayout': 'saved:preset_queue_view',
-    'buttonIcon': 'list',
-    'buttonLabel': 'Queue',
-  };
-
-  switch (bucket) {
-    case WorkspaceAspectBucket.portrait:
-      return const <WorkspaceTile>[
-        WorkspaceTile(
-          id: 'p_docked_artwork',
-          type: WorkspaceModuleType.artwork,
-          col: 0,
-          row: 0,
-          colSpan: 6,
-          rowSpan: 5,
-        ),
-        WorkspaceTile(
-          id: 'p_docked_specs',
-          type: WorkspaceModuleType.audioSpecs,
-          col: 0,
-          row: 5,
-          colSpan: 6,
-          rowSpan: 2,
-        ),
-        WorkspaceTile(
-          id: 'p_docked_transport',
-          type: WorkspaceModuleType.transport,
-          col: 0,
-          row: 7,
-          colSpan: 6,
-          rowSpan: 3,
-        ),
-        WorkspaceTile(
-          id: 'p_docked_btn_lyrics',
-          type: WorkspaceModuleType.layoutSwitch,
-          col: 0,
-          row: 10,
-          colSpan: 3,
-          rowSpan: 1,
-          config: lyricsBtnCfg,
-        ),
-        WorkspaceTile(
-          id: 'p_docked_btn_queue',
-          type: WorkspaceModuleType.layoutSwitch,
-          col: 3,
-          row: 10,
-          colSpan: 3,
-          rowSpan: 1,
-          config: queueBtnCfg,
-        ),
-      ];
-    case WorkspaceAspectBucket.landscape:
-      return const <WorkspaceTile>[
-        WorkspaceTile(
-          id: 'l_docked_artwork',
-          type: WorkspaceModuleType.artwork,
-          col: 0,
-          row: 0,
-          colSpan: 4,
-          rowSpan: 4,
-        ),
-        WorkspaceTile(
-          id: 'l_docked_specs',
-          type: WorkspaceModuleType.audioSpecs,
-          col: 0,
-          row: 4,
-          colSpan: 4,
-          rowSpan: 2,
-        ),
-        WorkspaceTile(
-          id: 'l_docked_lyrics',
-          type: WorkspaceModuleType.lyrics,
-          col: 4,
-          row: 0,
-          colSpan: 4,
-          rowSpan: 6,
-        ),
-        WorkspaceTile(
-          id: 'l_docked_transport',
-          type: WorkspaceModuleType.transport,
-          col: 0,
-          row: 6,
-          colSpan: 8,
-          rowSpan: 2,
-        ),
-        WorkspaceTile(
-          id: 'l_docked_queue',
-          type: WorkspaceModuleType.queue,
-          col: 8,
-          row: 0,
-          colSpan: 4,
-          rowSpan: 8,
-        ),
-      ];
-  }
-}
+WorkspaceBucketLayout _seededBucket({
+  required List<WorkspaceTile> tiles,
+  bool allowOverlap = true,
+  int gridScale = 2,
+}) => WorkspaceBucketLayout(
+  preset: WorkspacePreset.custom,
+  tiles: List<WorkspaceTile>.unmodifiable(tiles),
+  allowOverlap: allowOverlap,
+  gridScale: gridScale,
+);
 
 /// Returns the pre-installed starter layouts seeded as ordinary editable
 /// [SavedPlayerLayoutPreset]s with stable `saved:preset_*` IDs across
-/// portrait and landscape buckets, all using transparent borderless tiles.
+/// landscape and portrait buckets, plus the 2 shared `_Lyrics` and `_Queue`
+/// sub-layouts.
 List<SavedPlayerLayoutPreset> defaultSeededPlayerLayoutPresets() {
-  Map<WorkspaceAspectBucket, WorkspaceBucketLayout> bucketsForPreset(
-    WorkspacePreset preset,
-  ) => Map<WorkspaceAspectBucket, WorkspaceBucketLayout>.unmodifiable(
-    <WorkspaceAspectBucket, WorkspaceBucketLayout>{
-      for (final bucket in WorkspaceAspectBucket.values)
-        bucket: WorkspaceBucketLayout.preset(preset, bucket),
-    },
-  );
-
-  Map<WorkspaceAspectBucket, WorkspaceBucketLayout> bucketsFromBuilder(
-    List<WorkspaceTile> Function(WorkspaceAspectBucket) builder,
-  ) => Map<WorkspaceAspectBucket, WorkspaceBucketLayout>.unmodifiable(
-    <WorkspaceAspectBucket, WorkspaceBucketLayout>{
-      for (final bucket in WorkspaceAspectBucket.values)
-        bucket: WorkspaceBucketLayout(
-          preset: WorkspacePreset.custom,
-          tiles: _transparentBorderlessTiles(builder(bucket)),
-        ),
-    },
-  );
-
   return List<SavedPlayerLayoutPreset>.unmodifiable(<SavedPlayerLayoutPreset>[
-    SavedPlayerLayoutPreset(
+    _seededPreset(
       id: 'saved:preset_immersive',
-      name: 'Immersive',
-      layoutsByBucket: bucketsFromBuilder(_immersivePresetTiles),
+      name: 'Lumina',
       style: const WorkspaceStyleConfig(
         bgMode: WorkspaceBgMode.ambientBlur,
+        bgScrim: 0.36,
+        surfaceMode: WorkspaceSurfaceMode.coverTinted,
         accentMode: WorkspaceAccentMode.coverDominant,
-        surfaceMode: WorkspaceSurfaceMode.transparent,
+        canvasPadding: 24,
+        tileGap: 16,
+        tileRadius: 18,
+      ),
+      landscape: _seededBucket(
+        allowOverlap: true,
+        gridScale: 2,
+        tiles: <WorkspaceTile>[
+          WorkspaceTile(
+            id: 'lumina_l_art',
+            type: WorkspaceModuleType.artwork,
+            col: 0,
+            row: 0,
+            colSpan: 5,
+            rowSpan: 6,
+            zIndex: 1,
+            normX: 0.03,
+            normY: 0.05,
+            normW: 0.41,
+            normH: 0.66,
+            config: const <String, dynamic>{
+              'bgStyle': 'transparent',
+              'showBorder': false,
+              'showHeader': false,
+              'titleStyle': 'below',
+              'artFit': 'contain',
+              'radius': 16,
+            },
+          ),
+          WorkspaceTile(
+            id: 'lumina_l_transport',
+            type: WorkspaceModuleType.transport,
+            col: 0,
+            row: 6,
+            colSpan: 5,
+            rowSpan: 2,
+            zIndex: 2,
+            normX: 0.03,
+            normY: 0.7,
+            normW: 0.41,
+            normH: 0.24,
+            config: const <String, dynamic>{
+              'bgStyle': 'transparent',
+              'showBorder': false,
+              'showHeader': false,
+              'compactControls': false,
+            },
+          ),
+          WorkspaceTile(
+            id: 'lumina_l_lyrics',
+            type: WorkspaceModuleType.lyrics,
+            col: 5,
+            row: 0,
+            colSpan: 7,
+            rowSpan: 7,
+            zIndex: 1,
+            normX: 0.48,
+            normY: 0.03,
+            normW: 0.49,
+            normH: 0.87,
+            config: const <String, dynamic>{
+              'bgStyle': 'transparent',
+              'showBorder': false,
+              'showHeader': false,
+              'lyricsOnly': true,
+            },
+          ),
+          WorkspaceTile(
+            id: 'lumina_l_to_queue',
+            type: WorkspaceModuleType.layoutSwitch,
+            col: 10,
+            row: 7,
+            colSpan: 2,
+            rowSpan: 1,
+            zIndex: 5,
+            normX: 0.855,
+            normY: 0.915,
+            normW: 0.125,
+            normH: 0.068,
+            config: const <String, dynamic>{
+              'bgStyle': 'elevated',
+              'showBorder': false,
+              'showHeader': false,
+              'opacity': 0.82,
+              'radius': 20,
+              'targetLayout': 'saved:preset_queue_view',
+              'buttonLabel': 'Up Next',
+              'buttonIcon': 'list',
+            },
+          ),
+        ],
+      ),
+      portrait: _seededBucket(
+        allowOverlap: true,
+        gridScale: 2,
+        tiles: <WorkspaceTile>[
+          WorkspaceTile(
+            id: 'lumina_p_art',
+            type: WorkspaceModuleType.artwork,
+            col: 0,
+            row: 0,
+            colSpan: 6,
+            rowSpan: 7,
+            zIndex: 1,
+            normX: 0.01,
+            normY: 0.03,
+            normW: 0.98,
+            normH: 0.56,
+            config: const <String, dynamic>{
+              'bgStyle': 'transparent',
+              'showBorder': false,
+              'showHeader': false,
+              'titleStyle': 'below',
+              'artFit': 'contain',
+              'radius': 16,
+            },
+          ),
+          WorkspaceTile(
+            id: 'lumina_p_transport',
+            type: WorkspaceModuleType.transport,
+            col: 0,
+            row: 7,
+            colSpan: 6,
+            rowSpan: 4,
+            zIndex: 2,
+            normX: 0.01,
+            normY: 0.59,
+            normW: 0.98,
+            normH: 0.28,
+            config: const <String, dynamic>{
+              'bgStyle': 'transparent',
+              'showBorder': false,
+              'showHeader': false,
+              'compactControls': false,
+            },
+          ),
+          WorkspaceTile(
+            id: 'lumina_p_to_lyrics',
+            type: WorkspaceModuleType.layoutSwitch,
+            col: 0,
+            row: 11,
+            colSpan: 3,
+            rowSpan: 1,
+            zIndex: 5,
+            normX: 0.08,
+            normY: 0.905,
+            normW: 0.38,
+            normH: 0.068,
+            config: const <String, dynamic>{
+              'bgStyle': 'elevated',
+              'showBorder': false,
+              'showHeader': false,
+              'opacity': 0.78,
+              'radius': 20,
+              'targetLayout': 'saved:preset_sub_lyrics',
+              'buttonLabel': 'Lyrics',
+              'buttonIcon': 'mic',
+            },
+          ),
+          WorkspaceTile(
+            id: 'lumina_p_to_queue',
+            type: WorkspaceModuleType.layoutSwitch,
+            col: 3,
+            row: 11,
+            colSpan: 3,
+            rowSpan: 1,
+            zIndex: 5,
+            normX: 0.54,
+            normY: 0.905,
+            normW: 0.38,
+            normH: 0.068,
+            config: const <String, dynamic>{
+              'bgStyle': 'elevated',
+              'showBorder': false,
+              'showHeader': false,
+              'opacity': 0.78,
+              'radius': 20,
+              'targetLayout': 'saved:preset_queue_view',
+              'buttonLabel': 'Up Next',
+              'buttonIcon': 'list',
+            },
+          ),
+        ],
       ),
     ),
-    SavedPlayerLayoutPreset(
-      id: 'saved:preset_docked_specs',
-      name: 'Docked + Specs',
-      layoutsByBucket: bucketsFromBuilder(_dockedSpecsPresetTiles),
-      style: const WorkspaceStyleConfig(
-        bgMode: WorkspaceBgMode.ambientGradient,
-        accentMode: WorkspaceAccentMode.coverDominant,
-        surfaceMode: WorkspaceSurfaceMode.transparent,
-      ),
-    ),
-    SavedPlayerLayoutPreset(
-      id: 'saved:preset_foobar_studio',
-      name: 'Studio',
-      layoutsByBucket: bucketsForPreset(WorkspacePreset.foobarStudio),
-      style: const WorkspaceStyleConfig(
-        surfaceMode: WorkspaceSurfaceMode.transparent,
-      ),
-    ),
-    SavedPlayerLayoutPreset(
-      id: 'saved:preset_streamline',
-      name: 'Streamline',
-      layoutsByBucket: bucketsForPreset(WorkspacePreset.streamline),
-      style: const WorkspaceStyleConfig(
-        bgMode: WorkspaceBgMode.coverDominant,
-        accentMode: WorkspaceAccentMode.coverDominant,
-        surfaceMode: WorkspaceSurfaceMode.transparent,
-      ),
-    ),
-    SavedPlayerLayoutPreset(
-      id: 'saved:preset_pocket',
-      name: 'Pocket',
-      layoutsByBucket: bucketsForPreset(WorkspacePreset.pocket),
-      style: const WorkspaceStyleConfig(
-        bgMode: WorkspaceBgMode.ambientGradient,
-        accentMode: WorkspaceAccentMode.coverDominant,
-        surfaceMode: WorkspaceSurfaceMode.transparent,
-      ),
-    ),
-    SavedPlayerLayoutPreset(
-      id: 'saved:preset_deck',
-      name: 'Deck',
-      layoutsByBucket: bucketsForPreset(WorkspacePreset.deck),
-      style: const WorkspaceStyleConfig(
-        surfaceMode: WorkspaceSurfaceMode.transparent,
-      ),
-    ),
-    SavedPlayerLayoutPreset(
+    _seededPreset(
       id: 'saved:preset_lyrics_focus',
-      name: 'Lyrics Focus',
-      layoutsByBucket: bucketsForPreset(WorkspacePreset.lyricsFocus),
+      name: 'Spectrum',
       style: const WorkspaceStyleConfig(
         bgMode: WorkspaceBgMode.ambientBlur,
+        surfaceMode: WorkspaceSurfaceMode.transparent,
         accentMode: WorkspaceAccentMode.coverDominant,
-        surfaceMode: WorkspaceSurfaceMode.transparent,
+        canvasPadding: 16,
+        tileGap: 10,
+        tileRadius: 16,
+      ),
+      landscape: _seededBucket(
+        allowOverlap: true,
+        gridScale: 2,
+        tiles: <WorkspaceTile>[
+          WorkspaceTile(
+            id: 'spectrum_l_viz',
+            type: WorkspaceModuleType.visualizer,
+            col: 0,
+            row: 5,
+            colSpan: 12,
+            rowSpan: 3,
+            normX: 0.0,
+            normY: 0.62,
+            normW: 1.0,
+            normH: 0.38,
+            config: const <String, dynamic>{
+              'bleed': true,
+              'bgStyle': 'transparent',
+              'showBorder': false,
+              'showHeader': false,
+              'opacity': 0.44,
+              'style': 'bars',
+              'colorMode': 'accent',
+              'barCount': 64,
+              'sensitivity': 0.85,
+              'smoothing': 0.55,
+              'barGap': 2.0,
+              'peakHold': true,
+              'reflection': true,
+            },
+          ),
+          WorkspaceTile(
+            id: 'spectrum_l_art',
+            type: WorkspaceModuleType.artwork,
+            col: 0,
+            row: 0,
+            colSpan: 5,
+            rowSpan: 5,
+            zIndex: 10,
+            normX: 0.02,
+            normY: 0.01,
+            normW: 0.43,
+            normH: 0.59,
+            config: const <String, dynamic>{
+              'bgStyle': 'transparent',
+              'showBorder': false,
+              'showHeader': false,
+              'titleStyle': 'below',
+              'shadow': true,
+              'radius': 14,
+            },
+          ),
+          WorkspaceTile(
+            id: 'spectrum_l_transport',
+            type: WorkspaceModuleType.transport,
+            col: 0,
+            row: 5,
+            colSpan: 5,
+            rowSpan: 3,
+            zIndex: 12,
+            normX: 0.02,
+            normY: 0.64,
+            normW: 0.43,
+            normH: 0.31,
+            config: const <String, dynamic>{
+              'bgStyle': 'transparent',
+              'showBorder': false,
+              'showHeader': false,
+              'compactControls': false,
+            },
+          ),
+          WorkspaceTile(
+            id: 'spectrum_l_lyrics',
+            type: WorkspaceModuleType.lyrics,
+            col: 6,
+            row: 0,
+            colSpan: 6,
+            rowSpan: 6,
+            zIndex: 10,
+            normX: 0.49,
+            normY: 0.06,
+            normW: 0.49,
+            normH: 0.58,
+            config: const <String, dynamic>{
+              'bgStyle': 'transparent',
+              'showBorder': false,
+              'showHeader': false,
+              'lyricsOnly': true,
+            },
+          ),
+          WorkspaceTile(
+            id: 'spectrum_l_to_queue',
+            type: WorkspaceModuleType.layoutSwitch,
+            col: 10,
+            row: 7,
+            colSpan: 2,
+            rowSpan: 1,
+            zIndex: 15,
+            normX: 0.85,
+            normY: 0.88,
+            normW: 0.125,
+            normH: 0.068,
+            config: const <String, dynamic>{
+              'bgStyle': 'blur',
+              'showBorder': false,
+              'showHeader': false,
+              'radius': 24,
+              'targetLayout': 'saved:preset_queue_view',
+              'buttonLabel': 'Queue',
+              'buttonIcon': 'list',
+            },
+          ),
+        ],
+      ),
+      portrait: _seededBucket(
+        allowOverlap: true,
+        gridScale: 2,
+        tiles: <WorkspaceTile>[
+          WorkspaceTile(
+            id: 'spectrum_p_viz',
+            type: WorkspaceModuleType.visualizer,
+            col: 0,
+            row: 8,
+            colSpan: 6,
+            rowSpan: 4,
+            normX: 0.0,
+            normY: 0.69,
+            normW: 1.0,
+            normH: 0.31,
+            config: const <String, dynamic>{
+              'bleed': true,
+              'bgStyle': 'transparent',
+              'showBorder': false,
+              'showHeader': false,
+              'opacity': 0.42,
+              'style': 'bars',
+              'colorMode': 'accent',
+              'barCount': 48,
+              'sensitivity': 0.85,
+              'smoothing': 0.55,
+              'barGap': 2.0,
+              'peakHold': true,
+              'reflection': true,
+            },
+          ),
+          WorkspaceTile(
+            id: 'spectrum_p_art',
+            type: WorkspaceModuleType.artwork,
+            col: 0,
+            row: 0,
+            colSpan: 6,
+            rowSpan: 7,
+            zIndex: 10,
+            normX: 0.02,
+            normY: 0.02,
+            normW: 0.96,
+            normH: 0.53,
+            config: const <String, dynamic>{
+              'bgStyle': 'transparent',
+              'showBorder': false,
+              'showHeader': false,
+              'titleStyle': 'below',
+              'shadow': true,
+              'radius': 16,
+            },
+          ),
+          WorkspaceTile(
+            id: 'spectrum_p_transport',
+            type: WorkspaceModuleType.transport,
+            col: 0,
+            row: 7,
+            colSpan: 6,
+            rowSpan: 3,
+            zIndex: 12,
+            normX: 0.02,
+            normY: 0.56,
+            normW: 0.96,
+            normH: 0.27,
+            config: const <String, dynamic>{
+              'bgStyle': 'transparent',
+              'showBorder': false,
+              'showHeader': false,
+              'compactControls': false,
+            },
+          ),
+          WorkspaceTile(
+            id: 'spectrum_p_to_lyrics',
+            type: WorkspaceModuleType.layoutSwitch,
+            col: 0,
+            row: 11,
+            colSpan: 3,
+            rowSpan: 1,
+            zIndex: 15,
+            normX: 0.08,
+            normY: 0.895,
+            normW: 0.4,
+            normH: 0.062,
+            config: const <String, dynamic>{
+              'bgStyle': 'blur',
+              'showBorder': false,
+              'showHeader': false,
+              'radius': 24,
+              'targetLayout': 'saved:preset_sub_lyrics',
+              'buttonLabel': 'Lyrics',
+              'buttonIcon': 'mic',
+            },
+          ),
+          WorkspaceTile(
+            id: 'spectrum_p_to_queue',
+            type: WorkspaceModuleType.layoutSwitch,
+            col: 3,
+            row: 11,
+            colSpan: 3,
+            rowSpan: 1,
+            zIndex: 15,
+            normX: 0.52,
+            normY: 0.895,
+            normW: 0.4,
+            normH: 0.062,
+            config: const <String, dynamic>{
+              'bgStyle': 'blur',
+              'showBorder': false,
+              'showHeader': false,
+              'radius': 24,
+              'targetLayout': 'saved:preset_queue_view',
+              'buttonLabel': 'Queue',
+              'buttonIcon': 'list',
+            },
+          ),
+        ],
       ),
     ),
-    SavedPlayerLayoutPreset(
+    _seededPreset(
       id: 'saved:preset_minimal',
-      name: 'Minimal',
-      layoutsByBucket: bucketsForPreset(WorkspacePreset.minimal),
+      name: 'Wave',
+      style: const WorkspaceStyleConfig(
+        bgMode: WorkspaceBgMode.ambientGradient,
+        bgScrim: 0.38,
+        surfaceMode: WorkspaceSurfaceMode.transparent,
+        accentMode: WorkspaceAccentMode.coverDominant,
+        canvasPadding: 14,
+        tileGap: 10,
+        tileRadius: 16,
+      ),
+      landscape: _seededBucket(
+        allowOverlap: true,
+        gridScale: 2,
+        tiles: <WorkspaceTile>[
+          WorkspaceTile(
+            id: 'wave_l_viz',
+            type: WorkspaceModuleType.visualizer,
+            col: 0,
+            row: 3,
+            colSpan: 12,
+            rowSpan: 5,
+            normX: 0.0,
+            normY: 0.44,
+            normW: 1.0,
+            normH: 0.56,
+            config: const <String, dynamic>{
+              'bgStyle': 'transparent',
+              'showBorder': false,
+              'showHeader': false,
+              'bleed': true,
+              'opacity': 0.35,
+              'style': 'area',
+              'colorMode': 'accent',
+              'barCount': 64,
+              'sensitivity': 0.78,
+              'smoothing': 0.75,
+              'peakHold': false,
+              'reflection': false,
+            },
+          ),
+          WorkspaceTile(
+            id: 'wave_l_art',
+            type: WorkspaceModuleType.artwork,
+            col: 3,
+            row: 0,
+            colSpan: 6,
+            rowSpan: 5,
+            zIndex: 10,
+            normX: 0.24,
+            normY: 0.03,
+            normW: 0.52,
+            normH: 0.68,
+            config: const <String, dynamic>{
+              'bgStyle': 'transparent',
+              'showBorder': false,
+              'showHeader': false,
+              'titleStyle': 'below',
+            },
+          ),
+          WorkspaceTile(
+            id: 'wave_l_transport',
+            type: WorkspaceModuleType.transport,
+            col: 3,
+            row: 6,
+            colSpan: 6,
+            rowSpan: 2,
+            zIndex: 10,
+            normX: 0.27,
+            normY: 0.73,
+            normW: 0.46,
+            normH: 0.21,
+            config: const <String, dynamic>{
+              'bgStyle': 'transparent',
+              'showBorder': false,
+              'showHeader': false,
+            },
+          ),
+          WorkspaceTile(
+            id: 'wave_l_btn_lyrics',
+            type: WorkspaceModuleType.layoutSwitch,
+            col: 10,
+            row: 7,
+            colSpan: 1,
+            rowSpan: 1,
+            zIndex: 20,
+            normX: 0.795,
+            normY: 0.89,
+            normW: 0.09,
+            normH: 0.068,
+            config: const <String, dynamic>{
+              'bgStyle': 'translucent',
+              'showBorder': false,
+              'showHeader': false,
+              'radius': 22,
+              'targetLayout': 'saved:preset_sub_lyrics',
+              'buttonLabel': 'Lyrics',
+              'buttonIcon': 'mic',
+            },
+          ),
+          WorkspaceTile(
+            id: 'wave_l_btn_queue',
+            type: WorkspaceModuleType.layoutSwitch,
+            col: 11,
+            row: 7,
+            colSpan: 1,
+            rowSpan: 1,
+            zIndex: 20,
+            normX: 0.895,
+            normY: 0.89,
+            normW: 0.09,
+            normH: 0.068,
+            config: const <String, dynamic>{
+              'bgStyle': 'translucent',
+              'showBorder': false,
+              'showHeader': false,
+              'radius': 22,
+              'targetLayout': 'saved:preset_queue_view',
+              'buttonLabel': 'Queue',
+              'buttonIcon': 'list',
+            },
+          ),
+        ],
+      ),
+      portrait: _seededBucket(
+        allowOverlap: true,
+        gridScale: 2,
+        tiles: <WorkspaceTile>[
+          WorkspaceTile(
+            id: 'wave_p_viz',
+            type: WorkspaceModuleType.visualizer,
+            col: 0,
+            row: 7,
+            colSpan: 6,
+            rowSpan: 5,
+            normX: 0.0,
+            normY: 0.56,
+            normW: 1.0,
+            normH: 0.44,
+            config: const <String, dynamic>{
+              'bgStyle': 'transparent',
+              'showBorder': false,
+              'showHeader': false,
+              'bleed': true,
+              'opacity': 0.35,
+              'style': 'area',
+              'colorMode': 'accent',
+              'barCount': 64,
+              'sensitivity': 0.78,
+              'smoothing': 0.75,
+              'peakHold': false,
+              'reflection': false,
+            },
+          ),
+          WorkspaceTile(
+            id: 'wave_p_art',
+            type: WorkspaceModuleType.artwork,
+            col: 0,
+            row: 0,
+            colSpan: 6,
+            rowSpan: 7,
+            zIndex: 10,
+            normX: 0.0,
+            normY: 0.01,
+            normW: 1.0,
+            normH: 0.61,
+            config: const <String, dynamic>{
+              'bgStyle': 'transparent',
+              'showBorder': false,
+              'showHeader': false,
+              'titleStyle': 'below',
+            },
+          ),
+          WorkspaceTile(
+            id: 'wave_p_transport',
+            type: WorkspaceModuleType.transport,
+            col: 0,
+            row: 7,
+            colSpan: 6,
+            rowSpan: 3,
+            zIndex: 10,
+            normX: 0.02,
+            normY: 0.64,
+            normW: 0.96,
+            normH: 0.2,
+            config: const <String, dynamic>{
+              'bgStyle': 'transparent',
+              'showBorder': false,
+              'showHeader': false,
+            },
+          ),
+          WorkspaceTile(
+            id: 'wave_p_btn_lyrics',
+            type: WorkspaceModuleType.layoutSwitch,
+            col: 0,
+            row: 11,
+            colSpan: 3,
+            rowSpan: 1,
+            zIndex: 20,
+            normX: 0.06,
+            normY: 0.895,
+            normW: 0.41,
+            normH: 0.062,
+            config: const <String, dynamic>{
+              'bgStyle': 'translucent',
+              'showBorder': false,
+              'showHeader': false,
+              'radius': 24,
+              'targetLayout': 'saved:preset_sub_lyrics',
+              'buttonLabel': 'Lyrics',
+              'buttonIcon': 'mic',
+            },
+          ),
+          WorkspaceTile(
+            id: 'wave_p_btn_queue',
+            type: WorkspaceModuleType.layoutSwitch,
+            col: 3,
+            row: 11,
+            colSpan: 3,
+            rowSpan: 1,
+            zIndex: 20,
+            normX: 0.53,
+            normY: 0.895,
+            normW: 0.41,
+            normH: 0.062,
+            config: const <String, dynamic>{
+              'bgStyle': 'translucent',
+              'showBorder': false,
+              'showHeader': false,
+              'radius': 24,
+              'targetLayout': 'saved:preset_queue_view',
+              'buttonLabel': 'Queue',
+              'buttonIcon': 'list',
+            },
+          ),
+        ],
+      ),
+    ),
+    _seededPreset(
+      id: 'saved:preset_docked_specs',
+      name: 'Hi-Res',
+      style: const WorkspaceStyleConfig(
+        bgMode: WorkspaceBgMode.ambientGradient,
+        bgScrim: 0.76,
+        surfaceMode: WorkspaceSurfaceMode.transparent,
+        accentMode: WorkspaceAccentMode.coverDominant,
+        canvasPadding: 20,
+        tileGap: 10,
+        tileRadius: 14,
+      ),
+      landscape: _seededBucket(
+        allowOverlap: true,
+        gridScale: 2,
+        tiles: <WorkspaceTile>[
+          WorkspaceTile(
+            id: 'hires_l_art',
+            type: WorkspaceModuleType.artwork,
+            col: 0,
+            row: 0,
+            colSpan: 6,
+            rowSpan: 6,
+            zIndex: 1,
+            normX: 0.02,
+            normY: 0.02,
+            normW: 0.46,
+            normH: 0.745,
+            config: const <String, dynamic>{
+              'titleStyle': 'below',
+              'bgStyle': 'transparent',
+              'showBorder': false,
+              'shadow': true,
+              'radius': 12,
+            },
+          ),
+          WorkspaceTile(
+            id: 'hires_l_specs',
+            type: WorkspaceModuleType.audioSpecs,
+            col: 6,
+            row: 0,
+            colSpan: 6,
+            rowSpan: 2,
+            zIndex: 2,
+            normX: 0.515,
+            normY: 0.02,
+            normW: 0.46,
+            normH: 0.072,
+            config: const <String, dynamic>{
+              'compactRows': true,
+              'showHeader': false,
+              'showBorder': false,
+              'bgStyle': 'transparent',
+            },
+          ),
+          WorkspaceTile(
+            id: 'hires_l_viz',
+            type: WorkspaceModuleType.visualizer,
+            col: 6,
+            row: 1,
+            colSpan: 6,
+            rowSpan: 2,
+            zIndex: 2,
+            normX: 0.515,
+            normY: 0.1,
+            normW: 0.46,
+            normH: 0.105,
+            config: const <String, dynamic>{
+              'style': 'line',
+              'colorMode': 'accent',
+              'barCount': 64,
+              'sensitivity': 1.1,
+              'smoothing': 0.65,
+              'barGap': 2,
+              'peakHold': false,
+              'reflection': false,
+              'opacity': 0.75,
+              'showHeader': false,
+              'showBorder': false,
+              'bgStyle': 'transparent',
+            },
+          ),
+          WorkspaceTile(
+            id: 'hires_l_btn_lyrics',
+            type: WorkspaceModuleType.layoutSwitch,
+            col: 6,
+            row: 2,
+            colSpan: 3,
+            rowSpan: 1,
+            zIndex: 3,
+            normX: 0.515,
+            normY: 0.22,
+            normW: 0.222,
+            normH: 0.068,
+            config: const <String, dynamic>{
+              'targetLayout': 'saved:preset_sub_lyrics',
+              'buttonLabel': 'Lyrics',
+              'buttonIcon': 'mic',
+              'bgStyle': 'custom',
+              'bgColor': '#14FFFFFF',
+              'showBorder': false,
+              'radius': 10,
+            },
+          ),
+          WorkspaceTile(
+            id: 'hires_l_btn_queue',
+            type: WorkspaceModuleType.layoutSwitch,
+            col: 9,
+            row: 2,
+            colSpan: 3,
+            rowSpan: 1,
+            zIndex: 3,
+            normX: 0.753,
+            normY: 0.22,
+            normW: 0.222,
+            normH: 0.068,
+            config: const <String, dynamic>{
+              'targetLayout': 'saved:preset_queue_view',
+              'buttonLabel': 'Up Next',
+              'buttonIcon': 'list',
+              'bgStyle': 'custom',
+              'bgColor': '#14FFFFFF',
+              'showBorder': false,
+              'radius': 10,
+            },
+          ),
+          WorkspaceTile(
+            id: 'hires_l_queue',
+            type: WorkspaceModuleType.queue,
+            col: 6,
+            row: 3,
+            colSpan: 6,
+            rowSpan: 3,
+            zIndex: 1,
+            normX: 0.515,
+            normY: 0.305,
+            normW: 0.46,
+            normH: 0.47,
+            config: const <String, dynamic>{
+              'showHeader': false,
+              'showBorder': false,
+              'bgStyle': 'transparent',
+              'compactRows': false,
+            },
+          ),
+          WorkspaceTile(
+            id: 'hires_l_transport',
+            type: WorkspaceModuleType.transport,
+            col: 0,
+            row: 6,
+            colSpan: 12,
+            rowSpan: 2,
+            zIndex: 2,
+            normX: 0.02,
+            normY: 0.79,
+            normW: 0.955,
+            normH: 0.195,
+            config: const <String, dynamic>{
+              'bgStyle': 'transparent',
+              'showBorder': false,
+              'compactControls': false,
+            },
+          ),
+        ],
+      ),
+      portrait: _seededBucket(
+        allowOverlap: true,
+        gridScale: 2,
+        tiles: <WorkspaceTile>[
+          WorkspaceTile(
+            id: 'hires_p_art',
+            type: WorkspaceModuleType.artwork,
+            col: 0,
+            row: 0,
+            colSpan: 6,
+            rowSpan: 6,
+            zIndex: 1,
+            normX: 0.01,
+            normY: 0.005,
+            normW: 0.98,
+            normH: 0.545,
+            config: const <String, dynamic>{
+              'titleStyle': 'below',
+              'bgStyle': 'transparent',
+              'showBorder': false,
+              'shadow': true,
+              'radius': 14,
+            },
+          ),
+          WorkspaceTile(
+            id: 'hires_p_viz',
+            type: WorkspaceModuleType.visualizer,
+            col: 0,
+            row: 6,
+            colSpan: 6,
+            rowSpan: 2,
+            zIndex: 2,
+            normX: 0.01,
+            normY: 0.558,
+            normW: 0.98,
+            normH: 0.075,
+            config: const <String, dynamic>{
+              'style': 'line',
+              'colorMode': 'accent',
+              'barCount': 64,
+              'sensitivity': 1.1,
+              'smoothing': 0.65,
+              'barGap': 2,
+              'peakHold': false,
+              'reflection': false,
+              'opacity': 0.75,
+              'showHeader': false,
+              'showBorder': false,
+              'bgStyle': 'transparent',
+            },
+          ),
+          WorkspaceTile(
+            id: 'hires_p_specs',
+            type: WorkspaceModuleType.audioSpecs,
+            col: 0,
+            row: 7,
+            colSpan: 6,
+            rowSpan: 2,
+            zIndex: 2,
+            normX: 0.01,
+            normY: 0.638,
+            normW: 0.98,
+            normH: 0.058,
+            config: const <String, dynamic>{
+              'compactRows': true,
+              'showHeader': false,
+              'showBorder': false,
+              'bgStyle': 'transparent',
+            },
+          ),
+          WorkspaceTile(
+            id: 'hires_p_transport',
+            type: WorkspaceModuleType.transport,
+            col: 0,
+            row: 8,
+            colSpan: 6,
+            rowSpan: 3,
+            zIndex: 2,
+            normX: 0.01,
+            normY: 0.705,
+            normW: 0.98,
+            normH: 0.19,
+            config: const <String, dynamic>{
+              'bgStyle': 'transparent',
+              'showBorder': false,
+              'compactControls': false,
+            },
+          ),
+          WorkspaceTile(
+            id: 'hires_p_btn_lyrics',
+            type: WorkspaceModuleType.layoutSwitch,
+            col: 0,
+            row: 11,
+            colSpan: 3,
+            rowSpan: 1,
+            zIndex: 3,
+            normX: 0.01,
+            normY: 0.912,
+            normW: 0.472,
+            normH: 0.068,
+            config: const <String, dynamic>{
+              'targetLayout': 'saved:preset_sub_lyrics',
+              'buttonLabel': 'Lyrics',
+              'buttonIcon': 'mic',
+              'bgStyle': 'custom',
+              'bgColor': '#14FFFFFF',
+              'showBorder': false,
+              'radius': 12,
+            },
+          ),
+          WorkspaceTile(
+            id: 'hires_p_btn_queue',
+            type: WorkspaceModuleType.layoutSwitch,
+            col: 3,
+            row: 11,
+            colSpan: 3,
+            rowSpan: 1,
+            zIndex: 3,
+            normX: 0.518,
+            normY: 0.912,
+            normW: 0.472,
+            normH: 0.068,
+            config: const <String, dynamic>{
+              'targetLayout': 'saved:preset_queue_view',
+              'buttonLabel': 'Queue',
+              'buttonIcon': 'list',
+              'bgStyle': 'custom',
+              'bgColor': '#14FFFFFF',
+              'showBorder': false,
+              'radius': 12,
+            },
+          ),
+        ],
+      ),
+    ),
+    _seededPreset(
+      id: 'saved:preset_pocket',
+      name: 'Aura',
       style: const WorkspaceStyleConfig(
         bgMode: WorkspaceBgMode.ambientBlur,
-        surfaceMode: WorkspaceSurfaceMode.transparent,
+        bgScrim: 0.42,
+        surfaceMode: WorkspaceSurfaceMode.coverTinted,
+        accentMode: WorkspaceAccentMode.coverDominant,
+        canvasPadding: 14,
+        tileGap: 8,
+        tileRadius: 18,
+      ),
+      landscape: _seededBucket(
+        allowOverlap: true,
+        gridScale: 2,
+        tiles: <WorkspaceTile>[
+          WorkspaceTile(
+            id: 'aura_l_artwork',
+            type: WorkspaceModuleType.artwork,
+            col: 0,
+            row: 0,
+            colSpan: 6,
+            rowSpan: 5,
+            zIndex: 1,
+            normX: 0.02,
+            normY: 0.03,
+            normW: 0.44,
+            normH: 0.6,
+            config: const <String, dynamic>{
+              'bgStyle': 'transparent',
+              'showBorder': false,
+              'showHeader': false,
+              'titleStyle': 'below',
+            },
+          ),
+          WorkspaceTile(
+            id: 'aura_l_specs',
+            type: WorkspaceModuleType.audioSpecs,
+            col: 0,
+            row: 5,
+            colSpan: 6,
+            rowSpan: 2,
+            zIndex: 2,
+            normX: 0.02,
+            normY: 0.64,
+            normW: 0.44,
+            normH: 0.065,
+            config: const <String, dynamic>{
+              'bgStyle': 'transparent',
+              'showBorder': false,
+              'showHeader': false,
+              'compactRows': true,
+            },
+          ),
+          WorkspaceTile(
+            id: 'aura_l_transport',
+            type: WorkspaceModuleType.transport,
+            col: 0,
+            row: 6,
+            colSpan: 6,
+            rowSpan: 2,
+            zIndex: 3,
+            normX: 0.02,
+            normY: 0.72,
+            normW: 0.44,
+            normH: 0.22,
+            config: const <String, dynamic>{
+              'bgStyle': 'transparent',
+              'showBorder': false,
+              'showHeader': false,
+              'compactControls': false,
+            },
+          ),
+          WorkspaceTile(
+            id: 'aura_l_queue',
+            type: WorkspaceModuleType.queue,
+            col: 6,
+            row: 0,
+            colSpan: 6,
+            rowSpan: 7,
+            zIndex: 1,
+            normX: 0.49,
+            normY: 0.03,
+            normW: 0.49,
+            normH: 0.85,
+            config: const <String, dynamic>{
+              'bgStyle': 'transparent',
+              'showBorder': false,
+              'showHeader': true,
+              'compactRows': false,
+            },
+          ),
+          WorkspaceTile(
+            id: 'aura_l_btn_lyrics',
+            type: WorkspaceModuleType.layoutSwitch,
+            col: 10,
+            row: 7,
+            colSpan: 2,
+            rowSpan: 1,
+            zIndex: 4,
+            normX: 0.81,
+            normY: 0.91,
+            normW: 0.17,
+            normH: 0.065,
+            config: const <String, dynamic>{
+              'bgStyle': 'translucent',
+              'showBorder': false,
+              'radius': 24,
+              'targetLayout': 'saved:preset_sub_lyrics',
+              'buttonIcon': 'mic',
+              'buttonLabel': 'Lyrics',
+            },
+          ),
+        ],
+      ),
+      portrait: _seededBucket(
+        allowOverlap: true,
+        gridScale: 2,
+        tiles: <WorkspaceTile>[
+          WorkspaceTile(
+            id: 'aura_p_artwork',
+            type: WorkspaceModuleType.artwork,
+            col: 0,
+            row: 0,
+            colSpan: 6,
+            rowSpan: 7,
+            zIndex: 1,
+            normX: 0.02,
+            normY: 0.02,
+            normW: 0.96,
+            normH: 0.54,
+            config: const <String, dynamic>{
+              'bgStyle': 'transparent',
+              'showBorder': false,
+              'showHeader': false,
+              'titleStyle': 'below',
+            },
+          ),
+          WorkspaceTile(
+            id: 'aura_p_specs',
+            type: WorkspaceModuleType.audioSpecs,
+            col: 0,
+            row: 7,
+            colSpan: 6,
+            rowSpan: 2,
+            zIndex: 2,
+            normX: 0.02,
+            normY: 0.565,
+            normW: 0.96,
+            normH: 0.055,
+            config: const <String, dynamic>{
+              'bgStyle': 'transparent',
+              'showBorder': false,
+              'showHeader': false,
+              'compactRows': true,
+            },
+          ),
+          WorkspaceTile(
+            id: 'aura_p_transport',
+            type: WorkspaceModuleType.transport,
+            col: 0,
+            row: 8,
+            colSpan: 6,
+            rowSpan: 2,
+            zIndex: 3,
+            normX: 0.02,
+            normY: 0.65,
+            normW: 0.96,
+            normH: 0.19,
+            config: const <String, dynamic>{
+              'bgStyle': 'transparent',
+              'showBorder': false,
+              'showHeader': false,
+              'compactControls': false,
+            },
+          ),
+          WorkspaceTile(
+            id: 'aura_p_btn_lyrics',
+            type: WorkspaceModuleType.layoutSwitch,
+            col: 0,
+            row: 11,
+            colSpan: 3,
+            rowSpan: 1,
+            zIndex: 4,
+            normX: 0.05,
+            normY: 0.91,
+            normW: 0.43,
+            normH: 0.058,
+            config: const <String, dynamic>{
+              'bgStyle': 'translucent',
+              'showBorder': false,
+              'radius': 24,
+              'targetLayout': 'saved:preset_sub_lyrics',
+              'buttonIcon': 'mic',
+              'buttonLabel': 'Lyrics',
+            },
+          ),
+          WorkspaceTile(
+            id: 'aura_p_btn_queue',
+            type: WorkspaceModuleType.layoutSwitch,
+            col: 3,
+            row: 11,
+            colSpan: 3,
+            rowSpan: 1,
+            zIndex: 4,
+            normX: 0.52,
+            normY: 0.91,
+            normW: 0.43,
+            normH: 0.058,
+            config: const <String, dynamic>{
+              'bgStyle': 'translucent',
+              'showBorder': false,
+              'radius': 24,
+              'targetLayout': 'saved:preset_queue_view',
+              'buttonIcon': 'list',
+              'buttonLabel': 'Queue',
+            },
+          ),
+        ],
       ),
     ),
-    SavedPlayerLayoutPreset(
-      id: 'saved:preset_audio_engineer',
-      name: 'Audio Engineer',
-      layoutsByBucket: bucketsForPreset(WorkspacePreset.audioEngineer),
+    _seededPreset(
+      id: 'saved:preset_deck',
+      name: 'Prism',
       style: const WorkspaceStyleConfig(
+        bgMode: WorkspaceBgMode.ambientGradient,
         surfaceMode: WorkspaceSurfaceMode.transparent,
+        accentMode: WorkspaceAccentMode.coverDominant,
+        canvasPadding: 10,
+        tileGap: 8,
+        tileRadius: 16,
+      ),
+      landscape: _seededBucket(
+        allowOverlap: true,
+        gridScale: 2,
+        tiles: <WorkspaceTile>[
+          WorkspaceTile(
+            id: 'prism_l_artwork',
+            type: WorkspaceModuleType.artwork,
+            col: 0,
+            row: 0,
+            colSpan: 6,
+            rowSpan: 8,
+            zIndex: 5,
+            normX: 0.0,
+            normY: 0.0,
+            normW: 0.46,
+            normH: 1.0,
+            config: const <String, dynamic>{
+              'bgStyle': 'transparent',
+              'showBorder': false,
+              'showHeader': false,
+              'bleed': true,
+              'titleStyle': 'overlay',
+            },
+          ),
+          WorkspaceTile(
+            id: 'prism_l_lyrics',
+            type: WorkspaceModuleType.lyrics,
+            col: 6,
+            row: 0,
+            colSpan: 6,
+            rowSpan: 4,
+            zIndex: 4,
+            normX: 0.48,
+            normY: 0.06,
+            normW: 0.5,
+            normH: 0.415,
+            config: const <String, dynamic>{
+              'bgStyle': 'transparent',
+              'showBorder': false,
+              'showHeader': false,
+              'lyricsOnly': true,
+            },
+          ),
+          WorkspaceTile(
+            id: 'prism_l_visualizer',
+            type: WorkspaceModuleType.visualizer,
+            col: 6,
+            row: 4,
+            colSpan: 6,
+            rowSpan: 2,
+            zIndex: 2,
+            normX: 0.48,
+            normY: 0.545,
+            normW: 0.5,
+            normH: 0.11,
+            config: const <String, dynamic>{
+              'bgStyle': 'transparent',
+              'showBorder': false,
+              'showHeader': false,
+              'bleed': true,
+              'style': 'mirrored',
+              'colorMode': 'accent',
+              'barCount': 56,
+              'barGap': 2,
+              'sensitivity': 1.15,
+              'smoothing': 0.72,
+              'peakHold': false,
+              'reflection': false,
+              'opacity': 0.55,
+            },
+          ),
+          WorkspaceTile(
+            id: 'prism_l_transport',
+            type: WorkspaceModuleType.transport,
+            col: 6,
+            row: 6,
+            colSpan: 6,
+            rowSpan: 2,
+            zIndex: 10,
+            normX: 0.48,
+            normY: 0.675,
+            normW: 0.5,
+            normH: 0.21,
+            config: const <String, dynamic>{
+              'bgStyle': 'transparent',
+              'showBorder': false,
+              'showHeader': false,
+            },
+          ),
+          WorkspaceTile(
+            id: 'prism_l_btn_queue',
+            type: WorkspaceModuleType.layoutSwitch,
+            col: 9,
+            row: 7,
+            colSpan: 3,
+            rowSpan: 1,
+            zIndex: 12,
+            normX: 0.64,
+            normY: 0.905,
+            normW: 0.18,
+            normH: 0.068,
+            config: const <String, dynamic>{
+              'bgStyle': 'translucent',
+              'showBorder': false,
+              'showHeader': false,
+              'radius': 24,
+              'targetLayout': 'saved:preset_queue_view',
+              'buttonLabel': 'Queue',
+              'buttonIcon': 'list',
+            },
+          ),
+        ],
+      ),
+      portrait: _seededBucket(
+        allowOverlap: true,
+        gridScale: 2,
+        tiles: <WorkspaceTile>[
+          WorkspaceTile(
+            id: 'prism_p_artwork',
+            type: WorkspaceModuleType.artwork,
+            col: 0,
+            row: 0,
+            colSpan: 6,
+            rowSpan: 6,
+            zIndex: 5,
+            normX: 0.0,
+            normY: 0.0,
+            normW: 1.0,
+            normH: 0.5,
+            config: const <String, dynamic>{
+              'bgStyle': 'transparent',
+              'showBorder': false,
+              'showHeader': false,
+              'bleed': true,
+              'titleStyle': 'overlay',
+            },
+          ),
+          WorkspaceTile(
+            id: 'prism_p_visualizer',
+            type: WorkspaceModuleType.visualizer,
+            col: 0,
+            row: 6,
+            colSpan: 6,
+            rowSpan: 2,
+            zIndex: 2,
+            normX: 0.0,
+            normY: 0.515,
+            normW: 1.0,
+            normH: 0.115,
+            config: const <String, dynamic>{
+              'bgStyle': 'transparent',
+              'showBorder': false,
+              'showHeader': false,
+              'bleed': true,
+              'style': 'mirrored',
+              'colorMode': 'accent',
+              'barCount': 48,
+              'barGap': 2,
+              'sensitivity': 1.15,
+              'smoothing': 0.72,
+              'peakHold': false,
+              'reflection': false,
+              'opacity': 0.55,
+            },
+          ),
+          WorkspaceTile(
+            id: 'prism_p_transport',
+            type: WorkspaceModuleType.transport,
+            col: 0,
+            row: 8,
+            colSpan: 6,
+            rowSpan: 3,
+            zIndex: 10,
+            normX: 0.03,
+            normY: 0.64,
+            normW: 0.94,
+            normH: 0.255,
+            config: const <String, dynamic>{
+              'bgStyle': 'transparent',
+              'showBorder': false,
+              'showHeader': false,
+            },
+          ),
+          WorkspaceTile(
+            id: 'prism_p_btn_lyrics',
+            type: WorkspaceModuleType.layoutSwitch,
+            col: 0,
+            row: 11,
+            colSpan: 3,
+            rowSpan: 1,
+            zIndex: 10,
+            normX: 0.06,
+            normY: 0.915,
+            normW: 0.42,
+            normH: 0.065,
+            config: const <String, dynamic>{
+              'bgStyle': 'translucent',
+              'showBorder': false,
+              'showHeader': false,
+              'radius': 24,
+              'targetLayout': 'saved:preset_sub_lyrics',
+              'buttonLabel': 'Lyrics',
+              'buttonIcon': 'mic',
+            },
+          ),
+          WorkspaceTile(
+            id: 'prism_p_btn_queue',
+            type: WorkspaceModuleType.layoutSwitch,
+            col: 3,
+            row: 11,
+            colSpan: 3,
+            rowSpan: 1,
+            zIndex: 10,
+            normX: 0.52,
+            normY: 0.915,
+            normW: 0.42,
+            normH: 0.065,
+            config: const <String, dynamic>{
+              'bgStyle': 'translucent',
+              'showBorder': false,
+              'showHeader': false,
+              'radius': 24,
+              'targetLayout': 'saved:preset_queue_view',
+              'buttonLabel': 'Queue',
+              'buttonIcon': 'list',
+            },
+          ),
+        ],
       ),
     ),
-    SavedPlayerLayoutPreset(
+    _seededPreset(
+      id: 'saved:preset_streamline',
+      name: 'Stage',
+      style: const WorkspaceStyleConfig(
+        bgMode: WorkspaceBgMode.ambientGradient,
+        bgScrim: 0.65,
+        surfaceMode: WorkspaceSurfaceMode.transparent,
+        accentMode: WorkspaceAccentMode.coverDominant,
+        canvasPadding: 20,
+        tileGap: 10,
+        tileRadius: 14,
+      ),
+      landscape: _seededBucket(
+        allowOverlap: true,
+        gridScale: 2,
+        tiles: <WorkspaceTile>[
+          WorkspaceTile(
+            id: 'stage_l_art_main',
+            type: WorkspaceModuleType.artwork,
+            col: 0,
+            row: 0,
+            colSpan: 7,
+            rowSpan: 6,
+            zIndex: 1,
+            normX: 0.0,
+            normY: 0.0,
+            normW: 0.56,
+            normH: 0.82,
+            config: const <String, dynamic>{
+              'bgStyle': 'transparent',
+              'showBorder': false,
+              'titleStyle': 'below',
+              'artFit': 'contain',
+            },
+          ),
+          WorkspaceTile(
+            id: 'stage_l_btn_lyrics',
+            type: WorkspaceModuleType.layoutSwitch,
+            col: 10,
+            row: 0,
+            colSpan: 2,
+            rowSpan: 1,
+            zIndex: 3,
+            normX: 0.855,
+            normY: 0.015,
+            normW: 0.145,
+            normH: 0.058,
+            config: const <String, dynamic>{
+              'bgStyle': 'custom',
+              'bgColor': '#18FFFFFF',
+              'showBorder': false,
+              'radius': 24,
+              'targetLayout': 'saved:preset_sub_lyrics',
+              'buttonLabel': 'Lyrics',
+              'buttonIcon': 'mic',
+            },
+          ),
+          WorkspaceTile(
+            id: 'stage_l_queue_main',
+            type: WorkspaceModuleType.queue,
+            col: 7,
+            row: 1,
+            colSpan: 5,
+            rowSpan: 5,
+            zIndex: 1,
+            normX: 0.59,
+            normY: 0.085,
+            normW: 0.41,
+            normH: 0.735,
+            config: const <String, dynamic>{
+              'bgStyle': 'transparent',
+              'showBorder': false,
+              'showHeader': true,
+              'compactRows': false,
+            },
+          ),
+          WorkspaceTile(
+            id: 'stage_l_transport_main',
+            type: WorkspaceModuleType.transport,
+            col: 0,
+            row: 6,
+            colSpan: 12,
+            rowSpan: 2,
+            zIndex: 2,
+            normX: 0.0,
+            normY: 0.835,
+            normW: 1.0,
+            normH: 0.165,
+            config: const <String, dynamic>{
+              'bgStyle': 'transparent',
+              'showBorder': false,
+              'compactControls': false,
+            },
+          ),
+        ],
+      ),
+      portrait: _seededBucket(
+        allowOverlap: true,
+        gridScale: 2,
+        tiles: <WorkspaceTile>[
+          WorkspaceTile(
+            id: 'stage_p_art_main',
+            type: WorkspaceModuleType.artwork,
+            col: 0,
+            row: 0,
+            colSpan: 6,
+            rowSpan: 8,
+            zIndex: 1,
+            normX: 0.0,
+            normY: 0.03,
+            normW: 1.0,
+            normH: 0.62,
+            config: const <String, dynamic>{
+              'bgStyle': 'transparent',
+              'showBorder': false,
+              'titleStyle': 'below',
+              'artFit': 'contain',
+            },
+          ),
+          WorkspaceTile(
+            id: 'stage_p_transport_main',
+            type: WorkspaceModuleType.transport,
+            col: 0,
+            row: 8,
+            colSpan: 6,
+            rowSpan: 2,
+            zIndex: 2,
+            normX: 0.0,
+            normY: 0.675,
+            normW: 1.0,
+            normH: 0.17,
+            config: const <String, dynamic>{
+              'bgStyle': 'transparent',
+              'showBorder': false,
+              'compactControls': false,
+            },
+          ),
+          WorkspaceTile(
+            id: 'stage_p_btn_queue',
+            type: WorkspaceModuleType.layoutSwitch,
+            col: 0,
+            row: 11,
+            colSpan: 3,
+            rowSpan: 1,
+            zIndex: 3,
+            normX: 0.0,
+            normY: 0.898,
+            normW: 0.482,
+            normH: 0.066,
+            config: const <String, dynamic>{
+              'bgStyle': 'custom',
+              'bgColor': '#16FFFFFF',
+              'showBorder': false,
+              'radius': 24,
+              'targetLayout': 'saved:preset_queue_view',
+              'buttonLabel': 'Up Next',
+              'buttonIcon': 'list',
+            },
+          ),
+          WorkspaceTile(
+            id: 'stage_p_btn_lyrics',
+            type: WorkspaceModuleType.layoutSwitch,
+            col: 3,
+            row: 11,
+            colSpan: 3,
+            rowSpan: 1,
+            zIndex: 3,
+            normX: 0.518,
+            normY: 0.898,
+            normW: 0.482,
+            normH: 0.066,
+            config: const <String, dynamic>{
+              'bgStyle': 'custom',
+              'bgColor': '#16FFFFFF',
+              'showBorder': false,
+              'radius': 24,
+              'targetLayout': 'saved:preset_sub_lyrics',
+              'buttonLabel': 'Lyrics',
+              'buttonIcon': 'mic',
+            },
+          ),
+        ],
+      ),
+    ),
+    _seededPreset(
+      id: 'saved:preset_audio_engineer',
+      name: 'Console',
+      style: const WorkspaceStyleConfig(
+        bgMode: WorkspaceBgMode.staticColor,
+        bgHex: '#0B0D11',
+        surfaceMode: WorkspaceSurfaceMode.staticColor,
+        surfaceHex: '#14171F',
+        accentMode: WorkspaceAccentMode.coverDominant,
+        canvasPadding: 14,
+        tileGap: 10,
+        tileRadius: 10,
+      ),
+      landscape: _seededBucket(
+        allowOverlap: false,
+        gridScale: 2,
+        tiles: <WorkspaceTile>[
+          WorkspaceTile(
+            id: 'console_l_art',
+            type: WorkspaceModuleType.artwork,
+            col: 0,
+            row: 0,
+            colSpan: 3,
+            rowSpan: 4,
+            normX: 0.0,
+            normY: 0.0,
+            normW: 0.29,
+            normH: 0.44,
+            config: const <String, dynamic>{
+              'titleStyle': 'below',
+              'showHeader': false,
+              'showBorder': true,
+              'bgStyle': 'default',
+            },
+          ),
+          WorkspaceTile(
+            id: 'console_l_specs',
+            type: WorkspaceModuleType.audioSpecs,
+            col: 0,
+            row: 4,
+            colSpan: 3,
+            rowSpan: 2,
+            zIndex: 1,
+            normX: 0.0,
+            normY: 0.44,
+            normW: 0.29,
+            normH: 0.29,
+            config: const <String, dynamic>{
+              'showHeader': true,
+              'compactRows': false,
+              'showBorder': true,
+              'bgStyle': 'default',
+            },
+          ),
+          WorkspaceTile(
+            id: 'console_l_transport',
+            type: WorkspaceModuleType.transport,
+            col: 0,
+            row: 6,
+            colSpan: 3,
+            rowSpan: 2,
+            zIndex: 2,
+            normX: 0.0,
+            normY: 0.73,
+            normW: 0.29,
+            normH: 0.27,
+            config: const <String, dynamic>{
+              'compactControls': false,
+              'showBorder': true,
+              'bgStyle': 'solid',
+            },
+          ),
+          WorkspaceTile(
+            id: 'console_l_vis',
+            type: WorkspaceModuleType.visualizer,
+            col: 3,
+            row: 0,
+            colSpan: 5,
+            rowSpan: 4,
+            zIndex: 3,
+            normX: 0.29,
+            normY: 0.0,
+            normW: 0.42,
+            normH: 0.48,
+            config: const <String, dynamic>{
+              'style': 'led',
+              'colorMode': 'heat',
+              'barCount': 48,
+              'barGap': 2,
+              'sensitivity': 1.1,
+              'smoothing': 0.45,
+              'peakHold': true,
+              'reflection': false,
+              'showHeader': false,
+              'showBorder': true,
+              'bgStyle': 'custom',
+              'bgColor': '#080A0D',
+            },
+          ),
+          WorkspaceTile(
+            id: 'console_l_eq',
+            type: WorkspaceModuleType.equalizer,
+            col: 3,
+            row: 4,
+            colSpan: 5,
+            rowSpan: 4,
+            zIndex: 4,
+            normX: 0.29,
+            normY: 0.48,
+            normW: 0.42,
+            normH: 0.52,
+            config: const <String, dynamic>{
+              'showHeader': true,
+              'compactControls': false,
+              'showBorder': true,
+              'bgStyle': 'default',
+            },
+          ),
+          WorkspaceTile(
+            id: 'console_l_queue',
+            type: WorkspaceModuleType.queue,
+            col: 8,
+            row: 0,
+            colSpan: 4,
+            rowSpan: 7,
+            zIndex: 5,
+            normX: 0.71,
+            normY: 0.0,
+            normW: 0.29,
+            normH: 0.91,
+            config: const <String, dynamic>{
+              'compactRows': true,
+              'showHeader': true,
+              'showBorder': true,
+              'bgStyle': 'default',
+            },
+          ),
+          WorkspaceTile(
+            id: 'console_l_sw_lyrics',
+            type: WorkspaceModuleType.layoutSwitch,
+            col: 8,
+            row: 7,
+            colSpan: 4,
+            rowSpan: 1,
+            zIndex: 6,
+            normX: 0.71,
+            normY: 0.91,
+            normW: 0.29,
+            normH: 0.09,
+            config: const <String, dynamic>{
+              'targetLayout': 'saved:preset_sub_lyrics',
+              'buttonLabel': 'Synced Lyrics',
+              'buttonIcon': 'mic',
+              'showBorder': true,
+              'bgStyle': 'solid',
+            },
+          ),
+        ],
+      ),
+      portrait: _seededBucket(
+        allowOverlap: false,
+        gridScale: 2,
+        tiles: <WorkspaceTile>[
+          WorkspaceTile(
+            id: 'console_p_art',
+            type: WorkspaceModuleType.artwork,
+            col: 0,
+            row: 0,
+            colSpan: 6,
+            rowSpan: 2,
+            normX: 0.0,
+            normY: 0.0,
+            normW: 1.0,
+            normH: 0.19,
+            config: const <String, dynamic>{
+              'titleStyle': 'below',
+              'showHeader': false,
+              'showBorder': true,
+              'bgStyle': 'default',
+            },
+          ),
+          WorkspaceTile(
+            id: 'console_p_specs',
+            type: WorkspaceModuleType.audioSpecs,
+            col: 0,
+            row: 2,
+            colSpan: 6,
+            rowSpan: 2,
+            zIndex: 1,
+            normX: 0.0,
+            normY: 0.19,
+            normW: 1.0,
+            normH: 0.06,
+            config: const <String, dynamic>{
+              'compactRows': true,
+              'showHeader': false,
+              'showBorder': true,
+              'bgStyle': 'solid',
+            },
+          ),
+          WorkspaceTile(
+            id: 'console_p_vis',
+            type: WorkspaceModuleType.visualizer,
+            col: 0,
+            row: 4,
+            colSpan: 6,
+            rowSpan: 2,
+            zIndex: 2,
+            normX: 0.0,
+            normY: 0.25,
+            normW: 1.0,
+            normH: 0.17,
+            config: const <String, dynamic>{
+              'style': 'led',
+              'colorMode': 'heat',
+              'barCount': 36,
+              'barGap': 2,
+              'sensitivity': 1.1,
+              'smoothing': 0.45,
+              'peakHold': true,
+              'reflection': false,
+              'showHeader': false,
+              'showBorder': true,
+              'bgStyle': 'custom',
+              'bgColor': '#080A0D',
+            },
+          ),
+          WorkspaceTile(
+            id: 'console_p_eq',
+            type: WorkspaceModuleType.equalizer,
+            col: 0,
+            row: 6,
+            colSpan: 6,
+            rowSpan: 3,
+            zIndex: 3,
+            normX: 0.0,
+            normY: 0.42,
+            normW: 1.0,
+            normH: 0.29,
+            config: const <String, dynamic>{
+              'showHeader': true,
+              'compactControls': false,
+              'showBorder': true,
+              'bgStyle': 'default',
+            },
+          ),
+          WorkspaceTile(
+            id: 'console_p_sw_lyrics',
+            type: WorkspaceModuleType.layoutSwitch,
+            col: 0,
+            row: 9,
+            colSpan: 6,
+            rowSpan: 1,
+            zIndex: 4,
+            normX: 0.0,
+            normY: 0.71,
+            normW: 1.0,
+            normH: 0.065,
+            config: const <String, dynamic>{
+              'targetLayout': 'saved:preset_sub_lyrics',
+              'buttonLabel': 'Synced Lyrics',
+              'buttonIcon': 'mic',
+              'showBorder': true,
+              'bgStyle': 'solid',
+            },
+          ),
+          WorkspaceTile(
+            id: 'console_p_transport',
+            type: WorkspaceModuleType.transport,
+            col: 0,
+            row: 10,
+            colSpan: 6,
+            rowSpan: 2,
+            zIndex: 5,
+            normX: 0.0,
+            normY: 0.775,
+            normW: 1.0,
+            normH: 0.225,
+            config: const <String, dynamic>{
+              'compactControls': false,
+              'showBorder': true,
+              'bgStyle': 'solid',
+            },
+          ),
+        ],
+      ),
+    ),
+    _seededPreset(
+      id: 'saved:preset_foobar_studio',
+      name: 'Velvet',
+      style: const WorkspaceStyleConfig(
+        bgMode: WorkspaceBgMode.ambientGradient,
+        bgScrim: 0.55,
+        surfaceMode: WorkspaceSurfaceMode.transparent,
+        accentMode: WorkspaceAccentMode.coverDominant,
+        canvasPadding: 16,
+        tileGap: 10,
+        tileRadius: 16,
+      ),
+      landscape: _seededBucket(
+        allowOverlap: true,
+        gridScale: 2,
+        tiles: <WorkspaceTile>[
+          WorkspaceTile(
+            id: 'velvet_l_art',
+            type: WorkspaceModuleType.artwork,
+            col: 0,
+            row: 0,
+            colSpan: 7,
+            rowSpan: 6,
+            zIndex: 1,
+            normX: 0.02,
+            normY: 0.01,
+            normW: 0.6,
+            normH: 0.75,
+            config: const <String, dynamic>{
+              'bgStyle': 'transparent',
+              'showBorder': false,
+              'showHeader': false,
+              'titleStyle': 'below',
+            },
+          ),
+          WorkspaceTile(
+            id: 'velvet_l_queue',
+            type: WorkspaceModuleType.queue,
+            col: 8,
+            row: 0,
+            colSpan: 4,
+            rowSpan: 5,
+            zIndex: 1,
+            normX: 0.64,
+            normY: 0.04,
+            normW: 0.34,
+            normH: 0.62,
+            config: const <String, dynamic>{
+              'bgStyle': 'custom',
+              'bgColor': '#28000000',
+              'showBorder': false,
+              'showHeader': false,
+              'radius': 16,
+              'compactRows': true,
+            },
+          ),
+          WorkspaceTile(
+            id: 'velvet_l_lyrics_btn',
+            type: WorkspaceModuleType.layoutSwitch,
+            col: 9,
+            row: 5,
+            colSpan: 2,
+            rowSpan: 1,
+            zIndex: 2,
+            normX: 0.74,
+            normY: 0.68,
+            normW: 0.14,
+            normH: 0.062,
+            config: const <String, dynamic>{
+              'bgStyle': 'custom',
+              'bgColor': '#1EFFFFFF',
+              'showBorder': false,
+              'showHeader': false,
+              'radius': 22,
+              'targetLayout': 'saved:preset_sub_lyrics',
+              'buttonLabel': 'Lyrics',
+              'buttonIcon': 'mic',
+            },
+          ),
+          WorkspaceTile(
+            id: 'velvet_l_transport',
+            type: WorkspaceModuleType.transport,
+            col: 0,
+            row: 6,
+            colSpan: 12,
+            rowSpan: 2,
+            zIndex: 2,
+            normX: 0.02,
+            normY: 0.78,
+            normW: 0.96,
+            normH: 0.21,
+            config: const <String, dynamic>{
+              'bgStyle': 'transparent',
+              'showBorder': false,
+              'showHeader': false,
+            },
+          ),
+        ],
+      ),
+      portrait: _seededBucket(
+        allowOverlap: true,
+        gridScale: 2,
+        tiles: <WorkspaceTile>[
+          WorkspaceTile(
+            id: 'velvet_p_art',
+            type: WorkspaceModuleType.artwork,
+            col: 0,
+            row: 0,
+            colSpan: 6,
+            rowSpan: 7,
+            zIndex: 1,
+            normX: 0.01,
+            normY: 0.005,
+            normW: 0.98,
+            normH: 0.58,
+            config: const <String, dynamic>{
+              'bgStyle': 'transparent',
+              'showBorder': false,
+              'showHeader': false,
+              'titleStyle': 'below',
+            },
+          ),
+          WorkspaceTile(
+            id: 'velvet_p_transport',
+            type: WorkspaceModuleType.transport,
+            col: 0,
+            row: 7,
+            colSpan: 6,
+            rowSpan: 3,
+            zIndex: 1,
+            normX: 0.02,
+            normY: 0.59,
+            normW: 0.96,
+            normH: 0.28,
+            config: const <String, dynamic>{
+              'bgStyle': 'transparent',
+              'showBorder': false,
+              'showHeader': false,
+            },
+          ),
+          WorkspaceTile(
+            id: 'velvet_p_lyrics_btn',
+            type: WorkspaceModuleType.layoutSwitch,
+            col: 0,
+            row: 11,
+            colSpan: 3,
+            rowSpan: 1,
+            zIndex: 2,
+            normX: 0.05,
+            normY: 0.905,
+            normW: 0.42,
+            normH: 0.06,
+            config: const <String, dynamic>{
+              'bgStyle': 'custom',
+              'bgColor': '#1EFFFFFF',
+              'showBorder': false,
+              'showHeader': false,
+              'radius': 24,
+              'targetLayout': 'saved:preset_sub_lyrics',
+              'buttonLabel': 'Lyrics',
+              'buttonIcon': 'mic',
+            },
+          ),
+          WorkspaceTile(
+            id: 'velvet_p_queue_btn',
+            type: WorkspaceModuleType.layoutSwitch,
+            col: 3,
+            row: 11,
+            colSpan: 3,
+            rowSpan: 1,
+            zIndex: 2,
+            normX: 0.53,
+            normY: 0.905,
+            normW: 0.42,
+            normH: 0.06,
+            config: const <String, dynamic>{
+              'bgStyle': 'custom',
+              'bgColor': '#1EFFFFFF',
+              'showBorder': false,
+              'showHeader': false,
+              'radius': 24,
+              'targetLayout': 'saved:preset_queue_view',
+              'buttonLabel': 'Queue',
+              'buttonIcon': 'list',
+            },
+          ),
+        ],
+      ),
+    ),
+    _seededPreset(
       id: 'saved:preset_sub_lyrics',
       name: '_Lyrics',
-      layoutsByBucket: bucketsForPreset(WorkspacePreset.lyricsFocus),
       style: const WorkspaceStyleConfig(
         bgMode: WorkspaceBgMode.ambientBlur,
+        bgScrim: 0.4,
+        surfaceMode: WorkspaceSurfaceMode.coverTinted,
         accentMode: WorkspaceAccentMode.coverDominant,
-        surfaceMode: WorkspaceSurfaceMode.transparent,
+        canvasPadding: 24,
+        tileGap: 16,
+        tileRadius: 18,
+      ),
+      landscape: _seededBucket(
+        allowOverlap: true,
+        gridScale: 2,
+        tiles: <WorkspaceTile>[
+          WorkspaceTile(
+            id: 'sub_lyrics_l_lyrics',
+            type: WorkspaceModuleType.lyrics,
+            col: 2,
+            row: 0,
+            colSpan: 8,
+            rowSpan: 6,
+            zIndex: 1,
+            normX: 0.16,
+            normY: 0.04,
+            normW: 0.68,
+            normH: 0.76,
+            config: const <String, dynamic>{
+              'bgStyle': 'transparent',
+              'showBorder': false,
+              'showHeader': false,
+              'lyricsOnly': true,
+            },
+          ),
+          WorkspaceTile(
+            id: 'sub_lyrics_l_transport',
+            type: WorkspaceModuleType.transport,
+            col: 3,
+            row: 6,
+            colSpan: 6,
+            rowSpan: 2,
+            zIndex: 2,
+            normX: 0.24,
+            normY: 0.83,
+            normW: 0.52,
+            normH: 0.15,
+            config: const <String, dynamic>{
+              'bgStyle': 'transparent',
+              'showBorder': false,
+              'showHeader': false,
+              'compactControls': true,
+            },
+          ),
+          WorkspaceTile(
+            id: 'sub_lyrics_l_back',
+            type: WorkspaceModuleType.layoutSwitch,
+            col: 10,
+            row: 7,
+            colSpan: 2,
+            rowSpan: 1,
+            zIndex: 5,
+            normX: 0.855,
+            normY: 0.915,
+            normW: 0.125,
+            normH: 0.068,
+            config: const <String, dynamic>{
+              'bgStyle': 'elevated',
+              'showBorder': false,
+              'showHeader': false,
+              'opacity': 0.82,
+              'radius': 20,
+              'targetLayout': kLayoutSwitchBackTarget,
+              'buttonLabel': 'Player',
+              'buttonIcon': 'back',
+            },
+          ),
+        ],
+      ),
+      portrait: _seededBucket(
+        allowOverlap: true,
+        gridScale: 2,
+        tiles: <WorkspaceTile>[
+          WorkspaceTile(
+            id: 'sub_lyrics_p_lyrics',
+            type: WorkspaceModuleType.lyrics,
+            col: 0,
+            row: 0,
+            colSpan: 6,
+            rowSpan: 9,
+            zIndex: 1,
+            normX: 0.0,
+            normY: 0.02,
+            normW: 1.0,
+            normH: 0.7,
+            config: const <String, dynamic>{
+              'bgStyle': 'transparent',
+              'showBorder': false,
+              'showHeader': false,
+              'lyricsOnly': true,
+            },
+          ),
+          WorkspaceTile(
+            id: 'sub_lyrics_p_transport',
+            type: WorkspaceModuleType.transport,
+            col: 0,
+            row: 9,
+            colSpan: 6,
+            rowSpan: 2,
+            zIndex: 2,
+            normX: 0.01,
+            normY: 0.74,
+            normW: 0.98,
+            normH: 0.15,
+            config: const <String, dynamic>{
+              'bgStyle': 'transparent',
+              'showBorder': false,
+              'showHeader': false,
+              'compactControls': true,
+            },
+          ),
+          WorkspaceTile(
+            id: 'sub_lyrics_p_back',
+            type: WorkspaceModuleType.layoutSwitch,
+            col: 0,
+            row: 11,
+            colSpan: 3,
+            rowSpan: 1,
+            zIndex: 5,
+            normX: 0.08,
+            normY: 0.905,
+            normW: 0.38,
+            normH: 0.068,
+            config: const <String, dynamic>{
+              'bgStyle': 'elevated',
+              'showBorder': false,
+              'showHeader': false,
+              'opacity': 0.82,
+              'radius': 20,
+              'targetLayout': kLayoutSwitchBackTarget,
+              'buttonLabel': 'Player',
+              'buttonIcon': 'back',
+            },
+          ),
+          WorkspaceTile(
+            id: 'sub_lyrics_p_queue',
+            type: WorkspaceModuleType.layoutSwitch,
+            col: 3,
+            row: 11,
+            colSpan: 3,
+            rowSpan: 1,
+            zIndex: 5,
+            normX: 0.54,
+            normY: 0.905,
+            normW: 0.38,
+            normH: 0.068,
+            config: const <String, dynamic>{
+              'bgStyle': 'elevated',
+              'showBorder': false,
+              'showHeader': false,
+              'opacity': 0.78,
+              'radius': 20,
+              'targetLayout': 'saved:preset_queue_view',
+              'buttonLabel': 'Up Next',
+              'buttonIcon': 'list',
+            },
+          ),
+        ],
       ),
     ),
-    SavedPlayerLayoutPreset(
+    _seededPreset(
       id: 'saved:preset_queue_view',
       name: '_Queue',
-      layoutsByBucket: bucketsFromBuilder(_queueViewSubLayoutTiles),
       style: const WorkspaceStyleConfig(
-        surfaceMode: WorkspaceSurfaceMode.transparent,
+        bgMode: WorkspaceBgMode.ambientBlur,
+        bgScrim: 0.38,
+        surfaceMode: WorkspaceSurfaceMode.coverTinted,
+        accentMode: WorkspaceAccentMode.coverDominant,
+        canvasPadding: 24,
+        tileGap: 16,
+        tileRadius: 18,
+      ),
+      landscape: _seededBucket(
+        allowOverlap: true,
+        gridScale: 2,
+        tiles: <WorkspaceTile>[
+          WorkspaceTile(
+            id: 'sub_queue_l_art',
+            type: WorkspaceModuleType.artwork,
+            col: 0,
+            row: 0,
+            colSpan: 5,
+            rowSpan: 6,
+            zIndex: 1,
+            normX: 0.03,
+            normY: 0.05,
+            normW: 0.41,
+            normH: 0.66,
+            config: const <String, dynamic>{
+              'bgStyle': 'transparent',
+              'showBorder': false,
+              'showHeader': false,
+              'titleStyle': 'below',
+              'artFit': 'contain',
+              'radius': 16,
+            },
+          ),
+          WorkspaceTile(
+            id: 'sub_queue_l_transport',
+            type: WorkspaceModuleType.transport,
+            col: 0,
+            row: 6,
+            colSpan: 5,
+            rowSpan: 2,
+            zIndex: 2,
+            normX: 0.03,
+            normY: 0.7,
+            normW: 0.41,
+            normH: 0.24,
+            config: const <String, dynamic>{
+              'bgStyle': 'transparent',
+              'showBorder': false,
+              'showHeader': false,
+              'compactControls': false,
+            },
+          ),
+          WorkspaceTile(
+            id: 'sub_queue_l_queue',
+            type: WorkspaceModuleType.queue,
+            col: 5,
+            row: 0,
+            colSpan: 7,
+            rowSpan: 7,
+            zIndex: 1,
+            normX: 0.48,
+            normY: 0.04,
+            normW: 0.49,
+            normH: 0.85,
+            config: const <String, dynamic>{
+              'bgStyle': 'transparent',
+              'showBorder': false,
+              'showHeader': true,
+              'compactRows': false,
+            },
+          ),
+          WorkspaceTile(
+            id: 'sub_queue_l_back',
+            type: WorkspaceModuleType.layoutSwitch,
+            col: 10,
+            row: 7,
+            colSpan: 2,
+            rowSpan: 1,
+            zIndex: 5,
+            normX: 0.855,
+            normY: 0.915,
+            normW: 0.125,
+            normH: 0.068,
+            config: const <String, dynamic>{
+              'bgStyle': 'elevated',
+              'showBorder': false,
+              'showHeader': false,
+              'opacity': 0.82,
+              'radius': 20,
+              'targetLayout': kLayoutSwitchBackTarget,
+              'buttonLabel': 'Player',
+              'buttonIcon': 'back',
+            },
+          ),
+        ],
+      ),
+      portrait: _seededBucket(
+        allowOverlap: true,
+        gridScale: 2,
+        tiles: <WorkspaceTile>[
+          WorkspaceTile(
+            id: 'sub_queue_p_queue',
+            type: WorkspaceModuleType.queue,
+            col: 0,
+            row: 0,
+            colSpan: 6,
+            rowSpan: 9,
+            zIndex: 1,
+            normX: 0.0,
+            normY: 0.02,
+            normW: 1.0,
+            normH: 0.7,
+            config: const <String, dynamic>{
+              'bgStyle': 'transparent',
+              'showBorder': false,
+              'showHeader': true,
+              'compactRows': false,
+            },
+          ),
+          WorkspaceTile(
+            id: 'sub_queue_p_transport',
+            type: WorkspaceModuleType.transport,
+            col: 0,
+            row: 9,
+            colSpan: 6,
+            rowSpan: 2,
+            zIndex: 2,
+            normX: 0.01,
+            normY: 0.74,
+            normW: 0.98,
+            normH: 0.15,
+            config: const <String, dynamic>{
+              'bgStyle': 'transparent',
+              'showBorder': false,
+              'showHeader': false,
+              'compactControls': true,
+            },
+          ),
+          WorkspaceTile(
+            id: 'sub_queue_p_lyrics',
+            type: WorkspaceModuleType.layoutSwitch,
+            col: 0,
+            row: 11,
+            colSpan: 3,
+            rowSpan: 1,
+            zIndex: 5,
+            normX: 0.08,
+            normY: 0.905,
+            normW: 0.38,
+            normH: 0.068,
+            config: const <String, dynamic>{
+              'bgStyle': 'elevated',
+              'showBorder': false,
+              'showHeader': false,
+              'opacity': 0.78,
+              'radius': 20,
+              'targetLayout': 'saved:preset_sub_lyrics',
+              'buttonLabel': 'Lyrics',
+              'buttonIcon': 'mic',
+            },
+          ),
+          WorkspaceTile(
+            id: 'sub_queue_p_back',
+            type: WorkspaceModuleType.layoutSwitch,
+            col: 3,
+            row: 11,
+            colSpan: 3,
+            rowSpan: 1,
+            zIndex: 5,
+            normX: 0.54,
+            normY: 0.905,
+            normW: 0.38,
+            normH: 0.068,
+            config: const <String, dynamic>{
+              'bgStyle': 'elevated',
+              'showBorder': false,
+              'showHeader': false,
+              'opacity': 0.82,
+              'radius': 20,
+              'targetLayout': kLayoutSwitchBackTarget,
+              'buttonLabel': 'Player',
+              'buttonIcon': 'back',
+            },
+          ),
+        ],
       ),
     ),
   ]);
 }
 
 /// Snaps [tile] to the nearest non-overlapping grid cell around
-/// ([targetCol], [targetRow]) within [cols] × [rows]. If no free cell fits,
-/// returns the clamped original [tile].
+/// ([targetCol], [targetRow]) within [cols] × [rows]. When [allowOverlap] is
+/// true, clamps directly to grid bounds without avoiding siblings.
 WorkspaceTile snapTilePosition(
   WorkspaceTile tile,
   List<WorkspaceTile> allTiles, {
@@ -1772,11 +4136,15 @@ WorkspaceTile snapTilePosition(
   required int targetRow,
   required int cols,
   required int rows,
+  bool allowOverlap = false,
 }) {
-  final others = allTiles.where((t) => t.id != tile.id).toList(growable: false);
   final desired = tile
-      .copyWith(col: targetCol, row: targetRow)
+      .copyWith(col: targetCol, row: targetRow, clearNormRect: true)
       .clamped(cols: cols, rows: rows);
+  if (allowOverlap) {
+    return desired;
+  }
+  final others = allTiles.where((t) => t.id != tile.id).toList(growable: false);
   if (!others.any(desired.overlaps)) {
     return desired;
   }
@@ -1802,8 +4170,9 @@ WorkspaceTile snapTilePosition(
   return best ?? tile.clamped(cols: cols, rows: rows);
 }
 
-/// Snaps [tile] resize to ([targetColSpan], [targetRowSpan]) within [cols] × [rows]
-/// without overlapping any sibling tiles.
+/// Snaps [tile] resize to ([targetColSpan], [targetRowSpan]) within [cols] × [rows].
+/// When [allowOverlap] is true, clamps freely to `[minSpan, bounds - origin]`
+/// without blocking on sibling overlap.
 WorkspaceTile snapTileResize(
   WorkspaceTile tile,
   List<WorkspaceTile> allTiles, {
@@ -1811,8 +4180,8 @@ WorkspaceTile snapTileResize(
   required int targetRowSpan,
   required int cols,
   required int rows,
+  bool allowOverlap = false,
 }) {
-  final others = allTiles.where((t) => t.id != tile.id).toList(growable: false);
   final maxColSpan = cols - tile.col;
   final maxRowSpan = rows - tile.row;
   final minC = tile.type.minColSpan > cols ? cols : tile.type.minColSpan;
@@ -1827,20 +4196,36 @@ WorkspaceTile snapTileResize(
   );
 
   final candidate = tile
-      .copyWith(colSpan: clampedColSpan, rowSpan: clampedRowSpan)
+      .copyWith(
+        colSpan: clampedColSpan,
+        rowSpan: clampedRowSpan,
+        clearNormRect: true,
+      )
       .clamped(cols: cols, rows: rows);
+  if (allowOverlap) {
+    return candidate;
+  }
+  final others = allTiles.where((t) => t.id != tile.id).toList(growable: false);
   if (!others.any(candidate.overlaps)) {
     return candidate;
   }
 
   final colOnly = tile
-      .copyWith(colSpan: clampedColSpan, rowSpan: tile.rowSpan)
+      .copyWith(
+        colSpan: clampedColSpan,
+        rowSpan: tile.rowSpan,
+        clearNormRect: true,
+      )
       .clamped(cols: cols, rows: rows);
   if (!others.any(colOnly.overlaps)) {
     return colOnly;
   }
   final rowOnly = tile
-      .copyWith(colSpan: tile.colSpan, rowSpan: clampedRowSpan)
+      .copyWith(
+        colSpan: tile.colSpan,
+        rowSpan: clampedRowSpan,
+        clearNormRect: true,
+      )
       .clamped(cols: cols, rows: rows);
   if (!others.any(rowOnly.overlaps)) {
     return rowOnly;
@@ -1921,24 +4306,35 @@ WorkspaceTile findFreeSlot(
 
 /// Moves [tileId] toward ([targetCol], [targetRow]) in [bucket].
 ///
-/// If moving to the target cell overlaps exactly one sibling tile, swaps their
-/// positions (or swaps their exact rectangles when dimensions differ and both
-/// fit without overlapping a third tile). Otherwise falls back to
-/// [snapTilePosition].
+/// When [allowOverlap] is true, clamps directly to grid bounds without swapping
+/// or bouncing off siblings. Otherwise, if moving overlaps one sibling, swaps
+/// positions/rectangles or falls back to [snapTilePosition].
 List<WorkspaceTile> swapOrMoveTile(
   List<WorkspaceTile> tiles,
   String tileId,
   int targetCol,
   int targetRow,
-  WorkspaceAspectBucket bucket,
-) {
+  WorkspaceAspectBucket bucket, {
+  bool allowOverlap = false,
+  int? cols,
+  int? rows,
+}) {
   final idx = tiles.indexWhere((t) => t.id == tileId);
   if (idx < 0) return List<WorkspaceTile>.unmodifiable(tiles);
 
+  final effCols = cols ?? bucket.cols;
+  final effRows = rows ?? bucket.rows;
   final tile = tiles[idx];
   final desired = tile
-      .copyWith(col: targetCol, row: targetRow)
-      .clamped(cols: bucket.cols, rows: bucket.rows);
+      .copyWith(col: targetCol, row: targetRow, clearNormRect: true)
+      .clamped(cols: effCols, rows: effRows);
+
+  if (allowOverlap) {
+    final next = List<WorkspaceTile>.of(tiles);
+    next[idx] = desired;
+    return List<WorkspaceTile>.unmodifiable(next);
+  }
+
   final others = tiles.where((t) => t.id != tileId).toList(growable: false);
   final overlapping = others.where(desired.overlaps).toList(growable: false);
 
@@ -1958,10 +4354,10 @@ List<WorkspaceTile> swapOrMoveTile(
     // Strategy 1: swap (col, row) keeping each tile's dimensions.
     final swappedTile = tile
         .copyWith(col: other.col, row: other.row)
-        .clamped(cols: bucket.cols, rows: bucket.rows);
+        .clamped(cols: effCols, rows: effRows);
     final swappedOther = other
         .copyWith(col: tile.col, row: tile.row)
-        .clamped(cols: bucket.cols, rows: bucket.rows);
+        .clamped(cols: effCols, rows: effRows);
     if (!swappedTile.overlaps(swappedOther) &&
         !rest.any(swappedTile.overlaps) &&
         !rest.any(swappedOther.overlaps)) {
@@ -1985,7 +4381,7 @@ List<WorkspaceTile> swapOrMoveTile(
             colSpan: other.colSpan,
             rowSpan: other.rowSpan,
           )
-          .clamped(cols: bucket.cols, rows: bucket.rows);
+          .clamped(cols: effCols, rows: effRows);
       final rectOther = other
           .copyWith(
             col: tile.col,
@@ -1993,7 +4389,7 @@ List<WorkspaceTile> swapOrMoveTile(
             colSpan: tile.colSpan,
             rowSpan: tile.rowSpan,
           )
-          .clamped(cols: bucket.cols, rows: bucket.rows);
+          .clamped(cols: effCols, rows: effRows);
       if (!rectTile.overlaps(rectOther) &&
           !rest.any(rectTile.overlaps) &&
           !rest.any(rectOther.overlaps)) {
@@ -2010,8 +4406,8 @@ List<WorkspaceTile> swapOrMoveTile(
     tiles,
     targetCol: targetCol,
     targetRow: targetRow,
-    cols: bucket.cols,
-    rows: bucket.rows,
+    cols: effCols,
+    rows: effRows,
   );
   final next = List<WorkspaceTile>.of(tiles);
   next[idx] = snapped;
@@ -2021,8 +4417,10 @@ List<WorkspaceTile> swapOrMoveTile(
 /// Adds a new tile of [type] to [tiles] in [bucket], making room if the grid is
 /// full:
 /// 1. Uses a free non-overlapping slot if one exists.
-/// 2. If [replaceTileId] is provided, replaces that tile's slot.
-/// 3. Otherwise splits the largest splittable tile in half (preferring
+/// 2. When [allowOverlap] is true, places the new tile on top with
+///    `zIndex = maxZ + 1` instead of splitting or rejecting.
+/// 3. If [replaceTileId] is provided, replaces that tile's slot.
+/// 4. Otherwise splits the largest splittable tile in half (preferring
 ///    non-`layoutSwitch` tiles with `colSpan >= 4` or `rowSpan >= 4`).
 ///
 /// Returns `null` if no free slot exists and no tile can be split.
@@ -2031,7 +4429,12 @@ List<WorkspaceTile>? addModuleMakingRoom(
   WorkspaceModuleType type,
   WorkspaceAspectBucket bucket, {
   String? replaceTileId,
+  bool allowOverlap = false,
+  int? cols,
+  int? rows,
 }) {
+  final effCols = cols ?? bucket.cols;
+  final effRows = rows ?? bucket.rows;
   final existingIds = tiles.map((t) => t.id).toSet();
   var suffix = 0;
   var newId = '${type.name}_${DateTime.now().microsecondsSinceEpoch}';
@@ -2044,11 +4447,30 @@ List<WorkspaceTile>? addModuleMakingRoom(
     type,
     tiles,
     id: newId,
-    cols: bucket.cols,
-    rows: bucket.rows,
+    cols: effCols,
+    rows: effRows,
   );
   if (free != null) {
     return List<WorkspaceTile>.unmodifiable(<WorkspaceTile>[...tiles, free]);
+  }
+
+  // 1b. When overlap is allowed, layer the new tile on top with zIndex = maxZ + 1.
+  if (allowOverlap) {
+    final maxZ = tiles.isEmpty
+        ? 0
+        : tiles.map((t) => t.zIndex).reduce((a, b) => a > b ? a : b);
+    final prefC = type.defaultColSpan.clamp(type.minColSpan, effCols);
+    final prefR = type.defaultRowSpan.clamp(type.minRowSpan, effRows);
+    final layered = WorkspaceTile(
+      id: newId,
+      type: type,
+      col: ((effCols - prefC) ~/ 2).clamp(0, effCols - prefC),
+      row: ((effRows - prefR) ~/ 2).clamp(0, effRows - prefR),
+      colSpan: prefC,
+      rowSpan: prefR,
+      zIndex: maxZ + 1,
+    ).clamped(cols: effCols, rows: effRows);
+    return List<WorkspaceTile>.unmodifiable(<WorkspaceTile>[...tiles, layered]);
   }
 
   // 2. Replace requested tile slot if grid is full.
@@ -2066,7 +4488,7 @@ List<WorkspaceTile>? addModuleMakingRoom(
         row: target.row,
         colSpan: target.colSpan,
         rowSpan: target.rowSpan,
-      ).clamped(cols: bucket.cols, rows: bucket.rows);
+      ).clamped(cols: effCols, rows: effRows);
       if (!others.any(replacement.overlaps)) {
         final next = List<WorkspaceTile>.of(tiles);
         next[replaceIdx] = replacement;
@@ -2163,6 +4585,54 @@ List<WorkspaceTile>? addModuleMakingRoom(
   return List<WorkspaceTile>.unmodifiable(next);
 }
 
+/// Brings [tileId] in front of all sibling tiles (`zIndex = maxOtherZ + 1`).
+List<WorkspaceTile> bringTileToFront(List<WorkspaceTile> tiles, String tileId) {
+  final idx = tiles.indexWhere((t) => t.id == tileId);
+  if (idx < 0 || tiles.length <= 1) return List<WorkspaceTile>.unmodifiable(tiles);
+  final tile = tiles[idx];
+  var maxOtherZ = tiles[idx == 0 ? 1 : 0].zIndex;
+  for (var i = 0; i < tiles.length; i++) {
+    if (i == idx) continue;
+    if (tiles[i].zIndex > maxOtherZ) maxOtherZ = tiles[i].zIndex;
+  }
+  final targetZ = tile.zIndex > maxOtherZ ? tile.zIndex : maxOtherZ + 1;
+  if (targetZ == tile.zIndex) return List<WorkspaceTile>.unmodifiable(tiles);
+  final next = List<WorkspaceTile>.of(tiles);
+  next[idx] = tile.copyWith(zIndex: targetZ);
+  return List<WorkspaceTile>.unmodifiable(next);
+}
+
+/// Sends [tileId] behind all sibling tiles (`zIndex = minOtherZ - 1`).
+List<WorkspaceTile> sendTileToBack(List<WorkspaceTile> tiles, String tileId) {
+  final idx = tiles.indexWhere((t) => t.id == tileId);
+  if (idx < 0 || tiles.length <= 1) return List<WorkspaceTile>.unmodifiable(tiles);
+  final tile = tiles[idx];
+  var minOtherZ = tiles[idx == 0 ? 1 : 0].zIndex;
+  for (var i = 0; i < tiles.length; i++) {
+    if (i == idx) continue;
+    if (tiles[i].zIndex < minOtherZ) minOtherZ = tiles[i].zIndex;
+  }
+  final targetZ = tile.zIndex < minOtherZ ? tile.zIndex : minOtherZ - 1;
+  if (targetZ == tile.zIndex) return List<WorkspaceTile>.unmodifiable(tiles);
+  final next = List<WorkspaceTile>.of(tiles);
+  next[idx] = tile.copyWith(zIndex: targetZ);
+  return List<WorkspaceTile>.unmodifiable(next);
+}
+
+/// Adjusts [tileId]'s `zIndex` by [delta] (e.g. `+1` forward or `-1` backward).
+List<WorkspaceTile> moveTileLayer(
+  List<WorkspaceTile> tiles,
+  String tileId,
+  int delta,
+) {
+  if (delta == 0) return List<WorkspaceTile>.unmodifiable(tiles);
+  final idx = tiles.indexWhere((t) => t.id == tileId);
+  if (idx < 0) return List<WorkspaceTile>.unmodifiable(tiles);
+  final next = List<WorkspaceTile>.of(tiles);
+  next[idx] = tiles[idx].copyWith(zIndex: tiles[idx].zIndex + delta);
+  return List<WorkspaceTile>.unmodifiable(next);
+}
+
 /// A single bucket's active preset and tile arrangement.
 @immutable
 class WorkspaceBucketLayout {
@@ -2171,6 +4641,8 @@ class WorkspaceBucketLayout {
     required this.tiles,
     this.customAspectWidth,
     this.customAspectHeight,
+    this.allowOverlap = false,
+    this.gridScale = 1,
   });
 
   factory WorkspaceBucketLayout.preset(
@@ -2179,12 +4651,23 @@ class WorkspaceBucketLayout {
   ) => WorkspaceBucketLayout(
     preset: preset,
     tiles: List<WorkspaceTile>.unmodifiable(presetTilesFor(preset, bucket)),
+    allowOverlap: _presetAllowsOverlap(preset),
   );
 
   final WorkspacePreset preset;
   final List<WorkspaceTile> tiles;
   final int? customAspectWidth;
   final int? customAspectHeight;
+  final bool allowOverlap;
+  final int gridScale;
+
+  int get clampedGridScale => gridScale.clamp(1, 4);
+  int effectiveCols(WorkspaceAspectBucket bucket) =>
+      bucket.cols * clampedGridScale;
+  int effectiveRows(WorkspaceAspectBucket bucket) =>
+      bucket.rows * clampedGridScale;
+  String gridBadge(WorkspaceAspectBucket bucket) =>
+      '${effectiveCols(bucket)}×${effectiveRows(bucket)}';
 
   bool get hasCustomAspect =>
       customAspectWidth != null &&
@@ -2215,12 +4698,19 @@ class WorkspaceBucketLayout {
     return (a - b).abs() < 0.02;
   }
 
+  /// Updates the editor snap density (`1`..`4`) without moving or rounding
+  /// existing tiles (which preserve their exact normalized or grid coordinates).
+  WorkspaceBucketLayout withGridScale(int nextScale) =>
+      copyWith(gridScale: nextScale.clamp(1, 4));
+
   WorkspaceBucketLayout copyWith({
     WorkspacePreset? preset,
     List<WorkspaceTile>? tiles,
     int? customAspectWidth,
     int? customAspectHeight,
     bool clearCustomAspect = false,
+    bool? allowOverlap,
+    int? gridScale,
   }) => WorkspaceBucketLayout(
     preset: preset ?? this.preset,
     tiles: tiles != null ? List<WorkspaceTile>.unmodifiable(tiles) : this.tiles,
@@ -2230,6 +4720,8 @@ class WorkspaceBucketLayout {
     customAspectHeight: clearCustomAspect
         ? null
         : (customAspectHeight ?? this.customAspectHeight),
+    allowOverlap: allowOverlap ?? this.allowOverlap,
+    gridScale: (gridScale ?? this.gridScale).clamp(1, 4),
   );
 
   Map<String, dynamic> toJson(WorkspaceAspectBucket bucket) => <String, dynamic>{
@@ -2240,6 +4732,8 @@ class WorkspaceBucketLayout {
     'preset': preset.id,
     if (hasCustomAspect) 'aspectW': customAspectWidth,
     if (hasCustomAspect) 'aspectH': customAspectHeight,
+    if (allowOverlap) 'allowOverlap': true,
+    if (clampedGridScale != 1) 'gridScale': clampedGridScale,
     'tiles': tiles.map((t) => t.toJson()).toList(growable: false),
   };
 
@@ -2260,6 +4754,11 @@ class WorkspaceBucketLayout {
     final validCustom = rawW != null && rawH != null && rawW > 0 && rawH > 0;
     final customW = validCustom ? rawW.clamp(1, 64) : null;
     final customH = validCustom ? rawH.clamp(1, 64) : null;
+    final allowOverlap = decoded['allowOverlap'] == true;
+    final gridScale = (WorkspaceTile._asInt(decoded['gridScale']) ?? 1).clamp(
+      1,
+      4,
+    );
 
     if (rawTiles.isEmpty) {
       if (!allowEmpty) return null;
@@ -2268,6 +4767,8 @@ class WorkspaceBucketLayout {
         tiles: const <WorkspaceTile>[],
         customAspectWidth: customW,
         customAspectHeight: customH,
+        allowOverlap: allowOverlap,
+        gridScale: gridScale,
       );
     }
 
@@ -2295,6 +4796,8 @@ class WorkspaceBucketLayout {
       tiles: List<WorkspaceTile>.unmodifiable(parsed),
       customAspectWidth: customW,
       customAspectHeight: customH,
+      allowOverlap: allowOverlap,
+      gridScale: gridScale,
     );
   }
 
@@ -2305,6 +4808,8 @@ class WorkspaceBucketLayout {
     if (other.preset != preset ||
         other.customAspectWidth != customAspectWidth ||
         other.customAspectHeight != customAspectHeight ||
+        other.allowOverlap != allowOverlap ||
+        other.clampedGridScale != clampedGridScale ||
         other.tiles.length != tiles.length) {
       return false;
     }
@@ -2315,7 +4820,14 @@ class WorkspaceBucketLayout {
   }
 
   @override
-  int get hashCode => Object.hash(preset, Object.hashAll(tiles));
+  int get hashCode => Object.hash(
+    preset,
+    customAspectWidth,
+    customAspectHeight,
+    allowOverlap,
+    clampedGridScale,
+    Object.hashAll(tiles),
+  );
 }
 
 /// A user-saved custom player layout preset covering all aspect-ratio buckets.
@@ -2544,7 +5056,14 @@ class WorkspaceLayoutState {
     if (trimmed.isEmpty) return null;
     final direct = savedPresetById(trimmed);
     if (direct != null) return direct;
-    return savedPresetById('${kSavedPlayerLayoutPrefix}preset_$trimmed');
+    final mapped = savedPresetById('${kSavedPlayerLayoutPrefix}preset_$trimmed');
+    if (mapped != null) return mapped;
+    // If a removed legacy `saved:preset_*` ID is requested, fall back cleanly
+    // to `saved:preset_immersive`.
+    if (trimmed.startsWith('${kSavedPlayerLayoutPrefix}preset_')) {
+      return savedPresetById('saved:preset_immersive');
+    }
+    return null;
   }
 
   /// Returns the [WorkspaceStyleConfig] of the preset matching [activeLayoutId],
@@ -3129,6 +5648,55 @@ class WorkspaceLayoutNotifier extends Notifier<WorkspaceLayoutState> {
       }
     }
 
+    if (parsed.seededDefaultsVersion < 4) {
+      // Upgrading from v3 -> v4:
+      // Refresh upgraded non-boxy editorial built-in presets with layered
+      // overlap, bleed, spacing/radius tokens, and per-tile visualizer configs
+      // without touching user-created presets or unrelated defaults.
+      const v4EditorialIds = <String>{
+        'saved:preset_immersive',
+        'saved:preset_minimal',
+        'saved:preset_deck',
+        'saved:preset_lyrics_focus',
+        'saved:preset_audio_engineer',
+      };
+      final defaultsById = <String, SavedPlayerLayoutPreset>{
+        for (final preset in allDefaults) preset.id: preset,
+      };
+      for (var i = 0; i < merged.length; i++) {
+        final preset = merged[i];
+        if (!v4EditorialIds.contains(preset.id)) continue;
+        final fresh = defaultsById[preset.id];
+        if (fresh != null) {
+          merged[i] = fresh;
+        }
+      }
+    }
+
+    if (parsed.seededDefaultsVersion < 5) {
+      // Upgrading from v4 -> v5:
+      // Replace all pre-installed `saved:preset_*` presets with the redesigned
+      // v5 defaults, remove any obsolete `saved:preset_*` IDs no longer in the
+      // fresh defaults, and preserve all custom user-created presets untouched.
+      final defaultsById = <String, SavedPlayerLayoutPreset>{
+        for (final preset in allDefaults) preset.id: preset,
+      };
+      final nextMerged = <SavedPlayerLayoutPreset>[];
+      for (final preset in merged) {
+        if (preset.id.startsWith('${kSavedPlayerLayoutPrefix}preset_')) {
+          final fresh = defaultsById[preset.id];
+          if (fresh != null) {
+            nextMerged.add(fresh);
+          }
+        } else {
+          nextMerged.add(preset);
+        }
+      }
+      merged
+        ..clear()
+        ..addAll(nextMerged);
+    }
+
     return (
       parsed.withSavedPresets(
         merged,
@@ -3140,6 +5708,22 @@ class WorkspaceLayoutNotifier extends Notifier<WorkspaceLayoutState> {
     );
   }
 
+  void _fallbackActiveLayoutIfRemoved(WorkspaceLayoutState next) {
+    if (!ref.mounted) return;
+    try {
+      final active = ref.read(settingsProvider).expandedPlayerLayout;
+      if (active.startsWith('${kSavedPlayerLayoutPrefix}preset_') &&
+          next.savedPresetById(active) == null &&
+          next.savedPresetById('saved:preset_immersive') != null) {
+        ref
+            .read(settingsProvider.notifier)
+            .setExpandedPlayerLayout('saved:preset_immersive');
+      }
+    } catch (_) {
+      // Ignore if settingsProvider is unavailable in isolated unit tests.
+    }
+  }
+
   void _applySyncedJson(String raw) {
     if (!ref.mounted || raw.isEmpty) return;
     final parsed = decodeLayoutsByAspectJson(raw);
@@ -3147,6 +5731,7 @@ class WorkspaceLayoutNotifier extends Notifier<WorkspaceLayoutState> {
       final (next, didSeed) = _seedDefaultsIfNeeded(parsed);
       state = next;
       if (didSeed) {
+        _fallbackActiveLayoutIfRemoved(next);
         unawaited(_persist(next));
       }
     }
@@ -3175,6 +5760,7 @@ class WorkspaceLayoutNotifier extends Notifier<WorkspaceLayoutState> {
           final (next, didSeed) = _seedDefaultsIfNeeded(parsed);
           state = next;
           if (didSeed) {
+            _fallbackActiveLayoutIfRemoved(next);
             unawaited(_persist(next));
           }
           return;
@@ -3815,6 +6401,75 @@ class WorkspaceLayoutNotifier extends Notifier<WorkspaceLayoutState> {
           updatedBucket,
           loaded: true,
         )
+        .withSavedPresets(nextPresets, loaded: true);
+    state = next;
+    unawaited(_persist(next));
+  }
+
+  /// Updates whether [bucket] allows overlapping/layered tiles (and syncs to
+  /// [presetId] if provided).
+  void updateBucketAllowOverlap(
+    WorkspaceAspectBucket bucket,
+    bool allowOverlap, {
+    String? presetId,
+  }) {
+    final updatedBucket = state.layoutFor(bucket).copyWith(
+      allowOverlap: allowOverlap,
+    );
+    var nextPresets = state.savedPresets;
+    if (presetId != null) {
+      final idx = state.savedPresets.indexWhere((p) => p.id == presetId);
+      if (idx >= 0) {
+        final target = state.savedPresets[idx];
+        final updatedMap = Map<WorkspaceAspectBucket, WorkspaceBucketLayout>.of(
+          target.layoutsByBucket,
+        )..[bucket] = target.layoutFor(bucket).copyWith(allowOverlap: allowOverlap);
+        nextPresets = List<SavedPlayerLayoutPreset>.of(state.savedPresets);
+        nextPresets[idx] = target.copyWith(
+          layoutsByBucket:
+              Map<WorkspaceAspectBucket, WorkspaceBucketLayout>.unmodifiable(
+                updatedMap,
+              ),
+        );
+      }
+    }
+    _loadGeneration++;
+    final next = state
+        .withBucketLayout(bucket, updatedBucket, loaded: true)
+        .withSavedPresets(nextPresets, loaded: true);
+    state = next;
+    unawaited(_persist(next));
+  }
+
+  /// Updates the editor snap density (`1`..`4`) for [bucket] without moving or
+  /// rounding existing tiles (and syncs to [presetId] if provided).
+  void updateBucketGridScale(
+    WorkspaceAspectBucket bucket,
+    int gridScale, {
+    String? presetId,
+  }) {
+    final safeScale = gridScale.clamp(1, 4);
+    final updatedBucket = state.layoutFor(bucket).withGridScale(safeScale);
+    var nextPresets = state.savedPresets;
+    if (presetId != null) {
+      final idx = state.savedPresets.indexWhere((p) => p.id == presetId);
+      if (idx >= 0) {
+        final target = state.savedPresets[idx];
+        final updatedMap = Map<WorkspaceAspectBucket, WorkspaceBucketLayout>.of(
+          target.layoutsByBucket,
+        )..[bucket] = target.layoutFor(bucket).withGridScale(safeScale);
+        nextPresets = List<SavedPlayerLayoutPreset>.of(state.savedPresets);
+        nextPresets[idx] = target.copyWith(
+          layoutsByBucket:
+              Map<WorkspaceAspectBucket, WorkspaceBucketLayout>.unmodifiable(
+                updatedMap,
+              ),
+        );
+      }
+    }
+    _loadGeneration++;
+    final next = state
+        .withBucketLayout(bucket, updatedBucket, loaded: true)
         .withSavedPresets(nextPresets, loaded: true);
     state = next;
     unawaited(_persist(next));

@@ -166,13 +166,14 @@ class _ExpandedPlayerOverlayState extends ConsumerState<ExpandedPlayerOverlay> {
         ? _swappedLayoutStack.last
         : layoutCfg.layout;
     final isModularLayout = isModularPlayerLayout(effectiveLayoutId);
-    final modularBgMode = isModularLayout
+    final modularStyle = isModularLayout
         ? ref.watch(
             workspaceLayoutProvider.select(
-              (s) => s.activeStyleFor(effectiveLayoutId).bgMode,
+              (s) => s.activeStyleFor(effectiveLayoutId),
             ),
           )
-        : WorkspaceBgMode.theme;
+        : const WorkspaceStyleConfig();
+    final modularBgMode = modularStyle.bgMode;
     final usePlayerAmbience =
         !isModularLayout || modularBgMode == WorkspaceBgMode.theme;
     final isDockedSpecs = effectiveLayoutId == 'docked_specs';
@@ -198,8 +199,18 @@ class _ExpandedPlayerOverlayState extends ConsumerState<ExpandedPlayerOverlay> {
     final paletteAsync = ref.watch(playerAmbiencePaletteProvider);
     final palette =
         paletteAsync.asData?.value ?? AmbiencePalette(c.accent, c.elevated);
+    final resolvedHeaderTheme = isModularLayout
+        ? resolveWorkspaceTheme(
+            base: c,
+            style: modularStyle,
+            palette: paletteAsync.asData?.value,
+          )
+        : null;
+    final headerColors = resolvedHeaderTheme?.colors ?? c;
     final dynamicAccent =
-        paletteAsync.asData?.value?.controlsColor(c.isLight) ?? c.accent;
+        resolvedHeaderTheme?.colors.accent ??
+        paletteAsync.asData?.value?.controlsColor(c.isLight) ??
+        c.accent;
     final topology = DisplayTopology.of(context);
     final width = topology.screenSize.width;
     final isWide = width >= 720;
@@ -235,7 +246,7 @@ class _ExpandedPlayerOverlayState extends ConsumerState<ExpandedPlayerOverlay> {
     }
 
     Widget buildHeader({required bool compactDragTarget}) {
-      final headerContent = AnimatedOpacity(
+      Widget headerContent = AnimatedOpacity(
         opacity: chromeVisible ? 1.0 : 0.0,
         duration: const Duration(milliseconds: 420),
         child: IgnorePointer(
@@ -250,7 +261,7 @@ class _ExpandedPlayerOverlayState extends ConsumerState<ExpandedPlayerOverlay> {
                     width: 38,
                     height: 4,
                     decoration: BoxDecoration(
-                      color: c.text.withValues(alpha: 0.28),
+                      color: headerColors.text.withValues(alpha: 0.28),
                       borderRadius: BorderRadius.circular(999),
                     ),
                   ),
@@ -260,6 +271,8 @@ class _ExpandedPlayerOverlayState extends ConsumerState<ExpandedPlayerOverlay> {
                 fullscreen: fullscreen,
                 customTitleBar: customTitleBar,
                 isWide: isWide && !topology.isTabletopMode,
+                showRightPanelToggle:
+                    isWide && !topology.isTabletopMode && !isModularLayout,
                 compactSection:
                     (isModularLayout || isDockedSpecs || topology.isBookMode)
                     ? null
@@ -309,6 +322,12 @@ class _ExpandedPlayerOverlayState extends ConsumerState<ExpandedPlayerOverlay> {
           ),
         ),
       );
+      if (resolvedHeaderTheme != null) {
+        headerContent = Theme(
+          data: Theme.of(context).copyWith(extensions: [headerColors]),
+          child: headerContent,
+        );
+      }
       if (customTitleBar) {
         return headerContent;
       }
@@ -599,6 +618,7 @@ class _PlayerHeader extends ConsumerWidget {
     required this.fullscreen,
     this.customTitleBar = false,
     required this.isWide,
+    this.showRightPanelToggle = true,
     required this.compactSection,
     required this.showRightPanel,
     required this.showLyricsOptions,
@@ -621,6 +641,7 @@ class _PlayerHeader extends ConsumerWidget {
   final bool fullscreen;
   final bool customTitleBar;
   final bool isWide;
+  final bool showRightPanelToggle;
   final int? compactSection;
   final bool showRightPanel;
   final bool showLyricsOptions;
@@ -665,6 +686,7 @@ class _PlayerHeader extends ConsumerWidget {
           ),
         );
 
+    final s = AppScale.of(context);
     final isNarrowHeader =
         !isWide &&
         MediaQuery.sizeOf(context).width < (customTitleBar ? 560 : 480);
@@ -686,7 +708,7 @@ class _PlayerHeader extends ConsumerWidget {
         padding: EdgeInsets.zero,
         icon: Icon(
           LucideIcons.ellipsisVertical,
-          size: 18,
+          size: 18 * s,
           color: c.text.withValues(alpha: 0.85),
         ),
         onSelected: (value) {
@@ -755,7 +777,7 @@ class _PlayerHeader extends ConsumerWidget {
     return DesktopWindowDragArea(
       enabled: customTitleBar,
       child: SizedBox(
-        height: 64,
+        height: (64 * s).roundToDouble(),
         child: Padding(
           padding: EdgeInsets.fromLTRB(
             AppTokens.spaceMd,
@@ -774,13 +796,13 @@ class _PlayerHeader extends ConsumerWidget {
                     onPressed: onCollapse,
                     icon: Icon(
                       LucideIcons.chevronLeft,
-                      size: 22,
+                      size: 22 * s,
                       color: c.text,
                     ),
                   ),
                   CoverArtView(
                     coverIdOrUrl: trackCoverId(track),
-                    size: 38,
+                    size: (38 * s).roundToDouble(),
                     radius: 7,
                   ),
                   const SizedBox(width: 10),
@@ -794,7 +816,7 @@ class _PlayerHeader extends ConsumerWidget {
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
                           style: TextStyle(
-                            fontSize: 13.5,
+                            fontSize: 13.5 * s,
                             fontWeight: FontWeight.w700,
                             color: c.text,
                           ),
@@ -805,7 +827,7 @@ class _PlayerHeader extends ConsumerWidget {
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
                             style: TextStyle(
-                              fontSize: 11.5,
+                              fontSize: 11.5 * s,
                               color: c.text.withValues(alpha: 0.72),
                             ),
                           ),
@@ -824,7 +846,7 @@ class _PlayerHeader extends ConsumerWidget {
                       playing
                           ? Icons.pause_rounded
                           : Icons.play_arrow_rounded,
-                      size: 22,
+                      size: 22 * s,
                       color: c.text,
                     ),
                   ),
@@ -838,7 +860,7 @@ class _PlayerHeader extends ConsumerWidget {
                       onPressed: onOpenLyricsOptions,
                       icon: Icon(
                         LucideIcons.clock,
-                        size: 18,
+                        size: 18 * s,
                         color: offsetActive
                             ? dynamicAccent
                             : c.text.withValues(alpha: 0.8),
@@ -855,7 +877,7 @@ class _PlayerHeader extends ConsumerWidget {
                         onPressed: onReturnToPrimaryLayout,
                         icon: Icon(
                           LucideIcons.undo2,
-                          size: 18,
+                          size: 18 * s,
                           color: dynamicAccent,
                         ),
                       ),
@@ -872,7 +894,7 @@ class _PlayerHeader extends ConsumerWidget {
                       onPressed: onOpenQuality,
                       icon: Icon(
                         LucideIcons.audioLines,
-                        size: 18,
+                        size: 18 * s,
                         color: c.text.withValues(alpha: 0.8),
                       ),
                     ),
@@ -883,7 +905,7 @@ class _PlayerHeader extends ConsumerWidget {
                 ],
               )
             : ConstrainedBox(
-                constraints: const BoxConstraints(minHeight: 40),
+                constraints: BoxConstraints(minHeight: 40 * s),
                 child: NavigationToolbar(
                   centerMiddle: true,
                   middleSpacing: 8,
@@ -895,7 +917,7 @@ class _PlayerHeader extends ConsumerWidget {
                     onPressed: onCollapse,
                     icon: Icon(
                       LucideIcons.chevronDown,
-                      size: 22,
+                      size: 22 * s,
                       color: c.text,
                     ),
                   ),
@@ -917,7 +939,7 @@ class _PlayerHeader extends ConsumerWidget {
                         overflow: TextOverflow.ellipsis,
                         textAlign: TextAlign.center,
                         style: TextStyle(
-                          fontSize: 10.5,
+                          fontSize: 10.5 * s,
                           fontWeight: FontWeight.w700,
                           letterSpacing: 1.4,
                           color: isCastConnected
@@ -939,7 +961,7 @@ class _PlayerHeader extends ConsumerWidget {
                           onPressed: onOpenLyricsOptions,
                           icon: Icon(
                             LucideIcons.clock,
-                            size: 18,
+                            size: 18 * s,
                             color: offsetActive
                                 ? dynamicAccent
                                 : c.text.withValues(alpha: 0.8),
@@ -955,7 +977,7 @@ class _PlayerHeader extends ConsumerWidget {
                             onPressed: onReturnToPrimaryLayout,
                             icon: Icon(
                               LucideIcons.undo2,
-                              size: 18,
+                              size: 18 * s,
                               color: dynamicAccent,
                             ),
                           ),
@@ -995,7 +1017,7 @@ class _PlayerHeader extends ConsumerWidget {
                               isRemoteControlling
                                   ? LucideIcons.monitorSpeaker
                                   : LucideIcons.users,
-                              size: 18,
+                              size: 18 * s,
                               color: sessionHighlightActive
                                   ? dynamicAccent
                                   : c.text.withValues(alpha: 0.8),
@@ -1009,25 +1031,28 @@ class _PlayerHeader extends ConsumerWidget {
                           onPressed: onOpenQuality,
                           icon: Icon(
                             LucideIcons.audioLines,
-                            size: 18,
+                            size: 18 * s,
                             color: c.text.withValues(alpha: 0.8),
                           ),
                         ),
                       ],
                       if (isWide) ...[
-                        IconButton(
-                          tooltip: showRightPanel
-                              ? 'Hide right panel'
-                              : 'Show right panel',
-                          onPressed: onToggleRightPanel,
-                          icon: Icon(
-                            showRightPanel
-                                ? LucideIcons.panelRightClose
-                                : LucideIcons.panelRightOpen,
-                            size: 18,
-                            color: showRightPanel ? c.text : dynamicAccent,
+                        if (showRightPanelToggle)
+                          IconButton(
+                            tooltip: showRightPanel
+                                ? 'Hide right panel'
+                                : 'Show right panel',
+                            onPressed: onToggleRightPanel,
+                            icon: Icon(
+                              showRightPanel
+                                  ? LucideIcons.panelRightClose
+                                  : LucideIcons.panelRightOpen,
+                              size: 18 * s,
+                              color: showRightPanel
+                                  ? dynamicAccent
+                                  : c.text.withValues(alpha: 0.8),
+                            ),
                           ),
-                        ),
                         IconButton(
                           tooltip: fullscreen
                               ? 'Exit fullscreen (F)'
@@ -1037,8 +1062,10 @@ class _PlayerHeader extends ConsumerWidget {
                             fullscreen
                                 ? LucideIcons.minimize2
                                 : LucideIcons.maximize2,
-                            size: 18,
-                            color: c.text,
+                            size: 18 * s,
+                            color: fullscreen
+                                ? dynamicAccent
+                                : c.text.withValues(alpha: 0.8),
                           ),
                         ),
                       ],
@@ -1111,6 +1138,7 @@ class _WideSplitBody extends ConsumerWidget {
       ),
       child: LayoutBuilder(
         builder: (context, outerBox) {
+          final s = AppScale.of(context);
           final gap = fullscreen ? 32.0 : 28.0;
           const minLeftWidth = 280.0;
           final maxPanelWidth = math.max(
@@ -1120,7 +1148,7 @@ class _WideSplitBody extends ConsumerWidget {
           final canShowSidePanel =
               effectiveShowRightPanel && maxPanelWidth >= 260.0;
           final baseLeftWidth = (outerBox.maxWidth * (fullscreen ? 0.34 : 0.36))
-              .clamp(minLeftWidth, 560.0);
+              .clamp(minLeftWidth, 560.0 * s);
           final targetPanelWidth = (outerBox.maxWidth - baseLeftWidth - gap)
               .clamp(260.0, math.max(260.0, maxPanelWidth))
               .toDouble();
@@ -1140,10 +1168,10 @@ class _WideSplitBody extends ConsumerWidget {
               Expanded(
                 child: LayoutBuilder(
                   builder: (context, box) {
-                    final maxCover = fullscreen ? 580.0 : 500.0;
+                    final maxCover = (fullscreen ? 580.0 : 500.0) * s;
                     final controlsWidth = math.min(
                       box.maxWidth * 0.92,
-                      fullscreen ? 560.0 : 500.0,
+                      (fullscreen ? 560.0 : 500.0) * s,
                     );
                     return Center(
                       child: Column(
@@ -2075,6 +2103,7 @@ class _InlineTransportControls extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final c = context.colors;
+    final s = AppScale.of(context);
     final onDynAccent =
         ThemeData.estimateBrightnessForColor(dynamicAccent) == Brightness.dark
             ? Colors.white
@@ -2114,7 +2143,7 @@ class _InlineTransportControls extends ConsumerWidget {
                       },
                       icon: Icon(
                         LucideIcons.shuffle,
-                        size: 21,
+                        size: 21 * s,
                         color: shuffled
                             ? dynamicAccent
                             : c.text.withValues(alpha: 0.76),
@@ -2126,7 +2155,11 @@ class _InlineTransportControls extends ConsumerWidget {
                         AppHaptics.light();
                         unawaited(ctrl.previous());
                       },
-                      icon: Icon(LucideIcons.skipBack, size: 25, color: c.text),
+                      icon: Icon(
+                        LucideIcons.skipBack,
+                        size: 25 * s,
+                        color: c.text,
+                      ),
                     ),
                     Semantics(
                       label: playing ? 'Pause' : 'Play',
@@ -2144,12 +2177,12 @@ class _InlineTransportControls extends ConsumerWidget {
                             foregroundColor: onDynAccent,
                             shape: const CircleBorder(),
                             padding: EdgeInsets.zero,
-                            minimumSize: const Size(62, 62),
+                            minimumSize: Size(62 * s, 62 * s),
                           ),
                           child: buffering
                               ? SizedBox(
-                                  width: 22,
-                                  height: 22,
+                                  width: 22 * s,
+                                  height: 22 * s,
                                   child: CircularProgressIndicator(
                                     strokeWidth: 2.5,
                                     color: onDynAccent,
@@ -2159,7 +2192,7 @@ class _InlineTransportControls extends ConsumerWidget {
                                   playing
                                       ? Icons.pause_rounded
                                       : Icons.play_arrow_rounded,
-                                  size: 32,
+                                  size: 32 * s,
                                 ),
                         ),
                       ),
@@ -2174,7 +2207,7 @@ class _InlineTransportControls extends ConsumerWidget {
                           : null,
                       icon: Icon(
                         LucideIcons.skipForward,
-                        size: 25,
+                        size: 25 * s,
                         color: hasNext
                             ? c.text
                             : c.text.withValues(alpha: 0.36),
@@ -2190,7 +2223,7 @@ class _InlineTransportControls extends ConsumerWidget {
                         repeatMode == RepeatMode.one
                             ? LucideIcons.repeat1
                             : LucideIcons.repeat,
-                        size: 21,
+                        size: 21 * s,
                         color: repeatMode != RepeatMode.off
                             ? dynamicAccent
                             : c.text.withValues(alpha: 0.76),
@@ -2204,7 +2237,7 @@ class _InlineTransportControls extends ConsumerWidget {
                     children: [
                       Icon(
                         volume == 0 ? LucideIcons.volumeX : LucideIcons.volume2,
-                        size: 16,
+                        size: 16 * s,
                         color: c.text.withValues(alpha: 0.76),
                       ),
                       Expanded(
@@ -2524,14 +2557,15 @@ class _ExpandedSeekSectionState extends ConsumerState<_ExpandedSeekSection> {
     );
     final bufSecs = (buffer.inMilliseconds / 1000.0).clamp(0.0, maxSecs);
 
+    final s = AppScale.of(context);
     return Column(
       mainAxisSize: MainAxisSize.min,
       children: [
         SliderTheme(
           data: SliderThemeData(
-            trackHeight: 4,
-            thumbShape: const RoundSliderThumbShape(enabledThumbRadius: 6),
-            overlayShape: const RoundSliderOverlayShape(overlayRadius: 12),
+            trackHeight: 4 * s,
+            thumbShape: RoundSliderThumbShape(enabledThumbRadius: 6 * s),
+            overlayShape: RoundSliderOverlayShape(overlayRadius: 12 * s),
             activeTrackColor: dynAccent,
             secondaryActiveTrackColor: dynAccent.withValues(alpha: 0.44),
             inactiveTrackColor: dynAccent.withValues(alpha: 0.20),
@@ -2573,7 +2607,7 @@ class _ExpandedSeekSectionState extends ConsumerState<_ExpandedSeekSection> {
                 Duration(milliseconds: (posSecs * 1000).round()),
               ),
               style: TextStyle(
-                fontSize: 11.5,
+                fontSize: 11.5 * s,
                 color: c.text.withValues(alpha: 0.78),
                 fontFeatures: const [FontFeature.tabularFigures()],
               ),
@@ -2581,14 +2615,14 @@ class _ExpandedSeekSectionState extends ConsumerState<_ExpandedSeekSection> {
             if (retryAttempt > 0)
               Text(
                 'Retrying ($retryAttempt/3)…',
-                style: TextStyle(fontSize: 11, color: c.warn),
+                style: TextStyle(fontSize: 11 * s, color: c.warn),
               )
             else if (!showAudioSpecs)
               QualityChip(dense: true, accentColor: dynAccent),
             Text(
               formatPlayerDuration(Duration(seconds: durSecs.round())),
               style: TextStyle(
-                fontSize: 11.5,
+                fontSize: 11.5 * s,
                 color: c.text.withValues(alpha: 0.78),
                 fontFeatures: const [FontFeature.tabularFigures()],
               ),
@@ -4220,6 +4254,10 @@ class _DockedBottomTransportBar extends ConsumerWidget {
       ),
     );
     final ctrl = ref.read(playbackControllerProvider);
+    final s = AppScale.of(context);
+    final iconDensity = s >= 1.15
+        ? VisualDensity.standard
+        : VisualDensity.compact;
     final tightCompact = !isWide && MediaQuery.sizeOf(context).width < 420;
 
     final transportButtons = Row(
@@ -4227,28 +4265,28 @@ class _DockedBottomTransportBar extends ConsumerWidget {
       children: [
         IconButton(
           tooltip: shuffled ? 'Shuffle on' : 'Shuffle off',
-          visualDensity: VisualDensity.compact,
+          visualDensity: iconDensity,
           onPressed: () {
             AppHaptics.selection();
             unawaited(ctrl.toggleShuffle());
           },
           icon: Icon(
             LucideIcons.shuffle,
-            size: 19,
+            size: 19 * s,
             color: shuffled ? dynamicAccent : c.text.withValues(alpha: 0.76),
           ),
         ),
-        if (!tightCompact) const SizedBox(width: 4),
+        if (!tightCompact) SizedBox(width: 4 * s),
         IconButton(
           tooltip: 'Previous',
-          visualDensity: VisualDensity.compact,
+          visualDensity: iconDensity,
           onPressed: () {
             AppHaptics.light();
             unawaited(ctrl.previous());
           },
-          icon: Icon(LucideIcons.skipBack, size: 22, color: c.text),
+          icon: Icon(LucideIcons.skipBack, size: 22 * s, color: c.text),
         ),
-        SizedBox(width: tightCompact ? 2 : 6),
+        SizedBox(width: tightCompact ? 2 : 6 * s),
         Semantics(
           label: playing ? 'Pause' : 'Play',
           button: true,
@@ -4265,12 +4303,12 @@ class _DockedBottomTransportBar extends ConsumerWidget {
                 foregroundColor: onDynAccent,
                 shape: const CircleBorder(),
                 padding: EdgeInsets.zero,
-                minimumSize: const Size(48, 48),
+                minimumSize: Size(48 * s, 48 * s),
               ),
               child: buffering
                   ? SizedBox(
-                      width: 18,
-                      height: 18,
+                      width: 18 * s,
+                      height: 18 * s,
                       child: CircularProgressIndicator(
                         strokeWidth: 2.2,
                         color: onDynAccent,
@@ -4278,15 +4316,15 @@ class _DockedBottomTransportBar extends ConsumerWidget {
                     )
                   : Icon(
                       playing ? Icons.pause_rounded : Icons.play_arrow_rounded,
-                      size: 26,
+                      size: 26 * s,
                     ),
             ),
           ),
         ),
-        SizedBox(width: tightCompact ? 2 : 6),
+        SizedBox(width: tightCompact ? 2 : 6 * s),
         IconButton(
           tooltip: 'Next',
-          visualDensity: VisualDensity.compact,
+          visualDensity: iconDensity,
           onPressed: hasNext
               ? () {
                   AppHaptics.light();
@@ -4295,14 +4333,14 @@ class _DockedBottomTransportBar extends ConsumerWidget {
               : null,
           icon: Icon(
             LucideIcons.skipForward,
-            size: 22,
+            size: 22 * s,
             color: hasNext ? c.text : c.text.withValues(alpha: 0.36),
           ),
         ),
-        if (!tightCompact) const SizedBox(width: 4),
+        if (!tightCompact) SizedBox(width: 4 * s),
         IconButton(
           tooltip: repeatMode.label,
-          visualDensity: VisualDensity.compact,
+          visualDensity: iconDensity,
           onPressed: () {
             AppHaptics.selection();
             unawaited(ctrl.cycleRepeatMode());
@@ -4311,7 +4349,7 @@ class _DockedBottomTransportBar extends ConsumerWidget {
             repeatMode == RepeatMode.one
                 ? LucideIcons.repeat1
                 : LucideIcons.repeat,
-            size: 19,
+            size: 19 * s,
             color: repeatMode != RepeatMode.off
                 ? dynamicAccent
                 : c.text.withValues(alpha: 0.76),
@@ -4355,10 +4393,10 @@ class _DockedBottomTransportBar extends ConsumerWidget {
                         children: [
                           CoverArtView(
                             coverIdOrUrl: trackCoverId(track),
-                            size: 38,
+                            size: (38 * s).roundToDouble(),
                             radius: 7,
                           ),
-                          const SizedBox(width: 10),
+                          SizedBox(width: 10 * s),
                           Expanded(
                             child: Column(
                               crossAxisAlignment: CrossAxisAlignment.start,
@@ -4369,7 +4407,7 @@ class _DockedBottomTransportBar extends ConsumerWidget {
                                   maxLines: 1,
                                   overflow: TextOverflow.ellipsis,
                                   style: TextStyle(
-                                    fontSize: 13,
+                                    fontSize: 13 * s,
                                     fontWeight: FontWeight.w700,
                                     color: c.text,
                                   ),
@@ -4380,7 +4418,7 @@ class _DockedBottomTransportBar extends ConsumerWidget {
                                     maxLines: 1,
                                     overflow: TextOverflow.ellipsis,
                                     style: TextStyle(
-                                      fontSize: 11.5,
+                                      fontSize: 11.5 * s,
                                       color: c.text.withValues(alpha: 0.70),
                                     ),
                                   ),
@@ -4400,14 +4438,14 @@ class _DockedBottomTransportBar extends ConsumerWidget {
                           )) ...[
                             IconButton(
                               tooltip: 'Listening session',
-                              visualDensity: VisualDensity.compact,
+                              visualDensity: iconDensity,
                               onPressed: () {
                                 AppHaptics.light();
                                 unawaited(showSessionsSheet(context, ref));
                               },
                               icon: Icon(
                                 LucideIcons.monitorSpeaker,
-                                size: 18,
+                                size: 18 * s,
                                 color: ref.watch(
                                   sharedSessionProvider.select(
                                     (s) => s.isHighlightActive,
@@ -4422,14 +4460,14 @@ class _DockedBottomTransportBar extends ConsumerWidget {
                           if (castInfo.supported) ...[
                             IconButton(
                               tooltip: 'Cast',
-                              visualDensity: VisualDensity.compact,
+                              visualDensity: iconDensity,
                               onPressed: () {
                                 AppHaptics.light();
                                 unawaited(showCastSheet(context, ref));
                               },
                               icon: Icon(
                                 LucideIcons.cast,
-                                size: 18,
+                                size: 18 * s,
                                 color: castInfo.active
                                     ? dynamicAccent
                                     : c.text.withValues(alpha: 0.76),
@@ -4441,12 +4479,12 @@ class _DockedBottomTransportBar extends ConsumerWidget {
                             volume == 0
                                 ? LucideIcons.volumeX
                                 : LucideIcons.volume2,
-                            size: 16,
+                            size: 16 * s,
                             color: c.text.withValues(alpha: 0.76),
                           ),
                           Flexible(
                             child: ConstrainedBox(
-                              constraints: const BoxConstraints(maxWidth: 120),
+                              constraints: BoxConstraints(maxWidth: 120 * s),
                               child: SliderTheme(
                                 data: SliderTheme.of(context).copyWith(
                                   activeTrackColor: dynamicAccent,
@@ -4486,14 +4524,14 @@ class _DockedBottomTransportBar extends ConsumerWidget {
                           alignment: Alignment.centerRight,
                           child: IconButton(
                             tooltip: 'Cast',
-                            visualDensity: VisualDensity.compact,
+                            visualDensity: iconDensity,
                             onPressed: () {
                               AppHaptics.light();
                               unawaited(showCastSheet(context, ref));
                             },
                             icon: Icon(
                               LucideIcons.cast,
-                              size: 19,
+                              size: 19 * s,
                               color: castInfo.active
                                   ? dynamicAccent
                                   : c.text.withValues(alpha: 0.76),
@@ -4547,6 +4585,7 @@ class _SpeedPillButton extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final c = context.colors;
+    final s = AppScale.of(context);
     final isCustom = !lockedBySession && (speed - 1.0).abs() > 0.01;
     return Tooltip(
       message: lockedBySession
@@ -4571,27 +4610,27 @@ class _SpeedPillButton extends StatelessWidget {
             onTap();
           },
           child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+            padding: EdgeInsets.symmetric(horizontal: 8 * s, vertical: 4 * s),
             child: Row(
               mainAxisSize: MainAxisSize.min,
               children: [
                 if (lockedBySession) ...[
                   Icon(
                     LucideIcons.lock,
-                    size: 11,
+                    size: 11 * s,
                     color: c.text.withValues(alpha: 0.65),
                   ),
-                  const SizedBox(width: 4),
+                  SizedBox(width: 4 * s),
                 ],
                 Text(
                   formatPlaybackSpeed(speed),
                   style: TextStyle(
-                    fontSize: 11.5,
+                    fontSize: 11.5 * s,
                     fontWeight: FontWeight.w700,
                     color: isCustom
                         ? accentColor
                         : c.text.withValues(
-                            alpha: lockedBySession ? 0.65 : 0.85,
+                            alpha: lockedBySession ? 0.65 : 0.8,
                           ),
                     fontFeatures: const [FontFeature.tabularFigures()],
                   ),
@@ -4621,6 +4660,7 @@ class _SleepTimerButton extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final c = context.colors;
+    final s = AppScale.of(context);
     if (!isActive) {
       return IconButton(
         tooltip: 'Sleep timer & playback speed',
@@ -4641,7 +4681,7 @@ class _SleepTimerButton extends StatelessWidget {
         },
         icon: Icon(
           LucideIcons.moon,
-          size: 19,
+          size: 19 * s,
           color: c.text.withValues(alpha: 0.8),
         ),
       );

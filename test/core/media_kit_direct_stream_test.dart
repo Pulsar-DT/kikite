@@ -298,10 +298,22 @@ void main() {
       expect(props['audio-display'], 'no');
       expect(props['gapless-audio'], 'yes');
       expect(props['prefetch-playlist'], 'yes');
+      expect(props['curl-enabled'], 'no');
       expect(
         props['stream-lavf-o'],
+        'multiple_requests=0,icy=0,'
         'reconnect=1,reconnect_streamed=1,reconnect_on_network_error=1,'
         'reconnect_delay_max=3,reconnect_max_retries=3,rw_timeout=10000000',
+      );
+
+      final nonLinuxProps = MediaKitPlayerService.buildNetworkProperties(
+        gaplessEnabled: true,
+        isLinux: false,
+      );
+      expect(nonLinuxProps.containsKey('curl-enabled'), isFalse);
+      expect(
+        nonLinuxProps['stream-lavf-o'],
+        startsWith('multiple_requests=0,icy=0,'),
       );
     });
 
@@ -376,6 +388,13 @@ void main() {
       );
       fakePlayer._stream.logCtrl.add(
         const PlayerLog(
+          prefix: 'media_kit',
+          level: 'error',
+          text: 'property not found _setProperty(curl-enabled, no)',
+        ),
+      );
+      fakePlayer._stream.logCtrl.add(
+        const PlayerLog(
           prefix: 'demux',
           level: 'fatal',
           text: 'FLAC header corrupt',
@@ -391,6 +410,10 @@ void main() {
       expect(
         logger.errorMessages,
         contains('[media_kit] mpv[fatal](demux): FLAC header corrupt'),
+      );
+      expect(
+        logger.errorMessages.any((m) => m.contains('curl-enabled')),
+        isFalse,
       );
       expect(
         logger.errorMessages.any((m) => m.contains('opening stream')),

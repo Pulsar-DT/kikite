@@ -31,72 +31,110 @@
 
 ## Showcase
 
+### Modular Now Playing Layouts (Desktop & Landscape)
+
+<p align="center">
+  <img src="docs/images/layout-spectrum.png" alt="Kikite Spectrum Player Layout with Overlapping Full-Bleed Visualizer and Synced Lyrics" width="100%" />
+  <sub><strong><code>Spectrum</code> — Overlapping Full-Bleed Visualizer &amp; Synced Lyrics</strong> · Full-bleed bars with reflection layered cleanly behind transport controls (<code>allowOverlap</code> + <code>zIndex</code>) alongside real-time synced lyrics.</sub>
+</p>
+
+<p align="center">
+  <img src="docs/images/layout-console.png" alt="Kikite Console Player Layout with LED Heat Visualizer, 10-Band EQ, Audio Specs, and Queue" width="100%" />
+  <sub><strong><code>Console</code> — Studio Workstation</strong> · AudioMotion-inspired heat-gradient LED spectrum analyzer, live 10-band parametric EQ, codec/bitrate/ReplayGain Audio Specs, and docked Queue.</sub>
+</p>
+
+<details>
+  <summary><strong>More Built-In Desktop Player Layouts (<code>Lumina</code>, <code>Hi-Res</code> &amp; <code>Wave</code>)</strong></summary>
+  <br />
+  <p align="center">
+    <img src="docs/images/layout-lumina.png" alt="Kikite Lumina Borderless Ambient Player Layout" width="100%" />
+    <sub><strong><code>Lumina</code> — Borderless Ambient Lyrics</strong> · Dynamic cover-art ambience with distraction-free synced lyrics and one-tap <code>_Queue</code> sub-layout switch.</sub>
+  </p>
+  <br />
+  <p align="center">
+    <img src="docs/images/layout-hires.png" alt="Kikite Hi-Res Player Layout with Codec Badges, Line Visualizer, and Queue" width="100%" />
+    <sub><strong><code>Hi-Res</code> — Audiophile Focus</strong> · Codec, bitrate, quality profile &amp; ReplayGain badges paired with a smooth line visualizer, queue, and bottom transport bar.</sub>
+  </p>
+  <br />
+  <p align="center">
+    <img src="docs/images/layout-wave.png" alt="Kikite Wave Player Layout with Full-Bleed Area Waveform Visualizer" width="100%" />
+    <sub><strong><code>Wave</code> — Minimal Area Waveform</strong> · Centered artwork over a full-bleed layered area spectrum with composable <code>_Lyrics</code> &amp; <code>_Queue</code> pills.</sub>
+  </p>
+</details>
+
+### Mobile & Portrait Layouts
+
 <table>
   <tr>
-    <td width="50%">
-      <img src="docs/images/player-layouts.jpg" alt="Built-in Player Layout Presets across Desktop & Mobile" width="100%" />
-      <p align="center"><sub><strong>Built-In Player Layout Presets</strong> — Switch seamlessly between <code>Streamline</code>, <code>Pocket</code>, <code>Deck</code>, <code>Immersive</code>, <code>Studio</code>, and more — each tailored for <code>9:16</code>, <code>1:1</code>, <code>16:9</code>, and <code>21:9</code> displays with a pull-out Up Next queue drawer.</sub></p>
+    <td width="33%" align="center">
+      <img src="docs/images/layout-aura-portrait.png" alt="Kikite Aura Mobile Portrait Layout" width="100%" />
+      <sub><strong><code>Aura</code></strong> · Clean portrait art, codec badges &amp; sub-layout pills</sub>
     </td>
-    <td width="50%">
-      <img src="docs/images/layout-editor.jpg" alt="Visual Player Layout Editor in Settings" width="100%" />
-      <p align="center"><sub><strong>Visual Player Layout Editor</strong> — Customize tiles, per-tile colors &amp; styles, composable Layout Switch &amp; Back buttons, <code>_</code>-prefixed sub-layouts, named CRUD presets synced to your account, and cycle-safe Base64 clipboard sharing.</sub></p>
+    <td width="33%" align="center">
+      <img src="docs/images/layout-prism-portrait.png" alt="Kikite Prism Mobile Portrait Layout" width="100%" />
+      <sub><strong><code>Prism</code></strong> · Title-overlaid art &amp; mirrored spectrum visualizer</sub>
     </td>
-  </tr>
-  <tr>
-    <td width="50%">
-      <img src="docs/images/modular-sessions.jpg" alt="Federated Listen-Along Sessions & Live Synced Queue" width="100%" />
-      <p align="center"><sub><strong>Federated Listen-Along Sessions</strong> — Real-time multi-device &amp; cross-server listen-along sessions with NTP clock offset estimation, adaptive RTT-scheduled playback, synced queues, and Discord Join invites.</sub></p>
-    </td>
-    <td width="50%">
-      <img src="docs/images/lyrics-editor.jpg" alt="Synced Lyrics Editor & Enhanced Now Playing" width="100%" />
-      <p align="center"><sub><strong>Synced Lyrics Editor &amp; Now Playing</strong> — Built-in Plain, Line-Synced, and Word-Synced lyrics editor with timing offset controls, sync-kind badge, inline two-tap Re-fetch, and low-latency FFT spectrum visualizer.</sub></p>
-    </td>
-  </tr>
-  <tr>
-    <td width="50%">
-      <img src="docs/images/player-lyrics.jpg" alt="Expanded Now Playing, Real FFT Visualizer & Synced Lyrics" width="100%" />
-      <p align="center"><sub><strong>Expanded Now Playing</strong> — Dynamic cover-art ambience, real-time FFT spectrum visualizer across all platforms, ReplayGain, sleep timer, playback speed, and word-level synced lyrics.</sub></p>
-    </td>
-    <td width="50%">
-      <img src="docs/images/mobile-auto.jpg" alt="Kikite Mobile, Android Auto & Apple CarPlay" width="100%" />
-      <p align="center"><sub><strong>Mobile &amp; Automotive</strong> — Native iOS &amp; Android experience with offline downloads, Chromecast, Android Auto, Apple CarPlay, and Siri voice playback.</sub></p>
-    </td>
-  </tr>
-  <tr>
-    <td width="50%">
-      <img src="docs/images/themes-editorial.jpg" alt="8 Multi-Tone Curated Themes & Foldable Book Mode" width="100%" />
-      <p align="center"><sub><strong>8 Multi-Tone Themes &amp; Foldables</strong> — Curated palettes (Dark, Light, AMOLED, Midnight, Nordic, Espresso, Sakura, Forest) with per-user synced preferences plus Book &amp; Tabletop foldable layouts.</sub></p>
-    </td>
-    <td width="50%">
-      <img src="docs/images/tagger-uploads.jpg" alt="Streaming Folder Uploads & Native Onzoku Beets Tagger" width="100%" />
-      <p align="center"><sub><strong>Streaming Uploads &amp; Native Server Admin</strong> — Stream folders &amp; archives with live progress, plus manage Onzoku's Sonic Analyzer, runtime settings, and Visual Beets Tagger directly inside Kikite.</sub></p>
+    <td width="33%" align="center">
+      <img src="docs/images/layout-spectrum-portrait.png" alt="Kikite Spectrum Mobile Portrait Layout" width="100%" />
+      <sub><strong><code>Spectrum</code></strong> · Overlapping full-bleed bars with bottom reflection</sub>
     </td>
   </tr>
 </table>
+
+### Platform & Power Features
+
+<p align="center">
+  <img src="docs/images/modular-sessions.jpg" alt="Federated Listen-Along Sessions & Live Synced Queue" width="100%" />
+  <sub><strong>Federated Listen-Along Sessions</strong> — Real-time multi-device &amp; cross-server listen-along sessions with NTP clock offset estimation, adaptive RTT-scheduled playback, synced queues, and Discord Join invites.</sub>
+</p>
+
+<p align="center">
+  <img src="docs/images/lyrics-editor.jpg" alt="Synced Lyrics Editor & Enhanced Now Playing" width="100%" />
+  <sub><strong>Synced Lyrics Editor</strong> — Built-in Plain, Line-Synced, and Word-Synced lyrics editor with per-track timing offsets, sync-kind badges, and inline two-tap Re-fetch.</sub>
+</p>
+
+<details>
+  <summary><strong>More Feature Showcases (Mobile &amp; Automotive, Themes &amp; Foldables, Uploads &amp; Server Admin)</strong></summary>
+  <br />
+  <p align="center">
+    <img src="docs/images/mobile-auto.jpg" alt="Kikite Mobile, Android Auto & Apple CarPlay" width="100%" />
+    <sub><strong>Mobile &amp; Automotive</strong> — Native iOS &amp; Android experience with offline downloads, Chromecast, Android Auto, Apple CarPlay, and Siri voice playback.</sub>
+  </p>
+  <br />
+  <p align="center">
+    <img src="docs/images/themes-editorial.jpg" alt="8 Multi-Tone Curated Themes & Foldable Book Mode" width="100%" />
+    <sub><strong>8 Multi-Tone Themes &amp; Foldables</strong> — Curated palettes (Dark, Light, AMOLED, Midnight, Nordic, Espresso, Sakura, Forest) with per-user synced preferences plus Book &amp; Tabletop foldable layouts.</sub>
+  </p>
+  <br />
+  <p align="center">
+    <img src="docs/images/tagger-uploads.jpg" alt="Streaming Folder Uploads & Native Onzoku Beets Tagger" width="100%" />
+    <sub><strong>Streaming Uploads, In-App Tag Editor &amp; Server Admin</strong> — Stream folders &amp; archives with live progress, edit track/album/artist tags in-app, and manage Onzoku's Sonic Analyzer, MusicBrainz enrichment, and Visual Beets Tagger.</sub>
+  </p>
+</details>
 
 ---
 
 ## Features
 
-### Audio & Playback
-- **Cross-Platform Playback Engines** — `media_kit` on Desktop & Web; `just_audio` + `audio_service` on Android & iOS with background playback, lock-screen controls, and next-track preloading.
+### Audio, Caching & Playback
+- **Cross-Platform Playback Engines** — `media_kit` on Desktop & Web; `just_audio` + `audio_service` on Android & iOS with background playback, lock-screen controls, and hardened gapless/crossfade transitions.
+- **Fast Pre-Caching & Instant Skips** — 500 MiB LRU audio stream cache with next-2-tracks prefetch & live cache upgrade, 500 MiB cover art disk cache with cross-bucket reuse, upcoming lyrics pre-loading, and an L2 SQLite server cache for instant library browsing and zero-stutter skips.
+- **AudioMotion-Inspired Real-Time Visualizer** — True low-latency FFT spectrum visualization across **Desktop, Web, Android, and iOS** (`MTAudioProcessingTap` on iOS, `Visualizer` on Android, `AnalyserNode` on Web, and 16-band FFT extraction on Desktop), `dt`-normalized for 60 / 120 / 240 / 480 Hz displays. Features **5 styles** (`bars`, `area`, `led`, `mirrored`, `line`), **3 color modes** (`accent`, `spectrum`, `heat`), **12–1024 log-spaced bands**, gravity peak-hold physics, bottom reflection, and per-layout/per-tile customization.
 - **Shared & Federated Listen-Along Sessions** — Host or join real-time multi-device and cross-server listening sessions right from the sidebar or fullscreen player, with NTP clock offset estimation, adaptive RTT-scheduled `startAtMs` playback, periodic drift correction, federated queue thumbnails & lyrics, and Discord Rich Presence `Join Listen-Along` invites.
-- **Low-Latency Real-Time FFT Visualizer** — True frequency spectrum visualization driven by actual audio output across **Desktop, Web, Android, and iOS** (using `MTAudioProcessingTap` on iOS, `Visualizer` on Android, `AnalyserNode` on Web, and low-latency mpv buffers on Desktop), `dt`-normalized for arbitrary refresh rates (60 / 120 / 240 / 480 Hz).
 - **Onzoku Server Transcode Profiles** — Automatically discovers and displays your Onzoku server's enabled transcode profiles in Streaming Quality and Mobile Data Quality settings (with seamless fallback to built-in presets on other OpenSubsonic servers).
 - **Desktop 10-Band Equalizer & Output Routing** — Parametric EQ presets/custom bands and live audio output device switching.
-- **Crossfade, ReplayGain & Gapless** — Smooth configurable crossfades, track/album ReplayGain loudness normalization, and gapless playback.
+- **Crossfade, ReplayGain & Gapless** — Smooth configurable crossfades, linear dB track/album ReplayGain loudness normalization, and hardened gapless playback.
 - **Sleep Timer & Playback Speed** — Quick sleep timer presets (`15m`, `30m`, `60m`, end of track) and `0.5x`–`2.0x` playback speed control.
 - **Smart Offline Mode** — Resumable `.part` downloads, configurable storage cap with LRU eviction, Wi-Fi-only gating, auto-download starred tracks, and offline lyrics caching.
 - **Built for Scale & High-Refresh Smoothness** — Virtualized large playlists/libraries/queues with fixed extents, sliding-window Android MediaSession sync (safe for 10,000+ track queues), O(1) offline cover lookups, off-isolate JSON parsing, monotonic microsecond lyrics timing, and Android high-refresh display mode selection.
 - **Chromecast (Android & iOS)** — Native Google Cast with Cast-safe codec transcoding, local offline HTTP Range relay, bidirectional queue/playback handoff, and persistent mobile casting status bar.
 - **Streaming Uploads** — Stream single files, whole folders (preserving relative paths + `cover.jpg`/`.lrc`), and `.zip`/`.tar.*` archives directly from disk with live byte progress, cancel, and Beets album batching.
 
-### Design, Themes & Adaptive Topologies
-- **Unified Player Layouts & Visual Editor** — Configure your Now Playing experience in **Settings → Player Layout** with built-in presets (`Streamline`, `Pocket`, `Deck`, `Immersive`, `Docked + Specs`, `Studio`, `Lyrics Focus`, `Audio Engineer`, `Minimal`), per-tile styling (transparent/frosted/solid/accent/custom hex, borders, title overlay modes, lyrics-only view), composable **Layout Button** tiles (swap to any layout or pop back `N` levels), `_`-prefixed sub-layouts, full named preset CRUD synced to your account across devices, high-DPI aspect-ratio preview frames (`9:16`, `1:1`, `16:9`, `21:9`), cycle-safe Base64 clipboard import/export, and a pull-out Up Next queue drawer.
+### Modular Player Layouts, Design & Desktop Polish
+- **Modular Player Layouts & Visual Editor** — Craft your ideal Now Playing screen in **Settings → Player Layouts** with dedicated **Portrait (`6×12`)** and **Landscape (`12×8`)** aspect buckets, **overlapping tiles (`allowOverlap`)**, **per-tile z-order (`zIndex`)**, **1×–4× normalized snap grid density** (switching density never shifts existing tiles), **full-bleed tiles (`bleed`)**, per-tile opacity, corner radius & surface overrides, and canvas padding/gap/radius tokens. Ships with **9 redesigned borderless presets** (`Lumina`, `Spectrum`, `Wave`, `Hi-Res`, `Aura`, `Prism`, `Stage`, `Console`, `Velvet`) plus shared `_Lyrics` & `_Queue` sub-layouts, composable Layout Switch & Back buttons, synced account preset CRUD, and cycle-safe Base64 clipboard sharing.
 - **8 Curated Multi-Tone Themes & Synced Per-User Preferences** — `Dark`, `Light`, `AMOLED`, `Midnight`, `Nordic`, `Espresso`, `Sakura`, and `Forest` palettes with 6 accent presets, dynamic cover-art ambience (`Blur`, `Gradient`, `Solid`, `None`), and automatic per-user preference sync on Onzoku while keeping hardware/device settings local.
-- **Adaptive Desktop & Mobile Settings** — Two-pane desktop settings layout and clean flat mobile settings list.
+- **Full Artist Discography & Desktop Polish** — Complete artist **Top Songs**, **Play**, and **Shuffle** across full discographies, flush Fitts'-law custom titlebar buttons, and frameless/native desktop window chrome on Linux (including live Wayland CSD/native titlebar switching & edge resize), macOS, and Windows (Win32 DWM + edge resize).
 - **Foldables & Unconventional Displays** — Native `MediaQuery.displayFeaturesOf` support for **Book mode** (hinge-aligned split panes in Expanded Player & Server Admin), **Tabletop / Flex mode** (top artwork/lyrics + bottom controls), ultra-narrow cover screens (`< 340dp`), and ultra-wide monitors (`>= 1920dp`).
-- **Frameless Custom Desktop Titlebar** — Optional borderless window chrome on Linux (Wayland & X11), macOS, and Windows (Win32 DWM + edge resize).
 - **Command Palette & Keyboard Navigation** — Instant fuzzy search and navigation via `Ctrl+K` / `Cmd+K` and full shortcut reference via `?`.
 - **System Integrations** — Desktop Discord Rich Presence (with listen-along party & Join button), **Server-Side Discord Gateway Presence** configuration (updates Discord from any device), Web Media Session API, MPRIS (Linux) & SMTC (Windows) media keys, wake lock toggle, and in-app GitHub Releases updater (with Android **Shizuku + PackageInstaller** self-update support).
 
@@ -105,8 +143,10 @@
 - **Siri Voice Playback** — Native `INPlayMediaIntent` support on iOS.
 - **Cross-Platform Deep Links & Mobile Polish** — `kikite://` and `onzoku://` custom URL schemes across Android, iOS, macOS, Windows, and Linux (bundled `.desktop` + installer script), swipeable cover-art queue pager, haptics, and dynamic app icons matching your accent color.
 
-### OpenSubsonic & Onzoku Power Features
+### OpenSubsonic, Per-User Integrations & Onzoku Power Features
 - **Full OpenSubsonic Support** — Works with any OpenSubsonic/Subsonic server (Onzoku, Navidrome, Gonic, Subsonic) with multi-server switching, Instant Mix / Radio, sonic similarity, server `playQueue` sync, and scrobbling.
+- **Per-User Integrations & Self-Service Settings** — Configure per-user **ListenBrainz** scrobbling, per-library **MusicBrainz** metadata enrichment with live progress, **Tagging & Beets** re-tagging for existing tracks, per-user **Lyrics provider rankings**, **Sonic analysis**, and **personal API keys** directly inside Settings.
+- **In-App Song, Album & Artist Tag Editor** — Edit track, album, and artist metadata tags directly inside Kikite for Onzoku libraries.
 - **Synced Lyrics & Built-In Lyrics Editor** — LRC and TTML karaoke-style line/word-synced lyrics with sync-kind indicator, inline two-tap **Re-fetch**, and a full **Synced Lyrics Editor** supporting Plain, Line-Synced, and Word-Synced authoring plus static timing offsets saved directly to your Onzoku server.
 - **Listening Stats & Recap** — Track your listening hours, play counts, top artists/albums/tracks, and daily activity trends.
 - **Smart Playlists** — Create, edit, and play dynamic rule-based Onzoku smart playlists directly from Kikite.
@@ -161,16 +201,16 @@ Run or build for your target platform (pass `--dart-define=KIKITE_VERSION=x.y.z`
 
 ```bash
 # Desktop
-flutter build linux --release --dart-define=KIKITE_VERSION=0.0.30
-flutter build macos --release --dart-define=KIKITE_VERSION=0.0.30
-flutter build windows --release --dart-define=KIKITE_VERSION=0.0.30
+flutter build linux --release --dart-define=KIKITE_VERSION=0.0.44
+flutter build macos --release --dart-define=KIKITE_VERSION=0.0.44
+flutter build windows --release --dart-define=KIKITE_VERSION=0.0.44
 
 # Mobile (pass -PkikiteAllowDebugReleaseSigning=true via Gradle for local unsigned Android release builds)
-flutter build apk --release --split-per-abi --dart-define=KIKITE_VERSION=0.0.30
-flutter build ios --release --no-codesign --dart-define=KIKITE_VERSION=0.0.30
+flutter build apk --release --split-per-abi --dart-define=KIKITE_VERSION=0.0.44
+flutter build ios --release --no-codesign --dart-define=KIKITE_VERSION=0.0.44
 
 # Web SPA
-flutter build web --release --dart-define=KIKITE_VERSION=0.0.30
+flutter build web --release --dart-define=KIKITE_VERSION=0.0.44
 ```
 
 ### Web Deployment (Standalone Docker)

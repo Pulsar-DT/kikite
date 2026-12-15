@@ -149,7 +149,8 @@ void main() {
     test('all presets across all 4 aspect buckets are in bounds & non-overlapping', () {
       for (final bucket in WorkspaceAspectBucket.values) {
         for (final preset in WorkspacePreset.builtInPresets) {
-          final tiles = presetTilesFor(preset, bucket);
+          final layout = WorkspaceBucketLayout.preset(preset, bucket);
+          final tiles = layout.tiles;
           expect(
             tiles,
             isNotEmpty,
@@ -162,14 +163,16 @@ void main() {
               isTrue,
               reason: '${bucket.id}/${preset.id} tile ${a.id} out of bounds',
             );
-            for (var j = i + 1; j < tiles.length; j++) {
-              final b = tiles[j];
-              expect(
-                a.overlaps(b),
-                isFalse,
-                reason:
-                    '${bucket.id}/${preset.id} tiles ${a.id} and ${b.id} overlap',
-              );
+            if (!layout.allowOverlap) {
+              for (var j = i + 1; j < tiles.length; j++) {
+                final b = tiles[j];
+                expect(
+                  a.overlaps(b),
+                  isFalse,
+                  reason:
+                      '${bucket.id}/${preset.id} tiles ${a.id} and ${b.id} overlap',
+                );
+              }
             }
           }
         }
@@ -322,24 +325,24 @@ void main() {
         expect(find.text('Preview'), findsOneWidget);
         expect(find.text('Save'), findsOneWidget);
 
-        // Select one tile (foobar_library on landscape) to reveal its floating action pill, then remove it.
-        await tester.tap(find.byKey(const ValueKey('tile_l_foobar_library')));
+        // Select one tile (velvet_l_queue on landscape) to reveal its floating action pill, then remove it.
+        await tester.tap(find.byKey(const ValueKey('tile_velvet_l_queue')));
         await tester.pumpAndSettle();
-        final removeLib = find.byKey(const ValueKey('remove_l_foobar_library'));
-        expect(removeLib, findsOneWidget);
-        await tester.tap(removeLib);
+        final removeQueue = find.byKey(const ValueKey('remove_velvet_l_queue'));
+        expect(removeQueue, findsOneWidget);
+        await tester.tap(removeQueue);
         await tester.pumpAndSettle();
-        expect(find.byKey(const ValueKey('tile_l_foobar_library')), findsNothing);
+        expect(find.byKey(const ValueKey('tile_velvet_l_queue')), findsNothing);
 
         // Undo restores the removed tile.
         await tester.tap(find.byTooltip('Undo (Ctrl+Z)'));
         await tester.pumpAndSettle();
-        expect(find.byKey(const ValueKey('tile_l_foobar_library')), findsOneWidget);
+        expect(find.byKey(const ValueKey('tile_velvet_l_queue')), findsOneWidget);
 
         // Redo removes it again.
         await tester.tap(find.byTooltip('Redo (Ctrl+Shift+Z)'));
         await tester.pumpAndSettle();
-        expect(find.byKey(const ValueKey('tile_l_foobar_library')), findsNothing);
+        expect(find.byKey(const ValueKey('tile_velvet_l_queue')), findsNothing);
 
         // Add Equalizer module from the desktop Add palette.
         await tester.tap(find.text('Add'));
@@ -690,41 +693,64 @@ void main() {
 
   group('Unified seeded defaults, CRUD, and smart grid helpers', () {
     test(
-      'defaultSeededPlayerLayoutPresets contains all 11 starter presets with valid non-overlapping tiles across all buckets',
+      'defaultSeededPlayerLayoutPresets contains all 11 redesigned presets with valid tiles, shared sub-layout links, and non-trademarked names',
       () {
         final seeded = defaultSeededPlayerLayoutPresets();
         expect(
           seeded.map((p) => (p.id, p.name)).toList(),
           equals([
-            ('saved:preset_immersive', 'Immersive'),
-            ('saved:preset_docked_specs', 'Docked + Specs'),
-            ('saved:preset_foobar_studio', 'Studio'),
-            ('saved:preset_streamline', 'Streamline'),
-            ('saved:preset_pocket', 'Pocket'),
-            ('saved:preset_deck', 'Deck'),
-            ('saved:preset_lyrics_focus', 'Lyrics Focus'),
-            ('saved:preset_minimal', 'Minimal'),
-            ('saved:preset_audio_engineer', 'Audio Engineer'),
+            ('saved:preset_immersive', 'Lumina'),
+            ('saved:preset_lyrics_focus', 'Spectrum'),
+            ('saved:preset_minimal', 'Wave'),
+            ('saved:preset_docked_specs', 'Hi-Res'),
+            ('saved:preset_pocket', 'Aura'),
+            ('saved:preset_deck', 'Prism'),
+            ('saved:preset_streamline', 'Stage'),
+            ('saved:preset_audio_engineer', 'Console'),
+            ('saved:preset_foobar_studio', 'Velvet'),
             ('saved:preset_sub_lyrics', '_Lyrics'),
             ('saved:preset_queue_view', '_Queue'),
           ]),
         );
 
+        const forbiddenTerms = <String>[
+          'apple',
+          'spotify',
+          'tidal',
+          'feishin',
+          'plexamp',
+          'youtube',
+          'foobar',
+          'finamp',
+          'symfonium',
+        ];
+        const allowedSwitchTargets = <String>{
+          'saved:preset_sub_lyrics',
+          'saved:preset_queue_view',
+          kLayoutSwitchBackTarget,
+        };
+
         final byId = {for (final p in seeded) p.id: p};
         expect(byId['saved:preset_immersive']!.style.bgMode, WorkspaceBgMode.ambientBlur);
         expect(byId['saved:preset_immersive']!.style.accentMode, WorkspaceAccentMode.coverDominant);
-        expect(byId['saved:preset_docked_specs']!.style.bgMode, WorkspaceBgMode.ambientGradient);
         expect(byId['saved:preset_lyrics_focus']!.style.bgMode, WorkspaceBgMode.ambientBlur);
-        expect(byId['saved:preset_streamline']!.style.bgMode, WorkspaceBgMode.coverDominant);
-        expect(byId['saved:preset_pocket']!.style.bgMode, WorkspaceBgMode.ambientGradient);
-        expect(byId['saved:preset_minimal']!.style.bgMode, WorkspaceBgMode.ambientBlur);
+        expect(byId['saved:preset_minimal']!.style.bgMode, WorkspaceBgMode.ambientGradient);
+        expect(byId['saved:preset_docked_specs']!.style.bgMode, WorkspaceBgMode.ambientGradient);
+        expect(byId['saved:preset_pocket']!.style.bgMode, WorkspaceBgMode.ambientBlur);
+        expect(byId['saved:preset_deck']!.style.bgMode, WorkspaceBgMode.ambientGradient);
+        expect(byId['saved:preset_streamline']!.style.bgMode, WorkspaceBgMode.ambientGradient);
+        expect(byId['saved:preset_audio_engineer']!.style.bgMode, WorkspaceBgMode.staticColor);
+        expect(byId['saved:preset_foobar_studio']!.style.bgMode, WorkspaceBgMode.ambientGradient);
 
         for (final preset in seeded) {
-          expect(
-            preset.style.surfaceMode,
-            WorkspaceSurfaceMode.transparent,
-            reason: '${preset.id} must use transparent surface mode',
-          );
+          final lowerName = preset.name.toLowerCase();
+          for (final term in forbiddenTerms) {
+            expect(
+              lowerName.contains(term),
+              isFalse,
+              reason: '${preset.id} name "${preset.name}" must not contain "$term"',
+            );
+          }
           for (final bucket in WorkspaceAspectBucket.values) {
             final layout = preset.layoutsByBucket[bucket];
             expect(
@@ -737,28 +763,27 @@ void main() {
             for (var i = 0; i < tiles.length; i++) {
               final a = tiles[i];
               expect(
-                a.showBorder,
-                isFalse,
-                reason: '${preset.id}/${bucket.id} tile ${a.id} must be borderless',
-              );
-              expect(
-                a.backgroundStyle,
-                'default',
-                reason:
-                    '${preset.id}/${bucket.id} tile ${a.id} must inherit preset transparent surface',
-              );
-              expect(
                 a.isWithinBounds(cols: bucket.cols, rows: bucket.rows),
                 isTrue,
                 reason: '${preset.id}/${bucket.id} tile ${a.id} out of bounds',
               );
-              for (var j = i + 1; j < tiles.length; j++) {
+              if (a.type == WorkspaceModuleType.layoutSwitch) {
                 expect(
-                  a.overlaps(tiles[j]),
-                  isFalse,
+                  allowedSwitchTargets.contains(a.targetLayoutId),
+                  isTrue,
                   reason:
-                      '${preset.id}/${bucket.id} tiles ${a.id} and ${tiles[j].id} overlap',
+                      '${preset.id}/${bucket.id} tile ${a.id} has unexpected targetLayout ${a.targetLayoutId}',
                 );
+              }
+              if (!layout.allowOverlap) {
+                for (var j = i + 1; j < tiles.length; j++) {
+                  expect(
+                    a.overlaps(tiles[j]),
+                    isFalse,
+                    reason:
+                        '${preset.id}/${bucket.id} tiles ${a.id} and ${tiles[j].id} overlap',
+                  );
+                }
               }
             }
           }
@@ -1045,7 +1070,32 @@ void main() {
       'addModuleMakingRoom splits largest non-layoutSwitch tile on a full grid and supports replaceTileId',
       () {
         const bucket = WorkspaceAspectBucket.landscape; // 12x8
-        final fullTiles = presetTilesFor(WorkspacePreset.minimal, bucket);
+        const fullTiles = <WorkspaceTile>[
+          WorkspaceTile(
+            id: 'l_min_artwork',
+            type: WorkspaceModuleType.artwork,
+            col: 0,
+            row: 0,
+            colSpan: 7,
+            rowSpan: 5,
+          ),
+          WorkspaceTile(
+            id: 'l_min_transport',
+            type: WorkspaceModuleType.transport,
+            col: 0,
+            row: 5,
+            colSpan: 7,
+            rowSpan: 3,
+          ),
+          WorkspaceTile(
+            id: 'l_min_queue',
+            type: WorkspaceModuleType.queue,
+            col: 7,
+            row: 0,
+            colSpan: 5,
+            rowSpan: 8,
+          ),
+        ];
         // Minimal landscape is 100% full: artwork 7x5, transport 7x3, queue 5x8 (area 40).
         final afterSplit = addModuleMakingRoom(
           fullTiles,
@@ -1347,32 +1397,27 @@ void main() {
         expect(migrated.savedPresetById('saved:preset_docked_specs'), isNotNull);
         expect(migrated.savedPresetById('saved:preset_sub_lyrics')?.name, '_Lyrics');
 
-        // Existing saved:preset_lyrics_focus renamed back from '_Lyrics' -> 'Lyrics Focus'.
+        // Existing saved:preset_lyrics_focus upgraded to v5 Spectrum.
         expect(
           migrated.savedPresetById('saved:preset_lyrics_focus')?.name,
-          'Lyrics Focus',
+          'Spectrum',
         );
 
         // User-deleted v1 presets must NOT be re-added!
         expect(migrated.savedPresetById('saved:preset_foobar_studio'), isNull);
         expect(migrated.savedPresetById('saved:preset_minimal'), isNull);
 
-        // Existing v1 presets kept intact and upgraded to v3 transparent borderless defaults.
+        // Existing v1 presets kept and upgraded to v5 Aura / _Queue.
         final pocket = migrated.savedPresetById('saved:preset_pocket');
         expect(pocket, isNotNull);
-        expect(pocket!.style.surfaceMode, WorkspaceSurfaceMode.transparent);
-        expect(
-          pocket.layoutFor(WorkspaceAspectBucket.landscape).tiles.every(
-            (t) => !t.showBorder && t.backgroundStyle == 'default',
-          ),
-          isTrue,
-        );
+        expect(pocket!.name, 'Aura');
+        expect(pocket.style.bgMode, WorkspaceBgMode.ambientBlur);
         expect(migrated.savedPresetById('saved:preset_queue_view'), isNotNull);
       },
     );
 
     test(
-      'v2 -> v3 migration makes default presets transparent borderless without modifying custom user presets',
+      'v4 -> v5 migration replaces seeded presets, drops obsolete saved:preset_* IDs, and preserves custom user presets untouched',
       () async {
         final db = AppDatabase(NativeDatabase.memory());
         addTearDown(db.close);
@@ -1408,9 +1453,14 @@ void main() {
           ),
         };
 
-        final v2State = WorkspaceLayoutState(
+        final v4State = WorkspaceLayoutState(
           layoutsByBucket: opaqueBuckets,
           savedPresets: <SavedPlayerLayoutPreset>[
+            SavedPlayerLayoutPreset(
+              id: 'saved:preset_immersive',
+              name: 'Immersive',
+              layoutsByBucket: opaqueBuckets,
+            ),
             SavedPlayerLayoutPreset(
               id: 'saved:preset_docked_specs',
               name: 'Docked + Specs',
@@ -1419,6 +1469,11 @@ void main() {
                 bgMode: WorkspaceBgMode.ambientGradient,
                 surfaceMode: WorkspaceSurfaceMode.coverTinted,
               ),
+            ),
+            SavedPlayerLayoutPreset(
+              id: 'saved:preset_obsolete_legacy',
+              name: 'Legacy Removed Preset',
+              layoutsByBucket: opaqueBuckets,
             ),
             SavedPlayerLayoutPreset(
               id: 'saved:my_custom_layout',
@@ -1431,11 +1486,11 @@ void main() {
           ],
           loaded: true,
           seededDefaults: true,
-          seededDefaultsVersion: 2,
+          seededDefaultsVersion: 4,
         );
         await db.setSetting(
           kWorkspaceLayoutsByAspectKey,
-          encodeLayoutsByAspectJson(v2State),
+          encodeLayoutsByAspectJson(v4State),
         );
 
         final container = ProviderContainer(
@@ -1449,20 +1504,30 @@ void main() {
         final migrated = container.read(workspaceLayoutProvider);
         expect(migrated.seededDefaultsVersion, kCurrentSeededDefaultsVersion);
 
-        final docked = migrated.savedPresetById('saved:preset_docked_specs')!;
-        expect(docked.style.bgMode, WorkspaceBgMode.ambientGradient);
-        expect(docked.style.surfaceMode, WorkspaceSurfaceMode.transparent);
+        // Refreshed v5 seeded presets replace old versions in place.
+        final lumina = migrated.savedPresetById('saved:preset_immersive')!;
+        expect(lumina.name, 'Lumina');
+        expect(lumina.style.bgMode, WorkspaceBgMode.ambientBlur);
+
+        final hires = migrated.savedPresetById('saved:preset_docked_specs')!;
+        expect(hires.name, 'Hi-Res');
+        expect(hires.style.bgMode, WorkspaceBgMode.ambientGradient);
+        expect(hires.style.surfaceMode, WorkspaceSurfaceMode.transparent);
         expect(
-          docked.layoutFor(WorkspaceAspectBucket.landscape).tiles.single.showBorder,
-          isFalse,
-        );
-        expect(
-          docked.layoutFor(WorkspaceAspectBucket.landscape).tiles.single.backgroundStyle,
-          'default',
+          hires.layoutFor(WorkspaceAspectBucket.landscape).tiles.length,
+          greaterThan(1),
         );
 
-        // User-created custom preset must remain untouched.
+        // Obsolete saved:preset_* ID removed cleanly; activePresetFor falls back to Lumina.
+        expect(migrated.savedPresetById('saved:preset_obsolete_legacy'), isNull);
+        expect(
+          migrated.activePresetFor('saved:preset_obsolete_legacy')?.id,
+          'saved:preset_immersive',
+        );
+
+        // User-created custom preset must remain completely untouched.
         final custom = migrated.savedPresetById('saved:my_custom_layout')!;
+        expect(custom.name, 'My Custom Layout');
         expect(custom.style.surfaceMode, WorkspaceSurfaceMode.theme);
         expect(
           custom.layoutFor(WorkspaceAspectBucket.landscape).tiles.single.showBorder,

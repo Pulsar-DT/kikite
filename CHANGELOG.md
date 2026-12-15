@@ -2,9 +2,86 @@
 
 All notable changes to Kikite are documented in this file. Release versions follow the `v0.0.x` tags published on GitHub Releases.
 
-## [Unreleased]
+## [Unreleased] / [0.0.44]
 
-- Repository documentation (`AGENTS.md`, `README.md`, `CHANGELOG.md`, `PRIVACY.md`) and `.editorconfig` / `.gitignore` hygiene updates.
+### Added
+- **Overlapping Tiles, Z-Order & Normalized Snap Grid:** Added `allowOverlap`, per-tile `zIndex` layering, full-bleed tiles (`bleed`), per-tile opacity/corner-radius overrides, canvas padding/gap/radius tokens, and a 1×–4× normalized snap grid density where switching density never shifts existing tiles.
+- **9 Redesigned Borderless Player Presets:** Replaced legacy presets with 9 transparent, borderless layouts (`Lumina`, `Spectrum`, `Wave`, `Hi-Res`, `Aura`, `Prism`, `Stage`, `Console`, `Velvet`) plus shared `_Lyrics` and `_Queue` sub-layouts for Portrait (`6×12`) and Landscape (`12×8`).
+- **AudioMotion-Inspired Real-Time Visualizer:** Added 5 visualizer styles (`bars`, `area`, `led`, `mirrored`, `line`), 3 color modes (`accent`, `spectrum`, `heat`), gravity peak-hold physics, bottom reflection, 16-band desktop FFT extraction, and per-layout/per-tile visualizer customization.
+- **Full-Width README Showcase:** Replaced small half-width mockups with crisp full-width real Flutter-rendered player layout previews and a 3-up mobile portrait gallery.
+
+## [0.0.43] - 2026-12-14
+
+### Added
+- **Full Artist Discography Controls:** Enabled full artist Top Songs, Play, and Shuffle across an artist's entire discography.
+- **Flush Fitts'-Law Titlebar Buttons:** Refined custom desktop titlebar window controls to sit flush against the window edge for effortless corner targeting.
+
+## [0.0.42] - 2026-12-14
+
+### Fixed
+- **Linux Wayland Titlebar Switching & Resize:** Prevented black screens when toggling between native and custom CSD titlebars on Wayland and enabled native-mode window edge resizing.
+
+## [0.0.41] - 2026-12-14
+
+### Added
+- **Fast Pre-Caching:** Added a 500 MiB LRU audio stream cache with next-2-tracks prefetch and live cache upgrade, a 500 MiB cover art disk cache with cross-bucket reuse, upcoming lyrics pre-loading, and an L2 SQLite server cache.
+
+### Fixed
+- **Gapless, Crossfade & Skip Speed:** Eliminated gapless/crossfade stutters and significantly accelerated track skips.
+
+## [0.0.40] - 2026-12-14
+
+### Added
+- **Per-User Integrations & Live MusicBrainz Progress:** Added per-user Integrations settings with live per-library MusicBrainz enrichment progress.
+- **1024-Band Configurable Visualizer:** Expanded spectrum visualizer band configuration up to 1024 log-spaced bands.
+
+### Fixed
+- Fixed word-synced lyrics seeking drift, Linux Impeller rendering issues, and ambient gradient banding/cutoffs.
+
+## [0.0.39] - 2026-12-14
+
+### Added
+- **Self-Service User Settings:** Added Tagging (including Beets re-tagging for existing tracks), per-user Lyrics provider rankings, Sonic analysis, ListenBrainz scrobbling, and personal API keys directly in user Settings.
+
+## [0.0.38] - 2026-12-14
+
+### Added
+- **In-App Tag Editor:** Added song, album, and artist metadata tag editor UI for Onzoku libraries.
+
+### Fixed
+- Restored Android media controls, added Player UI window drag/chrome, and hardened desktop `mpv` playback & diagnostics.
+- Fixed word-synced lyrics overflow, Android MediaSession favorite/churn races, SSE disconnect exceptions, macOS LAN plist/warnings, and unattributed local `.lrc` sidecar labels.
+
+## [0.0.37] - 2026-12-14
+
+### Fixed
+- Fixed desktop ambient scrim hard cutoffs and expanded visualizer dynamic range.
+- Switched Linux Wayland frameless windows to a 0px CSD titlebar with capture-phase drag gestures.
+- Prevented max-quality profile fake-playing states, fixed Win32 frameless window borders, and migrated application IDs to `com.pulsar.kikite`.
+
+## [0.0.35] – [0.0.36] - 2026-12-14
+
+### Added
+- **Portrait & Landscape Layout Buckets:** Simplified player layouts to Portrait (`6×12`) and Landscape (`12×8`) buckets with transparent, borderless default presets.
+- Added Linux AppStream metadata and satisfied strict `appstreamcli` validation for AppImage CI builds.
+
+### Fixed
+- Hardened Linux `mpv_shim` symbol resolution fallback and disabled unused `mpv` 0.42 built-in Lua scripts and input bindings.
+
+## [0.0.33] – [0.0.34] - 2026-12-14
+
+### Fixed
+- Eliminated desktop max-quality `libmpv` direct-stream stalls and added `mpv` LuaJIT shim support.
+- Fixed linear dB ReplayGain math, PipeWire audio filter handling, listen-along queue/seek sync, Wayland decorations, home carousel prefetch, and auth caching.
+- Migrated repository/org references to `Pulsar-DT` and wired automatic Onzoku rebuild dispatch from web Docker releases.
+
+## [0.0.31] – [0.0.32] - 2026-12-14
+
+### Added
+- **Unified Full-CRUD Player Layouts & Visual Editor:** Reworked the Player Layouts gallery and Visual Layout Editor with per-preset coloring, a dedicated Settings category hub, AirPlay picker, solo session card, and live `PublicURL` display.
+
+### Fixed
+- Fixed desktop lyrics/ambience layering, mobile keep-alive stability, and heart/Android media notification icons.
 
 ## [0.0.30] - 2026-12-14
 

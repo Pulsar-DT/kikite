@@ -13,7 +13,6 @@ import '../../core/api/subsonic_models.dart';
 import '../../core/audio/equalizer.dart';
 import '../../core/audio/playback_controller.dart';
 import '../../core/audio/queue_engine.dart';
-import '../../core/audio/visualizer_config.dart';
 import '../../core/desktop/window_controls.dart';
 import '../../core/theme/ambience.dart';
 import '../../core/theme/haptics.dart';
@@ -302,13 +301,15 @@ class _ModularWorkspaceScreenState
     WorkspaceModuleType type,
   ) {
     AppHaptics.light();
-    final currentTiles = _draftLayoutFor(bucket).tiles;
+    final currentLayout = _draftLayoutFor(bucket);
+    final currentTiles = currentLayout.tiles;
     final prevIds = currentTiles.map((t) => t.id).toSet();
     final nextTiles = addModuleMakingRoom(
       currentTiles,
       type,
       bucket,
       replaceTileId: null,
+      allowOverlap: currentLayout.allowOverlap,
     );
     if (nextTiles == null) {
       if (context.mounted) {
@@ -330,13 +331,15 @@ class _ModularWorkspaceScreenState
     WorkspaceTile tile,
   ) {
     AppHaptics.light();
-    final currentTiles = _draftLayoutFor(bucket).tiles;
+    final currentLayout = _draftLayoutFor(bucket);
+    final currentTiles = currentLayout.tiles;
     final prevIds = currentTiles.map((t) => t.id).toSet();
     final addedTiles = addModuleMakingRoom(
       currentTiles,
       tile.type,
       bucket,
       replaceTileId: null,
+      allowOverlap: currentLayout.allowOverlap,
     );
     if (addedTiles == null) {
       if (context.mounted) {
@@ -379,7 +382,8 @@ class _ModularWorkspaceScreenState
     int? colSpan,
     int? rowSpan,
   }) {
-    final tiles = _draftLayoutFor(bucket).tiles;
+    final currentLayout = _draftLayoutFor(bucket);
+    final tiles = currentLayout.tiles;
     final idx = tiles.indexWhere((t) => t.id == tileId);
     if (idx < 0) return;
     final tile = tiles[idx];
@@ -391,6 +395,7 @@ class _ModularWorkspaceScreenState
         col ?? tile.col,
         row ?? tile.row,
         bucket,
+        allowOverlap: currentLayout.allowOverlap,
       );
       if (!_tileListsEqual(moved, tiles)) {
         _commitDraftTiles(bucket, moved, selectTileId: tileId);
@@ -406,12 +411,36 @@ class _ModularWorkspaceScreenState
         targetRowSpan: rowSpan ?? tile.rowSpan,
         cols: bucket.cols,
         rows: bucket.rows,
+        allowOverlap: currentLayout.allowOverlap,
       );
       if (resized != tile) {
         final next = List<WorkspaceTile>.of(tiles);
         next[idx] = resized;
         _commitDraftTiles(bucket, next, selectTileId: tileId);
       }
+    }
+  }
+
+  void _updateTileLayer(
+    WorkspaceAspectBucket bucket,
+    String tileId, {
+    bool toFront = false,
+    bool toBack = false,
+    int delta = 0,
+  }) {
+    final tiles = _draftLayoutFor(bucket).tiles;
+    final List<WorkspaceTile> next;
+    if (toFront) {
+      next = bringTileToFront(tiles, tileId);
+    } else if (toBack) {
+      next = sendTileToBack(tiles, tileId);
+    } else if (delta != 0) {
+      next = moveTileLayer(tiles, tileId, delta);
+    } else {
+      return;
+    }
+    if (!_tileListsEqual(next, tiles)) {
+      _commitDraftTiles(bucket, next, selectTileId: tileId);
     }
   }
 
@@ -752,6 +781,58 @@ class _ModularWorkspaceScreenState
           height,
           presetId: _editingPresetId,
         );
+  }
+
+  void _updateBucketAllowOverlap(
+    WorkspaceAspectBucket bucket,
+    bool allowOverlap,
+  ) {
+    final current = _draftLayoutFor(bucket);
+    final updated = current.copyWith(allowOverlap: allowOverlap);
+    final nextMap = Map<WorkspaceAspectBucket, WorkspaceBucketLayout>.of(
+      _draftBuckets,
+    )..[bucket] = updated;
+    final wasDirty = _isDirty;
+    setState(() {
+      _draftBuckets = nextMap;
+      if (!wasDirty) {
+        _savedHash = layoutBucketsContentHash(_draftBuckets);
+        _isDirty = false;
+      } else {
+        _isDirty = layoutBucketsContentHash(_draftBuckets) != _savedHash;
+      }
+    });
+    _bucketLayoutNotifier.value = updated;
+    ref
+        .read(workspaceLayoutProvider.notifier)
+        .updateBucketAllowOverlap(
+          bucket,
+          allowOverlap,
+          presetId: _editingPresetId,
+        );
+  }
+
+  void _updateBucketGridScale(WorkspaceAspectBucket bucket, int gridScale) {
+    final safeScale = gridScale.clamp(1, 4);
+    final current = _draftLayoutFor(bucket);
+    final updated = current.withGridScale(safeScale);
+    final nextMap = Map<WorkspaceAspectBucket, WorkspaceBucketLayout>.of(
+      _draftBuckets,
+    )..[bucket] = updated;
+    final wasDirty = _isDirty;
+    setState(() {
+      _draftBuckets = nextMap;
+      if (!wasDirty) {
+        _savedHash = layoutBucketsContentHash(_draftBuckets);
+        _isDirty = false;
+      } else {
+        _isDirty = layoutBucketsContentHash(_draftBuckets) != _savedHash;
+      }
+    });
+    _bucketLayoutNotifier.value = updated;
+    ref
+        .read(workspaceLayoutProvider.notifier)
+        .updateBucketGridScale(bucket, safeScale, presetId: _editingPresetId);
   }
 
   Color _resolveTileBackground(
@@ -1163,6 +1244,10 @@ class _ModularWorkspaceScreenState
                           onUpdateStyle: _updatePresetStyle,
                           onUpdateBucketAspectRatio: (w, h) =>
                               _updateBucketAspectRatio(bucket, w, h),
+                          onUpdateAllowOverlap: (allow) =>
+                              _updateBucketAllowOverlap(bucket, allow),
+                          onUpdateGridScale: (scale) =>
+                              _updateBucketGridScale(bucket, scale),
                           onUpdateGeometry: ({col, row, colSpan, rowSpan}) {
                             if (selectedTile != null) {
                               _updateTileGeometry(
@@ -1172,6 +1257,21 @@ class _ModularWorkspaceScreenState
                                 row: row,
                                 colSpan: colSpan,
                                 rowSpan: rowSpan,
+                              );
+                            }
+                          },
+                          onUpdateLayer: ({
+                            toFront = false,
+                            toBack = false,
+                            delta = 0,
+                          }) {
+                            if (selectedTile != null) {
+                              _updateTileLayer(
+                                bucket,
+                                selectedTile.id,
+                                toFront: toFront,
+                                toBack: toBack,
+                                delta: delta,
                               );
                             }
                           },
@@ -1301,6 +1401,10 @@ class _ModularWorkspaceScreenState
                       onUpdateStyle: _updatePresetStyle,
                       onUpdateBucketAspectRatio: (w, h) =>
                           _updateBucketAspectRatio(bucket, w, h),
+                      onUpdateAllowOverlap: (allow) =>
+                          _updateBucketAllowOverlap(bucket, allow),
+                      onUpdateGridScale: (scale) =>
+                          _updateBucketGridScale(bucket, scale),
                     ),
                   );
                 },
@@ -1414,6 +1518,18 @@ class _ModularWorkspaceScreenState
           );
         }
       },
+      onUpdateLayer: ({toFront = false, toBack = false, delta = 0}) {
+        final id = _selectedTileId;
+        if (id != null) {
+          _updateTileLayer(
+            bucket,
+            id,
+            toFront: toFront,
+            toBack: toBack,
+            delta: delta,
+          );
+        }
+      },
       onUpdateConfig: (cfg) {
         final id = _selectedTileId;
         if (id != null) _updateTileConfig(bucket, id, cfg);
@@ -1426,6 +1542,51 @@ class _ModularWorkspaceScreenState
         final id = _selectedTileId;
         if (id != null) _deleteTile(bucket, id);
       },
+    );
+  }
+
+  Rect _computeTileRect({
+    required WorkspaceTile tile,
+    required WorkspaceAspectBucket bucket,
+    required double width,
+    required double height,
+    required double canvasPad,
+    required double tileGap,
+  }) {
+    final innerW = math.max(1.0, width - canvasPad * 2);
+    final innerH = math.max(1.0, height - canvasPad * 2);
+    final nx = tile.effectiveNormX(bucket);
+    final ny = tile.effectiveNormY(bucket);
+    final nw = tile.effectiveNormW(bucket);
+    final nh = tile.effectiveNormH(bucket);
+
+    final rawLeft = canvasPad + nx * innerW;
+    final rawTop = canvasPad + ny * innerH;
+    final rawRight = canvasPad + (nx + nw) * innerW;
+    final rawBottom = canvasPad + (ny + nh) * innerH;
+
+    final double left;
+    final double top;
+    final double right;
+    final double bottom;
+    if (tile.bleed) {
+      left = nx <= 0.001 ? 0.0 : rawLeft;
+      top = ny <= 0.001 ? 0.0 : rawTop;
+      right = (nx + nw) >= 0.999 ? width : rawRight;
+      bottom = (ny + nh) >= 0.999 ? height : rawBottom;
+    } else {
+      final halfGap = tileGap / 2.0;
+      left = rawLeft + halfGap;
+      top = rawTop + halfGap;
+      right = rawRight - halfGap;
+      bottom = rawBottom - halfGap;
+    }
+
+    return Rect.fromLTRB(
+      left,
+      top,
+      math.max(left + 1.0, right),
+      math.max(top + 1.0, bottom),
     );
   }
 
@@ -1442,28 +1603,43 @@ class _ModularWorkspaceScreenState
     required AppColors resolvedColors,
   }) {
     final c = resolvedColors;
-    final cellW = width / bucket.cols;
-    final cellH = height / bucket.rows;
+    final canvasPad = activeStyle.clampedCanvasPadding;
+    final tileGap = activeStyle.clampedTileGap;
+    final innerW = math.max(1.0, width - canvasPad * 2);
+    final innerH = math.max(1.0, height - canvasPad * 2);
+    final cellW = innerW / bucket.cols;
+    final cellH = innerH / bucket.rows;
     final displayTiles =
         (isEditingCanvas && !_isResizing && _previewDragTiles != null)
         ? _previewDragTiles!
         : layout.tiles;
 
-    // Sort selected/interacting tile last so its floating pill & handle stay on top.
+    // Sort by zIndex (tie-breaking by list order); keep actively dragged/resized
+    // tile on top only while interacting.
+    final indexById = <String, int>{
+      for (var i = 0; i < displayTiles.length; i++) displayTiles[i].id: i,
+    };
     final orderedTiles = List<WorkspaceTile>.of(displayTiles);
     orderedTiles.sort((a, b) {
-      final aTop = a.id == _activeTileId
-          ? 2
-          : a.id == _selectedTileId
-          ? 1
-          : 0;
-      final bTop = b.id == _activeTileId
-          ? 2
-          : b.id == _selectedTileId
-          ? 1
-          : 0;
-      return aTop.compareTo(bTop);
+      final aDragging = a.id == _activeTileId ? 1 : 0;
+      final bDragging = b.id == _activeTileId ? 1 : 0;
+      if (aDragging != bDragging) return aDragging.compareTo(bDragging);
+      final zCmp = a.zIndex.compareTo(b.zIndex);
+      if (zCmp != 0) return zCmp;
+      return (indexById[a.id] ?? 0).compareTo(indexById[b.id] ?? 0);
     });
+
+    final resizePreviewRect =
+        (isEditingCanvas && _isResizing && _previewTile != null)
+        ? _computeTileRect(
+            tile: _previewTile!,
+            bucket: bucket,
+            width: width,
+            height: height,
+            canvasPad: canvasPad,
+            tileGap: tileGap,
+          )
+        : null;
 
     return GestureDetector(
       behavior: HitTestBehavior.translucent,
@@ -1478,6 +1654,8 @@ class _ModularWorkspaceScreenState
                   painter: _SnapGridPainter(
                     cols: bucket.cols,
                     rows: bucket.rows,
+                    gridScale: layout.clampedGridScale,
+                    canvasPadding: canvasPad,
                     lineColor: c.line.withValues(alpha: 0.42),
                   ),
                 ),
@@ -1529,6 +1707,10 @@ class _ModularWorkspaceScreenState
                 bucket: bucket,
                 layout: layout,
                 tile: tile,
+                canvasWidth: width,
+                canvasHeight: height,
+                innerW: innerW,
+                innerH: innerH,
                 cellW: cellW,
                 cellH: cellH,
                 isEditingCanvas: isEditingCanvas,
@@ -1537,12 +1719,12 @@ class _ModularWorkspaceScreenState
                 activeStyle: activeStyle,
                 resolvedColors: resolvedColors,
               ),
-            if (isEditingCanvas && _isResizing && _previewTile != null)
+            if (resizePreviewRect != null)
               Positioned(
-                left: _previewTile!.col * cellW,
-                top: _previewTile!.row * cellH,
-                width: _previewTile!.colSpan * cellW,
-                height: _previewTile!.rowSpan * cellH,
+                left: resizePreviewRect.left,
+                top: resizePreviewRect.top,
+                width: resizePreviewRect.width,
+                height: resizePreviewRect.height,
                 child: IgnorePointer(
                   child: Container(
                     decoration: BoxDecoration(
@@ -1563,6 +1745,10 @@ class _ModularWorkspaceScreenState
     required WorkspaceAspectBucket bucket,
     required WorkspaceBucketLayout layout,
     required WorkspaceTile tile,
+    required double canvasWidth,
+    required double canvasHeight,
+    required double innerW,
+    required double innerH,
     required double cellW,
     required double cellH,
     required bool isEditingCanvas,
@@ -1578,10 +1764,22 @@ class _ModularWorkspaceScreenState
         ? _previewTile!
         : tile;
 
-    final left = displayTile.col * cellW;
-    final top = displayTile.row * cellH;
-    final tileW = displayTile.colSpan * cellW;
-    final tileH = displayTile.rowSpan * cellH;
+    final tileRect = _computeTileRect(
+      tile: displayTile,
+      bucket: bucket,
+      width: canvasWidth,
+      height: canvasHeight,
+      canvasPad: activeStyle.clampedCanvasPadding,
+      tileGap: activeStyle.clampedTileGap,
+    );
+    final left = tileRect.left;
+    final top = tileRect.top;
+    final tileW = tileRect.width;
+    final tileH = tileRect.height;
+
+    final effectiveRadius = tile.bleed
+        ? 0.0
+        : (tile.tileRadiusOverride ?? activeStyle.clampedTileRadius);
 
     final moduleBody = _WorkspaceModuleBody(
       key: ValueKey('body_${tile.id}'),
@@ -1598,11 +1796,16 @@ class _ModularWorkspaceScreenState
     Widget tileSurface = Container(
       decoration: BoxDecoration(
         color: isBlurBg ? Colors.transparent : tileBg,
+        borderRadius: effectiveRadius > 0
+            ? BorderRadius.circular(effectiveRadius)
+            : null,
         border: tile.showBorder
-            ? Border(
-                right: BorderSide(color: borderColor, width: 1),
-                bottom: BorderSide(color: borderColor, width: 1),
-              )
+            ? (effectiveRadius > 0
+                  ? Border.all(color: borderColor, width: 1)
+                  : Border(
+                      right: BorderSide(color: borderColor, width: 1),
+                      bottom: BorderSide(color: borderColor, width: 1),
+                    ))
             : null,
       ),
       child: Stack(
@@ -1622,6 +1825,17 @@ class _ModularWorkspaceScreenState
         ],
       ),
     );
+
+    if (effectiveRadius > 0) {
+      tileSurface = ClipRRect(
+        borderRadius: BorderRadius.circular(effectiveRadius),
+        child: tileSurface,
+      );
+    }
+
+    if (tile.tileOpacity < 0.999) {
+      tileSurface = Opacity(opacity: tile.tileOpacity, child: tileSurface);
+    }
 
     if (isEditingCanvas) {
       final showBorderOutline = isSelected || isInteracting;
@@ -1654,17 +1868,34 @@ class _ModularWorkspaceScreenState
         onPanUpdate: (details) {
           if (_dragOriginTile == null || _isResizing) return;
           _dragAccum += details.delta;
-          final dCol = (_dragAccum.dx / cellW).round();
-          final dRow = (_dragAccum.dy / cellH).round();
-          final nextTiles = swapOrMoveTile(
-            layout.tiles,
-            _dragOriginTile!.id,
-            _dragOriginTile!.col + dCol,
-            _dragOriginTile!.row + dRow,
-            bucket,
-          );
+          final origin = _dragOriginTile!;
+          final List<WorkspaceTile> nextTiles;
+          if (layout.clampedGridScale > 1 && layout.allowOverlap) {
+            final snapped = origin.withSnappedNormRect(
+              x: origin.effectiveNormX(bucket) + _dragAccum.dx / innerW,
+              y: origin.effectiveNormY(bucket) + _dragAccum.dy / innerH,
+              w: origin.effectiveNormW(bucket),
+              h: origin.effectiveNormH(bucket),
+              bucket: bucket,
+              gridScale: layout.clampedGridScale,
+            );
+            nextTiles = List<WorkspaceTile>.unmodifiable(
+              layout.tiles.map((t) => t.id == origin.id ? snapped : t),
+            );
+          } else {
+            final dCol = (_dragAccum.dx / cellW).round();
+            final dRow = (_dragAccum.dy / cellH).round();
+            nextTiles = swapOrMoveTile(
+              layout.tiles,
+              origin.id,
+              origin.col + dCol,
+              origin.row + dRow,
+              bucket,
+              allowOverlap: layout.allowOverlap,
+            );
+          }
           final movedSelf = nextTiles
-              .where((t) => t.id == _dragOriginTile!.id)
+              .where((t) => t.id == origin.id)
               .firstOrNull;
           if (movedSelf != null &&
               (_previewDragTiles == null ||
@@ -1696,6 +1927,9 @@ class _ModularWorkspaceScreenState
               IgnorePointer(
                 child: DecoratedBox(
                   decoration: BoxDecoration(
+                    borderRadius: effectiveRadius > 0
+                        ? BorderRadius.circular(effectiveRadius)
+                        : null,
                     color: showBorderOutline
                         ? c.accent.withValues(alpha: 0.06)
                         : Colors.transparent,
@@ -1829,16 +2063,30 @@ class _ModularWorkspaceScreenState
                     onPanUpdate: (details) {
                       if (_dragOriginTile == null || !_isResizing) return;
                       _dragAccum += details.delta;
-                      final dColSpan = (_dragAccum.dx / cellW).round();
-                      final dRowSpan = (_dragAccum.dy / cellH).round();
-                      final snapped = snapTileResize(
-                        _dragOriginTile!,
-                        layout.tiles,
-                        targetColSpan: _dragOriginTile!.colSpan + dColSpan,
-                        targetRowSpan: _dragOriginTile!.rowSpan + dRowSpan,
-                        cols: bucket.cols,
-                        rows: bucket.rows,
-                      );
+                      final origin = _dragOriginTile!;
+                      final WorkspaceTile snapped;
+                      if (layout.clampedGridScale > 1 && layout.allowOverlap) {
+                        snapped = origin.withSnappedNormRect(
+                          x: origin.effectiveNormX(bucket),
+                          y: origin.effectiveNormY(bucket),
+                          w: origin.effectiveNormW(bucket) + _dragAccum.dx / innerW,
+                          h: origin.effectiveNormH(bucket) + _dragAccum.dy / innerH,
+                          bucket: bucket,
+                          gridScale: layout.clampedGridScale,
+                        );
+                      } else {
+                        final dColSpan = (_dragAccum.dx / cellW).round();
+                        final dRowSpan = (_dragAccum.dy / cellH).round();
+                        snapped = snapTileResize(
+                          origin,
+                          layout.tiles,
+                          targetColSpan: origin.colSpan + dColSpan,
+                          targetRowSpan: origin.rowSpan + dRowSpan,
+                          cols: bucket.cols,
+                          rows: bucket.rows,
+                          allowOverlap: layout.allowOverlap,
+                        );
+                      }
                       if (snapped != _previewTile) {
                         setState(() => _previewTile = snapped);
                       }
@@ -1848,12 +2096,19 @@ class _ModularWorkspaceScreenState
                       final id = tile.id;
                       setState(_clearInteraction);
                       if (target != null && target != tile) {
-                        _updateTileGeometry(
-                          bucket,
-                          id,
-                          colSpan: target.colSpan,
-                          rowSpan: target.rowSpan,
-                        );
+                        if (target.hasNormRect) {
+                          final next = layout.tiles
+                              .map((t) => t.id == id ? target : t)
+                              .toList(growable: false);
+                          _commitDraftTiles(bucket, next, selectTileId: id);
+                        } else {
+                          _updateTileGeometry(
+                            bucket,
+                            id,
+                            colSpan: target.colSpan,
+                            rowSpan: target.rowSpan,
+                          );
+                        }
                       }
                     },
                     onPanCancel: () => setState(_clearInteraction),
@@ -2526,26 +2781,50 @@ class _SnapGridPainter extends CustomPainter {
     required this.cols,
     required this.rows,
     required this.lineColor,
+    this.gridScale = 1,
+    this.canvasPadding = 0.0,
   });
 
   final int cols;
   final int rows;
   final Color lineColor;
+  final int gridScale;
+  final double canvasPadding;
 
   @override
   void paint(Canvas canvas, Size size) {
-    final paint = Paint()
+    final pad = canvasPadding.clamp(0.0, math.min(size.width, size.height) / 4);
+    final innerW = math.max(1.0, size.width - pad * 2);
+    final innerH = math.max(1.0, size.height - pad * 2);
+    final scale = gridScale.clamp(1, 4);
+    final totalCols = cols * scale;
+    final totalRows = rows * scale;
+    final majorPaint = Paint()
       ..color = lineColor
       ..strokeWidth = 1;
-    final cellW = size.width / cols;
-    final cellH = size.height / rows;
-    for (var c = 1; c < cols; c++) {
-      final x = c * cellW;
-      canvas.drawLine(Offset(x, 0), Offset(x, size.height), paint);
+    final minorPaint = Paint()
+      ..color = lineColor.withValues(alpha: lineColor.a * 0.45)
+      ..strokeWidth = 0.75;
+
+    final stepW = innerW / totalCols;
+    final stepH = innerH / totalRows;
+    for (var c = 1; c < totalCols; c++) {
+      final x = pad + c * stepW;
+      final isMajor = c % scale == 0;
+      canvas.drawLine(
+        Offset(x, pad),
+        Offset(x, pad + innerH),
+        isMajor ? majorPaint : minorPaint,
+      );
     }
-    for (var r = 1; r < rows; r++) {
-      final y = r * cellH;
-      canvas.drawLine(Offset(0, y), Offset(size.width, y), paint);
+    for (var r = 1; r < totalRows; r++) {
+      final y = pad + r * stepH;
+      final isMajor = r % scale == 0;
+      canvas.drawLine(
+        Offset(pad, y),
+        Offset(pad + innerW, y),
+        isMajor ? majorPaint : minorPaint,
+      );
     }
   }
 
@@ -2553,6 +2832,8 @@ class _SnapGridPainter extends CustomPainter {
   bool shouldRepaint(covariant _SnapGridPainter oldDelegate) =>
       oldDelegate.cols != cols ||
       oldDelegate.rows != rows ||
+      oldDelegate.gridScale != gridScale ||
+      oldDelegate.canvasPadding != canvasPadding ||
       oldDelegate.lineColor != lineColor;
 }
 
@@ -2587,7 +2868,10 @@ class _WorkspaceModuleBody extends StatelessWidget {
       case WorkspaceModuleType.lyrics:
         return _LyricsModule(lyricsOnly: tile.lyricsOnly);
       case WorkspaceModuleType.visualizer:
-        return _VisualizerModule(showHeader: tile.showHeader);
+        return _VisualizerModule(
+          config: tile.visualizerConfig,
+          showHeader: tile.showHeader,
+        );
       case WorkspaceModuleType.equalizer:
         return _EqualizerModule(
           showHeader: tile.showHeader,
@@ -2640,6 +2924,23 @@ class _LayoutSwitchModule extends ConsumerWidget {
     return LayoutBuilder(
       builder: (context, constraints) {
         final iconOnly = constraints.maxWidth < 90;
+        final pillScale = math
+            .max(
+              AppScale.of(context),
+              math.min(
+                constraints.maxWidth / 160.0,
+                constraints.maxHeight / 48.0,
+              ),
+            )
+            .clamp(0.9, 1.7);
+        final iconSize = iconOnly
+            ? (18.0 * pillScale).clamp(16.0, 30.0)
+            : (16.0 * pillScale).clamp(14.0, 26.0);
+        final fontSize = (12.5 * pillScale).clamp(11.5, 20.0);
+        final gap = (6.0 * pillScale).clamp(4.0, 12.0);
+        final padH = (8.0 * pillScale).clamp(6.0, 18.0);
+        final padV = (4.0 * pillScale).clamp(2.0, 10.0);
+
         return Material(
           color: Colors.transparent,
           child: InkWell(
@@ -2650,29 +2951,43 @@ class _LayoutSwitchModule extends ConsumerWidget {
                     onSwitchLayout!(targetId, backSteps: tile.backSteps);
                   },
             child: Center(
-              child: Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-                child: iconOnly
-                    ? Icon(icon, size: 18, color: c.accent)
-                    : Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Icon(icon, size: 16, color: c.accent),
-                          const SizedBox(width: 6),
-                          Flexible(
-                            child: Text(
-                              label,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: TextStyle(
-                                fontSize: 12,
-                                fontWeight: FontWeight.w600,
-                                color: c.text,
-                              ),
+              child: FittedBox(
+                fit: BoxFit.scaleDown,
+                child: Padding(
+                  padding: EdgeInsets.symmetric(
+                    horizontal: padH,
+                    vertical: padV,
+                  ),
+                  child: iconOnly
+                      ? Icon(icon, size: iconSize, color: c.accent)
+                      : ConstrainedBox(
+                          constraints: BoxConstraints(
+                            maxWidth: math.max(
+                              24.0,
+                              constraints.maxWidth - padH * 2,
                             ),
                           ),
-                        ],
-                      ),
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Icon(icon, size: iconSize, color: c.accent),
+                              SizedBox(width: gap),
+                              Flexible(
+                                child: Text(
+                                  label,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(
+                                    fontSize: fontSize,
+                                    fontWeight: FontWeight.w600,
+                                    color: c.text,
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                ),
               ),
             ),
           ),
@@ -2751,6 +3066,10 @@ class _ArtworkModule extends ConsumerWidget {
       builder: (context, constraints) {
         final w = constraints.maxWidth;
         final h = constraints.maxHeight;
+        final uiScale = AppScale.of(context);
+        final textScale = math
+            .max(uiScale, (w / 340.0).clamp(1.0, 1.45))
+            .clamp(1.0, 1.55);
 
         if (track == null) {
           if (titleStyle == 'title_only') return const SizedBox.shrink();
@@ -2762,7 +3081,10 @@ class _ArtworkModule extends ConsumerWidget {
                 children: [
                   Icon(
                     LucideIcons.disc3,
-                    size: math.min(36.0, math.min(w, h) * 0.4).clamp(16.0, 36.0),
+                    size: math.min(36.0 * uiScale, math.min(w, h) * 0.4).clamp(
+                      16.0,
+                      54.0,
+                    ),
                     color: c.faint,
                   ),
                   if (h >= 72) ...[
@@ -2771,7 +3093,10 @@ class _ArtworkModule extends ConsumerWidget {
                       'Nothing playing',
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
-                      style: TextStyle(fontSize: 12, color: c.dim),
+                      style: TextStyle(
+                        fontSize: (12.0 * textScale).clamp(12.0, 18.0),
+                        color: c.dim,
+                      ),
                     ),
                   ],
                 ],
@@ -2811,6 +3136,10 @@ class _ArtworkModule extends ConsumerWidget {
 
         // Title-only typography mode.
         if (titleStyle == 'title_only') {
+          final titleOnlyScale = math.min(
+            textScale,
+            (h / 80.0).clamp(1.0, 1.55),
+          );
           return Padding(
             padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
             child: Column(
@@ -2822,7 +3151,10 @@ class _ArtworkModule extends ConsumerWidget {
                   maxLines: 2,
                   overflow: TextOverflow.ellipsis,
                   style: TextStyle(
-                    fontSize: h >= 110 ? 18 : 14,
+                    fontSize: ((h >= 110 ? 18.0 : 14.0) * titleOnlyScale).clamp(
+                      14.0,
+                      28.0,
+                    ),
                     fontWeight: FontWeight.w700,
                     color: c.text,
                   ),
@@ -2833,7 +3165,10 @@ class _ArtworkModule extends ConsumerWidget {
                     track.formattedArtist,
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
-                    style: TextStyle(fontSize: 13, color: c.dim),
+                    style: TextStyle(
+                      fontSize: (13.0 * titleOnlyScale).clamp(13.0, 20.0),
+                      color: c.dim,
+                    ),
                   ),
                 ],
                 if (h >= 96 && track.album.isNotEmpty) ...[
@@ -2842,7 +3177,10 @@ class _ArtworkModule extends ConsumerWidget {
                     track.album,
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
-                    style: TextStyle(fontSize: 11, color: c.faint),
+                    style: TextStyle(
+                      fontSize: (11.0 * titleOnlyScale).clamp(11.0, 17.0),
+                      color: c.faint,
+                    ),
                   ),
                 ],
               ],
@@ -2853,6 +3191,10 @@ class _ArtworkModule extends ConsumerWidget {
         // Title overlay mode: full cover art with bottom gradient scrim.
         if (titleStyle == 'overlay') {
           final artSize = math.max(44.0, math.min(w, h) - 12);
+          final overlayScale = math.min(
+            textScale,
+            (artSize / 160.0).clamp(1.0, 1.55),
+          );
           return Center(
             child: SizedBox(
               width: artSize,
@@ -2888,8 +3230,11 @@ class _ArtworkModule extends ConsumerWidget {
                               track.title,
                               maxLines: 1,
                               overflow: TextOverflow.ellipsis,
-                              style: const TextStyle(
-                                fontSize: 13,
+                              style: TextStyle(
+                                fontSize: (13.0 * overlayScale).clamp(
+                                  13.0,
+                                  21.0,
+                                ),
                                 fontWeight: FontWeight.w700,
                                 color: Colors.white,
                               ),
@@ -2900,7 +3245,10 @@ class _ArtworkModule extends ConsumerWidget {
                                 maxLines: 1,
                                 overflow: TextOverflow.ellipsis,
                                 style: TextStyle(
-                                  fontSize: 11,
+                                  fontSize: (11.0 * overlayScale).clamp(
+                                    11.0,
+                                    17.0,
+                                  ),
                                   color: Colors.white.withValues(alpha: 0.78),
                                 ),
                               ),
@@ -2918,6 +3266,7 @@ class _ArtworkModule extends ConsumerWidget {
         // Horizontal mode when wide & short.
         if (w > h * 1.25 && h < 190) {
           final artSize = math.max(40.0, h - 20).clamp(40.0, 140.0);
+          final hTextScale = math.min(textScale, (h / 90.0).clamp(1.0, 1.55));
           return Padding(
             padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
             child: Row(
@@ -2938,7 +3287,7 @@ class _ArtworkModule extends ConsumerWidget {
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                         style: TextStyle(
-                          fontSize: 14,
+                          fontSize: (14.0 * hTextScale).clamp(14.0, 22.0),
                           fontWeight: FontWeight.w600,
                           color: c.text,
                         ),
@@ -2960,7 +3309,10 @@ class _ArtworkModule extends ConsumerWidget {
                             track.formattedArtist,
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
-                            style: TextStyle(fontSize: 12, color: c.dim),
+                            style: TextStyle(
+                              fontSize: (12.0 * hTextScale).clamp(12.0, 18.0),
+                              color: c.dim,
+                            ),
                           ),
                         ),
                       ],
@@ -2981,7 +3333,10 @@ class _ArtworkModule extends ConsumerWidget {
                             track.album,
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
-                            style: TextStyle(fontSize: 11, color: c.faint),
+                            style: TextStyle(
+                              fontSize: (11.0 * hTextScale).clamp(11.0, 16.0),
+                              color: c.faint,
+                            ),
                           ),
                         ),
                       ],
@@ -2995,10 +3350,11 @@ class _ArtworkModule extends ConsumerWidget {
 
         // Vertical mode for tall or balanced tiles.
         final showAlbum = h >= 210 && track.album.isNotEmpty;
-        final textBlockH = showAlbum ? 62.0 : 44.0;
+        final vTextScale = math.min(textScale, (h / 160.0).clamp(1.0, 1.55));
+        final textBlockH = (showAlbum ? 62.0 : 44.0) * vTextScale;
         final artSize = math
             .min(w - 24, h - textBlockH - 24)
-            .clamp(44.0, 340.0);
+            .clamp(44.0, 340.0 * uiScale);
 
         return Padding(
           padding: const EdgeInsets.all(10),
@@ -3019,7 +3375,7 @@ class _ArtworkModule extends ConsumerWidget {
                 overflow: TextOverflow.ellipsis,
                 textAlign: TextAlign.center,
                 style: TextStyle(
-                  fontSize: 14,
+                  fontSize: (14.0 * vTextScale).clamp(14.0, 22.0),
                   fontWeight: FontWeight.w600,
                   color: c.text,
                 ),
@@ -3039,7 +3395,10 @@ class _ArtworkModule extends ConsumerWidget {
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     textAlign: TextAlign.center,
-                    style: TextStyle(fontSize: 12, color: c.dim),
+                    style: TextStyle(
+                      fontSize: (12.0 * vTextScale).clamp(12.0, 18.0),
+                      color: c.dim,
+                    ),
                   ),
                 ),
               if (showAlbum)
@@ -3057,7 +3416,10 @@ class _ArtworkModule extends ConsumerWidget {
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     textAlign: TextAlign.center,
-                    style: TextStyle(fontSize: 11, color: c.faint),
+                    style: TextStyle(
+                      fontSize: (11.0 * vTextScale).clamp(11.0, 16.0),
+                      color: c.faint,
+                    ),
                   ),
                 ),
             ],
@@ -3106,28 +3468,65 @@ class _TransportModuleState extends ConsumerState<_TransportModule> {
       builder: (context, constraints) {
         final w = constraints.maxWidth;
         final h = constraints.maxHeight;
+        final s = AppScale.of(context);
+        final fitScale = math.min(w / 320.0, h / 145.0);
+        final maxScaleForHeight = h < 95
+            ? (h / 72.0).clamp(0.72, 1.15)
+            : (h / 92.0).clamp(0.85, 1.85);
+        final tileScale = math
+            .min(math.max(s, fitScale), maxScaleForHeight)
+            .clamp(h < 95 ? 0.72 : 0.85, 1.85);
+
+        final playDiameter = (44.0 * tileScale).clamp(32.0, 76.0);
+        final prevNextBtnSize = (36.0 * tileScale).clamp(30.0, 56.0);
+        final prevNextIconSize = (19.0 * tileScale).clamp(16.0, 30.0);
+        final shuffleRepeatBtnSize = (34.0 * tileScale).clamp(28.0, 52.0);
+        final shuffleRepeatIconSize = (17.0 * tileScale).clamp(14.0, 26.0);
+        final playGap = (6.0 * tileScale).clamp(4.0, 14.0);
+        final sideGap = (4.0 * tileScale).clamp(2.0, 10.0);
+
+        final seekTrackH = (3.5 * tileScale).clamp(3.0, 6.0);
+        final seekThumbR = (5.5 * tileScale).clamp(5.0, 9.5);
+        final seekOverlayR = (11.0 * tileScale).clamp(10.0, 18.0);
+        final timeFontSize = (11.0 * tileScale).clamp(10.0, 16.0);
+        final seekRowH = (32.0 * tileScale).clamp(26.0, 48.0);
+
+        final muteBtnSize = (30.0 * tileScale).clamp(26.0, 46.0);
+        final muteIconSize = (15.0 * tileScale).clamp(14.0, 24.0);
+        final volTrackH = (3.0 * tileScale).clamp(2.5, 5.0);
+        final volThumbR = (5.0 * tileScale).clamp(4.5, 8.5);
+        final volOverlayR = (9.5 * tileScale).clamp(8.5, 16.0);
+        final volRowH = (30.0 * tileScale).clamp(26.0, 46.0);
+
         final showShuffleRepeat = !widget.compactControls && w >= 220;
         final showScrubber = h >= 100;
-        final showVolume = !widget.compactControls && h >= 175 && w >= 180;
+        final showVolume =
+            !widget.compactControls &&
+            h >= math.max(175.0, 145.0 * tileScale) &&
+            w >= 180;
 
-        Widget playButton({double size = 36}) => InkWell(
-          borderRadius: BorderRadius.circular(size),
-          onTap: () {
-            AppHaptics.light();
-            unawaited(ctrl.togglePlayPause());
-          },
-          child: Container(
-            width: size,
-            height: size,
-            decoration: BoxDecoration(
-              color: c.accent,
-              shape: BoxShape.circle,
-            ),
-            alignment: Alignment.center,
-            child: Icon(
-              pb.playing ? LucideIcons.pause : LucideIcons.play,
-              size: size * 0.48,
-              color: c.onAccent,
+        Widget playButton() => Semantics(
+          label: pb.playing ? 'Pause' : 'Play',
+          button: true,
+          child: InkWell(
+            borderRadius: BorderRadius.circular(playDiameter),
+            onTap: () {
+              AppHaptics.light();
+              unawaited(ctrl.togglePlayPause());
+            },
+            child: Container(
+              width: playDiameter,
+              height: playDiameter,
+              decoration: BoxDecoration(
+                color: c.accent,
+                shape: BoxShape.circle,
+              ),
+              alignment: Alignment.center,
+              child: Icon(
+                pb.playing ? LucideIcons.pause : LucideIcons.play,
+                size: playDiameter * 0.48,
+                color: c.onAccent,
+              ),
             ),
           ),
         );
@@ -3136,55 +3535,79 @@ class _TransportModuleState extends ConsumerState<_TransportModule> {
           mainAxisAlignment: MainAxisAlignment.center,
           mainAxisSize: MainAxisSize.min,
           children: [
-            if (showShuffleRepeat)
+            if (showShuffleRepeat) ...[
               IconButton(
                 tooltip: 'Shuffle',
                 visualDensity: VisualDensity.compact,
-                constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
+                constraints: BoxConstraints(
+                  minWidth: shuffleRepeatBtnSize,
+                  minHeight: shuffleRepeatBtnSize,
+                ),
                 padding: EdgeInsets.zero,
                 onPressed: () => unawaited(ctrl.toggleShuffle()),
                 icon: Icon(
                   LucideIcons.shuffle,
-                  size: 15,
+                  size: shuffleRepeatIconSize,
                   color: pb.queue.shuffled ? c.accent : c.dim,
                 ),
               ),
+              SizedBox(width: sideGap),
+            ],
             IconButton(
               tooltip: 'Previous',
               visualDensity: VisualDensity.compact,
-              constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
+              constraints: BoxConstraints(
+                minWidth: prevNextBtnSize,
+                minHeight: prevNextBtnSize,
+              ),
               padding: EdgeInsets.zero,
               onPressed: () => unawaited(ctrl.previous()),
-              icon: Icon(LucideIcons.skipBack, size: 17, color: c.text),
+              icon: Icon(
+                LucideIcons.skipBack,
+                size: prevNextIconSize,
+                color: c.text,
+              ),
             ),
-            const SizedBox(width: 4),
-            playButton(size: h < 88 ? 32 : 36),
-            const SizedBox(width: 4),
+            SizedBox(width: playGap),
+            playButton(),
+            SizedBox(width: playGap),
             IconButton(
               tooltip: 'Next',
               visualDensity: VisualDensity.compact,
-              constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
+              constraints: BoxConstraints(
+                minWidth: prevNextBtnSize,
+                minHeight: prevNextBtnSize,
+              ),
               padding: EdgeInsets.zero,
               onPressed: () => unawaited(ctrl.next()),
-              icon: Icon(LucideIcons.skipForward, size: 17, color: c.text),
+              icon: Icon(
+                LucideIcons.skipForward,
+                size: prevNextIconSize,
+                color: c.text,
+              ),
             ),
-            if (showShuffleRepeat)
+            if (showShuffleRepeat) ...[
+              SizedBox(width: sideGap),
               IconButton(
                 tooltip: pb.queue.repeatMode.label,
                 visualDensity: VisualDensity.compact,
-                constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
+                constraints: BoxConstraints(
+                  minWidth: shuffleRepeatBtnSize,
+                  minHeight: shuffleRepeatBtnSize,
+                ),
                 padding: EdgeInsets.zero,
                 onPressed: () => unawaited(ctrl.cycleRepeatMode()),
                 icon: Icon(
                   pb.queue.repeatMode == RepeatMode.one
                       ? LucideIcons.repeat1
                       : LucideIcons.repeat,
-                  size: 15,
+                  size: shuffleRepeatIconSize,
                   color: pb.queue.repeatMode == RepeatMode.off
                       ? c.dim
                       : c.accent,
                 ),
               ),
+            ],
           ],
         );
 
@@ -3198,103 +3621,112 @@ class _TransportModuleState extends ConsumerState<_TransportModule> {
         }
 
         return Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+          padding: EdgeInsets.symmetric(
+            horizontal: (10.0 * tileScale).clamp(8.0, 20.0),
+            vertical: 6,
+          ),
           child: Column(
             mainAxisAlignment: MainAxisAlignment.center,
             children: [
-              Row(
-                children: [
-                  Text(
-                    _fmt(Duration(milliseconds: posMs.round())),
-                    style: TextStyle(
-                      fontSize: 10,
-                      fontFeatures: const [FontFeature.tabularFigures()],
-                      color: c.dim,
-                    ),
-                  ),
-                  Expanded(
-                    child: SliderTheme(
-                      data: SliderTheme.of(context).copyWith(
-                        trackHeight: 3,
-                        thumbShape: const RoundSliderThumbShape(
-                          enabledThumbRadius: 5,
-                        ),
-                        overlayShape: const RoundSliderOverlayShape(
-                          overlayRadius: 10,
-                        ),
-                      ),
-                      child: Slider(
-                        value: posMs,
-                        min: 0,
-                        max: durationMs,
-                        activeColor: c.accent,
-                        inactiveColor: c.line,
-                        onChanged: (v) => setState(() => _scrubMs = v),
-                        onChangeEnd: (v) {
-                          setState(() => _scrubMs = null);
-                          unawaited(
-                            ctrl.seek(Duration(milliseconds: v.round())),
-                          );
-                        },
-                      ),
-                    ),
-                  ),
-                  Text(
-                    _fmt(pb.duration),
-                    style: TextStyle(
-                      fontSize: 10,
-                      fontFeatures: const [FontFeature.tabularFigures()],
-                      color: c.dim,
-                    ),
-                  ),
-                ],
-              ),
-              FittedBox(fit: BoxFit.scaleDown, child: controlsRow()),
-              if (showVolume) ...[
-                const SizedBox(height: 2),
-                Row(
+              SizedBox(
+                height: seekRowH,
+                child: Row(
                   children: [
-                    IconButton(
-                      tooltip: pb.volume <= 0.01 ? 'Unmute' : 'Mute',
-                      visualDensity: VisualDensity.compact,
-                      constraints: const BoxConstraints(
-                        minWidth: 28,
-                        minHeight: 28,
-                      ),
-                      padding: EdgeInsets.zero,
-                      onPressed: () => unawaited(
-                        ctrl.setVolume(pb.volume <= 0.01 ? 0.8 : 0.0),
-                      ),
-                      icon: Icon(
-                        pb.volume <= 0.01
-                            ? LucideIcons.volumeX
-                            : pb.volume < 0.5
-                            ? LucideIcons.volume1
-                            : LucideIcons.volume2,
-                        size: 14,
+                    Text(
+                      _fmt(Duration(milliseconds: posMs.round())),
+                      style: TextStyle(
+                        fontSize: timeFontSize,
+                        fontFeatures: const [FontFeature.tabularFigures()],
                         color: c.dim,
                       ),
                     ),
                     Expanded(
                       child: SliderTheme(
                         data: SliderTheme.of(context).copyWith(
-                          trackHeight: 2.5,
-                          thumbShape: const RoundSliderThumbShape(
-                            enabledThumbRadius: 4.5,
+                          trackHeight: seekTrackH,
+                          thumbShape: RoundSliderThumbShape(
+                            enabledThumbRadius: seekThumbR,
                           ),
-                          overlayShape: const RoundSliderOverlayShape(
-                            overlayRadius: 9,
+                          overlayShape: RoundSliderOverlayShape(
+                            overlayRadius: seekOverlayR,
                           ),
                         ),
                         child: Slider(
-                          value: pb.volume.clamp(0.0, 1.0),
+                          value: posMs,
+                          min: 0,
+                          max: durationMs,
                           activeColor: c.accent,
                           inactiveColor: c.line,
-                          onChanged: (v) => unawaited(ctrl.setVolume(v)),
+                          onChanged: (v) => setState(() => _scrubMs = v),
+                          onChangeEnd: (v) {
+                            setState(() => _scrubMs = null);
+                            unawaited(
+                              ctrl.seek(Duration(milliseconds: v.round())),
+                            );
+                          },
                         ),
                       ),
                     ),
+                    Text(
+                      _fmt(pb.duration),
+                      style: TextStyle(
+                        fontSize: timeFontSize,
+                        fontFeatures: const [FontFeature.tabularFigures()],
+                        color: c.dim,
+                      ),
+                    ),
                   ],
+                ),
+              ),
+              FittedBox(fit: BoxFit.scaleDown, child: controlsRow()),
+              if (showVolume) ...[
+                SizedBox(height: (2.0 * tileScale).clamp(2.0, 6.0)),
+                SizedBox(
+                  height: volRowH,
+                  child: Row(
+                    children: [
+                      IconButton(
+                        tooltip: pb.volume <= 0.01 ? 'Unmute' : 'Mute',
+                        visualDensity: VisualDensity.compact,
+                        constraints: BoxConstraints(
+                          minWidth: muteBtnSize,
+                          minHeight: muteBtnSize,
+                        ),
+                        padding: EdgeInsets.zero,
+                        onPressed: () => unawaited(
+                          ctrl.setVolume(pb.volume <= 0.01 ? 0.8 : 0.0),
+                        ),
+                        icon: Icon(
+                          pb.volume <= 0.01
+                              ? LucideIcons.volumeX
+                              : pb.volume < 0.5
+                              ? LucideIcons.volume1
+                              : LucideIcons.volume2,
+                          size: muteIconSize,
+                          color: c.dim,
+                        ),
+                      ),
+                      Expanded(
+                        child: SliderTheme(
+                          data: SliderTheme.of(context).copyWith(
+                            trackHeight: volTrackH,
+                            thumbShape: RoundSliderThumbShape(
+                              enabledThumbRadius: volThumbR,
+                            ),
+                            overlayShape: RoundSliderOverlayShape(
+                              overlayRadius: volOverlayR,
+                            ),
+                          ),
+                          child: Slider(
+                            value: pb.volume.clamp(0.0, 1.0),
+                            activeColor: c.accent,
+                            inactiveColor: c.line,
+                            onChanged: (v) => unawaited(ctrl.setVolume(v)),
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
                 ),
               ],
             ],
@@ -3483,297 +3915,56 @@ class _LyricsModule extends StatelessWidget {
 // 5. Visualizer Module (live real-time spectrum bound to visualizerBandsStream)
 // ---------------------------------------------------------------------------
 
-class _VisualizerModule extends ConsumerStatefulWidget {
-  const _VisualizerModule({this.showHeader = true});
+class _VisualizerModule extends ConsumerWidget {
+  const _VisualizerModule({
+    required this.config,
+    this.showHeader = true,
+  });
 
+  final VisualizerConfig config;
   final bool showHeader;
 
   @override
-  ConsumerState<_VisualizerModule> createState() => _VisualizerModuleState();
-}
-
-class _VisualizerModuleState extends ConsumerState<_VisualizerModule>
-    with SingleTickerProviderStateMixin {
-  late final AnimationController _ticker;
-  final Stopwatch _clock = Stopwatch();
-  int _lastTickUs = 0;
-
-  PlaybackController? _boundController;
-  StreamSubscription<List<double>>? _sub;
-  bool _acquiredVisualizer = false;
-  late List<double> _targetBands;
-  late List<double> _displayBands;
-  late List<double> _peakBands;
-  List<double> _lastIncomingBands = const <double>[];
-  bool _playing = false;
-  bool _disableAnimations = false;
-
-  int _barCount = kDefaultVisualizerBarCount;
-  double _sensitivity = kDefaultVisualizerSensitivity;
-  double _smoothing = kDefaultVisualizerSmoothing;
-  double _barGap = kDefaultVisualizerBarGap;
-  String _style = kDefaultVisualizerStyle;
-  bool _peakHold = kDefaultVisualizerPeakHold;
-
-  @override
-  void initState() {
-    super.initState();
-    final settings = ref.read(settingsProvider);
-    _barCount = clampVisualizerBarCount(settings.visualizerBarCount);
-    _sensitivity = settings.visualizerSensitivity;
-    _smoothing = settings.visualizerSmoothing;
-    _barGap = settings.visualizerBarGap;
-    _style = settings.visualizerStyle;
-    _peakHold = settings.visualizerPeakHold;
-    _targetBands = List<double>.filled(_barCount, 0.0);
-    _displayBands = List<double>.filled(_barCount, 0.0);
-    _peakBands = List<double>.filled(_barCount, 0.0);
-    _ticker = AnimationController(
-      vsync: this,
-      duration: const Duration(seconds: 1),
-    )..addListener(_onTick);
-  }
-
-  void _resizeBands(int nextCount) {
-    if (nextCount == _barCount &&
-        _targetBands.length == nextCount &&
-        _displayBands.length == nextCount &&
-        _peakBands.length == nextCount) {
-      return;
-    }
-    final nextDisplay = List<double>.filled(nextCount, 0.0);
-    final nextTarget = List<double>.filled(nextCount, 0.0);
-    final nextPeak = List<double>.filled(nextCount, 0.0);
-    if (_displayBands.isNotEmpty) {
-      resampleVisualizerBandsCosine(_displayBands, nextDisplay);
-    }
-    if (_peakBands.isNotEmpty && _peakHold) {
-      resampleVisualizerBandsCosine(_peakBands, nextPeak);
-    }
-    if (_lastIncomingBands.isNotEmpty && _playing) {
-      resampleVisualizerBandsCosine(
-        _lastIncomingBands,
-        nextTarget,
-        sensitivity: _sensitivity,
-      );
-    }
-    _barCount = nextCount;
-    _displayBands = nextDisplay;
-    _targetBands = nextTarget;
-    _peakBands = nextPeak;
-  }
-
-  @override
-  void didChangeDependencies() {
-    super.didChangeDependencies();
-    _disableAnimations = MediaQuery.disableAnimationsOf(context);
-    _bind(ref.read(playbackControllerProvider));
-    _syncPlaying(ref.read(playbackProvider).playing);
-  }
-
-  void _bind(PlaybackController ctrl) {
-    if (identical(_boundController, ctrl)) {
-      if (ctrl.supportsRealVisualizer && !_acquiredVisualizer) {
-        _acquiredVisualizer = true;
-        unawaited(ctrl.acquireVisualizer());
-        _sub = ctrl.visualizerBandsStream.listen(_onBands);
-      } else if (!ctrl.supportsRealVisualizer && _acquiredVisualizer) {
-        _unbind();
-      }
-      return;
-    }
-    _unbind();
-    _boundController = ctrl;
-    if (!ctrl.supportsRealVisualizer) return;
-    _acquiredVisualizer = true;
-    unawaited(ctrl.acquireVisualizer());
-    _sub = ctrl.visualizerBandsStream.listen(_onBands);
-  }
-
-  void _unbind() {
-    final hadAcquired = _acquiredVisualizer;
-    _acquiredVisualizer = false;
-    unawaited(_sub?.cancel());
-    _sub = null;
-    final ctrl = _boundController;
-    _boundController = null;
-    if (ctrl != null && hadAcquired) {
-      unawaited(ctrl.releaseVisualizer());
-    }
-  }
-
-  void _onBands(List<double> incoming) {
-    if (!mounted) return;
-    _lastIncomingBands = incoming;
-    resampleVisualizerBandsCosine(
-      incoming,
-      _targetBands,
-      sensitivity: _sensitivity,
-    );
-    if (_playing && !_disableAnimations && !_ticker.isAnimating) {
-      _clock
-        ..reset()
-        ..start();
-      _lastTickUs = 0;
-      unawaited(_ticker.repeat());
-    }
-  }
-
-  void _syncPlaying(bool playing) {
-    _playing = playing;
-    if (!playing) {
-      for (var i = 0; i < _targetBands.length; i++) {
-        _targetBands[i] = 0.0;
-      }
-    }
-    if (_disableAnimations) {
-      if (_ticker.isAnimating) _ticker.stop();
-      for (var i = 0; i < _displayBands.length; i++) {
-        _displayBands[i] = 0.0;
-        _peakBands[i] = 0.0;
-      }
-      return;
-    }
-    if (playing && !_ticker.isAnimating) {
-      _clock
-        ..reset()
-        ..start();
-      _lastTickUs = 0;
-      unawaited(_ticker.repeat());
-    }
-  }
-
-  void _onTick() {
-    final nowUs = _clock.elapsedMicroseconds;
-    final dtSec = _lastTickUs == 0
-        ? (1.0 / 60.0)
-        : ((nowUs - _lastTickUs) / 1000000.0).clamp(0.0005, 0.1);
-    _lastTickUs = nowUs;
-
-    final rates = visualizerRatesForSmoothing(_smoothing);
-    final attackAlpha = 1.0 - math.exp(-rates.attackRate * dtSec);
-    final decayAlpha = 1.0 - math.exp(-rates.decayRate * dtSec);
-    final peakDrop = rates.peakFallRate * dtSec;
-
-    var anyActive = false;
-    final active = _playing && !_disableAnimations;
-    final count = _displayBands.length;
-    for (var i = 0; i < count; i++) {
-      final target = active ? _targetBands[i] : 0.0;
-      final current = _displayBands[i];
-      var next = target > current
-          ? current + (target - current) * attackAlpha
-          : current + (target - current) * decayAlpha;
-      if (next < 0.004) next = 0.0;
-      _displayBands[i] = next;
-      if (next > 0.0) anyActive = true;
-
-      if (_peakHold) {
-        var peak = _peakBands[i];
-        if (next >= peak) {
-          peak = next;
-        } else {
-          peak = math.max(next, peak - peakDrop);
-        }
-        if (peak < 0.004) peak = 0.0;
-        _peakBands[i] = peak;
-        if (peak > 0.0) anyActive = true;
-      } else if (_peakBands[i] != 0.0) {
-        _peakBands[i] = 0.0;
-      }
-    }
-    if (!active && !anyActive && _ticker.isAnimating) {
-      _clock.stop();
-      _ticker.stop();
-    }
-  }
-
-  @override
-  void dispose() {
-    _unbind();
-    _clock.stop();
-    _ticker.dispose();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
     final c = context.colors;
     final playing = ref.watch(playbackProvider.select((p) => p.playing));
-    final vizConfig = ref.watch(
-      settingsProvider.select(
-        (s) => (
-          barCount: s.visualizerBarCount,
-          sensitivity: s.visualizerSensitivity,
-          smoothing: s.visualizerSmoothing,
-          barGap: s.visualizerBarGap,
-          style: s.visualizerStyle,
-          peakHold: s.visualizerPeakHold,
-        ),
-      ),
-    );
-    final sensitivityChanged = _sensitivity != vizConfig.sensitivity;
-    _sensitivity = vizConfig.sensitivity;
-    _smoothing = vizConfig.smoothing;
-    _barGap = vizConfig.barGap;
-    _style = vizConfig.style;
-    _peakHold = vizConfig.peakHold;
-    if (vizConfig.barCount != _barCount) {
-      _resizeBands(clampVisualizerBarCount(vizConfig.barCount));
-    } else if (sensitivityChanged && _lastIncomingBands.isNotEmpty && playing) {
-      resampleVisualizerBandsCosine(
-        _lastIncomingBands,
-        _targetBands,
-        sensitivity: _sensitivity,
-      );
-    }
-
-    if (playing != _playing) {
-      _syncPlaying(playing);
-    }
     final supported =
         ref.read(playbackControllerProvider).supportsRealVisualizer;
 
     return LayoutBuilder(
       builder: (context, constraints) {
-        final showHeader = widget.showHeader && constraints.maxHeight >= 80;
+        final renderHeader = showHeader && constraints.maxHeight >= 80;
+        final visualizer = AmbientVisualizerBar(
+          accentColor: c.accent,
+          secondaryColor: c.secondary,
+          baselineColor: c.line,
+          configOverride: config,
+          fillAvailableHeight: true,
+        );
+
+        if (!renderHeader) {
+          return visualizer;
+        }
 
         return Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            if (showHeader)
-              _PanelHeader(
-                title: 'SPECTRUM',
-                icon: LucideIcons.audioWaveform,
-                trailing: Text(
-                  supported ? (playing ? 'LIVE' : 'IDLE') : 'STANDBY',
-                  style: TextStyle(
-                    fontSize: 10,
-                    fontWeight: FontWeight.w600,
-                    color: supported && playing ? c.accent : c.faint,
-                  ),
+            _PanelHeader(
+              title: 'SPECTRUM',
+              icon: LucideIcons.audioWaveform,
+              trailing: Text(
+                supported ? (playing ? 'LIVE' : 'IDLE') : 'STANDBY',
+                style: TextStyle(
+                  fontSize: 10,
+                  fontWeight: FontWeight.w600,
+                  color: supported && playing ? c.accent : c.faint,
                 ),
               ),
+            ),
             Expanded(
               child: Padding(
-                padding: const EdgeInsets.fromLTRB(8, 8, 8, 6),
-                child: RepaintBoundary(
-                  child: CustomPaint(
-                    painter: AmbientVisualizerPainter(
-                      animation: _ticker,
-                      accentColor: c.accent,
-                      secondaryColor: c.secondary,
-                      baselineColor: c.line,
-                      barCount: _barCount,
-                      realBands: _displayBands,
-                      peakBands: _peakHold ? _peakBands : null,
-                      barGap: _barGap,
-                      style: _style,
-                      peakHold: _peakHold,
-                    ),
-                    size: Size.infinite,
-                  ),
-                ),
+                padding: const EdgeInsets.fromLTRB(8, 6, 8, 6),
+                child: visualizer,
               ),
             ),
           ],

@@ -126,7 +126,9 @@ class DesktopIntegrationCoordinator {
     final s = state.session;
     if (s == null) return null;
     final count = s.totalListenerCount;
-    if (count <= 1 && !s.isFederated) return null;
+    final isShareableSolo =
+        s.showInDiscordRpc && s.allowOthers && s.joinCode.isNotEmpty;
+    if (count <= 1 && !s.isFederated && !isShareableSolo) return null;
     String? inviteUrl;
     if (s.allowOthers && s.joinCode.isNotEmpty) {
       final rawBase = (s.isFederated && s.remoteServer.isNotEmpty)

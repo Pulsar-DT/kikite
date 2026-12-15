@@ -133,11 +133,26 @@ class WorkspaceStyleConfig {
     this.accentHex,
     this.foregroundMode = WorkspaceForegroundMode.auto,
     this.foregroundHex,
+    this.canvasPadding = defaultCanvasPadding,
+    this.tileGap = defaultTileGap,
+    this.tileRadius = defaultTileRadius,
   });
 
   static const double defaultBgScrim = 0.45;
   static const double minBgScrim = 0.0;
   static const double maxBgScrim = 0.9;
+
+  static const double defaultCanvasPadding = 0.0;
+  static const double minCanvasPadding = 0.0;
+  static const double maxCanvasPadding = 40.0;
+
+  static const double defaultTileGap = 0.0;
+  static const double minTileGap = 0.0;
+  static const double maxTileGap = 28.0;
+
+  static const double defaultTileRadius = 0.0;
+  static const double minTileRadius = 0.0;
+  static const double maxTileRadius = 28.0;
 
   final WorkspaceBgMode bgMode;
   final String? bgHex;
@@ -148,8 +163,17 @@ class WorkspaceStyleConfig {
   final String? accentHex;
   final WorkspaceForegroundMode foregroundMode;
   final String? foregroundHex;
+  final double canvasPadding;
+  final double tileGap;
+  final double tileRadius;
 
   double get clampedBgScrim => bgScrim.clamp(minBgScrim, maxBgScrim);
+  double get clampedCanvasPadding =>
+      canvasPadding.clamp(minCanvasPadding, maxCanvasPadding).toDouble();
+  double get clampedTileGap =>
+      tileGap.clamp(minTileGap, maxTileGap).toDouble();
+  double get clampedTileRadius =>
+      tileRadius.clamp(minTileRadius, maxTileRadius).toDouble();
 
   /// True when all fields equal their default values.
   bool get isDefault =>
@@ -161,7 +185,10 @@ class WorkspaceStyleConfig {
       accentMode == WorkspaceAccentMode.theme &&
       _normalizeHex(accentHex) == null &&
       foregroundMode == WorkspaceForegroundMode.auto &&
-      _normalizeHex(foregroundHex) == null;
+      _normalizeHex(foregroundHex) == null &&
+      clampedCanvasPadding < 0.0001 &&
+      clampedTileGap < 0.0001 &&
+      clampedTileRadius < 0.0001;
 
   /// Concise human-readable summary label for preset cards and pickers.
   String get summaryLabel {
@@ -210,8 +237,20 @@ class WorkspaceStyleConfig {
     WorkspaceForegroundMode? foregroundMode,
     String? foregroundHex,
     bool clearForegroundHex = false,
+    double? canvasPadding,
+    double? tileGap,
+    double? tileRadius,
   }) {
     final nextScrim = (bgScrim ?? this.bgScrim).clamp(minBgScrim, maxBgScrim);
+    final nextCanvasPadding = (canvasPadding ?? this.canvasPadding)
+        .clamp(minCanvasPadding, maxCanvasPadding)
+        .toDouble();
+    final nextTileGap = (tileGap ?? this.tileGap)
+        .clamp(minTileGap, maxTileGap)
+        .toDouble();
+    final nextTileRadius = (tileRadius ?? this.tileRadius)
+        .clamp(minTileRadius, maxTileRadius)
+        .toDouble();
     return WorkspaceStyleConfig(
       bgMode: bgMode ?? this.bgMode,
       bgHex: clearBgHex ? null : _normalizeHex(bgHex ?? this.bgHex),
@@ -228,6 +267,9 @@ class WorkspaceStyleConfig {
       foregroundHex: clearForegroundHex
           ? null
           : _normalizeHex(foregroundHex ?? this.foregroundHex),
+      canvasPadding: nextCanvasPadding,
+      tileGap: nextTileGap,
+      tileRadius: nextTileRadius,
     );
   }
 
@@ -266,21 +308,65 @@ class WorkspaceStyleConfig {
     if (normFg != null) {
       map['foregroundHex'] = normFg;
     }
+    final pad = clampedCanvasPadding;
+    if (pad >= 0.0001) {
+      map['canvasPadding'] = double.parse(pad.toStringAsFixed(2));
+    }
+    final gap = clampedTileGap;
+    if (gap >= 0.0001) {
+      map['tileGap'] = double.parse(gap.toStringAsFixed(2));
+    }
+    final rad = clampedTileRadius;
+    if (rad >= 0.0001) {
+      map['tileRadius'] = double.parse(rad.toStringAsFixed(2));
+    }
     return map;
+  }
+
+  static double _parseClampedDouble(
+    Object? raw, {
+    required double fallback,
+    required double min,
+    required double max,
+  }) {
+    if (raw is num && raw.isFinite) {
+      return raw.toDouble().clamp(min, max).toDouble();
+    }
+    if (raw is String) {
+      final parsed = double.tryParse(raw.trim());
+      if (parsed != null && parsed.isFinite) {
+        return parsed.clamp(min, max).toDouble();
+      }
+    }
+    return fallback;
   }
 
   static WorkspaceStyleConfig fromJson(Object? raw) {
     if (raw is! Map<String, dynamic>) return const WorkspaceStyleConfig();
-    final rawScrim = raw['bgScrim'];
-    double scrim = defaultBgScrim;
-    if (rawScrim is num && rawScrim.isFinite) {
-      scrim = rawScrim.toDouble().clamp(minBgScrim, maxBgScrim);
-    } else if (rawScrim is String) {
-      final parsed = double.tryParse(rawScrim.trim());
-      if (parsed != null && parsed.isFinite) {
-        scrim = parsed.clamp(minBgScrim, maxBgScrim);
-      }
-    }
+    final scrim = _parseClampedDouble(
+      raw['bgScrim'],
+      fallback: defaultBgScrim,
+      min: minBgScrim,
+      max: maxBgScrim,
+    );
+    final canvasPadding = _parseClampedDouble(
+      raw['canvasPadding'],
+      fallback: defaultCanvasPadding,
+      min: minCanvasPadding,
+      max: maxCanvasPadding,
+    );
+    final tileGap = _parseClampedDouble(
+      raw['tileGap'],
+      fallback: defaultTileGap,
+      min: minTileGap,
+      max: maxTileGap,
+    );
+    final tileRadius = _parseClampedDouble(
+      raw['tileRadius'],
+      fallback: defaultTileRadius,
+      min: minTileRadius,
+      max: maxTileRadius,
+    );
     return WorkspaceStyleConfig(
       bgMode: WorkspaceBgMode.fromId(
         raw['bgMode'] is String ? raw['bgMode'] as String : null,
@@ -309,6 +395,9 @@ class WorkspaceStyleConfig {
       foregroundHex: _normalizeHex(
         raw['foregroundHex'] is String ? raw['foregroundHex'] as String : null,
       ),
+      canvasPadding: canvasPadding,
+      tileGap: tileGap,
+      tileRadius: tileRadius,
     );
   }
 
@@ -324,7 +413,10 @@ class WorkspaceStyleConfig {
           other.accentMode == accentMode &&
           _normalizeHex(other.accentHex) == _normalizeHex(accentHex) &&
           other.foregroundMode == foregroundMode &&
-          _normalizeHex(other.foregroundHex) == _normalizeHex(foregroundHex);
+          _normalizeHex(other.foregroundHex) == _normalizeHex(foregroundHex) &&
+          (other.clampedCanvasPadding - clampedCanvasPadding).abs() < 0.0001 &&
+          (other.clampedTileGap - clampedTileGap).abs() < 0.0001 &&
+          (other.clampedTileRadius - clampedTileRadius).abs() < 0.0001;
 
   @override
   int get hashCode => Object.hash(
@@ -337,6 +429,9 @@ class WorkspaceStyleConfig {
     _normalizeHex(accentHex),
     foregroundMode,
     _normalizeHex(foregroundHex),
+    (clampedCanvasPadding * 100).round(),
+    (clampedTileGap * 100).round(),
+    (clampedTileRadius * 100).round(),
   );
 }
 

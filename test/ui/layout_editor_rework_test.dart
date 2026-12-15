@@ -96,15 +96,15 @@ void main() {
       // Primary layouts appear above the Sub-layouts (_) section header.
       final subHeaderY = tester.getTopLeft(find.text('Sub-layouts (_)')).dy;
       for (final name in const [
-        'Immersive',
-        'Docked + Specs',
-        'Studio',
-        'Streamline',
-        'Pocket',
-        'Deck',
-        'Lyrics Focus',
-        'Minimal',
-        'Audio Engineer',
+        'Lumina',
+        'Spectrum',
+        'Wave',
+        'Hi-Res',
+        'Aura',
+        'Prism',
+        'Stage',
+        'Console',
+        'Velvet',
       ]) {
         expect(find.text(name), findsOneWidget);
         expect(tester.getTopLeft(find.text(name)).dy, lessThan(subHeaderY));
@@ -231,22 +231,22 @@ void main() {
       await tester.pumpWidget(_buildTestApp(db: db, router: router));
       await tester.pumpAndSettle();
 
-      expect(find.text('Immersive'), findsOneWidget);
+      expect(find.text('Lumina'), findsOneWidget);
 
-      // Open overflow menu on the first row (Immersive) and delete it.
+      // Open overflow menu on the first row (Lumina) and delete it.
       await tester.tap(find.byTooltip('Layout options').first);
       await tester.pumpAndSettle();
       await tester.tap(find.text('Delete'));
       await tester.pumpAndSettle();
 
-      expect(find.text('Immersive'), findsNothing);
+      expect(find.text('Lumina'), findsNothing);
       expect(find.text('Undo'), findsOneWidget);
 
-      // Restore defaults brings Immersive back and shows SnackBar feedback.
+      // Restore defaults brings Lumina back and shows SnackBar feedback.
       await tester.tap(find.text('Restore defaults'));
       await tester.pumpAndSettle();
 
-      expect(find.text('Immersive'), findsOneWidget);
+      expect(find.text('Lumina'), findsOneWidget);
       expect(find.text('Restored 1 default layout'), findsOneWidget);
 
       // Calling Restore defaults again reports all defaults are present.

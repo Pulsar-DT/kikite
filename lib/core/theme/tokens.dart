@@ -92,6 +92,26 @@ enum AppLayoutClass {
   bool get isSplitPlayer => this != AppLayoutClass.compact;
 }
 
+/// Viewport-responsive UI scale multiplier for high-resolution displays
+/// (1080p -> 1440p -> 4K) while keeping `<= 1280px` at `1.0`.
+abstract final class AppScale {
+  static double uiScaleForWidth(double width) {
+    if (width <= 1280.0) return 1.0;
+    final double raw;
+    if (width <= 1920.0) {
+      raw = 1.0 + ((width - 1280.0) / (1920.0 - 1280.0)) * 0.15;
+    } else if (width <= 2560.0) {
+      raw = 1.15 + ((width - 1920.0) / (2560.0 - 1920.0)) * 0.15;
+    } else {
+      raw = 1.30 + ((width - 2560.0) / (3840.0 - 2560.0)) * 0.20;
+    }
+    return raw.clamp(1.0, 1.55);
+  }
+
+  static double of(BuildContext context) =>
+      uiScaleForWidth(MediaQuery.sizeOf(context).width);
+}
+
 /// Standard cover art tiers.
 abstract final class CoverSizes {
   static const double row = 46;

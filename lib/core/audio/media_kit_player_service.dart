@@ -324,13 +324,45 @@ class MediaKitPlayerService implements PlayerService {
     return activeIndex - 1;
   }
 
-  /// Real 8-band logarithmically spaced frequency split in libmpv `lavfi`:
-  /// sub-bass (60Hz), bass (140Hz), low-mid (320Hz), mid (700Hz),
-  /// upper-mid (1.5kHz), presence (3.2kHz), brilliance (6.5kHz), air (12kHz).
+  /// Real 16-band logarithmically spaced frequency split in libmpv `lavfi`
+  /// covering 35 Hz – 16 kHz (55 Hz lowpass, 14 log-spaced bandpass filters,
+  /// 14.5 kHz highpass).
   ///
   /// Channels 1 & 2 carry the untouched stereo dry signal (passed through at
-  /// the end by `pan=stereo|c0=c0|c1=c1`), while channels 3..10 carry the 8
+  /// the end by `pan=stereo|c0=c0|c1=c1`), while channels 3..18 carry the 16
   /// band-filtered mono sidechains measured by `astats` every 16 ms.
+  static const String _multiBand16Filter =
+      '@astats:lavfi=[asplit=2[dry][ana];'
+      '[ana]aformat=channel_layouts=mono,'
+      'asplit=16[s0][s1][s2][s3][s4][s5][s6][s7]'
+      '[s8][s9][s10][s11][s12][s13][s14][s15];'
+      '[s0]lowpass=f=55:p=2[b0];'
+      '[s1]bandpass=f=80:t=o:w=0.65[b1];'
+      '[s2]bandpass=f=115:t=o:w=0.65[b2];'
+      '[s3]bandpass=f=165:t=o:w=0.65[b3];'
+      '[s4]bandpass=f=240:t=o:w=0.65[b4];'
+      '[s5]bandpass=f=350:t=o:w=0.65[b5];'
+      '[s6]bandpass=f=510:t=o:w=0.65[b6];'
+      '[s7]bandpass=f=750:t=o:w=0.65[b7];'
+      '[s8]bandpass=f=1100:t=o:w=0.65[b8];'
+      '[s9]bandpass=f=1600:t=o:w=0.65[b9];'
+      '[s10]bandpass=f=2350:t=o:w=0.65[b10];'
+      '[s11]bandpass=f=3450:t=o:w=0.65[b11];'
+      '[s12]bandpass=f=5100:t=o:w=0.65[b12];'
+      '[s13]bandpass=f=7500:t=o:w=0.65[b13];'
+      '[s14]bandpass=f=11000:t=o:w=0.65[b14];'
+      '[s15]highpass=f=14500:p=2[b15];'
+      '[dry]aformat=channel_layouts=stereo[d2];'
+      '[d2][b0][b1][b2][b3][b4][b5][b6][b7]'
+      '[b8][b9][b10][b11][b12][b13][b14][b15]amerge=inputs=17,'
+      'astats=metadata=1:reset=1:length=0.016:'
+      'measure_perchannel=RMS_level+Peak_level:'
+      'measure_overall=RMS_level+Peak_level,'
+      'pan=stereo|c0=c0|c1=c1]';
+
+  /// Stage-1 fallback: real 8-band logarithmically spaced frequency split in
+  /// libmpv `lavfi` (channels 3..10) for older FFmpeg builds that reject
+  /// 18-channel `amerge`.
   static const String _multiBandFilter =
       '@astats:lavfi=[asplit=2[dry][ana];'
       '[ana]aformat=channel_layouts=mono,asplit=8[s0][s1][s2][s3][s4][s5][s6][s7];'
@@ -353,11 +385,11 @@ class MediaKitPlayerService implements PlayerService {
       'aspectralstats=win_size=1024:measure=centroid+spread+rolloff+flux+flatness]';
   static const String _astatsOnlyFilter =
       '@astats:lavfi=[astats=metadata=1:reset=1:length=0.016]';
-  String _activeVisualizerFilter = _multiBandFilter;
+  String _activeVisualizerFilter = _multiBand16Filter;
   int _emptyVisualizerPolls = 0;
   final VisualizerEnvelopeState _visualizerEnvelope = VisualizerEnvelopeState();
   static final List<double> _zeroVisualizerBands = List<double>.unmodifiable(
-    List<double>.filled(24, 0.0),
+    List<double>.filled(64, 0.0),
   );
 
   bool _isActiveServerCorsSafe() {
@@ -409,6 +441,13 @@ class MediaKitPlayerService implements PlayerService {
   static bool _isBenignMpvError(String prefix, String text) {
     if (prefix == 'media_kit' &&
         text.contains('property not found _setProperty(osc')) {
+      return true;
+    }
+    final lower = text.toLowerCase();
+    if (lower.contains('curl-enabled') &&
+        (lower.contains('property not found') ||
+            lower.contains('unknown option') ||
+            lower.contains('option not found'))) {
       return true;
     }
     return false;
@@ -1765,8 +1804,9 @@ class MediaKitPlayerService implements PlayerService {
       gaplessEnabled: gaplessEnabled,
       isLinux: isLinux,
     ),
+    if (isLinux) 'curl-enabled': 'no',
     'stream-lavf-o':
-        'reconnect=1,reconnect_streamed=1,reconnect_on_network_error=1,reconnect_delay_max=3,reconnect_max_retries=3,rw_timeout=10000000',
+        'multiple_requests=0,icy=0,reconnect=1,reconnect_streamed=1,reconnect_on_network_error=1,reconnect_delay_max=3,reconnect_max_retries=3,rw_timeout=10000000',
   };
 
   Future<void> _configureNetworkProperties(Player target) async {
@@ -1793,6 +1833,14 @@ class MediaKitPlayerService implements PlayerService {
         // ignore: avoid_dynamic_calls
         await (platform as dynamic).setProperty(key, value);
       } catch (e) {
+        if (key == 'curl-enabled') {
+          final lower = e.toString().toLowerCase();
+          if (lower.contains('property not found') ||
+              lower.contains('unknown option') ||
+              lower.contains('option not found')) {
+            return;
+          }
+        }
         _logWarn('[media_kit] Property "$key"="$value" failed: $e');
       }
     }
@@ -1948,9 +1996,16 @@ class MediaKitPlayerService implements PlayerService {
         // Automatic staged fallback if bundled libmpv rejects the multi-band
         // filter graph or lacks `aspectralstats`, so playback never breaks.
         if (_emptyVisualizerPolls >= 8) {
-          if (_activeVisualizerFilter == _multiBandFilter) {
+          if (_activeVisualizerFilter == _multiBand16Filter) {
             _logWarn(
-              '[media_kit] Multi-band lavfi metadata empty; falling back to spectral filter',
+              '[media_kit] 16-band lavfi metadata empty; falling back to 8-band filter',
+            );
+            _activeVisualizerFilter = _multiBandFilter;
+            _emptyVisualizerPolls = 0;
+            await _applyAudioFilters(_player);
+          } else if (_activeVisualizerFilter == _multiBandFilter) {
+            _logWarn(
+              '[media_kit] 8-band lavfi metadata empty; falling back to spectral filter',
             );
             _activeVisualizerFilter = _spectralFilter;
             _emptyVisualizerPolls = 0;
@@ -1972,6 +2027,7 @@ class MediaKitPlayerService implements PlayerService {
       if (decoded is Map<String, dynamic>) {
         final bands = computeVisualizerBandsFromAstats(
           decoded,
+          bandCount: 64,
           envelope: _visualizerEnvelope,
         );
         if (!_visualizerController.isClosed) {
@@ -2005,9 +2061,30 @@ class MediaKitPlayerService implements PlayerService {
     return (math.log(clamped / minHz) / math.log(maxHz / minHz)).clamp(0.0, 1.0);
   }
 
+  // Moderate perceptual tilt compensation (dB) across the 16 real frequency
+  // bands (35 Hz – 16 kHz) so upper harmonics stay crisp without flattening
+  // the natural spectrum rolloff.
+  static const List<double> _multiBand16TiltDb = <double>[
+    0.0,
+    0.2,
+    0.4,
+    0.7,
+    1.0,
+    1.3,
+    1.6,
+    1.9,
+    2.2,
+    2.5,
+    2.8,
+    3.1,
+    3.5,
+    3.8,
+    4.2,
+    4.5,
+  ];
+
   // Moderate perceptual tilt compensation (dB) across the 8 real frequency
-  // bands (60Hz, 140Hz, 320Hz, 700Hz, 1.5kHz, 3.2kHz, 6.5kHz, 12kHz) so upper
-  // harmonics stay visible without flattening the natural spectrum rolloff.
+  // bands (60Hz, 140Hz, 320Hz, 700Hz, 1.5kHz, 3.2kHz, 6.5kHz, 12kHz).
   static const List<double> _multiBandTiltDb = <double>[
     0.0,
     0.4,
@@ -2022,10 +2099,9 @@ class MediaKitPlayerService implements PlayerService {
   /// Converts libmpv `af-metadata/astats` JSON fields into [bandCount]
   /// normalized (`0.0..1.0`) visualizer levels.
   ///
-  /// When real 8-band sidechain channels (`lavfi.astats.3..10`) are present,
-  /// computes frequency-accurate per-band levels directly from the filtered
-  /// sub-bands. Otherwise falls back to crisp, transient-driven shaping from
-  /// `aspectralstats` / `astats` without any synthetic sine-wave drift.
+  /// Supports real 16-band (`lavfi.astats.3..18`) and 8-band
+  /// (`lavfi.astats.3..10`) sidechain channels directly, falling back to
+  /// crisp, transient-driven shaping from `aspectralstats` / `astats`.
   @visibleForTesting
   static List<double> computeVisualizerBandsFromAstats(
     Map<String, dynamic> meta, {
@@ -2035,13 +2111,23 @@ class MediaKitPlayerService implements PlayerService {
   }) {
     if (bandCount <= 0) return const [];
 
-    // Detect real 8-band lavfi sidechain channels (channels 3..10).
-    var hasMultiBandKeys = false;
-    for (var ch = 3; ch <= 10; ch++) {
+    // Detect real 16-band (channels 3..18) or 8-band (channels 3..10) sidechains.
+    var has16BandKeys = false;
+    for (var ch = 11; ch <= 18; ch++) {
       if (meta.containsKey('lavfi.astats.$ch.RMS_level') ||
           meta.containsKey('lavfi.astats.$ch.Peak_level')) {
-        hasMultiBandKeys = true;
+        has16BandKeys = true;
         break;
+      }
+    }
+    var hasMultiBandKeys = has16BandKeys;
+    if (!hasMultiBandKeys) {
+      for (var ch = 3; ch <= 10; ch++) {
+        if (meta.containsKey('lavfi.astats.$ch.RMS_level') ||
+            meta.containsKey('lavfi.astats.$ch.Peak_level')) {
+          hasMultiBandKeys = true;
+          break;
+        }
       }
     }
 
@@ -2063,6 +2149,7 @@ class MediaKitPlayerService implements PlayerService {
     if (hasMultiBandKeys) {
       return _computeMultiBandLevels(
         meta,
+        rawBandCount: has16BandKeys ? 16 : 8,
         bandCount: bandCount,
         overallRmsDb: rmsDb,
         overallPeakDb: peakDb,
@@ -2180,13 +2267,15 @@ class MediaKitPlayerService implements PlayerService {
 
   static List<double> _computeMultiBandLevels(
     Map<String, dynamic> meta, {
+    required int rawBandCount,
     required int bandCount,
     required double? overallRmsDb,
     required double? overallPeakDb,
     required double stereoTilt,
     VisualizerEnvelopeState? envelope,
   }) {
-    const rawBandCount = 8;
+    final tiltTable =
+        rawBandCount == 16 ? _multiBand16TiltDb : _multiBandTiltDb;
     final rawBandDb = List<double?>.filled(rawBandCount, null);
     final rawBandCrest = List<double>.filled(rawBandCount, 0.0);
     var maxBandDb = -120.0;
@@ -2196,13 +2285,13 @@ class MediaKitPlayerService implements PlayerService {
       final ch = b + 3;
       final bRms = _parseNumericStat(meta['lavfi.astats.$ch.RMS_level']);
       final bPeak = _parseNumericStat(meta['lavfi.astats.$ch.Peak_level']);
-      if ((bRms == null || bRms <= -64.0) &&
-          (bPeak == null || bPeak <= -60.0)) {
+      if ((bRms == null || bRms <= -72.0) &&
+          (bPeak == null || bPeak <= -68.0)) {
         continue;
       }
       final effRms = bRms ?? (bPeak! - 5.0);
       final effPeak = bPeak ?? (effRms + 3.5);
-      final blendedDb = effRms * 0.78 + effPeak * 0.22 + _multiBandTiltDb[b];
+      final blendedDb = effRms * 0.78 + effPeak * 0.22 + tiltTable[b];
       rawBandDb[b] = blendedDb;
       rawBandCrest[b] = ((effPeak - effRms - 3.0) / 14.0).clamp(0.0, 1.0);
       if (blendedDb > maxBandDb) maxBandDb = blendedDb;
@@ -2221,27 +2310,32 @@ class MediaKitPlayerService implements PlayerService {
     final double onset;
     if (envelope != null) {
       final sample = envelope.update(refRms, math.max(refPeak, maxBandDb));
-      // Anchor the active 24 dB display window to the tracked ceiling (with
-      // headroom above maxBandDb) so mastered music spans ~0.08..0.92 across
-      // bands instead of compressing every band into the top 25%.
-      ceilDb = math.max(-16.0, math.max(sample.ceilDb - 1.5, maxBandDb + 1.5));
-      floorDb = (ceilDb - 24.0).clamp(-54.0, -24.0);
+      // Blend gentle AGC with a fixed -68..-10 dB reference window so quiet
+      // intros stay genuinely calm while hot mastered tracks retain wide,
+      // punchy dynamic separation across bands.
+      ceilDb = math.max(-10.0, math.max(sample.ceilDb - 1.0, maxBandDb + 1.5));
+      final loudnessFactor = ((maxBandDb + 48.0) / 36.0).clamp(0.0, 1.0);
+      final agcFloor = (ceilDb - 26.0).clamp(-58.0, -26.0);
+      floorDb =
+          (-68.0 + (agcFloor - (-68.0)) * (0.35 + 0.65 * loudnessFactor))
+              .clamp(-68.0, -26.0);
       onset = sample.onset;
     } else {
       ceilDb = math.max(-6.0, maxBandDb + 1.5);
-      floorDb = (ceilDb - 28.0).clamp(-48.0, -26.0);
+      floorDb = (ceilDb - 36.0).clamp(-68.0, -34.0);
       onset = ((refPeak - refRms - 4.0) / 12.0).clamp(0.0, 1.0);
     }
 
-    final span = math.max(16.0, ceilDb - floorDb);
+    final span = math.max(18.0, ceilDb - floorDb);
+    final bassCutoffIdx = rawBandCount == 16 ? 3 : 1;
     final rawLevels = List<double>.filled(rawBandCount, 0.0);
     for (var b = 0; b < rawBandCount; b++) {
       final db = rawBandDb[b];
       if (db == null) continue;
       final norm = ((db - floorDb) / span).clamp(0.0, 1.0);
-      final curved = math.pow(norm, 1.75).toDouble();
+      final curved = math.pow(norm, 1.35).toDouble();
       final transientBoost =
-          rawBandCrest[b] * 0.08 + onset * (b <= 1 ? 0.08 : 0.03);
+          rawBandCrest[b] * 0.08 + onset * (b <= bassCutoffIdx ? 0.09 : 0.03);
       rawLevels[b] = (curved + transientBoost * norm).clamp(0.0, 1.0);
     }
 
@@ -2249,8 +2343,8 @@ class MediaKitPlayerService implements PlayerService {
       return rawLevels;
     }
 
-    // Smooth Catmull-Rom interpolation across the 8 real frequency bands into
-    // `bandCount` display bars with subtle stereo tilt.
+    // Smooth Catmull-Rom interpolation across the 8 or 16 real frequency bands
+    // into `bandCount` display bars with subtle stereo tilt.
     final bands = List<double>.filled(bandCount, 0.0);
     for (var i = 0; i < bandCount; i++) {
       final norm = bandCount == 1 ? 0.5 : i / (bandCount - 1);

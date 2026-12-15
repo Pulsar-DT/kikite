@@ -35,10 +35,33 @@ const double kMaxVisualizerBarGap = 6.0;
 const double kDefaultVisualizerBarGap = 3.0;
 
 const String kVisualizerStyleBars = 'bars';
+const String kVisualizerStyleArea = 'area';
+const String kVisualizerStyleLed = 'led';
 const String kVisualizerStyleMirrored = 'mirrored';
+const String kVisualizerStyleLine = 'line';
 const String kDefaultVisualizerStyle = kVisualizerStyleBars;
 
+const List<String> kVisualizerStyles = <String>[
+  kVisualizerStyleBars,
+  kVisualizerStyleArea,
+  kVisualizerStyleLed,
+  kVisualizerStyleMirrored,
+  kVisualizerStyleLine,
+];
+
+const String kVisualizerColorModeAccent = 'accent';
+const String kVisualizerColorModeSpectrum = 'spectrum';
+const String kVisualizerColorModeHeat = 'heat';
+const String kDefaultVisualizerColorMode = kVisualizerColorModeAccent;
+
+const List<String> kVisualizerColorModes = <String>[
+  kVisualizerColorModeAccent,
+  kVisualizerColorModeSpectrum,
+  kVisualizerColorModeHeat,
+];
+
 const bool kDefaultVisualizerPeakHold = false;
+const bool kDefaultVisualizerReflection = true;
 
 int clampVisualizerBarCount(int value) =>
     value.clamp(kMinVisualizerBarCount, kMaxVisualizerBarCount);
@@ -57,10 +80,192 @@ double clampVisualizerBarGap(double value) => value.isFinite
     ? value.clamp(kMinVisualizerBarGap, kMaxVisualizerBarGap).toDouble()
     : kDefaultVisualizerBarGap;
 
-String normalizeVisualizerStyle(String? value) =>
-    value?.trim() == kVisualizerStyleMirrored
-    ? kVisualizerStyleMirrored
-    : kVisualizerStyleBars;
+String normalizeVisualizerStyle(String? value) {
+  final trimmed = value?.trim().toLowerCase();
+  if (trimmed != null && kVisualizerStyles.contains(trimmed)) {
+    return trimmed;
+  }
+  return kDefaultVisualizerStyle;
+}
+
+String normalizeVisualizerColorMode(String? value) {
+  final trimmed = value?.trim().toLowerCase();
+  if (trimmed != null && kVisualizerColorModes.contains(trimmed)) {
+    return trimmed;
+  }
+  return kDefaultVisualizerColorMode;
+}
+
+/// Complete, serializable configuration for an audio visualizer instance
+/// (global settings or per-tile workspace override).
+class VisualizerConfig {
+  const VisualizerConfig({
+    this.barCount = kDefaultVisualizerBarCount,
+    this.sensitivity = kDefaultVisualizerSensitivity,
+    this.smoothing = kDefaultVisualizerSmoothing,
+    this.barGap = kDefaultVisualizerBarGap,
+    this.style = kDefaultVisualizerStyle,
+    this.peakHold = kDefaultVisualizerPeakHold,
+    this.colorMode = kDefaultVisualizerColorMode,
+    this.reflection = kDefaultVisualizerReflection,
+  });
+
+  final int barCount;
+  final double sensitivity;
+  final double smoothing;
+  final double barGap;
+  final String style;
+  final bool peakHold;
+  final String colorMode;
+  final bool reflection;
+
+  VisualizerConfig normalized() => VisualizerConfig(
+    barCount: clampVisualizerBarCount(barCount),
+    sensitivity: clampVisualizerSensitivity(sensitivity),
+    smoothing: clampVisualizerSmoothing(smoothing),
+    barGap: clampVisualizerBarGap(barGap),
+    style: normalizeVisualizerStyle(style),
+    peakHold: peakHold,
+    colorMode: normalizeVisualizerColorMode(colorMode),
+    reflection: reflection,
+  );
+
+  VisualizerConfig copyWith({
+    int? barCount,
+    double? sensitivity,
+    double? smoothing,
+    double? barGap,
+    String? style,
+    bool? peakHold,
+    String? colorMode,
+    bool? reflection,
+  }) => VisualizerConfig(
+    barCount: barCount != null
+        ? clampVisualizerBarCount(barCount)
+        : this.barCount,
+    sensitivity: sensitivity != null
+        ? clampVisualizerSensitivity(sensitivity)
+        : this.sensitivity,
+    smoothing: smoothing != null
+        ? clampVisualizerSmoothing(smoothing)
+        : this.smoothing,
+    barGap: barGap != null ? clampVisualizerBarGap(barGap) : this.barGap,
+    style: style != null ? normalizeVisualizerStyle(style) : this.style,
+    peakHold: peakHold ?? this.peakHold,
+    colorMode: colorMode != null
+        ? normalizeVisualizerColorMode(colorMode)
+        : this.colorMode,
+    reflection: reflection ?? this.reflection,
+  );
+
+  Map<String, dynamic> toMap() => <String, dynamic>{
+    'barCount': clampVisualizerBarCount(barCount),
+    'sensitivity': clampVisualizerSensitivity(sensitivity),
+    'smoothing': clampVisualizerSmoothing(smoothing),
+    'barGap': clampVisualizerBarGap(barGap),
+    'style': normalizeVisualizerStyle(style),
+    'peakHold': peakHold,
+    'colorMode': normalizeVisualizerColorMode(colorMode),
+    'reflection': reflection,
+  };
+
+  factory VisualizerConfig.fromMap(
+    Map<String, dynamic> map, {
+    VisualizerConfig fallback = const VisualizerConfig(),
+  }) {
+    int parseInt(Object? raw, int fb) {
+      if (raw is int) return raw;
+      if (raw is num && raw.isFinite) return raw.round();
+      if (raw is String) return int.tryParse(raw.trim()) ?? fb;
+      return fb;
+    }
+
+    double parseDouble(Object? raw, double fb) {
+      if (raw is double) return raw;
+      if (raw is num) return raw.toDouble();
+      if (raw is String) return double.tryParse(raw.trim()) ?? fb;
+      return fb;
+    }
+
+    bool parseBool(Object? raw, bool fb) {
+      if (raw is bool) return raw;
+      if (raw is String) {
+        final s = raw.trim().toLowerCase();
+        if (s == 'true' || s == '1') return true;
+        if (s == 'false' || s == '0') return false;
+      }
+      if (raw is num) return raw != 0;
+      return fb;
+    }
+
+    String parseStyle(Object? raw, String fb) {
+      if (raw is String) {
+        final trimmed = raw.trim().toLowerCase();
+        if (kVisualizerStyles.contains(trimmed)) return trimmed;
+      }
+      return normalizeVisualizerStyle(fb);
+    }
+
+    String parseColorMode(Object? raw, String fb) {
+      if (raw is String) {
+        final trimmed = raw.trim().toLowerCase();
+        if (kVisualizerColorModes.contains(trimmed)) return trimmed;
+      }
+      return normalizeVisualizerColorMode(fb);
+    }
+
+    return VisualizerConfig(
+      barCount: clampVisualizerBarCount(
+        parseInt(map['barCount'], fallback.barCount),
+      ),
+      sensitivity: clampVisualizerSensitivity(
+        parseDouble(map['sensitivity'], fallback.sensitivity),
+      ),
+      smoothing: clampVisualizerSmoothing(
+        parseDouble(map['smoothing'], fallback.smoothing),
+      ),
+      barGap: clampVisualizerBarGap(
+        parseDouble(map['barGap'], fallback.barGap),
+      ),
+      style: parseStyle(map['style'], fallback.style),
+      peakHold: parseBool(map['peakHold'], fallback.peakHold),
+      colorMode: parseColorMode(map['colorMode'], fallback.colorMode),
+      reflection: parseBool(map['reflection'], fallback.reflection),
+    );
+  }
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is VisualizerConfig &&
+          runtimeType == other.runtimeType &&
+          barCount == other.barCount &&
+          sensitivity == other.sensitivity &&
+          smoothing == other.smoothing &&
+          barGap == other.barGap &&
+          style == other.style &&
+          peakHold == other.peakHold &&
+          colorMode == other.colorMode &&
+          reflection == other.reflection;
+
+  @override
+  int get hashCode => Object.hash(
+    barCount,
+    sensitivity,
+    smoothing,
+    barGap,
+    style,
+    peakHold,
+    colorMode,
+    reflection,
+  );
+
+  @override
+  String toString() =>
+      'VisualizerConfig(barCount: $barCount, sensitivity: $sensitivity, '
+      'smoothing: $smoothing, barGap: $barGap, style: $style, '
+      'peakHold: $peakHold, colorMode: $colorMode, reflection: $reflection)';
+}
 
 /// Returns the index in [kVisualizerBarCountStops] closest (in log space) to
 /// [barCount].

@@ -516,10 +516,13 @@ class DiscordRpcService {
       assets['small_text'] = 'Paused';
     }
 
+    final inviteUrl = session?.inviteUrl;
+    final hasHttpsInvite =
+        inviteUrl != null && inviteUrl.startsWith('https://');
     final hasParty =
         session != null &&
         session.showInDiscordRpc &&
-        (session.listenerCount > 1 || session.isFederated);
+        (session.listenerCount > 1 || session.isFederated || hasHttpsInvite);
     if (hasParty) {
       final count = math.max(1, session.listenerCount);
       activity['party'] = {
@@ -531,8 +534,7 @@ class DiscordRpcService {
             ? 'Federated Listen-Along'
             : 'Listening together';
       }
-      final inviteUrl = session.inviteUrl;
-      if (inviteUrl != null && inviteUrl.startsWith('https://')) {
+      if (hasHttpsInvite) {
         activity['buttons'] = [
           {'label': 'Join Listen-Along', 'url': inviteUrl},
         ];

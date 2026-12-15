@@ -377,12 +377,14 @@ class MiniPlayerBar extends ConsumerWidget {
     final rightPanelOpen = ref.watch(
       settingsProvider.select((s) => s.rightPanelOpen),
     );
-    final isWideDesktop = AppLayoutClass.fromWidth(
-      MediaQuery.sizeOf(context).width,
-    ).isDesktopShell;
-    final isTouchTarget =
-        MediaQuery.sizeOf(context).width < AppLayoutClass.mediumMax ||
-        isMobilePlatform;
+    final width = MediaQuery.sizeOf(context).width;
+    final s = AppScale.uiScaleForWidth(width);
+    final iconDensity = s >= 1.15
+        ? VisualDensity.standard
+        : VisualDensity.compact;
+    final coverSize = (CoverSizes.miniPlayer * s).roundToDouble();
+    final isWideDesktop = AppLayoutClass.fromWidth(width).isDesktopShell;
+    final isTouchTarget = width < AppLayoutClass.mediumMax || isMobilePlatform;
     final ctrl = ref.read(playbackControllerProvider);
 
     return Column(
@@ -395,9 +397,11 @@ class MiniPlayerBar extends ConsumerWidget {
           ),
         Container(
           constraints: BoxConstraints(
-            minHeight: isTouchTarget ? 104 : AppTokens.miniBarHeight,
+            minHeight: isTouchTarget
+                ? 104
+                : (AppTokens.miniBarHeight * s).roundToDouble(),
           ),
-          padding: const EdgeInsets.symmetric(horizontal: 16),
+          padding: EdgeInsets.symmetric(horizontal: (16 * s).roundToDouble()),
           decoration: BoxDecoration(
             color: c.shellSurface,
             border: Border(top: BorderSide(color: c.line)),
@@ -437,13 +441,13 @@ class MiniPlayerBar extends ConsumerWidget {
                           if (track != null)
                             CoverArtView(
                               coverIdOrUrl: trackCoverId(track),
-                              size: CoverSizes.miniPlayer,
+                              size: coverSize,
                               radius: AppTokens.radiusSm,
                             )
                           else
                             Container(
-                              width: CoverSizes.miniPlayer,
-                              height: CoverSizes.miniPlayer,
+                              width: coverSize,
+                              height: coverSize,
                               decoration: BoxDecoration(
                                 color: c.elevated,
                                 borderRadius: BorderRadius.circular(
@@ -452,11 +456,11 @@ class MiniPlayerBar extends ConsumerWidget {
                               ),
                               child: Icon(
                                 LucideIcons.disc3,
-                                size: 18,
+                                size: 18 * s,
                                 color: c.faint,
                               ),
                             ),
-                          const SizedBox(width: 12),
+                          SizedBox(width: 12 * s),
                           Expanded(
                             child: Column(
                               mainAxisAlignment: MainAxisAlignment.center,
@@ -468,7 +472,7 @@ class MiniPlayerBar extends ConsumerWidget {
                                       child: MarqueeText(
                                         track?.title ?? 'Ready to play',
                                         style: TextStyle(
-                                          fontSize: 14,
+                                          fontSize: 14 * s,
                                           fontWeight: FontWeight.w600,
                                           color: c.text,
                                         ),
@@ -488,7 +492,7 @@ class MiniPlayerBar extends ConsumerWidget {
                                             ? track.formattedArtist
                                             : 'Pick any album, artist, or song'),
                                   style: TextStyle(
-                                    fontSize: 12.5,
+                                    fontSize: 12.5 * s,
                                     color: retryAttempt > 0 ? c.warn : c.dim,
                                   ),
                                 ),
@@ -499,7 +503,7 @@ class MiniPlayerBar extends ConsumerWidget {
                             Builder(
                               builder: (btnCtx) => IconButton(
                                 tooltip: 'Track options',
-                                visualDensity: VisualDensity.compact,
+                                visualDensity: iconDensity,
                                 onPressed: () {
                                   final box =
                                       btnCtx.findRenderObject() as RenderBox?;
@@ -522,7 +526,7 @@ class MiniPlayerBar extends ConsumerWidget {
                                 },
                                 icon: Icon(
                                   LucideIcons.ellipsisVertical,
-                                  size: 15,
+                                  size: 16 * s,
                                   color: c.dim,
                                 ),
                               ),
@@ -543,25 +547,25 @@ class MiniPlayerBar extends ConsumerWidget {
                       children: [
                         IconButton(
                           tooltip: shuffled ? 'Shuffle on' : 'Shuffle off',
-                          visualDensity: VisualDensity.compact,
+                          visualDensity: iconDensity,
                           onPressed: track != null ? ctrl.toggleShuffle : null,
                           icon: Icon(
                             LucideIcons.shuffle,
-                            size: 15,
+                            size: 16 * s,
                             color: shuffled ? c.accent : c.dim,
                           ),
                         ),
                         IconButton(
                           tooltip: 'Previous',
-                          visualDensity: VisualDensity.compact,
+                          visualDensity: iconDensity,
                           onPressed: track != null ? ctrl.previous : null,
                           icon: Icon(
                             LucideIcons.skipBack,
-                            size: 16,
+                            size: 18 * s,
                             color: track != null ? c.text : c.faint,
                           ),
                         ),
-                        const SizedBox(width: 4),
+                        SizedBox(width: 4 * s),
                         Semantics(
                           label: playing ? 'Pause' : 'Play',
                           button: true,
@@ -574,13 +578,13 @@ class MiniPlayerBar extends ConsumerWidget {
                               style: FilledButton.styleFrom(
                                 shape: const CircleBorder(),
                                 padding: EdgeInsets.zero,
-                                minimumSize: const Size(40, 40),
+                                minimumSize: Size(42 * s, 42 * s),
                                 tapTargetSize: MaterialTapTargetSize.shrinkWrap,
                               ),
                               child: buffering && track != null
                                   ? SizedBox(
-                                      width: 16,
-                                      height: 16,
+                                      width: 16 * s,
+                                      height: 16 * s,
                                       child: CircularProgressIndicator(
                                         strokeWidth: 2,
                                         color: c.onAccent,
@@ -590,33 +594,33 @@ class MiniPlayerBar extends ConsumerWidget {
                                       playing
                                           ? Icons.pause_rounded
                                           : Icons.play_arrow_rounded,
-                                      size: 22,
+                                      size: 22 * s,
                                     ),
                             ),
                           ),
                         ),
-                        const SizedBox(width: 4),
+                        SizedBox(width: 4 * s),
                         IconButton(
                           tooltip: 'Next',
-                          visualDensity: VisualDensity.compact,
+                          visualDensity: iconDensity,
                           onPressed: track != null && hasNext
                               ? () => ctrl.next()
                               : null,
                           icon: Icon(
                             LucideIcons.skipForward,
-                            size: 16,
+                            size: 18 * s,
                             color: track != null && hasNext ? c.text : c.faint,
                           ),
                         ),
                         IconButton(
                           tooltip: repeatMode.label,
-                          visualDensity: VisualDensity.compact,
+                          visualDensity: iconDensity,
                           onPressed: track != null ? ctrl.cycleRepeatMode : null,
                           icon: Icon(
                             repeatMode == RepeatMode.one
                                 ? LucideIcons.repeat1
                                 : LucideIcons.repeat,
-                            size: 15,
+                            size: 16 * s,
                             color: repeatMode != RepeatMode.off
                                 ? c.accent
                                 : c.dim,
@@ -636,7 +640,7 @@ class MiniPlayerBar extends ConsumerWidget {
                     _MiniBarStarButton(track: track),
                     IconButton(
                       tooltip: volume > 0 ? 'Mute' : 'Unmute',
-                      visualDensity: VisualDensity.compact,
+                      visualDensity: iconDensity,
                       onPressed: () {
                         final target = volume > 0 ? 0.0 : 1.0;
                         unawaited(ctrl.setVolume(target));
@@ -650,17 +654,18 @@ class MiniPlayerBar extends ConsumerWidget {
                             : (volume < 0.5
                                   ? LucideIcons.volume1
                                   : LucideIcons.volume2),
-                        size: 16,
+                        size: 16 * s,
                         color: c.dim,
                       ),
                     ),
                     Flexible(
                       child: ConstrainedBox(
-                        constraints: const BoxConstraints(maxWidth: 96),
+                        constraints: BoxConstraints(maxWidth: 108 * s),
                         child: SliderTheme(
                           data: _compactSliderTheme(
                             context,
                             touchFriendly: !isWideDesktop || isMobilePlatform,
+                            scale: s,
                           ),
                           child: Semantics(
                             label: 'Volume',
@@ -677,7 +682,7 @@ class MiniPlayerBar extends ConsumerWidget {
                         ),
                       ),
                     ),
-                    const SizedBox(width: 4),
+                    SizedBox(width: 4 * s),
                     Consumer(
                       builder: (context, ref, _) {
                         final sessionInfo = ref.watch(
@@ -698,12 +703,12 @@ class MiniPlayerBar extends ConsumerWidget {
                                   sessionInfo.remoteName != null
                               ? 'Controlling ${sessionInfo.remoteName}'
                               : 'Listening session',
-                          visualDensity: VisualDensity.compact,
+                          visualDensity: iconDensity,
                           onPressed: () =>
                               unawaited(showSessionsSheet(context, ref)),
                           icon: Icon(
                             LucideIcons.monitorSpeaker,
-                            size: 16,
+                            size: 16 * s,
                             color: sessionInfo.highlight ? c.accent : c.dim,
                           ),
                         );
@@ -715,7 +720,7 @@ class MiniPlayerBar extends ConsumerWidget {
                                 ? 'Hide queue panel (Q)'
                                 : 'Show queue panel (Q)')
                           : 'Play queue (Q)',
-                      visualDensity: VisualDensity.compact,
+                      visualDensity: iconDensity,
                       onPressed: () {
                         if (isWideDesktop) {
                           unawaited(
@@ -729,7 +734,7 @@ class MiniPlayerBar extends ConsumerWidget {
                       },
                       icon: Icon(
                         LucideIcons.listMusic,
-                        size: 16,
+                        size: 16 * s,
                         color: isWideDesktop && rightPanelOpen
                             ? c.accent
                             : (track != null ? c.dim : c.faint),
@@ -737,7 +742,7 @@ class MiniPlayerBar extends ConsumerWidget {
                     ),
                     IconButton(
                       tooltip: 'Expand player (F)',
-                      visualDensity: VisualDensity.compact,
+                      visualDensity: iconDensity,
                       onPressed: track != null
                           ? () => ref
                                 .read(playerSurfaceProvider.notifier)
@@ -745,7 +750,7 @@ class MiniPlayerBar extends ConsumerWidget {
                           : null,
                       icon: Icon(
                         LucideIcons.maximize2,
-                        size: 15,
+                        size: 16 * s,
                         color: track != null ? c.dim : c.faint,
                       ),
                     ),
@@ -897,6 +902,7 @@ class _MiniBarStarButtonState extends ConsumerState<_MiniBarStarButton> {
   @override
   Widget build(BuildContext context) {
     final c = context.colors;
+    final s = AppScale.of(context);
     final track = widget.track;
     final hasClient = ref.watch(subsonicClientProvider) != null;
     final enabled = track != null && hasClient;
@@ -904,11 +910,11 @@ class _MiniBarStarButtonState extends ConsumerState<_MiniBarStarButton> {
         track != null && (_starredOverride ?? track.starred.isNotEmpty);
     return IconButton(
       tooltip: isStarred ? 'Remove favorite' : 'Favorite track',
-      visualDensity: VisualDensity.compact,
+      visualDensity: s >= 1.15 ? VisualDensity.standard : VisualDensity.compact,
       onPressed: enabled ? _toggle : null,
       icon: Icon(
         isStarred ? Icons.favorite_rounded : Icons.favorite_border_rounded,
-        size: 17,
+        size: 16 * s,
         color: !enabled ? c.faint : (isStarred ? c.accent : c.dim),
       ),
     );
@@ -945,27 +951,31 @@ class _MiniBarSeekRowState extends ConsumerState<_MiniBarSeekRow> {
     );
     final bufSecs = (buffer.inMilliseconds / 1000.0).clamp(0.0, maxSecs);
 
-    final isTouchTarget =
-        MediaQuery.sizeOf(context).width < AppLayoutClass.mediumMax ||
-        isMobilePlatform;
+    final width = MediaQuery.sizeOf(context).width;
+    final s = AppScale.uiScaleForWidth(width);
+    final isTouchTarget = width < AppLayoutClass.mediumMax || isMobilePlatform;
 
     return SizedBox(
-      height: isTouchTarget ? 48 : 24,
+      height: isTouchTarget ? 48 : (26 * s),
       child: Row(
         children: [
-          SizedBox(
-            width: 38,
+          ConstrainedBox(
+            constraints: BoxConstraints(minWidth: 42 * s),
             child: Text(
               formatPlayerDuration(
                 Duration(milliseconds: (posSecs * 1000).round()),
               ),
               textAlign: TextAlign.right,
-              style: TextStyle(fontSize: 10.5, color: c.faint),
+              style: TextStyle(fontSize: 11 * s, color: c.faint),
             ),
           ),
           Expanded(
             child: SliderTheme(
-              data: _compactSliderTheme(context, touchFriendly: isTouchTarget),
+              data: _compactSliderTheme(
+                context,
+                touchFriendly: isTouchTarget,
+                scale: s,
+              ),
               child: Semantics(
                 label: 'Playback position',
                 child: Slider(
@@ -991,11 +1001,11 @@ class _MiniBarSeekRowState extends ConsumerState<_MiniBarSeekRow> {
               ),
             ),
           ),
-          SizedBox(
-            width: 38,
+          ConstrainedBox(
+            constraints: BoxConstraints(minWidth: 42 * s),
             child: Text(
               formatPlayerDuration(Duration(seconds: durSecs.round())),
-              style: TextStyle(fontSize: 10.5, color: c.faint),
+              style: TextStyle(fontSize: 11 * s, color: c.faint),
             ),
           ),
         ],
@@ -1446,15 +1456,16 @@ class _PlayerErrorBanner extends StatelessWidget {
 SliderThemeData _compactSliderTheme(
   BuildContext context, {
   bool touchFriendly = false,
+  double scale = 1.0,
 }) {
   final c = context.colors;
   return SliderThemeData(
-    trackHeight: touchFriendly ? 4 : 3,
+    trackHeight: touchFriendly ? 4 : 3 * scale,
     thumbShape: RoundSliderThumbShape(
-      enabledThumbRadius: touchFriendly ? 7 : 5,
+      enabledThumbRadius: touchFriendly ? 7 : 5.5 * scale,
     ),
     overlayShape: RoundSliderOverlayShape(
-      overlayRadius: touchFriendly ? 24 : 11,
+      overlayRadius: touchFriendly ? 24 : 11 * scale,
     ),
     activeTrackColor: c.accent,
     secondaryActiveTrackColor: c.accent.withValues(alpha: 0.42),

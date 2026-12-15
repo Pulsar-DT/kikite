@@ -604,7 +604,8 @@ class _SessionsSheetBodyState extends ConsumerState<_SessionsSheetBody> {
                           ),
                         ),
                         subtitle: Text(
-                          'Display this Listen-Along session in Discord Rich Presence',
+                          'Friends see a "Join Listen-Along" button on your Discord profile '
+                          '(hidden on your own profile; requires an https:// public URL)',
                           style: TextStyle(fontSize: 12, color: c.dim),
                         ),
                         onChanged: (v) {
