@@ -157,33 +157,54 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(find.byType(ExpandedPlayerOverlay), findsOneWidget);
-      expect(find.byKey(const ValueKey('compact-cover')), findsOneWidget);
+      expect(
+        find.byKey(const ValueKey('modular-saved:preset_immersive')),
+        findsOneWidget,
+      );
 
-      // Open Lyrics compact section.
+      // Open Lyrics sub-layout.
       await tester.tap(find.byTooltip('Lyrics'));
       await tester.pumpAndSettle();
-      expect(find.byKey(const ValueKey('compact-lyrics')), findsOneWidget);
+      expect(
+        find.byKey(const ValueKey('modular-saved:preset_sub_lyrics')),
+        findsOneWidget,
+      );
 
-      // First back swipe returns to cover art; player stays open.
+      // First back swipe returns to Immersive; player stays open.
       final handledLyrics = await WidgetsBinding.instance.handlePopRoute();
       await tester.pumpAndSettle();
       expect(handledLyrics, isTrue);
       expect(find.byType(ExpandedPlayerOverlay), findsOneWidget);
-      expect(find.byKey(const ValueKey('compact-cover')), findsOneWidget);
-      expect(find.byKey(const ValueKey('compact-lyrics')), findsNothing);
+      expect(
+        find.byKey(const ValueKey('modular-saved:preset_immersive')),
+        findsOneWidget,
+      );
+      expect(
+        find.byKey(const ValueKey('modular-saved:preset_sub_lyrics')),
+        findsNothing,
+      );
 
-      // Open Queue compact section.
+      // Open Queue sub-layout.
       await tester.tap(find.byTooltip('Queue (1)'));
       await tester.pumpAndSettle();
-      expect(find.byKey(const ValueKey('compact-queue')), findsOneWidget);
+      expect(
+        find.byKey(const ValueKey('modular-saved:preset_sub_queue')),
+        findsOneWidget,
+      );
 
-      // Back swipe returns to cover art again; player stays open.
+      // Back swipe returns to Immersive again; player stays open.
       final handledQueue = await WidgetsBinding.instance.handlePopRoute();
       await tester.pumpAndSettle();
       expect(handledQueue, isTrue);
       expect(find.byType(ExpandedPlayerOverlay), findsOneWidget);
-      expect(find.byKey(const ValueKey('compact-cover')), findsOneWidget);
-      expect(find.byKey(const ValueKey('compact-queue')), findsNothing);
+      expect(
+        find.byKey(const ValueKey('modular-saved:preset_immersive')),
+        findsOneWidget,
+      );
+      expect(
+        find.byKey(const ValueKey('modular-saved:preset_sub_queue')),
+        findsNothing,
+      );
 
       // Next back swipe closes ExpandedPlayerOverlay.
       await WidgetsBinding.instance.handlePopRoute();

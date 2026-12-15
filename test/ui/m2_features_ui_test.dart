@@ -169,15 +169,6 @@ void main() {
       expect(find.byIcon(LucideIcons.cloudUpload), findsOneWidget);
       expect(find.byIcon(LucideIcons.cloudDownload), findsOneWidget);
       expect(find.byIcon(LucideIcons.sparkles), findsOneWidget);
-      final overlayPanelClose = find.descendant(
-        of: find.byType(ExpandedPlayerOverlay),
-        matching: find.byIcon(LucideIcons.panelRightClose),
-      );
-      final overlayPanelOpen = find.descendant(
-        of: find.byType(ExpandedPlayerOverlay),
-        matching: find.byIcon(LucideIcons.panelRightOpen),
-      );
-      expect(overlayPanelClose, findsOneWidget);
       expect(
         find.descendant(
           of: find.byType(ExpandedPlayerOverlay),
@@ -200,13 +191,6 @@ void main() {
         findsOneWidget,
       );
 
-      await tester.tap(overlayPanelClose);
-      await pumpFrames();
-      expect(overlayPanelOpen, findsOneWidget);
-      expect(find.byIcon(LucideIcons.cloudUpload), findsNothing);
-      await tester.tap(overlayPanelOpen);
-      await pumpFrames();
-
       await tester.tap(
         find.descendant(
           of: find.byType(ExpandedPlayerOverlay),
@@ -225,7 +209,12 @@ void main() {
       );
       expect(clockInPlayer, findsOneWidget);
 
-      await tester.tap(find.byIcon(Icons.pause_rounded).last);
+      await tester.tap(
+        find.descendant(
+          of: find.byType(ExpandedPlayerOverlay),
+          matching: find.byIcon(LucideIcons.pause),
+        ),
+      );
       await tester.pumpAndSettle();
 
       await tester.tap(clockInPlayer);

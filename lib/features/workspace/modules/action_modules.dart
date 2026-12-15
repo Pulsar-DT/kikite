@@ -35,7 +35,17 @@ class WorkspaceActionBarModule extends ConsumerWidget {
       settingsProvider.select((s) => s.equalizerConfig.enabled),
     );
     final isStarred = pb.currentTrack?.starred.isNotEmpty == true;
-    final items = tile.actionItems;
+    final castSupported = ref.watch(castProvider.select((s) => s.isSupported));
+    final sessionsSupported = ref.watch(
+      sharedSessionProvider.select((s) => s.supported),
+    );
+    final items = tile.actionItems
+        .where(
+          (id) =>
+              (id != 'cast' || castSupported) &&
+              (id != 'devices' || sessionsSupported),
+        )
+        .toList(growable: false);
     final style = tile.actionBarStyle;
     final isVertical = tile.actionBarAxis == 'vertical';
     final iconOverrides = tile.actionIconOverrides;
@@ -179,7 +189,9 @@ class WorkspaceActionBarModule extends ConsumerWidget {
           final col = resolveColor(actionId, active);
           final icon = resolveIcon(actionId);
           final label = workspaceActionShortLabel(actionId, pb);
-          final tooltip = WorkspaceActionId.fromId(actionId)?.label ?? label;
+          final tooltip = actionId == 'queue'
+              ? 'Queue (${pb.queue.items.length})'
+              : (WorkspaceActionId.fromId(actionId)?.label ?? label);
 
           if (style == 'pills') {
             return Tooltip(

@@ -16,7 +16,7 @@ export 'workspace_style.dart';
 const String kWorkspaceLayoutsByAspectKey = 'workspace.layoutsByAspect';
 
 /// Current schema version for pre-installed default layout preset seeding.
-const int kCurrentSeededDefaultsVersion = 9;
+const int kCurrentSeededDefaultsVersion = 10;
 
 /// Aspect-ratio buckets that determine grid dimensions and isolate saved
 /// layouts between portrait and landscape orientations.
@@ -577,6 +577,7 @@ String normalizeSecondaryPlayerLayout(String? raw) {
 
 /// Whether [layoutId] renders the modular tile grid inside the Now Playing view.
 bool isModularPlayerLayout(String layoutId) =>
+    layoutId == 'immersive' ||
     WorkspacePreset.tryFromId(layoutId) != null ||
     isSavedPlayerLayoutId(layoutId);
 
@@ -726,6 +727,7 @@ class WorkspaceTile {
   String get titleStyle =>
       (config['titleStyle'] is String ? config['titleStyle'] as String : 'below');
   bool get lyricsOnly => config['lyricsOnly'] == true;
+  bool get showQueueTab => config['showQueueTab'] == true;
   String get lyricsStyle {
     final raw = config['lyricsStyle'];
     if (raw is String &&
@@ -2330,15 +2332,15 @@ List<SavedPlayerLayoutPreset> defaultSeededPlayerLayoutPresets() {
       id: 'saved:preset_immersive',
       name: 'Immersive',
       style: const WorkspaceStyleConfig(
-        bgMode: WorkspaceBgMode.ambientGradient,
-        bgScrim: 0.56,
+        bgMode: WorkspaceBgMode.theme,
+        bgScrim: 0.0,
         surfaceMode: WorkspaceSurfaceMode.transparent,
-        accentMode: WorkspaceAccentMode.theme,
-        foregroundMode: WorkspaceForegroundMode.auto,
-        canvasPadding: 10,
+        accentMode: WorkspaceAccentMode.coverDominant,
+        foregroundMode: WorkspaceForegroundMode.theme,
+        canvasPadding: 12,
         tileGap: 0,
         tileRadius: 16,
-        headerStyle: WorkspaceHeaderStyle.minimal,
+        headerStyle: WorkspaceHeaderStyle.standard,
         bottomDrawerMode: WorkspaceBottomDrawerMode.never,
       ),
       landscape: _seededBucket(
@@ -2349,43 +2351,43 @@ List<SavedPlayerLayoutPreset> defaultSeededPlayerLayoutPresets() {
             id: 'l_artwork',
             type: WorkspaceModuleType.artwork,
             col: 0,
-            row: 1,
-            colSpan: 5,
-            rowSpan: 6,
-            normX: 0.055,
-            normY: 0.145,
-            normW: 0.415,
-            normH: 0.71,
+            row: 0,
+            colSpan: 4,
+            rowSpan: 4,
+            normX: 0.022,
+            normY: 0.088,
+            normW: 0.325,
+            normH: 0.468,
             config: const <String, dynamic>{
               'bgStyle': 'transparent',
               'showBorder': false,
               'titleStyle': 'hidden',
-              'artFit': 'cover',
+              'artFit': 'contain',
               'artShape': 'rounded',
-              'radius': 18,
+              'radius': 16,
               'shadow': true,
             },
           ),
           WorkspaceTile(
             id: 'l_track_info',
             type: WorkspaceModuleType.trackInfo,
-            col: 6,
-            row: 1,
-            colSpan: 6,
-            rowSpan: 2,
-            normX: 0.515,
-            normY: 0.2,
-            normW: 0.435,
-            normH: 0.155,
+            col: 0,
+            row: 4,
+            colSpan: 4,
+            rowSpan: 1,
+            normX: 0.01,
+            normY: 0.568,
+            normW: 0.35,
+            normH: 0.125,
             config: const <String, dynamic>{
               'bgStyle': 'transparent',
               'showBorder': false,
               'infoAlign': 'left',
-              'infoScale': 1.15,
+              'infoScale': 1.18,
               'showArtist': true,
               'showAlbum': true,
               'combineArtistAlbum': true,
-              'accentArtist': true,
+              'accentArtist': false,
               'showInlineSpecs': true,
               'showTrailingActions': true,
             },
@@ -2393,14 +2395,14 @@ List<SavedPlayerLayoutPreset> defaultSeededPlayerLayoutPresets() {
           WorkspaceTile(
             id: 'l_seekbar',
             type: WorkspaceModuleType.seekbar,
-            col: 6,
-            row: 3,
-            colSpan: 6,
+            col: 0,
+            row: 5,
+            colSpan: 4,
             rowSpan: 1,
-            normX: 0.515,
-            normY: 0.36,
-            normW: 0.435,
-            normH: 0.095,
+            normX: 0.01,
+            normY: 0.696,
+            normW: 0.35,
+            normH: 0.080,
             config: const <String, dynamic>{
               'bgStyle': 'transparent',
               'showBorder': false,
@@ -2411,34 +2413,34 @@ List<SavedPlayerLayoutPreset> defaultSeededPlayerLayoutPresets() {
           WorkspaceTile(
             id: 'l_playback_buttons',
             type: WorkspaceModuleType.playbackButtons,
-            col: 6,
-            row: 4,
-            colSpan: 6,
+            col: 0,
+            row: 6,
+            colSpan: 4,
             rowSpan: 1,
-            normX: 0.515,
-            normY: 0.475,
-            normW: 0.435,
-            normH: 0.135,
+            normX: 0.01,
+            normY: 0.782,
+            normW: 0.35,
+            normH: 0.112,
             config: const <String, dynamic>{
               'bgStyle': 'transparent',
               'showBorder': false,
               'buttonSet': 'full_5',
               'playButtonStyle': 'filled_circle',
               'buttonSpacing': 'spread',
-              'buttonScale': 1.2,
+              'buttonScale': 1.18,
             },
           ),
           WorkspaceTile(
             id: 'l_volume_slider',
             type: WorkspaceModuleType.volumeSlider,
-            col: 6,
-            row: 5,
-            colSpan: 6,
+            col: 0,
+            row: 7,
+            colSpan: 4,
             rowSpan: 1,
-            normX: 0.515,
-            normY: 0.63,
-            normW: 0.435,
-            normH: 0.075,
+            normX: 0.01,
+            normY: 0.900,
+            normW: 0.35,
+            normH: 0.072,
             config: const <String, dynamic>{
               'bgStyle': 'transparent',
               'showBorder': false,
@@ -2448,21 +2450,21 @@ List<SavedPlayerLayoutPreset> defaultSeededPlayerLayoutPresets() {
             },
           ),
           WorkspaceTile(
-            id: 'l_action_bar',
-            type: WorkspaceModuleType.actionBar,
-            col: 6,
-            row: 6,
-            colSpan: 6,
-            rowSpan: 1,
-            normX: 0.515,
-            normY: 0.735,
-            normW: 0.435,
-            normH: 0.085,
+            id: 'l_side_panel',
+            type: WorkspaceModuleType.lyrics,
+            col: 5,
+            row: 0,
+            colSpan: 7,
+            rowSpan: 8,
+            normX: 0.382,
+            normY: 0.008,
+            normW: 0.608,
+            normH: 0.972,
             config: const <String, dynamic>{
-              'bgStyle': 'transparent',
-              'showBorder': false,
-              'actionItems': <String>['queue', 'lyrics', 'devices', 'cast'],
-              'actionBarStyle': 'icon_only',
+              'bgStyle': 'panel',
+              'showBorder': true,
+              'radius': 16,
+              'showQueueTab': true,
             },
           ),
         ],
@@ -2478,15 +2480,15 @@ List<SavedPlayerLayoutPreset> defaultSeededPlayerLayoutPresets() {
             row: 1,
             colSpan: 6,
             rowSpan: 5,
-            normX: 0.03,
-            normY: 0.085,
-            normW: 0.94,
-            normH: 0.445,
+            normX: 0.025,
+            normY: 0.105,
+            normW: 0.95,
+            normH: 0.45,
             config: const <String, dynamic>{
               'bgStyle': 'transparent',
               'showBorder': false,
               'titleStyle': 'hidden',
-              'artFit': 'cover',
+              'artFit': 'contain',
               'artShape': 'rounded',
               'radius': 16,
               'shadow': true,
@@ -2500,18 +2502,18 @@ List<SavedPlayerLayoutPreset> defaultSeededPlayerLayoutPresets() {
             colSpan: 6,
             rowSpan: 2,
             normX: 0.0,
-            normY: 0.545,
+            normY: 0.562,
             normW: 1.0,
-            normH: 0.11,
+            normH: 0.112,
             config: const <String, dynamic>{
               'bgStyle': 'transparent',
               'showBorder': false,
               'infoAlign': 'left',
-              'infoScale': 1.08,
+              'infoScale': 1.02,
               'showArtist': true,
               'showAlbum': true,
               'combineArtistAlbum': true,
-              'accentArtist': true,
+              'accentArtist': false,
               'showInlineSpecs': true,
               'showTrailingActions': true,
             },
@@ -2524,9 +2526,9 @@ List<SavedPlayerLayoutPreset> defaultSeededPlayerLayoutPresets() {
             colSpan: 6,
             rowSpan: 1,
             normX: 0.0,
-            normY: 0.655,
+            normY: 0.680,
             normW: 1.0,
-            normH: 0.07,
+            normH: 0.068,
             config: const <String, dynamic>{
               'bgStyle': 'transparent',
               'showBorder': false,
@@ -2542,16 +2544,16 @@ List<SavedPlayerLayoutPreset> defaultSeededPlayerLayoutPresets() {
             colSpan: 6,
             rowSpan: 2,
             normX: 0.0,
-            normY: 0.735,
+            normY: 0.754,
             normW: 1.0,
-            normH: 0.115,
+            normH: 0.112,
             config: const <String, dynamic>{
               'bgStyle': 'transparent',
               'showBorder': false,
               'buttonSet': 'full_5',
               'playButtonStyle': 'filled_circle',
               'buttonSpacing': 'spread',
-              'buttonScale': 1.2,
+              'buttonScale': 1.22,
             },
           ),
           WorkspaceTile(
@@ -2562,9 +2564,9 @@ List<SavedPlayerLayoutPreset> defaultSeededPlayerLayoutPresets() {
             colSpan: 6,
             rowSpan: 1,
             normX: 0.0,
-            normY: 0.905,
+            normY: 0.915,
             normW: 1.0,
-            normH: 0.08,
+            normH: 0.075,
             config: const <String, dynamic>{
               'bgStyle': 'transparent',
               'showBorder': false,
@@ -6573,6 +6575,9 @@ class WorkspaceBucketLayout {
   bool get hasQueueAccess {
     for (final tile in tiles) {
       if (tile.type == WorkspaceModuleType.queue) return true;
+      if (tile.type == WorkspaceModuleType.lyrics && tile.showQueueTab) {
+        return true;
+      }
       if (tile.type == WorkspaceModuleType.actionBar &&
           tile.actionItems.contains('queue')) {
         return true;
@@ -7720,6 +7725,25 @@ class WorkspaceLayoutNotifier extends Notifier<WorkspaceLayoutState> {
         final fresh = defaultsById[preset.id];
         if (fresh != null) {
           merged[i] = fresh;
+        }
+      }
+    }
+
+    if (parsed.seededDefaultsVersion < 10) {
+      // Upgrading from v9 (or earlier) -> v10:
+      // Refresh `saved:preset_immersive` with the pixel-matched modular port
+      // of the legacy Immersive layout (both landscape split with live
+      // Queue/Lyrics panel and portrait layout) without disturbing custom
+      // user presets.
+      final freshImmersive = allDefaults
+          .where((p) => p.id == 'saved:preset_immersive')
+          .firstOrNull;
+      if (freshImmersive != null) {
+        final idx = merged.indexWhere((p) => p.id == 'saved:preset_immersive');
+        if (idx >= 0) {
+          merged[idx] = freshImmersive;
+        } else {
+          merged.insert(0, freshImmersive);
         }
       }
     }

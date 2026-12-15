@@ -717,15 +717,6 @@ class _LayoutTileInspectorContentState
           ),
         )
         .toList(growable: false);
-    final defaultBucketMatches = const WorkspaceBucketLayout(
-      preset: WorkspacePreset.foobarStudio,
-      tiles: <WorkspaceTile>[],
-    ).hasSameAspectAs(currentBucketLayout, bucket);
-    final matchingBuiltIns = defaultBucketMatches
-        ? kAllPlayerLayoutIds
-              .where((id) => id != WorkspacePreset.custom.id)
-              .toList(growable: false)
-        : const <String>[];
     final rawBgStyle = tile.backgroundStyle;
     final effectiveBgStyle = rawBgStyle == 'translucent' ? 'blur' : rawBgStyle;
     final artFit = tile.config['artFit'] is String
@@ -740,7 +731,6 @@ class _LayoutTileInspectorContentState
 
     final validSwitchTargets = <String>[
       for (final p in matchingSaved) p.id,
-      ...matchingBuiltIns,
     ];
     final isBackAction = tile.targetLayoutId == kLayoutSwitchBackTarget;
     final dropdownTarget = validSwitchTargets.contains(tile.targetLayoutId)
@@ -2200,11 +2190,6 @@ class _LayoutTileInspectorContentState
                           : null,
                     ),
                   ),
-                for (final id in matchingBuiltIns)
-                  DropdownMenuItem<String>(
-                    value: id,
-                    child: Text(playerLayoutLabel(id)),
-                  ),
               ],
               onChanged: (v) {
                 if (v != null) {
@@ -2536,11 +2521,6 @@ class _LayoutTileInspectorContentState
                           : null,
                     ),
                   ),
-                for (final id in matchingBuiltIns)
-                  DropdownMenuItem<String>(
-                    value: id,
-                    child: Text(playerLayoutLabel(id)),
-                  ),
               ],
               onChanged: (v) {
                 _patchConfig(<String, dynamic>{
@@ -2824,11 +2804,6 @@ class _LayoutTileInspectorContentState
                             ),
                         ],
                       ),
-                    ),
-                  for (final id in matchingBuiltIns)
-                    DropdownMenuItem<String>(
-                      value: id,
-                      child: Text(playerLayoutLabel(id)),
                     ),
                 ],
                 onChanged: (v) {

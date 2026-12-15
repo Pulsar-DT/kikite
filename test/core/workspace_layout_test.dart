@@ -785,9 +785,10 @@ void main() {
 
         final byId = {for (final p in seeded) p.id: p};
         final immersive = byId['saved:preset_immersive']!;
-        expect(immersive.style.bgMode, WorkspaceBgMode.ambientGradient);
+        expect(immersive.style.bgMode, WorkspaceBgMode.theme);
         expect(immersive.style.surfaceMode, WorkspaceSurfaceMode.transparent);
-        expect(immersive.style.headerStyle, WorkspaceHeaderStyle.minimal);
+        expect(immersive.style.accentMode, WorkspaceAccentMode.coverDominant);
+        expect(immersive.style.headerStyle, WorkspaceHeaderStyle.standard);
         expect(immersive.style.bottomDrawerMode, WorkspaceBottomDrawerMode.never);
         for (final bucket in WorkspaceAspectBucket.values) {
           final tiles = immersive.layoutFor(bucket).tiles;
@@ -1620,7 +1621,7 @@ void main() {
         // Fresh v8 seeded presets replace old versions in place.
         final immersive = migrated.savedPresetById('saved:preset_immersive')!;
         expect(immersive.name, 'Immersive');
-        expect(immersive.style.bgMode, WorkspaceBgMode.ambientGradient);
+        expect(immersive.style.bgMode, WorkspaceBgMode.theme);
 
         final hires = migrated.savedPresetById('saved:preset_hires')!;
         expect(hires.name, 'Hi-Res');
@@ -1797,7 +1798,7 @@ void main() {
         await Future<void>.delayed(const Duration(milliseconds: 30));
 
         final migrated = container.read(workspaceLayoutProvider);
-        expect(migrated.seededDefaultsVersion, 9);
+        expect(migrated.seededDefaultsVersion, kCurrentSeededDefaultsVersion);
 
         final subLyrics = migrated.savedPresetById('saved:preset_sub_lyrics')!;
         final subLyricsLand =
@@ -1851,6 +1852,111 @@ void main() {
         expect(
           custom.layoutFor(WorkspaceAspectBucket.landscape).tiles.single.id,
           'custom_l',
+        );
+      },
+    );
+
+    test(
+      'v9 -> v10 migration refreshes saved:preset_immersive without losing custom presets',
+      () async {
+        final db = AppDatabase(NativeDatabase.memory());
+        addTearDown(db.close);
+
+        final customPreset = SavedPlayerLayoutPreset(
+          id: 'saved:my_v9_custom',
+          name: 'My V9 Custom',
+          style: const WorkspaceStyleConfig(
+            bgMode: WorkspaceBgMode.staticColor,
+            bgHex: '#101420',
+          ),
+          layoutsByBucket: <WorkspaceAspectBucket, WorkspaceBucketLayout>{
+            WorkspaceAspectBucket.landscape: const WorkspaceBucketLayout(
+              preset: WorkspacePreset.custom,
+              tiles: <WorkspaceTile>[
+                WorkspaceTile(
+                  id: 'v9_custom_l',
+                  type: WorkspaceModuleType.artwork,
+                  col: 0,
+                  row: 0,
+                  colSpan: 6,
+                  rowSpan: 8,
+                ),
+              ],
+            ),
+            WorkspaceAspectBucket.portrait: const WorkspaceBucketLayout(
+              preset: WorkspacePreset.custom,
+              tiles: <WorkspaceTile>[
+                WorkspaceTile(
+                  id: 'v9_custom_p',
+                  type: WorkspaceModuleType.artwork,
+                  col: 0,
+                  row: 0,
+                  colSpan: 6,
+                  rowSpan: 6,
+                ),
+              ],
+            ),
+          },
+        );
+        final staleImmersive = defaultSeededPlayerLayoutPresets()
+            .firstWhere((p) => p.id == 'saved:preset_immersive')
+            .copyWith(
+              style: const WorkspaceStyleConfig(
+                bgMode: WorkspaceBgMode.ambientGradient,
+                headerStyle: WorkspaceHeaderStyle.minimal,
+              ),
+            );
+        final v9State = WorkspaceLayoutState(
+          layoutsByBucket: staleImmersive.layoutsByBucket,
+          savedPresets: <SavedPlayerLayoutPreset>[
+            staleImmersive,
+            ...defaultSeededPlayerLayoutPresets().where(
+              (p) => p.id != 'saved:preset_immersive',
+            ),
+            customPreset,
+          ],
+          loaded: true,
+          seededDefaults: true,
+          seededDefaultsVersion: 9,
+        );
+        await db.setSetting(
+          kWorkspaceLayoutsByAspectKey,
+          encodeLayoutsByAspectJson(v9State),
+        );
+
+        final container = ProviderContainer(
+          overrides: [appDatabaseProvider.overrideWithValue(db)],
+        );
+        addTearDown(container.dispose);
+
+        container.listen(workspaceLayoutProvider, (_, _) {});
+        await Future<void>.delayed(const Duration(milliseconds: 30));
+
+        final migrated = container.read(workspaceLayoutProvider);
+        expect(migrated.seededDefaultsVersion, kCurrentSeededDefaultsVersion);
+
+        final refreshed = migrated.savedPresetById('saved:preset_immersive')!;
+        expect(refreshed.style.bgMode, WorkspaceBgMode.theme);
+        expect(refreshed.style.accentMode, WorkspaceAccentMode.coverDominant);
+        expect(refreshed.style.headerStyle, WorkspaceHeaderStyle.standard);
+        expect(
+          refreshed
+              .layoutFor(WorkspaceAspectBucket.landscape)
+              .tiles
+              .any((t) => t.type == WorkspaceModuleType.lyrics && t.showQueueTab),
+          isTrue,
+        );
+        expect(
+          refreshed.layoutFor(WorkspaceAspectBucket.landscape).hasQueueAccess,
+          isTrue,
+        );
+
+        final custom = migrated.savedPresetById('saved:my_v9_custom')!;
+        expect(custom.name, 'My V9 Custom');
+        expect(custom.style.bgHex, '#101420');
+        expect(
+          custom.layoutFor(WorkspaceAspectBucket.landscape).tiles.single.id,
+          'v9_custom_l',
         );
       },
     );

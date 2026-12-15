@@ -256,31 +256,38 @@ class WorkspaceTrackInfoModule extends ConsumerWidget {
             final specsText = formatInlineAudioSpecs(track, pb);
             lines.add(const SizedBox(height: 3));
             lines.add(
-              Row(
-                mainAxisAlignment: mainRowAlign,
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Icon(
-                    LucideIcons.audioWaveform,
-                    size: (specsSize + 1.0).clamp(10.0, 15.0),
-                    color: tileColors.faint,
-                  ),
-                  const SizedBox(width: 5),
-                  Flexible(
-                    child: Text(
-                      specsText,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      textAlign: textAlign,
-                      style: TextStyle(
-                        fontSize: specsSize,
-                        fontWeight: FontWeight.w500,
-                        letterSpacing: 0.15,
+              InkWell(
+                borderRadius: BorderRadius.circular(AppTokens.radiusSm),
+                onTap: () => unawaited(showQualityPicker(context, ref)),
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 1),
+                  child: Row(
+                    mainAxisAlignment: mainRowAlign,
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Icon(
+                        LucideIcons.audioWaveform,
+                        size: (specsSize + 1.0).clamp(10.0, 15.0),
                         color: tileColors.faint,
                       ),
-                    ),
+                      const SizedBox(width: 5),
+                      Flexible(
+                        child: Text(
+                          specsText,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          textAlign: textAlign,
+                          style: TextStyle(
+                            fontSize: specsSize,
+                            fontWeight: FontWeight.w500,
+                            letterSpacing: 0.15,
+                            color: tileColors.faint,
+                          ),
+                        ),
+                      ),
+                    ],
                   ),
-                ],
+                ),
               ),
             );
           }
@@ -331,26 +338,29 @@ class WorkspaceTrackInfoModule extends ConsumerWidget {
                         SizedBox(
                           width: btnSize,
                           height: btnSize,
-                          child: GestureDetector(
-                            onTapUp: (details) => unawaited(
-                              showTrackContextMenuAt(
-                                context: context,
-                                ref: ref,
-                                track: track,
-                                globalPos: details.globalPosition,
-                                includePlay: false,
-                                includeAlbumAction: true,
-                                onNavigateAway: () => ref
-                                    .read(playerSurfaceProvider.notifier)
-                                    .collapseToMini(),
+                          child: Tooltip(
+                            message: 'More track options',
+                            child: GestureDetector(
+                              onTapUp: (details) => unawaited(
+                                showTrackContextMenuAt(
+                                  context: context,
+                                  ref: ref,
+                                  track: track,
+                                  globalPos: details.globalPosition,
+                                  includePlay: false,
+                                  includeAlbumAction: true,
+                                  onNavigateAway: () => ref
+                                      .read(playerSurfaceProvider.notifier)
+                                      .collapseToMini(),
+                                ),
                               ),
-                            ),
-                            child: Center(
-                              child: Icon(
-                                LucideIcons.ellipsisVertical,
-                                size: iconSize,
-                                color: tileColors.iconColor.withValues(
-                                  alpha: 0.85,
+                              child: Center(
+                                child: Icon(
+                                  LucideIcons.ellipsisVertical,
+                                  size: iconSize,
+                                  color: tileColors.iconColor.withValues(
+                                    alpha: 0.85,
+                                  ),
                                 ),
                               ),
                             ),

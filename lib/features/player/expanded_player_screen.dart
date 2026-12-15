@@ -163,9 +163,15 @@ class _ExpandedPlayerOverlayState extends ConsumerState<ExpandedPlayerOverlay> {
       }
     });
     final isSwappedLayout = _swappedLayoutStack.isNotEmpty;
-    final effectiveLayoutId = isSwappedLayout
-        ? _swappedLayoutStack.last
+    final primaryLayoutId = layoutCfg.layout == 'immersive'
+        ? 'saved:preset_immersive'
         : layoutCfg.layout;
+    final rawEffectiveLayoutId = isSwappedLayout
+        ? _swappedLayoutStack.last
+        : primaryLayoutId;
+    final effectiveLayoutId = rawEffectiveLayoutId == 'immersive'
+        ? 'saved:preset_immersive'
+        : rawEffectiveLayoutId;
     final isModularLayout = isModularPlayerLayout(effectiveLayoutId);
     final modularStyle = isModularLayout
         ? ref.watch(
@@ -253,9 +259,24 @@ class _ExpandedPlayerOverlayState extends ConsumerState<ExpandedPlayerOverlay> {
         (!isWide || topology.isTabletopMode);
     _usesCompactSections = usesCompactSections;
     final chromeVisible = !fullscreen || _controlsVisible;
+    final activeModularHasLyrics =
+        isModularLayout &&
+        ref.watch(
+          workspaceLayoutProvider.select((s) {
+            final bucket = WorkspaceAspectBucket.fromSize(
+              topology.screenSize.width,
+              topology.screenSize.height,
+            );
+            return s
+                .activeBucketLayoutFor(effectiveLayoutId, bucket)
+                .tiles
+                .any((t) => t.type == WorkspaceModuleType.lyrics);
+          }),
+        );
     final showLyricsOptions =
         (topology.isBookMode && _wideRightTab == 1) ||
         (topology.isTabletopMode && _compactSection == 1) ||
+        activeModularHasLyrics ||
         (!isModularLayout &&
             !topology.isBookMode &&
             !topology.isTabletopMode &&
@@ -479,7 +500,21 @@ class _ExpandedPlayerOverlayState extends ConsumerState<ExpandedPlayerOverlay> {
                   ),
                 if (lastError != null) buildErrorBanner(),
                 Expanded(
-                  child: isModularLayout
+                  child: topology.isBookMode
+                      ? _BookModeBody(
+                          topology: topology,
+                          track: track,
+                          fullscreen: fullscreen,
+                          controlsVisible: chromeVisible,
+                          rightTab: _wideRightTab,
+                          dynamicAccent: dynamicAccent,
+                          showAudioSpecs: layoutCfg.showAudioSpecs,
+                          showVisualizer: layoutCfg.showVisualizer,
+                          showInlineControls: !showBottomBar,
+                          onSelectTab: (tab) =>
+                              setState(() => _wideRightTab = tab),
+                        )
+                      : isModularLayout
                       ? GestureDetector(
                           behavior: HitTestBehavior.translucent,
                           onVerticalDragUpdate: isHiddenModularHeader
@@ -512,16 +547,20 @@ class _ExpandedPlayerOverlayState extends ConsumerState<ExpandedPlayerOverlay> {
                                 }
                                 return;
                               }
-                              if (targetId == layoutCfg.layout) {
+                              final normalizedTarget = targetId == 'immersive'
+                                  ? 'saved:preset_immersive'
+                                  : targetId;
+                              if (normalizedTarget == primaryLayoutId) {
                                 _swappedLayoutStack.clear();
                                 return;
                               }
                               if (_swappedLayoutStack.isNotEmpty &&
-                                  _swappedLayoutStack.last == targetId) {
+                                  _swappedLayoutStack.last ==
+                                      normalizedTarget) {
                                 _swappedLayoutStack.removeLast();
                                 return;
                               }
-                              _swappedLayoutStack.add(targetId);
+                              _swappedLayoutStack.add(normalizedTarget);
                               while (_swappedLayoutStack.length >
                                     _maxLayoutSwapDepth) {
                                   _swappedLayoutStack.removeAt(0);
@@ -529,20 +568,6 @@ class _ExpandedPlayerOverlayState extends ConsumerState<ExpandedPlayerOverlay> {
                               });
                             },
                           ),
-                        )
-                      : topology.isBookMode
-                      ? _BookModeBody(
-                          topology: topology,
-                          track: track,
-                          fullscreen: fullscreen,
-                          controlsVisible: chromeVisible,
-                          rightTab: _wideRightTab,
-                          dynamicAccent: dynamicAccent,
-                          showAudioSpecs: layoutCfg.showAudioSpecs,
-                          showVisualizer: layoutCfg.showVisualizer,
-                          showInlineControls: !showBottomBar,
-                          onSelectTab: (tab) =>
-                              setState(() => _wideRightTab = tab),
                         )
                       : isWide
                       ? (isDockedSpecs

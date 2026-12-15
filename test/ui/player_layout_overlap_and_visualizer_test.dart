@@ -297,7 +297,7 @@ void main() {
 
       final immersive = byId['saved:preset_immersive']!;
       expect(immersive.name, 'Immersive');
-      expect(immersive.style.headerStyle, WorkspaceHeaderStyle.minimal);
+      expect(immersive.style.headerStyle, WorkspaceHeaderStyle.standard);
       expect(immersive.style.bottomDrawerMode, WorkspaceBottomDrawerMode.never);
 
       final turntable = byId['saved:preset_turntable']!;

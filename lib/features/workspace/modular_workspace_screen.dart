@@ -863,6 +863,8 @@ class _ModularWorkspaceScreenState
         return c.elevated.withValues(alpha: 0.46);
       case 'solid':
         return c.elevated;
+      case 'panel':
+        return c.bg.withValues(alpha: 0.74);
       case 'accent':
         return c.accent.withValues(alpha: 0.14);
       case 'custom':
@@ -2890,6 +2892,7 @@ class _WorkspaceModuleBody extends StatelessWidget {
           karaoke: tile.karaoke,
           lyricsScale: tile.lyricsScale,
           lyricsEdgeFade: tile.lyricsEdgeFade,
+          showQueueTab: tile.showQueueTab,
           onTap: tile.lyricsTapAction == 'open_lyrics'
               ? () => onSwitchLayout?.call(
                   tile.lyricsTapTarget ?? 'saved:preset_sub_lyrics',
@@ -3428,6 +3431,7 @@ class _LyricsModule extends StatelessWidget {
     this.karaoke = true,
     this.lyricsScale = 1.0,
     this.lyricsEdgeFade = true,
+    this.showQueueTab = false,
     this.onTap,
   });
 
@@ -3437,6 +3441,7 @@ class _LyricsModule extends StatelessWidget {
   final bool karaoke;
   final double lyricsScale;
   final bool lyricsEdgeFade;
+  final bool showQueueTab;
   final VoidCallback? onTap;
 
   @override
@@ -3451,6 +3456,15 @@ class _LyricsModule extends StatelessWidget {
       'right' => TextAlign.right,
       _ => TextAlign.left,
     };
+    if (showQueueTab) {
+      return _TabbedQueueLyricsPanel(
+        displayStyle: displayStyle,
+        textAlign: textAlign,
+        karaoke: karaoke,
+        fontScale: lyricsScale,
+        edgeFade: lyricsEdgeFade,
+      );
+    }
     return LayoutBuilder(
       builder: (context, constraints) {
         final compact =
@@ -3469,6 +3483,128 @@ class _LyricsModule extends StatelessWidget {
           ),
         );
       },
+    );
+  }
+}
+
+class _TabbedQueueLyricsPanel extends ConsumerStatefulWidget {
+  const _TabbedQueueLyricsPanel({
+    required this.displayStyle,
+    required this.textAlign,
+    required this.karaoke,
+    required this.fontScale,
+    required this.edgeFade,
+  });
+
+  final LyricsDisplayStyle displayStyle;
+  final TextAlign textAlign;
+  final bool karaoke;
+  final double fontScale;
+  final bool edgeFade;
+
+  @override
+  ConsumerState<_TabbedQueueLyricsPanel> createState() =>
+      _TabbedQueueLyricsPanelState();
+}
+
+class _TabbedQueueLyricsPanelState
+    extends ConsumerState<_TabbedQueueLyricsPanel> {
+  late int _tab; // 0 = Queue, 1 = Lyrics
+
+  @override
+  void initState() {
+    super.initState();
+    final defaultTab = ref.read(settingsProvider).expandedDefaultPanelTab;
+    _tab = defaultTab == 'lyrics' ? 1 : 0;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.colors;
+    final queueCount = ref.watch(
+      playbackProvider.select((s) => s.queue.items.length),
+    );
+    ref.listen<String>(
+      settingsProvider.select((s) => s.expandedDefaultPanelTab),
+      (prev, next) {
+        if (prev != next) {
+          setState(() => _tab = next == 'lyrics' ? 1 : 0);
+        }
+      },
+    );
+
+    Widget buildTabButton({
+      required String label,
+      required bool selected,
+      required VoidCallback onTap,
+    }) {
+      return Material(
+        color: selected
+            ? c.accent.withValues(alpha: 0.18)
+            : Colors.transparent,
+        borderRadius: BorderRadius.circular(10),
+        clipBehavior: Clip.antiAlias,
+        child: InkWell(
+          onTap: () {
+            AppHaptics.selection();
+            onTap();
+          },
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
+            child: Text(
+              label,
+              style: TextStyle(
+                fontSize: 13,
+                fontWeight: FontWeight.w600,
+                color: selected ? c.accent : c.dim,
+              ),
+            ),
+          ),
+        ),
+      );
+    }
+
+    return Column(
+      children: [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(
+            AppTokens.spaceLg,
+            AppTokens.spaceMd,
+            AppTokens.spaceLg,
+            0,
+          ),
+          child: Row(
+            children: [
+              buildTabButton(
+                label: 'Queue ($queueCount)',
+                selected: _tab == 0,
+                onTap: () => setState(() => _tab = 0),
+              ),
+              const SizedBox(width: 8),
+              buildTabButton(
+                label: 'Lyrics',
+                selected: _tab == 1,
+                onTap: () => setState(() => _tab = 1),
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(height: AppTokens.spaceSm),
+        Divider(color: c.line, height: 1),
+        Expanded(
+          child: ClipRect(
+            child: _tab == 0
+                ? const QueuePanel(keyPrefix: 'mod-tab-q')
+                : LyricsView(
+                    displayStyle: widget.displayStyle,
+                    textAlign: widget.textAlign,
+                    karaoke: widget.karaoke,
+                    fontScale: widget.fontScale,
+                    edgeFade: widget.edgeFade,
+                  ),
+          ),
+        ),
+      ],
     );
   }
 }
