@@ -202,6 +202,7 @@ class AndroidAutoBrowseDelegate implements AndroidAutoMediaHandler {
     this.onToggleFavorite,
     this.onStartMix,
     this.getCurrentTrackId,
+    this.getCurrentTrack,
     String? contentProviderAuthority,
     this.logger,
   }) : isOffline = isOffline ?? _defaultOnline,
@@ -232,6 +233,7 @@ class AndroidAutoBrowseDelegate implements AndroidAutoMediaHandler {
   final Future<void> Function(String trackId)? onToggleFavorite;
   final Future<void> Function(String trackId)? onStartMix;
   final String? Function()? getCurrentTrackId;
+  final Track? Function()? getCurrentTrack;
   final String contentProviderAuthority;
   final AppLogger? logger;
 
@@ -252,6 +254,9 @@ class AndroidAutoBrowseDelegate implements AndroidAutoMediaHandler {
     try {
       if (parentMediaId == AndroidAutoMediaIds.root) {
         return _rootCategories();
+      }
+      if (parentMediaId == asvc.AudioService.recentRootId) {
+        return _loadRecentItems();
       }
       if (parentMediaId == AndroidAutoMediaIds.forYou) {
         return await _loadForYou();
@@ -607,6 +612,16 @@ class AndroidAutoBrowseDelegate implements AndroidAutoMediaHandler {
       }
     } catch (e) {
       logger?.warn('[android-auto] playFromSearch("$trimmed") failed: $e');
+      final offlineMatches = _searchOfflineTracks(trimmed);
+      if (offlineMatches.isNotEmpty) {
+        try {
+          await playTracks(offlineMatches, startIndex: 0, shuffle: false);
+        } catch (fallbackErr) {
+          logger?.warn(
+            '[android-auto] playFromSearch offline fallback failed: $fallbackErr',
+          );
+        }
+      }
     }
   }
 
@@ -761,26 +776,46 @@ class AndroidAutoBrowseDelegate implements AndroidAutoMediaHandler {
       }
     }
 
-    final randomSongs = await client.getRandomSongs(size: 25);
-    return [
-      for (final track in randomSongs)
-        _trackToMediaItem(
-          track,
-          id: AndroidAutoMediaIds.trackId(track.id),
-        ),
-    ];
+    try {
+      final randomSongs = await client.getRandomSongs(size: 25);
+      return [
+        for (final track in randomSongs)
+          _trackToMediaItem(
+            track,
+            id: AndroidAutoMediaIds.trackId(track.id),
+          ),
+      ];
+    } catch (e) {
+      logger?.warn(
+        '[android-auto] getRandomSongs failed, falling back to downloads: $e',
+      );
+      return _downloadsState.completedTracks
+          .map(
+            (e) => _trackToMediaItem(
+              e.track,
+              id: AndroidAutoMediaIds.trackId(e.track.id),
+            ),
+          )
+          .toList(growable: false);
+    }
   }
 
   Future<List<Track>> _loadStarredTracks() async {
     final client = getClient();
-    if (_effectiveOffline || client == null) {
-      return [
-        for (final e in _downloadsState.completedTracks)
-          if (e.track.starred.isNotEmpty) e.track,
-      ];
+    if (!_effectiveOffline && client != null) {
+      try {
+        final starred = await client.getStarred2();
+        return starred.songs;
+      } catch (e) {
+        logger?.warn(
+          '[android-auto] getStarred2 failed, falling back to offline starred: $e',
+        );
+      }
     }
-    final starred = await client.getStarred2();
-    return starred.songs;
+    return [
+      for (final e in _downloadsState.completedTracks)
+        if (e.track.starred.isNotEmpty) e.track,
+    ];
   }
 
   Future<List<asvc.MediaItem>> _loadStarredItems() async {
@@ -824,58 +859,108 @@ class AndroidAutoBrowseDelegate implements AndroidAutoMediaHandler {
     return items;
   }
 
+  List<asvc.MediaItem> _loadRecentItems() {
+    final current = getCurrentTrack?.call();
+    if (current != null && current.id.isNotEmpty) {
+      return [
+        _trackToMediaItem(
+          current,
+          id: AndroidAutoMediaIds.trackId(current.id),
+        ),
+      ];
+    }
+    final completed = _downloadsState.completedTracks;
+    if (completed.isNotEmpty) {
+      final latest = completed.first.track;
+      return [
+        _trackToMediaItem(
+          latest,
+          id: AndroidAutoMediaIds.trackId(latest.id),
+        ),
+      ];
+    }
+    return const [
+      asvc.MediaItem(
+        id: AndroidAutoMediaIds.shuffleAll,
+        title: 'Shuffle All',
+        displaySubtitle: 'Play random songs from your library',
+        playable: true,
+      ),
+    ];
+  }
+
   Future<List<asvc.MediaItem>> _loadAlbums() async {
     final client = getClient();
-    if (_effectiveOffline || client == null) {
-      final albums = _offlineAlbums()
-        ..sort((a, b) => a.name.toLowerCase().compareTo(b.name.toLowerCase()));
-      return [for (final a in albums) _albumToMediaItem(a)];
+    if (!_effectiveOffline && client != null) {
+      try {
+        final albums = await client.getAlbumList2(
+          type: 'alphabeticalByName',
+          size: 200,
+        );
+        return [for (final a in albums) _albumToMediaItem(a)];
+      } catch (e) {
+        logger?.warn(
+          '[android-auto] getAlbumList2 failed, falling back to offline albums: $e',
+        );
+      }
     }
-    final albums = await client.getAlbumList2(
-      type: 'alphabeticalByName',
-      size: 200,
-    );
+    final albums = _offlineAlbums()
+      ..sort((a, b) => a.name.toLowerCase().compareTo(b.name.toLowerCase()));
     return [for (final a in albums) _albumToMediaItem(a)];
   }
 
   Future<List<asvc.MediaItem>> _loadArtists() async {
     final client = getClient();
-    if (_effectiveOffline || client == null) {
-      final artists = _offlineArtists();
-      return [
-        for (final a in artists.take(_maxArtists)) _artistToMediaItem(a),
-      ];
+    if (!_effectiveOffline && client != null) {
+      try {
+        final artists = await client.getArtists();
+        return [
+          for (final a in artists.take(_maxArtists)) _artistToMediaItem(a),
+        ];
+      } catch (e) {
+        logger?.warn(
+          '[android-auto] getArtists failed, falling back to offline artists: $e',
+        );
+      }
     }
-    final artists = await client.getArtists();
-    return [for (final a in artists.take(_maxArtists)) _artistToMediaItem(a)];
+    final artists = _offlineArtists();
+    return [
+      for (final a in artists.take(_maxArtists)) _artistToMediaItem(a),
+    ];
   }
 
   Future<List<asvc.MediaItem>> _loadPlaylists() async {
     final client = getClient();
-    if (_effectiveOffline || client == null) {
-      final offlinePlaylists = _downloadsState.playlists;
-      if (offlinePlaylists.isNotEmpty) {
-        return [
-          for (final c in offlinePlaylists)
-            asvc.MediaItem(
-              id: AndroidAutoMediaIds.playlistId(c.id),
-              title: c.title,
-              displaySubtitle: c.subtitle,
-              artUri: _resolveCoverArtUri(c.coverId),
-              playable: false,
-            ),
-        ];
+    if (!_effectiveOffline && client != null) {
+      try {
+        final playlists = await client.getPlaylists();
+        return [for (final p in playlists) _playlistToMediaItem(p)];
+      } catch (e) {
+        logger?.warn(
+          '[android-auto] getPlaylists failed, falling back to offline playlists: $e',
+        );
       }
+    }
+    final offlinePlaylists = _downloadsState.playlists;
+    if (offlinePlaylists.isNotEmpty) {
       return [
-        for (final entry in _downloadsState.completedTracks)
-          _trackToMediaItem(
-            entry.track,
-            id: AndroidAutoMediaIds.trackId(entry.track.id),
+        for (final c in offlinePlaylists)
+          asvc.MediaItem(
+            id: AndroidAutoMediaIds.playlistId(c.id),
+            title: c.title,
+            displaySubtitle: c.subtitle,
+            artUri: _resolveCoverArtUri(c.coverId),
+            playable: false,
           ),
       ];
     }
-    final playlists = await client.getPlaylists();
-    return [for (final p in playlists) _playlistToMediaItem(p)];
+    return [
+      for (final entry in _downloadsState.completedTracks)
+        _trackToMediaItem(
+          entry.track,
+          id: AndroidAutoMediaIds.trackId(entry.track.id),
+        ),
+    ];
   }
 
   Future<List<Track>> _loadAlbumTracks(String albumId) async {
@@ -914,8 +999,14 @@ class AndroidAutoBrowseDelegate implements AndroidAutoMediaHandler {
   Future<List<asvc.MediaItem>> _loadArtistAlbums(String artistId) async {
     final client = getClient();
     if (!_effectiveOffline && client != null) {
-      final artist = await client.getArtist(artistId);
-      return [for (final a in artist.albums) _albumToMediaItem(a)];
+      try {
+        final artist = await client.getArtist(artistId);
+        return [for (final a in artist.albums) _albumToMediaItem(a)];
+      } catch (e) {
+        logger?.warn(
+          '[android-auto] getArtist($artistId) failed, checking offline cache: $e',
+        );
+      }
     }
     final matching = _offlineAlbums().where(
       (a) => a.artistId == artistId || a.formattedArtist == artistId,
@@ -1017,10 +1108,18 @@ class AndroidAutoBrowseDelegate implements AndroidAutoMediaHandler {
         logger?.warn('[android-auto] Default quick pick fetch failed: $e');
       }
     }
-    final randomSongs = await client.getRandomSongs(size: 25);
-    if (randomSongs.isNotEmpty) {
-      await playTracks(randomSongs, startIndex: 0, shuffle: false);
+    try {
+      final randomSongs = await client.getRandomSongs(size: 25);
+      if (randomSongs.isNotEmpty) {
+        await playTracks(randomSongs, startIndex: 0, shuffle: false);
+        return;
+      }
+    } catch (e) {
+      logger?.warn(
+        '[android-auto] Default quick pick random fallback failed: $e',
+      );
     }
+    await _playShuffleDownloads();
   }
 
   Future<void> _playQuickPickById(String pickId) async {
@@ -1068,13 +1167,19 @@ class AndroidAutoBrowseDelegate implements AndroidAutoMediaHandler {
           }
         } catch (_) {}
       }
-      final artist = await client.getArtist(artistId);
-      if (artist.albums.isNotEmpty) {
-        final tracks = await _loadAlbumTracks(artist.albums.first.id);
-        if (tracks.isNotEmpty) {
-          await playTracks(tracks, startIndex: 0, shuffle: false);
-          return;
+      try {
+        final artist = await client.getArtist(artistId);
+        if (artist.albums.isNotEmpty) {
+          final tracks = await _loadAlbumTracks(artist.albums.first.id);
+          if (tracks.isNotEmpty) {
+            await playTracks(tracks, startIndex: 0, shuffle: false);
+            return;
+          }
         }
+      } catch (e) {
+        logger?.warn(
+          '[android-auto] _playArtist($artistId) online fetch failed, checking offline cache: $e',
+        );
       }
     }
     final offlineTracks = [

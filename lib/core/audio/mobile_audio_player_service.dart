@@ -95,9 +95,13 @@ class KikiteMobileAudioHandler extends asvc.BaseAudioHandler
   Future<void> Function(Duration position)? onSeekRequested;
   Future<void> Function()? onNextRequested;
   Future<void> Function()? onPreviousRequested;
+  Future<void> Function(int index)? onSkipToQueueItemRequested;
+  Future<void> Function(RepeatMode mode)? onSetRepeatModeRequested;
+  Future<void> Function(bool enabled)? onSetShuffleModeRequested;
   Future<void> Function(Duration position)? onSeekBeforeOffset;
   void Function(double multiplier)? onDuckMultiplierChanged;
   AndroidAutoBrowseDelegate? browseDelegate;
+  Completer<AndroidAutoBrowseDelegate>? _browseDelegateReady;
   AppLogger? logger;
 
   void _logInfo(String message) {
@@ -311,7 +315,29 @@ class KikiteMobileAudioHandler extends asvc.BaseAudioHandler
   void setBrowseDelegate(AndroidAutoBrowseDelegate? delegate) {
     if (identical(browseDelegate, delegate)) return;
     browseDelegate = delegate;
+    if (delegate != null) {
+      final pending = _browseDelegateReady;
+      if (pending != null && !pending.isCompleted) {
+        pending.complete(delegate);
+      }
+      _browseDelegateReady = null;
+    }
     _rebroadcastPlaybackState();
+  }
+
+  Future<AndroidAutoBrowseDelegate?> _waitForBrowseDelegate({
+    Duration timeout = const Duration(seconds: 6),
+  }) async {
+    final existing = browseDelegate;
+    if (existing != null) return existing;
+    if (_disposed) return null;
+    final completer = _browseDelegateReady ??=
+        Completer<AndroidAutoBrowseDelegate>();
+    try {
+      return await completer.future.timeout(timeout);
+    } on TimeoutException {
+      return browseDelegate;
+    }
   }
 
   void emitActivePositionSnapshot() {
@@ -846,8 +872,44 @@ class KikiteMobileAudioHandler extends asvc.BaseAudioHandler
   @override
   Future<void> skipToQueueItem(int index) async {
     final realIndex = _queueWindowStart + index;
+    final hook = onSkipToQueueItemRequested;
+    if (hook != null) {
+      if (realIndex < 0) return;
+      await hook(realIndex);
+      return;
+    }
     if (realIndex < 0 || realIndex >= _player.audioSources.length) return;
     await _player.seek(Duration.zero, index: realIndex);
+    if (!_player.playing) {
+      unawaited(_player.play());
+    }
+  }
+
+  @override
+  Future<void> setRepeatMode(asvc.AudioServiceRepeatMode repeatMode) async {
+    final mapped = switch (repeatMode) {
+      asvc.AudioServiceRepeatMode.none => RepeatMode.off,
+      asvc.AudioServiceRepeatMode.one => RepeatMode.one,
+      asvc.AudioServiceRepeatMode.all ||
+      asvc.AudioServiceRepeatMode.group => RepeatMode.all,
+    };
+    final hook = onSetRepeatModeRequested;
+    if (hook != null) {
+      await hook(mapped);
+      return;
+    }
+    updateRepeatMode(mapped);
+  }
+
+  @override
+  Future<void> setShuffleMode(asvc.AudioServiceShuffleMode shuffleMode) async {
+    final enabled = shuffleMode != asvc.AudioServiceShuffleMode.none;
+    final hook = onSetShuffleModeRequested;
+    if (hook != null) {
+      await hook(enabled);
+      return;
+    }
+    setShuffleModeEnabled(enabled);
   }
 
   @override
@@ -855,7 +917,7 @@ class KikiteMobileAudioHandler extends asvc.BaseAudioHandler
     String parentMediaId, [
     Map<String, dynamic>? options,
   ]) async {
-    final delegate = browseDelegate;
+    final delegate = await _waitForBrowseDelegate();
     if (delegate == null) {
       return super.getChildren(parentMediaId, options);
     }
@@ -864,7 +926,7 @@ class KikiteMobileAudioHandler extends asvc.BaseAudioHandler
 
   @override
   Future<asvc.MediaItem?> getMediaItem(String mediaId) async {
-    final delegate = browseDelegate;
+    final delegate = await _waitForBrowseDelegate();
     if (delegate == null) {
       return super.getMediaItem(mediaId);
     }
@@ -876,7 +938,7 @@ class KikiteMobileAudioHandler extends asvc.BaseAudioHandler
     String mediaId, [
     Map<String, dynamic>? extras,
   ]) async {
-    final delegate = browseDelegate;
+    final delegate = await _waitForBrowseDelegate();
     if (delegate == null) {
       return super.playFromMediaId(mediaId, extras);
     }
@@ -888,7 +950,7 @@ class KikiteMobileAudioHandler extends asvc.BaseAudioHandler
     String query, [
     Map<String, dynamic>? extras,
   ]) async {
-    final delegate = browseDelegate;
+    final delegate = await _waitForBrowseDelegate();
     if (delegate == null) {
       return super.search(query, extras);
     }
@@ -900,7 +962,7 @@ class KikiteMobileAudioHandler extends asvc.BaseAudioHandler
     String query, [
     Map<String, dynamic>? extras,
   ]) async {
-    final delegate = browseDelegate;
+    final delegate = await _waitForBrowseDelegate();
     if (delegate == null) {
       return super.playFromSearch(query, extras);
     }
@@ -912,7 +974,7 @@ class KikiteMobileAudioHandler extends asvc.BaseAudioHandler
     String name, [
     Map<String, dynamic>? extras,
   ]) async {
-    final delegate = browseDelegate;
+    final delegate = await _waitForBrowseDelegate();
     if (delegate == null) {
       return super.customAction(name, extras);
     }
@@ -1034,6 +1096,14 @@ class MobileAudioPlayerService implements PlayerService {
           notificationColor: Color(0xFF2DD4BF),
           androidNotificationOngoing: false,
           androidStopForegroundOnPause: false,
+          androidBrowsableRootExtras: <String, dynamic>{
+            asvc.AndroidContentStyle.supportedKey: true,
+            asvc.AndroidContentStyle.browsableHintKey:
+                asvc.AndroidContentStyle.listItemHintValue,
+            asvc.AndroidContentStyle.playableHintKey:
+                asvc.AndroidContentStyle.listItemHintValue,
+            'android.media.browse.SEARCH_SUPPORTED': true,
+          },
         ),
       );
       _sharedHandler?.bindAudioSession(session);
@@ -1331,6 +1401,9 @@ class MobileAudioPlayerService implements PlayerService {
     Future<void> Function(Duration position)? onSeek,
     Future<void> Function()? onNext,
     Future<void> Function()? onPrevious,
+    Future<void> Function(int index)? onSkipToQueueItem,
+    Future<void> Function(RepeatMode mode)? onSetRepeatMode,
+    Future<void> Function(bool enabled)? onSetShuffleMode,
     Future<void> Function(Duration position)? onSeekBeforeOffset,
   }) {
     _handler.onPlayRequested = onPlay;
@@ -1338,6 +1411,9 @@ class MobileAudioPlayerService implements PlayerService {
     _handler.onSeekRequested = onSeek;
     _handler.onNextRequested = onNext;
     _handler.onPreviousRequested = onPrevious;
+    _handler.onSkipToQueueItemRequested = onSkipToQueueItem;
+    _handler.onSetRepeatModeRequested = onSetRepeatMode;
+    _handler.onSetShuffleModeRequested = onSetShuffleMode;
     _handler.onSeekBeforeOffset = onSeekBeforeOffset;
   }
 
@@ -2232,6 +2308,9 @@ class MobileAudioPlayerService implements PlayerService {
     _handler.onSeekRequested = null;
     _handler.onNextRequested = null;
     _handler.onPreviousRequested = null;
+    _handler.onSkipToQueueItemRequested = null;
+    _handler.onSetRepeatModeRequested = null;
+    _handler.onSetShuffleModeRequested = null;
     _handler.onSeekBeforeOffset = null;
     _handler.onDuckMultiplierChanged = null;
     if (_ownsHandler) {

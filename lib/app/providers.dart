@@ -3576,6 +3576,9 @@ final automotiveCoordinatorProvider = Provider<void>((ref) {
       getCurrentTrackId: () => ref.mounted
           ? ref.read(playbackControllerProvider).state.currentTrack?.id
           : null,
+      getCurrentTrack: () => ref.mounted
+          ? ref.read(playbackControllerProvider).state.currentTrack
+          : null,
       logger: logger,
     );
     MobileAudioPlayerService.attachSharedBrowseDelegate(delegate);

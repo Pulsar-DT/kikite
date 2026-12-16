@@ -177,6 +177,13 @@ class PlaybackController {
         onSeek: (pos) => seek(pos),
         onNext: () => next(),
         onPrevious: () => previous(),
+        onSkipToQueueItem: (index) => jumpToQueueIndex(index),
+        onSetRepeatMode: (mode) => setRepeatMode(mode),
+        onSetShuffleMode: (enabled) async {
+          if (_state.queue.shuffled != enabled) {
+            await toggleShuffle();
+          }
+        },
         onSeekBeforeOffset: _handleSeekBeforeOffset,
       );
     } else {
@@ -2147,9 +2154,12 @@ class PlaybackController {
     }
   }
 
-  Future<void> cycleRepeatMode() async {
+  Future<void> cycleRepeatMode() async =>
+      setRepeatMode(_state.queue.repeatMode.next);
+
+  Future<void> setRepeatMode(RepeatMode nextMode) async {
     if (!_canControlSharedPlayback) return;
-    final nextMode = _state.queue.repeatMode.next;
+    if (_state.queue.repeatMode == nextMode) return;
     if (_isRemoteSessionControlling && !_applyingSharedSession) {
       await _sharedSession!.sendCommand(
         'setRepeat',

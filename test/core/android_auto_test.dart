@@ -1,10 +1,16 @@
+import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
 
+import 'package:audio_service/audio_service.dart' as asvc;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
+import 'package:just_audio/just_audio.dart' as ja;
 import 'package:kikite/core/api/subsonic_client.dart';
 import 'package:kikite/core/api/subsonic_models.dart';
+import 'package:kikite/core/audio/mobile_audio_player_service.dart';
+import 'package:kikite/core/audio/queue_engine.dart';
 import 'package:kikite/core/downloads/download_manager.dart';
 import 'package:kikite/core/mobile/android_auto_service.dart';
 
@@ -755,4 +761,272 @@ void main() {
       );
     });
   });
+
+  group('AndroidAuto road-trip resilience & media session controls', () {
+    SubsonicClient makeFailingClient(ServerConfig server) {
+      final mockHttp = MockClient((_) async {
+        throw const SocketException('Simulated highway signal drop');
+      });
+      return SubsonicClient(server, httpClient: mockHttp);
+    }
+
+    test(
+      'patchy cellular drops fall back to offline downloads across all browse & playback paths',
+      () async {
+        final server = _makeServer();
+        final failingClient = makeFailingClient(server);
+        final downloads = _makeOfflineDownloadsState();
+        List<Track>? played;
+        bool? playedShuffle;
+
+        final delegate = AndroidAutoBrowseDelegate(
+          getClient: () => failingClient,
+          getServer: () => server,
+          getDownloadsState: () => downloads,
+          isOffline: () => false, // Online flag still true during signal drop!
+          playTracks: (tracks, {startIndex = 0, shuffle = false}) async {
+            played = tracks;
+            playedShuffle = shuffle;
+          },
+        );
+
+        final albums = await delegate.getChildren(AndroidAutoMediaIds.albums);
+        expect(albums.map((e) => e.title), ['Offline Album']);
+
+        final artists = await delegate.getChildren(AndroidAutoMediaIds.artists);
+        expect(artists.map((e) => e.title), ['Offline Artist']);
+
+        final artistAlbums = await delegate.getChildren(
+          AndroidAutoMediaIds.artistId('off-ar-1'),
+        );
+        expect(artistAlbums.map((e) => e.title), ['Offline Album']);
+
+        final playlists = await delegate.getChildren(
+          AndroidAutoMediaIds.playlists,
+        );
+        expect(playlists.map((e) => e.id), [
+          AndroidAutoMediaIds.playlistId('off-pl-1'),
+        ]);
+
+        final starred = await delegate.getChildren(AndroidAutoMediaIds.starred);
+        expect(starred.map((e) => e.title), ['Offline Song 1']);
+
+        final quickPicks = await delegate.getChildren(
+          AndroidAutoMediaIds.quickPicks,
+        );
+        expect(quickPicks.length, 2);
+
+        // Voice search playback while online API throws falls back to offline tracks.
+        await delegate.playFromSearch('Offline Song 2');
+        expect(played?.map((t) => t.id).toList(), ['dl-t2']);
+        expect(playedShuffle, isFalse);
+
+        // Artist playback while online API throws falls back to offline artist tracks.
+        played = null;
+        await delegate.playFromMediaId(AndroidAutoMediaIds.artistId('off-ar-1'));
+        expect(played?.length, 2);
+
+        // Default quick pick playback while online API throws falls back to shuffling downloads.
+        played = null;
+        await delegate.playFromMediaId(AndroidAutoMediaIds.quickPicks);
+        expect(played?.length, 2);
+        expect(playedShuffle, isTrue);
+      },
+    );
+
+    test(
+      'recentRootId returns active track, then downloaded track, then Shuffle All',
+      () async {
+        final server = _makeServer();
+        final downloads = _makeOfflineDownloadsState();
+        const activeTrack = Track(
+          id: 'cur-1',
+          title: 'Active Highway Track',
+          artist: 'Road Band',
+          album: 'Highway',
+          duration: 240,
+        );
+
+        final withActive = AndroidAutoBrowseDelegate(
+          getClient: () => null,
+          getServer: () => server,
+          getDownloadsState: () => downloads,
+          getCurrentTrack: () => activeTrack,
+          playTracks: (_, {startIndex = 0, shuffle = false}) async {},
+        );
+        final activeRecent = await withActive.getChildren(
+          asvc.AudioService.recentRootId,
+        );
+        expect(activeRecent.length, 1);
+        expect(activeRecent.first.id, AndroidAutoMediaIds.trackId('cur-1'));
+        expect(activeRecent.first.title, 'Active Highway Track');
+        expect(activeRecent.first.playable, isTrue);
+
+        final withDownloadsOnly = AndroidAutoBrowseDelegate(
+          getClient: () => null,
+          getServer: () => server,
+          getDownloadsState: () => downloads,
+          getCurrentTrack: () => null,
+          playTracks: (_, {startIndex = 0, shuffle = false}) async {},
+        );
+        final dlRecent = await withDownloadsOnly.getChildren(
+          asvc.AudioService.recentRootId,
+        );
+        expect(dlRecent.length, 1);
+        expect(dlRecent.first.playable, isTrue);
+
+        final emptyDelegate = AndroidAutoBrowseDelegate(
+          getClient: () => null,
+          getServer: () => server,
+          getDownloadsState: () => const DownloadsState(),
+          getCurrentTrack: () => null,
+          playTracks: (_, {startIndex = 0, shuffle = false}) async {},
+        );
+        final fallbackRecent = await emptyDelegate.getChildren(
+          asvc.AudioService.recentRootId,
+        );
+        expect(fallbackRecent.length, 1);
+        expect(fallbackRecent.first.id, AndroidAutoMediaIds.shuffleAll);
+      },
+    );
+
+    test(
+      'KikiteMobileAudioHandler awaits late browseDelegate attachment on cold start and forwards repeat/shuffle/queue skip',
+      () async {
+        final fakePlayer = _StubJustAudioPlayer();
+        final handler = KikiteMobileAudioHandler(player: fakePlayer);
+        addTearDown(handler.shutdown);
+
+        final server = _makeServer();
+        final delegate = AndroidAutoBrowseDelegate(
+          getClient: () => null,
+          getServer: () => server,
+          playTracks: (_, {startIndex = 0, shuffle = false}) async {},
+        );
+
+        // Call getChildren BEFORE browseDelegate is attached (cold start race).
+        final rootFuture = handler.getChildren(AndroidAutoMediaIds.root);
+        await Future<void>.delayed(const Duration(milliseconds: 30));
+        handler.setBrowseDelegate(delegate);
+
+        final rootItems = await rootFuture;
+        expect(rootItems.map((e) => e.id).toList(), [
+          AndroidAutoMediaIds.forYou,
+          AndroidAutoMediaIds.albums,
+          AndroidAutoMediaIds.artists,
+          AndroidAutoMediaIds.playlists,
+        ]);
+
+        // Verify repeat, shuffle, and queue item skip hooks fire properly.
+        RepeatMode? receivedRepeat;
+        bool? receivedShuffle;
+        int? receivedQueueIdx;
+        handler.onSetRepeatModeRequested = (m) async => receivedRepeat = m;
+        handler.onSetShuffleModeRequested = (s) async => receivedShuffle = s;
+        handler.onSkipToQueueItemRequested = (i) async => receivedQueueIdx = i;
+
+        await handler.setRepeatMode(asvc.AudioServiceRepeatMode.one);
+        expect(receivedRepeat, RepeatMode.one);
+        await handler.setRepeatMode(asvc.AudioServiceRepeatMode.all);
+        expect(receivedRepeat, RepeatMode.all);
+        await handler.setRepeatMode(asvc.AudioServiceRepeatMode.none);
+        expect(receivedRepeat, RepeatMode.off);
+
+        await handler.setShuffleMode(asvc.AudioServiceShuffleMode.all);
+        expect(receivedShuffle, isTrue);
+        await handler.setShuffleMode(asvc.AudioServiceShuffleMode.none);
+        expect(receivedShuffle, isFalse);
+
+        await handler.skipToQueueItem(3);
+        expect(receivedQueueIdx, 3);
+      },
+    );
+  });
+}
+
+class _StubJustAudioPlayer implements ja.AudioPlayer {
+  final StreamController<bool> _playingCtrl =
+      StreamController<bool>.broadcast();
+  final StreamController<ja.ProcessingState> _procCtrl =
+      StreamController<ja.ProcessingState>.broadcast();
+  final StreamController<ja.IcyMetadata?> _icyCtrl =
+      StreamController<ja.IcyMetadata?>.broadcast();
+  final StreamController<ja.PlaybackEvent> _eventCtrl =
+      StreamController<ja.PlaybackEvent>.broadcast();
+  final StreamController<ja.PlayerState> _stateCtrl =
+      StreamController<ja.PlayerState>.broadcast();
+  final StreamController<Duration> _posCtrl =
+      StreamController<Duration>.broadcast();
+  final StreamController<Duration?> _durCtrl =
+      StreamController<Duration?>.broadcast();
+  final StreamController<Duration> _bufCtrl =
+      StreamController<Duration>.broadcast();
+  final StreamController<int?> _idxCtrl = StreamController<int?>.broadcast();
+  final StreamController<ja.SequenceState> _seqCtrl =
+      StreamController<ja.SequenceState>.broadcast();
+
+  @override
+  bool get playing => false;
+  @override
+  ja.ProcessingState get processingState => ja.ProcessingState.idle;
+  @override
+  Duration get position => Duration.zero;
+  @override
+  Duration get bufferedPosition => Duration.zero;
+  @override
+  Duration? get duration => Duration.zero;
+  @override
+  double get speed => 1.0;
+  @override
+  double get volume => 1.0;
+  @override
+  int? get currentIndex => null;
+  @override
+  List<ja.AudioSource> get audioSources => const [];
+  @override
+  ja.PlaybackEvent get playbackEvent => ja.PlaybackEvent();
+  @override
+  ja.SequenceState get sequenceState => ja.SequenceState(
+    sequence: const [],
+    currentIndex: null,
+    shuffleIndices: const [],
+    shuffleModeEnabled: false,
+    loopMode: ja.LoopMode.off,
+  );
+  @override
+  Stream<bool> get playingStream => _playingCtrl.stream;
+  @override
+  Stream<ja.ProcessingState> get processingStateStream => _procCtrl.stream;
+  @override
+  Stream<ja.IcyMetadata?> get icyMetadataStream => _icyCtrl.stream;
+  @override
+  Stream<ja.PlaybackEvent> get playbackEventStream => _eventCtrl.stream;
+  @override
+  Stream<ja.PlayerState> get playerStateStream => _stateCtrl.stream;
+  @override
+  Stream<Duration> get positionStream => _posCtrl.stream;
+  @override
+  Stream<Duration?> get durationStream => _durCtrl.stream;
+  @override
+  Stream<Duration> get bufferedPositionStream => _bufCtrl.stream;
+  @override
+  Stream<int?> get currentIndexStream => _idxCtrl.stream;
+  @override
+  Stream<ja.SequenceState> get sequenceStateStream => _seqCtrl.stream;
+  @override
+  Future<void> dispose() async {
+    await _playingCtrl.close();
+    await _procCtrl.close();
+    await _icyCtrl.close();
+    await _eventCtrl.close();
+    await _stateCtrl.close();
+    await _posCtrl.close();
+    await _durCtrl.close();
+    await _bufCtrl.close();
+    await _idxCtrl.close();
+    await _seqCtrl.close();
+  }
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }
