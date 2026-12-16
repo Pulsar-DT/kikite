@@ -367,6 +367,25 @@ class _CommandPaletteDialogState extends ConsumerState<CommandPaletteDialog> {
     action();
   }
 
+  Future<List<Track>> _resolveAlbumTracks(Album album) async {
+    if (album.songs.isNotEmpty) return album.songs;
+    try {
+      final bundle = await ref.read(albumDetailProvider(album.id).future);
+      return bundle.album.songs;
+    } catch (_) {
+      return const <Track>[];
+    }
+  }
+
+  Future<List<Track>> _resolveArtistTracks(Artist artist) async {
+    try {
+      final bundle = await ref.read(artistDetailProvider(artist.id).future);
+      return await resolveArtistAllTracks(ref, bundle);
+    } catch (_) {
+      return const <Track>[];
+    }
+  }
+
   List<_PaletteAction> _buildQuickActions({
     required BuildContext context,
     required GoRouter router,
@@ -770,43 +789,102 @@ class _CommandPaletteDialogState extends ConsumerState<CommandPaletteDialog> {
       } else if (res != null && !res.isEmpty) {
         if (res.songs.isNotEmpty) {
           children.add(const _PaletteSectionLabel('TRACKS'));
-          for (final track in res.songs) {
+          final ctrl = ref.read(playbackControllerProvider);
+          for (var songIdx = 0; songIdx < res.songs.length; songIdx++) {
+            final track = res.songs[songIdx];
             final idx = itemIndex++;
             void onTap() => _runAndClose(
-              () => unawaited(
-                ref.read(playbackControllerProvider).playTrack(track),
-              ),
+              () => unawaited(ctrl.playTrack(track)),
             );
+            Future<void> openTrackMenu(Offset globalPos) =>
+                showTrackContextMenuAt(
+                  context: context,
+                  ref: ref,
+                  track: track,
+                  globalPos: globalPos,
+                  trackList: res.songs,
+                  listIndex: songIdx,
+                  includeAlbumAction: true,
+                  onNavigateAway: widget.onClose,
+                );
             actionsOut.add(onTap);
             children.add(
-              ListTile(
-                key: _itemKey(idx),
-                dense: true,
-                selected: idx == activeIdx,
-                selectedTileColor: c.accentDim,
-                leading: CoverArtView(
-                  coverIdOrUrl: trackCoverId(track),
-                  size: 36,
-                  radius: 6,
-                ),
-                title: Text(
-                  track.title,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
-                    fontSize: 13,
-                    fontWeight: FontWeight.w500,
-                    color: c.text,
+              GestureDetector(
+                behavior: HitTestBehavior.opaque,
+                onSecondaryTapDown: (d) =>
+                    unawaited(openTrackMenu(d.globalPosition)),
+                onLongPressStart: (d) =>
+                    unawaited(openTrackMenu(d.globalPosition)),
+                child: ListTile(
+                  key: _itemKey(idx),
+                  dense: true,
+                  selected: idx == activeIdx,
+                  selectedTileColor: c.accentDim,
+                  leading: CoverArtView(
+                    coverIdOrUrl: trackCoverId(track),
+                    size: 36,
+                    radius: 6,
                   ),
+                  title: Text(
+                    track.title,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontSize: 13,
+                      fontWeight: FontWeight.w500,
+                      color: c.text,
+                    ),
+                  ),
+                  subtitle: Text(
+                    track.formattedArtist,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(fontSize: 11.5, color: c.dim),
+                  ),
+                  trailing: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      _PaletteQuickIconButton(
+                        icon: LucideIcons.listStart,
+                        tooltip: 'Play next',
+                        flashCheck: true,
+                        onPressed: () => unawaited(ctrl.playNext([track])),
+                      ),
+                      _PaletteQuickIconButton(
+                        icon: LucideIcons.listPlus,
+                        tooltip: 'Add to queue',
+                        flashCheck: true,
+                        onPressed: () => unawaited(ctrl.addToQueue([track])),
+                      ),
+                      _PaletteQuickIconButton(
+                        icon: LucideIcons.radio,
+                        tooltip: 'Start radio',
+                        onPressed: () => _runAndClose(
+                          () => unawaited(
+                            ctrl.startRadio(track, fallbackPool: res.songs),
+                          ),
+                        ),
+                      ),
+                      Builder(
+                        builder: (btnCtx) => _PaletteQuickIconButton(
+                          icon: LucideIcons.ellipsisVertical,
+                          tooltip: 'More options',
+                          onPressed: () {
+                            final box =
+                                btnCtx.findRenderObject() as RenderBox?;
+                            final pos = box != null
+                                ? box.localToGlobal(
+                                    box.size.center(Offset.zero),
+                                  )
+                                : Offset.zero;
+                            unawaited(openTrackMenu(pos));
+                          },
+                        ),
+                      ),
+                    ],
+                  ),
+                  onTap: onTap,
                 ),
-                subtitle: Text(
-                  track.formattedArtist,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(fontSize: 11.5, color: c.dim),
-                ),
-                trailing: Icon(LucideIcons.play, size: 14, color: c.accent),
-                onTap: onTap,
               ),
             );
           }
@@ -814,40 +892,134 @@ class _CommandPaletteDialogState extends ConsumerState<CommandPaletteDialog> {
 
         if (res.albums.isNotEmpty) {
           children.add(const _PaletteSectionLabel('ALBUMS'));
+          final ctrl = ref.read(playbackControllerProvider);
           for (final album in res.albums) {
             final idx = itemIndex++;
             void onTap() => _runAndClose(
               () => unawaited(router.push('/album/${album.id}')),
             );
+            Future<void> openAlbumMenu(Offset globalPos) =>
+                showAlbumContextMenu(
+                  context,
+                  ref,
+                  album,
+                  globalPos,
+                  onNavigateAway: widget.onClose,
+                );
             actionsOut.add(onTap);
             children.add(
-              ListTile(
-                key: _itemKey(idx),
-                dense: true,
-                selected: idx == activeIdx,
-                selectedTileColor: c.accentDim,
-                leading: CoverArtView(
-                  coverIdOrUrl: album.coverArt,
-                  size: 36,
-                  radius: 6,
-                ),
-                title: Text(
-                  album.name,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
-                    fontSize: 13,
-                    fontWeight: FontWeight.w500,
-                    color: c.text,
+              GestureDetector(
+                behavior: HitTestBehavior.opaque,
+                onSecondaryTapDown: (d) =>
+                    unawaited(openAlbumMenu(d.globalPosition)),
+                onLongPressStart: (d) =>
+                    unawaited(openAlbumMenu(d.globalPosition)),
+                child: ListTile(
+                  key: _itemKey(idx),
+                  dense: true,
+                  selected: idx == activeIdx,
+                  selectedTileColor: c.accentDim,
+                  leading: CoverArtView(
+                    coverIdOrUrl: album.coverArt,
+                    size: 36,
+                    radius: 6,
                   ),
+                  title: Text(
+                    album.name,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontSize: 13,
+                      fontWeight: FontWeight.w500,
+                      color: c.text,
+                    ),
+                  ),
+                  subtitle: Text(
+                    album.artist,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(fontSize: 11.5, color: c.dim),
+                  ),
+                  trailing: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      _PaletteQuickIconButton(
+                        icon: LucideIcons.play,
+                        tooltip: 'Play album',
+                        onPressed: () {
+                          _runAndClose(() {
+                            unawaited(() async {
+                              final tracks = await _resolveAlbumTracks(album);
+                              if (tracks.isNotEmpty) {
+                                await ctrl.playTracks(tracks, startIndex: 0);
+                              }
+                            }());
+                          });
+                        },
+                      ),
+                      _PaletteQuickIconButton(
+                        icon: LucideIcons.listStart,
+                        tooltip: 'Play next',
+                        flashCheck: true,
+                        onPressed: () {
+                          unawaited(() async {
+                            final tracks = await _resolveAlbumTracks(album);
+                            if (tracks.isNotEmpty) {
+                              await ctrl.playNext(tracks);
+                            }
+                          }());
+                        },
+                      ),
+                      _PaletteQuickIconButton(
+                        icon: LucideIcons.listPlus,
+                        tooltip: 'Add to queue',
+                        flashCheck: true,
+                        onPressed: () {
+                          unawaited(() async {
+                            final tracks = await _resolveAlbumTracks(album);
+                            if (tracks.isNotEmpty) {
+                              await ctrl.addToQueue(tracks);
+                            }
+                          }());
+                        },
+                      ),
+                      _PaletteQuickIconButton(
+                        icon: LucideIcons.radio,
+                        tooltip: 'Start radio',
+                        onPressed: () {
+                          _runAndClose(() {
+                            unawaited(() async {
+                              final tracks = await _resolveAlbumTracks(album);
+                              if (tracks.isNotEmpty) {
+                                await ctrl.startRadio(
+                                  tracks.first,
+                                  fallbackPool: tracks,
+                                );
+                              }
+                            }());
+                          });
+                        },
+                      ),
+                      Builder(
+                        builder: (btnCtx) => _PaletteQuickIconButton(
+                          icon: LucideIcons.ellipsisVertical,
+                          tooltip: 'More options',
+                          onPressed: () {
+                            final box =
+                                btnCtx.findRenderObject() as RenderBox?;
+                            final pos = box != null
+                                ? box.localToGlobal(
+                                    box.size.center(Offset.zero),
+                                  )
+                                : Offset.zero;
+                            unawaited(openAlbumMenu(pos));
+                          },
+                        ),
+                      ),
+                    ],
+                  ),
+                  onTap: onTap,
                 ),
-                subtitle: Text(
-                  album.artist,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(fontSize: 11.5, color: c.dim),
-                ),
-                onTap: onTap,
               ),
             );
           }
@@ -855,42 +1027,123 @@ class _CommandPaletteDialogState extends ConsumerState<CommandPaletteDialog> {
 
         if (res.artists.isNotEmpty) {
           children.add(const _PaletteSectionLabel('ARTISTS'));
+          final ctrl = ref.read(playbackControllerProvider);
           for (final artist in res.artists) {
             final idx = itemIndex++;
             void onTap() => _runAndClose(
               () => unawaited(router.push('/artist/${artist.id}')),
             );
+            Future<void> openArtistMenu(Offset globalPos) =>
+                showArtistContextMenu(
+                  context,
+                  ref,
+                  artist,
+                  globalPos,
+                  onNavigateAway: widget.onClose,
+                );
             actionsOut.add(onTap);
             children.add(
-              ListTile(
-                key: _itemKey(idx),
-                dense: true,
-                selected: idx == activeIdx,
-                selectedTileColor: c.accentDim,
-                leading: CoverArtView(
-                  coverIdOrUrl: artist.preferredCoverId,
-                  size: 36,
-                  radius: 18,
-                ),
-                title: Text(
-                  artist.name,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
-                    fontSize: 13,
-                    fontWeight: FontWeight.w500,
-                    color: c.text,
+              GestureDetector(
+                behavior: HitTestBehavior.opaque,
+                onSecondaryTapDown: (d) =>
+                    unawaited(openArtistMenu(d.globalPosition)),
+                onLongPressStart: (d) =>
+                    unawaited(openArtistMenu(d.globalPosition)),
+                child: ListTile(
+                  key: _itemKey(idx),
+                  dense: true,
+                  selected: idx == activeIdx,
+                  selectedTileColor: c.accentDim,
+                  leading: CoverArtView(
+                    coverIdOrUrl: artist.preferredCoverId,
+                    size: 36,
+                    radius: 18,
                   ),
+                  title: Text(
+                    artist.name,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontSize: 13,
+                      fontWeight: FontWeight.w500,
+                      color: c.text,
+                    ),
+                  ),
+                  subtitle: Text(
+                    artist.albumCount > 0
+                        ? '${artist.albumCount} ${artist.albumCount == 1 ? 'album' : 'albums'}'
+                        : 'Artist',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(fontSize: 11.5, color: c.dim),
+                  ),
+                  trailing: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      _PaletteQuickIconButton(
+                        icon: LucideIcons.play,
+                        tooltip: 'Play top songs',
+                        onPressed: () {
+                          _runAndClose(() {
+                            unawaited(() async {
+                              final tracks = await _resolveArtistTracks(artist);
+                              if (tracks.isNotEmpty) {
+                                await ctrl.playTracks(tracks, startIndex: 0);
+                              }
+                            }());
+                          });
+                        },
+                      ),
+                      _PaletteQuickIconButton(
+                        icon: LucideIcons.listPlus,
+                        tooltip: 'Add top songs to queue',
+                        flashCheck: true,
+                        onPressed: () {
+                          unawaited(() async {
+                            final tracks = await _resolveArtistTracks(artist);
+                            if (tracks.isNotEmpty) {
+                              await ctrl.addToQueue(tracks);
+                            }
+                          }());
+                        },
+                      ),
+                      _PaletteQuickIconButton(
+                        icon: LucideIcons.radio,
+                        tooltip: 'Start artist radio',
+                        onPressed: () {
+                          _runAndClose(() {
+                            unawaited(() async {
+                              final tracks = await _resolveArtistTracks(artist);
+                              if (tracks.isNotEmpty) {
+                                await ctrl.startRadio(
+                                  tracks.first,
+                                  fallbackPool: tracks,
+                                );
+                              }
+                            }());
+                          });
+                        },
+                      ),
+                      Builder(
+                        builder: (btnCtx) => _PaletteQuickIconButton(
+                          icon: LucideIcons.ellipsisVertical,
+                          tooltip: 'More options',
+                          onPressed: () {
+                            final box =
+                                btnCtx.findRenderObject() as RenderBox?;
+                            final pos = box != null
+                                ? box.localToGlobal(
+                                    box.size.center(Offset.zero),
+                                  )
+                                : Offset.zero;
+                            unawaited(openArtistMenu(pos));
+                          },
+                        ),
+                      ),
+                    ],
+                  ),
+                  onTap: onTap,
                 ),
-                subtitle: Text(
-                  artist.albumCount > 0
-                      ? '${artist.albumCount} ${artist.albumCount == 1 ? 'album' : 'albums'}'
-                      : 'Artist',
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(fontSize: 11.5, color: c.dim),
-                ),
-                onTap: onTap,
               ),
             );
           }
@@ -955,6 +1208,61 @@ class _PaletteSectionLabel extends StatelessWidget {
     return Padding(
       padding: const EdgeInsets.fromLTRB(16, 8, 16, 4),
       child: Text(text, style: Theme.of(context).textTheme.labelSmall),
+    );
+  }
+}
+
+class _PaletteQuickIconButton extends StatefulWidget {
+  const _PaletteQuickIconButton({
+    required this.icon,
+    required this.tooltip,
+    required this.onPressed,
+    this.flashCheck = false,
+  });
+
+  final IconData icon;
+  final String tooltip;
+  final VoidCallback onPressed;
+  final bool flashCheck;
+
+  @override
+  State<_PaletteQuickIconButton> createState() =>
+      _PaletteQuickIconButtonState();
+}
+
+class _PaletteQuickIconButtonState extends State<_PaletteQuickIconButton> {
+  bool _confirmed = false;
+  Timer? _resetTimer;
+
+  @override
+  void dispose() {
+    _resetTimer?.cancel();
+    super.dispose();
+  }
+
+  void _handleTap() {
+    widget.onPressed();
+    if (!widget.flashCheck) return;
+    _resetTimer?.cancel();
+    setState(() => _confirmed = true);
+    _resetTimer = Timer(const Duration(milliseconds: 700), () {
+      if (mounted) setState(() => _confirmed = false);
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.colors;
+    return IconButton(
+      tooltip: widget.tooltip,
+      visualDensity: VisualDensity.compact,
+      padding: EdgeInsets.zero,
+      constraints: const BoxConstraints.tightFor(width: 28, height: 28),
+      iconSize: 15,
+      color: _confirmed ? c.accent : c.dim,
+      hoverColor: c.accentDim,
+      onPressed: _handleTap,
+      icon: Icon(_confirmed ? LucideIcons.check : widget.icon, size: 15),
     );
   }
 }

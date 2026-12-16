@@ -199,34 +199,58 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
                                           const SizedBox(width: AppTokens.spaceMd),
                                       itemBuilder: (context, idx) {
                                         final a = res.artists[idx];
-                                        return SizedBox(
-                                          width: 84,
-                                          child: InkWell(
-                                            borderRadius: BorderRadius.circular(
-                                              AppTokens.radiusMd,
+                                        return GestureDetector(
+                                          onSecondaryTapDown: (d) => unawaited(
+                                            showArtistContextMenu(
+                                              context,
+                                              ref,
+                                              a,
+                                              d.globalPosition,
                                             ),
-                                            onTap: () =>
-                                                context.push('/artist/${a.id}'),
-                                            child: Column(
-                                              children: [
-                                                CoverArtView(
-                                                  coverIdOrUrl: a.preferredCoverId,
-                                                  size: 72,
-                                                  isCircular: true,
-                                                  fallbackIcon: LucideIcons.user,
-                                                ),
-                                                const SizedBox(height: 6),
-                                                Text(
-                                                  a.name,
-                                                  maxLines: 1,
-                                                  overflow: TextOverflow.ellipsis,
-                                                  textAlign: TextAlign.center,
-                                                  style: const TextStyle(
-                                                    fontSize: 11.5,
-                                                    fontWeight: FontWeight.w600,
+                                          ),
+                                          onLongPressStart: (d) => unawaited(
+                                            showArtistContextMenu(
+                                              context,
+                                              ref,
+                                              a,
+                                              d.globalPosition,
+                                            ),
+                                          ),
+                                          child: SizedBox(
+                                            width: 84,
+                                            child: InkWell(
+                                              borderRadius:
+                                                  BorderRadius.circular(
+                                                    AppTokens.radiusMd,
                                                   ),
-                                                ),
-                                              ],
+                                              onTap: () => context.push(
+                                                '/artist/${a.id}',
+                                              ),
+                                              child: Column(
+                                                children: [
+                                                  CoverArtView(
+                                                    coverIdOrUrl:
+                                                        a.preferredCoverId,
+                                                    size: 72,
+                                                    isCircular: true,
+                                                    fallbackIcon:
+                                                        LucideIcons.user,
+                                                  ),
+                                                  const SizedBox(height: 6),
+                                                  Text(
+                                                    a.name,
+                                                    maxLines: 1,
+                                                    overflow:
+                                                        TextOverflow.ellipsis,
+                                                    textAlign: TextAlign.center,
+                                                    style: const TextStyle(
+                                                      fontSize: 11.5,
+                                                      fontWeight:
+                                                          FontWeight.w600,
+                                                    ),
+                                                  ),
+                                                ],
+                                              ),
                                             ),
                                           ),
                                         );

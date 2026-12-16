@@ -5511,8 +5511,30 @@ class _LibraryModuleState extends ConsumerState<_LibraryModule> {
           itemCount: albums.length,
           itemBuilder: (context, i) {
             final album = albums[i];
-            return InkWell(
-              onTap: () => unawaited(_playAlbum(album)),
+            void collapseToMini() =>
+                ref.read(playerSurfaceProvider.notifier).collapseToMini();
+            return GestureDetector(
+              behavior: HitTestBehavior.opaque,
+              onSecondaryTapDown: (d) => unawaited(
+                showAlbumContextMenu(
+                  context,
+                  ref,
+                  album,
+                  d.globalPosition,
+                  onNavigateAway: collapseToMini,
+                ),
+              ),
+              onLongPressStart: (d) => unawaited(
+                showAlbumContextMenu(
+                  context,
+                  ref,
+                  album,
+                  d.globalPosition,
+                  onNavigateAway: collapseToMini,
+                ),
+              ),
+              child: InkWell(
+                onTap: () => unawaited(_playAlbum(album)),
               child: Container(
                 padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
                 decoration: BoxDecoration(
@@ -5575,6 +5597,7 @@ class _LibraryModuleState extends ConsumerState<_LibraryModule> {
                   ],
                 ),
               ),
+            ),
             );
           },
         );
@@ -5592,11 +5615,33 @@ class _LibraryModuleState extends ConsumerState<_LibraryModule> {
           itemCount: artists.length,
           itemBuilder: (context, i) {
             final artist = artists[i];
-            return InkWell(
-              onTap: () {
+            void collapseToMini() =>
                 ref.read(playerSurfaceProvider.notifier).collapseToMini();
-                unawaited(context.push('/artist/${artist.id}'));
-              },
+            return GestureDetector(
+              behavior: HitTestBehavior.opaque,
+              onSecondaryTapDown: (d) => unawaited(
+                showArtistContextMenu(
+                  context,
+                  ref,
+                  artist,
+                  d.globalPosition,
+                  onNavigateAway: collapseToMini,
+                ),
+              ),
+              onLongPressStart: (d) => unawaited(
+                showArtistContextMenu(
+                  context,
+                  ref,
+                  artist,
+                  d.globalPosition,
+                  onNavigateAway: collapseToMini,
+                ),
+              ),
+              child: InkWell(
+                onTap: () {
+                  collapseToMini();
+                  unawaited(context.push('/artist/${artist.id}'));
+                },
               child: Container(
                 padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
                 decoration: BoxDecoration(
@@ -5626,6 +5671,7 @@ class _LibraryModuleState extends ConsumerState<_LibraryModule> {
                   ],
                 ),
               ),
+            ),
             );
           },
         );
@@ -5643,8 +5689,36 @@ class _LibraryModuleState extends ConsumerState<_LibraryModule> {
           itemCount: tracks.length,
           itemBuilder: (context, i) {
             final track = tracks[i];
-            return InkWell(
-              onTap: () => unawaited(ctrl.playTrack(track)),
+            void collapseToMini() =>
+                ref.read(playerSurfaceProvider.notifier).collapseToMini();
+            return GestureDetector(
+              behavior: HitTestBehavior.opaque,
+              onSecondaryTapDown: (d) => unawaited(
+                showTrackContextMenuAt(
+                  context: context,
+                  ref: ref,
+                  track: track,
+                  globalPos: d.globalPosition,
+                  trackList: tracks,
+                  listIndex: i,
+                  includeAlbumAction: true,
+                  onNavigateAway: collapseToMini,
+                ),
+              ),
+              onLongPressStart: (d) => unawaited(
+                showTrackContextMenuAt(
+                  context: context,
+                  ref: ref,
+                  track: track,
+                  globalPos: d.globalPosition,
+                  trackList: tracks,
+                  listIndex: i,
+                  includeAlbumAction: true,
+                  onNavigateAway: collapseToMini,
+                ),
+              ),
+              child: InkWell(
+                onTap: () => unawaited(ctrl.playTrack(track)),
               child: Container(
                 padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
                 decoration: BoxDecoration(
@@ -5698,8 +5772,9 @@ class _LibraryModuleState extends ConsumerState<_LibraryModule> {
                   ],
                 ),
               ),
+              ),
             );
-      },
+          },
         );
     }
   }

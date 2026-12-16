@@ -1947,8 +1947,9 @@ Future<void> showAlbumContextMenu(
   BuildContext context,
   WidgetRef ref,
   Album album,
-  Offset globalPos,
-) async {
+  Offset globalPos, {
+  VoidCallback? onNavigateAway,
+}) async {
   final dm = ref.read(downloadManagerProvider);
   final ctrl = ref.read(playbackControllerProvider);
   final activeSrv = ref.read(activeServerProvider);
@@ -2030,7 +2031,10 @@ Future<void> showAlbumContextMenu(
     return;
   }
   if (selected == 'open') {
-    if (context.mounted) unawaited(context.push('/album/${album.id}'));
+    if (context.mounted) {
+      onNavigateAway?.call();
+      unawaited(context.push('/album/${album.id}'));
+    }
     return;
   }
   if (selected == 'download' && isAlbumSaved) {
@@ -2294,8 +2298,9 @@ Future<void> showArtistContextMenu(
   BuildContext context,
   WidgetRef ref,
   Artist artist,
-  Offset globalPos,
-) async {
+  Offset globalPos, {
+  VoidCallback? onNavigateAway,
+}) async {
   final ctrl = ref.read(playbackControllerProvider);
   final activeSrv = ref.read(activeServerProvider);
   final canEditTags =
@@ -2355,7 +2360,10 @@ Future<void> showArtistContextMenu(
     return;
   }
   if (selected == 'open') {
-    if (context.mounted) unawaited(context.push('/artist/${artist.id}'));
+    if (context.mounted) {
+      onNavigateAway?.call();
+      unawaited(context.push('/artist/${artist.id}'));
+    }
     return;
   }
   if (!context.mounted) return;
