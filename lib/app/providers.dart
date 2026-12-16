@@ -118,9 +118,14 @@ final serverCacheProvider = Provider<ServerCache>((ref) {
         final sep = rest.indexOf('::');
         final trackId = sep >= 0 ? rest.substring(0, sep) : rest;
         if (trackId.isNotEmpty) {
-          final l2Key = 'lyrics::$serverId::$trackId';
-          tracker.markKey(l2Key);
-          unawaited(db.deleteUiCache(serverId, l2Key).catchError((_) {}));
+          final legacyKey = 'lyrics::$serverId::$trackId';
+          final prefix = '$legacyKey::';
+          tracker.markKey(legacyKey);
+          tracker.markPrefix(prefix);
+          unawaited(db.deleteUiCache(serverId, legacyKey).catchError((_) {}));
+          unawaited(
+            db.deleteUiCacheByPrefix(serverId, prefix).catchError((_) {}),
+          );
         }
       } else if (keyPrefix == 'album::' ||
           keyPrefix == 'artist::' ||
@@ -4102,6 +4107,14 @@ String lyricsCacheKey(
   required bool enhanced,
 }) => 'lyrics::$trackId::$structured::$enhanced';
 
+String lyricsL2CacheKey(
+  String serverId,
+  String trackId, {
+  required bool structured,
+  required bool enhanced,
+}) =>
+    'lyrics::$serverId::$trackId::s=${structured ? 1 : 0}::e=${enhanced ? 1 : 0}';
+
 /// Structured lyrics (v2 enhanced when supported & enabled) cached per `(server, trackId, mode)`
 /// with offline downloaded-track and public-share fallbacks.
 final trackLyricsProvider =
@@ -4211,14 +4224,30 @@ final trackLyricsProvider =
 
   final db = ref.read(appDatabaseProvider);
   final tracker = ref.read(_l2InvalidationTrackerProvider);
-  final l2Key = 'lyrics::${srv.id}::$trackId';
+  final l2Key = lyricsL2CacheKey(
+    srv.id,
+    trackId,
+    structured: useStructured,
+    enhanced: useEnhanced,
+  );
   List<StructuredLyrics>? staleL2Lyrics;
   try {
-    final entry = await db.readUiCache(srv.id, l2Key);
+    var readKey = l2Key;
+    var entry = await db.readUiCache(srv.id, readKey);
     if (!ref.mounted) return offlineLyrics;
+    if (entry == null && isOffline && useEnhanced) {
+      readKey = lyricsL2CacheKey(
+        srv.id,
+        trackId,
+        structured: useStructured,
+        enhanced: false,
+      );
+      entry = await db.readUiCache(srv.id, readKey);
+      if (!ref.mounted) return offlineLyrics;
+    }
     if (entry != null &&
         entry.payloadJson.isNotEmpty &&
-        !tracker.isInvalidated(l2Key, entry.updatedAt)) {
+        !tracker.isInvalidated(readKey, entry.updatedAt)) {
       final raw = jsonDecode(entry.payloadJson);
       if (raw is List<dynamic>) {
         final decoded = raw
@@ -4227,9 +4256,13 @@ final trackLyricsProvider =
             .toList(growable: false);
         if (decoded.isNotEmpty) {
           final age = DateTime.now().difference(entry.updatedAt);
-          if ((age >= Duration.zero && age < ServerCache.lyricsTtl) ||
+          final effectiveL2Ttl =
+              useEnhanced && !decoded.any((l) => l.hasCues)
+                  ? const Duration(minutes: 5)
+                  : ServerCache.lyricsTtl;
+          if ((age >= Duration.zero && age < effectiveL2Ttl) ||
               isOffline) {
-            cache.set(srv.id, key, decoded, ttl: ServerCache.lyricsTtl);
+            cache.set(srv.id, key, decoded, ttl: effectiveL2Ttl);
             return decoded;
           }
           staleL2Lyrics = decoded;
@@ -4298,13 +4331,18 @@ final trackLyricsProvider =
     final storedOnlyFallback = useEnhanced &&
         res.isNotEmpty &&
         res.every((l) => !l.hasCues && l.source.startsWith('stored:'));
+    final enhancedLineOnlyFallback =
+        useEnhanced && res.isNotEmpty && !res.any((l) => l.hasCues);
+    final l1Ttl = storedOnlyFallback
+        ? const Duration(seconds: 20)
+        : (enhancedLineOnlyFallback
+            ? const Duration(minutes: 5)
+            : ServerCache.lyricsTtl);
     cache.set(
       srv.id,
       key,
       res,
-      ttl: storedOnlyFallback
-          ? const Duration(seconds: 20)
-          : ServerCache.lyricsTtl,
+      ttl: l1Ttl,
     );
     if (res.isNotEmpty && !storedOnlyFallback) {
       try {

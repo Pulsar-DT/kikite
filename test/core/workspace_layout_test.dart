@@ -1983,5 +1983,128 @@ void main() {
       expect(landTile.id, 'uw1');
       expect(landTile.colSpan, lessThanOrEqualTo(12));
     });
+
+    test(
+      'editing a seeded preset sets userModified, round-trips JSON, and survives v10 -> v13 migrations untouched',
+      () async {
+        final db = AppDatabase(NativeDatabase.memory());
+        addTearDown(db.close);
+
+        final container = ProviderContainer(
+          overrides: [appDatabaseProvider.overrideWithValue(db)],
+        );
+        addTearDown(container.dispose);
+
+        container.listen(workspaceLayoutProvider, (_, _) {});
+        await Future<void>.delayed(const Duration(milliseconds: 30));
+
+        // 1. Default seeded preset starts with userModified == false and omits it from JSON.
+        final initialImmersive = container
+            .read(workspaceLayoutProvider)
+            .savedPresetById('saved:preset_immersive')!;
+        expect(initialImmersive.userModified, isFalse);
+        expect(initialImmersive.toJson().containsKey('userModified'), isFalse);
+
+        // 2. Editing a seeded preset marks userModified == true.
+        final notifier = container.read(workspaceLayoutProvider.notifier);
+        const customLandscape = WorkspaceBucketLayout(
+          preset: WorkspacePreset.custom,
+          tiles: <WorkspaceTile>[
+            WorkspaceTile(
+              id: 'user_custom_art',
+              type: WorkspaceModuleType.artwork,
+              col: 0,
+              row: 0,
+              colSpan: 6,
+              rowSpan: 8,
+            ),
+          ],
+        );
+        const customStyle = WorkspaceStyleConfig(
+          bgMode: WorkspaceBgMode.staticColor,
+          bgHex: '#112233',
+        );
+        final ok = notifier.updateSavedPreset(
+          'saved:preset_immersive',
+          buckets: <WorkspaceAspectBucket, WorkspaceBucketLayout>{
+            WorkspaceAspectBucket.landscape: customLandscape,
+            WorkspaceAspectBucket.portrait: initialImmersive.layoutFor(
+              WorkspaceAspectBucket.portrait,
+            ),
+          },
+          style: customStyle,
+        );
+        expect(ok, isTrue);
+
+        final editedImmersive = container
+            .read(workspaceLayoutProvider)
+            .savedPresetById('saved:preset_immersive')!;
+        expect(editedImmersive.userModified, isTrue);
+        expect(editedImmersive.toJson()['userModified'], isTrue);
+        expect(editedImmersive, isNot(equals(editedImmersive.copyWith(userModified: false))));
+
+        // Round-trip through JSON preserves userModified == true.
+        final roundTripped = SavedPlayerLayoutPreset.fromJson(
+          editedImmersive.toJson(),
+        );
+        expect(roundTripped, equals(editedImmersive));
+        expect(roundTripped!.userModified, isTrue);
+
+        // 3. Simulate app upgrade from v10 -> v13 with both a user-modified
+        //    `saved:preset_immersive` and an unmodified stale `saved:preset_lumina`.
+        final staleLumina = defaultSeededPlayerLayoutPresets()
+            .firstWhere((p) => p.id == 'saved:preset_lumina')
+            .copyWith(
+              style: const WorkspaceStyleConfig(
+                bgMode: WorkspaceBgMode.staticColor,
+                bgHex: '#999999',
+              ),
+            );
+        final v10State = WorkspaceLayoutState(
+          layoutsByBucket: editedImmersive.layoutsByBucket,
+          savedPresets: <SavedPlayerLayoutPreset>[
+            editedImmersive,
+            staleLumina,
+            ...defaultSeededPlayerLayoutPresets().where(
+              (p) =>
+                  p.id != 'saved:preset_immersive' &&
+                  p.id != 'saved:preset_lumina',
+            ),
+          ],
+          loaded: true,
+          seededDefaults: true,
+          seededDefaultsVersion: 10,
+        );
+        await db.setSetting(
+          kWorkspaceLayoutsByAspectKey,
+          encodeLayoutsByAspectJson(v10State),
+        );
+
+        final container2 = ProviderContainer(
+          overrides: [appDatabaseProvider.overrideWithValue(db)],
+        );
+        addTearDown(container2.dispose);
+
+        container2.listen(workspaceLayoutProvider, (_, _) {});
+        await Future<void>.delayed(const Duration(milliseconds: 30));
+
+        final migrated = container2.read(workspaceLayoutProvider);
+        expect(migrated.seededDefaultsVersion, kCurrentSeededDefaultsVersion);
+
+        // User-modified `saved:preset_immersive` must survive v10 -> v13 untouched!
+        final preserved = migrated.savedPresetById('saved:preset_immersive')!;
+        expect(preserved.userModified, isTrue);
+        expect(preserved.style, customStyle);
+        expect(
+          preserved.layoutFor(WorkspaceAspectBucket.landscape).tiles.single.id,
+          'user_custom_art',
+        );
+
+        // Unmodified `saved:preset_lumina` was refreshed by v11 migration.
+        final refreshedLumina = migrated.savedPresetById('saved:preset_lumina')!;
+        expect(refreshedLumina.userModified, isFalse);
+        expect(refreshedLumina.style.bgMode, WorkspaceBgMode.ambientBlur);
+      },
+    );
   });
 }

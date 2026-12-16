@@ -6872,12 +6872,14 @@ class SavedPlayerLayoutPreset {
     required this.name,
     required this.layoutsByBucket,
     this.style = const WorkspaceStyleConfig(),
+    this.userModified = false,
   });
 
   final String id;
   final String name;
   final Map<WorkspaceAspectBucket, WorkspaceBucketLayout> layoutsByBucket;
   final WorkspaceStyleConfig style;
+  final bool userModified;
 
   WorkspaceBucketLayout layoutFor(WorkspaceAspectBucket bucket) =>
       layoutsByBucket[bucket] ??
@@ -6930,11 +6932,13 @@ class SavedPlayerLayoutPreset {
     String? name,
     Map<WorkspaceAspectBucket, WorkspaceBucketLayout>? layoutsByBucket,
     WorkspaceStyleConfig? style,
+    bool? userModified,
   }) => SavedPlayerLayoutPreset(
     id: id ?? this.id,
     name: name ?? this.name,
     layoutsByBucket: layoutsByBucket ?? this.layoutsByBucket,
     style: style ?? this.style,
+    userModified: userModified ?? this.userModified,
   );
 
   Map<String, dynamic> toJson() => <String, dynamic>{
@@ -6945,6 +6949,7 @@ class SavedPlayerLayoutPreset {
         bucket.id: layoutFor(bucket).toJson(bucket),
     },
     if (!style.isDefault) 'style': style.toJson(),
+    if (userModified) 'userModified': true,
   };
 
   static SavedPlayerLayoutPreset? fromJson(Map<String, dynamic> json) {
@@ -6997,6 +7002,7 @@ class SavedPlayerLayoutPreset {
         bucketsMap,
       ),
       style: WorkspaceStyleConfig.fromJson(json['style']),
+      userModified: json['userModified'] == true,
     );
   }
 
@@ -7004,7 +7010,10 @@ class SavedPlayerLayoutPreset {
   bool operator ==(Object other) {
     if (identical(this, other)) return true;
     if (other is! SavedPlayerLayoutPreset) return false;
-    if (other.id != id || other.name != name || other.style != style) {
+    if (other.id != id ||
+        other.name != name ||
+        other.style != style ||
+        other.userModified != userModified) {
       return false;
     }
     for (final bucket in WorkspaceAspectBucket.values) {
@@ -7018,6 +7027,7 @@ class SavedPlayerLayoutPreset {
     id,
     name,
     style,
+    userModified,
     Object.hashAll(
       WorkspaceAspectBucket.values.map((b) => layoutFor(b)),
     ),
@@ -7646,6 +7656,7 @@ class WorkspaceLayoutNotifier extends Notifier<WorkspaceLayoutState> {
         (p) => p.id == 'saved:preset_lyrics_focus',
       );
       if (lyricsFocusIdx >= 0 &&
+          !merged[lyricsFocusIdx].userModified &&
           merged[lyricsFocusIdx].name.trim().toLowerCase() == '_lyrics') {
         final hasLyricsFocusName = merged.any(
           (p) => p.name.trim().toLowerCase() == 'lyrics focus',
@@ -7681,7 +7692,7 @@ class WorkspaceLayoutNotifier extends Notifier<WorkspaceLayoutState> {
       final defaultIds = allDefaults.map((p) => p.id).toSet();
       for (var i = 0; i < merged.length; i++) {
         final preset = merged[i];
-        if (!defaultIds.contains(preset.id)) continue;
+        if (!defaultIds.contains(preset.id) || preset.userModified) continue;
         final nextBuckets = <WorkspaceAspectBucket, WorkspaceBucketLayout>{
           for (final bucket in WorkspaceAspectBucket.values)
             bucket: preset.layoutFor(bucket).copyWith(
@@ -7717,7 +7728,7 @@ class WorkspaceLayoutNotifier extends Notifier<WorkspaceLayoutState> {
       };
       for (var i = 0; i < merged.length; i++) {
         final preset = merged[i];
-        if (!v4EditorialIds.contains(preset.id)) continue;
+        if (!v4EditorialIds.contains(preset.id) || preset.userModified) continue;
         final fresh = defaultsById[preset.id];
         if (fresh != null) {
           merged[i] = fresh;
@@ -7739,7 +7750,8 @@ class WorkspaceLayoutNotifier extends Notifier<WorkspaceLayoutState> {
       final nextMerged = <SavedPlayerLayoutPreset>[];
       final seenIds = <String>{};
       for (final preset in merged) {
-        if (preset.id.startsWith('${kSavedPlayerLayoutPrefix}preset_')) {
+        if (preset.id.startsWith('${kSavedPlayerLayoutPrefix}preset_') &&
+            !preset.userModified) {
           final fresh = defaultsById[preset.id];
           if (fresh != null && seenIds.add(fresh.id)) {
             nextMerged.add(fresh);
@@ -7820,15 +7832,20 @@ class WorkspaceLayoutNotifier extends Notifier<WorkspaceLayoutState> {
       // reference player layouts (10 primary presets + shared `_Lyrics` and
       // `_Queue` sub-layouts) while preserving all custom user presets
       // untouched.
+      final userModifiedById = <String, SavedPlayerLayoutPreset>{
+        for (final preset in merged)
+          if (preset.userModified) preset.id: preset,
+      };
       final seenIds = <String>{};
       final nextMerged = <SavedPlayerLayoutPreset>[];
       for (final preset in allDefaults) {
         if (seenIds.add(preset.id)) {
-          nextMerged.add(preset);
+          nextMerged.add(userModifiedById[preset.id] ?? preset);
         }
       }
       for (final preset in merged) {
-        if (preset.id.startsWith('${kSavedPlayerLayoutPrefix}preset_')) {
+        if (preset.id.startsWith('${kSavedPlayerLayoutPrefix}preset_') &&
+            !preset.userModified) {
           continue;
         }
         if (seenIds.add(preset.id)) {
@@ -7855,7 +7872,9 @@ class WorkspaceLayoutNotifier extends Notifier<WorkspaceLayoutState> {
       };
       for (var i = 0; i < merged.length; i++) {
         final preset = merged[i];
-        if (!v9UpdatedSubIds.contains(preset.id)) continue;
+        if (!v9UpdatedSubIds.contains(preset.id) || preset.userModified) {
+          continue;
+        }
         final fresh = defaultsById[preset.id];
         if (fresh != null) {
           merged[i] = fresh;
@@ -7875,7 +7894,9 @@ class WorkspaceLayoutNotifier extends Notifier<WorkspaceLayoutState> {
       if (freshImmersive != null) {
         final idx = merged.indexWhere((p) => p.id == 'saved:preset_immersive');
         if (idx >= 0) {
-          merged[idx] = freshImmersive;
+          if (!merged[idx].userModified) {
+            merged[idx] = freshImmersive;
+          }
         } else {
           merged.insert(0, freshImmersive);
         }
@@ -7891,7 +7912,8 @@ class WorkspaceLayoutNotifier extends Notifier<WorkspaceLayoutState> {
       };
       for (var i = 0; i < merged.length; i++) {
         final preset = merged[i];
-        if (!preset.id.startsWith('${kSavedPlayerLayoutPrefix}preset_')) {
+        if (!preset.id.startsWith('${kSavedPlayerLayoutPrefix}preset_') ||
+            preset.userModified) {
           continue;
         }
         final fresh = defaultsById[preset.id];
@@ -7912,7 +7934,9 @@ class WorkspaceLayoutNotifier extends Notifier<WorkspaceLayoutState> {
       if (freshImmersive != null) {
         final idx = merged.indexWhere((p) => p.id == 'saved:preset_immersive');
         if (idx >= 0) {
-          merged[idx] = freshImmersive;
+          if (!merged[idx].userModified) {
+            merged[idx] = freshImmersive;
+          }
         } else {
           merged.insert(0, freshImmersive);
         }
@@ -7930,7 +7954,9 @@ class WorkspaceLayoutNotifier extends Notifier<WorkspaceLayoutState> {
       if (freshImmersive != null) {
         final idx = merged.indexWhere((p) => p.id == 'saved:preset_immersive');
         if (idx >= 0) {
-          merged[idx] = freshImmersive;
+          if (!merged[idx].userModified) {
+            merged[idx] = freshImmersive;
+          }
         } else {
           merged.insert(0, freshImmersive);
         }
@@ -8297,6 +8323,7 @@ class WorkspaceLayoutNotifier extends Notifier<WorkspaceLayoutState> {
       name: nextName,
       layoutsByBucket: nextBuckets,
       style: style,
+      userModified: true,
     );
     final nextList = List<SavedPlayerLayoutPreset>.of(state.savedPresets);
     nextList[idx] = updated;
@@ -8314,7 +8341,7 @@ class WorkspaceLayoutNotifier extends Notifier<WorkspaceLayoutState> {
     if (existing.style == style) return true;
     _loadGeneration++;
     final nextList = List<SavedPlayerLayoutPreset>.of(state.savedPresets);
-    nextList[idx] = existing.copyWith(style: style);
+    nextList[idx] = existing.copyWith(style: style, userModified: true);
     final next = state.withSavedPresets(nextList, loaded: true);
     state = next;
     unawaited(_persist(next));
@@ -8388,6 +8415,7 @@ class WorkspaceLayoutNotifier extends Notifier<WorkspaceLayoutState> {
       layoutsByBucket: Map<WorkspaceAspectBucket, WorkspaceBucketLayout>.unmodifiable(
         snapshot,
       ),
+      userModified: true,
     );
     final nextList = List<SavedPlayerLayoutPreset>.of(state.savedPresets);
     if (existingIdx >= 0) {
@@ -8431,7 +8459,10 @@ class WorkspaceLayoutNotifier extends Notifier<WorkspaceLayoutState> {
     final idx = state.savedPresets.indexWhere((p) => p.id == id);
     if (idx < 0) return null;
     _loadGeneration++;
-    final updated = state.savedPresets[idx].copyWith(name: trimmed);
+    final updated = state.savedPresets[idx].copyWith(
+      name: trimmed,
+      userModified: true,
+    );
     final nextList = List<SavedPlayerLayoutPreset>.of(state.savedPresets);
     nextList[idx] = updated;
     final next = state.withSavedPresets(nextList, loaded: true);
@@ -8544,7 +8575,11 @@ class WorkspaceLayoutNotifier extends Notifier<WorkspaceLayoutState> {
         assignedId = candidate;
       }
       idRemap[incoming.id] = assignedId;
-      final stored = incoming.copyWith(id: assignedId, name: finalName);
+      final stored = incoming.copyWith(
+        id: assignedId,
+        name: finalName,
+        userModified: existingNameIdx >= 0 ? true : incoming.userModified,
+      );
       if (existingNameIdx >= 0) {
         final previous = nextList[existingNameIdx];
         if (hashToId[previous.contentHash] == previous.id) {
@@ -8630,6 +8665,7 @@ class WorkspaceLayoutNotifier extends Notifier<WorkspaceLayoutState> {
               Map<WorkspaceAspectBucket, WorkspaceBucketLayout>.unmodifiable(
                 updatedMap,
               ),
+          userModified: true,
         );
       }
     }
@@ -8670,6 +8706,7 @@ class WorkspaceLayoutNotifier extends Notifier<WorkspaceLayoutState> {
               Map<WorkspaceAspectBucket, WorkspaceBucketLayout>.unmodifiable(
                 updatedMap,
               ),
+          userModified: true,
         );
       }
     }
@@ -8704,6 +8741,7 @@ class WorkspaceLayoutNotifier extends Notifier<WorkspaceLayoutState> {
               Map<WorkspaceAspectBucket, WorkspaceBucketLayout>.unmodifiable(
                 updatedMap,
               ),
+          userModified: true,
         );
       }
     }
