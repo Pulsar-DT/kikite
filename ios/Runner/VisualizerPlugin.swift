@@ -24,8 +24,27 @@ final class VisualizerPlugin: NSObject, FlutterStreamHandler {
   private static let fftSize = 1024
   private static let log2n: vDSP_Length = 10
   private static let bandCount = 64
-  private static let minHz: Float = 40.0
-  private static let maxHz: Float = 16000.0
+  private static let rawBandCount = 16
+  private static let hannEnergyGain: Double = 0.375
+  private static let silenceRmsGateDb: Double = -72.0
+  private static let silencePeakGateDb: Double = -68.0
+  private static let bandCentersHz: [Double] = [
+    55.0, 80.0, 115.0, 165.0,
+    240.0, 350.0, 510.0, 750.0,
+    1100.0, 1600.0, 2350.0, 3450.0,
+    5100.0, 7500.0, 11000.0, 14500.0,
+  ]
+  private static let bandTiltDb: [Double] = [
+    0.0, 0.2, 0.4, 0.7,
+    1.0, 1.3, 1.6, 1.9,
+    2.2, 2.5, 2.8, 3.1,
+    3.5, 3.8, 4.2, 4.5,
+  ]
+
+  private var envFloorDb: Double = -40.0
+  private var envCeilDb: Double = -4.0
+  private var envEmaRmsDb: Double = -24.0
+  private var envInitialized: Bool = false
 
   private var methodChannel: FlutterMethodChannel?
   private var eventChannel: FlutterEventChannel?
@@ -129,6 +148,10 @@ final class VisualizerPlugin: NSObject, FlutterStreamHandler {
     enabled = false
     ringBuffer.setEnabled(false)
     ringBuffer.reset()
+    envInitialized = false
+    envFloorDb = -40.0
+    envCeilDb = -4.0
+    envEmaRmsDb = -24.0
     stopTimer()
   }
 
@@ -322,6 +345,25 @@ final class VisualizerPlugin: NSObject, FlutterStreamHandler {
     let sampleRate = ringBuffer.readLatest(into: &scratchSamples, count: Self.fftSize)
     guard sampleRate > 0 else { return }
 
+    // True time-domain RMS and Peak from raw PCM samples.
+    var waveRmsF: Float = 0.0
+    var wavePeakF: Float = 0.0
+    vDSP_rmsqv(scratchSamples, 1, &waveRmsF, vDSP_Length(Self.fftSize))
+    vDSP_maxmgv(scratchSamples, 1, &wavePeakF, vDSP_Length(Self.fftSize))
+    if waveRmsF < 1e-4 && wavePeakF < 2e-4 {
+      envFloorDb += (-45.0 - envFloorDb) * 0.08
+      envCeilDb += (-12.0 - envCeilDb) * 0.08
+      envEmaRmsDb += (-55.0 - envEmaRmsDb) * 0.15
+      let zeros = [Double](repeating: 0.0, count: Self.bandCount)
+      DispatchQueue.main.async { [weak self] in
+        guard let self = self, self.enabled else { return }
+        self.eventSink?(zeros)
+      }
+      return
+    }
+    let trueRmsDb = 20.0 * log10(max(Double(waveRmsF), 1e-6))
+    let truePeakDb = 20.0 * log10(max(Double(wavePeakF), 1e-6))
+
     // Apply Hann window into a separate output buffer to avoid Swift exclusivity trap.
     vDSP_vmul(scratchSamples, 1, hannWindow, 1, &windowedSamples, 1, vDSP_Length(Self.fftSize))
 
@@ -341,34 +383,122 @@ final class VisualizerPlugin: NSObject, FlutterStreamHandler {
       }
     }
 
-    let nyquist = sampleRate * 0.5
-    let maxFreq = min(Self.maxHz, nyquist * 0.95)
-    let logRatio = logf(maxFreq / Self.minHz)
-    let scale = 1.0 / Float(Self.fftSize * Self.fftSize)
+    let nyquist = Double(sampleRate) * 0.5
+    let binHz = nyquist / Double(halfN)
+    // vDSP_fft_zrip scales forward output by 2x, so |X_vdsp|^2 = 4*|X_dft|^2.
+    // One-sided Parseval power: P_k = mags[k] / (2 * N^2 * hannEnergyGain).
+    let powerScale = 1.0 / (2.0 * Double(Self.fftSize * Self.fftSize) * Self.hannEnergyGain)
+    let maxBinDouble = Double(halfN - 1)
+
+    var rawBandDb = [Double?](repeating: nil, count: Self.rawBandCount)
+    var rawBandCrest = [Double](repeating: 0.0, count: Self.rawBandCount)
+    var maxBandDb = -120.0
+    var activeBands = 0
+
+    for b in 0..<Self.rawBandCount {
+      let fCenter = min(Self.bandCentersHz[b], nyquist * 0.96)
+      let fLo = b == 0
+        ? fCenter * 0.68
+        : sqrt(Self.bandCentersHz[b - 1] * Self.bandCentersHz[b])
+      let fHi = b == Self.rawBandCount - 1
+        ? min(nyquist * 0.98, fCenter * 1.32)
+        : sqrt(Self.bandCentersHz[b] * Self.bandCentersHz[b + 1])
+
+      let binCenter = min(max(fCenter / binHz, 1.0), maxBinDouble)
+      let binLo = min(max(fLo / binHz, 1.0), binCenter)
+      let binHi = min(max(fHi / binHz, binCenter), maxBinDouble)
+
+      let leftSpan = max(binCenter - binLo, 1.0)
+      let rightSpan = max(binHi - binCenter, 1.0)
+      let kLo = max(1, min(halfN - 1, Int(floor(binCenter - leftSpan))))
+      let kHi = max(kLo, min(halfN - 1, Int(ceil(binCenter + rightSpan))))
+
+      var weightedPowerSum = 0.0
+      var weightSum = 0.0
+      var maxBinPower = 0.0
+      for k in kLo...kHi {
+        let dist = Double(k) - binCenter
+        let w = dist < 0.0 ? (1.0 + dist / leftSpan) : (1.0 - dist / rightSpan)
+        if w <= 0.0 { continue }
+        let p = max(0.0, Double(mags[k]) * powerScale)
+        weightedPowerSum += w * p
+        weightSum += w
+        let wp = w * p
+        if wp > maxBinPower { maxBinPower = wp }
+      }
+      if weightSum <= 0.0 { continue }
+
+      let bandWidthBins = max(0.5, binHi - binLo)
+      let bandPower = (weightedPowerSum / weightSum) * bandWidthBins
+      let bandPeakPower = max(bandPower, maxBinPower * 1.5)
+      if bandPower <= 1e-12 && bandPeakPower <= 1e-12 { continue }
+
+      let rmsDb = 10.0 * log10(max(bandPower, 1e-12))
+      let peakDb = 10.0 * log10(max(bandPeakPower, 1e-12))
+      if rmsDb <= Self.silenceRmsGateDb && peakDb <= Self.silencePeakGateDb {
+        continue
+      }
+
+      let blendedDb = rmsDb * 0.78 + peakDb * 0.22 + Self.bandTiltDb[b]
+      rawBandDb[b] = blendedDb
+      rawBandCrest[b] = min(max((peakDb - rmsDb - 3.0) / 14.0, 0.0), 1.0)
+      if blendedDb > maxBandDb { maxBandDb = blendedDb }
+      activeBands += 1
+    }
 
     var bands = [Double](repeating: 0.0, count: Self.bandCount)
-    for b in 0..<Self.bandCount {
-      let f0 = Self.minHz * expf(logRatio * (Float(b) / Float(Self.bandCount)))
-      let f1 = Self.minHz * expf(logRatio * (Float(b + 1) / Float(Self.bandCount)))
-      let lo = max(1, min(halfN - 1, Int((f0 / nyquist) * Float(halfN))))
-      let hi = max(lo, min(halfN - 1, Int((f1 / nyquist) * Float(halfN))))
-
-      var peak: Float = 0.0
-      var sum: Float = 0.0
-      var count = 0
-      for k in lo...hi {
-        let m = sqrtf(max(0.0, mags[k] * scale))
-        if m > peak { peak = m }
-        sum += m
-        count += 1
+    if activeBands > 0 {
+      let refPeak = max(truePeakDb, maxBandDb)
+      if !envInitialized {
+        envInitialized = true
+        envEmaRmsDb = trueRmsDb
+        envFloorDb = max(-55.0, trueRmsDb - 14.0)
+        envCeilDb = min(0.0, max(refPeak, trueRmsDb + 6.0))
       }
-      let avg = count > 0 ? sum / Float(count) : 0.0
-      let blended = peak * 0.65 + avg * 0.35
-      if blended > 1e-6 {
-        let db = 20.0 * log10f(blended)
-        let tiltDb = (Float(b) / Float(Self.bandCount - 1)) * 6.5
-        let norm = max(0.0, min(1.0, (db + tiltDb + 54.0) / 48.0))
-        bands[b] = Double(powf(norm, 1.25))
+      let deltaDb = trueRmsDb - envEmaRmsDb
+      let onset = min(max(deltaDb / 4.5, 0.0), 1.0)
+      envEmaRmsDb += deltaDb * (deltaDb > 0.0 ? 0.28 : 0.14)
+      let targetFloor = max(-55.0, trueRmsDb - 11.0)
+      envFloorDb += (targetFloor - envFloorDb) * (targetFloor < envFloorDb ? 0.25 : 0.035)
+      let targetCeil = min(0.0, max(refPeak, trueRmsDb + 4.0))
+      envCeilDb += (targetCeil - envCeilDb) * (targetCeil > envCeilDb ? 0.45 : 0.025)
+      if envCeilDb - envFloorDb < 10.0 {
+        envFloorDb = max(-58.0, envCeilDb - 10.0)
+      }
+
+      let ceilDb = max(-10.0, max(envCeilDb - 1.0, maxBandDb + 1.5))
+      let loudnessFactor = min(max((maxBandDb + 48.0) / 36.0, 0.0), 1.0)
+      let agcFloor = min(max(ceilDb - 26.0, -58.0), -26.0)
+      let floorDb = min(max(-68.0 + (agcFloor - (-68.0)) * (0.35 + 0.65 * loudnessFactor), -68.0), -26.0)
+      let span = max(18.0, ceilDb - floorDb)
+
+      var rawLevels = [Double](repeating: 0.0, count: Self.rawBandCount)
+      for b in 0..<Self.rawBandCount {
+        guard let db = rawBandDb[b] else { continue }
+        let norm = min(max((db - floorDb) / span, 0.0), 1.0)
+        let curved = pow(norm, 1.35)
+        let transientBoost = rawBandCrest[b] * 0.08 + onset * (b <= 3 ? 0.09 : 0.03)
+        rawLevels[b] = min(max(curved + transientBoost * norm, 0.0), 1.0)
+      }
+
+      for i in 0..<Self.bandCount {
+        let norm = Double(i) / Double(Self.bandCount - 1)
+        let pos = norm * Double(Self.rawBandCount - 1)
+        let idx = max(0, min(Self.rawBandCount - 1, Int(pos)))
+        let t = pos - Double(idx)
+        let p0 = rawLevels[max(0, min(Self.rawBandCount - 1, idx - 1))]
+        let p1 = rawLevels[idx]
+        let p2 = rawLevels[max(0, min(Self.rawBandCount - 1, idx + 1))]
+        let p3 = rawLevels[max(0, min(Self.rawBandCount - 1, idx + 2))]
+        let t2 = t * t
+        let t3 = t2 * t
+        let interp = 0.5 * (
+          (2.0 * p1)
+            + (-p0 + p2) * t
+            + (2.0 * p0 - 5.0 * p1 + 4.0 * p2 - p3) * t2
+            + (-p0 + 3.0 * p1 - 3.0 * p2 + p3) * t3
+        )
+        bands[i] = min(max(interp, 0.0), 1.0)
       }
     }
 

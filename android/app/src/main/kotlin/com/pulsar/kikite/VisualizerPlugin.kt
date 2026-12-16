@@ -14,14 +14,17 @@ import io.flutter.plugin.common.BinaryMessenger
 import io.flutter.plugin.common.EventChannel
 import io.flutter.plugin.common.MethodCall
 import io.flutter.plugin.common.MethodChannel
+import kotlin.math.abs
 import kotlin.math.ceil
+import kotlin.math.cos
 import kotlin.math.floor
-import kotlin.math.hypot
 import kotlin.math.log10
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.pow
+import kotlin.math.sin
 import kotlin.math.sqrt
+import kotlin.math.PI
 
 /**
  * Native Android real-time FFT audio visualizer backed by [Visualizer].
@@ -48,10 +51,12 @@ class VisualizerPlugin(
         private const val EVENT_CHANNEL = "kikite/visualizer"
         private const val BAND_COUNT = 64
         private const val RAW_BAND_COUNT = 16
-        private const val NOISE_FLOOR_MAG = 1.2
-        private const val SILENCE_RMS_GATE_DB = -54.0
-        private const val SILENCE_PEAK_GATE_DB = -52.0
+        private const val SILENCE_RMS_GATE_DB = -72.0
+        private const val SILENCE_PEAK_GATE_DB = -68.0
+        private const val FRAME_SILENCE_RMS_DB = -58.0
+        private const val FRAME_SILENCE_PEAK_DB = -54.0
         private const val MIN_EMIT_INTERVAL_MS = 16L
+        private const val HANN_ENERGY_GAIN = 0.375 // mean(hann^2) = 3/8
         const val REQ_RECORD_AUDIO = 4104
 
         // 16 logarithmically-spaced band centers (Hz) matching Desktop's
@@ -143,6 +148,15 @@ class VisualizerPlugin(
     private val eventChannel = EventChannel(messenger, EVENT_CHANNEL)
     private val mainHandler = Handler(Looper.getMainLooper())
     private val envelope = EnvelopeState()
+    private val measurementBuf = Visualizer.MeasurementPeakRms()
+    private var measurementSupported: Boolean = false
+
+    // Reusable scratch buffers for zero-allocation 1024-pt Hann-windowed FFT.
+    private var fftSizeCached: Int = 0
+    private var hannWindow = DoubleArray(0)
+    private var fftRe = DoubleArray(0)
+    private var fftIm = DoubleArray(0)
+    private var binPowers = DoubleArray(0)
 
     @Volatile
     private var eventSink: EventChannel.EventSink? = null
@@ -269,12 +283,16 @@ class VisualizerPlugin(
             val maxSize = if (range.size >= 2) range[1] else 1024
             val captureSize = maxSize.coerceAtMost(1024).coerceAtLeast(minSize)
             v.captureSize = captureSize
-            // Explicitly use SCALING_MODE_NORMALIZED so FFT magnitudes don't
-            // collapse to 0..2 LSBs at low device volume; our rolling AGC and
-            // noise floor gate preserve natural loudness dynamics.
+            // Explicitly use SCALING_MODE_NORMALIZED so 8-bit PCM waveform keeps
+            // full quantization SNR even at low phone volume, paired with
+            // MEASUREMENT_MODE_PEAK_RMS to recover true pre-normalization dBFS.
             runCatching {
                 v.scalingMode = Visualizer.SCALING_MODE_NORMALIZED
             }
+            measurementSupported = runCatching {
+                v.measurementMode = Visualizer.MEASUREMENT_MODE_PEAK_RMS
+                v.measurementMode == Visualizer.MEASUREMENT_MODE_PEAK_RMS
+            }.getOrDefault(false)
 
             val rate = Visualizer.getMaxCaptureRate()
             v.setDataCaptureListener(
@@ -284,15 +302,7 @@ class VisualizerPlugin(
                         waveform: ByteArray?,
                         samplingRate: Int,
                     ) {
-                        // FFT-only capture.
-                    }
-
-                    override fun onFftDataCapture(
-                        visualizer: Visualizer?,
-                        fft: ByteArray?,
-                        samplingRate: Int,
-                    ) {
-                        if (fft == null || fft.size < 4) return
+                        if (waveform == null || waveform.size < 64) return
                         val sink = eventSink ?: return
                         val now = SystemClock.elapsedRealtime()
                         val elapsedMs = if (lastEmitMs > 0L) now - lastEmitMs else 50L
@@ -300,7 +310,12 @@ class VisualizerPlugin(
                         lastEmitMs = now
                         val dtSec = (elapsedMs / 1000.0).coerceIn(0.012, 0.12)
 
-                        val bands = computeBandsFromAndroidFft(fft, samplingRate, dtSec)
+                        val bands = computeBandsFromWaveform(
+                            visualizer = visualizer,
+                            waveform = waveform,
+                            samplingRateMilliHz = samplingRate,
+                            dtSec = dtSec,
+                        )
                         mainHandler.post {
                             eventSink?.let { currentSink ->
                                 if (currentSink === sink) {
@@ -309,10 +324,19 @@ class VisualizerPlugin(
                             }
                         }
                     }
+
+                    override fun onFftDataCapture(
+                        visualizer: Visualizer?,
+                        fft: ByteArray?,
+                        samplingRate: Int,
+                    ) {
+                        // Waveform-driven Hann-windowed floating-point FFT is used
+                        // instead of Android's rectangular-windowed 8-bit FFT.
+                    }
                 },
                 rate,
-                false,
                 true,
+                false,
             )
             v.enabled = true
             return v
@@ -398,23 +422,85 @@ class VisualizerPlugin(
         }
     }
 
+    private fun ensureFftBuffers(n: Int) {
+        if (fftSizeCached == n) return
+        fftSizeCached = n
+        hannWindow = DoubleArray(n) { i ->
+            0.5 * (1.0 - cos(2.0 * PI * i / (n - 1)))
+        }
+        fftRe = DoubleArray(n)
+        fftIm = DoubleArray(n)
+        binPowers = DoubleArray(n / 2)
+    }
+
     /**
-     * Converts Android [Visualizer] FFT byte pairs into 64 smooth frequency
-     * band levels in `0.0..1.0` using the same 16-band DSP pipeline as Desktop:
-     *
-     * 1. Subtract 8-bit 1-LSB quantization noise floor before log conversion.
-     * 2. Integrate 16 log-spaced bands (`55 Hz .. 14.5 kHz`) via triangular-
-     *    weighted fractional-bin RMS energy blended with band peak (`0.78/0.22`).
-     * 3. Apply frame-rate-independent adaptive AGC + beat-onset envelope,
-     *    high-frequency tilt (`0.0 .. +4.5 dB`), `^1.35` power curve, and
-     *    crest/onset transient boost.
-     * 4. Catmull-Rom spline interpolate the 16 bands smoothly into 64 outputs.
-     *
-     * Note: [samplingRateMilliHz] is reported by Android in milliHertz
-     * (e.g. `44100000` for 44.1 kHz).
+     * In-place iterative Cooley-Tukey Radix-2 FFT on [re] / [im] of power-of-2
+     * length [n]. Runs in ~0.05 ms for `n = 1024` with zero heap allocations.
      */
-    private fun computeBandsFromAndroidFft(
-        fft: ByteArray,
+    private fun fftInPlace(re: DoubleArray, im: DoubleArray, n: Int) {
+        var j = 0
+        for (i in 1 until n) {
+            var bit = n shr 1
+            while ((j and bit) != 0) {
+                j = j xor bit
+                bit = bit shr 1
+            }
+            j = j xor bit
+            if (i < j) {
+                val tr = re[i]; re[i] = re[j]; re[j] = tr
+                val ti = im[i]; im[i] = im[j]; im[j] = ti
+            }
+        }
+        var len = 2
+        while (len <= n) {
+            val halfLen = len shr 1
+            val ang = -2.0 * PI / len
+            val wLenRe = cos(ang)
+            val wLenIm = sin(ang)
+            var i = 0
+            while (i < n) {
+                var wRe = 1.0
+                var wIm = 0.0
+                for (k in 0 until halfLen) {
+                    val uRe = re[i + k]
+                    val uIm = im[i + k]
+                    val vRe = re[i + k + halfLen] * wRe - im[i + k + halfLen] * wIm
+                    val vIm = re[i + k + halfLen] * wIm + im[i + k + halfLen] * wRe
+                    re[i + k] = uRe + vRe
+                    im[i + k] = uIm + vIm
+                    re[i + k + halfLen] = uRe - vRe
+                    im[i + k + halfLen] = uIm - vIm
+                    val nextWRe = wRe * wLenRe - wIm * wLenIm
+                    wIm = wRe * wLenIm + wIm * wLenRe
+                    wRe = nextWRe
+                }
+                i += len
+            }
+            len = len shl 1
+        }
+    }
+
+    /**
+     * Converts Android [Visualizer] 8-bit unsigned PCM waveform into 64 smooth
+     * frequency band levels in `0.0..1.0` matching Desktop's 16-band constant-Q
+     * `bandpass` + `astats` DSP pipeline:
+     *
+     * 1. Remove DC offset, apply a Hann window, and run a 64-bit floating-point
+     *    Radix-2 FFT (eliminating Android's rectangular-window leakage and
+     *    8-bit FFT output truncation that previously wiped out mids/highs).
+     * 2. Recover true pre-normalization dBFS via [Visualizer.getMeasurementPeakRms]
+     *    when supported so quiet intros stay calm while loud tracks stay punchy.
+     * 3. Integrate 16 log-spaced bands (`55 Hz .. 14.5 kHz`) using Parseval
+     *    band-integrated RMS energy (`meanBinPower * bandWidthBins`) rather than
+     *    per-bin average, so broadband music has equal octave balance matching
+     *    Desktop's constant-Q bandpass filterbank.
+     * 4. Apply the same adaptive AGC + beat-onset envelope, high-frequency tilt
+     *    (`0.0 .. +4.5 dB`), `^1.35` power curve, transient boost, and
+     *    Catmull-Rom 16 -> 64 spline interpolation as Desktop.
+     */
+    private fun computeBandsFromWaveform(
+        visualizer: Visualizer?,
+        waveform: ByteArray,
         samplingRateMilliHz: Int,
         dtSec: Double,
     ): List<Double> {
@@ -431,26 +517,89 @@ class VisualizerPlugin(
             44100.0
         }
         val nyquist = sampleRateHz * 0.5
-        val binCount = fft.size / 2
-        if (binCount <= 2 || nyquist <= 0.0) {
+        var n = Integer.highestOneBit(waveform.size.coerceAtMost(1024))
+        if (n < 64 || nyquist <= 0.0) {
             envelope.decayTowardsSilence(dtSec)
             return List(BAND_COUNT) { 0.0 }
         }
-        val binHz = nyquist / binCount
+        ensureFftBuffers(n)
 
-        // Suppress 8-bit 1-LSB quantization noise before RMS/log conversion.
-        val cleanMags = DoubleArray(binCount)
+        // Compute DC mean and waveform RMS / peak in [-1.0, 1.0].
+        var rawSum = 0.0
+        for (i in 0 until n) {
+            rawSum += (waveform[i].toInt() and 0xFF).toDouble()
+        }
+        val dcMean = rawSum / n
+
+        var waveSqSum = 0.0
+        var wavePeak = 0.0
+        for (i in 0 until n) {
+            val s = ((waveform[i].toInt() and 0xFF) - dcMean) / 128.0
+            waveSqSum += s * s
+            val a = abs(s)
+            if (a > wavePeak) wavePeak = a
+            fftRe[i] = s * hannWindow[i]
+            fftIm[i] = 0.0
+        }
+
+        val waveRms = sqrt(waveSqSum / n)
+        // Gate 1-LSB idle chatter when waveform itself is silent.
+        if (waveRms < 0.006 && wavePeak < 0.015) {
+            envelope.decayTowardsSilence(dtSec)
+            return List(BAND_COUNT) { 0.0 }
+        }
+
+        val waveRmsDb = 20.0 * log10(max(waveRms, 1e-6))
+        val wavePeakDb = 20.0 * log10(max(wavePeak, 1e-6))
+
+        // Recover true pre-normalization dBFS when supported by the audio HAL.
+        var trueRmsDb = waveRmsDb
+        var truePeakDb = wavePeakDb
+        var gainOffsetDb = 0.0
+        if (measurementSupported && visualizer != null) {
+            val status = runCatching {
+                visualizer.getMeasurementPeakRms(measurementBuf)
+            }.getOrDefault(Visualizer.ERROR)
+            if (status == Visualizer.SUCCESS) {
+                val mRms = measurementBuf.mRms
+                val mPeak = measurementBuf.mPeak
+                val hasValidReading =
+                    (mRms in -9599..-1) || (mPeak in -9599..-1)
+                if (mRms <= -9600 && mPeak <= -9600) {
+                    envelope.decayTowardsSilence(dtSec)
+                    return List(BAND_COUNT) { 0.0 }
+                }
+                if (hasValidReading) {
+                    trueRmsDb = (mRms / 100.0).coerceIn(-96.0, 0.0)
+                    truePeakDb = (mPeak / 100.0).coerceIn(trueRmsDb, 0.0)
+                    if (trueRmsDb <= FRAME_SILENCE_RMS_DB &&
+                        truePeakDb <= FRAME_SILENCE_PEAK_DB
+                    ) {
+                        envelope.decayTowardsSilence(dtSec)
+                        return List(BAND_COUNT) { 0.0 }
+                    }
+                    gainOffsetDb = (trueRmsDb - waveRmsDb).coerceIn(-48.0, 6.0)
+                }
+            }
+        }
+
+        fftInPlace(fftRe, fftIm, n)
+
+        val binCount = n / 2
+        val binHz = nyquist / binCount
+        // One-sided Parseval power scale for a Hann-windowed N-point real FFT:
+        // sum_{k=1..N/2-1} P_k == mean(x^2) == RMS^2.
+        val powerScale = 2.0 / (n.toDouble() * n.toDouble() * HANN_ENERGY_GAIN)
+        binPowers[0] = 0.0
         for (k in 1 until binCount) {
-            val re = fft[2 * k].toDouble()
-            val im = fft[2 * k + 1].toDouble()
-            val mag = hypot(re, im)
-            cleanMags[k] = max(0.0, mag - NOISE_FLOOR_MAG)
+            val re = fftRe[k]
+            val im = fftIm[k]
+            binPowers[k] = (re * re + im * im) * powerScale
         }
 
         val rawBandDb = arrayOfNulls<Double>(RAW_BAND_COUNT)
         val rawBandCrest = DoubleArray(RAW_BAND_COUNT)
         var maxBandDb = -120.0
-        var totalBandPower = 0.0
         var activeBands = 0
         val maxBinDouble = (binCount - 1).toDouble()
 
@@ -471,22 +620,16 @@ class VisualizerPlugin(
             val binLo = (fLo / binHz).coerceIn(1.0, binCenter)
             val binHi = (fHi / binHz).coerceIn(binCenter, maxBinDouble)
 
-            // Guarantee >= 1.0 bin half-width so low-frequency bands (0..3)
-            // smoothly interpolate across neighboring bins instead of forming
-            // flat-topped integer-bin staircases.
+            // Guarantee >= 1.0 bin half-width so low-frequency bands smoothly
+            // interpolate across neighboring bins without integer staircases.
             val leftSpan = max(binCenter - binLo, 1.0)
             val rightSpan = max(binHi - binCenter, 1.0)
             val kLo = floor(binCenter - leftSpan).toInt().coerceIn(1, binCount - 1)
             val kHi = ceil(binCenter + rightSpan).toInt().coerceIn(kLo, binCount - 1)
 
-            val c0 = floor(binCenter).toInt().coerceIn(1, binCount - 1)
-            val c1 = (c0 + 1).coerceIn(1, binCount - 1)
-            val cFrac = (binCenter - c0).coerceIn(0.0, 1.0)
-            val centerMag = cleanMags[c0] * (1.0 - cFrac) + cleanMags[c1] * cFrac
-
-            var weightedSqSum = 0.0
+            var weightedPowerSum = 0.0
             var weightSum = 0.0
-            var peakMag = centerMag
+            var maxBinPower = 0.0
             for (k in kLo..kHi) {
                 val dist = k.toDouble() - binCenter
                 val w = if (dist < 0.0) {
@@ -495,26 +638,31 @@ class VisualizerPlugin(
                     1.0 - dist / rightSpan
                 }
                 if (w <= 0.0) continue
-                val m = cleanMags[k]
-                weightedSqSum += w * m * m
+                val p = binPowers[k]
+                weightedPowerSum += w * p
                 weightSum += w
-                val weightedPeak = m * sqrt(w)
-                if (weightedPeak > peakMag) peakMag = weightedPeak
+                val wp = w * p
+                if (wp > maxBinPower) maxBinPower = wp
             }
 
-            val rmsMag = if (weightSum > 0.0) sqrt(weightedSqSum / weightSum) else centerMag
-            if (rmsMag > peakMag) peakMag = rmsMag
+            if (weightSum <= 0.0) continue
+            // Parseval band-integrated RMS energy:
+            // (mean power per bin) * (true band width in bins).
+            // Matches Desktop's constant-Q bandpass filterbank across all octaves.
+            val bandWidthBins = max(0.5, binHi - binLo)
+            val bandPower = (weightedPowerSum / weightSum) * bandWidthBins
+            val bandPeakPower = max(bandPower, maxBinPower * 1.5)
+            if (bandPower <= 1e-12 && bandPeakPower <= 1e-12) continue
 
-            val rmsDb = if (rmsMag > 1e-6) 20.0 * log10(rmsMag / 128.0) else -120.0
-            val peakDb = if (peakMag > 1e-6) 20.0 * log10(peakMag / 128.0) else -120.0
+            val rmsDb = 10.0 * log10(max(bandPower, 1e-12)) + gainOffsetDb
+            val peakDb = 10.0 * log10(max(bandPeakPower, 1e-12)) + gainOffsetDb
             if (rmsDb <= SILENCE_RMS_GATE_DB && peakDb <= SILENCE_PEAK_GATE_DB) {
                 continue
             }
 
-            totalBandPower += rmsMag * rmsMag
             val blendedDb = rmsDb * 0.78 + peakDb * 0.22 + BAND_TILT_DB[b]
             rawBandDb[b] = blendedDb
-            rawBandCrest[b] = ((peakDb - rmsDb - 2.5) / 12.0).coerceIn(0.0, 1.0)
+            rawBandCrest[b] = ((peakDb - rmsDb - 3.0) / 14.0).coerceIn(0.0, 1.0)
             if (blendedDb > maxBandDb) maxBandDb = blendedDb
             activeBands++
         }
@@ -524,14 +672,7 @@ class VisualizerPlugin(
             return List(BAND_COUNT) { 0.0 }
         }
 
-        val meanBandRms = sqrt(totalBandPower / RAW_BAND_COUNT)
-        val refRms = if (meanBandRms > 1e-6) {
-            20.0 * log10(meanBandRms / 128.0)
-        } else {
-            maxBandDb - 4.0
-        }
-        val refPeak = max(maxBandDb, refRms + 3.0)
-        val sample = envelope.update(refRms, refPeak, dtSec)
+        val sample = envelope.update(trueRmsDb, max(truePeakDb, maxBandDb), dtSec)
 
         // Match Desktop's gentle AGC + fixed reference window so quiet intros
         // stay calm while loud mastered tracks punch cleanly from 0 -> 1.
