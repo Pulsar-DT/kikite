@@ -48,12 +48,12 @@ class _WorkspaceSeekbarModuleState
 
   @override
   Widget build(BuildContext context) {
-    final c = context.colors;
     final pb = ref.watch(
       playbackProvider.select(
         (s) => (
           position: s.position,
           duration: s.duration,
+          buffer: s.buffer,
           trackId: s.currentTrack?.id ?? '',
         ),
       ),
@@ -63,7 +63,9 @@ class _WorkspaceSeekbarModuleState
       0.0,
       durationMs,
     );
+    final bufMs = pb.buffer.inMilliseconds.toDouble().clamp(0.0, durationMs);
     final progress = (posMs / durationMs).clamp(0.0, 1.0);
+    final bufferProgress = (bufMs / durationMs).clamp(0.0, 1.0);
 
     final style = widget.tile.seekbarStyle;
     final tsPos = widget.tile.timestampPosition;
@@ -80,7 +82,8 @@ class _WorkspaceSeekbarModuleState
         : formatWorkspaceDuration(pb.duration);
 
     final accent = widget.tileColors.accent;
-    final inactive = widget.tileColors.fg.withValues(alpha: 0.22);
+    final bufferedColor = accent.withValues(alpha: 0.44);
+    final inactive = accent.withValues(alpha: 0.20);
 
     return LayoutBuilder(
       builder: (context, constraints) {
@@ -120,7 +123,9 @@ class _WorkspaceSeekbarModuleState
             case 'thick_pill':
               return _InteractivePillSeekbar(
                 progress: progress,
+                bufferProgress: bufferProgress,
                 activeColor: accent,
+                bufferedColor: bufferedColor,
                 inactiveColor: inactive,
                 dragging: _dragging,
                 barHeight: _dragging
@@ -142,7 +147,9 @@ class _WorkspaceSeekbarModuleState
               return _InteractiveWaveformSeekbar(
                 seedKey: pb.trackId,
                 progress: progress,
+                bufferProgress: bufferProgress,
                 activeColor: accent,
+                bufferedColor: bufferedColor,
                 inactiveColor: inactive,
                 maxHeight: math.min(36.0, availableHeight).clamp(14.0, 36.0),
                 onDragStart: (frac) {
@@ -163,7 +170,9 @@ class _WorkspaceSeekbarModuleState
                 onExit: (_) => setState(() => _hovering = false),
                 child: _InteractivePillSeekbar(
                   progress: progress,
+                  bufferProgress: bufferProgress,
                   activeColor: accent,
+                  bufferedColor: bufferedColor,
                   inactiveColor: inactive,
                   dragging: _dragging,
                   barHeight: (_dragging || _hovering) ? 4.0 : 2.5,
@@ -198,11 +207,13 @@ class _WorkspaceSeekbarModuleState
                       overlayRadius: overlayR,
                     ),
                     activeTrackColor: accent,
-                    inactiveTrackColor: c.line.withValues(alpha: 0.5),
+                    secondaryActiveTrackColor: bufferedColor,
+                    inactiveTrackColor: inactive,
                     thumbColor: accent,
                   ),
                   child: Slider(
                     value: posMs,
+                    secondaryTrackValue: bufMs > posMs ? bufMs : null,
                     min: 0,
                     max: durationMs,
                     onChanged: (v) => setState(() {
@@ -282,7 +293,9 @@ class _WorkspaceSeekbarModuleState
 class _InteractivePillSeekbar extends StatelessWidget {
   const _InteractivePillSeekbar({
     required this.progress,
+    this.bufferProgress = 0.0,
     required this.activeColor,
+    required this.bufferedColor,
     required this.inactiveColor,
     required this.dragging,
     required this.barHeight,
@@ -294,7 +307,9 @@ class _InteractivePillSeekbar extends StatelessWidget {
   });
 
   final double progress;
+  final double bufferProgress;
   final Color activeColor;
+  final Color bufferedColor;
   final Color inactiveColor;
   final bool dragging;
   final double barHeight;
@@ -313,6 +328,8 @@ class _InteractivePillSeekbar extends StatelessWidget {
       builder: (context, constraints) {
         final w = constraints.maxWidth;
         final radius = edgeToEdge ? 0.0 : barHeight * 0.5;
+        final safeProgress = progress.clamp(0.0, 1.0);
+        final safeBuffer = bufferProgress.clamp(0.0, 1.0);
         return GestureDetector(
           behavior: HitTestBehavior.opaque,
           onTapDown: (d) => onDragStart(_fracFromDx(d.localPosition.dx, w)),
@@ -337,15 +354,31 @@ class _InteractivePillSeekbar extends StatelessWidget {
                     color: inactiveColor,
                     borderRadius: BorderRadius.circular(radius),
                   ),
-                  child: FractionallySizedBox(
-                    alignment: Alignment.centerLeft,
-                    widthFactor: progress.clamp(0.0, 1.0),
-                    child: Container(
-                      decoration: BoxDecoration(
-                        color: activeColor,
-                        borderRadius: BorderRadius.circular(radius),
+                  child: Stack(
+                    fit: StackFit.expand,
+                    children: [
+                      if (safeBuffer > safeProgress)
+                        FractionallySizedBox(
+                          alignment: Alignment.centerLeft,
+                          widthFactor: safeBuffer,
+                          child: Container(
+                            decoration: BoxDecoration(
+                              color: bufferedColor,
+                              borderRadius: BorderRadius.circular(radius),
+                            ),
+                          ),
+                        ),
+                      FractionallySizedBox(
+                        alignment: Alignment.centerLeft,
+                        widthFactor: safeProgress,
+                        child: Container(
+                          decoration: BoxDecoration(
+                            color: activeColor,
+                            borderRadius: BorderRadius.circular(radius),
+                          ),
+                        ),
                       ),
-                    ),
+                    ],
                   ),
                 ),
                 if (showThumb)
@@ -379,7 +412,9 @@ class _InteractiveWaveformSeekbar extends StatelessWidget {
   const _InteractiveWaveformSeekbar({
     required this.seedKey,
     required this.progress,
+    this.bufferProgress = 0.0,
     required this.activeColor,
+    required this.bufferedColor,
     required this.inactiveColor,
     required this.maxHeight,
     required this.onDragStart,
@@ -389,7 +424,9 @@ class _InteractiveWaveformSeekbar extends StatelessWidget {
 
   final String seedKey;
   final double progress;
+  final double bufferProgress;
   final Color activeColor;
+  final Color bufferedColor;
   final Color inactiveColor;
   final double maxHeight;
   final ValueChanged<double> onDragStart;
@@ -422,7 +459,9 @@ class _InteractiveWaveformSeekbar extends StatelessWidget {
                 seed: seedKey.isEmpty ? 42 : seedKey.hashCode,
                 barCount: barCount,
                 progress: progress,
+                bufferProgress: bufferProgress,
                 activeColor: activeColor,
+                bufferedColor: bufferedColor,
                 inactiveColor: inactiveColor,
               ),
             ),
@@ -438,14 +477,18 @@ class _DeterministicWaveformPainter extends CustomPainter {
     required this.seed,
     required this.barCount,
     required this.progress,
+    this.bufferProgress = 0.0,
     required this.activeColor,
+    required this.bufferedColor,
     required this.inactiveColor,
   });
 
   final int seed;
   final int barCount;
   final double progress;
+  final double bufferProgress;
   final Color activeColor;
+  final Color bufferedColor;
   final Color inactiveColor;
 
   @override
@@ -456,6 +499,7 @@ class _DeterministicWaveformPainter extends CustomPainter {
     final barW = math.max(1.4, (size.width - gap * (barCount - 1)) / barCount);
     final centerY = size.height * 0.5;
     final activePaint = Paint()..color = activeColor;
+    final bufferedPaint = Paint()..color = bufferedColor;
     final inactivePaint = Paint()..color = inactiveColor;
 
     var prev = 0.45;
@@ -468,10 +512,18 @@ class _DeterministicWaveformPainter extends CustomPainter {
       final h = math.max(3.0, size.height * amp);
       final left = i * (barW + gap);
       final rect = Rect.fromLTWH(left, centerY - h * 0.5, barW, h);
-      final isPlayed = (i + 0.5) / barCount <= progress;
+      final frac = (i + 0.5) / barCount;
+      final Paint paint;
+      if (frac <= progress) {
+        paint = activePaint;
+      } else if (frac <= bufferProgress) {
+        paint = bufferedPaint;
+      } else {
+        paint = inactivePaint;
+      }
       canvas.drawRRect(
         RRect.fromRectAndRadius(rect, Radius.circular(barW * 0.5)),
-        isPlayed ? activePaint : inactivePaint,
+        paint,
       );
     }
   }
@@ -481,6 +533,8 @@ class _DeterministicWaveformPainter extends CustomPainter {
       oldDelegate.seed != seed ||
       oldDelegate.barCount != barCount ||
       (oldDelegate.progress - progress).abs() > 0.002 ||
+      (oldDelegate.bufferProgress - bufferProgress).abs() > 0.002 ||
       oldDelegate.activeColor != activeColor ||
+      oldDelegate.bufferedColor != bufferedColor ||
       oldDelegate.inactiveColor != inactiveColor;
 }

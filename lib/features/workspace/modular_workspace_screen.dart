@@ -2153,6 +2153,16 @@ class _ModularWorkspaceScreenState
       tileSurface = Opacity(opacity: tile.tileOpacity, child: tileSurface);
     }
 
+    if (!isEditingCanvas &&
+        tile.type == WorkspaceModuleType.upNextPreview &&
+        tile.onlyShowNearEnd) {
+      tileSurface = _UpNextNearEndGate(
+        key: ValueKey('upnext_near_end_${tile.id}'),
+        nearEndSeconds: tile.nearEndSeconds,
+        child: tileSurface,
+      );
+    }
+
     if (!isEditingCanvas && tile.autoHideInactivity != 'off') {
       final shouldAutoHide =
           (tile.autoHideInactivity == 'always' ||
@@ -6239,4 +6249,39 @@ Future<SavedPlayerLayoutPreset?> showImportExportPlayerLayoutDialog(
   );
   importController.dispose();
   return imported;
+}
+
+/// Smoothly reveals an `upNextPreview` tile only when the current track is
+/// within [nearEndSeconds] of finishing (and there is an upcoming track).
+class _UpNextNearEndGate extends ConsumerWidget {
+  const _UpNextNearEndGate({
+    super.key,
+    required this.nearEndSeconds,
+    required this.child,
+  });
+
+  final int nearEndSeconds;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final visible = ref.watch(
+      playbackProvider.select((s) {
+        if (s.queue.upNext.isEmpty) return false;
+        if (s.duration <= Duration.zero) return false;
+        final remainingMs =
+            s.duration.inMilliseconds - s.position.inMilliseconds;
+        return remainingMs >= 0 && remainingMs <= nearEndSeconds * 1000;
+      }),
+    );
+    return IgnorePointer(
+      ignoring: !visible,
+      child: AnimatedOpacity(
+        opacity: visible ? 1.0 : 0.0,
+        duration: const Duration(milliseconds: 300),
+        curve: Curves.easeOutCubic,
+        child: child,
+      ),
+    );
+  }
 }

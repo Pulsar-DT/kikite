@@ -1214,10 +1214,63 @@ class _LayoutTileInspectorContentState
         if (_headerModules.contains(tile.type) ||
             _compactControlModules.contains(tile.type) ||
             _compactRowModules.contains(tile.type) ||
-            tile.type == WorkspaceModuleType.queue) ...[
+            tile.type == WorkspaceModuleType.queue ||
+            tile.type == WorkspaceModuleType.upNextPreview) ...[
           const SizedBox(height: 10),
           const _SectionLabel('Display'),
           const SizedBox(height: 2),
+          if (tile.type == WorkspaceModuleType.upNextPreview) ...[
+            _CompactSwitchRow(
+              key: const Key('tile-upnext-near-end-switch'),
+              label: 'Only show near end of track',
+              subtitle: 'Fade in as the current track is about to finish',
+              value: tile.onlyShowNearEnd,
+              onChanged: (v) => _patchConfig(<String, dynamic>{
+                'onlyShowNearEnd': v ? true : null,
+              }),
+            ),
+            if (tile.onlyShowNearEnd) ...[
+              const SizedBox(height: 4),
+              Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  Text(
+                    'Show in last',
+                    style: TextStyle(fontSize: 11, color: c.dim),
+                  ),
+                  Text(
+                    '${tile.nearEndSeconds}s',
+                    style: TextStyle(
+                      fontSize: 11,
+                      fontWeight: FontWeight.w600,
+                      color: c.text,
+                    ),
+                  ),
+                ],
+              ),
+              SliderTheme(
+                data: SliderTheme.of(context).copyWith(
+                  trackHeight: 3,
+                  thumbShape: const RoundSliderThumbShape(
+                    enabledThumbRadius: 6,
+                  ),
+                  overlayShape: const RoundSliderOverlayShape(
+                    overlayRadius: 12,
+                  ),
+                ),
+                child: Slider(
+                  key: const Key('tile-upnext-near-end-slider'),
+                  value: tile.nearEndSeconds.clamp(5, 90).toDouble(),
+                  min: 5,
+                  max: 90,
+                  divisions: 17,
+                  onChanged: (v) => _patchConfig(<String, dynamic>{
+                    'nearEndSeconds': v.round() == 30 ? null : v.round(),
+                  }),
+                ),
+              ),
+            ],
+          ],
           if (_headerModules.contains(tile.type))
             _CompactSwitchRow(
               key: const Key('tile-show-header-switch'),

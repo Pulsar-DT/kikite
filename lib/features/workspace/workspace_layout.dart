@@ -841,6 +841,19 @@ class WorkspaceTile {
   /// Show/Hide side panel button (centering remaining visible tiles).
   bool get collapsiblePanel => config['collapsiblePanel'] == true;
 
+  /// For `upNextPreview` tiles: only reveal the Up Next strip when the current
+  /// track is within [nearEndSeconds] of finishing.
+  bool get onlyShowNearEnd => config['onlyShowNearEnd'] == true;
+
+  /// Remaining-time threshold in seconds for [onlyShowNearEnd] (`5..120`,
+  /// default `30`).
+  int get nearEndSeconds {
+    final raw = config['nearEndSeconds'];
+    if (raw is int) return raw.clamp(5, 120);
+    if (raw is num && raw.isFinite) return raw.round().clamp(5, 120);
+    return 30;
+  }
+
   /// Automatically hide this lyrics/tabbed panel when no lyrics are loaded:
   /// `'off'`, `'fullscreen'`, or `'always'`.
   String get autoHideWhenNoLyrics {

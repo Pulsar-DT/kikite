@@ -67,7 +67,7 @@ class _WorkspaceVolumeSliderModuleState
     final style = widget.tile.volumeStyle;
     final showIcons = widget.tile.showVolumeIcons;
     final accent = widget.tileColors.accent;
-    final inactive = widget.tileColors.fg.withValues(alpha: 0.22);
+    final inactive = accent.withValues(alpha: 0.22);
 
     return LayoutBuilder(
       builder: (context, constraints) {
