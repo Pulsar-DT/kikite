@@ -381,6 +381,9 @@ enum WorkspaceActionId {
 }
 
 /// Ordered list of canonical player action IDs for pickers and validation.
+///
+/// Note: Queue and Lyrics buttons are standard `layoutSwitch` actions targeting
+/// a layout (such as `_Queue` or `_Lyrics`), not hardcoded separate action types.
 const List<String> kWorkspaceActionIds = <String>[
   'dismiss',
   'playPause',
@@ -392,8 +395,6 @@ const List<String> kWorkspaceActionIds = <String>[
   'skipForward15',
   'favorite',
   'more',
-  'queue',
-  'lyrics',
   'devices',
   'cast',
   'speed',
@@ -407,6 +408,214 @@ const List<String> kWorkspaceActionIds = <String>[
   'layoutBack',
   'editLayout',
 ];
+
+const String kQueueSubLayoutId = 'saved:preset_sub_queue';
+const String kLyricsSubLayoutId = 'saved:preset_sub_lyrics';
+
+/// Default Queue layout-switch action item map used by built-in presets.
+const Map<String, dynamic> kQueueLayoutSwitchActionItem = <String, dynamic>{
+  'actionId': 'layoutSwitch',
+  'targetLayout': kQueueSubLayoutId,
+  'label': 'Queue',
+  'icon': 'queue',
+};
+
+/// Default Lyrics layout-switch action item map used by built-in presets.
+const Map<String, dynamic> kLyricsLayoutSwitchActionItem = <String, dynamic>{
+  'actionId': 'layoutSwitch',
+  'targetLayout': kLyricsSubLayoutId,
+  'label': 'Lyrics',
+  'icon': 'lyrics',
+};
+
+/// Structured entry inside an `actionBar` tile's `actionItems` config list.
+///
+/// Backwards-compatible with legacy `String` entries:
+/// - Plain action IDs like `'devices'` or `'cast'` deserialize into
+///   `WorkspaceActionItem(actionId: 'devices')`.
+/// - Legacy `'queue'` and `'lyrics'` strings transparently normalize into
+///   configurable `layoutSwitch` items targeting [kQueueSubLayoutId] /
+///   [kLyricsSubLayoutId] with the expected default label and icon.
+@immutable
+class WorkspaceActionItem {
+  const WorkspaceActionItem({
+    required this.actionId,
+    this.targetLayoutId,
+    this.backSteps,
+    this.label,
+    this.icon,
+    this.color,
+  });
+
+  const WorkspaceActionItem.queueLayout()
+    : actionId = 'layoutSwitch',
+      targetLayoutId = kQueueSubLayoutId,
+      backSteps = null,
+      label = 'Queue',
+      icon = 'queue',
+      color = null;
+
+  const WorkspaceActionItem.lyricsLayout()
+    : actionId = 'layoutSwitch',
+      targetLayoutId = kLyricsSubLayoutId,
+      backSteps = null,
+      label = 'Lyrics',
+      icon = 'lyrics',
+      color = null;
+
+  final String actionId;
+  final String? targetLayoutId;
+  final int? backSteps;
+  final String? label;
+  final String? icon;
+  final String? color;
+
+  bool get isLayoutSwitch => actionId == 'layoutSwitch';
+  bool get isLayoutBack =>
+      actionId == 'layoutBack' ||
+      (actionId == 'layoutSwitch' &&
+          targetLayoutId == kLayoutSwitchBackTarget);
+
+  WorkspaceActionItem copyWith({
+    String? actionId,
+    Object? targetLayoutId = _kActionItemUnset,
+    Object? backSteps = _kActionItemUnset,
+    Object? label = _kActionItemUnset,
+    Object? icon = _kActionItemUnset,
+    Object? color = _kActionItemUnset,
+  }) {
+    return WorkspaceActionItem(
+      actionId: actionId ?? this.actionId,
+      targetLayoutId: identical(targetLayoutId, _kActionItemUnset)
+          ? this.targetLayoutId
+          : targetLayoutId as String?,
+      backSteps: identical(backSteps, _kActionItemUnset)
+          ? this.backSteps
+          : backSteps as int?,
+      label: identical(label, _kActionItemUnset)
+          ? this.label
+          : label as String?,
+      icon: identical(icon, _kActionItemUnset) ? this.icon : icon as String?,
+      color: identical(color, _kActionItemUnset)
+          ? this.color
+          : color as String?,
+    );
+  }
+
+  /// Serializes back to compact JSON: a plain `String` when no per-item
+  /// overrides are set, or a `Map<String, dynamic>` otherwise.
+  Object toJson() {
+    final t = targetLayoutId?.trim();
+    final l = label?.trim();
+    final ic = icon?.trim();
+    final col = color?.trim();
+    final hasExtra =
+        (t != null && t.isNotEmpty) ||
+        backSteps != null ||
+        (l != null && l.isNotEmpty) ||
+        (ic != null && ic.isNotEmpty) ||
+        (col != null && col.isNotEmpty);
+    if (!hasExtra) return actionId;
+    return <String, dynamic>{
+      'actionId': actionId,
+      if (t != null && t.isNotEmpty) 'targetLayout': t,
+      if (backSteps != null) 'backSteps': backSteps,
+      if (l != null && l.isNotEmpty) 'label': l,
+      if (ic != null && ic.isNotEmpty) 'icon': ic,
+      if (col != null && col.isNotEmpty) 'color': col,
+    };
+  }
+
+  static WorkspaceActionItem? fromJson(
+    Object? raw, {
+    Map<String, String> legacyIcons = const <String, String>{},
+    Map<String, String> legacyColors = const <String, String>{},
+  }) {
+    String? nonEmpty(Object? v) {
+      if (v is! String) return null;
+      final t = v.trim();
+      return t.isEmpty ? null : t;
+    }
+
+    if (raw is String) {
+      final id = raw.trim();
+      if (id.isEmpty) return null;
+      if (id == 'queue') {
+        return WorkspaceActionItem(
+          actionId: 'layoutSwitch',
+          targetLayoutId: kQueueSubLayoutId,
+          label: 'Queue',
+          icon: legacyIcons['queue'] ?? 'queue',
+          color: legacyColors['queue'],
+        );
+      }
+      if (id == 'lyrics') {
+        return WorkspaceActionItem(
+          actionId: 'layoutSwitch',
+          targetLayoutId: kLyricsSubLayoutId,
+          label: 'Lyrics',
+          icon: legacyIcons['lyrics'] ?? 'lyrics',
+          color: legacyColors['lyrics'],
+        );
+      }
+      return WorkspaceActionItem(
+        actionId: id,
+        icon: legacyIcons[id],
+        color: legacyColors[id],
+      );
+    }
+
+    if (raw is Map) {
+      final rawId = nonEmpty(raw['actionId']) ?? nonEmpty(raw['id']);
+      if (rawId == null) return null;
+      final rawSteps = raw['backSteps'];
+      final parsedSteps = rawSteps is num ? rawSteps.round().clamp(0, 10) : null;
+      var actionId = rawId;
+      var targetLayout = nonEmpty(raw['targetLayout']);
+      var label = nonEmpty(raw['label']);
+      var icon = nonEmpty(raw['icon']) ?? legacyIcons[rawId];
+      final color = nonEmpty(raw['color']) ?? legacyColors[rawId];
+      if (rawId == 'queue') {
+        actionId = 'layoutSwitch';
+        targetLayout ??= kQueueSubLayoutId;
+        label ??= 'Queue';
+        icon ??= 'queue';
+      } else if (rawId == 'lyrics') {
+        actionId = 'layoutSwitch';
+        targetLayout ??= kLyricsSubLayoutId;
+        label ??= 'Lyrics';
+        icon ??= 'lyrics';
+      }
+      return WorkspaceActionItem(
+        actionId: actionId,
+        targetLayoutId: targetLayout,
+        backSteps: parsedSteps,
+        label: label,
+        icon: icon,
+        color: color,
+      );
+    }
+
+    return null;
+  }
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is WorkspaceActionItem &&
+          other.actionId == actionId &&
+          other.targetLayoutId == targetLayoutId &&
+          other.backSteps == backSteps &&
+          other.label == label &&
+          other.icon == icon &&
+          other.color == color;
+
+  @override
+  int get hashCode =>
+      Object.hash(actionId, targetLayoutId, backSteps, label, icon, color);
+}
+
+const Object _kActionItemUnset = Object();
 
 /// Registry of customizable Lucide icons for buttons, action bars, and tiles.
 const Map<String, IconData> kWorkspaceCustomIcons = <String, IconData>{
@@ -1114,25 +1323,44 @@ class WorkspaceTile {
       : null;
 
   // --- ActionBar ---
+  static const List<WorkspaceActionItem> defaultResolvedActionItems =
+      <WorkspaceActionItem>[
+        WorkspaceActionItem.queueLayout(),
+        WorkspaceActionItem.lyricsLayout(),
+        WorkspaceActionItem(actionId: 'devices'),
+        WorkspaceActionItem(actionId: 'cast'),
+      ];
+
   static const List<String> defaultActionItems = <String>[
-    'queue',
-    'lyrics',
+    'layoutSwitch',
+    'layoutSwitch',
     'devices',
     'cast',
   ];
 
-  List<String> get actionItems {
+  /// Rich per-item action list for `actionBar` tiles, transparently normalizing
+  /// legacy string entries (`'queue'`, `'lyrics'`) and legacy icon/color maps.
+  List<WorkspaceActionItem> get resolvedActionItems {
     final raw = config['actionItems'];
     if (raw is List) {
-      final parsed = raw
-          .whereType<String>()
-          .map((e) => e.trim())
-          .where((e) => e.isNotEmpty)
-          .toList(growable: false);
-      if (parsed.isNotEmpty) return parsed;
+      final legacyIcons = actionIconOverrides;
+      final legacyColors = actionColorOverrides;
+      final parsed = <WorkspaceActionItem>[];
+      for (final entry in raw) {
+        final item = WorkspaceActionItem.fromJson(
+          entry,
+          legacyIcons: legacyIcons,
+          legacyColors: legacyColors,
+        );
+        if (item != null) parsed.add(item);
+      }
+      if (parsed.isNotEmpty) return List<WorkspaceActionItem>.unmodifiable(parsed);
     }
-    return defaultActionItems;
+    return defaultResolvedActionItems;
   }
+
+  List<String> get actionItems =>
+      resolvedActionItems.map((e) => e.actionId).toList(growable: false);
 
   String get actionBarStyle {
     final raw = config['actionBarStyle'];
@@ -1178,6 +1406,45 @@ class WorkspaceTile {
     final raw = config['actionId'];
     if (raw is String && raw.trim().isNotEmpty) return raw.trim();
     return 'favorite';
+  }
+
+  /// Canonical action ID for `actionButton` tiles, normalizing legacy
+  /// `'queue'` / `'lyrics'` buttons into generic `'layoutSwitch'`.
+  String get resolvedActionId {
+    final raw = actionId;
+    if (raw == 'queue' || raw == 'lyrics') return 'layoutSwitch';
+    return raw;
+  }
+
+  /// Target layout ID for `actionButton` tiles when [resolvedActionId] is
+  /// `'layoutSwitch'` (preserving legacy `'queue'` / `'lyrics'` targets).
+  String get resolvedActionTargetLayoutId {
+    final explicit = config['targetLayout'];
+    if (explicit is String && explicit.trim().isNotEmpty) {
+      return explicit.trim();
+    }
+    if (actionId == 'queue') return kQueueSubLayoutId;
+    if (actionId == 'lyrics') return kLyricsSubLayoutId;
+    return targetLayoutId;
+  }
+
+  /// Default icon key for `actionButton` tiles (honoring legacy `'queue'` /
+  /// `'lyrics'` icons when no explicit `customIcon` is set).
+  String? get resolvedActionIconKey {
+    final explicit = customIcon;
+    if (explicit != null && explicit.isNotEmpty) return explicit;
+    if (actionId == 'queue') return 'queue';
+    if (actionId == 'lyrics') return 'lyrics';
+    return null;
+  }
+
+  /// Default label override for `actionButton` tiles (honoring legacy `'queue'`
+  /// / `'lyrics'` labels when no explicit `buttonLabel` is set).
+  String? get resolvedActionLabel {
+    if (buttonLabel.isNotEmpty) return buttonLabel;
+    if (actionId == 'queue') return 'Queue';
+    if (actionId == 'lyrics') return 'Lyrics';
+    return null;
   }
 
   String get actionButtonStyle {
@@ -2720,7 +2987,7 @@ List<SavedPlayerLayoutPreset> defaultSeededPlayerLayoutPresets() {
             config: const <String, dynamic>{
               'bgStyle': 'transparent',
               'showBorder': false,
-              'actionItems': <String>['queue', 'lyrics', 'devices', 'cast'],
+              'actionItems': <Object>[kQueueLayoutSwitchActionItem, kLyricsLayoutSwitchActionItem, 'devices', 'cast'],
               'actionBarStyle': 'icon_only',
             },
           ),
@@ -2870,7 +3137,7 @@ List<SavedPlayerLayoutPreset> defaultSeededPlayerLayoutPresets() {
             normW: 0.245,
             normH: 0.07,
             config: const <String, dynamic>{
-              'actionItems': <String>['lyrics', 'cast', 'queue'],
+              'actionItems': <Object>[kLyricsLayoutSwitchActionItem, 'cast', kQueueLayoutSwitchActionItem],
               'actionBarStyle': 'icon_only',
               'showBorder': false,
             },
@@ -3025,7 +3292,7 @@ List<SavedPlayerLayoutPreset> defaultSeededPlayerLayoutPresets() {
             normW: 0.84,
             normH: 0.072,
             config: const <String, dynamic>{
-              'actionItems': <String>['lyrics', 'cast', 'queue'],
+              'actionItems': <Object>[kLyricsLayoutSwitchActionItem, 'cast', kQueueLayoutSwitchActionItem],
               'actionBarStyle': 'icon_only',
               'showBorder': false,
             },
@@ -3163,7 +3430,7 @@ List<SavedPlayerLayoutPreset> defaultSeededPlayerLayoutPresets() {
             normW: 0.125,
             normH: 0.12,
             config: const <String, dynamic>{
-              'actionItems': <String>['lyrics', 'queue', 'devices'],
+              'actionItems': <Object>[kLyricsLayoutSwitchActionItem, kQueueLayoutSwitchActionItem, 'devices'],
               'actionBarStyle': 'icon_only',
               'showBorder': false,
               'showHeader': false,
@@ -3289,7 +3556,7 @@ List<SavedPlayerLayoutPreset> defaultSeededPlayerLayoutPresets() {
             normW: 1.0,
             normH: 0.06,
             config: const <String, dynamic>{
-              'actionItems': <String>['devices', 'share', 'queue'],
+              'actionItems': <Object>['devices', 'share', kQueueLayoutSwitchActionItem],
               'actionBarStyle': 'icon_only',
               'showBorder': false,
               'showHeader': false,
@@ -3467,7 +3734,7 @@ List<SavedPlayerLayoutPreset> defaultSeededPlayerLayoutPresets() {
             normW: 0.315,
             normH: 0.11,
             config: const <String, dynamic>{
-              'actionItems': <String>['queue', 'lyrics', 'equalizer', 'cast', 'sleepTimer'],
+              'actionItems': <Object>[kQueueLayoutSwitchActionItem, kLyricsLayoutSwitchActionItem, 'equalizer', 'cast', 'sleepTimer'],
               'actionBarStyle': 'icon_only',
               'showBorder': false,
             },
@@ -3645,7 +3912,7 @@ List<SavedPlayerLayoutPreset> defaultSeededPlayerLayoutPresets() {
             normW: 1.0,
             normH: 0.085,
             config: const <String, dynamic>{
-              'actionItems': <String>['queue', 'lyrics', 'equalizer', 'cast', 'sleepTimer'],
+              'actionItems': <Object>[kQueueLayoutSwitchActionItem, kLyricsLayoutSwitchActionItem, 'equalizer', 'cast', 'sleepTimer'],
               'actionBarStyle': 'icon_only',
               'showBorder': false,
             },
@@ -3847,7 +4114,7 @@ List<SavedPlayerLayoutPreset> defaultSeededPlayerLayoutPresets() {
               'showBorder': false,
               'showHeader': false,
               'radius': 14,
-              'actionItems': <String>['lyrics', 'queue', 'cast', 'equalizer', 'more'],
+              'actionItems': <Object>[kLyricsLayoutSwitchActionItem, kQueueLayoutSwitchActionItem, 'cast', 'equalizer', 'more'],
               'actionBarStyle': 'icon_only',
             },
           ),
@@ -3990,7 +4257,7 @@ List<SavedPlayerLayoutPreset> defaultSeededPlayerLayoutPresets() {
               'bgStyle': 'transparent',
               'showBorder': false,
               'showHeader': false,
-              'actionItems': <String>['lyrics', 'queue', 'cast', 'more'],
+              'actionItems': <Object>[kLyricsLayoutSwitchActionItem, kQueueLayoutSwitchActionItem, 'cast', 'more'],
               'actionBarStyle': 'icon_only',
             },
           ),
@@ -4295,7 +4562,7 @@ List<SavedPlayerLayoutPreset> defaultSeededPlayerLayoutPresets() {
             normW: 1.0,
             normH: 0.075,
             config: const <String, dynamic>{
-              'actionItems': <String>['lyrics', 'devices', 'cast', 'queue'],
+              'actionItems': <Object>[kLyricsLayoutSwitchActionItem, 'devices', 'cast', kQueueLayoutSwitchActionItem],
               'actionBarStyle': 'icon_only',
               'showBorder': false,
               'showHeader': false,
@@ -4455,7 +4722,7 @@ List<SavedPlayerLayoutPreset> defaultSeededPlayerLayoutPresets() {
             normW: 0.425,
             normH: 0.078,
             config: const <String, dynamic>{
-              'actionItems': <String>['queue', 'lyrics'],
+              'actionItems': <Object>[kQueueLayoutSwitchActionItem, kLyricsLayoutSwitchActionItem],
               'actionBarStyle': 'segmented',
               'showBorder': false,
               'showHeader': false,
@@ -4597,7 +4864,7 @@ List<SavedPlayerLayoutPreset> defaultSeededPlayerLayoutPresets() {
             normW: 0.96,
             normH: 0.068,
             config: const <String, dynamic>{
-              'actionItems': <String>['queue', 'lyrics'],
+              'actionItems': <Object>[kQueueLayoutSwitchActionItem, kLyricsLayoutSwitchActionItem],
               'actionBarStyle': 'segmented',
               'showBorder': false,
               'showHeader': false,
@@ -4752,7 +5019,7 @@ List<SavedPlayerLayoutPreset> defaultSeededPlayerLayoutPresets() {
             normW: 0.54,
             normH: 0.085,
             config: const <String, dynamic>{
-              'actionItems': <String>['queue', 'lyrics', 'sleepTimer', 'speed'],
+              'actionItems': <Object>[kQueueLayoutSwitchActionItem, kLyricsLayoutSwitchActionItem, 'sleepTimer', 'speed'],
               'actionBarStyle': 'pills',
               'bgStyle': 'transparent',
               'showBorder': false,
@@ -4856,7 +5123,7 @@ List<SavedPlayerLayoutPreset> defaultSeededPlayerLayoutPresets() {
             normW: 1.0,
             normH: 0.075,
             config: const <String, dynamic>{
-              'actionItems': <String>['queue', 'lyrics', 'sleepTimer', 'speed'],
+              'actionItems': <Object>[kQueueLayoutSwitchActionItem, kLyricsLayoutSwitchActionItem, 'sleepTimer', 'speed'],
               'actionBarStyle': 'pills',
               'bgStyle': 'transparent',
               'showBorder': false,
@@ -5102,7 +5369,7 @@ List<SavedPlayerLayoutPreset> defaultSeededPlayerLayoutPresets() {
             normW: 0.18,
             normH: 0.12,
             config: const <String, dynamic>{
-              'actionItems': <String>['lyrics', 'devices', 'speed', 'sleepTimer'],
+              'actionItems': <Object>[kLyricsLayoutSwitchActionItem, 'devices', 'speed', 'sleepTimer'],
               'actionBarStyle': 'icon_only',
               'showHeader': false,
               'showBorder': true,
@@ -5263,7 +5530,7 @@ List<SavedPlayerLayoutPreset> defaultSeededPlayerLayoutPresets() {
             normW: 1.0,
             normH: 0.075,
             config: const <String, dynamic>{
-              'actionItems': <String>['lyrics', 'equalizer', 'devices', 'speed', 'sleepTimer'],
+              'actionItems': <Object>[kLyricsLayoutSwitchActionItem, 'equalizer', 'devices', 'speed', 'sleepTimer'],
               'actionBarStyle': 'icon_only',
               'showHeader': false,
               'showBorder': true,
@@ -5483,7 +5750,7 @@ List<SavedPlayerLayoutPreset> defaultSeededPlayerLayoutPresets() {
               'bgStyle': 'transparent',
               'showBorder': false,
               'showHeader': false,
-              'actionItems': <String>['favorite', 'queue', 'lyrics', 'devices', 'cast'],
+              'actionItems': <Object>['favorite', kQueueLayoutSwitchActionItem, kLyricsLayoutSwitchActionItem, 'devices', 'cast'],
               'actionBarStyle': 'icon_only',
             },
           ),
@@ -5664,7 +5931,7 @@ List<SavedPlayerLayoutPreset> defaultSeededPlayerLayoutPresets() {
               'bgStyle': 'transparent',
               'showBorder': false,
               'showHeader': false,
-              'actionItems': <String>['favorite', 'queue', 'lyrics', 'devices', 'cast'],
+              'actionItems': <Object>['favorite', kQueueLayoutSwitchActionItem, kLyricsLayoutSwitchActionItem, 'devices', 'cast'],
               'actionBarStyle': 'icon_only',
             },
           ),
@@ -5807,7 +6074,7 @@ List<SavedPlayerLayoutPreset> defaultSeededPlayerLayoutPresets() {
             config: const <String, dynamic>{
               'bgStyle': 'transparent',
               'showBorder': false,
-              'actionItems': <String>['layoutBack', 'queue'],
+              'actionItems': <Object>['layoutBack', kQueueLayoutSwitchActionItem],
               'actionBarStyle': 'pills',
             },
           ),
@@ -5891,7 +6158,7 @@ List<SavedPlayerLayoutPreset> defaultSeededPlayerLayoutPresets() {
             config: const <String, dynamic>{
               'bgStyle': 'transparent',
               'showBorder': false,
-              'actionItems': <String>['layoutBack', 'queue'],
+              'actionItems': <Object>['layoutBack', kQueueLayoutSwitchActionItem],
               'actionBarStyle': 'pills',
             },
           ),
@@ -6033,7 +6300,7 @@ List<SavedPlayerLayoutPreset> defaultSeededPlayerLayoutPresets() {
             config: const <String, dynamic>{
               'bgStyle': 'transparent',
               'showBorder': false,
-              'actionItems': <String>['layoutBack', 'lyrics'],
+              'actionItems': <Object>['layoutBack', kLyricsLayoutSwitchActionItem],
               'actionBarStyle': 'pills',
             },
           ),
@@ -6116,7 +6383,7 @@ List<SavedPlayerLayoutPreset> defaultSeededPlayerLayoutPresets() {
             config: const <String, dynamic>{
               'bgStyle': 'transparent',
               'showBorder': false,
-              'actionItems': <String>['layoutBack', 'lyrics'],
+              'actionItems': <Object>['layoutBack', kLyricsLayoutSwitchActionItem],
               'actionBarStyle': 'pills',
             },
           ),
@@ -6712,13 +6979,39 @@ class WorkspaceBucketLayout {
       if (tile.type == WorkspaceModuleType.lyrics && tile.showQueueTab) {
         return true;
       }
-      if (tile.type == WorkspaceModuleType.actionBar &&
-          tile.actionItems.contains('queue')) {
-        return true;
+      if (tile.type == WorkspaceModuleType.actionBar) {
+        for (final item in tile.resolvedActionItems) {
+          if (item.actionId == 'queue') return true;
+          if (item.actionId == 'layoutSwitch') {
+            final target = (item.targetLayoutId ?? '').toLowerCase();
+            final label = (item.label ?? '').toLowerCase();
+            final icon = (item.icon ?? '').toLowerCase();
+            if (target.contains('queue') ||
+                label.contains('queue') ||
+                icon == 'queue' ||
+                icon == 'list' ||
+                icon == 'list_music' ||
+                icon == 'listmusic') {
+              return true;
+            }
+          }
+        }
       }
-      if (tile.type == WorkspaceModuleType.actionButton &&
-          tile.actionId == 'queue') {
-        return true;
+      if (tile.type == WorkspaceModuleType.actionButton) {
+        if (tile.actionId == 'queue') return true;
+        if (tile.resolvedActionId == 'layoutSwitch') {
+          final target = tile.resolvedActionTargetLayoutId.toLowerCase();
+          final label = (tile.resolvedActionLabel ?? '').toLowerCase();
+          final icon = (tile.resolvedActionIconKey ?? '').toLowerCase();
+          if (target.contains('queue') ||
+              label.contains('queue') ||
+              icon == 'queue' ||
+              icon == 'list' ||
+              icon == 'list_music' ||
+              icon == 'listmusic') {
+            return true;
+          }
+        }
       }
       if (tile.type == WorkspaceModuleType.layoutSwitch) {
         final target = tile.targetLayoutId.toLowerCase();

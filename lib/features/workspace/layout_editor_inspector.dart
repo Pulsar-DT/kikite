@@ -1983,10 +1983,33 @@ class _LayoutTileInspectorContentState
           const SizedBox(height: 10),
           Builder(
             builder: (context) {
-              final items = List<String>.of(tile.actionItems);
-              final iconOverrides = Map<String, String>.of(
-                tile.actionIconOverrides,
+              final items = List<WorkspaceActionItem>.of(
+                tile.resolvedActionItems,
               );
+              void saveItems(List<WorkspaceActionItem> next) {
+                _patchConfig(<String, dynamic>{
+                  'actionItems': next
+                      .map((e) => e.toJson())
+                      .toList(growable: false),
+                  'actionIconOverrides': null,
+                  'actionColorOverrides': null,
+                });
+              }
+
+              String describeTarget(String? targetId, int? steps) {
+                if (targetId == kLayoutSwitchBackTarget) {
+                  final s = steps ?? 1;
+                  return s <= 0 ? 'Primary' : 'Back $s';
+                }
+                if (targetId == null || targetId.isEmpty) {
+                  return 'Select layout';
+                }
+                return playerLayoutLabel(
+                  targetId,
+                  savedPresets: widget.savedPresets,
+                );
+              }
+
               return Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
@@ -2006,153 +2029,435 @@ class _LayoutTileInspectorContentState
                   ),
                   const SizedBox(height: 6),
                   for (var i = 0; i < items.length; i++) ...[
-                    Container(
-                      margin: const EdgeInsets.only(bottom: 5),
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 6,
-                        vertical: 4,
-                      ),
-                      decoration: BoxDecoration(
-                        color: c.bg,
-                        borderRadius: BorderRadius.circular(AppTokens.radiusSm),
-                        border: Border.all(
-                          color: _editingActionIconIndex == i
-                              ? c.accent
-                              : c.line,
-                        ),
-                      ),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.stretch,
-                        children: [
-                          Row(
+                    Builder(
+                      builder: (context) {
+                        final item = items[i];
+                        final isExpanded = _editingActionIconIndex == i;
+                        final hasCustom =
+                            (item.icon != null && item.icon!.isNotEmpty) ||
+                            (item.color != null && item.color!.isNotEmpty) ||
+                            (item.label != null && item.label!.isNotEmpty);
+                        final itemTarget = item.targetLayoutId;
+                        final itemIsBack =
+                            item.actionId == 'layoutBack' ||
+                            (item.isLayoutSwitch &&
+                                itemTarget == kLayoutSwitchBackTarget);
+                        final effectiveDropdownTarget = itemIsBack
+                            ? kLayoutSwitchBackTarget
+                            : (itemTarget != null &&
+                                      validSwitchTargets.contains(itemTarget)
+                                  ? itemTarget
+                                  : (validSwitchTargets.isNotEmpty
+                                        ? validSwitchTargets.first
+                                        : null));
+                        final titleText =
+                            (item.label != null && item.label!.isNotEmpty)
+                            ? item.label!
+                            : (item.isLayoutSwitch
+                                  ? (itemIsBack
+                                        ? 'Back Layout'
+                                        : describeTarget(
+                                            itemTarget,
+                                            item.backSteps,
+                                          ))
+                                  : (WorkspaceActionId.fromId(
+                                          item.actionId,
+                                        )?.label ??
+                                        item.actionId));
+                        final subtitleText = item.isLayoutSwitch
+                            ? '→ ${describeTarget(itemTarget, item.backSteps)}'
+                            : item.actionId == 'layoutBack'
+                            ? '→ ${(item.backSteps ?? 1) <= 0 ? 'Primary' : 'Back ${item.backSteps ?? 1}'}'
+                            : null;
+                        final customColor = parseWorkspaceHexColor(item.color);
+
+                        return Container(
+                          margin: const EdgeInsets.only(bottom: 5),
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 6,
+                            vertical: 4,
+                          ),
+                          decoration: BoxDecoration(
+                            color: c.bg,
+                            borderRadius: BorderRadius.circular(
+                              AppTokens.radiusSm,
+                            ),
+                            border: Border.all(
+                              color: isExpanded ? c.accent : c.line,
+                            ),
+                          ),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.stretch,
                             children: [
-                              InkWell(
-                                borderRadius: BorderRadius.circular(4),
-                                onTap: () {
-                                  AppHaptics.selection();
-                                  setState(() {
-                                    _editingActionIconIndex =
-                                        _editingActionIconIndex == i ? null : i;
-                                  });
-                                },
-                                child: Tooltip(
-                                  message: 'Customize icon',
-                                  child: Container(
-                                    width: 24,
-                                    height: 24,
-                                    decoration: BoxDecoration(
-                                      color: c.elevated,
-                                      borderRadius: BorderRadius.circular(4),
-                                      border: Border.all(
-                                        color:
-                                            iconOverrides.containsKey(items[i])
-                                            ? c.accent
-                                            : c.line,
+                              Row(
+                                children: [
+                                  InkWell(
+                                    key: Key('tile-actionbar-item-edit-$i'),
+                                    borderRadius: BorderRadius.circular(4),
+                                    onTap: () {
+                                      AppHaptics.selection();
+                                      setState(() {
+                                        _editingActionIconIndex = isExpanded
+                                            ? null
+                                            : i;
+                                      });
+                                    },
+                                    child: Tooltip(
+                                      message: 'Configure action',
+                                      child: Container(
+                                        width: 24,
+                                        height: 24,
+                                        decoration: BoxDecoration(
+                                          color: c.elevated,
+                                          borderRadius: BorderRadius.circular(
+                                            4,
+                                          ),
+                                          border: Border.all(
+                                            color: hasCustom
+                                                ? c.accent
+                                                : c.line,
+                                          ),
+                                        ),
+                                        alignment: Alignment.center,
+                                        child: Icon(
+                                          workspaceIconForKey(item.icon) ??
+                                              (itemIsBack
+                                                  ? LucideIcons.undo2
+                                                  : _defaultIconForAction(
+                                                      item.actionId,
+                                                    )),
+                                          size: 13,
+                                          color: customColor ?? c.text,
+                                        ),
                                       ),
                                     ),
-                                    alignment: Alignment.center,
-                                    child: Icon(
-                                      workspaceIconForKey(
-                                            iconOverrides[items[i]],
-                                          ) ??
-                                          _defaultIconForAction(items[i]),
-                                      size: 13,
-                                      color: c.text,
+                                  ),
+                                  const SizedBox(width: 8),
+                                  Expanded(
+                                    child: InkWell(
+                                      borderRadius: BorderRadius.circular(4),
+                                      onTap: () {
+                                        AppHaptics.selection();
+                                        setState(() {
+                                          _editingActionIconIndex = isExpanded
+                                              ? null
+                                              : i;
+                                        });
+                                      },
+                                      child: Column(
+                                        crossAxisAlignment:
+                                            CrossAxisAlignment.start,
+                                        mainAxisSize: MainAxisSize.min,
+                                        children: [
+                                          Text(
+                                            titleText,
+                                            maxLines: 1,
+                                            overflow: TextOverflow.ellipsis,
+                                            style: TextStyle(
+                                              fontSize: 11.5,
+                                              fontWeight: FontWeight.w500,
+                                              color: c.text,
+                                            ),
+                                          ),
+                                          if (subtitleText != null)
+                                            Text(
+                                              subtitleText,
+                                              maxLines: 1,
+                                              overflow: TextOverflow.ellipsis,
+                                              style: TextStyle(
+                                                fontSize: 10,
+                                                color: c.dim,
+                                              ),
+                                            ),
+                                        ],
+                                      ),
                                     ),
                                   ),
-                                ),
+                                  _LayerIconButton(
+                                    icon: LucideIcons.chevronUp,
+                                    tooltip: 'Move up',
+                                    onTap: () {
+                                      if (i == 0) return;
+                                      final next =
+                                          List<WorkspaceActionItem>.of(items);
+                                      final moved = next.removeAt(i);
+                                      next.insert(i - 1, moved);
+                                      if (_editingActionIconIndex == i) {
+                                        _editingActionIconIndex = i - 1;
+                                      }
+                                      saveItems(next);
+                                    },
+                                  ),
+                                  _LayerIconButton(
+                                    icon: LucideIcons.chevronDown,
+                                    tooltip: 'Move down',
+                                    onTap: () {
+                                      if (i >= items.length - 1) return;
+                                      final next =
+                                          List<WorkspaceActionItem>.of(items);
+                                      final moved = next.removeAt(i);
+                                      next.insert(i + 1, moved);
+                                      if (_editingActionIconIndex == i) {
+                                        _editingActionIconIndex = i + 1;
+                                      }
+                                      saveItems(next);
+                                    },
+                                  ),
+                                  if (items.length > 1)
+                                    _LayerIconButton(
+                                      icon: LucideIcons.x,
+                                      tooltip: 'Remove action',
+                                      onTap: () {
+                                        final next =
+                                            List<WorkspaceActionItem>.of(items)
+                                              ..removeAt(i);
+                                        if (_editingActionIconIndex == i) {
+                                          setState(
+                                            () =>
+                                                _editingActionIconIndex = null,
+                                          );
+                                        }
+                                        saveItems(next);
+                                      },
+                                    ),
+                                ],
                               ),
-                              const SizedBox(width: 8),
-                              Expanded(
-                                child: Text(
-                                  WorkspaceActionId.fromId(items[i])?.label ??
-                                      items[i],
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
+                              if (isExpanded) ...[
+                                const SizedBox(height: 6),
+                                Divider(height: 1, color: c.line),
+                                const SizedBox(height: 8),
+                                if (item.isLayoutSwitch) ...[
+                                  DropdownButtonFormField<String>(
+                                    key: ValueKey(
+                                      'actionbar_target_${tile.id}_${i}_$effectiveDropdownTarget',
+                                    ),
+                                    initialValue: effectiveDropdownTarget,
+                                    isExpanded: true,
+                                    dropdownColor: c.elevated,
+                                    style: TextStyle(
+                                      fontSize: 11.5,
+                                      color: c.text,
+                                    ),
+                                    decoration: InputDecoration(
+                                      labelText: 'Target layout',
+                                      isDense: true,
+                                      filled: true,
+                                      fillColor: c.elevated,
+                                      border: OutlineInputBorder(
+                                        borderSide: BorderSide(color: c.line),
+                                      ),
+                                    ),
+                                    items: [
+                                      DropdownMenuItem<String>(
+                                        value: kLayoutSwitchBackTarget,
+                                        child: Row(
+                                          children: [
+                                            Icon(
+                                              LucideIcons.undo2,
+                                              size: 12,
+                                              color: c.dim,
+                                            ),
+                                            const SizedBox(width: 6),
+                                            const Expanded(
+                                              child: Text(
+                                                'Go Back (previous layout)',
+                                                maxLines: 1,
+                                                overflow: TextOverflow.ellipsis,
+                                              ),
+                                            ),
+                                          ],
+                                        ),
+                                      ),
+                                      for (final saved in matchingSaved)
+                                        DropdownMenuItem<String>(
+                                          value: saved.id,
+                                          child: Row(
+                                            children: [
+                                              Expanded(
+                                                child: Text(
+                                                  saved.name,
+                                                  maxLines: 1,
+                                                  overflow:
+                                                      TextOverflow.ellipsis,
+                                                  style:
+                                                      isSubLayoutName(
+                                                        saved.name,
+                                                      )
+                                                      ? TextStyle(color: c.dim)
+                                                      : null,
+                                                ),
+                                              ),
+                                              if (isSubLayoutName(saved.name))
+                                                Container(
+                                                  padding:
+                                                      const EdgeInsets.symmetric(
+                                                        horizontal: 4,
+                                                        vertical: 1,
+                                                      ),
+                                                  decoration: BoxDecoration(
+                                                    color: c.bg,
+                                                    borderRadius:
+                                                        BorderRadius.circular(
+                                                          3,
+                                                        ),
+                                                    border: Border.all(
+                                                      color: c.line,
+                                                    ),
+                                                  ),
+                                                  child: Text(
+                                                    'SUB',
+                                                    style: TextStyle(
+                                                      fontSize: 9,
+                                                      color: c.dim,
+                                                    ),
+                                                  ),
+                                                ),
+                                            ],
+                                          ),
+                                        ),
+                                    ],
+                                    onChanged: (v) {
+                                      if (v == null) return;
+                                      final next =
+                                          List<WorkspaceActionItem>.of(items);
+                                      next[i] = item.copyWith(
+                                        targetLayoutId: v,
+                                        backSteps:
+                                            v == kLayoutSwitchBackTarget
+                                            ? (item.backSteps ?? 1)
+                                            : null,
+                                      );
+                                      saveItems(next);
+                                    },
+                                  ),
+                                  const SizedBox(height: 8),
+                                ],
+                                if (itemIsBack) ...[
+                                  Text(
+                                    'Back steps',
+                                    style: TextStyle(
+                                      fontSize: 10.5,
+                                      color: c.dim,
+                                    ),
+                                  ),
+                                  const SizedBox(height: 4),
+                                  Wrap(
+                                    spacing: 5,
+                                    runSpacing: 5,
+                                    children: [
+                                      for (final opt in const [
+                                        (1, 'Back 1'),
+                                        (2, 'Back 2'),
+                                        (3, 'Back 3'),
+                                        (0, 'Primary'),
+                                      ])
+                                        ChoiceChip(
+                                          label: Text(
+                                            opt.$2,
+                                            style: const TextStyle(
+                                              fontSize: 10.5,
+                                            ),
+                                          ),
+                                          visualDensity: VisualDensity.compact,
+                                          selected:
+                                              (item.backSteps ?? 1) == opt.$1,
+                                          onSelected: (_) {
+                                            AppHaptics.selection();
+                                            final next =
+                                                List<WorkspaceActionItem>.of(
+                                                  items,
+                                                );
+                                            next[i] = item.copyWith(
+                                              backSteps: opt.$1 == 1
+                                                  ? null
+                                                  : opt.$1,
+                                            );
+                                            saveItems(next);
+                                          },
+                                        ),
+                                    ],
+                                  ),
+                                  const SizedBox(height: 8),
+                                ],
+                                TextFormField(
+                                  key: ValueKey(
+                                    'actionbar_label_${tile.id}_${i}_${item.actionId}',
+                                  ),
+                                  initialValue: item.label ?? '',
                                   style: TextStyle(
                                     fontSize: 11.5,
-                                    fontWeight: FontWeight.w500,
                                     color: c.text,
                                   ),
-                                ),
-                              ),
-                              _LayerIconButton(
-                                icon: LucideIcons.chevronUp,
-                                tooltip: 'Move up',
-                                onTap: () {
-                                  if (i == 0) return;
-                                  final next = List<String>.of(items);
-                                  final moved = next.removeAt(i);
-                                  next.insert(i - 1, moved);
-                                  if (_editingActionIconIndex == i) {
-                                    _editingActionIconIndex = i - 1;
-                                  }
-                                  _patchConfig(<String, dynamic>{
-                                    'actionItems': next,
-                                  });
-                                },
-                              ),
-                              _LayerIconButton(
-                                icon: LucideIcons.chevronDown,
-                                tooltip: 'Move down',
-                                onTap: () {
-                                  if (i >= items.length - 1) return;
-                                  final next = List<String>.of(items);
-                                  final moved = next.removeAt(i);
-                                  next.insert(i + 1, moved);
-                                  if (_editingActionIconIndex == i) {
-                                    _editingActionIconIndex = i + 1;
-                                  }
-                                  _patchConfig(<String, dynamic>{
-                                    'actionItems': next,
-                                  });
-                                },
-                              ),
-                              if (items.length > 1)
-                                _LayerIconButton(
-                                  icon: LucideIcons.x,
-                                  tooltip: 'Remove action',
-                                  onTap: () {
-                                    final next = List<String>.of(items)
-                                      ..removeAt(i);
-                                    if (_editingActionIconIndex == i) {
-                                      setState(
-                                        () => _editingActionIconIndex = null,
-                                      );
-                                    }
-                                    _patchConfig(<String, dynamic>{
-                                      'actionItems': next,
-                                    });
+                                  decoration: InputDecoration(
+                                    labelText: 'Label (optional)',
+                                    hintText: item.isLayoutSwitch
+                                        ? describeTarget(
+                                            itemTarget,
+                                            item.backSteps,
+                                          )
+                                        : (WorkspaceActionId.fromId(
+                                                item.actionId,
+                                              )?.label ??
+                                              item.actionId),
+                                    isDense: true,
+                                    filled: true,
+                                    fillColor: c.elevated,
+                                    border: OutlineInputBorder(
+                                      borderSide: BorderSide(color: c.line),
+                                    ),
+                                  ),
+                                  onChanged: (val) {
+                                    final trimmed = val.trim();
+                                    final next = List<WorkspaceActionItem>.of(
+                                      items,
+                                    );
+                                    next[i] = item.copyWith(
+                                      label: trimmed.isEmpty ? null : trimmed,
+                                    );
+                                    saveItems(next);
                                   },
                                 ),
+                                const SizedBox(height: 8),
+                                Text(
+                                  'Icon',
+                                  style: TextStyle(
+                                    fontSize: 10.5,
+                                    color: c.dim,
+                                  ),
+                                ),
+                                const SizedBox(height: 4),
+                                _CustomIconPickerGrid(
+                                  selectedKey: item.icon,
+                                  allowAuto: true,
+                                  onSelected: (iconKey) {
+                                    final next = List<WorkspaceActionItem>.of(
+                                      items,
+                                    );
+                                    next[i] = item.copyWith(icon: iconKey);
+                                    saveItems(next);
+                                  },
+                                ),
+                                const SizedBox(height: 8),
+                                _TileColorOverrideEditor(
+                                  fieldKey: Key(
+                                    'tile-actionbar-item-color-$i',
+                                  ),
+                                  label: 'Item Color',
+                                  currentHex: item.color,
+                                  swatches: _accentSwatchHexes,
+                                  onChanged: (hex) {
+                                    final next = List<WorkspaceActionItem>.of(
+                                      items,
+                                    );
+                                    next[i] = item.copyWith(color: hex);
+                                    saveItems(next);
+                                  },
+                                ),
+                              ],
                             ],
                           ),
-                          if (_editingActionIconIndex == i) ...[
-                            const SizedBox(height: 6),
-                            Divider(height: 1, color: c.line),
-                            const SizedBox(height: 6),
-                            _CustomIconPickerGrid(
-                              selectedKey: iconOverrides[items[i]],
-                              allowAuto: true,
-                              onSelected: (iconKey) {
-                                final nextOverrides = Map<String, String>.of(
-                                  iconOverrides,
-                                );
-                                if (iconKey == null) {
-                                  nextOverrides.remove(items[i]);
-                                } else {
-                                  nextOverrides[items[i]] = iconKey;
-                                }
-                                _patchConfig(<String, dynamic>{
-                                  'actionIconOverrides': nextOverrides.isEmpty
-                                      ? null
-                                      : nextOverrides,
-                                });
-                              },
-                            ),
-                          ],
-                        ],
-                      ),
+                        );
+                      },
                     ),
                   ],
                   const SizedBox(height: 4),
@@ -2193,6 +2498,7 @@ class _LayoutTileInspectorContentState
                         children: [
                           for (final id in kWorkspaceActionIds)
                             ActionChip(
+                              key: Key('tile-actionbar-add-chip-$id'),
                               avatar: Icon(
                                 _defaultIconForAction(id),
                                 size: 12,
@@ -2208,11 +2514,26 @@ class _LayoutTileInspectorContentState
                               ),
                               onPressed: () {
                                 AppHaptics.selection();
-                                final next = <String>[...items, id];
-                                _patchConfig(<String, dynamic>{
-                                  'actionItems': next,
+                                final newItem = id == 'layoutSwitch'
+                                    ? WorkspaceActionItem(
+                                        actionId: 'layoutSwitch',
+                                        targetLayoutId:
+                                            validSwitchTargets.isNotEmpty
+                                            ? validSwitchTargets.first
+                                            : kLyricsSubLayoutId,
+                                      )
+                                    : WorkspaceActionItem(actionId: id);
+                                final next = <WorkspaceActionItem>[
+                                  ...items,
+                                  newItem,
+                                ];
+                                saveItems(next);
+                                setState(() {
+                                  _showAddActionPicker = false;
+                                  if (id == 'layoutSwitch') {
+                                    _editingActionIconIndex = next.length - 1;
+                                  }
                                 });
-                                setState(() => _showAddActionPicker = false);
                               },
                             ),
                         ],
@@ -2229,89 +2550,203 @@ class _LayoutTileInspectorContentState
           const SizedBox(height: 12),
           const _SectionLabel('Single Button'),
           const SizedBox(height: 6),
-          DropdownButtonFormField<String>(
-            key: ValueKey('action_id_${tile.id}_${tile.actionId}'),
-            initialValue: kWorkspaceActionIds.contains(tile.actionId)
-                ? tile.actionId
-                : kWorkspaceActionIds.first,
-            isExpanded: true,
-            dropdownColor: c.elevated,
-            style: TextStyle(fontSize: 12, color: c.text),
-            decoration: InputDecoration(
-              labelText: 'Action',
-              isDense: true,
-              filled: true,
-              fillColor: c.bg,
-              border: OutlineInputBorder(borderSide: BorderSide(color: c.line)),
-            ),
-            items: [
-              for (final id in kWorkspaceActionIds)
-                DropdownMenuItem<String>(
-                  value: id,
-                  child: Row(
-                    children: [
-                      Icon(_defaultIconForAction(id), size: 13, color: c.dim),
-                      const SizedBox(width: 8),
-                      Expanded(
-                        child: Text(
-                          WorkspaceActionId.fromId(id)?.label ?? id,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
+          Builder(
+            builder: (context) {
+              final effectiveActionId = tile.resolvedActionId;
+              final effectiveTarget = tile.resolvedActionTargetLayoutId;
+              final effectiveIsBack =
+                  effectiveActionId == 'layoutBack' ||
+                  (effectiveActionId == 'layoutSwitch' &&
+                      effectiveTarget == kLayoutSwitchBackTarget);
+              final effectiveDropdownTarget = effectiveIsBack
+                  ? kLayoutSwitchBackTarget
+                  : (validSwitchTargets.contains(effectiveTarget)
+                        ? effectiveTarget
+                        : (validSwitchTargets.isNotEmpty
+                              ? validSwitchTargets.first
+                              : null));
+              return Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  DropdownButtonFormField<String>(
+                    key: ValueKey(
+                      'action_id_${tile.id}_$effectiveActionId',
+                    ),
+                    initialValue:
+                        kWorkspaceActionIds.contains(effectiveActionId)
+                        ? effectiveActionId
+                        : kWorkspaceActionIds.first,
+                    isExpanded: true,
+                    dropdownColor: c.elevated,
+                    style: TextStyle(fontSize: 12, color: c.text),
+                    decoration: InputDecoration(
+                      labelText: 'Action',
+                      isDense: true,
+                      filled: true,
+                      fillColor: c.bg,
+                      border: OutlineInputBorder(
+                        borderSide: BorderSide(color: c.line),
+                      ),
+                    ),
+                    items: [
+                      for (final id in kWorkspaceActionIds)
+                        DropdownMenuItem<String>(
+                          value: id,
+                          child: Row(
+                            children: [
+                              Icon(
+                                _defaultIconForAction(id),
+                                size: 13,
+                                color: c.dim,
+                              ),
+                              const SizedBox(width: 8),
+                              Expanded(
+                                child: Text(
+                                  WorkspaceActionId.fromId(id)?.label ?? id,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                    ],
+                    onChanged: (v) {
+                      if (v != null) {
+                        _patchConfig(<String, dynamic>{
+                          'actionId': v == 'favorite' ? null : v,
+                          if (v == 'layoutSwitch' &&
+                              tile.config['targetLayout'] == null &&
+                              validSwitchTargets.isNotEmpty)
+                            'targetLayout': validSwitchTargets.first,
+                        });
+                      }
+                    },
+                  ),
+                  if (effectiveActionId == 'layoutSwitch') ...[
+                    const SizedBox(height: 8),
+                    DropdownButtonFormField<String>(
+                      key: ValueKey(
+                        'action_target_${tile.id}_${bucket.id}_${currentBucketLayout.aspectLabel(bucket)}_$effectiveDropdownTarget',
+                      ),
+                      initialValue: effectiveDropdownTarget,
+                      isExpanded: true,
+                      dropdownColor: c.elevated,
+                      style: TextStyle(fontSize: 12, color: c.text),
+                      decoration: InputDecoration(
+                        labelText: 'Target layout',
+                        isDense: true,
+                        filled: true,
+                        fillColor: c.bg,
+                        border: OutlineInputBorder(
+                          borderSide: BorderSide(color: c.line),
                         ),
                       ),
-                    ],
-                  ),
-                ),
-            ],
-            onChanged: (v) {
-              if (v != null) {
-                _patchConfig(<String, dynamic>{
-                  'actionId': v == 'favorite' ? null : v,
-                });
-              }
+                      items: [
+                        DropdownMenuItem<String>(
+                          value: kLayoutSwitchBackTarget,
+                          child: Row(
+                            children: [
+                              Icon(
+                                LucideIcons.undo2,
+                                size: 12,
+                                color: c.dim,
+                              ),
+                              const SizedBox(width: 6),
+                              const Expanded(
+                                child: Text(
+                                  'Go Back (previous layout)',
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                        for (final saved in matchingSaved)
+                          DropdownMenuItem<String>(
+                            value: saved.id,
+                            child: Row(
+                              children: [
+                                Expanded(
+                                  child: Text(
+                                    saved.name,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: isSubLayoutName(saved.name)
+                                        ? TextStyle(color: c.dim)
+                                        : null,
+                                  ),
+                                ),
+                                if (isSubLayoutName(saved.name))
+                                  Container(
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 4,
+                                      vertical: 1,
+                                    ),
+                                    decoration: BoxDecoration(
+                                      color: c.bg,
+                                      borderRadius: BorderRadius.circular(3),
+                                      border: Border.all(color: c.line),
+                                    ),
+                                    child: Text(
+                                      'SUB',
+                                      style: TextStyle(
+                                        fontSize: 9,
+                                        color: c.dim,
+                                      ),
+                                    ),
+                                  ),
+                              ],
+                            ),
+                          ),
+                      ],
+                      onChanged: (v) {
+                        if (v != null) {
+                          _patchConfig(<String, dynamic>{
+                            'actionId': 'layoutSwitch',
+                            'targetLayout': v,
+                            if (v != kLayoutSwitchBackTarget) 'backSteps': null,
+                          });
+                        }
+                      },
+                    ),
+                  ],
+                  if (effectiveIsBack) ...[
+                    const SizedBox(height: 8),
+                    const _SectionLabel('Back Steps'),
+                    const SizedBox(height: 6),
+                    Wrap(
+                      spacing: 6,
+                      runSpacing: 6,
+                      children: [
+                        for (final opt in const [
+                          (1, 'Back 1'),
+                          (2, 'Back 2'),
+                          (3, 'Back 3'),
+                          (0, 'Primary'),
+                        ])
+                          ChoiceChip(
+                            label: Text(
+                              opt.$2,
+                              style: const TextStyle(fontSize: 11),
+                            ),
+                            visualDensity: VisualDensity.compact,
+                            selected: tile.backSteps == opt.$1,
+                            onSelected: (_) {
+                              AppHaptics.selection();
+                              _patchConfig(<String, dynamic>{
+                                'backSteps': opt.$1 == 1 ? null : opt.$1,
+                              });
+                            },
+                          ),
+                      ],
+                    ),
+                  ],
+                ],
+              );
             },
           ),
-          if (tile.actionId == 'layoutSwitch' &&
-              validSwitchTargets.isNotEmpty) ...[
-            const SizedBox(height: 8),
-            DropdownButtonFormField<String>(
-              key: ValueKey(
-                'action_target_${tile.id}_${bucket.id}_${currentBucketLayout.aspectLabel(bucket)}_$dropdownTarget',
-              ),
-              initialValue: dropdownTarget,
-              isExpanded: true,
-              dropdownColor: c.elevated,
-              style: TextStyle(fontSize: 12, color: c.text),
-              decoration: InputDecoration(
-                labelText: 'Target layout',
-                isDense: true,
-                filled: true,
-                fillColor: c.bg,
-                border: OutlineInputBorder(
-                  borderSide: BorderSide(color: c.line),
-                ),
-              ),
-              items: [
-                for (final saved in matchingSaved)
-                  DropdownMenuItem<String>(
-                    value: saved.id,
-                    child: Text(
-                      saved.name,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: isSubLayoutName(saved.name)
-                          ? TextStyle(color: c.dim)
-                          : null,
-                    ),
-                  ),
-              ],
-              onChanged: (v) {
-                if (v != null) {
-                  _patchConfig(<String, dynamic>{'targetLayout': v});
-                }
-              },
-            ),
-          ],
           const SizedBox(height: 8),
           Text('Button style', style: TextStyle(fontSize: 11, color: c.dim)),
           const SizedBox(height: 5),
@@ -2346,7 +2781,7 @@ class _LayoutTileInspectorContentState
           const _SectionLabel('Custom Icon'),
           const SizedBox(height: 6),
           _CustomIconPickerGrid(
-            selectedKey: tile.customIcon,
+            selectedKey: tile.resolvedActionIconKey,
             allowAuto: true,
             onSelected: (iconKey) => _patchConfig(<String, dynamic>{
               'customIcon': iconKey,
@@ -2360,8 +2795,9 @@ class _LayoutTileInspectorContentState
             decoration: InputDecoration(
               labelText: 'Button label (optional)',
               hintText:
-                  WorkspaceActionId.fromId(tile.actionId)?.label ??
-                  tile.actionId,
+                  tile.resolvedActionLabel ??
+                  WorkspaceActionId.fromId(tile.resolvedActionId)?.label ??
+                  tile.resolvedActionId,
               isDense: true,
               filled: true,
               fillColor: c.bg,

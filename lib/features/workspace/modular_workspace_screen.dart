@@ -981,6 +981,7 @@ class _ModularWorkspaceScreenState
     required AmbiencePalette? palette,
     required ImageProvider<Object>? coverImageProvider,
     required bool isDesktopLayout,
+    AmbienceStyle? fallbackAmbienceStyle,
     required Widget child,
   }) {
     final Widget content = widget.paintOwnBackdrop
@@ -991,6 +992,7 @@ class _ModularWorkspaceScreenState
             palette: palette,
             coverImageProvider: coverImageProvider,
             isDesktopLayout: isDesktopLayout,
+            fallbackAmbienceStyle: fallbackAmbienceStyle,
             paintThemeSolidBackground: !widget.embeddedInPlayer,
             child: child,
           )
@@ -1008,6 +1010,9 @@ class _ModularWorkspaceScreenState
     final layoutState = ref.watch(workspaceLayoutProvider);
     final watchedPlayerLayoutId = ref.watch(
       settingsProvider.select((s) => s.expandedPlayerLayout),
+    );
+    final playerAmbienceStyle = ref.watch(
+      settingsProvider.select((s) => s.ambienceStyle),
     );
     final customTitleBar =
         DesktopWindow.isSupported &&
@@ -1073,6 +1078,7 @@ class _ModularWorkspaceScreenState
             palette: palette,
             coverImageProvider: coverImageProvider,
             isDesktopLayout: isDesktopLayout,
+            fallbackAmbienceStyle: playerAmbienceStyle,
             child: needsTopDragStrip
                 ? Stack(
                     fit: StackFit.expand,
@@ -1198,7 +1204,8 @@ class _ModularWorkspaceScreenState
                     resolvedTheme: resolvedTheme,
                     palette: palette,
                     coverImageProvider: coverImageProvider,
-                    isDesktopLayout: isDesktop,
+                    isDesktopLayout: bucket == WorkspaceAspectBucket.landscape,
+                    fallbackAmbienceStyle: playerAmbienceStyle,
                     child: _buildGridCanvas(
                       context: context,
                       bucket: bucket,

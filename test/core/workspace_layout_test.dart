@@ -834,7 +834,10 @@ void main() {
         final subLyricsLandActions = subLyricsLand.firstWhere(
           (t) => t.type == WorkspaceModuleType.actionBar,
         );
-        expect(subLyricsLandActions.config['actionItems'], ['layoutBack', 'queue']);
+        expect(subLyricsLandActions.config['actionItems'], [
+          'layoutBack',
+          kQueueLayoutSwitchActionItem,
+        ]);
         expect(subLyricsLandActions.config['actionBarStyle'], 'pills');
 
         final subLyricsPort = subLyrics.layoutFor(WorkspaceAspectBucket.portrait).tiles;
@@ -845,7 +848,10 @@ void main() {
         final subLyricsPortActions = subLyricsPort.firstWhere(
           (t) => t.type == WorkspaceModuleType.actionBar,
         );
-        expect(subLyricsPortActions.config['actionItems'], ['layoutBack', 'queue']);
+        expect(subLyricsPortActions.config['actionItems'], [
+          'layoutBack',
+          kQueueLayoutSwitchActionItem,
+        ]);
         expect(subLyricsPortActions.config['actionBarStyle'], 'pills');
 
         final subQueue = byId['saved:preset_sub_queue']!;
@@ -858,7 +864,10 @@ void main() {
           final actionsTile = tiles.firstWhere(
             (t) => t.type == WorkspaceModuleType.actionBar,
           );
-          expect(actionsTile.config['actionItems'], ['layoutBack', 'lyrics']);
+          expect(actionsTile.config['actionItems'], [
+            'layoutBack',
+            kLyricsLayoutSwitchActionItem,
+          ]);
           expect(actionsTile.config['actionBarStyle'], 'pills');
         }
 
@@ -1817,7 +1826,7 @@ void main() {
           subLyricsLand
               .firstWhere((t) => t.type == WorkspaceModuleType.actionBar)
               .config['actionItems'],
-          ['layoutBack', 'queue'],
+          ['layoutBack', kQueueLayoutSwitchActionItem],
         );
         expect(
           subLyrics
@@ -1841,7 +1850,7 @@ void main() {
             tiles
                 .firstWhere((t) => t.type == WorkspaceModuleType.actionBar)
                 .config['actionItems'],
-            ['layoutBack', 'lyrics'],
+            ['layoutBack', kLyricsLayoutSwitchActionItem],
           );
         }
 

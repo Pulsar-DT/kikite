@@ -363,18 +363,18 @@ Future<void> executeWorkspaceAction({
     case 'queue':
       AppHaptics.selection();
       final saved = ref.read(workspaceLayoutProvider).savedPresets;
-      final hasQueueSub = saved.any((p) => p.id == 'saved:preset_sub_queue');
+      final hasQueueSub = saved.any((p) => p.id == kQueueSubLayoutId);
       if (onSwitchLayout != null && hasQueueSub) {
-        onSwitchLayout('saved:preset_sub_queue', backSteps: 1);
+        onSwitchLayout(kQueueSubLayoutId, backSteps: 1);
       } else {
         await showWorkspaceQueueSheet(context, ref);
       }
     case 'lyrics':
       AppHaptics.selection();
       final saved = ref.read(workspaceLayoutProvider).savedPresets;
-      final hasLyricsSub = saved.any((p) => p.id == 'saved:preset_sub_lyrics');
+      final hasLyricsSub = saved.any((p) => p.id == kLyricsSubLayoutId);
       if (onSwitchLayout != null && hasLyricsSub) {
-        onSwitchLayout('saved:preset_sub_lyrics', backSteps: 1);
+        onSwitchLayout(kLyricsSubLayoutId, backSteps: 1);
       } else {
         await showWorkspaceLyricsSheet(context, ref);
       }
@@ -421,7 +421,24 @@ Future<void> executeWorkspaceAction({
       await ctrl.setVolume(pb.volume <= 0.01 ? 0.8 : 0.0);
     case 'layoutSwitch':
       AppHaptics.selection();
-      onSwitchLayout?.call(targetLayoutId, backSteps: backSteps);
+      if (targetLayoutId == kLayoutSwitchBackTarget) {
+        onSwitchLayout?.call(kLayoutSwitchBackTarget, backSteps: backSteps);
+      } else if (onSwitchLayout != null) {
+        final saved = ref.read(workspaceLayoutProvider).savedPresets;
+        if (targetLayoutId == kQueueSubLayoutId &&
+            !saved.any((p) => p.id == kQueueSubLayoutId)) {
+          await showWorkspaceQueueSheet(context, ref);
+        } else if (targetLayoutId == kLyricsSubLayoutId &&
+            !saved.any((p) => p.id == kLyricsSubLayoutId)) {
+          await showWorkspaceLyricsSheet(context, ref);
+        } else {
+          onSwitchLayout(targetLayoutId, backSteps: backSteps);
+        }
+      } else if (targetLayoutId == kQueueSubLayoutId) {
+        await showWorkspaceQueueSheet(context, ref);
+      } else if (targetLayoutId == kLyricsSubLayoutId) {
+        await showWorkspaceLyricsSheet(context, ref);
+      }
     case 'layoutBack':
       AppHaptics.selection();
       onSwitchLayout?.call(kLayoutSwitchBackTarget, backSteps: backSteps);

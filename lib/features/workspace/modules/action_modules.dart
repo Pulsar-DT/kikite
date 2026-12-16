@@ -39,17 +39,18 @@ class WorkspaceActionBarModule extends ConsumerWidget {
     final sessionsSupported = ref.watch(
       sharedSessionProvider.select((s) => s.supported),
     );
-    final items = tile.actionItems
+    final savedPresets = ref.watch(
+      workspaceLayoutProvider.select((s) => s.savedPresets),
+    );
+    final items = tile.resolvedActionItems
         .where(
-          (id) =>
-              (id != 'cast' || castSupported) &&
-              (id != 'devices' || sessionsSupported),
+          (item) =>
+              (item.actionId != 'cast' || castSupported) &&
+              (item.actionId != 'devices' || sessionsSupported),
         )
         .toList(growable: false);
     final style = tile.actionBarStyle;
     final isVertical = tile.actionBarAxis == 'vertical';
-    final iconOverrides = tile.actionIconOverrides;
-    final colorOverrides = tile.actionColorOverrides;
 
     return LayoutBuilder(
       builder: (context, constraints) {
@@ -59,8 +60,8 @@ class WorkspaceActionBarModule extends ConsumerWidget {
         final iconSize = (18.0 * scale).clamp(14.0, 24.0);
         final labelSize = (10.5 * scale).clamp(9.0, 13.0);
 
-        Color resolveColor(String actionId, bool active) {
-          final custom = parseWorkspaceHexColor(colorOverrides[actionId]);
+        Color resolveColor(WorkspaceActionItem item, bool active) {
+          final custom = parseWorkspaceHexColor(item.color);
           if (custom != null) return custom;
           if (active) return tileColors.accent;
           return tileColors.hasExplicitIconColor
@@ -68,21 +69,62 @@ class WorkspaceActionBarModule extends ConsumerWidget {
               : tileColors.iconColor.withValues(alpha: 0.86);
         }
 
-        IconData resolveIcon(String actionId) {
-          final custom = workspaceIconForKey(iconOverrides[actionId]);
+        IconData resolveIcon(WorkspaceActionItem item) {
+          final custom = workspaceIconForKey(item.icon);
           if (custom != null) return custom;
-          return workspaceActionDefaultIcon(actionId, pb, isStarred: isStarred);
+          if (item.isLayoutBack) return LucideIcons.undo2;
+          return workspaceActionDefaultIcon(
+            item.actionId,
+            pb,
+            isStarred: isStarred,
+          );
         }
 
-        void trigger(String actionId, Offset? pos) {
+        String resolveLabel(WorkspaceActionItem item) {
+          if (item.label != null && item.label!.isNotEmpty) {
+            return item.label!;
+          }
+          if (item.actionId == 'layoutSwitch') {
+            final targetId = item.targetLayoutId ?? tile.targetLayoutId;
+            if (targetId == kLayoutSwitchBackTarget) {
+              final steps = item.backSteps ?? tile.backSteps;
+              return steps <= 0
+                  ? 'Home'
+                  : steps == 1
+                  ? 'Back'
+                  : 'Back $steps';
+            }
+            final name = playerLayoutLabel(targetId, savedPresets: savedPresets);
+            return name.startsWith('_') && name.length > 1
+                ? name.substring(1)
+                : name;
+          }
+          return workspaceActionShortLabel(item.actionId, pb);
+        }
+
+        String resolveTooltip(WorkspaceActionItem item, String label) {
+          if (item.actionId == 'layoutSwitch') {
+            final targetId = item.targetLayoutId ?? tile.targetLayoutId;
+            if (targetId == kQueueSubLayoutId &&
+                (item.label == null || item.label == 'Queue')) {
+              return 'Queue (${pb.queue.items.length})';
+            }
+            return label;
+          }
+          return item.label ??
+              WorkspaceActionId.fromId(item.actionId)?.label ??
+              label;
+        }
+
+        void trigger(WorkspaceActionItem item, Offset? pos) {
           unawaited(
             executeWorkspaceAction(
               context: context,
               ref: ref,
-              actionId: actionId,
+              actionId: item.actionId,
               onSwitchLayout: onSwitchLayout,
-              targetLayoutId: tile.targetLayoutId,
-              backSteps: tile.backSteps,
+              targetLayoutId: item.targetLayoutId ?? tile.targetLayoutId,
+              backSteps: item.backSteps ?? tile.backSteps,
               globalTapPosition: pos,
             ),
           );
@@ -110,18 +152,15 @@ class WorkspaceActionBarModule extends ConsumerWidget {
                       Expanded(
                         child: Builder(
                           builder: (itemCtx) {
-                            final actionId = items[i];
+                            final item = items[i];
                             final active = workspaceActionIsActive(
-                              actionId,
+                              item.actionId,
                               pb,
                               isStarred: isStarred,
                               eqEnabled: eqEnabled,
                             );
-                            final col = resolveColor(actionId, active);
-                            final label = workspaceActionShortLabel(
-                              actionId,
-                              pb,
-                            );
+                            final col = resolveColor(item, active);
+                            final label = resolveLabel(item);
                             final showIcon = w / math.max(1, items.length) >= 92;
                             return Material(
                               color: active
@@ -129,7 +168,7 @@ class WorkspaceActionBarModule extends ConsumerWidget {
                                   : Colors.transparent,
                               child: InkWell(
                                 onTapUp: (d) =>
-                                    trigger(actionId, d.globalPosition),
+                                    trigger(item, d.globalPosition),
                                 child: Center(
                                   child: Padding(
                                     padding: const EdgeInsets.symmetric(
@@ -140,7 +179,7 @@ class WorkspaceActionBarModule extends ConsumerWidget {
                                       children: [
                                         if (showIcon) ...[
                                           Icon(
-                                            resolveIcon(actionId),
+                                            resolveIcon(item),
                                             size: (iconSize * 0.82).clamp(
                                               12.0,
                                               18.0,
@@ -179,19 +218,17 @@ class WorkspaceActionBarModule extends ConsumerWidget {
           );
         }
 
-        Widget buildActionItem(String actionId) {
+        Widget buildActionItem(WorkspaceActionItem item) {
           final active = workspaceActionIsActive(
-            actionId,
+            item.actionId,
             pb,
             isStarred: isStarred,
             eqEnabled: eqEnabled,
           );
-          final col = resolveColor(actionId, active);
-          final icon = resolveIcon(actionId);
-          final label = workspaceActionShortLabel(actionId, pb);
-          final tooltip = actionId == 'queue'
-              ? 'Queue (${pb.queue.items.length})'
-              : (WorkspaceActionId.fromId(actionId)?.label ?? label);
+          final col = resolveColor(item, active);
+          final icon = resolveIcon(item);
+          final label = resolveLabel(item);
+          final tooltip = resolveTooltip(item, label);
 
           if (style == 'pills') {
             return Tooltip(
@@ -209,7 +246,7 @@ class WorkspaceActionBarModule extends ConsumerWidget {
                 ),
                 clipBehavior: Clip.antiAlias,
                 child: InkWell(
-                  onTapUp: (d) => trigger(actionId, d.globalPosition),
+                  onTapUp: (d) => trigger(item, d.globalPosition),
                   child: Padding(
                     padding: const EdgeInsets.symmetric(
                       horizontal: 10,
@@ -247,7 +284,7 @@ class WorkspaceActionBarModule extends ConsumerWidget {
               message: tooltip,
               child: InkWell(
                 borderRadius: BorderRadius.circular(8),
-                onTapUp: (d) => trigger(actionId, d.globalPosition),
+                onTapUp: (d) => trigger(item, d.globalPosition),
                 child: Padding(
                   padding: const EdgeInsets.symmetric(
                     horizontal: 6,
@@ -282,7 +319,7 @@ class WorkspaceActionBarModule extends ConsumerWidget {
             message: tooltip,
             child: InkResponse(
               radius: math.max(16.0, hitSize * 0.55),
-              onTapUp: (d) => trigger(actionId, d.globalPosition),
+              onTapUp: (d) => trigger(item, d.globalPosition),
               child: SizedBox(
                 width: math.max(26.0, hitSize),
                 height: math.max(26.0, hitSize),
@@ -390,7 +427,11 @@ class WorkspaceActionButtonModule extends ConsumerWidget {
     final eqEnabled = ref.watch(
       settingsProvider.select((s) => s.equalizerConfig.enabled),
     );
-    final actionId = tile.actionId;
+    final savedPresets = ref.watch(
+      workspaceLayoutProvider.select((s) => s.savedPresets),
+    );
+    final actionId = tile.resolvedActionId;
+    final targetLayoutId = tile.resolvedActionTargetLayoutId;
     final isStarred = pb.currentTrack?.starred.isNotEmpty == true;
     final active = workspaceActionIsActive(
       actionId,
@@ -399,12 +440,34 @@ class WorkspaceActionButtonModule extends ConsumerWidget {
       eqEnabled: eqEnabled,
     );
     final icon =
-        workspaceIconForKey(tile.customIcon) ??
-        workspaceActionDefaultIcon(actionId, pb, isStarred: isStarred);
-    final label = tile.buttonLabel.isNotEmpty
-        ? tile.buttonLabel
-        : workspaceActionShortLabel(actionId, pb);
-    final tooltip = WorkspaceActionId.fromId(actionId)?.label ?? label;
+        workspaceIconForKey(tile.resolvedActionIconKey) ??
+        (actionId == 'layoutSwitch' && targetLayoutId == kLayoutSwitchBackTarget
+            ? LucideIcons.undo2
+            : workspaceActionDefaultIcon(actionId, pb, isStarred: isStarred));
+    final String defaultLabel;
+    if (actionId == 'layoutSwitch') {
+      if (targetLayoutId == kLayoutSwitchBackTarget) {
+        defaultLabel = tile.backSteps <= 0
+            ? 'Home'
+            : tile.backSteps == 1
+            ? 'Back'
+            : 'Back ${tile.backSteps}';
+      } else {
+        final rawName = playerLayoutLabel(
+          targetLayoutId,
+          savedPresets: savedPresets,
+        );
+        defaultLabel = rawName.startsWith('_') && rawName.length > 1
+            ? rawName.substring(1)
+            : rawName;
+      }
+    } else {
+      defaultLabel = workspaceActionShortLabel(actionId, pb);
+    }
+    final label = tile.resolvedActionLabel ?? defaultLabel;
+    final tooltip = actionId == 'layoutSwitch'
+        ? label
+        : (WorkspaceActionId.fromId(actionId)?.label ?? label);
     final style = tile.actionButtonStyle;
 
     return LayoutBuilder(
@@ -423,7 +486,7 @@ class WorkspaceActionButtonModule extends ConsumerWidget {
               ref: ref,
               actionId: actionId,
               onSwitchLayout: onSwitchLayout,
-              targetLayoutId: tile.targetLayoutId,
+              targetLayoutId: targetLayoutId,
               backSteps: tile.backSteps,
               globalTapPosition: details.globalPosition,
             ),

@@ -4,6 +4,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:kikite/app/providers.dart';
 import 'package:kikite/core/api/subsonic_models.dart';
 import 'package:kikite/core/persistence/app_database.dart';
+import 'package:kikite/core/theme/ambience.dart';
 import 'package:kikite/core/theme/app_theme.dart';
 import 'package:kikite/core/theme/tokens.dart';
 import 'package:kikite/features/workspace/modular_workspace_screen.dart';
@@ -280,6 +281,209 @@ void main() {
       expect(find.text('UP NEXT'), findsOneWidget);
       expect(find.text('Love'), findsOneWidget);
       expect(find.textContaining('Velvet Horizon'), findsWidgets);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'ActionBar supports multiple independent layoutSwitch targets & legacy queue/lyrics normalization',
+    (tester) async {
+      final db = AppDatabase(NativeDatabase.memory());
+      addTearDown(db.close);
+      final fakePlayer = FakePlayerService();
+      addTearDown(fakePlayer.dispose);
+
+      final switchedTargets = <String>[];
+
+      const actionBarTile = WorkspaceTile(
+        id: 'bar_multi_switch',
+        type: WorkspaceModuleType.actionBar,
+        col: 0,
+        row: 0,
+        colSpan: 12,
+        rowSpan: 2,
+        config: <String, dynamic>{
+          'actionBarStyle': 'pills',
+          'actionItems': <Object>[
+            <String, dynamic>{
+              'actionId': 'layoutSwitch',
+              'targetLayout': 'saved:custom_a',
+              'label': 'Deck A',
+              'icon': 'layers',
+            },
+            <String, dynamic>{
+              'actionId': 'layoutSwitch',
+              'targetLayout': 'saved:custom_b',
+              'label': 'Deck B',
+              'icon': 'sparkles',
+            },
+            'queue',
+          ],
+        },
+      );
+
+      // Verify legacy 'queue' normalizes to generic layoutSwitch targeting _Queue.
+      final resolved = actionBarTile.resolvedActionItems;
+      expect(resolved.length, 3);
+      expect(resolved[0].targetLayoutId, 'saved:custom_a');
+      expect(resolved[1].targetLayoutId, 'saved:custom_b');
+      expect(resolved[2].actionId, 'layoutSwitch');
+      expect(resolved[2].targetLayoutId, kQueueSubLayoutId);
+      expect(resolved[2].label, 'Queue');
+
+      final container = ProviderContainer(
+        overrides: [
+          appDatabaseProvider.overrideWithValue(db),
+          playerServiceProvider.overrideWithValue(fakePlayer),
+        ],
+      );
+      addTearDown(container.dispose);
+
+      await tester.runAsync(() async {
+        container.read(workspaceLayoutProvider);
+        await Future<void>.delayed(const Duration(milliseconds: 25));
+      });
+      final created = container
+          .read(workspaceLayoutProvider.notifier)
+          .createLayoutPreset(
+            name: 'Multi Switch Bar',
+            buckets: <WorkspaceAspectBucket, WorkspaceBucketLayout>{
+              WorkspaceAspectBucket.landscape: const WorkspaceBucketLayout(
+                preset: WorkspacePreset.custom,
+                tiles: <WorkspaceTile>[actionBarTile],
+              ),
+              WorkspaceAspectBucket.portrait: const WorkspaceBucketLayout(
+                preset: WorkspacePreset.custom,
+                tiles: <WorkspaceTile>[actionBarTile],
+              ),
+            },
+          );
+
+      tester.view.physicalSize = const Size(1280, 720);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.resetPhysicalSize);
+
+      await tester.pumpWidget(
+        UncontrolledProviderScope(
+          container: container,
+          child: MaterialApp(
+            theme: buildAppTheme(AppThemeMode.dark, AppAccent.teal),
+            home: Scaffold(
+              body: ModularWorkspaceScreen(
+                embeddedInPlayer: true,
+                layoutIdOverride: created.id,
+                onSwitchLayout: (targetId, {backSteps = 1}) {
+                  switchedTargets.add(targetId);
+                },
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pump(const Duration(milliseconds: 100));
+
+      expect(find.text('Deck A'), findsOneWidget);
+      expect(find.text('Deck B'), findsOneWidget);
+      expect(find.text('Queue'), findsOneWidget);
+
+      await tester.tap(find.text('Deck A'));
+      await tester.pump();
+      await tester.tap(find.text('Deck B'));
+      await tester.pump();
+      await tester.tap(find.text('Queue'));
+      await tester.pump();
+
+      expect(switchedTargets, <String>[
+        'saved:custom_a',
+        'saved:custom_b',
+        kQueueSubLayoutId,
+      ]);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'Layout editor renders player ambience backdrop for WorkspaceBgMode.theme',
+    (tester) async {
+      final db = AppDatabase(NativeDatabase.memory());
+      addTearDown(db.close);
+      final fakePlayer = FakePlayerService();
+      addTearDown(fakePlayer.dispose);
+
+      final container = ProviderContainer(
+        overrides: [
+          appDatabaseProvider.overrideWithValue(db),
+          playerServiceProvider.overrideWithValue(fakePlayer),
+        ],
+      );
+      addTearDown(container.dispose);
+
+      await tester.runAsync(() async {
+        container.read(workspaceLayoutProvider);
+        await container
+            .read(settingsProvider.notifier)
+            .setAmbienceStyle(AmbienceStyle.gradient);
+        await Future<void>.delayed(const Duration(milliseconds: 25));
+      });
+      final created = container
+          .read(workspaceLayoutProvider.notifier)
+          .createLayoutPreset(
+            name: 'Theme BG Test',
+            style: const WorkspaceStyleConfig(bgMode: WorkspaceBgMode.theme),
+            buckets: <WorkspaceAspectBucket, WorkspaceBucketLayout>{
+              WorkspaceAspectBucket.landscape: const WorkspaceBucketLayout(
+                preset: WorkspacePreset.custom,
+                tiles: <WorkspaceTile>[
+                  WorkspaceTile(
+                    id: 'art_1',
+                    type: WorkspaceModuleType.artwork,
+                    col: 0,
+                    row: 0,
+                    colSpan: 6,
+                    rowSpan: 6,
+                  ),
+                ],
+              ),
+              WorkspaceAspectBucket.portrait: const WorkspaceBucketLayout(
+                preset: WorkspacePreset.custom,
+                tiles: <WorkspaceTile>[
+                  WorkspaceTile(
+                    id: 'art_2',
+                    type: WorkspaceModuleType.artwork,
+                    col: 0,
+                    row: 0,
+                    colSpan: 6,
+                    rowSpan: 6,
+                  ),
+                ],
+              ),
+            },
+          );
+
+      tester.view.physicalSize = const Size(1280, 720);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.resetPhysicalSize);
+
+      await tester.pumpWidget(
+        UncontrolledProviderScope(
+          container: container,
+          child: MaterialApp(
+            theme: buildAppTheme(AppThemeMode.dark, AppAccent.teal),
+            home: Scaffold(
+              body: ModularWorkspaceScreen(
+                embeddedInPlayer: false,
+                editingPresetId: created.id,
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pump(const Duration(milliseconds: 150));
+
+      final backdropFinder = find.byType(AmbienceBackdrop);
+      expect(backdropFinder, findsOneWidget);
+      final backdrop = tester.widget<AmbienceBackdrop>(backdropFinder);
+      expect(backdrop.style, AmbienceStyle.gradient);
       expect(tester.takeException(), isNull);
     },
   );

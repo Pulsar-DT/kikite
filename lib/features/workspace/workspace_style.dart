@@ -1080,8 +1080,13 @@ class WorkspaceStyleBackdrop extends StatelessWidget {
     if (style.bgMode == WorkspaceBgMode.theme &&
         fallbackAmbienceStyle != null &&
         fallbackAmbienceStyle != AmbienceStyle.none) {
+      final effectiveFallback =
+          fallbackAmbienceStyle == AmbienceStyle.coverBlur &&
+              effectiveCover == null
+          ? AmbienceStyle.blur
+          : fallbackAmbienceStyle!;
       return AmbienceBackdrop(
-        style: fallbackAmbienceStyle!,
+        style: effectiveFallback,
         palette: effectivePalette,
         coverImageProvider: effectiveCover,
         blurSigma: style.effectiveBgBlur,
