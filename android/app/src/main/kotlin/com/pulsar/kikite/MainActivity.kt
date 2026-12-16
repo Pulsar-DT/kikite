@@ -17,9 +17,11 @@ import android.view.Display
 import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
 import androidx.core.view.WindowCompat
+import com.ryanheise.audioservice.AudioService
 import com.ryanheise.audioservice.AudioServiceActivity
 import com.ryanheise.audioservice.AudioServicePlugin
 import io.flutter.embedding.engine.FlutterEngine
+import io.flutter.embedding.engine.FlutterEngineCache
 import io.flutter.plugin.common.MethodChannel
 import java.lang.ref.WeakReference
 import java.util.Collections
@@ -33,6 +35,7 @@ class MainActivity : AudioServiceActivity() {
     private val deviceInfoChannel = "kikite/device_info"
     private val batteryChannel = "com.pulsar.kikite/battery"
     private val notificationsChannel = "com.pulsar.kikite/notifications"
+    private val androidLifecycleChannel = "com.pulsar.kikite/android_lifecycle"
     private val permissionsPrefsName = "kikite_permissions"
     private val prefPostNotificationsRequested = "post_notifications_requested"
     private val reqNearbyWifiDevices = 4102
@@ -58,6 +61,15 @@ class MainActivity : AudioServiceActivity() {
     )
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        // If a previous MainActivity was swiped away while playback was idle
+        // and its cached FlutterEngine somehow survived in detached state
+        // (e.g. SystemUI MediaBrowser kept AudioService alive), dispose that
+        // stale engine before attaching so we start with a clean surface and
+        // fresh LifecycleChannel instead of reattaching to a frozen engine.
+        if (detachedWhileIdle && !playbackActive && activeActivity?.get() == null) {
+            detachedWhileIdle = false
+            disposeCachedEngineAndIdleService()
+        }
         AudioServicePlugin.getFlutterEngine(this)
         super.onCreate(savedInstanceState)
         WindowCompat.setDecorFitsSystemWindows(window, false)
@@ -66,6 +78,40 @@ class MainActivity : AudioServiceActivity() {
             if (!isFinishing && !isDestroyed) {
                 requestNotificationPermissionOnLaunchIfNeeded()
             }
+        }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        // Guard against Flutter's LifecycleChannel staying stuck in INACTIVE /
+        // DETACHED when reattaching a fresh Activity to a surviving cached
+        // engine (e.g. reopened while background audio is playing).
+        window.decorView.post {
+            if (!isFinishing && !isDestroyed && hasWindowFocus()) {
+                activeEngine?.lifecycleChannel?.aWindowIsFocused()
+                activeEngine?.lifecycleChannel?.appIsResumed()
+            }
+        }
+    }
+
+    private fun disposeCachedEngineAndIdleService() {
+        try {
+            AudioServicePlugin.disposeFlutterEngine()
+        } catch (_: Throwable) {
+        }
+        try {
+            // Double-check cache removal in case disposeFlutterEngine returned early.
+            val engineId = AudioServicePlugin.getFlutterEngineId()
+            val cached = FlutterEngineCache.getInstance().get(engineId)
+            if (cached != null && activeActivity?.get() == null) {
+                FlutterEngineCache.getInstance().remove(engineId)
+                cached.destroy()
+            }
+        } catch (_: Throwable) {
+        }
+        try {
+            stopService(Intent(applicationContext, AudioService::class.java))
+        } catch (_: Throwable) {
         }
     }
 
@@ -200,6 +246,23 @@ class MainActivity : AudioServiceActivity() {
                 else -> result.notImplemented()
             }
         }
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, androidLifecycleChannel).setMethodCallHandler { call, result ->
+            when (call.method) {
+                "setPlaybackActive" -> {
+                    val playing = when (val args = call.arguments) {
+                        is Boolean -> args
+                        is Map<*, *> -> args["playing"] == true
+                        else -> false
+                    }
+                    playbackActive = playing
+                    if (playing) {
+                        detachedWhileIdle = false
+                    }
+                    result.success(null)
+                }
+                else -> result.notImplemented()
+            }
+        }
         storageFolderPlugin?.dispose()
         storageFolderPlugin = StorageFolderPlugin(this, flutterEngine.dartExecutor.binaryMessenger)
         visualizerPlugin?.dispose()
@@ -269,7 +332,12 @@ class MainActivity : AudioServiceActivity() {
         visualizerPlugin = null
         storageFolderPlugin?.dispose(clearChannelHandlers = isCurrentOwner)
         storageFolderPlugin = null
+        val shouldCleanIdleEngine = isCurrentOwner && !isChangingConfigurations && !playbackActive
         super.onDestroy()
+        if (shouldCleanIdleEngine) {
+            detachedWhileIdle = true
+            disposeCachedEngineAndIdleService()
+        }
     }
 
     @Deprecated("Deprecated in Java")
@@ -454,6 +522,12 @@ class MainActivity : AudioServiceActivity() {
 
     companion object {
         private var activeActivity: WeakReference<MainActivity>? = null
+
+        @Volatile
+        private var playbackActive: Boolean = false
+
+        @Volatile
+        private var detachedWhileIdle: Boolean = false
 
         private val dartReadyEngines: MutableSet<FlutterEngine> =
             Collections.synchronizedSet(Collections.newSetFromMap(WeakHashMap()))

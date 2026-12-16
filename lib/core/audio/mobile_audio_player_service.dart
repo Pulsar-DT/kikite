@@ -814,8 +814,14 @@ class KikiteMobileAudioHandler extends asvc.BaseAudioHandler
   Future<void> stop() async {
     _activeStartOffset = Duration.zero;
     resetIndexTracking();
-    await _player.stop();
-    await super.stop();
+    try {
+      await _player.stop().timeout(const Duration(seconds: 2));
+    } catch (_) {
+      // Never let a stalled ExoPlayer stop prevent AudioService teardown.
+    }
+    try {
+      await super.stop().timeout(const Duration(seconds: 2));
+    } catch (_) {}
   }
 
   @override
@@ -1078,13 +1084,17 @@ class MobileAudioPlayerService implements PlayerService {
     if (!Platform.isAndroid && !Platform.isIOS) return;
     _initAttempted = true;
     try {
-      final session = await AudioSession.instance;
-      await session.configure(
-        const AudioSessionConfiguration.music().copyWith(
-          avAudioSessionRouteSharingPolicy:
-              AVAudioSessionRouteSharingPolicy.longFormAudio,
-        ),
+      final session = await AudioSession.instance.timeout(
+        const Duration(seconds: 4),
       );
+      await session
+          .configure(
+            const AudioSessionConfiguration.music().copyWith(
+              avAudioSessionRouteSharingPolicy:
+                  AVAudioSessionRouteSharingPolicy.longFormAudio,
+            ),
+          )
+          .timeout(const Duration(seconds: 4));
       _sharedHandler = await asvc.AudioService.init(
         builder: KikiteMobileAudioHandler.new,
         config: const asvc.AudioServiceConfig(
@@ -1105,7 +1115,7 @@ class MobileAudioPlayerService implements PlayerService {
             'android.media.browse.SEARCH_SUPPORTED': true,
           },
         ),
-      );
+      ).timeout(const Duration(seconds: 5));
       _sharedHandler?.bindAudioSession(session);
       if (_pendingBrowseDelegate != null) {
         _sharedHandler?.setBrowseDelegate(_pendingBrowseDelegate);
@@ -1127,6 +1137,8 @@ class MobileAudioPlayerService implements PlayerService {
 
   static const MethodChannel _notificationsChannel =
       MethodChannel('com.pulsar.kikite/notifications');
+  static const MethodChannel _androidLifecycleChannel =
+      MethodChannel('com.pulsar.kikite/android_lifecycle');
   static Future<bool>? _notificationPermissionRequest;
   static bool _notificationPermissionChecked = false;
   static bool _notificationPermissionGranted = false;
@@ -2014,6 +2026,15 @@ class MobileAudioPlayerService implements PlayerService {
   }
 
   void _onPlayingChangedForVisualizer(bool playing) {
+    if (!kIsWeb && Platform.isAndroid) {
+      unawaited(
+        _androidLifecycleChannel
+            .invokeMethod<void>('setPlaybackActive', <String, Object>{
+              'playing': playing,
+            })
+            .catchError((_) {}),
+      );
+    }
     if (!_visualizerEnabled || _visualizerController.isClosed) return;
     final gen = _visualizerGeneration;
     if (!playing) {

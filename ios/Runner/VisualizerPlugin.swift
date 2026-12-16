@@ -393,6 +393,7 @@ final class VisualizerPlugin: NSObject, FlutterStreamHandler {
     var rawBandDb = [Double?](repeating: nil, count: Self.rawBandCount)
     var rawBandCrest = [Double](repeating: 0.0, count: Self.rawBandCount)
     var maxBandDb = -120.0
+    var sumBandDb = 0.0
     var activeBands = 0
 
     for b in 0..<Self.rawBandCount {
@@ -443,32 +444,34 @@ final class VisualizerPlugin: NSObject, FlutterStreamHandler {
       rawBandDb[b] = blendedDb
       rawBandCrest[b] = min(max((peakDb - rmsDb - 3.0) / 14.0, 0.0), 1.0)
       if blendedDb > maxBandDb { maxBandDb = blendedDb }
+      sumBandDb += blendedDb
       activeBands += 1
     }
 
     var bands = [Double](repeating: 0.0, count: Self.bandCount)
     if activeBands > 0 {
-      let refPeak = max(truePeakDb, maxBandDb)
+      let avgBandDb = sumBandDb / Double(activeBands)
+      let refPeak = maxBandDb
       if !envInitialized {
         envInitialized = true
-        envEmaRmsDb = trueRmsDb
-        envFloorDb = max(-55.0, trueRmsDb - 14.0)
-        envCeilDb = min(0.0, max(refPeak, trueRmsDb + 6.0))
+        envEmaRmsDb = avgBandDb
+        envFloorDb = max(-55.0, avgBandDb - 14.0)
+        envCeilDb = min(0.0, max(refPeak, avgBandDb + 6.0))
       }
-      let deltaDb = trueRmsDb - envEmaRmsDb
+      let deltaDb = avgBandDb - envEmaRmsDb
       let onset = min(max(deltaDb / 4.5, 0.0), 1.0)
       envEmaRmsDb += deltaDb * (deltaDb > 0.0 ? 0.28 : 0.14)
-      let targetFloor = max(-55.0, trueRmsDb - 11.0)
+      let targetFloor = max(-55.0, avgBandDb - 11.0)
       envFloorDb += (targetFloor - envFloorDb) * (targetFloor < envFloorDb ? 0.25 : 0.035)
-      let targetCeil = min(0.0, max(refPeak, trueRmsDb + 4.0))
+      let targetCeil = min(0.0, max(refPeak, avgBandDb + 4.0))
       envCeilDb += (targetCeil - envCeilDb) * (targetCeil > envCeilDb ? 0.45 : 0.025)
       if envCeilDb - envFloorDb < 10.0 {
         envFloorDb = max(-58.0, envCeilDb - 10.0)
       }
 
-      let ceilDb = max(-10.0, max(envCeilDb - 1.0, maxBandDb + 1.5))
-      let loudnessFactor = min(max((maxBandDb + 48.0) / 36.0, 0.0), 1.0)
-      let agcFloor = min(max(ceilDb - 26.0, -58.0), -26.0)
+      let ceilDb = max(-28.0, max(envCeilDb, maxBandDb + 0.5))
+      let loudnessFactor = min(max((maxBandDb + 50.0) / 36.0, 0.0), 1.0)
+      let agcFloor = min(max(ceilDb - 24.0, -62.0), -26.0)
       let floorDb = min(max(-68.0 + (agcFloor - (-68.0)) * (0.35 + 0.65 * loudnessFactor), -68.0), -26.0)
       let span = max(18.0, ceilDb - floorDb)
 

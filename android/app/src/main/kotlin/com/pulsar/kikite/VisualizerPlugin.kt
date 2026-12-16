@@ -600,6 +600,7 @@ class VisualizerPlugin(
         val rawBandDb = arrayOfNulls<Double>(RAW_BAND_COUNT)
         val rawBandCrest = DoubleArray(RAW_BAND_COUNT)
         var maxBandDb = -120.0
+        var sumBandDb = 0.0
         var activeBands = 0
         val maxBinDouble = (binCount - 1).toDouble()
 
@@ -664,6 +665,7 @@ class VisualizerPlugin(
             rawBandDb[b] = blendedDb
             rawBandCrest[b] = ((peakDb - rmsDb - 3.0) / 14.0).coerceIn(0.0, 1.0)
             if (blendedDb > maxBandDb) maxBandDb = blendedDb
+            sumBandDb += blendedDb
             activeBands++
         }
 
@@ -672,13 +674,15 @@ class VisualizerPlugin(
             return List(BAND_COUNT) { 0.0 }
         }
 
-        val sample = envelope.update(trueRmsDb, max(truePeakDb, maxBandDb), dtSec)
+        val avgBandDb = sumBandDb / activeBands
+        val sample = envelope.update(avgBandDb, maxBandDb, dtSec)
 
-        // Match Desktop's gentle AGC + fixed reference window so quiet intros
-        // stay calm while loud mastered tracks punch cleanly from 0 -> 1.
-        val ceilDb = max(-10.0, max(sample.ceilDb - 1.0, maxBandDb + 1.5))
-        val loudnessFactor = ((maxBandDb + 48.0) / 36.0).coerceIn(0.0, 1.0)
-        val agcFloor = (ceilDb - 26.0).coerceIn(-58.0, -26.0)
+        // Track the per-band ceiling (not full-band peak) so the loudest active
+        // band scales cleanly to the top of the visualizer tile across volumes,
+        // while keeping quiet intros calm below -28 dBFS.
+        val ceilDb = max(-28.0, max(sample.ceilDb, maxBandDb + 0.5))
+        val loudnessFactor = ((maxBandDb + 50.0) / 36.0).coerceIn(0.0, 1.0)
+        val agcFloor = (ceilDb - 24.0).coerceIn(-62.0, -26.0)
         val floorDb = (-68.0 + (agcFloor - (-68.0)) * (0.35 + 0.65 * loudnessFactor))
             .coerceIn(-68.0, -26.0)
         val span = max(18.0, ceilDb - floorDb)
