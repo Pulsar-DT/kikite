@@ -797,7 +797,7 @@ void main() {
     expect(find.text('Server admin'), findsOneWidget);
     expect(
       find.text(
-        'Overview, scan, users, keys, sonic, transcode & logs',
+        'Overview, scan, users, keys, transcode & logs',
       ),
       findsOneWidget,
     );
