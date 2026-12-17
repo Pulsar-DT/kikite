@@ -48,6 +48,8 @@ class _TaggingSettingsSectionState
   String? _loadedServerId;
   final Set<String> _busyQueueItems = <String>{};
   final Map<String, String> _selectedCandidates = <String, String>{};
+  final Map<String, bool> _expandedDiffItems = <String, bool>{};
+  final Set<String> _showUnchangedTagItems = <String>{};
 
   _LibraryTagFilter _filter = _LibraryTagFilter.songs;
   String _searchQuery = '';
@@ -540,47 +542,7 @@ class _TaggingSettingsSectionState
               const SizedBox(height: 8),
             ],
             if (activeCandidate != null)
-              Container(
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 10,
-                  vertical: 8,
-                ),
-                decoration: BoxDecoration(
-                  color: c.elevated.withValues(alpha: 0.55),
-                  borderRadius: BorderRadius.circular(AppTokens.radiusSm),
-                  border: Border.all(color: c.line.withValues(alpha: 0.7)),
-                ),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      [
-                        if (activeCandidate.album.isNotEmpty)
-                          activeCandidate.album,
-                        if (activeCandidate.artist.isNotEmpty)
-                          activeCandidate.artist,
-                        if (activeCandidate.year > 0) '${activeCandidate.year}',
-                      ].join(' · '),
-                      style: TextStyle(
-                        color: c.text,
-                        fontSize: 12.5,
-                        fontWeight: FontWeight.w500,
-                      ),
-                    ),
-                    const SizedBox(height: 2),
-                    Text(
-                      [
-                        '${activeCandidate.confidencePercent}% match',
-                        if (activeCandidate.dataSource.isNotEmpty)
-                          activeCandidate.dataSource,
-                        if (activeCandidate.trackCount > 0)
-                          '${activeCandidate.trackCount} tracks',
-                      ].join(' · '),
-                      style: TextStyle(color: c.dim, fontSize: 11.5),
-                    ),
-                  ],
-                ),
-              ),
+              _buildCandidatePreview(context, item, activeCandidate),
           ],
           const SizedBox(height: 10),
           Wrap(
@@ -619,6 +581,414 @@ class _TaggingSettingsSectionState
           ),
         ],
       ),
+    );
+  }
+
+  static List<({String field, String before, String after, bool changed})>
+  _computeTrackTagDiffs(TaggerTrackMatch match) {
+    final b = match.before;
+    final a = match.after;
+
+    String fmtNumPair(int val, int total) {
+      if (val <= 0 && total <= 0) return '';
+      if (total > 0) return '$val/$total';
+      return '$val';
+    }
+
+    String fmtYear(int y) => y > 0 ? '$y' : '';
+
+    String shortId(String id) =>
+        id.length > 13 ? '${id.substring(0, 8)}…${id.substring(id.length - 4)}' : id;
+
+    final entries = <(String, String, String)>[
+      ('Title', b.title.trim(), a.title.trim()),
+      ('Artist', b.artist.trim(), a.artist.trim()),
+      ('Album', b.album.trim(), a.album.trim()),
+      ('Album Artist', b.albumArtist.trim(), a.albumArtist.trim()),
+      ('Year', fmtYear(b.year), fmtYear(a.year)),
+      ('Track', fmtNumPair(b.track, b.trackTotal), fmtNumPair(a.track, a.trackTotal)),
+      ('Disc', fmtNumPair(b.disc, b.discTotal), fmtNumPair(a.disc, a.discTotal)),
+      ('Genre', b.genre.trim(), a.genre.trim()),
+      (
+        'MB Track ID',
+        shortId(b.mbRecordingId.trim()),
+        shortId(a.mbRecordingId.trim()),
+      ),
+      (
+        'MB Release ID',
+        shortId(b.mbReleaseId.trim()),
+        shortId(a.mbReleaseId.trim()),
+      ),
+    ];
+
+    return [
+      for (final (field, before, after) in entries)
+        if (before.isNotEmpty || after.isNotEmpty)
+          (
+            field: field,
+            before: before,
+            after: after,
+            changed: before != after,
+          ),
+    ];
+  }
+
+  Widget _buildCandidatePreview(
+    BuildContext context,
+    TaggerQueueItem item,
+    TaggerCandidate candidate,
+  ) {
+    final c = context.colors;
+    final tracks = candidate.tracks;
+    final trackDiffs = [
+      for (final t in tracks) _computeTrackTagDiffs(t),
+    ];
+    var totalChangedFields = 0;
+    var tracksWithChanges = 0;
+    for (var i = 0; i < tracks.length; i++) {
+      final changedCount = trackDiffs[i].where((d) => d.changed).length;
+      final pathChanged =
+          tracks[i].destPath.isNotEmpty &&
+          tracks[i].sourcePath.isNotEmpty &&
+          !tracks[i].sourcePath.endsWith(tracks[i].destPath);
+      if (changedCount > 0 || pathChanged) {
+        tracksWithChanges++;
+      }
+      totalChangedFields += changedCount;
+    }
+
+    final isExpanded =
+        _expandedDiffItems[item.id] ??
+        (item.status == 'pending_review' && tracks.isNotEmpty);
+    final showAllFields = _showUnchangedTagItems.contains(item.id);
+
+    final metaDetails = <String>[
+      '${candidate.confidencePercent}% match',
+      if (candidate.dataSource.isNotEmpty) candidate.dataSource,
+      if (candidate.trackCount > 0) '${candidate.trackCount} tracks',
+      if (candidate.country.isNotEmpty) candidate.country,
+      if (candidate.media.isNotEmpty) candidate.media,
+      if (candidate.label.isNotEmpty) candidate.label,
+    ];
+
+    return Container(
+      padding: const EdgeInsets.all(10),
+      decoration: BoxDecoration(
+        color: c.elevated.withValues(alpha: 0.55),
+        borderRadius: BorderRadius.circular(AppTokens.radiusSm),
+        border: Border.all(color: c.line.withValues(alpha: 0.7)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      [
+                        if (candidate.album.isNotEmpty) candidate.album,
+                        if (candidate.artist.isNotEmpty) candidate.artist,
+                        if (candidate.year > 0) '${candidate.year}',
+                      ].join(' · '),
+                      style: TextStyle(
+                        color: c.text,
+                        fontSize: 12.5,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                    const SizedBox(height: 2),
+                    Text(
+                      metaDetails.join(' · '),
+                      style: TextStyle(color: c.dim, fontSize: 11.5),
+                    ),
+                  ],
+                ),
+              ),
+              if (tracks.isNotEmpty) ...[
+                const SizedBox(width: 8),
+                _buildPill(
+                  label: totalChangedFields > 0
+                      ? '$totalChangedFields ${totalChangedFields == 1 ? 'change' : 'changes'} ($tracksWithChanges/${tracks.length})'
+                      : 'No tag changes',
+                  color: totalChangedFields > 0 ? c.accent : c.ok,
+                ),
+              ],
+            ],
+          ),
+          if (tracks.isNotEmpty) ...[
+            const SizedBox(height: 8),
+            Row(
+              children: [
+                InkWell(
+                  borderRadius: BorderRadius.circular(AppTokens.radiusSm),
+                  onTap: () => setState(() {
+                    _expandedDiffItems[item.id] = !isExpanded;
+                  }),
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 4,
+                      vertical: 2,
+                    ),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Icon(
+                          isExpanded
+                              ? LucideIcons.chevronDown
+                              : LucideIcons.chevronRight,
+                          size: 14,
+                          color: c.accent,
+                        ),
+                        const SizedBox(width: 4),
+                        Text(
+                          isExpanded
+                              ? 'Hide track changes (${tracks.length})'
+                              : 'Show track changes (${tracks.length})',
+                          style: TextStyle(
+                            color: c.accent,
+                            fontSize: 12,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+                const Spacer(),
+                if (isExpanded)
+                  InkWell(
+                    borderRadius: BorderRadius.circular(AppTokens.radiusSm),
+                    onTap: () => setState(() {
+                      if (showAllFields) {
+                        _showUnchangedTagItems.remove(item.id);
+                      } else {
+                        _showUnchangedTagItems.add(item.id);
+                      }
+                    }),
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 6,
+                        vertical: 2,
+                      ),
+                      child: Text(
+                        showAllFields ? 'Changes only' : 'Show all tags',
+                        style: TextStyle(
+                          color: c.dim,
+                          fontSize: 11.5,
+                          fontWeight: FontWeight.w500,
+                        ),
+                      ),
+                    ),
+                  ),
+              ],
+            ),
+            if (isExpanded) ...[
+              const SizedBox(height: 8),
+              Container(
+                constraints: const BoxConstraints(maxHeight: 360),
+                decoration: BoxDecoration(
+                  color: c.bg.withValues(alpha: 0.72),
+                  borderRadius: BorderRadius.circular(AppTokens.radiusSm),
+                  border: Border.all(color: c.line.withValues(alpha: 0.65)),
+                ),
+                child: ListView.separated(
+                  shrinkWrap: true,
+                  primary: false,
+                  padding: const EdgeInsets.all(8),
+                  itemCount: tracks.length,
+                  separatorBuilder: (_, _) => Divider(
+                    height: 12,
+                    color: c.line.withValues(alpha: 0.45),
+                  ),
+                  itemBuilder: (context, idx) => _buildTrackDiffEntry(
+                    context,
+                    tracks[idx],
+                    trackDiffs[idx],
+                    showAllFields: showAllFields,
+                  ),
+                ),
+              ),
+            ],
+          ],
+        ],
+      ),
+    );
+  }
+
+  Widget _buildTrackDiffEntry(
+    BuildContext context,
+    TaggerTrackMatch match,
+    List<({String field, String before, String after, bool changed})> diffs, {
+    required bool showAllFields,
+  }) {
+    final c = context.colors;
+    final changedDiffs = diffs.where((d) => d.changed).toList(growable: false);
+    final visibleDiffs = showAllFields ? diffs : changedDiffs;
+    final fileName = match.before.filename.isNotEmpty
+        ? match.before.filename
+        : match.sourcePath.split('/').last;
+    final trackNum = match.after.track > 0
+        ? match.after.track
+        : match.before.track;
+    final discNum = match.after.disc > 0 ? match.after.disc : match.before.disc;
+    final trackPrefix = discNum > 1 && trackNum > 0
+        ? 'D$discNum·${trackNum.toString().padLeft(2, '0')}'
+        : trackNum > 0
+        ? trackNum.toString().padLeft(2, '0')
+        : '—';
+    final displayTitle = match.after.title.isNotEmpty
+        ? match.after.title
+        : (match.before.title.isNotEmpty ? match.before.title : fileName);
+    final trackMatchPct = ((1.0 - match.distance) * 100).round().clamp(0, 100);
+    final showMove =
+        match.destPath.isNotEmpty &&
+        match.sourcePath.isNotEmpty &&
+        !match.sourcePath.endsWith(match.destPath);
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Row(
+          children: [
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1.5),
+              decoration: BoxDecoration(
+                color: c.elevated,
+                borderRadius: BorderRadius.circular(4),
+              ),
+              child: Text(
+                trackPrefix,
+                style: TextStyle(
+                  color: c.dim,
+                  fontSize: 11,
+                  fontWeight: FontWeight.w600,
+                  fontFeatures: const [FontFeature.tabularFigures()],
+                ),
+              ),
+            ),
+            const SizedBox(width: 8),
+            Expanded(
+              child: Text(
+                displayTitle,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  color: c.text,
+                  fontSize: 12.5,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+            ),
+            const SizedBox(width: 6),
+            Text(
+              changedDiffs.isEmpty
+                  ? 'Unchanged · $trackMatchPct%'
+                  : '${changedDiffs.length} ${changedDiffs.length == 1 ? 'tag' : 'tags'} · $trackMatchPct%',
+              style: TextStyle(
+                color: changedDiffs.isEmpty ? c.dim : c.warn,
+                fontSize: 11,
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+          ],
+        ),
+        if (fileName.isNotEmpty) ...[
+          const SizedBox(height: 2),
+          Text(
+            showMove ? '$fileName → ${match.destPath}' : fileName,
+            maxLines: 2,
+            overflow: TextOverflow.ellipsis,
+            style: TextStyle(
+              color: showMove ? c.accent.withValues(alpha: 0.9) : c.faint,
+              fontSize: 11,
+              fontFamily: 'monospace',
+            ),
+          ),
+        ],
+        if (visibleDiffs.isNotEmpty) ...[
+          const SizedBox(height: 6),
+          for (final d in visibleDiffs)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 3),
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  SizedBox(
+                    width: 92,
+                    child: Text(
+                      d.field,
+                      style: TextStyle(
+                        color: d.changed ? c.dim : c.faint,
+                        fontSize: 11,
+                        fontWeight: d.changed
+                            ? FontWeight.w600
+                            : FontWeight.w400,
+                      ),
+                    ),
+                  ),
+                  Expanded(
+                    child: d.changed
+                        ? Text.rich(
+                            TextSpan(
+                              children: [
+                                TextSpan(
+                                  text: d.before.isEmpty
+                                      ? '(empty)'
+                                      : d.before,
+                                  style: TextStyle(
+                                    color: d.before.isEmpty
+                                        ? c.faint
+                                        : c.err.withValues(alpha: 0.88),
+                                    fontSize: 11.5,
+                                    decoration: d.before.isEmpty
+                                        ? null
+                                        : TextDecoration.lineThrough,
+                                    decorationColor: c.err.withValues(
+                                      alpha: 0.7,
+                                    ),
+                                  ),
+                                ),
+                                TextSpan(
+                                  text: '  →  ',
+                                  style: TextStyle(
+                                    color: c.faint,
+                                    fontSize: 11,
+                                  ),
+                                ),
+                                TextSpan(
+                                  text: d.after.isEmpty ? '(clear)' : d.after,
+                                  style: TextStyle(
+                                    color: d.after.isEmpty ? c.warn : c.ok,
+                                    fontSize: 11.5,
+                                    fontWeight: FontWeight.w600,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          )
+                        : Text(
+                            d.after,
+                            style: TextStyle(
+                              color: c.dim,
+                              fontSize: 11.5,
+                            ),
+                          ),
+                  ),
+                ],
+              ),
+            ),
+        ] else if (changedDiffs.isEmpty) ...[
+          const SizedBox(height: 4),
+          Text(
+            'All existing tags already match this release.',
+            style: TextStyle(color: c.faint, fontSize: 11),
+          ),
+        ],
+      ],
     );
   }
 

@@ -9,6 +9,7 @@ import '../../../app/providers.dart';
 import '../../../core/api/subsonic_models.dart';
 import '../../../core/audio/equalizer.dart';
 import '../../../core/audio/playback_controller.dart';
+import '../../../core/audio/playback_quality.dart';
 import '../../../core/audio/queue_engine.dart';
 import '../../../core/theme/haptics.dart';
 import '../../../core/theme/tokens.dart';
@@ -105,30 +106,76 @@ class WorkspaceTileColors {
   }
 }
 
+/// Resolves the active playback codec, bitrate (kbps), and transcoding state
+/// for [track] + [pb]. When transcoding is active, prefers the transcoded
+/// format and live measured bitrate (falling back to the transcoding profile's
+/// target bitrate) instead of the original source file's codec/bitrate.
+({String codec, int bitrate, bool isTranscoding}) resolveEffectiveAudioSpecs(
+  Track? track,
+  PlaybackState pb, {
+  String fallbackCodec = '',
+}) {
+  final eq = pb.effectiveQuality;
+  final reqFmt = eq?.requestFormat?.trim().toLowerCase() ?? '';
+  final isTranscoding =
+      eq != null &&
+      eq.source == PlaybackSource.stream &&
+      reqFmt.isNotEmpty &&
+      reqFmt != 'raw';
+
+  final sourceCodec = track?.suffix.trim().toUpperCase() ?? '';
+  final eqFmtRaw = eq?.effectiveFormat.trim() ?? '';
+  final eqFmt = eqFmtRaw.toLowerCase() == 'raw' ? '' : eqFmtRaw.toUpperCase();
+
+  final String codec;
+  if (isTranscoding) {
+    codec = eqFmt.isNotEmpty ? eqFmt : reqFmt.toUpperCase();
+  } else if (sourceCodec.isNotEmpty) {
+    codec = sourceCodec;
+  } else if (eqFmt.isNotEmpty) {
+    codec = eqFmt;
+  } else {
+    codec = fallbackCodec;
+  }
+
+  final measured =
+      pb.measuredAudioBitrate != null && pb.measuredAudioBitrate! > 0
+      ? pb.measuredAudioBitrate!.round()
+      : 0;
+  final int bitrate;
+  if (isTranscoding) {
+    bitrate = measured > 0
+        ? measured
+        : (eq.effectiveBitrate > 0
+              ? eq.effectiveBitrate
+              : (eq.requestMaxBitRate ?? 0));
+  } else {
+    bitrate = measured > 0
+        ? measured
+        : (track != null && track.bitRate > 0
+              ? track.bitRate
+              : (eq?.effectiveBitrate ?? 0));
+  }
+
+  return (codec: codec, bitrate: bitrate, isTranscoding: isTranscoding);
+}
+
 /// Formats a compact single-line metadata summary like
-/// `2004 · FLAC · 1055 kbps · 31.8 MB` for `trackInfo` and `audioSpecs`.
+/// `2004 · FLAC · 1055 kbps · 31.8 MB` (or `2004 · OPUS · 192 kbps` when
+/// transcoding) for `trackInfo` and `audioSpecs`.
 String formatInlineAudioSpecs(Track? track, PlaybackState pb) {
+  final eff = resolveEffectiveAudioSpecs(track, pb);
   final parts = <String>[];
   if (track != null && track.year > 0) {
     parts.add('${track.year}');
   }
-  final codec = (track != null && track.suffix.isNotEmpty
-          ? track.suffix
-          : pb.effectiveQuality?.effectiveFormat ?? '')
-      .trim()
-      .toUpperCase();
-  if (codec.isNotEmpty) {
-    parts.add(codec);
+  if (eff.codec.isNotEmpty) {
+    parts.add(eff.codec);
   }
-  final bitrate = track != null && track.bitRate > 0
-      ? track.bitRate
-      : (pb.measuredAudioBitrate != null && pb.measuredAudioBitrate! > 0
-            ? pb.measuredAudioBitrate!.round()
-            : pb.effectiveQuality?.effectiveBitrate ?? 0);
-  if (bitrate > 0) {
-    parts.add('$bitrate kbps');
+  if (eff.bitrate > 0) {
+    parts.add('${eff.bitrate} kbps');
   }
-  if (track != null && track.size > 0) {
+  if (!eff.isTranscoding && track != null && track.size > 0) {
     parts.add('${(track.size / (1024 * 1024)).toStringAsFixed(1)} MB');
   }
   if (parts.isEmpty) {
@@ -137,22 +184,14 @@ String formatInlineAudioSpecs(Track? track, PlaybackState pb) {
   return parts.join(' · ');
 }
 
-/// Formats a compact Hi-Res / codec badge string like `FLAC · 1055 kbps`.
+/// Formats a compact Hi-Res / codec badge string like `FLAC · 1055 kbps`
+/// (or `OPUS · 192 kbps` when transcoding).
 String formatBadgeAudioSpecs(Track? track, PlaybackState pb) {
-  final codec = (track != null && track.suffix.isNotEmpty
-          ? track.suffix
-          : pb.effectiveQuality?.effectiveFormat ?? 'AUDIO')
-      .trim()
-      .toUpperCase();
-  final bitrate = track != null && track.bitRate > 0
-      ? track.bitRate
-      : (pb.measuredAudioBitrate != null && pb.measuredAudioBitrate! > 0
-            ? pb.measuredAudioBitrate!.round()
-            : pb.effectiveQuality?.effectiveBitrate ?? 0);
-  if (bitrate > 0) {
-    return '$codec · $bitrate kbps';
+  final eff = resolveEffectiveAudioSpecs(track, pb, fallbackCodec: 'AUDIO');
+  if (eff.bitrate > 0) {
+    return '${eff.codec} · ${eff.bitrate} kbps';
   }
-  return codec;
+  return eff.codec;
 }
 
 /// Formats `m:ss` (or `-m:ss` when [negative] is true).

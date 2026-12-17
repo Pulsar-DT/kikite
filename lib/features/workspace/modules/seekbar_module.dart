@@ -10,6 +10,31 @@ import '../../../core/theme/tokens.dart';
 import '../workspace_layout.dart';
 import 'workspace_tile_colors.dart';
 
+/// A [RoundedRectSliderTrackShape] that spans the full horizontal width of its
+/// parent without default overlay/thumb inset, so the progress track aligns
+/// flush with timestamps placed above or below it.
+class EdgeToEdgeSliderTrackShape extends RoundedRectSliderTrackShape {
+  const EdgeToEdgeSliderTrackShape();
+
+  @override
+  Rect getPreferredRect({
+    required RenderBox parentBox,
+    Offset offset = Offset.zero,
+    required SliderThemeData sliderTheme,
+    bool isEnabled = false,
+    bool isDiscrete = false,
+  }) {
+    final trackHeight = sliderTheme.trackHeight ?? 2.0;
+    final trackTop = offset.dy + (parentBox.size.height - trackHeight) / 2;
+    return Rect.fromLTWH(
+      offset.dx,
+      trackTop,
+      parentBox.size.width,
+      trackHeight,
+    );
+  }
+}
+
 /// Standalone atomic Seekbar module supporting `slider`, `thick_pill`,
 /// `waveform`, and `minimal_line` styles with configurable timestamp placement
 /// (`below`, `inline`, `above`, `hidden`) and remaining-time display.
@@ -200,18 +225,21 @@ class _WorkspaceSeekbarModuleState
                 child: SliderTheme(
                   data: SliderTheme.of(context).copyWith(
                     trackHeight: trackH,
+                    trackShape: const EdgeToEdgeSliderTrackShape(),
                     thumbShape: RoundSliderThumbShape(
                       enabledThumbRadius: thumbR,
                     ),
                     overlayShape: RoundSliderOverlayShape(
                       overlayRadius: overlayR,
                     ),
+                    padding: EdgeInsets.zero,
                     activeTrackColor: accent,
                     secondaryActiveTrackColor: bufferedColor,
                     inactiveTrackColor: inactive,
                     thumbColor: accent,
                   ),
                   child: Slider(
+                    padding: EdgeInsets.zero,
                     value: posMs,
                     secondaryTrackValue: bufMs > posMs ? bufMs : null,
                     min: 0,

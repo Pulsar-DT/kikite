@@ -4085,13 +4085,16 @@ class _TransportModuleState extends ConsumerState<_TransportModule> {
           ],
         );
 
-        Widget buildSeekSlider() => SliderTheme(
+        Widget buildSeekSlider({bool edgeToEdge = false}) => SliderTheme(
           data: SliderTheme.of(context).copyWith(
             trackHeight: seekTrackH,
+            trackShape: edgeToEdge ? const EdgeToEdgeSliderTrackShape() : null,
             thumbShape: RoundSliderThumbShape(enabledThumbRadius: seekThumbR),
             overlayShape: RoundSliderOverlayShape(overlayRadius: seekOverlayR),
+            padding: edgeToEdge ? EdgeInsets.zero : null,
           ),
           child: Slider(
+            padding: edgeToEdge ? EdgeInsets.zero : null,
             value: posMs,
             min: 0,
             max: durationMs,
@@ -4127,7 +4130,10 @@ class _TransportModuleState extends ConsumerState<_TransportModule> {
             return Column(
               mainAxisSize: MainAxisSize.min,
               children: [
-                SizedBox(height: seekRowH * 0.72, child: buildSeekSlider()),
+                SizedBox(
+                  height: seekRowH * 0.72,
+                  child: buildSeekSlider(edgeToEdge: true),
+                ),
                 Row(
                   mainAxisAlignment: MainAxisAlignment.spaceBetween,
                   children: [leftTs, rightTs],
@@ -4137,7 +4143,10 @@ class _TransportModuleState extends ConsumerState<_TransportModule> {
           }
 
           if (effectiveTsPos == 'hidden') {
-            return SizedBox(height: seekRowH * 0.78, child: buildSeekSlider());
+            return SizedBox(
+              height: seekRowH * 0.78,
+              child: buildSeekSlider(edgeToEdge: true),
+            );
           }
 
           return SizedBox(
@@ -4896,20 +4905,23 @@ class _AudioSpecsModule extends ConsumerWidget {
     );
     final track = pbFull.currentTrack;
 
-    final codec = (track?.suffix.isNotEmpty == true
+    final effSpecs = resolveEffectiveAudioSpecs(
+      track,
+      pbFull,
+      fallbackCodec: '—',
+    );
+    final sourceCodec = (track?.suffix.isNotEmpty == true
             ? track!.suffix
-            : pbFull.effectiveQuality?.effectiveFormat ?? '—')
+            : '—')
         .toUpperCase();
+    final codec = effSpecs.codec;
     final srcBitrate = track != null && track.bitRate > 0
         ? '${track.bitRate} kbps'
         : '—';
-    final streamBitrate = pbFull.measuredAudioBitrate != null &&
-            pbFull.measuredAudioBitrate! > 0
-        ? '${pbFull.measuredAudioBitrate!.round()} kbps'
-        : pbFull.effectiveQuality != null &&
-              pbFull.effectiveQuality!.effectiveBitrate > 0
-        ? '${pbFull.effectiveQuality!.effectiveBitrate} kbps'
+    final streamBitrate = effSpecs.bitrate > 0
+        ? '${effSpecs.bitrate} kbps'
         : pbFull.qualityChipLabel;
+    final pillBitrate = effSpecs.bitrate > 0 ? '${effSpecs.bitrate} kbps' : srcBitrate;
     final rgTrack = track?.replayGain.trackGain;
     final rgSummary = rgTrack != null
         ? '${settings.replayGainMode.label} (${rgTrack >= 0 ? '+' : ''}${rgTrack.toStringAsFixed(1)} dB)'
@@ -5013,7 +5025,7 @@ class _AudioSpecsModule extends ConsumerWidget {
                 children: [
                   _SpecPill(label: codec, highlight: true),
                   const SizedBox(width: 6),
-                  _SpecPill(label: srcBitrate),
+                  _SpecPill(label: pillBitrate),
                   const SizedBox(width: 6),
                   _SpecPill(label: pbFull.qualityChipLabel),
                   const SizedBox(width: 6),
@@ -5025,7 +5037,12 @@ class _AudioSpecsModule extends ConsumerWidget {
         }
 
         final rows = <(String, String)>[
-          ('Codec / Format', codec),
+          (
+            'Codec / Format',
+            effSpecs.isTranscoding && sourceCodec != '—' && sourceCodec != codec
+                ? '$codec ($sourceCodec)'
+                : codec,
+          ),
           ('Source Bitrate', srcBitrate),
           ('Stream Output', streamBitrate),
           ('Quality Preset', settings.audioQuality.label),
