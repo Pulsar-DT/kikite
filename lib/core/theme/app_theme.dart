@@ -17,7 +17,7 @@ ThemeData buildAppTheme(
 }) {
   if (overrideColors != null ||
       overrideColorScheme != null ||
-      mode == AppThemeMode.materialYou) {
+      mode.isMaterialYou) {
     return _buildAppThemeUncached(
       mode,
       accent,
@@ -37,11 +37,14 @@ ThemeData _buildAppThemeUncached(
   AppColors? overrideColors,
   ColorScheme? overrideColorScheme,
 }) {
-  final c =
+  final baseColors =
       overrideColors ??
       (overrideColorScheme != null
           ? AppColors.fromColorScheme(overrideColorScheme)
           : AppColors.from(mode, accent));
+  final c = mode == AppThemeMode.materialYouAmoled
+      ? baseColors.toAmoled()
+      : baseColors;
   final brightness = c.isLight ? Brightness.light : Brightness.dark;
 
   final seeded =

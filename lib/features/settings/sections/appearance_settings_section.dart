@@ -18,7 +18,7 @@ class AppearanceSettingsSection extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final c = context.colors;
     final settings = ref.watch(settingsProvider);
-    final systemPalette = settings.themeMode == AppThemeMode.materialYou
+    final systemPalette = settings.themeMode.isMaterialYou
         ? ref.watch(systemMaterialThemeProvider)
         : null;
 
@@ -26,10 +26,10 @@ class AppearanceSettingsSection extends ConsumerWidget {
       children: [
         SettingsControlRow(
           title: 'Theme',
-          subtitle: settings.themeMode == AppThemeMode.materialYou
+          subtitle: settings.themeMode.isMaterialYou
               ? (systemPalette != null
-                    ? '${AppThemeMode.materialYou.subtitle!} · Active: ${systemPalette.sourceLabel}'
-                    : AppThemeMode.materialYou.subtitle!)
+                    ? '${settings.themeMode.subtitle!} · Active: ${systemPalette.sourceLabel}'
+                    : settings.themeMode.subtitle!)
               : 'Choose the base surface palette across Kikite',
           alwaysStacked: true,
           control: Wrap(
@@ -42,7 +42,10 @@ class AppearanceSettingsSection extends ConsumerWidget {
                     final preview =
                         m == AppThemeMode.materialYou && systemPalette != null
                         ? systemPalette.colors
-                        : AppColors.from(m, settings.accent);
+                        : (m == AppThemeMode.materialYouAmoled &&
+                                  systemPalette != null
+                              ? systemPalette.colors.toAmoled()
+                              : AppColors.from(m, settings.accent));
                     final selected = settings.themeMode == m;
                     final chip = InkWell(
                       borderRadius: BorderRadius.circular(AppTokens.radiusMd),
@@ -117,7 +120,7 @@ class AppearanceSettingsSection extends ConsumerWidget {
         ),
         SettingsControlRow(
           title: 'Accent color',
-          subtitle: settings.themeMode == AppThemeMode.materialYou
+          subtitle: settings.themeMode.isMaterialYou
               ? 'Fallback seed color when the OS does not expose a dynamic accent'
               : 'Highlight color for active controls, indicators, and focus states',
           alwaysStacked: true,

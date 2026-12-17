@@ -18,6 +18,14 @@ import '../../shares/shares_sheet.dart';
 import '../../upload/upload_sheet.dart';
 import '../settings_widgets.dart';
 
+/// Opens the Onzoku personal API keys management dialog.
+Future<void> showPersonalApiKeysDialog(BuildContext context) {
+  return showDialog<void>(
+    context: context,
+    builder: (_) => const _PersonalApiKeysDialog(),
+  );
+}
+
 class ServerSettingsSection extends ConsumerStatefulWidget {
   const ServerSettingsSection({super.key});
 

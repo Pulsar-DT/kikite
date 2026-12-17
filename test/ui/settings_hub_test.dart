@@ -49,7 +49,7 @@ void main() {
 
   group('Mobile Category Hub (< 840px)', () {
     testWidgets(
-      'shows 1-click Server admin for admins and pushes category sub-pages',
+      'shows top Onzoku Manager switch for Onzoku servers, keeps base Settings clean, and pushes sub-pages',
       (tester) async {
         const adminSrv = ServerConfig(
           id: 'srv-admin',
@@ -70,14 +70,25 @@ void main() {
           server: adminSrv,
         );
 
-        // 1-click Server admin row is visible right on the base page.
+        // Top Onzoku Manager switch + Server admin row are visible on the base page.
+        expect(
+          find.byKey(const Key('settings-hub-onzoku-manager')),
+          findsOneWidget,
+        );
+        expect(find.text('Onzoku Manager'), findsOneWidget);
         expect(
           find.byKey(const Key('settings-hub-server-admin')),
           findsOneWidget,
         );
         expect(find.text('Server admin'), findsOneWidget);
 
-        // Category hub rows are visible.
+        // Onzoku-only categories are NOT cluttering base Settings.
+        expect(find.text('Tagging'), findsNothing);
+        expect(find.text('Sonic'), findsNothing);
+        expect(find.text('Lyrics'), findsNothing);
+        expect(find.text('Integrations'), findsNothing);
+
+        // Pure OpenSubsonic/client category hub rows are visible.
         expect(find.text('Server & Account'), findsOneWidget);
         expect(find.text('Appearance'), findsOneWidget);
         expect(
@@ -86,9 +97,22 @@ void main() {
         );
         expect(find.text('Player Layouts'), findsOneWidget);
         expect(find.text('Playback & Audio'), findsOneWidget);
-        expect(find.text('Discord'), findsOneWidget);
         expect(find.text('Advanced'), findsOneWidget);
         expect(find.text('About & Updates'), findsOneWidget);
+
+        // Tapping Onzoku Manager switches to the dedicated non-OpenSubsonic view (no Server admin inside).
+        await tester.tap(find.byKey(const Key('settings-hub-onzoku-manager')));
+        await tester.pumpAndSettle();
+        expect(find.byKey(const Key('onzoku-manager-mobile-hub')), findsOneWidget);
+        expect(find.text('Server admin'), findsNothing);
+        expect(find.text('Tagging & Beets'), findsOneWidget);
+        expect(find.text('Sonic Analysis'), findsOneWidget);
+        expect(find.text('Uploads & Ingest'), findsOneWidget);
+
+        // Back button returns cleanly to Settings.
+        await tester.tap(find.byTooltip('Back to Kikite'));
+        await tester.pumpAndSettle();
+        expect(find.text('Server & Account'), findsOneWidget);
 
         // Tapping Appearance pushes its dedicated sub-page without Player layouts.
         await tester.tap(find.text('Appearance'));
@@ -102,7 +126,6 @@ void main() {
         await tester.tap(find.byTooltip('Back'));
         await tester.pumpAndSettle();
         expect(find.text('Server & Account'), findsOneWidget);
-        expect(find.text('Server admin'), findsOneWidget);
 
         // Tapping Player Layouts pushes its dedicated top-level sub-page.
         await tester.tap(
@@ -119,32 +142,66 @@ void main() {
       },
     );
 
-    testWidgets('hides 1-click Server admin for non-admin users', (
+    testWidgets('hides Onzoku Manager for non-Onzoku OpenSubsonic servers', (
       tester,
     ) async {
-      const userSrv = ServerConfig(
-        id: 'srv-user',
-        name: 'Onzoku',
-        baseUrl: 'http://localhost:4500',
+      const navidromeSrv = ServerConfig(
+        id: 'srv-navi',
+        name: 'Navidrome',
+        baseUrl: 'http://localhost:4533',
         authMode: AuthMode.token,
         username: 'listener',
         credential: 'pw',
         isActive: true,
-        isAdmin: false,
-        serverType: 'Onzoku',
-        serverVersion: '1.0',
+        isAdmin: true,
+        serverType: 'Navidrome',
+        serverVersion: '0.54',
       );
 
       await pumpSettingsScreen(
         tester,
         size: const Size(390, 844),
-        server: userSrv,
+        server: navidromeSrv,
       );
 
-      expect(find.byKey(const Key('settings-hub-server-admin')), findsNothing);
-      expect(find.text('Server admin'), findsNothing);
+      expect(
+        find.byKey(const Key('settings-hub-onzoku-manager')),
+        findsNothing,
+      );
+      expect(find.text('Onzoku Manager'), findsNothing);
       expect(find.text('Server & Account'), findsOneWidget);
     });
+
+    testWidgets(
+      'hides Server admin in Settings for non-admin Onzoku users while keeping Onzoku Manager',
+      (tester) async {
+        const userSrv = ServerConfig(
+          id: 'srv-user',
+          name: 'Onzoku',
+          baseUrl: 'http://localhost:4500',
+          authMode: AuthMode.token,
+          username: 'listener',
+          credential: 'pw',
+          isActive: true,
+          isAdmin: false,
+          serverType: 'Onzoku',
+          serverVersion: '1.0',
+        );
+
+        await pumpSettingsScreen(
+          tester,
+          size: const Size(390, 844),
+          server: userSrv,
+        );
+
+        expect(
+          find.byKey(const Key('settings-hub-onzoku-manager')),
+          findsOneWidget,
+        );
+        expect(find.byKey(const Key('settings-hub-server-admin')), findsNothing);
+        expect(find.text('Server admin'), findsNothing);
+      },
+    );
   });
 
   group('Row-level search', () {
@@ -181,7 +238,7 @@ void main() {
 
   group('Desktop Two-Pane Rail (>= 840px)', () {
     testWidgets(
-      'switches categories in right pane, shows 1-click Server admin in rail, and searches rows',
+      'switches categories in right pane, shows top Onzoku Manager button in rail, and searches rows',
       (tester) async {
         const adminSrv = ServerConfig(
           id: 'srv-admin',
@@ -208,7 +265,14 @@ void main() {
           findsOneWidget,
         );
 
-        // Server admin is shown in the left rail.
+        // Onzoku Manager switch and Server admin are shown in the left rail.
+        expect(
+          find.descendant(
+            of: find.byKey(const Key('settings-desktop-rail')),
+            matching: find.byKey(const Key('settings-rail-onzoku-manager')),
+          ),
+          findsOneWidget,
+        );
         expect(
           find.descendant(
             of: find.byKey(const Key('settings-desktop-rail')),

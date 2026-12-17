@@ -18,6 +18,7 @@ import '../features/home/home_screen.dart';
 import '../features/library/library_screen.dart';
 import '../features/logs/app_logs_screen.dart';
 import '../features/lyrics/lyrics_editor_screen.dart';
+import '../features/onzoku/onzoku_manager_screen.dart';
 import '../features/search/search_screen.dart';
 import '../features/sessions/guest_join_dialog.dart';
 import '../features/settings/player_layouts_settings_screen.dart';
@@ -465,6 +466,13 @@ final routerProvider = Provider<GoRouter>((ref) {
         parentNavigatorKey: rootNavigatorKey,
         path: '/logs',
         builder: (_, _) => const AppLogsScreen(),
+      ),
+      GoRoute(
+        parentNavigatorKey: rootNavigatorKey,
+        path: '/onzoku',
+        builder: (_, state) => OnzokuManagerScreen(
+          initialTab: state.uri.queryParameters['tab'],
+        ),
       ),
       GoRoute(
         parentNavigatorKey: rootNavigatorKey,

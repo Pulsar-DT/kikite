@@ -11,7 +11,7 @@ import 'package:path/path.dart' as p;
 void main() {
   group('AppThemeMode.materialYou serialization & tokens', () {
     test('serializes and deserializes material_you with safe fallback', () {
-      expect(AppThemeMode.values.length, 9);
+      expect(AppThemeMode.values.length, 10);
       expect(AppThemeMode.materialYou.id, 'material_you');
       expect(AppThemeMode.materialYou.label, 'Material You');
       expect(AppThemeMode.materialYou.subtitle, isNotNull);
@@ -98,6 +98,35 @@ void main() {
       expect(ext.accent, customColors.accent);
       expect(ext.bg, customColors.bg);
       expect(liveTheme.brightness, Brightness.dark);
+    });
+
+    test('AppThemeMode.materialYouAmoled preserves dynamic accent on true-black AMOLED surfaces', () {
+      expect(AppThemeMode.materialYouAmoled.id, 'material_you_amoled');
+      expect(AppThemeMode.materialYouAmoled.label, 'Material You AMOLED');
+      expect(AppThemeMode.materialYouAmoled.isMaterialYou, isTrue);
+      expect(
+        AppThemeMode.fromId('material_you_amoled'),
+        AppThemeMode.materialYouAmoled,
+      );
+
+      final customScheme = ColorScheme.fromSeed(
+        seedColor: const Color(0xFFE06C75),
+        brightness: Brightness.dark,
+      );
+      final customColors = AppColors.fromColorScheme(customScheme);
+      final liveAmoledTheme = buildAppTheme(
+        AppThemeMode.materialYouAmoled,
+        AppAccent.teal,
+        overrideColors: customColors,
+        overrideColorScheme: customScheme,
+      );
+      final ext = liveAmoledTheme.extension<AppColors>()!;
+      expect(ext.bg, const Color(0xFF000000));
+      expect(ext.shellSurface, const Color(0xFF000000));
+      expect(ext.accent, customColors.accent);
+      expect(ext.isLight, isFalse);
+      expect(liveAmoledTheme.brightness, Brightness.dark);
+      expect(liveAmoledTheme.scaffoldBackgroundColor, const Color(0xFF000000));
     });
   });
 

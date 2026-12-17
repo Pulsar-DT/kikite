@@ -16,51 +16,24 @@ import '../../core/theme/tokens.dart';
 import '../../core/theme/widgets.dart';
 import '../../core/updates/update_checker.dart' hide compareSemver;
 import '../downloads/downloads_screen.dart';
+import '../onzoku/onzoku_manager_screen.dart';
 import '../workspace/workspace_layout.dart';
 import 'sections/about_settings_section.dart';
 import 'sections/advanced_settings_section.dart';
 import 'sections/appearance_settings_section.dart';
 import 'sections/discord_settings_section.dart';
 import 'sections/downloads_settings_section.dart';
-import 'sections/integrations_settings_section.dart';
-import 'sections/lyrics_settings_section.dart';
 import 'sections/playback_settings_section.dart';
 import 'sections/player_layouts_settings_section.dart';
 import 'sections/server_settings_section.dart';
-import 'sections/sonic_settings_section.dart';
-import 'sections/tagging_settings_section.dart';
 import 'settings_widgets.dart';
 
 enum _SettingsCategory {
   server(
     label: 'Server & Account',
     description:
-        'Manage connected servers, account, library scans, uploads, shares, and admin tools.',
+        'Manage connected servers, account, library scans, and shares.',
     icon: LucideIcons.server,
-  ),
-  tagging(
-    label: 'Tagging',
-    description:
-        'Upload music, review the Beets tagging queue, and edit tags on existing songs, albums, and artists.',
-    icon: LucideIcons.tags,
-  ),
-  lyrics(
-    label: 'Lyrics',
-    description:
-        'Lyrics provider sources, priority ranking, track trace, and synced lyrics editor.',
-    icon: LucideIcons.micVocal,
-  ),
-  sonic(
-    label: 'Sonic',
-    description:
-        'Audio analysis stats, mood/BPM coverage, and library analysis.',
-    icon: LucideIcons.audioWaveform,
-  ),
-  integrations(
-    label: 'Integrations',
-    description:
-        'ListenBrainz scrobbling & feedback sync, and MusicBrainz metadata enrichment.',
-    icon: LucideIcons.plug,
   ),
   appearance(
     label: 'Appearance',
@@ -87,8 +60,7 @@ enum _SettingsCategory {
   ),
   discord(
     label: 'Discord',
-    description:
-        'Server-side Discord Presence and desktop local IPC Rich Presence.',
+    description: 'Desktop local IPC Rich Presence.',
     icon: LucideIcons.radio,
   ),
   advanced(
@@ -173,18 +145,30 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
 
   List<_SettingsCategory> _availableCategories(ServerConfig? srv) => [
     _SettingsCategory.server,
-    if (srv?.isOnzoku == true) _SettingsCategory.tagging,
-    if (srv?.isOnzoku == true) _SettingsCategory.lyrics,
-    if (srv?.isOnzoku == true) _SettingsCategory.sonic,
-    if (srv?.isOnzoku == true) _SettingsCategory.integrations,
     _SettingsCategory.appearance,
     _SettingsCategory.playerLayouts,
     _SettingsCategory.playback,
     if (DownloadStorage.isSupported) _SettingsCategory.downloads,
-    if (srv?.isOnzoku == true || isDesktopOS) _SettingsCategory.discord,
+    if (isDesktopOS) _SettingsCategory.discord,
     _SettingsCategory.advanced,
     _SettingsCategory.about,
   ];
+
+  void _openOnzokuManager({String? tab}) {
+    final router = GoRouter.maybeOf(context);
+    if (router != null) {
+      final path = (tab != null && tab.isNotEmpty) ? '/onzoku?tab=$tab' : '/onzoku';
+      unawaited(router.push(path));
+    } else {
+      unawaited(
+        Navigator.of(context).push(
+          MaterialPageRoute<void>(
+            builder: (_) => OnzokuManagerScreen(initialTab: tab),
+          ),
+        ),
+      );
+    }
+  }
 
   String _categorySubtitle(
     _SettingsCategory cat,
@@ -201,10 +185,6 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
             : (srv.username.isNotEmpty
                   ? '${srv.name} · ${srv.username}'
                   : srv.name),
-      _SettingsCategory.tagging => 'Beets queue, uploads & library tags',
-      _SettingsCategory.lyrics => 'Provider sources, trace & editor',
-      _SettingsCategory.sonic => 'Audio stats, mood & BPM analysis',
-      _SettingsCategory.integrations => 'ListenBrainz & MusicBrainz enrichment',
       _SettingsCategory.appearance =>
         '${settings.themeMode.label} · ${settings.accent.label}',
       _SettingsCategory.playerLayouts => playerLayoutLabel(
@@ -216,9 +196,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
       _SettingsCategory.downloads =>
         '${formatDownloadBytes(dl.totalCompletedBytes)} used · ${dl.completedTracks.length} tracks',
       _SettingsCategory.discord =>
-        settings.discordRpcEnabled
-            ? 'Connected'
-            : (srv?.isOnzoku == true ? 'Server-side & IPC' : 'Rich Presence'),
+        settings.discordRpcEnabled ? 'Connected' : 'Rich Presence',
       _SettingsCategory.advanced =>
         isDesktopOS
             ? 'Extensions, shortcuts & logs'
@@ -230,15 +208,14 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
   Widget _buildCategoryContent(_SettingsCategory cat) {
     return switch (cat) {
       _SettingsCategory.server => const ServerSettingsSection(),
-      _SettingsCategory.tagging => const TaggingSettingsSection(),
-      _SettingsCategory.lyrics => const LyricsSettingsSection(),
-      _SettingsCategory.sonic => const SonicSettingsSection(),
-      _SettingsCategory.integrations => const IntegrationsSettingsSection(),
       _SettingsCategory.appearance => const AppearanceSettingsSection(),
       _SettingsCategory.playerLayouts => const PlayerLayoutsSettingsSection(),
       _SettingsCategory.playback => const PlaybackSettingsSection(),
       _SettingsCategory.downloads => const DownloadsSettingsSection(),
-      _SettingsCategory.discord => const DiscordSettingsSection(),
+      _SettingsCategory.discord => const DiscordSettingsSection(
+        showServer: false,
+        showLocal: true,
+      ),
       _SettingsCategory.advanced => const AdvancedSettingsSection(),
       _SettingsCategory.about => const AboutSettingsSection(),
     };
@@ -250,12 +227,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
     List<_SettingsCategory> availableCategories,
   ) {
     final srv = srvState.activeServer;
-    final hasTagging = availableCategories.contains(_SettingsCategory.tagging);
-    final hasLyrics = availableCategories.contains(_SettingsCategory.lyrics);
-    final hasSonic = availableCategories.contains(_SettingsCategory.sonic);
-    final hasIntegrations = availableCategories.contains(
-      _SettingsCategory.integrations,
-    );
+    final isOnzoku = srv?.isOnzoku == true;
     final hasDownloads = availableCategories.contains(
       _SettingsCategory.downloads,
     );
@@ -335,105 +307,71 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
         ),
       ],
 
-      // Tagging
-      if (hasTagging) ...[
-        const _SettingSearchEntry(
+      // Onzoku Manager shortcuts (searchable when connected to Onzoku)
+      if (isOnzoku) ...[
+        _SettingSearchEntry(
+          title: 'Onzoku Manager',
+          subtitle: 'Switch to dedicated Onzoku tagging, uploads, sonic & server tools',
+          category: _SettingsCategory.server,
+          icon: LucideIcons.sparkles,
+          keywords: 'onzoku manager studio tools tagging sonic lyrics integrations',
+          directAction: () => _openOnzokuManager(),
+        ),
+        _SettingSearchEntry(
           title: 'Tagging queue',
           subtitle: 'Review and apply pending Beets import and library matches',
-          category: _SettingsCategory.tagging,
+          category: _SettingsCategory.server,
           icon: LucideIcons.tags,
           keywords: 'tagging queue beets review import library matches apply',
+          directAction: () => _openOnzokuManager(tab: 'tagging'),
         ),
-        const _SettingSearchEntry(
+        _SettingSearchEntry(
           title: 'Edit song/album/artist tags',
           subtitle: 'Search existing library items to edit metadata tags directly',
-          category: _SettingsCategory.tagging,
+          category: _SettingsCategory.server,
           icon: LucideIcons.tag,
           keywords: 'edit song album artist tags metadata library search',
+          directAction: () => _openOnzokuManager(tab: 'tagging'),
         ),
-        const _SettingSearchEntry(
+        _SettingSearchEntry(
           title: 'Beets auto-tagger',
           subtitle: 'Enqueue existing songs, albums, or artists for Beets matching',
-          category: _SettingsCategory.tagging,
+          category: _SettingsCategory.server,
           icon: LucideIcons.sparkles,
           keywords: 'beets auto-tagger auto tag musicbrainz acoustid',
+          directAction: () => _openOnzokuManager(tab: 'tagging'),
         ),
-        const _SettingSearchEntry(
-          title: 'Upload music',
-          subtitle: 'Upload audio files or archives and review them in the queue',
-          category: _SettingsCategory.tagging,
-          icon: LucideIcons.upload,
-          keywords: 'upload music import tagging files archive flac mp3',
-        ),
-      ],
-
-      // Lyrics
-      if (hasLyrics) ...[
-        const _SettingSearchEntry(
-          title: 'Lyrics sources',
-          subtitle: 'Enable or disable lyrics providers for your account',
-          category: _SettingsCategory.lyrics,
+        _SettingSearchEntry(
+          title: 'Lyrics sources & provider ranking',
+          subtitle: 'Configure Onzoku lyrics providers, trace, and synced editor',
+          category: _SettingsCategory.server,
           icon: LucideIcons.micVocal,
-          keywords: 'lyrics sources providers lrclib lrc.red netease embedded',
+          keywords: 'lyrics sources providers lrclib lrc.red netease embedded ranking trace editor',
+          directAction: () => _openOnzokuManager(tab: 'lyrics'),
         ),
-        const _SettingSearchEntry(
-          title: 'Lyrics provider ranking',
-          subtitle: 'Reorder lyrics providers and sync quality tiers',
-          category: _SettingsCategory.lyrics,
-          icon: LucideIcons.listOrdered,
-          keywords: 'lyrics provider ranking priority order word line unsynced',
-        ),
-        const _SettingSearchEntry(
-          title: 'Allow model-generated lyrics',
-          subtitle: 'Permit AI/model-aligned fallback lyrics from lrc.red',
-          category: _SettingsCategory.lyrics,
-          icon: LucideIcons.sparkles,
-          keywords: 'allow model-generated lyrics bymodel ai fallback lrc.red',
-        ),
-        const _SettingSearchEntry(
-          title: 'Lyrics resolution trace',
-          subtitle: 'Trace per-track lyrics resolution, open editor, or re-fetch',
-          category: _SettingsCategory.lyrics,
-          icon: LucideIcons.searchCheck,
-          keywords: 'lyrics trace resolution editor refetch sidecar search track',
-        ),
-      ],
-
-      // Sonic
-      if (hasSonic) ...[
-        const _SettingSearchEntry(
-          title: 'Sonic analysis',
-          subtitle: 'Run audio analysis or re-analyze tracks in your libraries',
-          category: _SettingsCategory.sonic,
+        _SettingSearchEntry(
+          title: 'Sonic analysis & library stats',
+          subtitle: 'Run audio analysis and inspect BPM, energy, brightness, and moods',
+          category: _SettingsCategory.server,
           icon: LucideIcons.audioWaveform,
-          keywords: 'sonic analysis analyze re-analyze library audio features',
+          keywords: 'sonic analysis analyze re-analyze library audio features stats bpm energy mood',
+          directAction: () => _openOnzokuManager(tab: 'sonic'),
         ),
-        const _SettingSearchEntry(
-          title: 'Library analysis stats',
-          subtitle: 'View coverage, average BPM, energy, brightness, and moods',
-          category: _SettingsCategory.sonic,
-          icon: LucideIcons.barChart3,
-          keywords: 'sonic stats bpm energy brightness mood distribution coverage',
-        ),
-      ],
-
-      // Integrations
-      if (hasIntegrations) ...[
-        const _SettingSearchEntry(
-          title: 'ListenBrainz',
-          subtitle: 'Link account, sync feedback, or unlink ListenBrainz',
-          category: _SettingsCategory.integrations,
+        _SettingSearchEntry(
+          title: 'ListenBrainz & MusicBrainz',
+          subtitle: 'Scrobbling, feedback sync, and MusicBrainz metadata enrichment',
+          category: _SettingsCategory.server,
           icon: LucideIcons.plug,
-          keywords:
-              'listenbrainz scrobble feedback sync link unlink token integrations',
+          keywords: 'listenbrainz scrobble feedback sync musicbrainz enrichment integrations',
+          directAction: () => _openOnzokuManager(tab: 'integrations'),
         ),
-        const _SettingSearchEntry(
-          title: 'MusicBrainz enrichment',
-          subtitle: 'Enrich artist and album metadata from MusicBrainz',
-          category: _SettingsCategory.integrations,
-          icon: LucideIcons.disc3,
-          keywords:
-              'musicbrainz enrichment artist album metadata integrations',
+        _SettingSearchEntry(
+          title: 'Server-side Discord Presence',
+          subtitle: 'Broadcast playback to Discord directly from Onzoku',
+          category: _SettingsCategory.server,
+          icon: LucideIcons.radio,
+          keywords: 'discord server presence gateway qr token onzoku status cover art',
+          directAction: () => _openOnzokuManager(tab: 'discord'),
         ),
       ],
 
@@ -626,26 +564,16 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
           ),
       ],
 
-      // Discord
-      if (hasDiscord) ...[
-        if (srv?.isOnzoku == true)
-          const _SettingSearchEntry(
-            title: 'Server-side Discord Presence',
-            subtitle: 'Broadcast Discord status via Onzoku across all devices',
-            category: _SettingsCategory.discord,
-            icon: LucideIcons.radio,
-            keywords:
-                'discord server presence gateway qr token onzoku status cover art',
-          ),
-        if (isDesktopOS)
-          const _SettingSearchEntry(
-            title: 'Discord Rich Presence',
-            subtitle: 'Broadcast current track to the local Discord client',
-            category: _SettingsCategory.discord,
-            icon: LucideIcons.radio,
-            keywords:
-                'discord rich presence rpc local ipc desktop client id timestamps cover art',
-          ),
+      // Discord (Desktop local IPC)
+      if (hasDiscord && isDesktopOS) ...[
+        const _SettingSearchEntry(
+          title: 'Discord Rich Presence',
+          subtitle: 'Broadcast current track to the local Discord client',
+          category: _SettingsCategory.discord,
+          icon: LucideIcons.radio,
+          keywords:
+              'discord rich presence rpc local ipc desktop client id timestamps cover art',
+        ),
       ],
 
       // Advanced
@@ -954,6 +882,87 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                       child: ListView(
                         padding: const EdgeInsets.symmetric(vertical: 8),
                         children: [
+                          if (srv != null && srv.isOnzoku) ...[
+                            Padding(
+                              padding: const EdgeInsets.fromLTRB(10, 2, 10, 6),
+                              child: Material(
+                                key: const Key('settings-rail-onzoku-manager'),
+                                color: c.accent.withValues(alpha: 0.14),
+                                borderRadius: BorderRadius.circular(
+                                  AppTokens.radiusMd,
+                                ),
+                                child: InkWell(
+                                  onTap: () => _openOnzokuManager(),
+                                  borderRadius: BorderRadius.circular(
+                                    AppTokens.radiusMd,
+                                  ),
+                                  child: Container(
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 11,
+                                      vertical: 10,
+                                    ),
+                                    decoration: BoxDecoration(
+                                      borderRadius: BorderRadius.circular(
+                                        AppTokens.radiusMd,
+                                      ),
+                                      border: Border.all(
+                                        color: c.accent.withValues(alpha: 0.32),
+                                      ),
+                                    ),
+                                    child: Row(
+                                      children: [
+                                        ServerBrandIcon(
+                                          isOnzoku: true,
+                                          size: 16,
+                                        ),
+                                        const SizedBox(width: 9),
+                                        Expanded(
+                                          child: Column(
+                                            crossAxisAlignment:
+                                                CrossAxisAlignment.start,
+                                            children: [
+                                              Text(
+                                                'Onzoku Manager',
+                                                style: TextStyle(
+                                                  color: c.text,
+                                                  fontSize: 13.5,
+                                                  fontWeight: FontWeight.w700,
+                                                ),
+                                              ),
+                                              Text(
+                                                'Tagging, sonic, uploads & extensions',
+                                                maxLines: 1,
+                                                overflow: TextOverflow.ellipsis,
+                                                style: TextStyle(
+                                                  color: c.dim,
+                                                  fontSize: 11,
+                                                ),
+                                              ),
+                                            ],
+                                          ),
+                                        ),
+                                        Icon(
+                                          LucideIcons.arrowUpRight,
+                                          size: 14,
+                                          color: c.accent,
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            ),
+                            Padding(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 14,
+                                vertical: 4,
+                              ),
+                              child: Divider(
+                                height: 1,
+                                color: c.line.withValues(alpha: 0.7),
+                              ),
+                            ),
+                          ],
                           if (srv != null && srv.canOpenAdmin) ...[
                             _DesktopCategoryRailItem(
                               icon: LucideIcons.shield,
@@ -1092,6 +1101,74 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                 isDesktop: false,
               )
             else ...[
+              if (srv != null && srv.isOnzoku) ...[
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(
+                    AppTokens.spaceMd,
+                    AppTokens.spaceXs,
+                    AppTokens.spaceMd,
+                    AppTokens.spaceSm,
+                  ),
+                  child: Material(
+                    key: const Key('settings-hub-onzoku-manager'),
+                    color: c.accent.withValues(alpha: 0.12),
+                    borderRadius: BorderRadius.circular(AppTokens.radiusLg),
+                    child: InkWell(
+                      onTap: () => _openOnzokuManager(),
+                      borderRadius: BorderRadius.circular(AppTokens.radiusLg),
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 14,
+                          vertical: 12,
+                        ),
+                        decoration: BoxDecoration(
+                          borderRadius: BorderRadius.circular(
+                            AppTokens.radiusLg,
+                          ),
+                          border: Border.all(
+                            color: c.accent.withValues(alpha: 0.32),
+                          ),
+                        ),
+                        child: Row(
+                          children: [
+                            ServerBrandIcon(isOnzoku: true, size: 22),
+                            const SizedBox(width: 12),
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(
+                                    'Onzoku Manager',
+                                    style: TextStyle(
+                                      color: c.text,
+                                      fontSize: 15,
+                                      fontWeight: FontWeight.w700,
+                                    ),
+                                  ),
+                                  const SizedBox(height: 2),
+                                  Text(
+                                    'Tagging, uploads, sonic, lyrics & integrations',
+                                    style: TextStyle(
+                                      color: c.dim,
+                                      fontSize: 12.5,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                            Icon(
+                              LucideIcons.arrowUpRight,
+                              size: 18,
+                              color: c.accent,
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+                Divider(height: 1, thickness: 1, color: c.line),
+              ],
               if (srv != null && srv.canOpenAdmin) ...[
                 SettingsEditorialList(
                   children: [
@@ -1101,7 +1178,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                       iconColor: c.accent,
                       title: 'Server admin',
                       subtitle:
-                          'Overview, scan, users, keys, sonic, transcode & logs',
+                          'Overview, scan, users, keys, transcode & logs',
                       onTap: () => context.push('/admin'),
                     ),
                   ],

@@ -31,16 +31,18 @@ class SystemMaterialThemeNotifier extends Notifier<SystemMaterialPalette?> {
   @override
   SystemMaterialPalette? build() {
     final prefs = ref.watch(
-      settingsProvider.select((s) => (s.themeMode == AppThemeMode.materialYou, s.accent)),
+      settingsProvider.select((s) => (s.themeMode, s.accent)),
     );
-    final isMaterialYou = prefs.$1;
+    final mode = prefs.$1;
     final accent = prefs.$2;
 
     ref.onDispose(_stopWatching);
     _stopWatching();
 
-    if (isMaterialYou) {
-      unawaited(_loadAndWatch(accent));
+    if (mode.isMaterialYou) {
+      unawaited(
+        _loadAndWatch(accent, forceDark: mode == AppThemeMode.materialYouAmoled),
+      );
     }
 
     return null;
@@ -54,12 +56,12 @@ class SystemMaterialThemeNotifier extends Notifier<SystemMaterialPalette?> {
     }
   }
 
-  Future<void> _loadAndWatch(AppAccent accent) async {
+  Future<void> _loadAndWatch(AppAccent accent, {required bool forceDark}) async {
     final gen = ++_loadGeneration;
     final service = ref.read(systemMaterialThemeServiceProvider);
 
     Brightness currentBrightness() =>
-        PlatformDispatcher.instance.platformBrightness;
+        forceDark ? Brightness.dark : PlatformDispatcher.instance.platformBrightness;
 
     Color fallbackSeed() => currentBrightness() == Brightness.light
         ? accent.lightColor
@@ -99,7 +101,9 @@ class SystemMaterialThemeNotifier extends Notifier<SystemMaterialPalette?> {
   Future<void> refresh() async {
     final settings = ref.read(settingsProvider);
     final service = ref.read(systemMaterialThemeServiceProvider);
-    final brightness = PlatformDispatcher.instance.platformBrightness;
+    final forceDark = settings.themeMode == AppThemeMode.materialYouAmoled;
+    final brightness =
+        forceDark ? Brightness.dark : PlatformDispatcher.instance.platformBrightness;
     final seed = brightness == Brightness.light
         ? settings.accent.lightColor
         : settings.accent.color;

@@ -18,13 +18,20 @@ import '../settings_widgets.dart';
 /// - Server-side Discord Presence (when connected to Onzoku)
 /// - Desktop Rich Presence via Local IPC (on desktop OS)
 class DiscordSettingsSection extends ConsumerWidget {
-  const DiscordSettingsSection({super.key});
+  const DiscordSettingsSection({
+    super.key,
+    this.showServer = true,
+    this.showLocal = true,
+  });
+
+  final bool showServer;
+  final bool showLocal;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final srv = ref.watch(activeServerProvider);
-    final showServerDiscord = srv != null && srv.isOnzoku;
-    final showDesktopDiscord = isDesktopOS;
+    final showServerDiscord = showServer && srv != null && srv.isOnzoku;
+    final showDesktopDiscord = showLocal && isDesktopOS;
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,

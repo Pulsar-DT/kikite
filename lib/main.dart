@@ -146,7 +146,7 @@ class _KikiteAppState extends ConsumerState<KikiteApp>
     _lifecycle = AppLifecycleListener(
       onResume: () {
         if (!mounted) return;
-        if (ref.read(settingsProvider).themeMode == AppThemeMode.materialYou) {
+        if (ref.read(settingsProvider).themeMode.isMaterialYou) {
           unawaited(ref.read(systemMaterialThemeProvider.notifier).refresh());
         }
         unawaited(
@@ -452,7 +452,7 @@ class _KikiteAppState extends ConsumerState<KikiteApp>
   void didChangePlatformBrightness() {
     super.didChangePlatformBrightness();
     if (!mounted) return;
-    if (ref.read(settingsProvider).themeMode == AppThemeMode.materialYou) {
+    if (ref.read(settingsProvider).themeMode.isMaterialYou) {
       unawaited(ref.read(systemMaterialThemeProvider.notifier).refresh());
     }
   }
@@ -539,7 +539,7 @@ class _KikiteAppState extends ConsumerState<KikiteApp>
     ref.watch(networkMonitorProvider);
     ref.watch(automotiveCoordinatorProvider);
     ref.watch(lyricsPreloaderProvider);
-    final systemPalette = themePrefs.$1 == AppThemeMode.materialYou
+    final systemPalette = themePrefs.$1.isMaterialYou
         ? ref.watch(systemMaterialThemeProvider)
         : null;
     final theme = buildAppTheme(

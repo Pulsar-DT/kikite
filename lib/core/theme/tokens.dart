@@ -18,12 +18,21 @@ enum AppThemeMode {
     'material_you',
     'Material You',
     subtitle: 'Auto-follows system Material You / matugen / OS accent colors',
+  ),
+  materialYouAmoled(
+    'material_you_amoled',
+    'Material You AMOLED',
+    subtitle: 'True-black AMOLED surfaces with live Material You / matugen / OS accent colors',
   );
 
   const AppThemeMode(this.id, this.label, {this.subtitle});
   final String id;
   final String label;
   final String? subtitle;
+
+  bool get isMaterialYou =>
+      this == AppThemeMode.materialYou ||
+      this == AppThemeMode.materialYouAmoled;
 
   static AppThemeMode fromId(String? id) => values.firstWhere(
     (e) => e.id == id,
@@ -582,6 +591,13 @@ class AppColors extends ThemeExtension<AppColors> {
         return AppColors.fromColorScheme(
           ColorScheme.fromSeed(seedColor: seed, brightness: brightness),
         );
+      case AppThemeMode.materialYouAmoled:
+        return AppColors.fromColorScheme(
+          ColorScheme.fromSeed(
+            seedColor: accent.color,
+            brightness: Brightness.dark,
+          ),
+        ).toAmoled();
       case AppThemeMode.dark:
         return AppColors(
           bg: tint(const Color(0xFF0E0F12), 0.025),
@@ -604,6 +620,25 @@ class AppColors extends ThemeExtension<AppColors> {
           isLight: false,
         );
     }
+  }
+
+  /// Returns a true-black AMOLED variant preserving dynamic accent, secondary,
+  /// tertiary, and semantic tones while dropping backgrounds to `#000000` and
+  /// elevated surfaces to subtle accent-tinted near-black.
+  AppColors toAmoled() {
+    Color tint(Color base, double amount) =>
+        Color.lerp(base, accent, amount) ?? base;
+    return copyWith(
+      bg: const Color(0xFF000000),
+      shellSurface: const Color(0xFF000000),
+      elevated: tint(const Color(0xFF0B0B0F), 0.05),
+      card: tint(const Color(0xFF121218), 0.065),
+      line: tint(const Color(0xFF23232E), 0.11),
+      text: isLight ? const Color(0xFFF2F2F5) : text,
+      dim: isLight ? tint(const Color(0xFF9A9AA6), 0.06) : dim,
+      faint: isLight ? tint(const Color(0xFF848492), 0.05) : faint,
+      isLight: false,
+    );
   }
 
   @override
