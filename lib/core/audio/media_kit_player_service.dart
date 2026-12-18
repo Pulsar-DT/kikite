@@ -386,8 +386,78 @@ class MediaKitPlayerService implements PlayerService {
       'aspectralstats=win_size=1024:measure=centroid+spread+rolloff+flux+flatness]';
   static const String _astatsOnlyFilter =
       '@astats:lavfi=[astats=metadata=1:reset=1:length=0.016]';
-  String _activeVisualizerFilter = _multiBand16Filter;
+  @visibleForTesting
+  static const String debugMultiBand16Filter = _multiBand16Filter;
+  @visibleForTesting
+  static const String debugMultiBand8Filter = _multiBandFilter;
+  @visibleForTesting
+  static const String debugAstatsOnlyFilter = _astatsOnlyFilter;
+  String? _activeVisualizerFilter = _multiBand16Filter;
+  bool _equalizerFilterSupported = true;
+  DateTime? _lastAudioFilterFallbackAt;
   int _emptyVisualizerPolls = 0;
+
+  @visibleForTesting
+  static bool isAudioFilterError(String text) {
+    final lower = text.toLowerCase();
+    return lower.contains('audio filter initialized failed') ||
+        lower.contains('parsing the filter graph failed') ||
+        lower.contains("creating filter 'lavfi' failed");
+  }
+
+  @visibleForTesting
+  static String? nextVisualizerFilterOnError(
+    String? current, {
+    required bool isWindows,
+  }) {
+    if (current == _multiBand16Filter) {
+      return isWindows ? _astatsOnlyFilter : _multiBandFilter;
+    }
+    if (current == _multiBandFilter || current == _spectralFilter) {
+      return _astatsOnlyFilter;
+    }
+    return null;
+  }
+
+  void _handleAudioFilterFailure(Player target, String reason) {
+    if (kIsWeb) return;
+    final now = DateTime.now();
+    final last = _lastAudioFilterFallbackAt;
+    if (last != null && now.difference(last) < const Duration(milliseconds: 400)) {
+      return;
+    }
+    if (_activeVisualizerFilter != null) {
+      final next = nextVisualizerFilterOnError(
+        _activeVisualizerFilter,
+        isWindows: Platform.isWindows,
+      );
+      _lastAudioFilterFallbackAt = now;
+      _activeVisualizerFilter = next;
+      _emptyVisualizerPolls = 0;
+      _logWarn(
+        next == null
+            ? '[media_kit] Audio filter failed ($reason); disabling visualizer lavfi filter so playback can proceed'
+            : '[media_kit] Audio filter failed ($reason); stepping down visualizer lavfi filter',
+      );
+      unawaited(_applyAudioFilters(target));
+      if (next == null) {
+        _stopVisualizerTimer();
+        _visualizerEnvelope.reset();
+        if (!_visualizerController.isClosed) {
+          _visualizerController.add(_zeroVisualizerBands);
+        }
+      }
+      return;
+    }
+    if (_equalizerFilterSupported && _equalizerConfig.enabled) {
+      _lastAudioFilterFallbackAt = now;
+      _equalizerFilterSupported = false;
+      _logWarn(
+        '[media_kit] Equalizer lavfi filter failed ($reason); bypassing equalizer so playback can proceed',
+      );
+      unawaited(_applyAudioFilters(target));
+    }
+  }
   final VisualizerEnvelopeState _visualizerEnvelope = VisualizerEnvelopeState();
   static final List<double> _zeroVisualizerBands = List<double>.unmodifiable(
     List<double>.filled(64, 0.0),
@@ -965,6 +1035,9 @@ class MediaKitPlayerService implements PlayerService {
         final trimmed = err.trim();
         if (trimmed.isNotEmpty) {
           _logError('[media_kit] Engine error: $trimmed');
+          if (isAudioFilterError(trimmed)) {
+            _handleAudioFilterFailure(target, trimmed);
+          }
         }
         if (!_errorController.isClosed) _errorController.add(err);
       }),
@@ -983,6 +1056,9 @@ class MediaKitPlayerService implements PlayerService {
             '[media_kit] mpv[$level]'
             '${prefix.isNotEmpty ? '($prefix)' : ''}: $text',
           );
+          if (isAudioFilterError(text)) {
+            _handleAudioFilterFailure(target, text);
+          }
         } else if (level == 'warn' && !_isBenignMpvWarning(prefix, text)) {
           _logWarn(
             '[media_kit] mpv[warn]'
@@ -1130,6 +1206,7 @@ class MediaKitPlayerService implements PlayerService {
     int initialIndex = 0,
     bool play = true,
   }) async {
+    _lastAudioFilterFallbackAt = null;
     if (sources.isEmpty) {
       _stopPositionInterpTimer();
       _playing = false;
@@ -1887,7 +1964,9 @@ class MediaKitPlayerService implements PlayerService {
 
   Future<void> _applyAudioFilters(Player target) {
     final chain = buildMpvAudioFilterChain(
-      equalizer: _equalizerConfig,
+      equalizer: _equalizerFilterSupported
+          ? _equalizerConfig
+          : const EqualizerConfig.flat(),
       visualizerFilter: !kIsWeb ? _activeVisualizerFilter : null,
     );
     return _setPlayerProperty(target, 'af', chain);
@@ -1991,6 +2070,7 @@ class MediaKitPlayerService implements PlayerService {
     if (_pollingVisualizer ||
         _isMutatingQueue ||
         !_visualizerEnabled ||
+        _activeVisualizerFilter == null ||
         _visualizerController.isClosed) {
       return;
     }

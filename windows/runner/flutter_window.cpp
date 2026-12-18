@@ -70,7 +70,10 @@ bool FlutterWindow::OnCreate() {
         } else if (method == "startDrag") {
           result->Success(flutter::EncodableValue(true));
           ReleaseCapture();
-          SendMessage(hwnd, WM_NCLBUTTONDOWN, HTCAPTION, 0);
+          POINT cursor_pos{};
+          GetCursorPos(&cursor_pos);
+          PostMessage(hwnd, WM_NCLBUTTONDOWN, HTCAPTION,
+                      MAKELPARAM(cursor_pos.x, cursor_pos.y));
         } else if (method == "raise") {
           if (IsIconic(hwnd) || !IsWindowVisible(hwnd)) {
             ShowWindow(hwnd, SW_RESTORE);

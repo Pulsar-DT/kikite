@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/gestures.dart' show kPrimaryMouseButton;
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -34,13 +35,12 @@ class DesktopWindowDragArea extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     if (!enabled) return child;
+    final doubleTap =
+        onDoubleTap ?? () => unawaited(DesktopWindow.toggleMaximize());
     if (translucentOverlay) {
-      return GestureDetector(
-        key: const ValueKey('desktop_window_drag_area'),
+      return _DesktopDragHitTarget(
         behavior: HitTestBehavior.translucent,
-        onPanStart: (_) => unawaited(DesktopWindow.startDrag()),
-        onDoubleTap:
-            onDoubleTap ?? () => unawaited(DesktopWindow.toggleMaximize()),
+        onDoubleTap: doubleTap,
         child: child,
       );
     }
@@ -48,17 +48,86 @@ class DesktopWindowDragArea extends StatelessWidget {
       fit: StackFit.passthrough,
       children: [
         Positioned.fill(
-          child: GestureDetector(
-            key: const ValueKey('desktop_window_drag_area'),
+          child: _DesktopDragHitTarget(
             behavior: HitTestBehavior.opaque,
-            onPanStart: (_) => unawaited(DesktopWindow.startDrag()),
-            onDoubleTap:
-                onDoubleTap ?? () => unawaited(DesktopWindow.toggleMaximize()),
+            onDoubleTap: doubleTap,
             child: const SizedBox.expand(),
           ),
         ),
         child,
       ],
+    );
+  }
+}
+
+class _DesktopDragHitTarget extends StatefulWidget {
+  const _DesktopDragHitTarget({
+    required this.behavior,
+    required this.onDoubleTap,
+    required this.child,
+  });
+
+  final HitTestBehavior behavior;
+  final VoidCallback onDoubleTap;
+  final Widget child;
+
+  @override
+  State<_DesktopDragHitTarget> createState() => _DesktopDragHitTargetState();
+}
+
+class _DesktopDragHitTargetState extends State<_DesktopDragHitTarget> {
+  static const double _mouseDragThresholdPx = 4.0;
+
+  int? _activePointer;
+  Offset? _downPosition;
+  bool _dragDispatched = false;
+
+  void _triggerDrag() {
+    if (_dragDispatched) return;
+    _dragDispatched = true;
+    unawaited(DesktopWindow.startDrag());
+  }
+
+  void _resetPointer(int pointer) {
+    if (_activePointer == pointer) {
+      _activePointer = null;
+      _downPosition = null;
+      _dragDispatched = false;
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Listener(
+      behavior: widget.behavior,
+      onPointerDown: (event) {
+        if ((event.buttons & kPrimaryMouseButton) != 0) {
+          _activePointer = event.pointer;
+          _downPosition = event.position;
+          _dragDispatched = false;
+        }
+      },
+      onPointerMove: (event) {
+        if (_activePointer != event.pointer || _dragDispatched) return;
+        if ((event.buttons & kPrimaryMouseButton) == 0) {
+          _resetPointer(event.pointer);
+          return;
+        }
+        final origin = _downPosition;
+        if (origin != null &&
+            (event.position - origin).distance >= _mouseDragThresholdPx) {
+          _triggerDrag();
+        }
+      },
+      onPointerUp: (event) => _resetPointer(event.pointer),
+      onPointerCancel: (event) => _resetPointer(event.pointer),
+      child: GestureDetector(
+        key: const ValueKey('desktop_window_drag_area'),
+        behavior: widget.behavior,
+        onPanStart: (_) => _triggerDrag(),
+        onDoubleTap: widget.onDoubleTap,
+        child: widget.child,
+      ),
     );
   }
 }
