@@ -2218,11 +2218,15 @@ class ServersNotifier extends Notifier<ServersState> {
     }
     if (active != null) {
       unawaited(refreshActiveStatus(fullProbe: true));
-      unawaited(
-        ref
-            .read(playbackControllerProvider)
-            .loadServerQueueFromServer(force: switched),
-      );
+      unawaited(() async {
+        final ctrl = ref.read(playbackControllerProvider);
+        final restoredLocal = switched
+            ? false
+            : await ctrl.restoreLocalQueueOnLaunch(force: false);
+        if (!restoredLocal && ref.mounted) {
+          await ctrl.loadServerQueueFromServer(force: switched);
+        }
+      }());
     }
   }
 
@@ -4003,6 +4007,12 @@ final playbackControllerProvider = Provider<PlaybackController>((ref) {
       )?.toString();
     },
     castController: cast,
+    loadLocalQueueJson: () =>
+        ref.read(appDatabaseProvider).getSetting('playback.localQueue'),
+    saveLocalQueueJson: (json) =>
+        ref.read(appDatabaseProvider).setSetting('playback.localQueue', json),
+    clearLocalQueueJson: () =>
+        ref.read(appDatabaseProvider).deleteSetting('playback.localQueue'),
     logger: ref.read(appLoggerProvider),
   );
   final initialSettings = ref.read(settingsProvider);

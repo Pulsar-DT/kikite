@@ -218,6 +218,12 @@ class AppDatabase extends _$AppDatabase {
     return {for (final r in rows) r.key: r.value};
   }
 
+  Future<String?> getSetting(String key) async {
+    final row = await (select(kvSettings)..where((t) => t.key.equals(key)))
+        .getSingleOrNull();
+    return row?.value;
+  }
+
   Future<void> setSetting(String key, String value) async {
     await into(kvSettings).insertOnConflictUpdate(
       KvSettingsCompanion.insert(key: key, value: value),

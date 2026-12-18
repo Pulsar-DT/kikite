@@ -90,7 +90,21 @@ class KikiteMobileAudioHandler extends asvc.BaseAudioHandler
       StreamController<double?>.broadcast();
 
   ServerConfig? Function()? getActiveServer;
-  Future<void> Function()? onPlayRequested;
+  Future<void> Function()? _onPlayRequested;
+  Future<void> Function()? get onPlayRequested => _onPlayRequested;
+  set onPlayRequested(Future<void> Function()? hook) {
+    _onPlayRequested = hook;
+    if (hook != null) {
+      final pending = _playHookReady;
+      if (pending != null && !pending.isCompleted) {
+        pending.complete(hook);
+      }
+      _playHookReady = null;
+    }
+  }
+
+  Completer<Future<void> Function()>? _playHookReady;
+  Future<void> Function()? onPrepareRequested;
   Future<void> Function()? onPauseRequested;
   Future<void> Function(Duration position)? onSeekRequested;
   Future<void> Function()? onNextRequested;
@@ -337,6 +351,20 @@ class KikiteMobileAudioHandler extends asvc.BaseAudioHandler
       return await completer.future.timeout(timeout);
     } on TimeoutException {
       return browseDelegate;
+    }
+  }
+
+  Future<Future<void> Function()?> _waitForPlayHook({
+    Duration timeout = const Duration(seconds: 6),
+  }) async {
+    final existing = _onPlayRequested;
+    if (existing != null) return existing;
+    if (_disposed) return null;
+    final completer = _playHookReady ??= Completer<Future<void> Function()>();
+    try {
+      return await completer.future.timeout(timeout);
+    } on TimeoutException {
+      return _onPlayRequested;
     }
   }
 
@@ -604,8 +632,13 @@ class KikiteMobileAudioHandler extends asvc.BaseAudioHandler
 
   void _broadcastPlaybackState(ja.PlaybackEvent event, ja.AudioPlayer target) {
     final playing = target.playing;
+    final hasPreparedQueue =
+        mediaItem.value != null && queue.value.isNotEmpty;
     final proc = switch (target.processingState) {
-      ja.ProcessingState.idle => asvc.AudioProcessingState.idle,
+      ja.ProcessingState.idle =>
+        hasPreparedQueue
+            ? asvc.AudioProcessingState.ready
+            : asvc.AudioProcessingState.idle,
       ja.ProcessingState.loading => asvc.AudioProcessingState.loading,
       ja.ProcessingState.buffering => asvc.AudioProcessingState.buffering,
       ja.ProcessingState.ready => asvc.AudioProcessingState.ready,
@@ -791,8 +824,18 @@ class KikiteMobileAudioHandler extends asvc.BaseAudioHandler
   }
 
   @override
+  Future<void> prepare() async {
+    await _waitForPlayHook();
+    final hook = onPrepareRequested;
+    if (hook != null) {
+      await hook();
+    }
+    _rebroadcastPlaybackState();
+  }
+
+  @override
   Future<void> play() async {
-    final hook = onPlayRequested;
+    final hook = await _waitForPlayHook();
     if (hook != null) {
       await hook();
       return;
@@ -1433,6 +1476,10 @@ class MobileAudioPlayerService implements PlayerService {
     _handler.setBrowseDelegate(delegate);
   }
 
+  void setOnPrepareRequested(Future<void> Function()? callback) {
+    _handler.onPrepareRequested = callback;
+  }
+
   @override
   void setCurrentTrackStarred(bool starred) {
     _handler.setCurrentTrackStarred(starred);
@@ -1522,6 +1569,8 @@ class MobileAudioPlayerService implements PlayerService {
       if (play) {
         _requestAndroidNotificationPermissionIfNeeded();
         unawaited(_player.play());
+      } else {
+        _handler._rebroadcastPlaybackState();
       }
     } finally {
       _handler.suppressOffsetSync = false;
@@ -1914,9 +1963,27 @@ class MobileAudioPlayerService implements PlayerService {
   }
 
   @override
-  Future<void> play() {
+  Future<void> play() async {
     _requestAndroidNotificationPermissionIfNeeded();
-    return _player.play();
+    if (_player.processingState == ja.ProcessingState.idle &&
+        _sources.isNotEmpty) {
+      try {
+        if (_player.audioSources.isNotEmpty) {
+          await _player.load().timeout(const Duration(seconds: 15));
+        } else {
+          final safeIdx = currentIndex.clamp(0, _sources.length - 1);
+          await _openPlaylistUnlocked(
+            List<PlaybackTrackSource>.of(_sources),
+            initialIndex: safeIdx,
+            play: true,
+          );
+          return;
+        }
+      } catch (_) {
+        // Fall through to _player.play() so normal retry handling still fires.
+      }
+    }
+    await _player.play();
   }
 
   @override
@@ -2325,6 +2392,7 @@ class MobileAudioPlayerService implements PlayerService {
     );
     await _visualizerController.close();
     _handler.onPlayRequested = null;
+    _handler.onPrepareRequested = null;
     _handler.onPauseRequested = null;
     _handler.onSeekRequested = null;
     _handler.onNextRequested = null;

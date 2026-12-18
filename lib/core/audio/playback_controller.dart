@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:math';
 
 import 'package:flutter/foundation.dart';
@@ -142,6 +143,9 @@ class PlaybackController {
     this._prefetchLyrics,
     this._onLocalTrackPlayed,
     this._getPublicStreamUrl,
+    this._loadLocalQueueJson,
+    this._saveLocalQueueJson,
+    this._clearLocalQueueJson,
     CastController? castController,
     this.mixTimeout = const Duration(seconds: 4),
     QueueEngine? queueEngine,
@@ -167,6 +171,11 @@ class PlaybackController {
        _queueEngine = queueEngine ?? QueueEngine(),
        _scrobbleTracker = scrobbleTracker ?? ScrobbleTracker() {
     _bindStreams();
+    if (_player is MobileAudioPlayerService) {
+      _player.setOnPrepareRequested(() async {
+        await ensureQueuePreparedForExternalResume();
+      });
+    }
     if (_player is MediaKitPlayerService && _logger != null) {
       _player.attachLogger(_logger);
     }
@@ -241,6 +250,9 @@ class PlaybackController {
   final Future<void> Function(Track track)? _prefetchLyrics;
   final void Function(String trackId)? _onLocalTrackPlayed;
   final String? Function(Track track)? _getPublicStreamUrl;
+  final Future<String?> Function()? _loadLocalQueueJson;
+  final Future<void> Function(String json)? _saveLocalQueueJson;
+  final Future<void> Function()? _clearLocalQueueJson;
   final CastController? _cast;
   final Duration mixTimeout;
   final QueueEngine _queueEngine;
@@ -1337,8 +1349,16 @@ class PlaybackController {
   Future<void> playTrack(Track track, {bool autoPlay = true}) =>
       playTracks([track], autoPlay: autoPlay);
 
+  /// Handles an external media-session Play command (e.g. Android Auto plug-in
+  /// auto-resume or Bluetooth headset play), restoring the saved queue first if
+  /// none is currently loaded.
+  Future<void> handleExternalMediaPlay() => _handleMediaPlay();
+
   Future<void> _handleMediaPlay() async {
-    if (!_state.hasTrack) return;
+    if (!_state.hasTrack) {
+      await ensureQueuePreparedForExternalResume();
+      if (!_state.hasTrack) return;
+    }
     if (!_canControlSharedPlayback) return;
     if (_isRemoteSessionControlling && !_applyingSharedSession) {
       await _sharedSession!.sendCommand('play', applyResponse: true);
@@ -1357,7 +1377,16 @@ class PlaybackController {
       _lastLocalSessionPlayingAt = DateTime.now();
       _lastSentSessionPlaying = true;
     }
+    final resumePos = _pendingResumePos;
     await _player.play();
+    if (resumePos != null && resumePos > Duration.zero) {
+      _pendingResumePos = null;
+      unawaited(
+        _player.seek(resumePos).catchError((Object e) {
+          _logger?.warn('[queue] Resume seek on media play failed: $e');
+        }),
+      );
+    }
     if (_inSharedSession && !_applyingSharedSession) {
       unawaited(_sharedSession!.sendCommand('play'));
     } else if (!_applyingSharedSession) {
@@ -3816,6 +3845,190 @@ class PlaybackController {
     );
   }
 
+  /// Ensures a saved queue (local SQLite snapshot first, then server playQueue)
+  /// is loaded and ready for external media controllers like Android Auto.
+  Future<bool> ensureQueuePreparedForExternalResume() async {
+    if (_state.hasTrack) return true;
+    if (await restoreLocalQueueOnLaunch(force: false)) {
+      return _state.hasTrack;
+    }
+    if (await loadServerQueueFromServer(force: false)) {
+      return _state.hasTrack;
+    }
+    return _state.hasTrack;
+  }
+
+  /// Restores the last locally persisted play queue from SQLite without needing
+  /// network access (e.g. instant Android Auto resume in a garage / cold start).
+  Future<bool> restoreLocalQueueOnLaunch({bool force = false}) async {
+    if (!force && !_state.queue.isEmpty) return false;
+    final loader = _loadLocalQueueJson;
+    if (loader == null) return false;
+    final srv = _getServer();
+    final epoch = _serverEpoch;
+    final mutationSeq = _queueMutationSeq;
+    try {
+      final raw = await loader();
+      if (_disposed ||
+          _serverEpoch != epoch ||
+          _queueMutationSeq != mutationSeq) {
+        return false;
+      }
+      if (raw == null || raw.trim().isEmpty) return false;
+      if (!force && !_state.queue.isEmpty) return false;
+      final decoded = jsonDecode(raw);
+      if (decoded is! Map<String, dynamic>) return false;
+      final savedServerId = (decoded['serverId'] as String? ?? '').trim();
+      if (srv != null &&
+          savedServerId.isNotEmpty &&
+          savedServerId != srv.id) {
+        return false;
+      }
+      final rawTracks = decoded['tracks'];
+      if (rawTracks is! List || rawTracks.isEmpty) return false;
+      final tracks = <Track>[
+        for (final entry in rawTracks)
+          if (entry is Map<String, dynamic>) Track.fromJson(entry),
+      ];
+      if (tracks.isEmpty) return false;
+      final rawIdx = (decoded['currentIndex'] as num?)?.toInt() ?? 0;
+      final idx = rawIdx.clamp(0, tracks.length - 1);
+      final posMs = (decoded['positionMs'] as num?)?.toInt() ?? 0;
+      final repeatName = (decoded['repeatMode'] as String? ?? '').trim();
+      final repeatMode = RepeatMode.values.firstWhere(
+        (m) => m.name == repeatName,
+        orElse: () => RepeatMode.off,
+      );
+
+      _resolvedQualityByUid.clear();
+      _preResolvedNextUids.clear();
+      _offsetSourceUids.clear();
+      ++_qualityHandoffGen;
+      _activeStartOffset = Duration.zero;
+      _lastObservedPosition = Duration.zero;
+      _autoAdvanceAt = null;
+      _lastPreloadedWebUid = null;
+
+      final rawRestored = _queueEngine.replaceQueue(
+        tracks,
+        startIndex: idx,
+        repeatMode: repeatMode,
+      );
+      final built = _buildSourcesForQueue(rawRestored);
+      final restored = built.queue;
+      final sources = built.sources;
+      if (sources.isEmpty) return false;
+
+      final resumePos = posMs > 0 ? Duration(milliseconds: posMs) : Duration.zero;
+      final activeItem = restored.currentItem;
+      if (activeItem != null) {
+        _scrobbleTracker.startTrack(
+          activeItem.track.id,
+          _trackDuration(activeItem.track),
+        );
+        if (resumePos > Duration.zero) {
+          _scrobbleTracker.onSeek(resumePos);
+        }
+      }
+      ++_queueMutationSeq;
+      _emit(
+        _state.copyWith(
+          queue: restored,
+          playing: false,
+          position: resumePos,
+          duration: activeItem == null
+              ? Duration.zero
+              : _trackDuration(activeItem.track),
+          effectiveQuality: activeItem == null
+              ? null
+              : _resolvedQualityByUid[activeItem.uid],
+        ),
+      );
+      _pendingResumePos = resumePos > Duration.zero ? resumePos : null;
+      await _runSuppressedIndexSync(() async {
+        await _player.setRepeatMode(restored.repeatMode);
+        await _player.openPlaylist(
+          sources,
+          initialIndex: restored.currentIndex,
+          play: false,
+        );
+      });
+      _logger?.info(
+        '[queue] Restored local playQueue (${tracks.length} track(s), '
+        'index=$idx, pos=${_formatDuration(resumePos)})',
+      );
+      return true;
+    } catch (e) {
+      _logger?.warn('[queue] Restore local playQueue skipped: $e');
+      return false;
+    }
+  }
+
+  /// Persists the active queue and playhead locally to SQLite so Android Auto
+  /// and cold starts can resume immediately even before network sync.
+  Future<void> saveLocalQueueSnapshot() async {
+    final saver = _saveLocalQueueJson;
+    if (saver == null) return;
+    final sessState = _sharedSession?.state;
+    final sess = sessState?.session;
+    final isNonSoloSharedSession =
+        sess != null &&
+        (!sessState!.isOwner ||
+            sess.isFederated ||
+            sessState.isRemoteControlling ||
+            sess.totalListenerCount > 1);
+    if (isNonSoloSharedSession ||
+        _isGuestSharedSession ||
+        _state.queue.items.any(
+          (item) =>
+              item.track.id.startsWith('fed:') ||
+              (_resolveExternalStreamUrl(item.track) ?? '').isNotEmpty,
+        )) {
+      return;
+    }
+    if (_state.queue.isEmpty) {
+      if (_queueDirtyForServerSync) {
+        try {
+          await _clearLocalQueueJson?.call();
+        } catch (_) {}
+      }
+      return;
+    }
+    try {
+      const maxLocalQueueTracks = 250;
+      final items = _state.queue.items;
+      var start = 0;
+      var end = items.length;
+      var savedIdx = _state.queue.currentIndex.clamp(0, items.length - 1);
+      if (items.length > maxLocalQueueTracks) {
+        start = savedIdx - (maxLocalQueueTracks ~/ 2);
+        end = start + maxLocalQueueTracks;
+        if (start < 0) {
+          end = (end - start).clamp(0, items.length);
+          start = 0;
+        }
+        if (end > items.length) {
+          start = (start - (end - items.length)).clamp(0, items.length);
+          end = items.length;
+        }
+        savedIdx = (savedIdx - start).clamp(0, end - start - 1);
+      }
+      final payload = <String, dynamic>{
+        'serverId': _getServer()?.id ?? '',
+        'currentIndex': savedIdx,
+        'positionMs': _state.position.inMilliseconds,
+        'repeatMode': _state.queue.repeatMode.name,
+        'savedAtMs': DateTime.now().millisecondsSinceEpoch,
+        'tracks': [
+          for (var i = start; i < end; i++) items[i].track.toJson(),
+        ],
+      };
+      await saver(jsonEncode(payload));
+    } catch (e) {
+      _logger?.warn('[queue] Save local playQueue failed: $e');
+    }
+  }
+
   /// Queue sync: loads the server-side play queue on startup/server switch if local queue is currently empty.
   Future<bool> loadServerQueueOnLaunch() =>
       loadServerQueueFromServer(force: false);
@@ -3952,6 +4165,7 @@ class PlaybackController {
     bool force = false,
     bool throwOnError = false,
   }) async {
+    await saveLocalQueueSnapshot();
     final client = _getClient();
     if (client == null) return false;
     final sessState = _sharedSession?.state;
