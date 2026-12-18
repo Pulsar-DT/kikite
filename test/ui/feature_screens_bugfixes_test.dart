@@ -78,6 +78,7 @@ void main() {
           overrides: [
             appDatabaseProvider.overrideWithValue(db),
             subsonicClientProvider.overrideWithValue(fakeClient),
+            playerServiceProvider.overrideWithValue(FakePlayerService()),
           ],
           child: MaterialApp(
             theme: buildAppTheme(AppThemeMode.values.first, AppAccent.values.first),
