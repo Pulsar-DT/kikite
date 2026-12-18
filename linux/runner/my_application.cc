@@ -36,6 +36,37 @@ static void write_frameless_pref(gboolean frameless) {
   g_file_set_contents(path, frameless ? "1" : "0", 1, nullptr);
 }
 
+static gchar* transparent_pref_path() {
+  const gchar* cfg_dir = g_get_user_config_dir();
+  if (cfg_dir == nullptr || cfg_dir[0] == '\0') {
+    return nullptr;
+  }
+  return g_build_filename(cfg_dir, "kikite", "transparent", nullptr);
+}
+
+static gboolean read_transparent_pref() {
+  g_autofree gchar* path = transparent_pref_path();
+  if (path == nullptr) {
+    return FALSE;
+  }
+  g_autofree gchar* contents = nullptr;
+  if (!g_file_get_contents(path, &contents, nullptr, nullptr) ||
+      contents == nullptr) {
+    return FALSE;
+  }
+  return contents[0] == '1';
+}
+
+static void write_transparent_pref(gboolean transparent) {
+  g_autofree gchar* path = transparent_pref_path();
+  if (path == nullptr) {
+    return;
+  }
+  g_autofree gchar* dir = g_path_get_dirname(path);
+  g_mkdir_with_parents(dir, 0700);
+  g_file_set_contents(path, transparent ? "1" : "0", 1, nullptr);
+}
+
 struct _MyApplication {
   GtkApplication parent_instance;
   char** dart_entrypoint_arguments;
@@ -47,6 +78,7 @@ struct _MyApplication {
   FlMethodChannel* window_channel;
   FlMethodChannel* deeplink_channel;
   gboolean is_frameless;
+  gboolean is_transparent;
   guint32 last_button_press_time;
   gint last_button_press_root_x;
   gint last_button_press_root_y;
@@ -315,6 +347,21 @@ static void window_method_call_cb(FlMethodChannel* channel,
     }
     response = FL_METHOD_RESPONSE(
         fl_method_success_response_new(fl_value_new_bool(applied)));
+  } else if (strcmp(method, "setTransparent") == 0) {
+    gboolean transparent = FALSE;
+    FlValue* args = fl_method_call_get_args(method_call);
+    if (args != nullptr && fl_value_get_type(args) == FL_VALUE_TYPE_BOOL) {
+      transparent = fl_value_get_bool(args);
+    }
+    write_transparent_pref(transparent);
+    self->is_transparent = transparent;
+    if (self->view != nullptr) {
+      GdkRGBA bg = {0.0, 0.0, 0.0, transparent ? 0.0 : 1.0};
+      fl_view_set_background_color(self->view, &bg);
+    }
+    gtk_widget_queue_draw(GTK_WIDGET(self->main_window));
+    response = FL_METHOD_RESPONSE(
+        fl_method_success_response_new(fl_value_new_bool(TRUE)));
   } else if (strcmp(method, "startDrag") == 0) {
     gint button = self->last_button_press_button != 0
                       ? static_cast<gint>(self->last_button_press_button)
@@ -380,6 +427,24 @@ static void window_method_call_cb(FlMethodChannel* channel,
   fl_method_call_respond(method_call, response, nullptr);
 }
 
+// Clears the GTK window backing surface so FlView's alpha channel composites
+// cleanly with Wayland/X11 compositors when transparency is enabled.
+static gboolean window_draw_cb(GtkWidget* widget,
+                               cairo_t* cr,
+                               gpointer user_data) {
+  MyApplication* self = MY_APPLICATION(user_data);
+  cairo_save(cr);
+  cairo_set_operator(cr, CAIRO_OPERATOR_SOURCE);
+  if (self->is_transparent) {
+    cairo_set_source_rgba(cr, 0.0, 0.0, 0.0, 0.0);
+  } else {
+    cairo_set_source_rgb(cr, 0.0, 0.0, 0.0);
+  }
+  cairo_paint(cr);
+  cairo_restore(cr);
+  return FALSE;
+}
+
 // Called when first Flutter frame received.
 static void first_frame_cb(MyApplication* self, FlView* view) {
   gtk_widget_show(gtk_widget_get_toplevel(GTK_WIDGET(view)));
@@ -397,6 +462,15 @@ static void my_application_activate(GApplication* application) {
   GtkWindow* window =
       GTK_WINDOW(gtk_application_window_new(GTK_APPLICATION(application)));
   self->main_window = window;
+  GdkScreen* screen = gtk_widget_get_screen(GTK_WIDGET(window));
+  if (screen != nullptr) {
+    GdkVisual* visual = gdk_screen_get_rgba_visual(screen);
+    if (visual != nullptr) {
+      gtk_widget_set_visual(GTK_WIDGET(window), visual);
+    }
+  }
+  gtk_widget_set_app_paintable(GTK_WIDGET(window), TRUE);
+  g_signal_connect(window, "draw", G_CALLBACK(window_draw_cb), self);
   g_signal_connect(window, "destroy", G_CALLBACK(window_destroy_cb), self);
   g_signal_connect(window, "window-state-event",
                    G_CALLBACK(window_state_event_cb), self);
@@ -427,10 +501,8 @@ static void my_application_activate(GApplication* application) {
 
   FlView* view = fl_view_new(project);
   self->view = view;
-  GdkRGBA background_color;
-  // Background defaults to black, override it here if necessary, e.g. #00000000
-  // for transparent.
-  gdk_rgba_parse(&background_color, "#000000");
+  self->is_transparent = read_transparent_pref();
+  GdkRGBA background_color = {0.0, 0.0, 0.0, self->is_transparent ? 0.0 : 1.0};
   fl_view_set_background_color(view, &background_color);
   gtk_widget_show(GTK_WIDGET(view));
   gtk_container_add(GTK_CONTAINER(window), GTK_WIDGET(view));

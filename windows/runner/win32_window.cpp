@@ -16,6 +16,18 @@ namespace {
 #define DWMWA_USE_IMMERSIVE_DARK_MODE 20
 #endif
 
+#ifndef DWMWA_SYSTEMBACKDROP_TYPE
+#define DWMWA_SYSTEMBACKDROP_TYPE 38
+#endif
+
+#ifndef DWMSBT_AUTO
+#define DWMSBT_AUTO 0
+#endif
+
+#ifndef DWMSBT_TRANSIENTWINDOW
+#define DWMSBT_TRANSIENTWINDOW 3
+#endif
+
 constexpr const wchar_t kWindowClassName[] = L"FLUTTER_RUNNER_WIN32_WINDOW";
 
 /// Registry key for app theme preference.
@@ -371,7 +383,11 @@ void Win32Window::SetFrameless(bool frameless) {
     // Keep a 1px bottom DWM frame margin when frameless so Windows 11 keeps
     // drop shadow without rendering the OS title bar, and preserve rounded
     // corners explicitly via DWMWA_WINDOW_CORNER_PREFERENCE (33).
-    MARGINS margins = frameless ? MARGINS{0, 0, 0, 1} : MARGINS{0, 0, 0, 0};
+    // When transparent, keep full-client glass (-1) so DWM compositing stays active.
+    MARGINS margins = transparent_
+                          ? MARGINS{-1, -1, -1, -1}
+                          : (frameless ? MARGINS{0, 0, 0, 1}
+                                       : MARGINS{0, 0, 0, 0});
     DwmExtendFrameIntoClientArea(window_handle_, &margins);
     const DWORD corner_pref = 2;  // DWMWCP_ROUND
     DwmSetWindowAttribute(window_handle_, 33, &corner_pref,
@@ -391,6 +407,30 @@ void Win32Window::SetFrameless(bool frameless) {
 
 bool Win32Window::IsFrameless() const {
   return frameless_;
+}
+
+void Win32Window::SetTransparent(bool transparent) {
+  if (transparent_ == transparent) {
+    return;
+  }
+  transparent_ = transparent;
+  if (window_handle_ != nullptr && !fullscreen_) {
+    MARGINS margins = transparent_
+                          ? MARGINS{-1, -1, -1, -1}
+                          : (frameless_ ? MARGINS{0, 0, 0, 1}
+                                        : MARGINS{0, 0, 0, 0});
+    DwmExtendFrameIntoClientArea(window_handle_, &margins);
+    const DWORD backdrop =
+        transparent_ ? DWMSBT_TRANSIENTWINDOW : DWMSBT_AUTO;
+    DwmSetWindowAttribute(window_handle_, DWMWA_SYSTEMBACKDROP_TYPE, &backdrop,
+                          sizeof(backdrop));
+    RedrawWindow(window_handle_, nullptr, nullptr,
+                 RDW_FRAME | RDW_INVALIDATE | RDW_UPDATENOW | RDW_ALLCHILDREN);
+  }
+}
+
+bool Win32Window::IsTransparent() const {
+  return transparent_;
 }
 
 void Win32Window::SetFullscreen(bool fullscreen) {
@@ -425,7 +465,10 @@ void Win32Window::SetFullscreen(bool fullscreen) {
     fullscreen_ = false;
     SetWindowLong(window_handle_, GWL_STYLE, saved_style_);
     SetWindowLong(window_handle_, GWL_EXSTYLE, saved_ex_style_);
-    MARGINS margins = frameless_ ? MARGINS{0, 0, 0, 1} : MARGINS{0, 0, 0, 0};
+    MARGINS margins = transparent_
+                          ? MARGINS{-1, -1, -1, -1}
+                          : (frameless_ ? MARGINS{0, 0, 0, 1}
+                                        : MARGINS{0, 0, 0, 0});
     DwmExtendFrameIntoClientArea(window_handle_, &margins);
     SetWindowPlacement(window_handle_, &saved_placement_);
     SetWindowPos(window_handle_, nullptr, 0, 0, 0, 0,

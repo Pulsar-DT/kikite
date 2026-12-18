@@ -59,6 +59,10 @@ class Win32Window {
   void SetFrameless(bool frameless);
   bool IsFrameless() const;
 
+  // Toggles translucent window backing / Windows 11 DWM backdrop.
+  void SetTransparent(bool transparent);
+  bool IsTransparent() const;
+
   // Toggles borderless monitor fullscreen mode.
   void SetFullscreen(bool fullscreen);
   bool IsFullscreen() const;
@@ -115,6 +119,7 @@ class Win32Window {
   WNDPROC child_orig_wndproc_ = nullptr;
 
   bool frameless_ = false;
+  bool transparent_ = false;
   bool fullscreen_ = false;
   LONG saved_style_ = 0;
   LONG saved_ex_style_ = 0;

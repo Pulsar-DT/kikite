@@ -5,6 +5,8 @@ import FlutterMacOS
 class MainFlutterWindow: NSWindow {
   private var mediaControlsPlugin: MediaControlsPlugin?
   private var lastLeftMouseDownEvent: NSEvent?
+  private weak var flutterViewControllerRef: FlutterViewController?
+  private var visualEffectView: NSVisualEffectView?
 
   override func sendEvent(_ event: NSEvent) {
     if event.type == .leftMouseDown {
@@ -15,6 +17,7 @@ class MainFlutterWindow: NSWindow {
 
   override func awakeFromNib() {
     let flutterViewController = FlutterViewController()
+    self.flutterViewControllerRef = flutterViewController
     let windowFrame = self.frame
     self.contentViewController = flutterViewController
     self.setFrame(windowFrame, display: true)
@@ -59,6 +62,35 @@ class MainFlutterWindow: NSWindow {
           self.standardWindowButton(.closeButton)?.isHidden = false
           self.standardWindowButton(.miniaturizeButton)?.isHidden = false
           self.standardWindowButton(.zoomButton)?.isHidden = false
+        }
+        result(true)
+      case "setTransparent":
+        let enabled = (call.arguments as? Bool) ?? false
+        if enabled {
+          self.isOpaque = false
+          self.backgroundColor = .clear
+          self.flutterViewControllerRef?.backgroundColor = .clear
+          if let contentView = self.contentView {
+            let effectView: NSVisualEffectView
+            if let existing = self.visualEffectView {
+              effectView = existing
+            } else {
+              let v = NSVisualEffectView(frame: contentView.bounds)
+              v.autoresizingMask = [.width, .height]
+              v.blendingMode = .behindWindow
+              v.material = .underWindowBackground
+              v.state = .active
+              contentView.addSubview(v, positioned: .below, relativeTo: nil)
+              self.visualEffectView = v
+              effectView = v
+            }
+            effectView.isHidden = false
+          }
+        } else {
+          self.visualEffectView?.isHidden = true
+          self.isOpaque = true
+          self.backgroundColor = .windowBackgroundColor
+          self.flutterViewControllerRef?.backgroundColor = .windowBackgroundColor
         }
         result(true)
       case "startDrag":

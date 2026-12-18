@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:material_ui/material_ui.dart';
 
 import 'tokens.dart';
@@ -14,15 +16,19 @@ ThemeData buildAppTheme(
   AppAccent accent, {
   AppColors? overrideColors,
   ColorScheme? overrideColorScheme,
+  double? windowOpacity,
 }) {
+  final hasCustomOpacity = windowOpacity != null && windowOpacity < 0.999;
   if (overrideColors != null ||
       overrideColorScheme != null ||
-      mode.isMaterialYou) {
+      mode.isMaterialYou ||
+      hasCustomOpacity) {
     return _buildAppThemeUncached(
       mode,
       accent,
       overrideColors: overrideColors,
       overrideColorScheme: overrideColorScheme,
+      windowOpacity: hasCustomOpacity ? windowOpacity : null,
     );
   }
   return _themeCache.putIfAbsent(
@@ -36,15 +42,22 @@ ThemeData _buildAppThemeUncached(
   AppAccent accent, {
   AppColors? overrideColors,
   ColorScheme? overrideColorScheme,
+  double? windowOpacity,
 }) {
   final baseColors =
       overrideColors ??
       (overrideColorScheme != null
           ? AppColors.fromColorScheme(overrideColorScheme)
           : AppColors.from(mode, accent));
-  final c = mode == AppThemeMode.materialYouAmoled
+  final solidColors = mode == AppThemeMode.materialYouAmoled
       ? baseColors.toAmoled()
       : baseColors;
+  final c = windowOpacity != null
+      ? solidColors.withWindowOpacity(windowOpacity)
+      : solidColors;
+  final modalCard = windowOpacity != null
+      ? solidColors.card.withValues(alpha: math.max(c.card.a, 0.92))
+      : c.card;
   final brightness = c.isLight ? Brightness.light : Brightness.dark;
 
   final seeded =
@@ -229,7 +242,7 @@ ThemeData _buildAppThemeUncached(
       ),
     ),
     dialogTheme: DialogThemeData(
-      backgroundColor: c.card,
+      backgroundColor: modalCard,
       surfaceTintColor: Colors.transparent,
       shape: RoundedRectangleBorder(
         borderRadius: BorderRadius.circular(AppTokens.radiusLg),
@@ -237,7 +250,7 @@ ThemeData _buildAppThemeUncached(
       ),
     ),
     popupMenuTheme: PopupMenuThemeData(
-      color: c.card,
+      color: modalCard,
       surfaceTintColor: Colors.transparent,
       shape: RoundedRectangleBorder(
         borderRadius: BorderRadius.circular(AppTokens.radiusMd),
@@ -245,7 +258,7 @@ ThemeData _buildAppThemeUncached(
       ),
     ),
     bottomSheetTheme: BottomSheetThemeData(
-      backgroundColor: c.card,
+      backgroundColor: modalCard,
       surfaceTintColor: Colors.transparent,
       shape: const RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(

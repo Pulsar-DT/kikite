@@ -58,6 +58,15 @@ bool FlutterWindow::OnCreate() {
           }
           SetFrameless(frameless);
           result->Success(flutter::EncodableValue(true));
+        } else if (method == "setTransparent") {
+          bool transparent = false;
+          if (call.arguments() != nullptr) {
+            if (const auto* val = std::get_if<bool>(call.arguments())) {
+              transparent = *val;
+            }
+          }
+          SetTransparent(transparent);
+          result->Success(flutter::EncodableValue(true));
         } else if (method == "startDrag") {
           result->Success(flutter::EncodableValue(true));
           ReleaseCapture();

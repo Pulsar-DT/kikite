@@ -71,6 +71,23 @@ abstract final class DesktopWindow {
     }
   }
 
+  /// Toggles native desktop window transparency (translucent backing surface /
+  /// compositor alpha channel).
+  static Future<bool> setTransparent(bool enabled) async {
+    if (!isSupported) return true;
+    try {
+      final applied = await _channel.invokeMethod<bool>(
+        'setTransparent',
+        enabled,
+      );
+      return applied ?? true;
+    } on MissingPluginException {
+      return true;
+    } on PlatformException {
+      return true;
+    }
+  }
+
   /// Initiates an OS-managed window move drag from the current pointer position.
   static Future<void> startDrag() async {
     if (!isSupported) return;

@@ -641,6 +641,22 @@ class AppColors extends ThemeExtension<AppColors> {
     );
   }
 
+  /// Applies desktop window translucency to surface tokens while keeping text,
+  /// icons, and accents crisp and fully opaque.
+  AppColors withWindowOpacity(double opacity) {
+    final o = opacity.clamp(0.15, 1.0);
+    if (o >= 0.999) return this;
+    return copyWith(
+      bg: bg.withValues(alpha: o),
+      shellSurface: shellSurface.withValues(
+        alpha: (o * 0.65).clamp(0.08, 0.90),
+      ),
+      elevated: elevated.withValues(alpha: (o * 0.78).clamp(0.14, 0.92)),
+      card: card.withValues(alpha: (o * 0.85).clamp(0.18, 0.94)),
+      line: line.withValues(alpha: (0.35 + o * 0.50).clamp(0.30, 0.90)),
+    );
+  }
+
   @override
   AppColors copyWith({
     Color? bg,

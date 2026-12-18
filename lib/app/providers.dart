@@ -253,6 +253,8 @@ class SettingsState {
     this.desktopCustomTitleBar = false,
     this.liveDesktopCustomTitleBar,
     this.desktopCustomTitleBarRestartPending = false,
+    this.desktopWindowTransparent = false,
+    this.desktopWindowOpacity = 0.82,
     this.discordRpcEnabled = false,
     this.discordShowWhenPaused = true,
     this.discordDisplayType = 0,
@@ -326,6 +328,8 @@ class SettingsState {
   final bool desktopCustomTitleBar;
   final bool? liveDesktopCustomTitleBar;
   final bool desktopCustomTitleBarRestartPending;
+  final bool desktopWindowTransparent;
+  final double desktopWindowOpacity;
   final bool discordRpcEnabled;
   final bool discordShowWhenPaused;
   final int discordDisplayType;
@@ -415,6 +419,8 @@ class SettingsState {
     bool? desktopCustomTitleBar,
     bool? liveDesktopCustomTitleBar,
     bool? desktopCustomTitleBarRestartPending,
+    bool? desktopWindowTransparent,
+    double? desktopWindowOpacity,
     bool? discordRpcEnabled,
     bool? discordShowWhenPaused,
     int? discordDisplayType,
@@ -502,6 +508,9 @@ class SettingsState {
     desktopCustomTitleBarRestartPending:
         desktopCustomTitleBarRestartPending ??
         this.desktopCustomTitleBarRestartPending,
+    desktopWindowTransparent:
+        desktopWindowTransparent ?? this.desktopWindowTransparent,
+    desktopWindowOpacity: desktopWindowOpacity ?? this.desktopWindowOpacity,
     discordRpcEnabled: discordRpcEnabled ?? this.discordRpcEnabled,
     discordShowWhenPaused: discordShowWhenPaused ?? this.discordShowWhenPaused,
     discordDisplayType: discordDisplayType ?? this.discordDisplayType,
@@ -641,6 +650,8 @@ class SettingsNotifier extends Notifier<SettingsState> {
   static const _kLastUpdateCheckMs = 'updates.lastCheckMs';
   static const _kWakeLock = 'desktop.wakeLock';
   static const _kDesktopCustomTitleBar = 'desktop_custom_title_bar';
+  static const _kDesktopWindowTransparent = 'desktop.windowTransparent';
+  static const _kDesktopWindowOpacity = 'desktop.windowOpacity';
   static const _kDiscordRpc = 'desktop.discordRpc';
   static const _kDiscordPaused = 'desktop.discordShowWhenPaused';
   static const _kDiscordDisplay = 'desktop.discordDisplayType';
@@ -1057,6 +1068,10 @@ class SettingsNotifier extends Notifier<SettingsState> {
       lastUpdateCheckMs: lastUpdateCheckRaw,
       wakeLockEnabled: map[_kWakeLock] == 'true',
       desktopCustomTitleBar: map[_kDesktopCustomTitleBar] == 'true',
+      desktopWindowTransparent: map[_kDesktopWindowTransparent] == 'true',
+      desktopWindowOpacity:
+          (double.tryParse(map[_kDesktopWindowOpacity] ?? '') ?? 0.82)
+              .clamp(0.20, 0.95),
       discordRpcEnabled: map[_kDiscordRpc] == 'true',
       discordShowWhenPaused: map[_kDiscordPaused] != 'false',
       discordDisplayType: displayRaw.clamp(0, 2),
@@ -1774,6 +1789,22 @@ class SettingsNotifier extends Notifier<SettingsState> {
         desktopCustomTitleBarRestartPending: true,
       );
     }
+    await DesktopWindow.setTransparent(state.desktopWindowTransparent);
+  }
+
+  Future<void> setDesktopWindowTransparent(bool enabled) async {
+    state = state.copyWith(desktopWindowTransparent: enabled);
+    await _persistSetting(
+      _kDesktopWindowTransparent,
+      enabled ? 'true' : 'false',
+    );
+    await DesktopWindow.setTransparent(enabled);
+  }
+
+  Future<void> setDesktopWindowOpacity(double opacity) async {
+    final clamped = opacity.clamp(0.20, 0.95);
+    state = state.copyWith(desktopWindowOpacity: clamped);
+    await _persistSetting(_kDesktopWindowOpacity, clamped.toStringAsFixed(2));
   }
 
   Future<void> setDesktopCustomTitleBar(bool enabled) async {

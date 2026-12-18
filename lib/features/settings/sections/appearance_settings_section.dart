@@ -229,6 +229,57 @@ class AppearanceSettingsSection extends ConsumerWidget {
                   .setDesktopCustomTitleBar(v),
             ),
           ),
+        if (isDesktopOS)
+          SettingsToggleRow(
+            icon: LucideIcons.layers,
+            title: 'Transparent window',
+            subtitle:
+                'Make window surfaces translucent on desktop (works with any theme and compositor blur)',
+            value: settings.desktopWindowTransparent,
+            onChanged: (v) => unawaited(
+              ref
+                  .read(settingsProvider.notifier)
+                  .setDesktopWindowTransparent(v),
+            ),
+          ),
+        if (isDesktopOS && settings.desktopWindowTransparent)
+          SettingsControlRow(
+            title: 'Window opacity',
+            subtitle:
+                'Surface opacity when window transparency is enabled (${(settings.desktopWindowOpacity * 100).round()}%)',
+            desktopControlWidth: 320,
+            control: Row(
+              children: [
+                Expanded(
+                  child: Slider(
+                    value: settings.desktopWindowOpacity.clamp(0.20, 0.95),
+                    min: 0.20,
+                    max: 0.95,
+                    divisions: 15,
+                    label: '${(settings.desktopWindowOpacity * 100).round()}%',
+                    onChanged: (v) => unawaited(
+                      ref
+                          .read(settingsProvider.notifier)
+                          .setDesktopWindowOpacity(v),
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 8),
+                SizedBox(
+                  width: 42,
+                  child: Text(
+                    '${(settings.desktopWindowOpacity * 100).round()}%',
+                    textAlign: TextAlign.end,
+                    style: TextStyle(
+                      fontSize: 12.5,
+                      fontWeight: FontWeight.w600,
+                      color: c.text,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
         if (!kIsWeb && defaultTargetPlatform == TargetPlatform.android)
           SettingsToggleRow(
             icon: LucideIcons.sparkles,

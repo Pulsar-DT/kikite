@@ -529,7 +529,14 @@ class _KikiteAppState extends ConsumerState<KikiteApp>
   @override
   Widget build(BuildContext context) {
     final themePrefs = ref.watch(
-      settingsProvider.select((s) => (s.themeMode, s.accent)),
+      settingsProvider.select(
+        (s) => (
+          s.themeMode,
+          s.accent,
+          s.desktopWindowTransparent,
+          s.desktopWindowOpacity,
+        ),
+      ),
     );
     final router = ref.watch(routerProvider);
     _syncRouterHistoryObserver(router);
@@ -547,6 +554,9 @@ class _KikiteAppState extends ConsumerState<KikiteApp>
       themePrefs.$2,
       overrideColors: systemPalette?.colors,
       overrideColorScheme: systemPalette?.colorScheme,
+      windowOpacity: DesktopWindow.isSupported && themePrefs.$3
+          ? themePrefs.$4
+          : null,
     );
 
     ref.listen<PlayerSurfaceMode>(playerSurfaceProvider, _syncPlayerRoute);
