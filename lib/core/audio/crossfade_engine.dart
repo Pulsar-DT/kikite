@@ -46,6 +46,27 @@ class CrossfadeEngine {
     return math.sin(t * math.pi * 0.5).clamp(0.0, 1.0);
   }
 
+  /// Computes the effective crossfade duration in milliseconds for a track
+  /// of [duration], capped to half of [duration] and disabled for `< 1s` tracks.
+  static int effectiveFadeMsFor(int crossfadeSeconds, Duration duration) {
+    final clampedSeconds = clampCrossfadeSeconds(crossfadeSeconds);
+    if (clampedSeconds <= 0) return 0;
+    final durMs = duration.inMilliseconds;
+    final requestedFadeMs = clampedSeconds * 1000;
+    if (durMs <= 0) return requestedFadeMs;
+    if (durMs < _minTrackDurationMs) return 0;
+    return math.min(requestedFadeMs, durMs ~/ 2);
+  }
+
+  /// Equal-power gain pair `(outgoing, incoming)` for normalized dual-deck
+  /// crossfade [progress01] (`0.0..1.0`).
+  static ({double outgoing, double incoming}) computeDualDeckGains(
+    double progress01,
+  ) => (
+    outgoing: fadeOutCurve(progress01),
+    incoming: fadeInCurve(progress01),
+  );
+
   /// Updates the configured crossfade duration in seconds (`0..12`).
   ///
   /// Setting `0` immediately resets any active fade state and returns `1.0`.

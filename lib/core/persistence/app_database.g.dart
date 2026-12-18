@@ -3252,6 +3252,419 @@ class UiCacheEntriesCompanion extends UpdateCompanion<UiCacheEntry> {
   }
 }
 
+class $PendingScrobblesTable extends PendingScrobbles
+    with TableInfo<$PendingScrobblesTable, PendingScrobble> {
+  @override
+  final GeneratedDatabase attachedDatabase;
+  final String? _alias;
+  $PendingScrobblesTable(this.attachedDatabase, [this._alias]);
+  static const VerificationMeta _idMeta = const VerificationMeta('id');
+  @override
+  late final GeneratedColumn<int> id = GeneratedColumn<int>(
+    'id',
+    aliasedName,
+    false,
+    hasAutoIncrement: true,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+    defaultConstraints: GeneratedColumn.constraintIsAlways(
+      'PRIMARY KEY AUTOINCREMENT',
+    ),
+  );
+  static const VerificationMeta _serverIdMeta = const VerificationMeta(
+    'serverId',
+  );
+  @override
+  late final GeneratedColumn<String> serverId = GeneratedColumn<String>(
+    'server_id',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _trackIdMeta = const VerificationMeta(
+    'trackId',
+  );
+  @override
+  late final GeneratedColumn<String> trackId = GeneratedColumn<String>(
+    'track_id',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _timestampMsMeta = const VerificationMeta(
+    'timestampMs',
+  );
+  @override
+  late final GeneratedColumn<int> timestampMs = GeneratedColumn<int>(
+    'timestamp_ms',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _submissionMeta = const VerificationMeta(
+    'submission',
+  );
+  @override
+  late final GeneratedColumn<bool> submission = GeneratedColumn<bool>(
+    'submission',
+    aliasedName,
+    false,
+    type: DriftSqlType.bool,
+    requiredDuringInsert: false,
+    defaultConstraints: GeneratedColumn.constraintIsAlways(
+      'CHECK ("submission" IN (0, 1))',
+    ),
+    defaultValue: const Constant(true),
+  );
+  static const VerificationMeta _createdAtMsMeta = const VerificationMeta(
+    'createdAtMs',
+  );
+  @override
+  late final GeneratedColumn<int> createdAtMs = GeneratedColumn<int>(
+    'created_at_ms',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: true,
+  );
+  @override
+  List<GeneratedColumn> get $columns => [
+    id,
+    serverId,
+    trackId,
+    timestampMs,
+    submission,
+    createdAtMs,
+  ];
+  @override
+  String get aliasedName => _alias ?? actualTableName;
+  @override
+  String get actualTableName => $name;
+  static const String $name = 'pending_scrobbles';
+  @override
+  VerificationContext validateIntegrity(
+    Insertable<PendingScrobble> instance, {
+    bool isInserting = false,
+  }) {
+    final context = VerificationContext();
+    final data = instance.toColumns(true);
+    if (data.containsKey('id')) {
+      context.handle(_idMeta, id.isAcceptableOrUnknown(data['id']!, _idMeta));
+    }
+    if (data.containsKey('server_id')) {
+      context.handle(
+        _serverIdMeta,
+        serverId.isAcceptableOrUnknown(data['server_id']!, _serverIdMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_serverIdMeta);
+    }
+    if (data.containsKey('track_id')) {
+      context.handle(
+        _trackIdMeta,
+        trackId.isAcceptableOrUnknown(data['track_id']!, _trackIdMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_trackIdMeta);
+    }
+    if (data.containsKey('timestamp_ms')) {
+      context.handle(
+        _timestampMsMeta,
+        timestampMs.isAcceptableOrUnknown(
+          data['timestamp_ms']!,
+          _timestampMsMeta,
+        ),
+      );
+    } else if (isInserting) {
+      context.missing(_timestampMsMeta);
+    }
+    if (data.containsKey('submission')) {
+      context.handle(
+        _submissionMeta,
+        submission.isAcceptableOrUnknown(data['submission']!, _submissionMeta),
+      );
+    }
+    if (data.containsKey('created_at_ms')) {
+      context.handle(
+        _createdAtMsMeta,
+        createdAtMs.isAcceptableOrUnknown(
+          data['created_at_ms']!,
+          _createdAtMsMeta,
+        ),
+      );
+    } else if (isInserting) {
+      context.missing(_createdAtMsMeta);
+    }
+    return context;
+  }
+
+  @override
+  Set<GeneratedColumn> get $primaryKey => {id};
+  @override
+  PendingScrobble map(Map<String, dynamic> data, {String? tablePrefix}) {
+    final effectivePrefix = tablePrefix != null ? '$tablePrefix.' : '';
+    return PendingScrobble(
+      id: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}id'],
+      )!,
+      serverId: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}server_id'],
+      )!,
+      trackId: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}track_id'],
+      )!,
+      timestampMs: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}timestamp_ms'],
+      )!,
+      submission: attachedDatabase.typeMapping.read(
+        DriftSqlType.bool,
+        data['${effectivePrefix}submission'],
+      )!,
+      createdAtMs: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}created_at_ms'],
+      )!,
+    );
+  }
+
+  @override
+  $PendingScrobblesTable createAlias(String alias) {
+    return $PendingScrobblesTable(attachedDatabase, alias);
+  }
+}
+
+class PendingScrobble extends DataClass implements Insertable<PendingScrobble> {
+  final int id;
+  final String serverId;
+  final String trackId;
+  final int timestampMs;
+  final bool submission;
+  final int createdAtMs;
+  const PendingScrobble({
+    required this.id,
+    required this.serverId,
+    required this.trackId,
+    required this.timestampMs,
+    required this.submission,
+    required this.createdAtMs,
+  });
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    map['id'] = Variable<int>(id);
+    map['server_id'] = Variable<String>(serverId);
+    map['track_id'] = Variable<String>(trackId);
+    map['timestamp_ms'] = Variable<int>(timestampMs);
+    map['submission'] = Variable<bool>(submission);
+    map['created_at_ms'] = Variable<int>(createdAtMs);
+    return map;
+  }
+
+  PendingScrobblesCompanion toCompanion(bool nullToAbsent) {
+    return PendingScrobblesCompanion(
+      id: Value(id),
+      serverId: Value(serverId),
+      trackId: Value(trackId),
+      timestampMs: Value(timestampMs),
+      submission: Value(submission),
+      createdAtMs: Value(createdAtMs),
+    );
+  }
+
+  factory PendingScrobble.fromJson(
+    Map<String, dynamic> json, {
+    ValueSerializer? serializer,
+  }) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return PendingScrobble(
+      id: serializer.fromJson<int>(json['id']),
+      serverId: serializer.fromJson<String>(json['serverId']),
+      trackId: serializer.fromJson<String>(json['trackId']),
+      timestampMs: serializer.fromJson<int>(json['timestampMs']),
+      submission: serializer.fromJson<bool>(json['submission']),
+      createdAtMs: serializer.fromJson<int>(json['createdAtMs']),
+    );
+  }
+  @override
+  Map<String, dynamic> toJson({ValueSerializer? serializer}) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return <String, dynamic>{
+      'id': serializer.toJson<int>(id),
+      'serverId': serializer.toJson<String>(serverId),
+      'trackId': serializer.toJson<String>(trackId),
+      'timestampMs': serializer.toJson<int>(timestampMs),
+      'submission': serializer.toJson<bool>(submission),
+      'createdAtMs': serializer.toJson<int>(createdAtMs),
+    };
+  }
+
+  PendingScrobble copyWith({
+    int? id,
+    String? serverId,
+    String? trackId,
+    int? timestampMs,
+    bool? submission,
+    int? createdAtMs,
+  }) => PendingScrobble(
+    id: id ?? this.id,
+    serverId: serverId ?? this.serverId,
+    trackId: trackId ?? this.trackId,
+    timestampMs: timestampMs ?? this.timestampMs,
+    submission: submission ?? this.submission,
+    createdAtMs: createdAtMs ?? this.createdAtMs,
+  );
+  PendingScrobble copyWithCompanion(PendingScrobblesCompanion data) {
+    return PendingScrobble(
+      id: data.id.present ? data.id.value : this.id,
+      serverId: data.serverId.present ? data.serverId.value : this.serverId,
+      trackId: data.trackId.present ? data.trackId.value : this.trackId,
+      timestampMs: data.timestampMs.present
+          ? data.timestampMs.value
+          : this.timestampMs,
+      submission: data.submission.present
+          ? data.submission.value
+          : this.submission,
+      createdAtMs: data.createdAtMs.present
+          ? data.createdAtMs.value
+          : this.createdAtMs,
+    );
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('PendingScrobble(')
+          ..write('id: $id, ')
+          ..write('serverId: $serverId, ')
+          ..write('trackId: $trackId, ')
+          ..write('timestampMs: $timestampMs, ')
+          ..write('submission: $submission, ')
+          ..write('createdAtMs: $createdAtMs')
+          ..write(')'))
+        .toString();
+  }
+
+  @override
+  int get hashCode =>
+      Object.hash(id, serverId, trackId, timestampMs, submission, createdAtMs);
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      (other is PendingScrobble &&
+          other.id == this.id &&
+          other.serverId == this.serverId &&
+          other.trackId == this.trackId &&
+          other.timestampMs == this.timestampMs &&
+          other.submission == this.submission &&
+          other.createdAtMs == this.createdAtMs);
+}
+
+class PendingScrobblesCompanion extends UpdateCompanion<PendingScrobble> {
+  final Value<int> id;
+  final Value<String> serverId;
+  final Value<String> trackId;
+  final Value<int> timestampMs;
+  final Value<bool> submission;
+  final Value<int> createdAtMs;
+  const PendingScrobblesCompanion({
+    this.id = const Value.absent(),
+    this.serverId = const Value.absent(),
+    this.trackId = const Value.absent(),
+    this.timestampMs = const Value.absent(),
+    this.submission = const Value.absent(),
+    this.createdAtMs = const Value.absent(),
+  });
+  PendingScrobblesCompanion.insert({
+    this.id = const Value.absent(),
+    required String serverId,
+    required String trackId,
+    required int timestampMs,
+    this.submission = const Value.absent(),
+    required int createdAtMs,
+  }) : serverId = Value(serverId),
+       trackId = Value(trackId),
+       timestampMs = Value(timestampMs),
+       createdAtMs = Value(createdAtMs);
+  static Insertable<PendingScrobble> custom({
+    Expression<int>? id,
+    Expression<String>? serverId,
+    Expression<String>? trackId,
+    Expression<int>? timestampMs,
+    Expression<bool>? submission,
+    Expression<int>? createdAtMs,
+  }) {
+    return RawValuesInsertable({
+      if (id != null) 'id': id,
+      if (serverId != null) 'server_id': serverId,
+      if (trackId != null) 'track_id': trackId,
+      if (timestampMs != null) 'timestamp_ms': timestampMs,
+      if (submission != null) 'submission': submission,
+      if (createdAtMs != null) 'created_at_ms': createdAtMs,
+    });
+  }
+
+  PendingScrobblesCompanion copyWith({
+    Value<int>? id,
+    Value<String>? serverId,
+    Value<String>? trackId,
+    Value<int>? timestampMs,
+    Value<bool>? submission,
+    Value<int>? createdAtMs,
+  }) {
+    return PendingScrobblesCompanion(
+      id: id ?? this.id,
+      serverId: serverId ?? this.serverId,
+      trackId: trackId ?? this.trackId,
+      timestampMs: timestampMs ?? this.timestampMs,
+      submission: submission ?? this.submission,
+      createdAtMs: createdAtMs ?? this.createdAtMs,
+    );
+  }
+
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    if (id.present) {
+      map['id'] = Variable<int>(id.value);
+    }
+    if (serverId.present) {
+      map['server_id'] = Variable<String>(serverId.value);
+    }
+    if (trackId.present) {
+      map['track_id'] = Variable<String>(trackId.value);
+    }
+    if (timestampMs.present) {
+      map['timestamp_ms'] = Variable<int>(timestampMs.value);
+    }
+    if (submission.present) {
+      map['submission'] = Variable<bool>(submission.value);
+    }
+    if (createdAtMs.present) {
+      map['created_at_ms'] = Variable<int>(createdAtMs.value);
+    }
+    return map;
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('PendingScrobblesCompanion(')
+          ..write('id: $id, ')
+          ..write('serverId: $serverId, ')
+          ..write('trackId: $trackId, ')
+          ..write('timestampMs: $timestampMs, ')
+          ..write('submission: $submission, ')
+          ..write('createdAtMs: $createdAtMs')
+          ..write(')'))
+        .toString();
+  }
+}
+
 abstract class _$AppDatabase extends GeneratedDatabase {
   _$AppDatabase(QueryExecutor e) : super(e);
   $AppDatabaseManager get managers => $AppDatabaseManager(this);
@@ -3264,6 +3677,9 @@ abstract class _$AppDatabase extends GeneratedDatabase {
   late final $DownloadContainersTable downloadContainers =
       $DownloadContainersTable(this);
   late final $UiCacheEntriesTable uiCacheEntries = $UiCacheEntriesTable(this);
+  late final $PendingScrobblesTable pendingScrobbles = $PendingScrobblesTable(
+    this,
+  );
   @override
   Iterable<TableInfo<Table, Object?>> get allTables =>
       allSchemaEntities.whereType<TableInfo<Table, Object?>>();
@@ -3275,6 +3691,7 @@ abstract class _$AppDatabase extends GeneratedDatabase {
     downloadedTracks,
     downloadContainers,
     uiCacheEntries,
+    pendingScrobbles,
   ];
 }
 
@@ -4973,6 +5390,240 @@ typedef $$UiCacheEntriesTableProcessedTableManager =
       UiCacheEntry,
       PrefetchHooks Function()
     >;
+typedef $$PendingScrobblesTableCreateCompanionBuilder =
+    PendingScrobblesCompanion Function({
+      Value<int> id,
+      required String serverId,
+      required String trackId,
+      required int timestampMs,
+      Value<bool> submission,
+      required int createdAtMs,
+    });
+typedef $$PendingScrobblesTableUpdateCompanionBuilder =
+    PendingScrobblesCompanion Function({
+      Value<int> id,
+      Value<String> serverId,
+      Value<String> trackId,
+      Value<int> timestampMs,
+      Value<bool> submission,
+      Value<int> createdAtMs,
+    });
+
+class $$PendingScrobblesTableFilterComposer
+    extends Composer<_$AppDatabase, $PendingScrobblesTable> {
+  $$PendingScrobblesTableFilterComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnFilters<int> get id => $composableBuilder(
+    column: $table.id,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get serverId => $composableBuilder(
+    column: $table.serverId,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get trackId => $composableBuilder(
+    column: $table.trackId,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get timestampMs => $composableBuilder(
+    column: $table.timestampMs,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<bool> get submission => $composableBuilder(
+    column: $table.submission,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get createdAtMs => $composableBuilder(
+    column: $table.createdAtMs,
+    builder: (column) => ColumnFilters(column),
+  );
+}
+
+class $$PendingScrobblesTableOrderingComposer
+    extends Composer<_$AppDatabase, $PendingScrobblesTable> {
+  $$PendingScrobblesTableOrderingComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnOrderings<int> get id => $composableBuilder(
+    column: $table.id,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get serverId => $composableBuilder(
+    column: $table.serverId,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get trackId => $composableBuilder(
+    column: $table.trackId,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get timestampMs => $composableBuilder(
+    column: $table.timestampMs,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<bool> get submission => $composableBuilder(
+    column: $table.submission,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get createdAtMs => $composableBuilder(
+    column: $table.createdAtMs,
+    builder: (column) => ColumnOrderings(column),
+  );
+}
+
+class $$PendingScrobblesTableAnnotationComposer
+    extends Composer<_$AppDatabase, $PendingScrobblesTable> {
+  $$PendingScrobblesTableAnnotationComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  GeneratedColumn<int> get id =>
+      $composableBuilder(column: $table.id, builder: (column) => column);
+
+  GeneratedColumn<String> get serverId =>
+      $composableBuilder(column: $table.serverId, builder: (column) => column);
+
+  GeneratedColumn<String> get trackId =>
+      $composableBuilder(column: $table.trackId, builder: (column) => column);
+
+  GeneratedColumn<int> get timestampMs => $composableBuilder(
+    column: $table.timestampMs,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<bool> get submission => $composableBuilder(
+    column: $table.submission,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<int> get createdAtMs => $composableBuilder(
+    column: $table.createdAtMs,
+    builder: (column) => column,
+  );
+}
+
+class $$PendingScrobblesTableTableManager
+    extends
+        RootTableManager<
+          _$AppDatabase,
+          $PendingScrobblesTable,
+          PendingScrobble,
+          $$PendingScrobblesTableFilterComposer,
+          $$PendingScrobblesTableOrderingComposer,
+          $$PendingScrobblesTableAnnotationComposer,
+          $$PendingScrobblesTableCreateCompanionBuilder,
+          $$PendingScrobblesTableUpdateCompanionBuilder,
+          (
+            PendingScrobble,
+            BaseReferences<
+              _$AppDatabase,
+              $PendingScrobblesTable,
+              PendingScrobble
+            >,
+          ),
+          PendingScrobble,
+          PrefetchHooks Function()
+        > {
+  $$PendingScrobblesTableTableManager(
+    _$AppDatabase db,
+    $PendingScrobblesTable table,
+  ) : super(
+        TableManagerState(
+          db: db,
+          table: table,
+          createFilteringComposer: () =>
+              $$PendingScrobblesTableFilterComposer($db: db, $table: table),
+          createOrderingComposer: () =>
+              $$PendingScrobblesTableOrderingComposer($db: db, $table: table),
+          createComputedFieldComposer: () =>
+              $$PendingScrobblesTableAnnotationComposer($db: db, $table: table),
+          updateCompanionCallback:
+              ({
+                Value<int> id = const Value.absent(),
+                Value<String> serverId = const Value.absent(),
+                Value<String> trackId = const Value.absent(),
+                Value<int> timestampMs = const Value.absent(),
+                Value<bool> submission = const Value.absent(),
+                Value<int> createdAtMs = const Value.absent(),
+              }) => PendingScrobblesCompanion(
+                id: id,
+                serverId: serverId,
+                trackId: trackId,
+                timestampMs: timestampMs,
+                submission: submission,
+                createdAtMs: createdAtMs,
+              ),
+          createCompanionCallback:
+              ({
+                Value<int> id = const Value.absent(),
+                required String serverId,
+                required String trackId,
+                required int timestampMs,
+                Value<bool> submission = const Value.absent(),
+                required int createdAtMs,
+              }) => PendingScrobblesCompanion.insert(
+                id: id,
+                serverId: serverId,
+                trackId: trackId,
+                timestampMs: timestampMs,
+                submission: submission,
+                createdAtMs: createdAtMs,
+              ),
+          withReferenceMapper: (p0) => p0
+              .map(
+                (e) => (
+                  e.readTable<$PendingScrobblesTable, PendingScrobble>(table),
+                  BaseReferences<
+                    _$AppDatabase,
+                    $PendingScrobblesTable,
+                    PendingScrobble
+                  >(db, table, e),
+                ),
+              )
+              .toList(),
+          prefetchHooksCallback: null,
+        ),
+      );
+}
+
+typedef $$PendingScrobblesTableProcessedTableManager =
+    ProcessedTableManager<
+      _$AppDatabase,
+      $PendingScrobblesTable,
+      PendingScrobble,
+      $$PendingScrobblesTableFilterComposer,
+      $$PendingScrobblesTableOrderingComposer,
+      $$PendingScrobblesTableAnnotationComposer,
+      $$PendingScrobblesTableCreateCompanionBuilder,
+      $$PendingScrobblesTableUpdateCompanionBuilder,
+      (
+        PendingScrobble,
+        BaseReferences<_$AppDatabase, $PendingScrobblesTable, PendingScrobble>,
+      ),
+      PendingScrobble,
+      PrefetchHooks Function()
+    >;
 
 class $AppDatabaseManager {
   final _$AppDatabase _db;
@@ -4989,4 +5640,6 @@ class $AppDatabaseManager {
       $$DownloadContainersTableTableManager(_db, _db.downloadContainers);
   $$UiCacheEntriesTableTableManager get uiCacheEntries =>
       $$UiCacheEntriesTableTableManager(_db, _db.uiCacheEntries);
+  $$PendingScrobblesTableTableManager get pendingScrobbles =>
+      $$PendingScrobblesTableTableManager(_db, _db.pendingScrobbles);
 }

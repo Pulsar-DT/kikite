@@ -26,6 +26,24 @@ import 'sleep_timer.dart';
 
 export 'sleep_timer.dart';
 
+/// Persisted failed or offline scrobble awaiting upload on connectivity restore.
+@immutable
+class PendingScrobbleEntry {
+  const PendingScrobbleEntry({
+    required this.id,
+    required this.serverId,
+    required this.trackId,
+    required this.timestampMs,
+    this.submission = true,
+  });
+
+  final int id;
+  final String serverId;
+  final String trackId;
+  final int timestampMs;
+  final bool submission;
+}
+
 /// Full reactive snapshot of playback state consumed by UI and unit tests.
 @immutable
 class PlaybackState {
@@ -146,6 +164,10 @@ class PlaybackController {
     this._loadLocalQueueJson,
     this._saveLocalQueueJson,
     this._clearLocalQueueJson,
+    bool Function()? isOffline,
+    this._enqueuePendingScrobble,
+    this._loadPendingScrobbles,
+    this._deletePendingScrobble,
     CastController? castController,
     this.mixTimeout = const Duration(seconds: 4),
     QueueEngine? queueEngine,
@@ -167,6 +189,7 @@ class PlaybackController {
        _getIndexBasedQueueEnabled = getIndexBasedQueueEnabled ?? _defaultTrue,
        _getPlaybackReportEnabled = getPlaybackReportEnabled ?? _defaultTrue,
        _getTranscodeOffsetEnabled = getTranscodeOffsetEnabled ?? _defaultTrue,
+       _isOffline = isOffline ?? _defaultFalse,
        _cast = castController,
        _queueEngine = queueEngine ?? QueueEngine(),
        _scrobbleTracker = scrobbleTracker ?? ScrobbleTracker() {
@@ -253,6 +276,16 @@ class PlaybackController {
   final Future<String?> Function()? _loadLocalQueueJson;
   final Future<void> Function(String json)? _saveLocalQueueJson;
   final Future<void> Function()? _clearLocalQueueJson;
+  final bool Function() _isOffline;
+  final Future<void> Function({
+    required String serverId,
+    required String trackId,
+    required int timestampMs,
+    required bool submission,
+  })? _enqueuePendingScrobble;
+  final Future<List<PendingScrobbleEntry>> Function(String serverId)?
+  _loadPendingScrobbles;
+  final Future<void> Function(int id)? _deletePendingScrobble;
   final CastController? _cast;
   final Duration mixTimeout;
   final QueueEngine _queueEngine;
@@ -337,24 +370,43 @@ class PlaybackController {
   Duration _autoAdvancePrevPos = Duration.zero;
   DateTime? _lastRepeatOneWrapAt;
   String? _lastPreloadedWebUid;
+  String? _dualDeckPreparedUid;
+  String? _dualDeckPreparingUid;
+  String? _dualDeckFailedUid;
+  int _dualDeckPreparedIndex = -1;
+  bool _dualDeckOverlapActive = false;
+  bool _dualDeckCommitting = false;
+  int _dualDeckGen = 0;
+  bool _mayHavePendingScrobbles = true;
+  Future<int>? _flushScrobblesInFlight;
   int get crossfadeSeconds => _crossfadeEngine.crossfadeSeconds;
   Future<void> setCrossfadeSeconds(int seconds) async {
     _crossfadeMultiplier = _crossfadeEngine.setCrossfadeSeconds(seconds);
+    if (seconds <= 0) {
+      _cancelDualDeckCrossfade(resetActiveMultiplier: false);
+    }
     if (seconds > 0) {
-      _crossfadeMultiplier = _crossfadeEngine.computeMultiplier(
-        position: _state.position,
-        duration: _state.duration,
-        allowFadeOut: _hasNextTrackForCrossfade(),
-      );
-      if ((_crossfadeEngine.isFadingIn || _crossfadeEngine.isFadingOut) &&
-          _state.playing &&
-          !_state.buffering &&
-          !_isCasting) {
-        _crossfadeAnchorPos = _state.position;
-        _crossfadeAnchorAt = DateTime.now();
-        _ensureCrossfadeRampTimer();
-      } else {
+      if (_canUseDualDeckCrossfade) {
         _stopCrossfadeRampTimer();
+        if (_state.playing) {
+          _updateCrossfadeForPosition(_state.position);
+        }
+      } else {
+        _crossfadeMultiplier = _crossfadeEngine.computeMultiplier(
+          position: _state.position,
+          duration: _state.duration,
+          allowFadeOut: _hasNextTrackForCrossfade(),
+        );
+        if ((_crossfadeEngine.isFadingIn || _crossfadeEngine.isFadingOut) &&
+            _state.playing &&
+            !_state.buffering &&
+            !_isCasting) {
+          _crossfadeAnchorPos = _state.position;
+          _crossfadeAnchorAt = DateTime.now();
+          _ensureCrossfadeRampTimer();
+        } else {
+          _stopCrossfadeRampTimer();
+        }
       }
     } else {
       _stopCrossfadeRampTimer();
@@ -926,6 +978,14 @@ class PlaybackController {
             _state.sleepTimerMode == SleepTimerMode.endOfTrack) {
           unawaited(_triggerEndOfTrackSleep());
           return;
+        }
+        if (completed && _dualDeckOverlapActive && !_dualDeckCommitting) {
+          final target = _nextCrossfadeTarget();
+          if (target != null) {
+            _stopCrossfadeRampTimer();
+            unawaited(_commitDualDeckCrossfade(target));
+            return;
+          }
         }
         if (kIsWeb &&
             completed &&
@@ -1742,6 +1802,7 @@ class PlaybackController {
       return;
     }
     await _player.appendSources(appendedSources);
+    _syncDualDeckAfterQueueMutation();
     await _syncReplayGain();
     _prefetchUpcomingCovers(nextQueue);
     _scheduleAudioPrefetch(nextQueue);
@@ -1828,6 +1889,7 @@ class PlaybackController {
       return;
     }
     await _player.insertSources(insertStart, insertedSources);
+    _syncDualDeckAfterQueueMutation();
     await _syncReplayGain();
     _prefetchUpcomingCovers(nextQueue);
     _scheduleAudioPrefetch(nextQueue);
@@ -1959,6 +2021,7 @@ class PlaybackController {
         );
       }
     });
+    _syncDualDeckAfterQueueMutation();
     await _syncReplayGain();
     _prefetchUpcomingCovers(res.state);
     _scheduleAudioPrefetch(res.state);
@@ -1998,6 +2061,7 @@ class PlaybackController {
     await _runSuppressedIndexSync(
       () => _player.moveSource(oldIndex, newIndex),
     );
+    _syncDualDeckAfterQueueMutation();
     await _syncReplayGain();
     _prefetchUpcomingCovers(res.state);
     _scheduleAudioPrefetch(res.state);
@@ -2041,6 +2105,7 @@ class PlaybackController {
       return;
     }
     await _runSuppressedIndexSync(() => _player.clearAfter(curIdx));
+    _syncDualDeckAfterQueueMutation();
     await _syncReplayGain();
     if (_inSharedSession && !_applyingSharedSession) {
       unawaited(
@@ -2125,6 +2190,7 @@ class PlaybackController {
     }
 
     await _enqueueShuffleReconcile(built.queue, built.sources, mutationSeq);
+    _syncDualDeckAfterQueueMutation();
     _prefetchUpcomingCovers(built.queue);
     _scheduleAudioPrefetch(built.queue);
   }
@@ -2206,6 +2272,7 @@ class PlaybackController {
       return;
     }
     await _player.setRepeatMode(nextMode);
+    _syncDualDeckAfterQueueMutation();
     if (_inSharedSession && !_applyingSharedSession) {
       unawaited(
         _sharedSession!.sendCommand(
@@ -2680,6 +2747,16 @@ class PlaybackController {
   }
 
   void _onEngineIndexChanged(EngineIndexEvent event) {
+    if (_dualDeckOverlapActive || _dualDeckCommitting) {
+      if (_dualDeckOverlapActive && !_dualDeckCommitting) {
+        final target = _nextCrossfadeTarget();
+        if (target != null) {
+          _stopCrossfadeRampTimer();
+          unawaited(_commitDualDeckCrossfade(target));
+        }
+      }
+      return;
+    }
     final nativeIndex = event.index;
     if (nativeIndex < 0 || nativeIndex >= _state.queue.items.length) return;
     final pendingUid = _pendingJumpTargetUid;
@@ -3338,36 +3415,174 @@ class PlaybackController {
           true);
 
   Future<void> _sendScrobble(String trackId, {required bool submission}) async {
-    final client = _getClient();
-    if (client == null ||
-        trackId.isEmpty ||
-        ScrobbleTracker.isFederatedTrackId(trackId)) {
+    if (trackId.isEmpty || ScrobbleTracker.isFederatedTrackId(trackId)) {
       return;
     }
+    final timestampMs = DateTime.now().millisecondsSinceEpoch;
+    final srv = _getServer();
+    final client = _getClient();
+
+    Future<void> enqueueIfSubmit() async {
+      if (!submission) return;
+      final enqueue = _enqueuePendingScrobble;
+      final serverId = srv?.id.trim() ?? '';
+      if (enqueue == null || serverId.isEmpty) return;
+      try {
+        _mayHavePendingScrobbles = true;
+        await enqueue(
+          serverId: serverId,
+          trackId: trackId,
+          timestampMs: timestampMs,
+          submission: true,
+        );
+        _logger?.info(
+          '[scrobble] Queued offline submission for track=$trackId (server=$serverId)',
+        );
+      } catch (e) {
+        _logger?.warn(
+          '[scrobble] Failed to enqueue offline submission for $trackId: $e',
+        );
+      }
+    }
+
+    if (client == null || _isOffline()) {
+      await enqueueIfSubmit();
+      return;
+    }
+
     try {
       await client.scrobble(
         id: trackId,
         submission: submission,
-        timeMs: DateTime.now().millisecondsSinceEpoch,
+        timeMs: timestampMs,
       );
       final usedReport = _canUsePlaybackReport();
       if (usedReport) {
-        await client.reportPlayback(
-          mediaId: trackId,
-          state: submission ? 'stopped' : 'playing',
-          positionMs: _state.position.inMilliseconds,
-          ignoreScrobble: true,
-        );
+        try {
+          await client.reportPlayback(
+            mediaId: trackId,
+            state: submission ? 'stopped' : 'playing',
+            positionMs: _state.position.inMilliseconds,
+            ignoreScrobble: true,
+          );
+        } catch (reportErr) {
+          _logger?.warn(
+            '[scrobble] playbackReport failed after scrobble for $trackId: $reportErr',
+          );
+        }
       }
       _logger?.info(
         '[scrobble] Sent ${submission ? 'submission' : 'nowPlaying'} '
         'for track=$trackId${usedReport ? ' (+playbackReport)' : ''}',
       );
+      if (!_disposed && _mayHavePendingScrobbles) {
+        unawaited(flushPendingScrobbles());
+      }
     } catch (e) {
       _logger?.warn(
         '[scrobble] Scrobble (${submission ? 'submit' : 'nowPlaying'}) failed for $trackId: $e',
       );
+      await enqueueIfSubmit();
     }
+  }
+
+  /// Flushes queued offline scrobbles on successful API activity.
+  Future<int> notifyApiActivity() {
+    if (_disposed || !_mayHavePendingScrobbles || _isOffline()) {
+      return Future<int>.value(0);
+    }
+    return flushPendingScrobbles();
+  }
+
+  /// Uploads any persisted offline scrobbles for the active server in FIFO order.
+  Future<int> flushPendingScrobbles() {
+    if (_disposed ||
+        !_mayHavePendingScrobbles ||
+        _loadPendingScrobbles == null ||
+        _deletePendingScrobble == null ||
+        _isOffline()) {
+      return Future<int>.value(0);
+    }
+    final inFlight = _flushScrobblesInFlight;
+    if (inFlight != null) return inFlight;
+
+    final future = _doFlushPendingScrobbles();
+    _flushScrobblesInFlight = future;
+    future.whenComplete(() {
+      if (identical(_flushScrobblesInFlight, future)) {
+        _flushScrobblesInFlight = null;
+      }
+    });
+    return future;
+  }
+
+  Future<int> _doFlushPendingScrobbles() async {
+    final load = _loadPendingScrobbles;
+    final remove = _deletePendingScrobble;
+    if (_disposed || load == null || remove == null || _isOffline()) {
+      return 0;
+    }
+    final srv = _getServer();
+    final serverId = srv?.id.trim() ?? '';
+    final client = _getClient();
+    if (serverId.isEmpty ||
+        client == null ||
+        client.server.id.trim() != serverId) {
+      return 0;
+    }
+
+    final List<PendingScrobbleEntry> entries;
+    try {
+      entries = await load(serverId);
+    } catch (e) {
+      _logger?.warn('[scrobble] Failed to load pending scrobbles: $e');
+      return 0;
+    }
+    if (entries.isEmpty) {
+      _mayHavePendingScrobbles = false;
+      return 0;
+    }
+
+    var flushed = 0;
+    for (final entry in entries) {
+      if (_disposed || _isOffline()) break;
+      final activeSrv = _getServer();
+      final activeClient = _getClient();
+      if (activeSrv == null ||
+          activeClient == null ||
+          activeSrv.id.trim() != entry.serverId ||
+          activeClient.server.id.trim() != entry.serverId) {
+        break;
+      }
+      try {
+        await activeClient.scrobble(
+          id: entry.trackId,
+          submission: entry.submission,
+          timeMs: entry.timestampMs,
+        );
+        await remove(entry.id);
+        flushed++;
+      } catch (e) {
+        _logger?.warn(
+          '[scrobble] Failed flushing queued scrobble id=${entry.id} '
+          '(track=${entry.trackId}): $e',
+        );
+        break;
+      }
+    }
+
+    if (flushed == entries.length && !_disposed) {
+      try {
+        final remaining = await load(serverId);
+        _mayHavePendingScrobbles = remaining.isNotEmpty;
+      } catch (_) {}
+    }
+    if (flushed > 0) {
+      _logger?.info(
+        '[scrobble] Flushed $flushed offline scrobble(s) for server=$serverId',
+      );
+    }
+    return flushed;
   }
 
   bool _shouldPreferAlbumReplayGain([QueueState? queue]) {
@@ -3794,6 +4009,7 @@ class PlaybackController {
 
   /// Clears local playback queue when switching active servers.
   Future<void> onServerSwitched() async {
+    _mayHavePendingScrobbles = true;
     _queueSyncTimer?.cancel();
     _sleepTimer.cancel();
     _cancelStallWatchdog();
@@ -4278,6 +4494,7 @@ class PlaybackController {
 
   void setSleepEndOfTrack() {
     _logger?.info('[sleep] Timer set to end of current track');
+    _cancelDualDeckCrossfade();
     _sleepTimer.setEndOfTrack();
   }
 
@@ -4338,6 +4555,251 @@ class PlaybackController {
       await action();
     } finally {
       _suppressIndexSyncDepth--;
+    }
+  }
+
+  bool get _canUseDualDeckCrossfade =>
+      _player.supportsDualDeckCrossfade &&
+      _crossfadeEngine.isEnabled &&
+      !_isCasting &&
+      !_isRemoteSessionControlling &&
+      _state.queue.repeatMode != RepeatMode.one &&
+      _state.sleepTimerMode != SleepTimerMode.endOfTrack;
+
+  bool get _dualDeckHasActivity =>
+      _dualDeckPreparingUid != null ||
+      _dualDeckPreparedUid != null ||
+      _dualDeckOverlapActive;
+
+  ({int index, QueueItem item})? _nextCrossfadeTarget([QueueState? queue]) {
+    final q = queue ?? _state.queue;
+    if (q.items.isEmpty) return null;
+    if (_state.sleepTimerMode == SleepTimerMode.endOfTrack) return null;
+    if (q.repeatMode == RepeatMode.one) return null;
+    final cur = q.currentIndex;
+    if (cur < 0 || cur >= q.items.length) return null;
+    if (cur + 1 < q.items.length) {
+      return (index: cur + 1, item: q.items[cur + 1]);
+    }
+    if (q.repeatMode == RepeatMode.all) {
+      return (index: 0, item: q.items[0]);
+    }
+    return null;
+  }
+
+  void _cancelDualDeckCrossfade({bool resetActiveMultiplier = true}) {
+    final hadActivity = _dualDeckHasActivity;
+    ++_dualDeckGen;
+    _dualDeckPreparedUid = null;
+    _dualDeckPreparingUid = null;
+    _dualDeckFailedUid = null;
+    _dualDeckPreparedIndex = -1;
+    _dualDeckOverlapActive = false;
+    if (hadActivity && _player.supportsDualDeckCrossfade && !_disposed) {
+      final restoredMult = resetActiveMultiplier ? 1.0 : _crossfadeMultiplier;
+      unawaited(
+        _player.cancelCrossfadeDeck(crossfadeMultiplier: restoredMult).catchError(
+          (Object _) {},
+        ),
+      );
+    }
+    if (resetActiveMultiplier && _crossfadeMultiplier != 1.0) {
+      _applyCrossfadeMultiplier(1.0);
+    }
+  }
+
+  void _syncDualDeckAfterQueueMutation() {
+    if (!_dualDeckHasActivity) return;
+    if (!_dualDeckOverlapActive) {
+      _cancelDualDeckCrossfade();
+      return;
+    }
+    final nextTarget = _nextCrossfadeTarget();
+    if (nextTarget == null ||
+        nextTarget.item.uid != _dualDeckPreparedUid ||
+        nextTarget.index != _dualDeckPreparedIndex) {
+      _cancelDualDeckCrossfade();
+    }
+  }
+
+  void _maybePrepareDualDeckCrossfade(({int index, QueueItem item}) target) {
+    if (!_canUseDualDeckCrossfade || _disposed) return;
+    if (_dualDeckPreparedUid == target.item.uid &&
+        _dualDeckPreparedIndex == target.index) {
+      return;
+    }
+    if (_dualDeckPreparingUid == target.item.uid ||
+        _dualDeckFailedUid == target.item.uid) {
+      return;
+    }
+    unawaited(_prepareDualDeckTarget(target));
+  }
+
+  Future<void> _prepareDualDeckTarget(({int index, QueueItem item}) target) async {
+    final gen = ++_dualDeckGen;
+    final curItem = _state.queue.currentItem;
+    final curUid = curItem?.uid;
+    if (curItem == null || _disposed || !_canUseDualDeckCrossfade) return;
+    _dualDeckPreparingUid = target.item.uid;
+    _dualDeckPreparedUid = null;
+    _dualDeckPreparedIndex = -1;
+
+    final prevCurQuality = _resolvedQualityByUid[curItem.uid];
+    final built = _buildSourcesForQueue(_state.queue);
+    if (prevCurQuality != null) {
+      _resolvedQualityByUid[curItem.uid] = prevCurQuality;
+    }
+    if (built.sources.isEmpty ||
+        target.index < 0 ||
+        target.index >= built.sources.length ||
+        built.queue.items[target.index].uid != target.item.uid) {
+      if (gen == _dualDeckGen) {
+        _dualDeckPreparingUid = null;
+        _dualDeckFailedUid = target.item.uid;
+      }
+      return;
+    }
+
+    var ok = false;
+    try {
+      ok = await _player.prepareCrossfadeDeck(
+        built.sources,
+        nextIndex: target.index,
+      );
+    } catch (e) {
+      _logger?.warn('[crossfade] Standby prepare failed: $e');
+      ok = false;
+    }
+
+    if (_disposed ||
+        gen != _dualDeckGen ||
+        _state.queue.currentItem?.uid != curUid ||
+        !_canUseDualDeckCrossfade) {
+      if (ok && !_disposed && _player.supportsDualDeckCrossfade) {
+        unawaited(
+          _player.cancelCrossfadeDeck(crossfadeMultiplier: _crossfadeMultiplier)
+              .catchError((Object _) {}),
+        );
+      }
+      if (gen == _dualDeckGen) {
+        _dualDeckPreparingUid = null;
+      }
+      return;
+    }
+
+    _dualDeckPreparingUid = null;
+    if (!ok) {
+      _dualDeckFailedUid = target.item.uid;
+      _updateCrossfadeForPosition(_state.position);
+      return;
+    }
+
+    _dualDeckPreparedUid = target.item.uid;
+    _dualDeckPreparedIndex = target.index;
+    _updateCrossfadeForPosition(_state.position);
+  }
+
+  Future<void> _commitDualDeckCrossfade(({int index, QueueItem item}) target) async {
+    if (_disposed || _dualDeckCommitting || !_dualDeckOverlapActive) return;
+    final gen = _dualDeckGen;
+    _dualDeckCommitting = true;
+    _stopCrossfadeRampTimer();
+    try {
+      if (!_state.playing || _isCasting || _isRemoteSessionControlling) {
+        _dualDeckCommitting = false;
+        _cancelDualDeckCrossfade();
+        return;
+      }
+      var ok = false;
+      await _runSuppressedIndexSync(() async {
+        ok = await _player.commitCrossfadeSwap();
+      });
+      if (_disposed || gen != _dualDeckGen) {
+        return;
+      }
+      _dualDeckOverlapActive = false;
+      _dualDeckPreparedUid = null;
+      _dualDeckPreparingUid = null;
+      _dualDeckFailedUid = null;
+      _dualDeckPreparedIndex = -1;
+
+      if (!ok) {
+        _applyCrossfadeMultiplier(_crossfadeEngine.reset());
+        return;
+      }
+
+      final prevUid = _state.queue.currentItem?.uid;
+      ++_qualityHandoffGen;
+      _queuedReanchorTarget = null;
+      _queuedReanchorUid = null;
+      _activeStartOffset = Duration.zero;
+      _autoAdvancePrevPos = _lastObservedPosition;
+      _autoAdvanceAt = DateTime.now();
+      final swappedPos =
+          _player.position < Duration.zero ? Duration.zero : _player.position;
+      _lastObservedPosition = swappedPos;
+      _lastPreloadedWebUid = null;
+      _cancelStallWatchdog();
+
+      _crossfadeEngine.reset();
+      _crossfadeMultiplier = 1.0;
+      _lastAppliedVolumeMultiplier = _sleepFadeMultiplier;
+
+      final nextQueue = _state.queue.copyWith(currentIndex: target.index);
+      final item = nextQueue.currentItem;
+      if (item != null) {
+        _pendingJumpTargetUid = null;
+        _pendingJumpPrevUid = null;
+        _pendingJumpSetAt = null;
+        _scrobbleTracker.startTrack(item.track.id, _trackDuration(item.track));
+        if (swappedPos > Duration.zero) {
+          _scrobbleTracker.onSeek(swappedPos);
+        }
+        if (_resolvedQualityByUid[item.uid]?.source == PlaybackSource.download) {
+          _onLocalTrackPlayed?.call(item.track.id);
+        }
+        _logger?.info(
+          '[player] Dual-deck crossfade completed -> '
+          '${_formatTrackMeta(item.track, quality: _resolvedQualityByUid[item.uid])}, '
+          'index=${target.index}/${nextQueue.items.length}, pos=${_formatDuration(swappedPos)}',
+        );
+      }
+      _retryCount = 0;
+      _retryTrackUid = null;
+      _pendingResumePos = null;
+      _lastLocalSessionPlaying = null;
+      _lastLocalSessionPlayingAt = null;
+      _lastSentSessionPlaying = null;
+      _userPausedDuringSessionStart = false;
+      final dur = _player.duration > Duration.zero
+          ? _player.duration
+          : (item == null ? Duration.zero : _trackDuration(item.track));
+      _emit(
+        _state.copyWith(
+          queue: nextQueue,
+          position: swappedPos,
+          buffer: Duration.zero,
+          duration: dur,
+          effectiveQuality: item == null ? null : _resolvedQualityByUid[item.uid],
+          retryAttempt: 0,
+        ),
+      );
+      _handleProgressTick(playing: _state.playing, position: swappedPos);
+      _markQueueDirtyAndScheduleSync();
+      if (_inSharedSession &&
+          !_applyingSharedSession &&
+          !_isRemoteSessionControlling) {
+        unawaited(_sharedSession!.sendCommand('jump', index: target.index));
+      }
+      unawaited(_syncReplayGain(nextQueue));
+      if (prevUid != null && prevUid != item?.uid) {
+        unawaited(_cleanOffsetSourceForUid(prevUid, excludeIndex: target.index));
+      }
+      _prefetchUpcomingCovers(nextQueue);
+      _scheduleAudioPrefetch(nextQueue);
+      _maybeAutoExtend();
+    } finally {
+      _dualDeckCommitting = false;
     }
   }
 
@@ -4404,10 +4866,10 @@ class PlaybackController {
   void _onCrossfadeRampTick() {
     if (_disposed ||
         !_crossfadeEngine.isEnabled ||
-        (!_crossfadeEngine.isFadingIn && !_crossfadeEngine.isFadingOut) ||
         !_state.playing ||
         _state.buffering ||
-        _isCasting) {
+        _isCasting ||
+        _dualDeckCommitting) {
       _stopCrossfadeRampTimer();
       return;
     }
@@ -4419,6 +4881,45 @@ class PlaybackController {
     final elapsedUs = DateTime.now().difference(anchorAt).inMicroseconds;
     final scaledUs = (elapsedUs * _state.playbackSpeed).round();
     final interpPos = _crossfadeAnchorPos + Duration(microseconds: scaledUs);
+
+    if (_dualDeckOverlapActive) {
+      final target = _nextCrossfadeTarget();
+      final dur = _state.duration;
+      final effectiveFadeMs = CrossfadeEngine.effectiveFadeMsFor(
+        crossfadeSeconds,
+        dur,
+      );
+      if (target == null || dur <= Duration.zero || effectiveFadeMs <= 0) {
+        _stopCrossfadeRampTimer();
+        _cancelDualDeckCrossfade();
+        return;
+      }
+      final durMs = dur.inMilliseconds;
+      final posMs = interpPos.inMilliseconds < 0 ? 0 : interpPos.inMilliseconds;
+      final fadeOutStartMs = durMs - effectiveFadeMs;
+      final progress = ((posMs - fadeOutStartMs) / effectiveFadeMs).clamp(0.0, 1.0);
+      final gains = CrossfadeEngine.computeDualDeckGains(progress);
+      final outGain = (gains.outgoing * _sleepFadeMultiplier).clamp(0.0, 1.0);
+      final inGain = (gains.incoming * _sleepFadeMultiplier).clamp(0.0, 1.0);
+      _crossfadeMultiplier = gains.outgoing;
+      _lastAppliedVolumeMultiplier = outGain;
+      unawaited(
+        _player.setDualDeckCrossfadeMultipliers(
+          outgoingMultiplier: outGain,
+          incomingMultiplier: inGain,
+        ),
+      );
+      if (progress >= 1.0 || posMs >= durMs - 60) {
+        _stopCrossfadeRampTimer();
+        unawaited(_commitDualDeckCrossfade(target));
+      }
+      return;
+    }
+
+    if (!_crossfadeEngine.isFadingIn && !_crossfadeEngine.isFadingOut) {
+      _stopCrossfadeRampTimer();
+      return;
+    }
     final mult = _crossfadeEngine.computeMultiplier(
       position: interpPos,
       duration: _state.duration,
@@ -4432,6 +4933,7 @@ class PlaybackController {
 
   void _resetCrossfade() {
     _stopCrossfadeRampTimer();
+    _cancelDualDeckCrossfade(resetActiveMultiplier: false);
     _applyCrossfadeMultiplier(_crossfadeEngine.reset());
   }
 
@@ -4439,6 +4941,96 @@ class PlaybackController {
     if (!_crossfadeEngine.isEnabled || !_state.playing || _isCasting) {
       _stopCrossfadeRampTimer();
       return;
+    }
+    if (_canUseDualDeckCrossfade && !_dualDeckCommitting) {
+      final target = _nextCrossfadeTarget();
+      final dur = _state.duration;
+      final effectiveFadeMs = CrossfadeEngine.effectiveFadeMsFor(
+        crossfadeSeconds,
+        dur,
+      );
+      if (target != null && dur > Duration.zero && effectiveFadeMs > 0) {
+        if ((_dualDeckPreparedUid != null &&
+                _dualDeckPreparedUid != target.item.uid) ||
+            (_dualDeckPreparingUid != null &&
+                _dualDeckPreparingUid != target.item.uid)) {
+          _cancelDualDeckCrossfade();
+        }
+        if (_dualDeckFailedUid != target.item.uid) {
+          final durMs = dur.inMilliseconds;
+          final posMs = pos.inMilliseconds < 0 ? 0 : pos.inMilliseconds;
+          final fadeOutStartMs = durMs - effectiveFadeMs;
+          if (posMs >= fadeOutStartMs - 5000) {
+            _maybePrepareDualDeckCrossfade(target);
+          }
+          if (_dualDeckOverlapActive) {
+            final progress =
+                ((posMs - fadeOutStartMs) / effectiveFadeMs).clamp(0.0, 1.0);
+            final gains = CrossfadeEngine.computeDualDeckGains(progress);
+            final outGain =
+                (gains.outgoing * _sleepFadeMultiplier).clamp(0.0, 1.0);
+            final inGain =
+                (gains.incoming * _sleepFadeMultiplier).clamp(0.0, 1.0);
+            _crossfadeMultiplier = gains.outgoing;
+            _lastAppliedVolumeMultiplier = outGain;
+            unawaited(
+              _player.setDualDeckCrossfadeMultipliers(
+                outgoingMultiplier: outGain,
+                incomingMultiplier: inGain,
+              ),
+            );
+            if (progress >= 1.0 || posMs >= durMs - 60) {
+              _stopCrossfadeRampTimer();
+              unawaited(_commitDualDeckCrossfade(target));
+              return;
+            }
+            if (!_state.buffering) {
+              _crossfadeAnchorPos = pos;
+              _crossfadeAnchorAt = DateTime.now();
+              _ensureCrossfadeRampTimer();
+            } else {
+              _stopCrossfadeRampTimer();
+            }
+            return;
+          }
+          if (posMs >= fadeOutStartMs &&
+              _dualDeckPreparedUid == target.item.uid &&
+              _dualDeckPreparedIndex == target.index) {
+            final progress =
+                ((posMs - fadeOutStartMs) / effectiveFadeMs).clamp(0.0, 1.0);
+            final gains = CrossfadeEngine.computeDualDeckGains(progress);
+            final outGain =
+                (gains.outgoing * _sleepFadeMultiplier).clamp(0.0, 1.0);
+            final inGain =
+                (gains.incoming * _sleepFadeMultiplier).clamp(0.0, 1.0);
+            _dualDeckOverlapActive = true;
+            _crossfadeMultiplier = gains.outgoing;
+            _lastAppliedVolumeMultiplier = outGain;
+            _crossfadeAnchorPos = pos;
+            _crossfadeAnchorAt = DateTime.now();
+            _ensureCrossfadeRampTimer();
+            final overlapGen = _dualDeckGen;
+            unawaited(() async {
+              final started = await _player.startCrossfadeOverlap(
+                outgoingMultiplier: outGain,
+                incomingMultiplier: inGain,
+              );
+              if (!started && !_disposed && overlapGen == _dualDeckGen) {
+                _dualDeckOverlapActive = false;
+                _dualDeckPreparedUid = null;
+                _dualDeckPreparedIndex = -1;
+                _dualDeckFailedUid = target.item.uid;
+                _updateCrossfadeForPosition(_state.position);
+              }
+            }());
+            return;
+          }
+          if (!_crossfadeEngine.isFadingIn || posMs >= effectiveFadeMs) {
+            _stopCrossfadeRampTimer();
+            return;
+          }
+        }
+      }
     }
     final mult = _crossfadeEngine.computeMultiplier(
       position: pos,
@@ -4935,6 +5527,7 @@ class PlaybackController {
           _recordPlaylistOffsetSources(built.sources);
           await _player.setRepeatMode(repeatMode);
           await _syncReplayGain(nextQueue);
+          _syncDualDeckAfterQueueMutation();
           reconciledKeepingCurrent = true;
         } else {
           ++_qualityHandoffGen;
@@ -5318,6 +5911,10 @@ class PlaybackController {
     }
     _sleepTimer.dispose();
     _stopCrossfadeRampTimer();
+    if (_dualDeckHasActivity && _player.supportsDualDeckCrossfade) {
+      ++_dualDeckGen;
+      unawaited(_player.cancelCrossfadeDeck().catchError((Object _) {}));
+    }
     _queueSyncTimer?.cancel();
     _periodicSyncTimer?.cancel();
     _cancelAudioPrefetch();

@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:io';
+import 'dart:math' as math;
 
 import 'package:audio_service/audio_service.dart' as asvc;
 import 'package:audio_session/audio_session.dart';
@@ -46,13 +47,25 @@ ja.AudioSource buildMobileAudioSource(
 /// Singleton background audio handler registered with Android `audio_service`.
 class KikiteMobileAudioHandler extends asvc.BaseAudioHandler
     with asvc.QueueHandler, asvc.SeekHandler {
-  KikiteMobileAudioHandler({@visibleForTesting ja.AudioPlayer? player})
-    : _player =
-          player ??
-          ja.AudioPlayer(
-            audioLoadConfiguration: loadConfig,
-            handleInterruptions: false,
-          ) {
+  KikiteMobileAudioHandler({
+    @visibleForTesting ja.AudioPlayer? player,
+    @visibleForTesting ja.AndroidEqualizer? androidEqualizer,
+  }) {
+    if (player != null) {
+      _player = player;
+      _androidEqualizer = androidEqualizer;
+    } else {
+      final eq = androidEqualizer ??
+          ((!kIsWeb && Platform.isAndroid) ? ja.AndroidEqualizer() : null);
+      _androidEqualizer = eq;
+      _player = ja.AudioPlayer(
+        audioPipeline: eq != null
+            ? ja.AudioPipeline(androidAudioEffects: [eq])
+            : null,
+        audioLoadConfiguration: loadConfig,
+        handleInterruptions: false,
+      );
+    }
     _bindPlayerEvents(_player);
   }
 
@@ -69,7 +82,9 @@ class KikiteMobileAudioHandler extends asvc.BaseAudioHandler
         ),
       );
 
-  ja.AudioPlayer _player;
+  late ja.AudioPlayer _player;
+  ja.AndroidEqualizer? _androidEqualizer;
+  ja.AndroidEqualizer? get androidEqualizer => _androidEqualizer;
   final StreamController<bool> _playingController =
       StreamController<bool>.broadcast();
   final StreamController<Duration> _positionController =
@@ -187,6 +202,9 @@ class KikiteMobileAudioHandler extends asvc.BaseAudioHandler
   String? _lastEmittedUid;
   RepeatMode _repeatMode = RepeatMode.off;
   bool _shuffleEnabled = false;
+  static const MethodChannel _mediaWidgetChannel =
+      MethodChannel('com.pulsar.kikite/media_widget');
+  String? _lastWidgetSignature;
 
   static String? _mediaItemUid(asvc.MediaItem? item) =>
       item?.extras?['uid'] as String?;
@@ -241,6 +259,32 @@ class KikiteMobileAudioHandler extends asvc.BaseAudioHandler
     _broadcastPlaybackState(_player.playbackEvent, _player);
   }
 
+  void _syncAndroidHomeWidget({bool forceClear = false}) {
+    if (_disposed || kIsWeb || !Platform.isAndroid) return;
+    final item = forceClear ? null : mediaItem.value;
+    final hasTrack = item != null;
+    final title = item?.title ?? '';
+    final artist = item?.artist ?? '';
+    final album = item?.album ?? '';
+    final artUri = item?.artUri?.toString() ?? '';
+    final playing = !forceClear && _player.playing;
+    final signature = '$hasTrack|${item?.id ?? ''}|$title|$artist|$album|$artUri|$playing';
+    if (signature == _lastWidgetSignature) return;
+    _lastWidgetSignature = signature;
+    unawaited(
+      _mediaWidgetChannel
+          .invokeMethod<void>('updateWidget', <String, Object?>{
+            'hasTrack': hasTrack,
+            'title': title,
+            'artist': artist,
+            'album': album,
+            'playing': playing,
+            'artUri': artUri,
+          })
+          .catchError((_) {}),
+    );
+  }
+
   /// Re-emits the current [mediaItem] and [playbackState] so `AudioService`
   /// re-posts its foreground notification (e.g., immediately after Android 13+
   /// `POST_NOTIFICATIONS` permission is granted mid-playback).
@@ -293,6 +337,7 @@ class KikiteMobileAudioHandler extends asvc.BaseAudioHandler
     if (!_mediaItemsEquivalent(current, effectiveItem)) {
       mediaItem.add(effectiveItem);
     }
+    _syncAndroidHomeWidget();
     if (starredChanged) {
       _rebroadcastPlaybackState();
     }
@@ -693,6 +738,7 @@ class KikiteMobileAudioHandler extends asvc.BaseAudioHandler
             : asvc.AudioServiceShuffleMode.none,
       ),
     );
+    _syncAndroidHomeWidget();
   }
 
   Future<void> swapToPreparedPlayer(
@@ -701,6 +747,7 @@ class KikiteMobileAudioHandler extends asvc.BaseAudioHandler
     required int activeIndex,
     required bool shouldPlay,
     List<asvc.MediaItem>? prebuiltItems,
+    ja.AndroidEqualizer? equalizer,
   }) async {
     final oldPlayer = _player;
     final targetVolume = oldPlayer.volume.clamp(0.0, 1.0);
@@ -727,6 +774,7 @@ class KikiteMobileAudioHandler extends asvc.BaseAudioHandler
     await nextPlayer.setVolume(targetVolume);
     resetIndexTracking();
     _player = nextPlayer;
+    _androidEqualizer = equalizer;
     _bindPlayerEvents(nextPlayer);
 
     if (shouldPlay && !nextPlayer.playing) {
@@ -857,6 +905,7 @@ class KikiteMobileAudioHandler extends asvc.BaseAudioHandler
   Future<void> stop() async {
     _activeStartOffset = Duration.zero;
     resetIndexTracking();
+    _syncAndroidHomeWidget(forceClear: true);
     try {
       await _player.stop().timeout(const Duration(seconds: 2));
     } catch (_) {
@@ -1062,11 +1111,15 @@ class KikiteMobileAudioHandler extends asvc.BaseAudioHandler
 }
 
 /// Mobile (`Android` / `iOS`) [PlayerService] implementation powered by `just_audio` + `audio_service` + `audio_session`.
-class MobileAudioPlayerService implements PlayerService {
+class MobileAudioPlayerService
+    with NoOpDualDeckCrossfadeMixin
+    implements PlayerService {
   MobileAudioPlayerService({
     required ServerConfig? Function() getActiveServer,
     KikiteMobileAudioHandler? handler,
     AppLogger? logger,
+    @visibleForTesting this._isAndroidOverride,
+    @visibleForTesting this._isIosOverride,
   }) : _handler = handler ?? _sharedHandler ?? KikiteMobileAudioHandler() {
     if (logger != null) {
       _handler.logger = logger;
@@ -1286,11 +1339,21 @@ class MobileAudioPlayerService implements PlayerService {
   bool _visualizerEnabled = false;
   bool _visualizerUnavailable = false;
   bool _visualizerPaused = false;
+  bool _nativeVisualizerStarted = false;
   Future<bool>? _visualizerPermissionRequest;
   int? _activeVisualizerSessionId;
   Future<void> _visualizerOpChain = Future<void>.value();
   int _visualizerGeneration = 0;
+  final bool? _isAndroidOverride;
+  final bool? _isIosOverride;
+  EqualizerConfig _equalizerConfig = const EqualizerConfig.flat();
+  int _equalizerGeneration = 0;
+  ja.AndroidEqualizer? _boundEqualizer;
+  ja.AndroidEqualizerParameters? _boundEqualizerParams;
   int _mutatingQueueDepth = 0;
+
+  bool get _isAndroid => _isAndroidOverride ?? (!kIsWeb && Platform.isAndroid);
+  bool get _isIos => _isIosOverride ?? (!kIsWeb && Platform.isIOS);
   int _jumpGen = 0;
   Future<void> _mutationTail = Future<void>.value();
 
@@ -1790,12 +1853,21 @@ class MobileAudioPlayerService implements PlayerService {
       '[mobile-audio] Handoff started '
       '(index=$safeIdx/${sources.length}, pos=${streamPosition.inSeconds}s)',
     );
+    final standbyEq = _isAndroid ? ja.AndroidEqualizer() : null;
     final standby = ja.AudioPlayer(
+      audioPipeline: standbyEq != null
+          ? ja.AudioPipeline(androidAudioEffects: [standbyEq])
+          : null,
       audioLoadConfiguration: KikiteMobileAudioHandler.loadConfig,
       handleInterruptions: false,
       androidApplyAudioAttributes: true,
       handleAudioSessionActivation: true,
     );
+    if (standbyEq != null) {
+      unawaited(
+        standbyEq.setEnabled(_equalizerConfig.enabled).catchError((_) {}),
+      );
+    }
     try {
       await standby.setLoopMode(_player.loopMode);
       await standby.setVolume(0.0);
@@ -1890,7 +1962,11 @@ class MobileAudioPlayerService implements PlayerService {
           activeIndex: safeIdx,
           shouldPlay: activeStillPlaying,
           prebuiltItems: mediaItems,
+          equalizer: standbyEq,
         );
+        if (standbyEq != null) {
+          unawaited(_applyEqualizerToCurrentLocked(_equalizerGeneration));
+        }
         _lastSentVolume = null;
         await _applyEffectiveVolume(index: safeIdx);
         if (_visualizerEnabled && !kIsWeb && Platform.isAndroid) {
@@ -2064,7 +2140,7 @@ class MobileAudioPlayerService implements PlayerService {
 
   @override
   Future<void> setVisualizerEnabled(bool enabled) async {
-    if (kIsWeb || (!Platform.isAndroid && !Platform.isIOS)) return;
+    if (!_isAndroid && !_isIos) return;
     if (_visualizerEnabled == enabled) return;
     _visualizerEnabled = enabled;
     final gen = ++_visualizerGeneration;
@@ -2073,9 +2149,9 @@ class MobileAudioPlayerService implements PlayerService {
       if (enabled) {
         _visualizerUnavailable = false;
         _startNativeVisualizerEventStream();
-        if (Platform.isAndroid) {
+        if (_isAndroid) {
           await _bindAndroidSessionForVisualizerLocked(gen);
-        } else if (Platform.isIOS) {
+        } else if (_isIos && _player.playing) {
           await _invokeStartNativeVisualizerLocked(generation: gen);
         }
         if (gen == _visualizerGeneration &&
@@ -2093,7 +2169,7 @@ class MobileAudioPlayerService implements PlayerService {
   }
 
   void _onPlayingChangedForVisualizer(bool playing) {
-    if (!kIsWeb && Platform.isAndroid) {
+    if (_isAndroid) {
       unawaited(
         _androidLifecycleChannel
             .invokeMethod<void>('setPlaybackActive', <String, Object>{
@@ -2106,12 +2182,14 @@ class MobileAudioPlayerService implements PlayerService {
     final gen = _visualizerGeneration;
     if (!playing) {
       _visualizerController.add(_zeroVisualizerBands);
-      unawaited(
-        _enqueueVisualizerOp(
-          () => _pauseNativeVisualizerLocked(generation: gen),
-        ),
-      );
-    } else if (!kIsWeb && Platform.isAndroid) {
+      if (!_isIos || (_nativeVisualizerStarted && !_visualizerPaused)) {
+        unawaited(
+          _enqueueVisualizerOp(
+            () => _pauseNativeVisualizerLocked(generation: gen),
+          ),
+        );
+      }
+    } else if (_isAndroid) {
       final sid = _player.androidAudioSessionId;
       if (sid != null &&
           sid > 0 &&
@@ -2125,9 +2203,7 @@ class MobileAudioPlayerService implements PlayerService {
           ),
         );
       }
-    } else if (!kIsWeb &&
-        Platform.isIOS &&
-        (_activeVisualizerSessionId == null || _visualizerPaused)) {
+    } else if (_isIos && (!_nativeVisualizerStarted || _visualizerPaused)) {
       unawaited(
         _enqueueVisualizerOp(
           () => _invokeStartNativeVisualizerLocked(generation: gen),
@@ -2257,7 +2333,10 @@ class MobileAudioPlayerService implements PlayerService {
         !_visualizerEnabled) {
       return;
     }
-    final isAndroid = !kIsWeb && Platform.isAndroid;
+    final isAndroid = _isAndroid;
+    if (!isAndroid && _nativeVisualizerStarted && !_visualizerPaused) {
+      return;
+    }
     final hasValidSession =
         !isAndroid || (sessionId != null && sessionId > 0);
     if (isAndroid && !hasValidSession) return;
@@ -2284,6 +2363,7 @@ class MobileAudioPlayerService implements PlayerService {
         // Native plugin requested RECORD_AUDIO permission and will auto-start
         // via onRequestPermissionsResult once granted. Keep event stream open.
         _activeVisualizerSessionId = null;
+        _nativeVisualizerStarted = false;
         return;
       }
       final started = raw == true || raw == 'ok';
@@ -2294,6 +2374,7 @@ class MobileAudioPlayerService implements PlayerService {
           await _stopNativeVisualizerLocked(generation: generation);
         } else {
           _activeVisualizerSessionId = null;
+          _nativeVisualizerStarted = false;
         }
         if (generation == _visualizerGeneration &&
             !_visualizerController.isClosed) {
@@ -2302,6 +2383,7 @@ class MobileAudioPlayerService implements PlayerService {
         return;
       }
       _visualizerPaused = false;
+      _nativeVisualizerStarted = true;
       _activeVisualizerSessionId = sessionId;
     } on MissingPluginException {
       if (generation == _visualizerGeneration) {
@@ -2326,6 +2408,7 @@ class MobileAudioPlayerService implements PlayerService {
       } else {
         // Transient error: keep _androidSessionSub alive so future sessions can retry.
         _activeVisualizerSessionId = null;
+        _nativeVisualizerStarted = false;
       }
     } catch (e) {
       _handler._logWarn('[mobile-audio] Native visualizer start error: $e');
@@ -2335,6 +2418,7 @@ class MobileAudioPlayerService implements PlayerService {
   Future<void> _stopNativeVisualizerLocked({required int generation}) async {
     if (generation != _visualizerGeneration) return;
     _activeVisualizerSessionId = null;
+    _nativeVisualizerStarted = false;
     _visualizerPaused = false;
     await _androidSessionSub?.cancel();
     _androidSessionSub = null;
@@ -2351,8 +2435,109 @@ class MobileAudioPlayerService implements PlayerService {
   @override
   Future<void> setAudioDevice(String deviceId) async {}
 
+  /// Interpolates 10-band EQ gains ([kEqualizerFrequenciesHz]) smoothly in
+  /// log-frequency space for an arbitrary hardware band center frequency.
+  @visibleForTesting
+  static double mapGainDbAtFrequencyHz(
+    double centerFrequencyHz,
+    List<double> gains10Band,
+  ) {
+    if (!centerFrequencyHz.isFinite || centerFrequencyHz <= 0) {
+      return 0.0;
+    }
+    final normalized = EqualizerConfig.normalizeGains(gains10Band);
+    const freqs = kEqualizerBandFrequenciesHz;
+    if (centerFrequencyHz <= freqs.first) {
+      return normalized.first;
+    }
+    if (centerFrequencyHz >= freqs.last) {
+      return normalized.last;
+    }
+    for (var i = 0; i < freqs.length - 1; i++) {
+      final low = freqs[i];
+      final high = freqs[i + 1];
+      if (centerFrequencyHz <= high) {
+        final t = math.log(centerFrequencyHz / low) / math.log(high / low);
+        return normalized[i] + (normalized[i + 1] - normalized[i]) * t;
+      }
+    }
+    return normalized.last;
+  }
+
+  /// Applies [config] to Android hardware equalizer [params], mapping
+  /// Kikite's 10-band gains smoothly to each device band and clamping to
+  /// hardware decibel bounds.
+  @visibleForTesting
+  static Future<void> applyEqualizerToAndroidParams(
+    ja.AndroidEqualizerParameters params,
+    EqualizerConfig config,
+  ) async {
+    final minDb = params.minDecibels;
+    final maxDb = params.maxDecibels;
+    final hasRange = minDb.isFinite && maxDb.isFinite && maxDb >= minDb;
+    for (final band in params.bands) {
+      double targetFreq = band.centerFrequency;
+      if ((!targetFreq.isFinite || targetFreq <= 0) &&
+          band.lowerFrequency > 0 &&
+          band.upperFrequency > band.lowerFrequency) {
+        targetFreq = math.sqrt(band.lowerFrequency * band.upperFrequency);
+      }
+      var gain = config.enabled
+          ? mapGainDbAtFrequencyHz(targetFreq, config.bandGainsDb)
+          : 0.0;
+      if (hasRange) {
+        gain = gain.clamp(minDb, maxDb).toDouble();
+      }
+      await band.setGain(gain);
+    }
+  }
+
+  Future<void> _applyEqualizerToCurrentLocked(int gen) async {
+    if (!_isAndroid) return;
+    final eq = _handler.androidEqualizer;
+    if (eq == null) return;
+    if (!identical(_boundEqualizer, eq)) {
+      _boundEqualizer = eq;
+      _boundEqualizerParams = null;
+      unawaited(
+        eq.parameters.then((params) async {
+          if (!identical(_boundEqualizer, eq)) return;
+          _boundEqualizerParams = params;
+          await applyEqualizerToAndroidParams(params, _equalizerConfig);
+        }).catchError((Object e) {
+          _handler._logWarn('[mobile-audio] Equalizer parameters failed: $e');
+        }),
+      );
+    }
+    final config = _equalizerConfig;
+    try {
+      await eq.setEnabled(config.enabled);
+    } catch (e) {
+      _handler._logWarn('[mobile-audio] Equalizer setEnabled failed: $e');
+      return;
+    }
+    if (gen != _equalizerGeneration) return;
+    final params = _boundEqualizerParams;
+    if (params != null) {
+      try {
+        await applyEqualizerToAndroidParams(params, config);
+      } catch (e) {
+        _handler._logWarn('[mobile-audio] Equalizer band update failed: $e');
+      }
+    }
+  }
+
   @override
-  Future<void> setEqualizer(EqualizerConfig config) async {}
+  Future<void> setEqualizer(EqualizerConfig config) async {
+    _equalizerConfig = config;
+    if (!_isAndroid) return;
+    final gen = ++_equalizerGeneration;
+    _handler._logInfo(
+      '[mobile-audio] Equalizer -> enabled=${config.enabled}, '
+      'preset=${config.presetName}',
+    );
+    await _applyEqualizerToCurrentLocked(gen);
+  }
 
   @override
   Future<void> setCrossfadeMultiplier(double multiplier) {

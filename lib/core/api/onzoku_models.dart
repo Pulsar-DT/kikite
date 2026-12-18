@@ -1,6 +1,7 @@
 import 'package:flutter/foundation.dart';
 
 import '../desktop/discord_rpc_service.dart';
+import 'subsonic_models.dart';
 
 String _asStr(Object? value) => value == null ? '' : value.toString();
 
@@ -298,6 +299,112 @@ class SmartPlaylist {
     'sortBy': sortBy,
     'maxItems': maxItems,
   };
+}
+
+@immutable
+class SmartPlaylistPreview {
+  const SmartPlaylistPreview({
+    this.totalCount = 0,
+    this.sampleTracks = const [],
+  });
+
+  final int totalCount;
+  final List<Track> sampleTracks;
+
+  factory SmartPlaylistPreview.fromJson(Map<String, dynamic> json) {
+    final rawTracks = json['sampleTracks'] as List<dynamic>? ?? const [];
+    return SmartPlaylistPreview(
+      totalCount: _asInt(json['totalCount']),
+      sampleTracks: rawTracks
+          .whereType<Map<String, dynamic>>()
+          .map(Track.fromJson)
+          .toList(growable: false),
+    );
+  }
+}
+
+@immutable
+class M3UImportResult {
+  const M3UImportResult({
+    this.ok = false,
+    this.created = false,
+    this.playlist,
+    this.totalEntries = 0,
+    this.matchedCount = 0,
+    this.unmatchedCount = 0,
+    this.unmatched = const [],
+    this.tracks = const [],
+  });
+
+  final bool ok;
+  final bool created;
+  final Playlist? playlist;
+  final int totalEntries;
+  final int matchedCount;
+  final int unmatchedCount;
+  final List<String> unmatched;
+  final List<Track> tracks;
+
+  factory M3UImportResult.fromJson(Map<String, dynamic> json) {
+    final rawPlaylist = json['playlist'];
+    final rawUnmatched = json['unmatched'] as List<dynamic>? ?? const [];
+    final rawTracks = json['tracks'] as List<dynamic>? ?? const [];
+    return M3UImportResult(
+      ok: _asBool(json['ok']),
+      created: _asBool(json['created']),
+      playlist: rawPlaylist is Map<String, dynamic>
+          ? Playlist.fromJson(rawPlaylist)
+          : null,
+      totalEntries: _asInt(json['totalEntries']),
+      matchedCount: _asInt(json['matchedCount']),
+      unmatchedCount: _asInt(json['unmatchedCount']),
+      unmatched: [
+        for (final item in rawUnmatched)
+          if (item != null && item.toString().isNotEmpty) item.toString(),
+      ],
+      tracks: rawTracks
+          .whereType<Map<String, dynamic>>()
+          .map(Track.fromJson)
+          .toList(growable: false),
+    );
+  }
+}
+
+@immutable
+class OnzokuTranscodeStats {
+  const OnzokuTranscodeStats({
+    this.ffmpegReady = false,
+    this.ffmpegPath = '',
+    this.cacheDir = '',
+    this.fileCount = 0,
+    this.sizeBytes = 0,
+    this.maxBytes = 0,
+    this.maxConcurrent = 0,
+  });
+
+  final bool ffmpegReady;
+  final String ffmpegPath;
+  final String cacheDir;
+  final int fileCount;
+  final int sizeBytes;
+  final int maxBytes;
+  final int maxConcurrent;
+
+  factory OnzokuTranscodeStats.fromJson(Map<String, dynamic> json) {
+    final box =
+        (json['onzokuTranscodeStats'] ?? json['transcodeStats'])
+            as Map<String, dynamic>? ??
+        json;
+    return OnzokuTranscodeStats(
+      ffmpegReady: _asBool(box['ffmpegReady']),
+      ffmpegPath: _asStr(box['ffmpegPath']),
+      cacheDir: _asStr(box['cacheDir']),
+      fileCount: _asInt(box['fileCount']),
+      sizeBytes: _asInt(box['sizeBytes']),
+      maxBytes: _asInt(box['maxBytes']),
+      maxConcurrent: _asInt(box['maxConcurrent']),
+    );
+  }
 }
 
 // =============================================================================

@@ -103,93 +103,117 @@ class _LyricsOptionsDialogState extends ConsumerState<_LyricsOptionsDialog> {
       visualDensity: VisualDensity.compact,
     );
 
+    final offsetReadout = TextButton(
+      style: TextButton.styleFrom(
+        padding: const EdgeInsets.symmetric(horizontal: 6),
+        minimumSize: const Size(0, 32),
+        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+      ),
+      onPressed: offsetMs == 0
+          ? null
+          : () => ref.read(lyricsTimingOffsetProvider.notifier).reset(),
+      child: Text(
+        '${offsetMs >= 0 ? '+' : ''}${offsetMs}ms',
+        maxLines: 1,
+        overflow: TextOverflow.ellipsis,
+        style: TextStyle(
+          fontWeight: FontWeight.w700,
+          fontSize: 12.5,
+          color: offsetMs == 0 ? c.dim : c.accent,
+          fontFeatures: const [FontFeature.tabularFigures()],
+        ),
+      ),
+    );
+    final minus1sBtn = OutlinedButton(
+      style: compactBtnStyle,
+      onPressed: () =>
+          ref.read(lyricsTimingOffsetProvider.notifier).adjust(-1000),
+      child: const Text('-1s', style: TextStyle(fontSize: 12)),
+    );
+    final minus100Btn = OutlinedButton(
+      style: compactBtnStyle,
+      onPressed: () =>
+          ref.read(lyricsTimingOffsetProvider.notifier).adjust(-100),
+      child: const Text('-100ms', style: TextStyle(fontSize: 12)),
+    );
+    final plus100Btn = OutlinedButton(
+      style: compactBtnStyle,
+      onPressed: () =>
+          ref.read(lyricsTimingOffsetProvider.notifier).adjust(100),
+      child: const Text('+100ms', style: TextStyle(fontSize: 12)),
+    );
+    final plus1sBtn = OutlinedButton(
+      style: compactBtnStyle,
+      onPressed: () =>
+          ref.read(lyricsTimingOffsetProvider.notifier).adjust(1000),
+      child: const Text('+1s', style: TextStyle(fontSize: 12)),
+    );
+
     return AlertDialog(
       backgroundColor: c.elevated,
+      insetPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 24),
       title: const Text('Lyrics options'),
-      content: SizedBox(
-        width: 380,
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Row(
-              children: [
-                Expanded(
-                  child: Text(
-                    'Timing offset (saved per track)',
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(
-                      fontSize: 12.5,
-                      fontWeight: FontWeight.w600,
-                      color: c.dim,
-                    ),
-                  ),
-                ),
-                if (offsetMs != 0) ...[
-                  const SizedBox(width: 8),
-                  Text(
-                    'Tap to reset',
-                    style: TextStyle(fontSize: 11, color: c.faint),
-                  ),
-                ],
-              ],
-            ),
-            const SizedBox(height: 8),
-            Row(
-              children: [
-                OutlinedButton(
-                  style: compactBtnStyle,
-                  onPressed: () =>
-                      ref.read(lyricsTimingOffsetProvider.notifier).adjust(-1000),
-                  child: const Text('-1s', style: TextStyle(fontSize: 12)),
-                ),
-                const SizedBox(width: 4),
-                OutlinedButton(
-                  style: compactBtnStyle,
-                  onPressed: () =>
-                      ref.read(lyricsTimingOffsetProvider.notifier).adjust(-100),
-                  child: const Text('-100ms', style: TextStyle(fontSize: 12)),
-                ),
-                Expanded(
-                  child: TextButton(
-                    style: TextButton.styleFrom(
-                      padding: const EdgeInsets.symmetric(horizontal: 2),
-                      minimumSize: const Size(0, 32),
-                      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                    ),
-                    onPressed: offsetMs == 0
-                        ? null
-                        : () => ref
-                              .read(lyricsTimingOffsetProvider.notifier)
-                              .reset(),
+      content: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 380),
+        child: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Row(
+                children: [
+                  Expanded(
                     child: Text(
-                      '${offsetMs >= 0 ? '+' : ''}${offsetMs}ms',
-                      maxLines: 1,
+                      'Timing offset (saved per track)',
                       overflow: TextOverflow.ellipsis,
                       style: TextStyle(
-                        fontWeight: FontWeight.w700,
                         fontSize: 12.5,
-                        color: offsetMs == 0 ? c.dim : c.accent,
-                        fontFeatures: const [FontFeature.tabularFigures()],
+                        fontWeight: FontWeight.w600,
+                        color: c.dim,
                       ),
                     ),
                   ),
+                  if (offsetMs != 0) ...[
+                    const SizedBox(width: 8),
+                    Text(
+                      'Tap to reset',
+                      style: TextStyle(fontSize: 11, color: c.faint),
+                    ),
+                  ],
+                ],
+              ),
+              const SizedBox(height: 8),
+              if (math.min(380.0, MediaQuery.sizeOf(context).width - 80.0) >= 300)
+                Row(
+                  children: [
+                    minus1sBtn,
+                    const SizedBox(width: 4),
+                    minus100Btn,
+                    Expanded(child: Center(child: offsetReadout)),
+                    plus100Btn,
+                    const SizedBox(width: 4),
+                    plus1sBtn,
+                  ],
+                )
+              else
+                Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Center(child: offsetReadout),
+                    const SizedBox(height: 6),
+                    Wrap(
+                      alignment: WrapAlignment.center,
+                      spacing: 6,
+                      runSpacing: 6,
+                      children: [
+                        minus1sBtn,
+                        minus100Btn,
+                        plus100Btn,
+                        plus1sBtn,
+                      ],
+                    ),
+                  ],
                 ),
-                OutlinedButton(
-                  style: compactBtnStyle,
-                  onPressed: () =>
-                      ref.read(lyricsTimingOffsetProvider.notifier).adjust(100),
-                  child: const Text('+100ms', style: TextStyle(fontSize: 12)),
-                ),
-                const SizedBox(width: 4),
-                OutlinedButton(
-                  style: compactBtnStyle,
-                  onPressed: () =>
-                      ref.read(lyricsTimingOffsetProvider.notifier).adjust(1000),
-                  child: const Text('+1s', style: TextStyle(fontSize: 12)),
-                ),
-              ],
-            ),
             if (entries.length > 1 && activeEntry != null) ...[
               const SizedBox(height: AppTokens.spaceMd),
               Text(
@@ -270,7 +294,8 @@ class _LyricsOptionsDialogState extends ConsumerState<_LyricsOptionsDialog> {
                 ),
               ),
             ],
-          ],
+            ],
+          ),
         ),
       ),
       actions: [

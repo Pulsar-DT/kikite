@@ -78,6 +78,31 @@ class AudioOutputDevice {
       'AudioOutputDevice(id: $id, description: $description, isAuto: $isAuto)';
 }
 
+/// Default no-op dual-deck crossfade methods for backends and test fakes that
+/// implement [PlayerService] without dual-deck overlap support.
+mixin NoOpDualDeckCrossfadeMixin {
+  bool get supportsDualDeckCrossfade => false;
+
+  Future<bool> prepareCrossfadeDeck(
+    List<PlaybackTrackSource> sources, {
+    required int nextIndex,
+  }) async => false;
+
+  Future<bool> startCrossfadeOverlap({
+    double outgoingMultiplier = 1.0,
+    double incomingMultiplier = 0.0,
+  }) async => false;
+
+  Future<void> setDualDeckCrossfadeMultipliers({
+    required double outgoingMultiplier,
+    required double incomingMultiplier,
+  }) async {}
+
+  Future<bool> commitCrossfadeSwap() async => false;
+
+  Future<void> cancelCrossfadeDeck({double crossfadeMultiplier = 1.0}) async {}
+}
+
 /// Abstract playback engine boundary.
 abstract class PlayerService {
   Stream<bool> get playingStream;
@@ -104,6 +129,38 @@ abstract class PlayerService {
   double get volume;
   bool get isStreamSeekable => true;
   bool get supportsRealVisualizer => false;
+
+  /// Whether this player backend supports overlapping dual-deck crossfades.
+  bool get supportsDualDeckCrossfade => false;
+
+  /// Pre-opens [sources] at [nextIndex] on a standby deck (muted and paused)
+  /// so an overlapping dual-deck crossfade can start without buffer stall.
+  Future<bool> prepareCrossfadeDeck(
+    List<PlaybackTrackSource> sources, {
+    required int nextIndex,
+  }) async => false;
+
+  /// Starts playback on the prepared standby crossfade deck while applying
+  /// initial equal-power gains to both decks.
+  Future<bool> startCrossfadeOverlap({
+    double outgoingMultiplier = 1.0,
+    double incomingMultiplier = 0.0,
+  }) async => false;
+
+  /// Updates overlapping outgoing (Deck A) and incoming (Deck B) volume
+  /// multipliers during an active dual-deck crossfade.
+  Future<void> setDualDeckCrossfadeMultipliers({
+    required double outgoingMultiplier,
+    required double incomingMultiplier,
+  }) async {}
+
+  /// Promotes the overlapping standby deck to the active player and retires
+  /// the outgoing deck cleanly.
+  Future<bool> commitCrossfadeSwap() async => false;
+
+  /// Cancels and disposes any prepared or overlapping crossfade standby deck,
+  /// restoring the active deck's crossfade multiplier to [crossfadeMultiplier].
+  Future<void> cancelCrossfadeDeck({double crossfadeMultiplier = 1.0}) async {}
 
   /// Opens a full playlist at [initialIndex].
   Future<void> openPlaylist(

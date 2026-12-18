@@ -401,7 +401,9 @@ class _AppShellState extends ConsumerState<AppShell> {
       _path.startsWith('/artist/') ||
       _path.startsWith('/playlist/') ||
       _path.startsWith('/quick-pick/') ||
-      _path.startsWith('/share/');
+      _path.startsWith('/share/') ||
+      _path == '/stats' ||
+      _path.startsWith('/stats/');
 
   String get _mobileTitle {
     if (_path.startsWith('/album/')) return 'Album';
@@ -409,6 +411,9 @@ class _AppShellState extends ConsumerState<AppShell> {
     if (_path.startsWith('/playlist/')) return 'Playlist';
     if (_path.startsWith('/quick-pick/')) return 'Quick Pick';
     if (_path.startsWith('/share/')) return 'Share';
+    if (_path == '/stats' || _path.startsWith('/stats/')) {
+      return 'Listening Stats';
+    }
     return NavDest.fromLocation(_path).label;
   }
 
@@ -427,9 +432,9 @@ class _AppShellState extends ConsumerState<AppShell> {
   Widget build(BuildContext context) {
     final width = MediaQuery.sizeOf(context).width;
     final layout = AppLayoutClass.fromWidth(width);
-    final dest = _isDetailRoute
-        ? NavDest.library
-        : NavDest.fromLocation(_path);
+    final dest = (_path == '/stats' || _path.startsWith('/stats/'))
+        ? NavDest.home
+        : (_isDetailRoute ? NavDest.library : NavDest.fromLocation(_path));
     final c = context.colors;
     final srvInfo = ref.watch(
       serversProvider.select(
@@ -653,19 +658,47 @@ class _AppShellState extends ConsumerState<AppShell> {
                 customTitleBar:
                     shellSettings.desktopCustomTitleBar &&
                     DesktopWindow.isSupported,
-                onToggleSidebar: () => setState(
-                  () => _sidebarCollapsed = !_sidebarCollapsed,
-                ),
+                onToggleSidebar: () {
+                  if (effectiveSidebarCollapsed) {
+                    if (shellSettings.rightPanelOpen &&
+                        (width - 236.0 - desiredPanelWidth < 460.0)) {
+                      unawaited(
+                        ref
+                            .read(settingsProvider.notifier)
+                            .setRightPanelOpen(false),
+                      );
+                    }
+                    setState(() => _sidebarCollapsed = false);
+                  } else {
+                    setState(() => _sidebarCollapsed = true);
+                  }
+                },
                 onBack: _goBack,
                 onForward: _goForward,
                 onOpenCommandCenter: () =>
                     unawaited(showCommandCenterDialog(context, ref)),
                 onOpenCast: () => unawaited(showCastSheet(context, ref)),
-                onToggleRightPanel: () => unawaited(
-                  ref
-                      .read(settingsProvider.notifier)
-                      .setRightPanelOpen(!shellSettings.rightPanelOpen),
-                ),
+                onToggleRightPanel: () {
+                  final nextOpen = !showRightPanel;
+                  if (nextOpen) {
+                    final maxWithCollapsedSidebar = width - 82.0 - 420.0 - 6.0;
+                    if (maxWithCollapsedSidebar < 280.0) {
+                      ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+                        const SnackBar(
+                          content: Text(
+                            'Window is too narrow to dock the Queue & Lyrics panel.',
+                          ),
+                        ),
+                      );
+                      return;
+                    }
+                  }
+                  unawaited(
+                    ref
+                        .read(settingsProvider.notifier)
+                        .setRightPanelOpen(nextOpen),
+                  );
+                },
               ),
               Expanded(
                 child: Row(

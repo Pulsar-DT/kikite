@@ -24,6 +24,7 @@ abstract class AudioStreamCache {
     http.Client? client,
     DateTime Function()? now,
     Duration touchThrottle = const Duration(minutes: 1),
+    Duration chunkTimeout = const Duration(seconds: 30),
     bool enabled = true,
   }) => impl.createAudioStreamCache(
     maxBytes: maxBytes,
@@ -31,6 +32,7 @@ abstract class AudioStreamCache {
     client: client,
     now: now,
     touchThrottle: touchThrottle,
+    chunkTimeout: chunkTimeout,
     enabled: enabled,
   );
 

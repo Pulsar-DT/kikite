@@ -951,6 +951,128 @@ void main() {
       );
     });
   });
+
+  group('Desktop Media Controls & MPRIS playbackSpeed', () {
+    test('MPRIS exposes Rate, MinimumRate, MaximumRate, reflects Rate changes, and handles setProperty(Rate)', () async {
+      double? receivedRate;
+      final service = LinuxMprisService(
+        handlers: MprisCommandHandlers(
+          onPlay: () async {},
+          onPause: () async {},
+          onPlayPause: () async {},
+          onStop: () async {},
+          onNext: () async {},
+          onPrevious: () async {},
+          onSeekBy: (_) async {},
+          onSetPosition: (_) async {},
+          onSetVolume: (_) async {},
+          onSetRate: (rate) async => receivedRate = rate,
+          onSetShuffle: (_) async {},
+          onSetLoopStatus: (_) async {},
+        ),
+      );
+      addTearDown(service.dispose);
+
+      final dbusObj = service.createDBusObjectForTesting();
+
+      final initProps = await dbusObj.getAllProperties(
+        LinuxMprisService.playerInterface,
+      );
+      expect(initProps, isA<DBusGetAllPropertiesResponse>());
+      final propMap = (initProps as DBusGetAllPropertiesResponse)
+          .returnValues
+          .first
+          .asStringVariantDict();
+      expect((propMap['Rate'] as DBusDouble).value, 1.0);
+      expect((propMap['MinimumRate'] as DBusDouble).value, 0.5);
+      expect((propMap['MaximumRate'] as DBusDouble).value, 2.0);
+
+      await service.updateSnapshot(
+        const MprisPlayerSnapshot(
+          track: Track(id: 'tr-1', title: 'Track', artist: 'Artist', duration: 120),
+          playing: true,
+          position: Duration(seconds: 10),
+          duration: Duration(seconds: 120),
+          playbackSpeed: 1.5,
+        ),
+      );
+      final updatedRateResp = await dbusObj.getProperty(
+        LinuxMprisService.playerInterface,
+        'Rate',
+      );
+      expect(updatedRateResp, isA<DBusGetPropertyResponse>());
+      expect(
+        ((updatedRateResp as DBusGetPropertyResponse).returnValues.first
+                as DBusVariant)
+            .value,
+        const DBusDouble(1.5),
+      );
+
+      final rateResp = await dbusObj.setProperty(
+        LinuxMprisService.playerInterface,
+        'Rate',
+        const DBusDouble(1.75),
+      );
+      expect(rateResp, isA<DBusMethodSuccessResponse>());
+      expect(receivedRate, closeTo(1.75, 1e-6));
+
+      final clampedResp = await dbusObj.setProperty(
+        LinuxMprisService.playerInterface,
+        'Rate',
+        const DBusDouble(4.0),
+      );
+      expect(clampedResp, isA<DBusMethodSuccessResponse>());
+      expect(receivedRate, 2.0);
+    });
+
+    test('ChannelDesktopMediaControls forwards playbackSpeed in updateMetadata', () async {
+      TestWidgetsFlutterBinding.ensureInitialized();
+      const channel = MethodChannel(ChannelDesktopMediaControls.channelName);
+      final recorded = <MethodCall>[];
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(channel, (call) async {
+        recorded.add(call);
+        return null;
+      });
+      addTearDown(() {
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+            .setMockMethodCallHandler(channel, null);
+      });
+
+      final controls = ChannelDesktopMediaControls(
+        isSupportedOverride: true,
+        handlers: MprisCommandHandlers(
+          onPlay: () async {},
+          onPause: () async {},
+          onPlayPause: () async {},
+          onStop: () async {},
+          onNext: () async {},
+          onPrevious: () async {},
+          onSeekBy: (_) async {},
+          onSetPosition: (_) async {},
+          onSetVolume: (_) async {},
+          onSetShuffle: (_) async {},
+          onSetLoopStatus: (_) async {},
+        ),
+      );
+      addTearDown(controls.dispose);
+      await controls.start();
+
+      await controls.updateSnapshot(
+        const MprisPlayerSnapshot(
+          track: Track(id: 'tr-1', title: 'Track', artist: 'Artist', duration: 120),
+          playing: true,
+          position: Duration(seconds: 12),
+          duration: Duration(seconds: 120),
+          playbackSpeed: 1.25,
+        ),
+      );
+
+      final call = recorded.lastWhere((c) => c.method == 'updateMetadata');
+      final args = Map<Object?, Object?>.from(call.arguments as Map);
+      expect(args['playbackSpeed'], 1.25);
+    });
+  });
 }
 
 class _FakeDiscordTransport implements DiscordIpcTransport {

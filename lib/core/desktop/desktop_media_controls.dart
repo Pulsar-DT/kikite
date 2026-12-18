@@ -124,6 +124,7 @@ class ChannelDesktopMediaControls implements DesktopMediaControls {
         'positionMs': snapshot.position.inMilliseconds,
         'playing': snapshot.playing,
         'playbackStatus': snapshot.playbackStatus,
+        'playbackSpeed': snapshot.playbackSpeed,
         'artUrl': snapshot.artUrl,
       });
     } on MissingPluginException {

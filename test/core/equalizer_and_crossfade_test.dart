@@ -1,6 +1,10 @@
+import 'dart:convert';
 import 'dart:math' as math;
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
+import 'package:kikite/core/api/subsonic_client.dart';
 import 'package:kikite/core/api/subsonic_models.dart';
 import 'package:kikite/core/audio/crossfade_engine.dart';
 import 'package:kikite/core/audio/equalizer.dart';
@@ -592,5 +596,259 @@ void main() {
       expect(ctrl.crossfadeSeconds, 0);
       expect(fake.crossfadeMultiplier, 1.0);
     });
+
+    test('effectiveFadeMsFor caps at half duration and computeDualDeckGains preserves equal-power energy', () {
+      expect(CrossfadeEngine.effectiveFadeMsFor(0, const Duration(seconds: 60)), 0);
+      expect(CrossfadeEngine.effectiveFadeMsFor(6, const Duration(milliseconds: 800)), 0);
+      expect(CrossfadeEngine.effectiveFadeMsFor(8, const Duration(seconds: 10)), 5000);
+      expect(CrossfadeEngine.effectiveFadeMsFor(6, const Duration(seconds: 120)), 6000);
+
+      final start = CrossfadeEngine.computeDualDeckGains(0.0);
+      expect(start.outgoing, closeTo(1.0, 1e-6));
+      expect(start.incoming, closeTo(0.0, 1e-6));
+
+      final mid = CrossfadeEngine.computeDualDeckGains(0.5);
+      expect(mid.outgoing, closeTo(math.sqrt1_2, 1e-6));
+      expect(mid.incoming, closeTo(math.sqrt1_2, 1e-6));
+      expect(mid.outgoing * mid.outgoing + mid.incoming * mid.incoming, closeTo(1.0, 1e-6));
+
+      final end = CrossfadeEngine.computeDualDeckGains(1.0);
+      expect(end.outgoing, closeTo(0.0, 1e-6));
+      expect(end.incoming, closeTo(1.0, 1e-6));
+    });
+
+    test('orchestrates dual-deck crossfade pre-open, overlapping equal-power ramp, swap, and cancel', () async {
+      final fake = _DualDeckFakePlayerService();
+      final ctrl = _makeController(fake);
+      addTearDown(() async {
+        await ctrl.dispose();
+        await fake.dispose();
+      });
+
+      await ctrl.setCrossfadeSeconds(6);
+      await ctrl.playTracks([
+        _track('t1', durationSec: 100),
+        _track('t2', durationSec: 100),
+      ]);
+      await Future<void>.delayed(Duration.zero);
+
+      // Before pre-open lead window (94s - 5s = 89s): standby not opened yet.
+      fake.simulatePosition(const Duration(seconds: 80));
+      await Future<void>.delayed(Duration.zero);
+      expect(fake.prepareCalls, 0);
+
+      // Within 5s pre-open window (90s): prepares standby for index 1.
+      fake.simulatePosition(const Duration(seconds: 90));
+      await Future<void>.delayed(Duration.zero);
+      expect(fake.prepareCalls, 1);
+      expect(fake.preparedIndex, 1);
+
+      // Enter fade window (97s = midpoint of 94..100s): starts overlapping decks with equal-power gains.
+      fake.simulatePosition(const Duration(seconds: 97));
+      await Future<void>.delayed(Duration.zero);
+      expect(fake.startOverlapCalls, 1);
+      expect(fake.lastOutgoingGain, closeTo(math.sqrt1_2, 0.02));
+      expect(fake.lastIncomingGain, closeTo(math.sqrt1_2, 0.02));
+
+      // Reach end of overlap (100s): commits swap, advances queue to track 2 cleanly at Deck B pos.
+      fake.standbyPosition = const Duration(seconds: 6);
+      fake.simulatePosition(const Duration(seconds: 100));
+      await Future<void>.delayed(Duration.zero);
+      expect(fake.commitSwapCalls, 1);
+      expect(ctrl.state.queue.currentIndex, 1);
+      expect(ctrl.state.currentTrack?.id, 't2');
+      expect(ctrl.state.position, const Duration(seconds: 6));
+
+      // Cancels prepared standby when seeking cleanly.
+      await ctrl.playTracks([
+        _track('t1', durationSec: 100),
+        _track('t2', durationSec: 100),
+      ]);
+      await Future<void>.delayed(Duration.zero);
+      fake.simulatePosition(const Duration(seconds: 90));
+      await Future<void>.delayed(Duration.zero);
+      expect(fake.prepareCalls, 2);
+
+      await ctrl.seek(const Duration(seconds: 10));
+      await Future<void>.delayed(Duration.zero);
+      expect(fake.cancelCalls, greaterThanOrEqualTo(1));
+    });
   });
+
+  group('PlaybackController offline scrobble queue', () {
+    test('queues failed or offline submissions and flushes FIFO on connectivity restore and API activity', () async {
+      final fake = FakePlayerService();
+      var offline = true;
+      var serverFailing = false;
+      final sentScrobbles = <({String id, bool submission, int? timeMs})>[];
+      final dbRows = <PendingScrobbleEntry>[];
+      var nextRowId = 1;
+
+      final client = SubsonicClient(
+        _server(),
+        httpClient: MockClient((req) async {
+          if (req.url.path.endsWith('/rest/scrobble.view')) {
+            if (serverFailing) {
+              return http.Response('upstream error', 500);
+            }
+            sentScrobbles.add((
+              id: req.url.queryParameters['id'] ?? '',
+              submission: req.url.queryParameters['submission'] == 'true',
+              timeMs: int.tryParse(req.url.queryParameters['time'] ?? ''),
+            ));
+            return http.Response(
+              jsonEncode({
+                'subsonic-response': {'status': 'ok', 'version': '1.16.1'},
+              }),
+              200,
+            );
+          }
+          return http.Response(
+            jsonEncode({
+              'subsonic-response': {'status': 'ok', 'version': '1.16.1'},
+            }),
+            200,
+          );
+        }),
+      );
+      addTearDown(client.close);
+
+      final ctrl = PlaybackController(
+        player: fake,
+        getServer: _server,
+        getClient: () => client,
+        getQualityPreset: () => AudioQualityPreset.max,
+        getReplayGainMode: () => ReplayGainMode.off,
+        getGaplessEnabled: () => true,
+        isOffline: () => offline,
+        enqueuePendingScrobble: ({
+          required String serverId,
+          required String trackId,
+          required int timestampMs,
+          required bool submission,
+        }) async {
+          dbRows.add(
+            PendingScrobbleEntry(
+              id: nextRowId++,
+              serverId: serverId,
+              trackId: trackId,
+              timestampMs: timestampMs,
+              submission: submission,
+            ),
+          );
+        },
+        loadPendingScrobbles: (serverId) async =>
+            dbRows.where((e) => e.serverId == serverId).toList(growable: false),
+        deletePendingScrobble: (id) async {
+          dbRows.removeWhere((e) => e.id == id);
+        },
+      );
+      addTearDown(() async {
+        await ctrl.dispose();
+        await fake.dispose();
+      });
+
+      await ctrl.playTracks([_track('tr-off-1', durationSec: 20)]);
+      await Future<void>.delayed(Duration.zero);
+
+      // Step through track while offline: nowPlaying skipped (not queued), submission queued at >=10s.
+      for (var s = 1; s <= 12; s++) {
+        fake.simulatePosition(Duration(seconds: s));
+        await Future<void>.delayed(Duration.zero);
+      }
+      expect(sentScrobbles, isEmpty);
+      expect(dbRows.length, 1);
+      expect(dbRows.single.trackId, 'tr-off-1');
+      expect(dbRows.single.submission, isTrue);
+
+      // Also verify online server HTTP 500 failure queues submission instead of dropping it.
+      offline = false;
+      serverFailing = true;
+      await ctrl.playTracks([_track('tr-fail-2', durationSec: 20)]);
+      await Future<void>.delayed(Duration.zero);
+      for (var s = 1; s <= 12; s++) {
+        fake.simulatePosition(Duration(seconds: s));
+        await Future<void>.delayed(Duration.zero);
+      }
+      expect(dbRows.length, 2);
+      expect(dbRows.map((e) => e.trackId).toList(), ['tr-off-1', 'tr-fail-2']);
+
+      // Server recovers -> notifyApiActivity flushes both entries FIFO and clears queue.
+      serverFailing = false;
+      final flushed = await ctrl.notifyApiActivity();
+      expect(flushed, 2);
+      expect(dbRows, isEmpty);
+      expect(
+        sentScrobbles.where((s) => s.submission).map((s) => s.id).toList(),
+        ['tr-off-1', 'tr-fail-2'],
+      );
+      // Duplicate call once empty is an immediate 0.
+      expect(await ctrl.flushPendingScrobbles(), 0);
+    });
+  });
+}
+
+class _DualDeckFakePlayerService extends FakePlayerService {
+  int prepareCalls = 0;
+  int startOverlapCalls = 0;
+  int commitSwapCalls = 0;
+  int cancelCalls = 0;
+  int preparedIndex = -1;
+  double lastOutgoingGain = 1.0;
+  double lastIncomingGain = 0.0;
+  Duration standbyPosition = Duration.zero;
+  List<PlaybackTrackSource> _standbySources = const [];
+
+  @override
+  bool get supportsDualDeckCrossfade => true;
+
+  @override
+  Future<bool> prepareCrossfadeDeck(
+    List<PlaybackTrackSource> sources, {
+    required int nextIndex,
+  }) async {
+    prepareCalls++;
+    preparedIndex = nextIndex;
+    _standbySources = sources;
+    return true;
+  }
+
+  @override
+  Future<bool> startCrossfadeOverlap({
+    double outgoingMultiplier = 1.0,
+    double incomingMultiplier = 0.0,
+  }) async {
+    startOverlapCalls++;
+    lastOutgoingGain = outgoingMultiplier;
+    lastIncomingGain = incomingMultiplier;
+    return true;
+  }
+
+  @override
+  Future<void> setDualDeckCrossfadeMultipliers({
+    required double outgoingMultiplier,
+    required double incomingMultiplier,
+  }) async {
+    lastOutgoingGain = outgoingMultiplier;
+    lastIncomingGain = incomingMultiplier;
+  }
+
+  @override
+  Future<bool> commitCrossfadeSwap() async {
+    commitSwapCalls++;
+    if (_standbySources.isNotEmpty) {
+      sources
+        ..clear()
+        ..addAll(_standbySources);
+      await jumpToIndex(preparedIndex, play: true);
+      await seek(standbyPosition);
+    }
+    return true;
+  }
+
+  @override
+  Future<void> cancelCrossfadeDeck({double crossfadeMultiplier = 1.0}) async {
+    cancelCalls++;
+    await setCrossfadeMultiplier(crossfadeMultiplier);
+  }
 }

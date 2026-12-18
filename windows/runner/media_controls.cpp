@@ -2,12 +2,21 @@
 
 #include <flutter/standard_method_codec.h>
 
+#include <algorithm>
+#include <atomic>
+#include <cctype>
+#include <cstdint>
+#include <memory>
+#include <mutex>
 #include <string>
 #include <variant>
 
 #if defined(__has_include)
 #if __has_include(<systemmediatransportcontrolsinterop.h>) && \
     __has_include(<windows.media.h>) && \
+    __has_include(<windows.foundation.h>) && \
+    __has_include(<windows.storage.h>) && \
+    __has_include(<windows.storage.streams.h>) && \
     __has_include(<wrl.h>) && \
     __has_include(<wrl/event.h>) && \
     __has_include(<wrl/wrappers/corewrappers.h>) && \
@@ -20,7 +29,10 @@
 #if defined(KIKITE_HAS_WINRT_SMTC)
 #include <roapi.h>
 #include <systemmediatransportcontrolsinterop.h>
+#include <windows.foundation.h>
 #include <windows.media.h>
+#include <windows.storage.h>
+#include <windows.storage.streams.h>
 #include <winstring.h>
 #include <wrl.h>
 #include <wrl/event.h>
@@ -38,6 +50,8 @@ enum class MediaCommandId : WPARAM {
 };
 
 #if defined(KIKITE_HAS_WINRT_SMTC)
+constexpr int64_t kTicksPerMillisecond = 10000LL;
+
 std::wstring Utf8ToWide(const std::string& utf8) {
   if (utf8.empty()) return std::wstring();
   const int required = MultiByteToWideChar(
@@ -66,6 +80,95 @@ bool GetBoolArg(const flutter::EncodableMap& map, const char* key) {
   }
   return false;
 }
+
+int64_t GetInt64Arg(const flutter::EncodableMap& map, const char* key) {
+  auto it = map.find(flutter::EncodableValue(key));
+  if (it == map.end()) return 0;
+  if (const auto* val = std::get_if<int64_t>(&it->second)) {
+    return *val;
+  }
+  if (const auto* val = std::get_if<int32_t>(&it->second)) {
+    return static_cast<int64_t>(*val);
+  }
+  if (const auto* val = std::get_if<double>(&it->second)) {
+    return static_cast<int64_t>(*val);
+  }
+  return 0;
+}
+
+bool StartsWithCaseInsensitive(const std::string& s, const char* prefix) {
+  size_t i = 0;
+  while (prefix[i] != '\0') {
+    if (i >= s.size()) return false;
+    if (std::tolower(static_cast<unsigned char>(s[i])) !=
+        std::tolower(static_cast<unsigned char>(prefix[i]))) {
+      return false;
+    }
+    ++i;
+  }
+  return true;
+}
+
+bool IsHttpUrl(const std::string& url) {
+  return StartsWithCaseInsensitive(url, "http://") ||
+         StartsWithCaseInsensitive(url, "https://");
+}
+
+int HexDigitValue(char c) {
+  if (c >= '0' && c <= '9') return c - '0';
+  if (c >= 'a' && c <= 'f') return c - 'a' + 10;
+  if (c >= 'A' && c <= 'F') return c - 'A' + 10;
+  return -1;
+}
+
+std::string PercentDecodeUtf8(const std::string& input) {
+  std::string out;
+  out.reserve(input.size());
+  for (size_t i = 0; i < input.size(); ++i) {
+    if (input[i] == '%' && i + 2 < input.size()) {
+      const int hi = HexDigitValue(input[i + 1]);
+      const int lo = HexDigitValue(input[i + 2]);
+      if (hi >= 0 && lo >= 0) {
+        out.push_back(static_cast<char>((hi << 4) | lo));
+        i += 2;
+        continue;
+      }
+    }
+    out.push_back(input[i]);
+  }
+  return out;
+}
+
+std::wstring FileUrlOrPathToWindowsPath(const std::string& raw) {
+  std::string path = raw;
+  if (StartsWithCaseInsensitive(path, "file://")) {
+    path = path.substr(7);
+    if (StartsWithCaseInsensitive(path, "localhost/")) {
+      path = path.substr(9);
+    }
+    if (path.size() >= 3 && path[0] == '/' &&
+        std::isalpha(static_cast<unsigned char>(path[1])) && path[2] == ':') {
+      path = path.substr(1);
+    } else if (!path.empty() && path[0] != '/') {
+      path = "\\\\" + path;
+    }
+    path = PercentDecodeUtf8(path);
+  }
+  std::replace(path.begin(), path.end(), '/', '\\');
+  return Utf8ToWide(path);
+}
+
+struct AsyncBridge {
+  std::mutex mutex;
+  HWND hwnd = nullptr;
+  std::atomic<bool> disposed{false};
+  std::atomic<int64_t> pending_seek_ms{-1};
+  uint64_t art_gen = 0;
+  uint64_t pending_thumb_gen = 0;
+  Microsoft::WRL::ComPtr<
+      ABI::Windows::Storage::Streams::IRandomAccessStreamReference>
+      pending_thumb;
+};
 #endif
 
 }  // namespace
@@ -79,11 +182,21 @@ struct WindowsMediaControls::Impl {
   Microsoft::WRL::ComPtr<ABI::Windows::Media::ISystemMediaTransportControls>
       smtc;
   EventRegistrationToken button_token{};
+  EventRegistrationToken seek_token{};
   bool has_button_token = false;
+  bool has_seek_token = false;
+  std::shared_ptr<AsyncBridge> bridge = std::make_shared<AsyncBridge>();
+  std::string last_art_url;
 #endif
 
   void Init(HWND target_hwnd, flutter::BinaryMessenger* messenger) {
     hwnd = target_hwnd;
+#if defined(KIKITE_HAS_WINRT_SMTC)
+    {
+      std::lock_guard<std::mutex> lock(bridge->mutex);
+      bridge->hwnd = target_hwnd;
+    }
+#endif
     if (messenger == nullptr) return;
 
     channel = std::make_unique<flutter::MethodChannel<flutter::EncodableValue>>(
@@ -191,6 +304,239 @@ struct WindowsMediaControls::Impl {
     if (SUCCEEDED(smtc->add_ButtonPressed(handler.Get(), &button_token))) {
       has_button_token = true;
     }
+
+    Microsoft::WRL::ComPtr<ABI::Windows::Media::ISystemMediaTransportControls2>
+        smtc2;
+    if (SUCCEEDED(smtc.As(&smtc2)) && smtc2) {
+      std::weak_ptr<AsyncBridge> weak_bridge = bridge;
+      auto seek_handler = Microsoft::WRL::Callback<
+          ABI::Windows::Foundation::ITypedEventHandler<
+              ABI::Windows::Media::SystemMediaTransportControls*,
+              ABI::Windows::Media::
+                  PlaybackPositionChangeRequestedEventArgs*>>(
+          [weak_bridge](
+              ABI::Windows::Media::ISystemMediaTransportControls*,
+              ABI::Windows::Media::
+                  IPlaybackPositionChangeRequestedEventArgs* args) -> HRESULT {
+            if (args == nullptr) return S_OK;
+            ABI::Windows::Foundation::TimeSpan requested{};
+            if (FAILED(args->get_RequestedPlaybackPosition(&requested))) {
+              return S_OK;
+            }
+            const int64_t ms = requested.Duration > 0
+                                   ? (requested.Duration / kTicksPerMillisecond)
+                                   : 0;
+            auto locked_bridge = weak_bridge.lock();
+            if (!locked_bridge || locked_bridge->disposed.load()) {
+              return S_OK;
+            }
+            HWND post_hwnd = nullptr;
+            {
+              std::lock_guard<std::mutex> lock(locked_bridge->mutex);
+              if (locked_bridge->disposed.load() ||
+                  locked_bridge->hwnd == nullptr) {
+                return S_OK;
+              }
+              locked_bridge->pending_seek_ms.store(ms);
+              post_hwnd = locked_bridge->hwnd;
+            }
+            PostMessage(post_hwnd, kMediaControlSeekMessage, 0, 0);
+            return S_OK;
+          });
+      if (SUCCEEDED(smtc2->add_PlaybackPositionChangeRequested(
+              seek_handler.Get(), &seek_token))) {
+        has_seek_token = true;
+      }
+    }
+  }
+
+  void UpdateTimeline(int64_t duration_ms, int64_t position_ms) {
+    if (!smtc) return;
+    Microsoft::WRL::ComPtr<ABI::Windows::Media::ISystemMediaTransportControls2>
+        smtc2;
+    if (FAILED(smtc.As(&smtc2)) || !smtc2) return;
+
+    Microsoft::WRL::ComPtr<IInspectable> insp;
+    HRESULT hr = RoActivateInstance(
+        Microsoft::WRL::Wrappers::HStringReference(
+            RuntimeClass_Windows_Media_SystemMediaTransportControlsTimelineProperties)
+            .Get(),
+        &insp);
+    if (FAILED(hr) || !insp) return;
+
+    Microsoft::WRL::ComPtr<
+        ABI::Windows::Media::ISystemMediaTransportControlsTimelineProperties>
+        timeline;
+    if (FAILED(insp.As(&timeline)) || !timeline) return;
+
+    const int64_t safe_dur = duration_ms > 0 ? duration_ms : 0;
+    const int64_t safe_pos =
+        safe_dur > 0 ? std::clamp<int64_t>(position_ms, 0, safe_dur) : 0;
+    timeline->put_StartTime(ABI::Windows::Foundation::TimeSpan{0});
+    timeline->put_EndTime(
+        ABI::Windows::Foundation::TimeSpan{safe_dur * kTicksPerMillisecond});
+    timeline->put_MinSeekTime(ABI::Windows::Foundation::TimeSpan{0});
+    timeline->put_MaxSeekTime(
+        ABI::Windows::Foundation::TimeSpan{safe_dur * kTicksPerMillisecond});
+    timeline->put_Position(
+        ABI::Windows::Foundation::TimeSpan{safe_pos * kTicksPerMillisecond});
+    smtc2->UpdateTimelineProperties(timeline.Get());
+  }
+
+  void ApplyArtwork(
+      const std::string& art_url,
+      ABI::Windows::Media::ISystemMediaTransportControlsDisplayUpdater*
+          updater) {
+    if (updater == nullptr || art_url == last_art_url) {
+      return;
+    }
+    last_art_url = art_url;
+
+    uint64_t gen = 0;
+    {
+      std::lock_guard<std::mutex> lock(bridge->mutex);
+      gen = ++bridge->art_gen;
+      bridge->pending_thumb.Reset();
+      bridge->pending_thumb_gen = 0;
+    }
+
+    if (art_url.empty()) {
+      updater->put_Thumbnail(nullptr);
+      return;
+    }
+
+    if (IsHttpUrl(art_url)) {
+      const std::wstring wide_url = Utf8ToWide(art_url);
+      if (wide_url.empty()) {
+        updater->put_Thumbnail(nullptr);
+        return;
+      }
+      Microsoft::WRL::ComPtr<ABI::Windows::Foundation::IUriRuntimeClassFactory>
+          uri_factory;
+      HRESULT hr = RoGetActivationFactory(
+          Microsoft::WRL::Wrappers::HStringReference(
+              RuntimeClass_Windows_Foundation_Uri)
+              .Get(),
+          IID_PPV_ARGS(&uri_factory));
+      if (FAILED(hr) || !uri_factory) return;
+
+      Microsoft::WRL::Wrappers::HString h_uri;
+      if (FAILED(h_uri.Set(wide_url.c_str(),
+                           static_cast<UINT32>(wide_url.size())))) {
+        return;
+      }
+      Microsoft::WRL::ComPtr<ABI::Windows::Foundation::IUriRuntimeClass>
+          winrt_uri;
+      if (FAILED(uri_factory->CreateUri(h_uri.Get(), &winrt_uri)) ||
+          !winrt_uri) {
+        return;
+      }
+
+      Microsoft::WRL::ComPtr<
+          ABI::Windows::Storage::Streams::IRandomAccessStreamReferenceStatics>
+          ras_statics;
+      hr = RoGetActivationFactory(
+          Microsoft::WRL::Wrappers::HStringReference(
+              RuntimeClass_Windows_Storage_Streams_RandomAccessStreamReference)
+              .Get(),
+          IID_PPV_ARGS(&ras_statics));
+      if (FAILED(hr) || !ras_statics) return;
+
+      Microsoft::WRL::ComPtr<
+          ABI::Windows::Storage::Streams::IRandomAccessStreamReference>
+          thumb_ref;
+      if (SUCCEEDED(ras_statics->CreateFromUri(winrt_uri.Get(), &thumb_ref)) &&
+          thumb_ref) {
+        updater->put_Thumbnail(thumb_ref.Get());
+      }
+      return;
+    }
+
+    // Local file path or file:// URI: resolve asynchronously via StorageFile.
+    updater->put_Thumbnail(nullptr);
+    const std::wstring wide_path = FileUrlOrPathToWindowsPath(art_url);
+    if (wide_path.empty()) return;
+
+    Microsoft::WRL::ComPtr<ABI::Windows::Storage::IStorageFileStatics>
+        storage_statics;
+    HRESULT hr = RoGetActivationFactory(
+        Microsoft::WRL::Wrappers::HStringReference(
+            RuntimeClass_Windows_Storage_StorageFile)
+            .Get(),
+        IID_PPV_ARGS(&storage_statics));
+    if (FAILED(hr) || !storage_statics) return;
+
+    Microsoft::WRL::Wrappers::HString h_path;
+    if (FAILED(h_path.Set(wide_path.c_str(),
+                          static_cast<UINT32>(wide_path.size())))) {
+      return;
+    }
+
+    Microsoft::WRL::ComPtr<
+        ABI::Windows::Foundation::IAsyncOperation<
+            ABI::Windows::Storage::StorageFile*>>
+        async_op;
+    if (FAILED(storage_statics->GetFileFromPathAsync(h_path.Get(),
+                                                     &async_op)) ||
+        !async_op) {
+      return;
+    }
+
+    std::weak_ptr<AsyncBridge> weak_bridge = bridge;
+    auto completed = Microsoft::WRL::Callback<
+        ABI::Windows::Foundation::IAsyncOperationCompletedHandler<
+            ABI::Windows::Storage::StorageFile*>>(
+        [weak_bridge, gen](
+            ABI::Windows::Foundation::IAsyncOperation<
+                ABI::Windows::Storage::StorageFile*>* op,
+            ABI::Windows::Foundation::AsyncStatus status) -> HRESULT {
+          if (status != ABI::Windows::Foundation::AsyncStatus::Completed ||
+              op == nullptr) {
+            return S_OK;
+          }
+          auto locked_bridge = weak_bridge.lock();
+          if (!locked_bridge || locked_bridge->disposed.load()) {
+            return S_OK;
+          }
+          Microsoft::WRL::ComPtr<ABI::Windows::Storage::IStorageFile> file;
+          if (FAILED(op->GetResults(&file)) || !file) {
+            return S_OK;
+          }
+          Microsoft::WRL::ComPtr<
+              ABI::Windows::Storage::Streams::IRandomAccessStreamReferenceStatics>
+              ras_statics;
+          HRESULT ras_hr = RoGetActivationFactory(
+              Microsoft::WRL::Wrappers::HStringReference(
+                  RuntimeClass_Windows_Storage_Streams_RandomAccessStreamReference)
+                  .Get(),
+              IID_PPV_ARGS(&ras_statics));
+          if (FAILED(ras_hr) || !ras_statics) {
+            return S_OK;
+          }
+          Microsoft::WRL::ComPtr<
+              ABI::Windows::Storage::Streams::IRandomAccessStreamReference>
+              thumb_ref;
+          if (FAILED(ras_statics->CreateFromFile(file.Get(), &thumb_ref)) ||
+              !thumb_ref) {
+            return S_OK;
+          }
+          HWND post_hwnd = nullptr;
+          {
+            std::lock_guard<std::mutex> lock(locked_bridge->mutex);
+            if (locked_bridge->disposed.load() ||
+                locked_bridge->art_gen != gen ||
+                locked_bridge->hwnd == nullptr) {
+              return S_OK;
+            }
+            locked_bridge->pending_thumb = thumb_ref;
+            locked_bridge->pending_thumb_gen = gen;
+            post_hwnd = locked_bridge->hwnd;
+          }
+          PostMessage(post_hwnd, kMediaControlArtworkMessage,
+                      static_cast<WPARAM>(gen), 0);
+          return S_OK;
+        });
+    async_op->put_Completed(completed.Get());
   }
 #endif
 
@@ -208,6 +554,10 @@ struct WindowsMediaControls::Impl {
     smtc->put_PlaybackStatus(
         playing ? ABI::Windows::Media::MediaPlaybackStatus_Playing
                 : ABI::Windows::Media::MediaPlaybackStatus_Paused);
+
+    const int64_t duration_ms = GetInt64Arg(args, "durationMs");
+    const int64_t position_ms = GetInt64Arg(args, "positionMs");
+    UpdateTimeline(duration_ms, position_ms);
 
     Microsoft::WRL::ComPtr<
         ABI::Windows::Media::ISystemMediaTransportControlsDisplayUpdater>
@@ -244,6 +594,7 @@ struct WindowsMediaControls::Impl {
       }
     }
 
+    ApplyArtwork(GetStringArg(args, "artUrl"), updater.Get());
     updater->Update();
 #else
     (void)args;
@@ -253,6 +604,14 @@ struct WindowsMediaControls::Impl {
   void Clear() {
 #if defined(KIKITE_HAS_WINRT_SMTC)
     if (!smtc) return;
+    last_art_url.clear();
+    {
+      std::lock_guard<std::mutex> lock(bridge->mutex);
+      ++bridge->art_gen;
+      bridge->pending_thumb.Reset();
+      bridge->pending_thumb_gen = 0;
+    }
+    UpdateTimeline(0, 0);
     smtc->put_PlaybackStatus(
         ABI::Windows::Media::MediaPlaybackStatus_Stopped);
     Microsoft::WRL::ComPtr<
@@ -290,6 +649,43 @@ struct WindowsMediaControls::Impl {
     channel->InvokeMethod(method, nullptr);
   }
 
+  void HandlePostedSeek() {
+#if defined(KIKITE_HAS_WINRT_SMTC)
+    if (disposed || !channel || !bridge) return;
+    const int64_t ms = bridge->pending_seek_ms.exchange(-1);
+    if (ms < 0) return;
+    channel->InvokeMethod("seek", std::make_unique<flutter::EncodableValue>(ms));
+#endif
+  }
+
+  void HandlePostedArtwork(WPARAM wparam) {
+#if defined(KIKITE_HAS_WINRT_SMTC)
+    if (disposed || !smtc || !bridge) return;
+    const uint64_t gen = static_cast<uint64_t>(wparam);
+    Microsoft::WRL::ComPtr<
+        ABI::Windows::Storage::Streams::IRandomAccessStreamReference>
+        thumb_ref;
+    {
+      std::lock_guard<std::mutex> lock(bridge->mutex);
+      if (bridge->disposed.load() || bridge->art_gen != gen ||
+          bridge->pending_thumb_gen != gen || !bridge->pending_thumb) {
+        return;
+      }
+      thumb_ref = std::move(bridge->pending_thumb);
+      bridge->pending_thumb_gen = 0;
+    }
+    Microsoft::WRL::ComPtr<
+        ABI::Windows::Media::ISystemMediaTransportControlsDisplayUpdater>
+        updater;
+    if (SUCCEEDED(smtc->get_DisplayUpdater(&updater)) && updater) {
+      updater->put_Thumbnail(thumb_ref.Get());
+      updater->Update();
+    }
+#else
+    (void)wparam;
+#endif
+  }
+
   void Dispose() {
     if (disposed) return;
     disposed = true;
@@ -298,7 +694,22 @@ struct WindowsMediaControls::Impl {
       channel.reset();
     }
 #if defined(KIKITE_HAS_WINRT_SMTC)
+    if (bridge) {
+      bridge->disposed.store(true);
+      std::lock_guard<std::mutex> lock(bridge->mutex);
+      bridge->hwnd = nullptr;
+      bridge->pending_thumb.Reset();
+    }
     if (smtc) {
+      if (has_seek_token) {
+        Microsoft::WRL::ComPtr<
+            ABI::Windows::Media::ISystemMediaTransportControls2>
+            smtc2;
+        if (SUCCEEDED(smtc.As(&smtc2)) && smtc2) {
+          smtc2->remove_PlaybackPositionChangeRequested(seek_token);
+        }
+        has_seek_token = false;
+      }
       if (has_button_token) {
         smtc->remove_ButtonPressed(button_token);
         has_button_token = false;
@@ -325,6 +736,18 @@ WindowsMediaControls::~WindowsMediaControls() {
 void WindowsMediaControls::HandlePostedCommand(WPARAM wparam) {
   if (impl_) {
     impl_->HandlePostedCommand(wparam);
+  }
+}
+
+void WindowsMediaControls::HandlePostedSeek() {
+  if (impl_) {
+    impl_->HandlePostedSeek();
+  }
+}
+
+void WindowsMediaControls::HandlePostedArtwork(WPARAM wparam) {
+  if (impl_) {
+    impl_->HandlePostedArtwork(wparam);
   }
 }
 

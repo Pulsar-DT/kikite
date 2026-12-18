@@ -186,7 +186,9 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                   ? '${srv.name} · ${srv.username}'
                   : srv.name),
       _SettingsCategory.appearance =>
-        '${settings.themeMode.label} · ${settings.accent.label}',
+        settings.followSystemTheme
+            ? 'Auto (${settings.lightThemeMode.label} / ${settings.darkThemeMode.label}) · ${settings.accent.label}'
+            : '${settings.themeMode.label} · ${settings.accent.label}',
       _SettingsCategory.playerLayouts => playerLayoutLabel(
         settings.expandedPlayerLayout,
         savedPresets: savedPresets,
@@ -431,6 +433,14 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
           category: _SettingsCategory.appearance,
           icon: LucideIcons.appWindow,
           keywords: 'custom window titlebar frameless chrome border',
+        ),
+      if (isDesktopOS)
+        const _SettingSearchEntry(
+          title: 'Minimize to system tray',
+          subtitle: 'Keep Kikite running in the system tray on window close',
+          category: _SettingsCategory.appearance,
+          icon: LucideIcons.panelBottomClose,
+          keywords: 'minimize system tray close background status icon',
         ),
 
       // Playback & Audio

@@ -8,6 +8,7 @@ AudioStreamCache createAudioStreamCache({
   http.Client? client,
   DateTime Function()? now,
   Duration touchThrottle = const Duration(minutes: 1),
+  Duration chunkTimeout = const Duration(seconds: 30),
   bool enabled = true,
 }) => _WebNoopAudioStreamCache(maxBytes: maxBytes);
 

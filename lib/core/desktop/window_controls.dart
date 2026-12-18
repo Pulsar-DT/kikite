@@ -14,6 +14,12 @@ abstract final class DesktopWindow {
   static const MethodChannel _channel = MethodChannel('kikite/window');
   static final StreamController<bool> _maximizedController =
       StreamController<bool>.broadcast();
+  static final StreamController<String> _trayCommandController =
+      StreamController<String>.broadcast();
+  static final ValueNotifier<bool> miniPlayerModeNotifier =
+      ValueNotifier<bool>(false);
+  static final ValueNotifier<bool> alwaysOnTopNotifier =
+      ValueNotifier<bool>(false);
   static bool _handlerRegistered = false;
 
   static void _ensureHandlerRegistered() {
@@ -22,6 +28,8 @@ abstract final class DesktopWindow {
     _channel.setMethodCallHandler((call) async {
       if (call.method == 'onMaximizedChanged' && call.arguments is bool) {
         _maximizedController.add(call.arguments as bool);
+      } else if (call.method == 'onTrayCommand' && call.arguments is String) {
+        _trayCommandController.add(call.arguments as String);
       }
     });
   }
@@ -32,6 +40,19 @@ abstract final class DesktopWindow {
     _ensureHandlerRegistered();
     return _maximizedController.stream;
   }
+
+  /// Broadcast stream of native system tray menu commands
+  /// (`'playPause'`, `'next'`, `'previous'`, `'quit'`).
+  static Stream<String> get onTrayCommand {
+    _ensureHandlerRegistered();
+    return _trayCommandController.stream;
+  }
+
+  /// Whether compact always-on-top mini-player mode is currently active.
+  static bool get isMiniPlayerMode => miniPlayerModeNotifier.value;
+
+  /// Whether always-on-top mode is currently active.
+  static bool get isAlwaysOnTop => alwaysOnTopNotifier.value;
 
   /// Whether native frameless/window controls are supported on this platform.
   static bool get isSupported =>
@@ -170,6 +191,53 @@ abstract final class DesktopWindow {
       return false;
     } on PlatformException {
       return false;
+    }
+  }
+
+  /// Pins or unpins the main application window above normal windows.
+  static Future<void> setAlwaysOnTop(bool enabled) async {
+    alwaysOnTopNotifier.value = enabled;
+    if (!isSupported) return;
+    try {
+      await _channel.invokeMethod<bool>('setAlwaysOnTop', enabled);
+    } on MissingPluginException {
+      // Ignore in tests.
+    } on PlatformException {
+      // Ignore native errors gracefully.
+    }
+  }
+
+  /// Toggles compact always-on-top Mini-Player mode (~340x480), restoring
+  /// previous window bounds when exited.
+  static Future<void> setMiniPlayerMode(bool enabled) async {
+    miniPlayerModeNotifier.value = enabled;
+    alwaysOnTopNotifier.value = enabled;
+    if (!isSupported) return;
+    try {
+      await _channel.invokeMethod<bool>('setMiniPlayerMode', enabled);
+    } on MissingPluginException {
+      // Ignore in tests.
+    } on PlatformException {
+      // Ignore native errors gracefully.
+    }
+  }
+
+  /// Toggles Mini-Player mode and returns the resulting active state.
+  static Future<bool> toggleMiniPlayerMode() async {
+    final next = !miniPlayerModeNotifier.value;
+    await setMiniPlayerMode(next);
+    return next;
+  }
+
+  /// Enables or disables native close-to-system-tray behavior and tray icon.
+  static Future<void> setMinimizeToTray(bool enabled) async {
+    if (!isSupported) return;
+    try {
+      await _channel.invokeMethod<bool>('setMinimizeToTray', enabled);
+    } on MissingPluginException {
+      // Ignore in tests.
+    } on PlatformException {
+      // Ignore native errors gracefully.
     }
   }
 }

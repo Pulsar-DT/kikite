@@ -14,6 +14,7 @@ AudioStreamCache createAudioStreamCache({
   http.Client? client,
   DateTime Function()? now,
   Duration touchThrottle = const Duration(minutes: 1),
+  Duration chunkTimeout = const Duration(seconds: 30),
   bool enabled = true,
 }) {
   if (!enabled) {
@@ -25,6 +26,7 @@ AudioStreamCache createAudioStreamCache({
     client: client,
     now: now ?? DateTime.now,
     touchThrottle: touchThrottle,
+    chunkTimeout: chunkTimeout,
   );
 }
 
@@ -96,6 +98,7 @@ class _IoAudioStreamCache implements AudioStreamCache {
     http.Client? client,
     required this._now,
     required this._touchThrottle,
+    required this._chunkTimeout,
   }) : _maxBytes = maxBytes < 0 ? 0 : maxBytes,
        _httpClient = client ?? http.Client(),
        _ownsHttpClient = client == null {
@@ -114,6 +117,7 @@ class _IoAudioStreamCache implements AudioStreamCache {
   final bool _ownsHttpClient;
   final DateTime Function() _now;
   final Duration _touchThrottle;
+  final Duration _chunkTimeout;
 
   String? _cacheDirPath;
   Future<String?>? _dirFuture;
@@ -244,6 +248,10 @@ class _IoAudioStreamCache implements AudioStreamCache {
     if (_disposed || cacheKey.isEmpty) return null;
     final path = _cachedPathByKey[cacheKey];
     if (path == null) return null;
+    if (!File(path).existsSync()) {
+      _removeEntryFromIndex(cacheKey);
+      return null;
+    }
     unawaited(_touchEntry(cacheKey));
     return path;
   }
@@ -379,7 +387,7 @@ class _IoAudioStreamCache implements AudioStreamCache {
       final openSink = partFile.openWrite();
       sink = openSink;
       var bytesWritten = 0;
-      await for (final chunk in response.stream) {
+      await for (final chunk in response.stream.timeout(_chunkTimeout)) {
         if (_disposed || _maxBytes <= 0) {
           await openSink.close();
           sink = null;
@@ -400,7 +408,12 @@ class _IoAudioStreamCache implements AudioStreamCache {
       await openSink.close();
       sink = null;
 
-      if (_disposed || bytesWritten <= 0 || bytesWritten > _maxBytes) {
+      if (_disposed ||
+          bytesWritten <= 0 ||
+          bytesWritten > _maxBytes ||
+          (declaredLength != null &&
+              declaredLength > 0 &&
+              bytesWritten != declaredLength)) {
         await _safeDelete(partFile);
         return null;
       }

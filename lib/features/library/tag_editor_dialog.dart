@@ -103,12 +103,12 @@ void _showBeetsQueuedSnackBar(BuildContext context, int count) {
   messenger.showSnackBar(
     SnackBar(
       content: Text(
-        'Queued $itemLabel for Beets tagging — review in Settings → Tagging',
+        'Queued $itemLabel for Beets tagging — review in Onzoku Manager → Tagging',
       ),
       action: router != null
           ? SnackBarAction(
-              label: 'Open Settings',
-              onPressed: () => unawaited(router.push('/settings')),
+              label: 'Open Tagging',
+              onPressed: () => unawaited(router.push('/onzoku?tab=tagging')),
             )
           : null,
     ),

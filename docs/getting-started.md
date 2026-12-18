@@ -12,11 +12,11 @@ Pre-built packages are published on [GitHub Releases](https://github.com/Pulsar-
 
 | Platform | Package Format | Highlights |
 |---|---|---|
-| **Android** | `.apk` (`--split-per-abi`: `arm64` & `armv7`) | `just_audio` + `audio_service`, Android Auto, Chromecast, foldable Book/Tabletop modes, Shizuku + PackageInstaller self-updater. |
+| **Android** | `.apk` (`--split-per-abi`: `arm64` & `armv7`) | `just_audio` + `audio_service`, Android Auto (with queue persistence & auto-resume), Now Playing home screen widget, 10-band EQ, Chromecast, foldable Book/Tabletop modes, Shizuku + PackageInstaller self-updater. |
 | **iOS** | `.ipa` | `just_audio` + `audio_service`, Apple CarPlay, Siri (`INPlayMediaIntent`), Chromecast, `MTAudioProcessingTap` FFT visualizer. |
-| **macOS** | `.dmg` (Apple Silicon) | `media_kit` audio engine, frameless/native window chrome, Discord Rich Presence, 10-band EQ. |
-| **Windows** | `-setup.exe` / portable `.zip` | `media_kit` audio engine, Win32 DWM frameless/native titlebar, SMTC media keys, Discord Rich Presence, 10-band EQ. |
-| **Linux** | `.AppImage` / `.tar.gz` (`x86_64` & `arm64`) | `media_kit` (`libmpv`), Wayland & X11 CSD/native titlebar switching, MPRIS media keys, bundled `.desktop` deep-link installer, 10-band EQ. |
+| **macOS** | `.dmg` (Apple Silicon) | `media_kit` audio engine, frameless/native & transparent window chrome, system tray & mini-player, Discord Rich Presence, 10-band EQ, dual-deck crossfade. |
+| **Windows** | `-setup.exe` / portable `.zip` | `media_kit` audio engine, Win32 DWM frameless/native & transparent titlebar, system tray & mini-player, SMTC artwork/timeline/seek, Discord Rich Presence, 10-band EQ, dual-deck crossfade. |
+| **Linux** | `.AppImage` / `.tar.gz` (`x86_64` & `arm64`) | `media_kit` (`libmpv`), Wayland & X11 CSD/native & transparent titlebar switching, system tray & mini-player, MPRIS media keys, `.desktop` deep-link installer, 10-band EQ, dual-deck crossfade. |
 | **Web** | Static SPA / Docker | `media_kit` web playback, Web Audio API `AnalyserNode` visualizer, Web Media Session API, bundled out of the box in `ghcr.io/pulsar-dt/onzoku`. |
 
 ---
@@ -26,14 +26,14 @@ Pre-built packages are published on [GitHub Releases](https://github.com/Pulsar-
 1. Launch Kikite. On first launch, you are greeted with the onboarding / server setup screen.
 2. Enter your server details:
    - **Server URL:** e.g., `https://music.example.com` or `http://192.168.1.50:4533`
-   - **Username & Password** (or an **Onzoku API Key** if connecting via API key).
+   - **Username & Password** (or an **Onzoku API Key** if connecting via API key), persisted via platform-native `SecureCredentialStore`.
 3. Kikite automatically probes the server for **OpenSubsonic extensions** (`formPost`, `songLyrics`, `songLyrics v2`, `sonicSimilarity`, `indexBasedQueue`, `playbackReport`, `transcodeOffset`) and detects whether the server is **Onzoku**.
-4. When connected to **Onzoku**, Kikite unlocks extra capabilities automatically:
-   - Server-managed transcode profiles
-   - Shared & Federated Listen-Along sessions
+4. When connected to **Onzoku**, Kikite unlocks the dedicated **[Onzoku Manager (`/onzoku`)](./lyrics-metadata-and-uploads.md)** workspace and extra capabilities automatically:
+   - Server-managed transcode profiles & **Server admin → Transcoding** cache controls
+   - Shared & Federated Listen-Along sessions with QR invites
    - Synced per-user appearance/layout preferences
    - Server-side Discord Gateway presence
-   - Streaming uploads, in-app tag editor, visual Beets tagger, and Server Admin dashboard
+   - Streaming uploads, in-app tag editor, visual Beets tagger, 96-dim Sonic Analyzer & Acoustic Bridge, and Server Admin dashboard
 
 ### Multi-Server Switching
 
@@ -63,6 +63,7 @@ On **Linux, macOS, and Windows**, Kikite includes a flush, Fitts'-law custom win
 
 - To switch between the custom frameless titlebar and your operating system's native titlebar, go to **Settings → Appearance → Custom window titlebar (frameless)**.
 - On Linux Wayland, CSD/native titlebar toggling and edge resize are supported cleanly; restart Kikite if prompted to apply a titlebar style change.
+- **Window Transparency & System Tray:** In **Settings → Appearance**, enable **Transparent window** (with an adjustable **Window opacity** slider from `20%` to `95%`) or **Minimize to system tray** to keep playback running from the tray alongside the always-on-top **Mini-Player** mode.
 
 ### Responsive 4K / HiDPI `AppScale`
 

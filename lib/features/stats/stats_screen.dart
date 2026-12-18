@@ -11,6 +11,8 @@ import '../../core/api/subsonic_models.dart';
 import '../../core/cache/server_cache.dart';
 import '../../core/theme/tokens.dart';
 import '../../core/theme/widgets.dart';
+import '../player/player_widgets.dart';
+import '../playlists/playlist_dialogs.dart';
 
 enum _StatsRange {
   d7('7d', '7D', 'Last 7 days'),
@@ -122,18 +124,30 @@ class _StatsScreenState extends ConsumerState<StatsScreen> {
     unawaited(_load());
   }
 
-  Future<void> _playStatsTrack(StatsTrack st) async {
-    if (st.id.isEmpty) return;
-    final track = Track(
-      id: st.id,
-      title: st.title,
-      artist: st.artist,
-      album: st.album,
-      duration: st.durationSec,
-      coverArt: st.coverArt,
-      playCount: st.playCount,
+  List<Track> _toTracks(List<StatsTrack> raw) => [
+    for (final st in raw)
+      if (st.id.isNotEmpty)
+        Track(
+          id: st.id,
+          title: st.title,
+          artist: st.artist,
+          album: st.album,
+          duration: st.durationSec,
+          coverArt: st.coverArt.isNotEmpty ? st.coverArt : st.id,
+          playCount: st.playCount,
+        ),
+  ];
+
+  Future<void> _playStatsTrackAt(List<StatsTrack> raw, int rawIndex) async {
+    final target = raw[rawIndex];
+    if (target.id.isEmpty) return;
+    final tracks = _toTracks(raw);
+    if (tracks.isEmpty) return;
+    final mappedIndex = tracks.indexWhere((t) => t.id == target.id);
+    await ref.read(playbackControllerProvider).playTracks(
+      tracks,
+      startIndex: mappedIndex < 0 ? 0 : mappedIndex,
     );
-    await ref.read(playbackControllerProvider).playTracks([track]);
   }
 
   String _formatHours(int totalSec) {
@@ -174,7 +188,7 @@ class _StatsScreenState extends ConsumerState<StatsScreen> {
         children: [
           Row(
             children: [
-              if (GoRouter.of(context).canPop()) ...[
+              if (GoRouter.maybeOf(context)?.canPop() ?? false) ...[
                 IconButton(
                   tooltip: 'Back',
                   onPressed: () => context.pop(),
@@ -315,6 +329,18 @@ class _StatsScreenState extends ConsumerState<StatsScreen> {
                   onTap: stats.topArtists[i].id.isNotEmpty
                       ? () => context.push('/artist/${stats.topArtists[i].id}')
                       : null,
+                  onContextMenu: stats.topArtists[i].id.isNotEmpty
+                      ? (pos) => showArtistContextMenu(
+                          context,
+                          ref,
+                          Artist(
+                            id: stats.topArtists[i].id,
+                            name: stats.topArtists[i].name,
+                            coverArt: stats.topArtists[i].coverArt,
+                          ),
+                          pos,
+                        )
+                      : null,
                 ),
             ],
           ),
@@ -337,33 +363,92 @@ class _StatsScreenState extends ConsumerState<StatsScreen> {
                   onTap: stats.topAlbums[i].id.isNotEmpty
                       ? () => context.push('/album/${stats.topAlbums[i].id}')
                       : null,
+                  onContextMenu: stats.topAlbums[i].id.isNotEmpty
+                      ? (pos) => showAlbumContextMenu(
+                          context,
+                          ref,
+                          Album(
+                            id: stats.topAlbums[i].id,
+                            name: stats.topAlbums[i].name,
+                            artist: stats.topAlbums[i].artist,
+                            coverArt: stats.topAlbums[i].coverArt.isNotEmpty
+                                ? stats.topAlbums[i].coverArt
+                                : stats.topAlbums[i].id,
+                            playCount: stats.topAlbums[i].playCount,
+                          ),
+                          pos,
+                        )
+                      : null,
                 ),
             ],
           ),
         ],
         if (stats.topTracks.isNotEmpty) ...[
           const SizedBox(height: AppTokens.spaceXl),
-          const SectionHeader(title: 'Top Tracks'),
-          const SizedBox(height: AppTokens.spaceSm),
-          _StatsPanel(
-            children: [
-              for (var i = 0; i < stats.topTracks.length; i++)
-                _RankedItemTile(
-                  rank: i + 1,
-                  coverArt: stats.topTracks[i].coverArt.isNotEmpty
-                      ? stats.topTracks[i].coverArt
-                      : stats.topTracks[i].id,
-                  title: stats.topTracks[i].title,
-                  subtitle: stats.topTracks[i].album.isNotEmpty
-                      ? '${stats.topTracks[i].artist} · ${stats.topTracks[i].album}'
-                      : stats.topTracks[i].artist,
-                  trailing: '${stats.topTracks[i].playCount} plays',
-                  showPlayIcon: true,
-                  onTap: stats.topTracks[i].id.isNotEmpty
-                      ? () => unawaited(_playStatsTrack(stats.topTracks[i]))
-                      : null,
-                ),
-            ],
+          Builder(
+            builder: (context) {
+              final topTracks = _toTracks(stats.topTracks);
+              return Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  SectionHeader(
+                    title: 'Top Tracks',
+                    trailing: topTracks.isEmpty
+                        ? null
+                        : OutlinedButton.icon(
+                            onPressed: () => showCreatePlaylistDialog(
+                              context,
+                              ref,
+                              initialSongIds: [for (final t in topTracks) t.id],
+                            ),
+                            icon: const Icon(LucideIcons.listPlus, size: 15),
+                            label: const Text('Save Top Tracks as Playlist'),
+                          ),
+                  ),
+                  const SizedBox(height: AppTokens.spaceSm),
+                  _StatsPanel(
+                    children: [
+                      for (var i = 0; i < stats.topTracks.length; i++)
+                        _RankedItemTile(
+                          rank: i + 1,
+                          coverArt: stats.topTracks[i].coverArt.isNotEmpty
+                              ? stats.topTracks[i].coverArt
+                              : stats.topTracks[i].id,
+                          title: stats.topTracks[i].title,
+                          subtitle: stats.topTracks[i].album.isNotEmpty
+                              ? '${stats.topTracks[i].artist} · ${stats.topTracks[i].album}'
+                              : stats.topTracks[i].artist,
+                          trailing: '${stats.topTracks[i].playCount} plays',
+                          showPlayIcon: true,
+                          onTap: stats.topTracks[i].id.isNotEmpty
+                              ? () => unawaited(
+                                  _playStatsTrackAt(stats.topTracks, i),
+                                )
+                              : null,
+                          onContextMenu: stats.topTracks[i].id.isNotEmpty
+                              ? (pos) {
+                                  final trackIdx = topTracks.indexWhere(
+                                    (t) => t.id == stats.topTracks[i].id,
+                                  );
+                                  if (trackIdx < 0) return;
+                                  unawaited(
+                                    showTrackContextMenuAt(
+                                      context: context,
+                                      ref: ref,
+                                      track: topTracks[trackIdx],
+                                      globalPos: pos,
+                                      trackList: topTracks,
+                                      listIndex: trackIdx,
+                                    ),
+                                  );
+                                }
+                              : null,
+                        ),
+                    ],
+                  ),
+                ],
+              );
+            },
           ),
         ],
         if (stats.topGenres.isNotEmpty) ...[
@@ -478,6 +563,7 @@ class _RankedItemTile extends StatelessWidget {
     this.circular = false,
     this.showPlayIcon = false,
     this.onTap,
+    this.onContextMenu,
   });
 
   final int rank;
@@ -488,80 +574,114 @@ class _RankedItemTile extends StatelessWidget {
   final bool circular;
   final bool showPlayIcon;
   final VoidCallback? onTap;
+  final ValueChanged<Offset>? onContextMenu;
 
   @override
   Widget build(BuildContext context) {
     final c = context.colors;
-    return InkWell(
-      onTap: onTap,
-      child: Padding(
-        padding: const EdgeInsets.symmetric(
-          horizontal: AppTokens.spaceMd,
-          vertical: 10,
-        ),
-        child: Row(
-          children: [
-            SizedBox(
-              width: 28,
-              child: Text(
-                '$rank',
-                textAlign: TextAlign.center,
+    return GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      onSecondaryTapDown: onContextMenu != null
+          ? (d) => onContextMenu!(d.globalPosition)
+          : null,
+      onLongPressStart: onContextMenu != null
+          ? (d) => onContextMenu!(d.globalPosition)
+          : null,
+      child: InkWell(
+        onTap: onTap,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(
+            horizontal: AppTokens.spaceMd,
+            vertical: 10,
+          ),
+          child: Row(
+            children: [
+              SizedBox(
+                width: 28,
+                child: Text(
+                  '$rank',
+                  textAlign: TextAlign.center,
+                  style: TextStyle(
+                    color: rank <= 3 ? c.accent : c.dim,
+                    fontSize: 13.5,
+                    fontWeight: FontWeight.w700,
+                    fontFeatures: const [FontFeature.tabularFigures()],
+                  ),
+                ),
+              ),
+              const SizedBox(width: 10),
+              CoverArtView(
+                coverIdOrUrl: coverArt,
+                size: CoverSizes.row,
+                radius: circular ? CoverSizes.row / 2 : AppTokens.radiusSm,
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      title,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        color: c.text,
+                        fontSize: 14,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                    if (subtitle.isNotEmpty) ...[
+                      const SizedBox(height: 2),
+                      Text(
+                        subtitle,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(color: c.dim, fontSize: 12.5),
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+              const SizedBox(width: 10),
+              Text(
+                trailing,
                 style: TextStyle(
-                  color: rank <= 3 ? c.accent : c.dim,
-                  fontSize: 13.5,
-                  fontWeight: FontWeight.w700,
+                  color: c.dim,
+                  fontSize: 12.5,
+                  fontWeight: FontWeight.w600,
                   fontFeatures: const [FontFeature.tabularFigures()],
                 ),
               ),
-            ),
-            const SizedBox(width: 10),
-            CoverArtView(
-              coverIdOrUrl: coverArt,
-              size: CoverSizes.row,
-              radius: circular ? CoverSizes.row / 2 : AppTokens.radiusSm,
-            ),
-            const SizedBox(width: 12),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    title,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(
-                      color: c.text,
-                      fontSize: 14,
-                      fontWeight: FontWeight.w600,
+              if (showPlayIcon && onTap != null) ...[
+                const SizedBox(width: 6),
+                Icon(Icons.play_arrow_rounded, size: 18, color: c.accent),
+              ],
+              if (onContextMenu != null)
+                Builder(
+                  builder: (btnCtx) => IconButton(
+                    tooltip: 'More options',
+                    visualDensity: VisualDensity.compact,
+                    padding: EdgeInsets.zero,
+                    constraints: const BoxConstraints(
+                      minWidth: 28,
+                      minHeight: 28,
+                    ),
+                    onPressed: () {
+                      final box = btnCtx.findRenderObject() as RenderBox?;
+                      final pos = box != null
+                          ? box.localToGlobal(box.size.center(Offset.zero))
+                          : Offset.zero;
+                      onContextMenu!(pos);
+                    },
+                    icon: Icon(
+                      LucideIcons.ellipsisVertical,
+                      size: 15,
+                      color: c.dim,
                     ),
                   ),
-                  if (subtitle.isNotEmpty) ...[
-                    const SizedBox(height: 2),
-                    Text(
-                      subtitle,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(color: c.dim, fontSize: 12.5),
-                    ),
-                  ],
-                ],
-              ),
-            ),
-            const SizedBox(width: 10),
-            Text(
-              trailing,
-              style: TextStyle(
-                color: c.dim,
-                fontSize: 12.5,
-                fontWeight: FontWeight.w600,
-                fontFeatures: const [FontFeature.tabularFigures()],
-              ),
-            ),
-            if (showPlayIcon && onTap != null) ...[
-              const SizedBox(width: 6),
-              Icon(Icons.play_arrow_rounded, size: 18, color: c.accent),
+                ),
             ],
-          ],
+          ),
         ),
       ),
     );

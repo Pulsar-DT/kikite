@@ -42,7 +42,9 @@ Track _track(String id, {int duration = 240}) => Track(
   suffix: 'flac',
 );
 
-class _FakePlayerService implements PlayerService {
+class _FakePlayerService
+    with NoOpDualDeckCrossfadeMixin
+    implements PlayerService {
   final playingCtrl = StreamController<bool>.broadcast();
   final positionCtrl = StreamController<Duration>.broadcast();
   final durationCtrl = StreamController<Duration>.broadcast();

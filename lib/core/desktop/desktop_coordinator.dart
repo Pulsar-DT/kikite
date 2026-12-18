@@ -74,6 +74,7 @@ class DesktopIntegrationCoordinator {
   String? _lastTrackId;
   bool _lastPlaying = false;
   double? _lastVolume;
+  double? _lastPlaybackSpeed;
   bool? _lastShuffled;
   Object? _lastRepeatMode;
   Duration? _lastDuration;
@@ -205,6 +206,7 @@ class DesktopIntegrationCoordinator {
           await controller.cycleRepeatMode();
         }
       },
+      onSetRate: (rate) => controller.setPlaybackSpeed(rate),
       onRaise: onRaiseRequested,
       onQuit: onQuitRequested,
       onOpenUri: handleOpenUri,
@@ -244,6 +246,7 @@ class DesktopIntegrationCoordinator {
     final trackChanged = track?.id != _lastTrackId;
     final playingChanged = state.playing != _lastPlaying;
     final volumeChanged = state.volume != _lastVolume;
+    final speedChanged = state.playbackSpeed != _lastPlaybackSpeed;
     final shuffleChanged = state.queue.shuffled != _lastShuffled;
     final repeatChanged = state.queue.repeatMode != _lastRepeatMode;
     final durationChanged = state.duration != _lastDuration;
@@ -254,6 +257,7 @@ class DesktopIntegrationCoordinator {
     _lastPlaying = state.playing;
     _lastPosition = state.position;
     _lastVolume = state.volume;
+    _lastPlaybackSpeed = state.playbackSpeed;
     _lastShuffled = state.queue.shuffled;
     _lastRepeatMode = state.queue.repeatMode;
     _lastDuration = state.duration;
@@ -264,6 +268,7 @@ class DesktopIntegrationCoordinator {
         trackChanged ||
         playingChanged ||
         volumeChanged ||
+        speedChanged ||
         shuffleChanged ||
         repeatChanged ||
         durationChanged ||
@@ -277,6 +282,7 @@ class DesktopIntegrationCoordinator {
             position: state.position,
             duration: state.duration,
             volume: state.volume,
+            playbackSpeed: state.playbackSpeed,
             shuffled: state.queue.shuffled,
             repeatMode: state.queue.repeatMode,
             artUrl: artUrl,
@@ -500,6 +506,7 @@ class DesktopIntegrationCoordinator {
         position: current.position,
         duration: current.duration,
         volume: current.volume,
+        playbackSpeed: current.playbackSpeed,
         shuffled: current.queue.shuffled,
         repeatMode: current.queue.repeatMode,
         artUrl: fileUrl,

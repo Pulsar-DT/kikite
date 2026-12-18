@@ -5,7 +5,7 @@ import 'package:kikite/core/audio/playback_quality.dart';
 import 'package:kikite/core/audio/player_service.dart';
 import 'package:kikite/core/audio/queue_engine.dart';
 
-class FakePlayerService implements PlayerService {
+class FakePlayerService with NoOpDualDeckCrossfadeMixin implements PlayerService {
   final StreamController<bool> _playingCtrl = StreamController<bool>.broadcast();
   final StreamController<Duration> _positionCtrl =
       StreamController<Duration>.broadcast();

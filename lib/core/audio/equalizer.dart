@@ -132,6 +132,8 @@ class EqualizerConfig {
 
   bool get isActive => enabled && !isFlat;
 
+  static List<double> normalizeGains(List<double>? raw) => _normalizeBands(raw);
+
   static List<double> _normalizeBands(List<double>? raw) {
     final normalized = List<double>.filled(kEqualizerBandCount, 0.0);
     if (raw != null) {

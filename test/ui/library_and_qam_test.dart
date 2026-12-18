@@ -1223,7 +1223,7 @@ void main() {
       find.textContaining('1,240 / 1,500 tracks analyzed (83%)'),
       findsOneWidget,
     );
-    expect(find.textContaining('Settings → Sonic'), findsOneWidget);
+    expect(find.textContaining('Onzoku Manager → Sonic'), findsOneWidget);
 
     await tester.tap(find.text('Settings'));
     await tester.pumpAndSettle();

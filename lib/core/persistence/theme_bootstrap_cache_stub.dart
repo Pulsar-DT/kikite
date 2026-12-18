@@ -4,6 +4,9 @@ BootAppearanceCache readBootAppearanceSync() => const BootAppearanceCache();
 
 void writeBootAppearanceSync({
   String? themeId,
+  bool? followSystemTheme,
+  String? lightThemeId,
+  String? darkThemeId,
   String? accentId,
   String? ambienceId,
   bool? showVisualizer,

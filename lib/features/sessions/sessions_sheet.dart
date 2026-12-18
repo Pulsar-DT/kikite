@@ -15,6 +15,7 @@ import '../../core/theme/haptics.dart';
 import '../../core/theme/tokens.dart';
 import '../player/airplay_route_picker.dart';
 import '../player/cast_sheet.dart';
+import '../settings/qr_code_widget.dart';
 import 'guest_join_dialog.dart';
 
 /// Resolves an opaque, high-contrast [ThemeData] for the Listening Sessions
@@ -232,6 +233,7 @@ class _SessionsSheetBodyState extends ConsumerState<_SessionsSheetBody> {
   bool _joiningCode = false;
   bool _copiedCode = false;
   bool _copiedLink = false;
+  bool _showJoinQr = false;
 
   @override
   void initState() {
@@ -304,13 +306,17 @@ class _SessionsSheetBodyState extends ConsumerState<_SessionsSheetBody> {
     });
   }
 
-  Future<void> _copyJoinLink(String code) async {
+  String _joinLinkForCode(String code) {
     final rawBase = ref.read(activeServerProvider)?.baseUrl ?? '';
     final serverUrl = rawBase.isEmpty ? null : normalizeServerUrl(rawBase);
-    final link = buildKikiteSessionDeepLinkUri(
+    return buildKikiteSessionDeepLinkUri(
       code,
       serverUrl: serverUrl,
     ).toString();
+  }
+
+  Future<void> _copyJoinLink(String code) async {
+    final link = _joinLinkForCode(code);
     await Clipboard.setData(ClipboardData(text: link));
     AppHaptics.light();
     if (!mounted) return;
@@ -580,56 +586,138 @@ class _SessionsSheetBodyState extends ConsumerState<_SessionsSheetBody> {
                       if (session.allowOthers && session.joinCode.isNotEmpty) ...[
                         Padding(
                           padding: const EdgeInsets.only(bottom: 10),
-                          child: Row(
+                          child: Wrap(
+                            alignment: WrapAlignment.spaceBetween,
+                            crossAxisAlignment: WrapCrossAlignment.center,
+                            spacing: 8,
+                            runSpacing: 6,
                             children: [
-                              Text(
-                                'Join code',
-                                style: TextStyle(fontSize: 12.5, color: c.dim),
+                              Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  Text(
+                                    'Join code',
+                                    style: TextStyle(fontSize: 12.5, color: c.dim),
+                                  ),
+                                  const SizedBox(width: 10),
+                                  Text(
+                                    session.joinCode,
+                                    style: TextStyle(
+                                      fontFamily: 'monospace',
+                                      fontSize: 16,
+                                      fontWeight: FontWeight.w700,
+                                      letterSpacing: 2.5,
+                                      color: c.text,
+                                    ),
+                                  ),
+                                ],
                               ),
-                              const SizedBox(width: 12),
-                              Text(
-                                session.joinCode,
-                                style: TextStyle(
-                                  fontFamily: 'monospace',
-                                  fontSize: 16,
-                                  fontWeight: FontWeight.w700,
-                                  letterSpacing: 2.5,
-                                  color: c.text,
-                                ),
-                              ),
-                              const Spacer(),
-                              TextButton.icon(
-                                style: TextButton.styleFrom(
-                                  visualDensity: VisualDensity.compact,
-                                  padding: const EdgeInsets.symmetric(horizontal: 8),
-                                ),
-                                onPressed: () => _copyJoinCode(session.joinCode),
-                                icon: Icon(
-                                  _copiedCode
-                                      ? LucideIcons.check
-                                      : LucideIcons.copy,
-                                  size: 14,
-                                ),
-                                label: Text(_copiedCode ? 'Copied' : 'Copy code'),
-                              ),
-                              const SizedBox(width: 4),
-                              TextButton.icon(
-                                style: TextButton.styleFrom(
-                                  visualDensity: VisualDensity.compact,
-                                  padding: const EdgeInsets.symmetric(horizontal: 8),
-                                ),
-                                onPressed: () => _copyJoinLink(session.joinCode),
-                                icon: Icon(
-                                  _copiedLink
-                                      ? LucideIcons.check
-                                      : LucideIcons.link,
-                                  size: 14,
-                                ),
-                                label: Text(_copiedLink ? 'Copied' : 'Copy link'),
+                              Wrap(
+                                spacing: 4,
+                                runSpacing: 4,
+                                crossAxisAlignment: WrapCrossAlignment.center,
+                                children: [
+                                  TextButton.icon(
+                                    style: TextButton.styleFrom(
+                                      visualDensity: VisualDensity.compact,
+                                      padding: const EdgeInsets.symmetric(
+                                        horizontal: 8,
+                                      ),
+                                    ),
+                                    onPressed: () =>
+                                        _copyJoinCode(session.joinCode),
+                                    icon: Icon(
+                                      _copiedCode
+                                          ? LucideIcons.check
+                                          : LucideIcons.copy,
+                                      size: 14,
+                                    ),
+                                    label: Text(
+                                      _copiedCode ? 'Copied' : 'Copy code',
+                                    ),
+                                  ),
+                                  TextButton.icon(
+                                    style: TextButton.styleFrom(
+                                      visualDensity: VisualDensity.compact,
+                                      padding: const EdgeInsets.symmetric(
+                                        horizontal: 8,
+                                      ),
+                                    ),
+                                    onPressed: () =>
+                                        _copyJoinLink(session.joinCode),
+                                    icon: Icon(
+                                      _copiedLink
+                                          ? LucideIcons.check
+                                          : LucideIcons.link,
+                                      size: 14,
+                                    ),
+                                    label: Text(
+                                      _copiedLink ? 'Copied' : 'Copy link',
+                                    ),
+                                  ),
+                                  TextButton.icon(
+                                    style: TextButton.styleFrom(
+                                      visualDensity: VisualDensity.compact,
+                                      padding: const EdgeInsets.symmetric(
+                                        horizontal: 8,
+                                      ),
+                                    ),
+                                    onPressed: () {
+                                      AppHaptics.light();
+                                      setState(() => _showJoinQr = !_showJoinQr);
+                                    },
+                                    icon: Icon(
+                                      LucideIcons.qrCode,
+                                      size: 14,
+                                      color: _showJoinQr ? c.accent : null,
+                                    ),
+                                    label: Text(_showJoinQr ? 'Hide QR' : 'QR'),
+                                  ),
+                                ],
                               ),
                             ],
                           ),
                         ),
+                        if (_showJoinQr)
+                          Padding(
+                            padding: const EdgeInsets.only(bottom: 12),
+                            child: Container(
+                              padding: const EdgeInsets.all(12),
+                              decoration: BoxDecoration(
+                                color: c.card,
+                                borderRadius: BorderRadius.circular(
+                                  AppTokens.radiusMd,
+                                ),
+                                border: Border.all(color: c.line),
+                              ),
+                              child: Column(
+                                children: [
+                                  Container(
+                                    padding: const EdgeInsets.all(10),
+                                    decoration: BoxDecoration(
+                                      color: Colors.white,
+                                      borderRadius: BorderRadius.circular(
+                                        AppTokens.radiusMd,
+                                      ),
+                                    ),
+                                    child: QrCodeWidget(
+                                      data: _joinLinkForCode(session.joinCode),
+                                      size: 168,
+                                    ),
+                                  ),
+                                  const SizedBox(height: 8),
+                                  Text(
+                                    'Scan with Kikite to join Listen-Along (${session.joinCode})',
+                                    textAlign: TextAlign.center,
+                                    style: TextStyle(
+                                      fontSize: 11.5,
+                                      color: c.dim,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ),
                         Padding(
                           padding: const EdgeInsets.only(bottom: 12),
                           child: Column(
@@ -649,15 +737,24 @@ class _SessionsSheetBodyState extends ConsumerState<_SessionsSheetBody> {
                                 segments: const [
                                   ButtonSegment(
                                     value: SessionGuestAccess.listenOnly,
-                                    label: Text('Listen only'),
+                                    label: FittedBox(
+                                      fit: BoxFit.scaleDown,
+                                      child: Text('Listen only', maxLines: 1),
+                                    ),
                                   ),
                                   ButtonSegment(
                                     value: SessionGuestAccess.control,
-                                    label: Text('Control'),
+                                    label: FittedBox(
+                                      fit: BoxFit.scaleDown,
+                                      child: Text('Control', maxLines: 1),
+                                    ),
                                   ),
                                   ButtonSegment(
                                     value: SessionGuestAccess.fullQueue,
-                                    label: Text('Full queue'),
+                                    label: FittedBox(
+                                      fit: BoxFit.scaleDown,
+                                      child: Text('Full queue', maxLines: 1),
+                                    ),
                                   ),
                                 ],
                                 selected: {session.guestAccess},

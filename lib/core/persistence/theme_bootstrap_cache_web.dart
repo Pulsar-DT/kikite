@@ -4,6 +4,9 @@ import 'dart:js_interop_unsafe';
 import 'theme_bootstrap_cache.dart';
 
 const String _kWebBootTheme = 'kikite.boot.theme';
+const String _kWebBootFollowSystemTheme = 'kikite.boot.followSystemTheme';
+const String _kWebBootLightTheme = 'kikite.boot.lightTheme';
+const String _kWebBootDarkTheme = 'kikite.boot.darkTheme';
 const String _kWebBootAccent = 'kikite.boot.accent';
 const String _kWebBootAmbience = 'kikite.boot.ambience';
 const String _kWebBootShowVisualizer = 'kikite.boot.showVisualizer';
@@ -42,11 +45,17 @@ BootAppearanceCache readBootAppearanceSync() {
     final storage = _localStorage();
     if (storage == null) return const BootAppearanceCache();
     final themeId = _readKey(storage, _kWebBootTheme);
+    final rawFollow = _readKey(storage, _kWebBootFollowSystemTheme);
+    final lightThemeId = _readKey(storage, _kWebBootLightTheme);
+    final darkThemeId = _readKey(storage, _kWebBootDarkTheme);
     final accentId = _readKey(storage, _kWebBootAccent);
     final ambienceId = _readKey(storage, _kWebBootAmbience);
     final rawViz = _readKey(storage, _kWebBootShowVisualizer);
     return BootAppearanceCache(
       themeId: themeId,
+      followSystemTheme: rawFollow == null ? null : rawFollow == 'true',
+      lightThemeId: lightThemeId,
+      darkThemeId: darkThemeId,
       accentId: accentId,
       ambienceId: ambienceId,
       showVisualizer: rawViz == null ? null : rawViz == 'true',
@@ -58,6 +67,9 @@ BootAppearanceCache readBootAppearanceSync() {
 
 void writeBootAppearanceSync({
   String? themeId,
+  bool? followSystemTheme,
+  String? lightThemeId,
+  String? darkThemeId,
   String? accentId,
   String? ambienceId,
   bool? showVisualizer,
@@ -67,6 +79,19 @@ void writeBootAppearanceSync({
     if (storage == null) return;
     if (themeId != null && themeId.trim().isNotEmpty) {
       _writeKey(storage, _kWebBootTheme, themeId.trim());
+    }
+    if (followSystemTheme != null) {
+      _writeKey(
+        storage,
+        _kWebBootFollowSystemTheme,
+        followSystemTheme ? 'true' : 'false',
+      );
+    }
+    if (lightThemeId != null && lightThemeId.trim().isNotEmpty) {
+      _writeKey(storage, _kWebBootLightTheme, lightThemeId.trim());
+    }
+    if (darkThemeId != null && darkThemeId.trim().isNotEmpty) {
+      _writeKey(storage, _kWebBootDarkTheme, darkThemeId.trim());
     }
     if (accentId != null && accentId.trim().isNotEmpty) {
       _writeKey(storage, _kWebBootAccent, accentId.trim());

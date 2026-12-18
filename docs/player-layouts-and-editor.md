@@ -17,9 +17,9 @@ You can edit both buckets inside the same preset and switch between them in the 
 
 ---
 
-## 10 Built-In v8 Default Presets
+## 10 Built-In Default Presets
 
-Kikite ships with **10 curated v8 default presets** (each with tuned Portrait and Landscape layouts) plus two shared helper sub-layouts (`_Lyrics` and `_Queue`):
+Kikite ships with **10 curated default presets** (each with tuned Portrait and Landscape layouts) plus two shared helper sub-layouts (`_Lyrics` and `_Queue`):
 
 | Preset | Style & Best For |
 |---|---|
@@ -124,9 +124,28 @@ Each preset configures its own top chrome and bottom pullout queue/lyrics drawer
 
 ---
 
-## Live Preset Preview
+## Live Preset Preview, Draft/Undo & Keyboard Shortcuts
 
+### Live Preset Preview
 In **Settings → Player Layouts**, tap **Preview** on any preset to open the interactive full-screen **Live Preset Preview** modal. It renders the preset with your real active track, live visualizer, and working controls before you commit to applying it.
+
+### Local Draft, Undo/Redo & Save Protection
+When editing a layout directly in the Visual Layout Editor:
+- Changes apply to an isolated **local draft** first (leaving your saved layout untouched until you explicitly save, with a confirmation guard if navigating away with unsaved edits).
+- Full **Undo / Redo** history stack lets you step backward and forward through tile moves, resizes, style edits, and deletions.
+
+### Visual Editor Keyboard Shortcuts
+
+| Shortcut | Action |
+|---|---|
+| `Ctrl+Z` / `Cmd+Z` | Undo |
+| `Ctrl+Shift+Z` / `Cmd+Shift+Z` / `Ctrl+Y` | Redo |
+| `Ctrl+S` / `Cmd+S` | Save layout draft in place |
+| `Ctrl+D` / `Cmd+D` | Duplicate selected tile |
+| `Arrow Keys` | Nudge selected tile by 1 grid step |
+| `Shift+Arrow Keys` | Resize selected tile by 1 grid step |
+| `Delete` / `Backspace` | Delete selected tile |
+| `Escape` | Exit live preview or deselect active tile |
 
 ---
 

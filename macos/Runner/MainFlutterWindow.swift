@@ -2,17 +2,52 @@ import AVKit
 import Cocoa
 import FlutterMacOS
 
-class MainFlutterWindow: NSWindow {
+class MainFlutterWindow: NSWindow, NSWindowDelegate {
   private var mediaControlsPlugin: MediaControlsPlugin?
   private var lastLeftMouseDownEvent: NSEvent?
   private weak var flutterViewControllerRef: FlutterViewController?
   private var visualEffectView: NSVisualEffectView?
+  private var windowChannel: FlutterMethodChannel?
+  private var lastZoomedState: Bool = false
+  private var isAlwaysOnTop: Bool = false
+  private var isMiniPlayerMode: Bool = false
+  private var savedMiniFrame: NSRect?
+  private var savedMiniSize: NSSize?
+  private var savedMiniAlwaysOnTop: Bool = false
+
+  deinit {
+    NotificationCenter.default.removeObserver(self)
+  }
 
   override func sendEvent(_ event: NSEvent) {
     if event.type == .leftMouseDown {
       lastLeftMouseDownEvent = event
     }
     super.sendEvent(event)
+  }
+
+  func windowShouldClose(_ sender: NSWindow) -> Bool {
+    if let appDelegate = NSApp.delegate as? AppDelegate, appDelegate.minimizeToTray {
+      self.orderOut(nil)
+      return false
+    }
+    return true
+  }
+
+  func windowDidResize(_ notification: Notification) {
+    emitMaximizedChangedIfNeeded()
+  }
+
+  func windowDidEndLiveResize(_ notification: Notification) {
+    emitMaximizedChangedIfNeeded()
+  }
+
+  private func emitMaximizedChangedIfNeeded() {
+    let zoomed = self.isZoomed
+    if zoomed != lastZoomedState {
+      lastZoomedState = zoomed
+      windowChannel?.invokeMethod("onMaximizedChanged", arguments: zoomed)
+    }
   }
 
   override func awakeFromNib() {
@@ -23,6 +58,8 @@ class MainFlutterWindow: NSWindow {
     self.setFrame(windowFrame, display: true)
     self.minSize = NSSize(width: 820, height: 560)
     self.title = "Kikite"
+    self.delegate = self
+    self.lastZoomedState = self.isZoomed
 
     RegisterGeneratedPlugins(registry: flutterViewController)
     flutterViewController
@@ -34,13 +71,17 @@ class MainFlutterWindow: NSWindow {
 
     let messenger = flutterViewController.engine.binaryMessenger
     self.mediaControlsPlugin = MediaControlsPlugin(messenger: messenger)
-    (NSApp.delegate as? AppDelegate)?.attachDeepLinkChannel(messenger: messenger)
+    let appDelegate = NSApp.delegate as? AppDelegate
+    appDelegate?.attachDeepLinkChannel(messenger: messenger)
 
-    let windowChannel = FlutterMethodChannel(
+    let channel = FlutterMethodChannel(
       name: "kikite/window",
       binaryMessenger: messenger
     )
-    windowChannel.setMethodCallHandler { [weak self] call, result in
+    self.windowChannel = channel
+    appDelegate?.attachWindowChannel(channel)
+
+    channel.setMethodCallHandler { [weak self] call, result in
       guard let self = self else {
         result(false)
         return
@@ -117,6 +158,7 @@ class MainFlutterWindow: NSWindow {
         result(true)
       case "toggleMaximize":
         self.zoom(nil)
+        self.emitMaximizedChangedIfNeeded()
         result(self.isZoomed)
       case "isMaximized":
         result(self.isZoomed)
@@ -132,6 +174,52 @@ class MainFlutterWindow: NSWindow {
         result(true)
       case "isFullscreen":
         result(self.styleMask.contains(.fullScreen))
+      case "setAlwaysOnTop":
+        let enabled = (call.arguments as? Bool) ?? false
+        self.isAlwaysOnTop = enabled
+        self.level = enabled ? .floating : .normal
+        result(true)
+      case "setMiniPlayerMode":
+        let enabled = (call.arguments as? Bool) ?? false
+        if enabled && !self.isMiniPlayerMode {
+          self.savedMiniFrame = self.frame
+          self.savedMiniSize = self.minSize
+          self.savedMiniAlwaysOnTop = self.isAlwaysOnTop
+          if self.isZoomed {
+            self.zoom(nil)
+          }
+          self.minSize = NSSize(width: 300, height: 380)
+          let current = self.frame
+          let miniFrame = NSRect(
+            x: current.origin.x,
+            y: current.maxY - 480,
+            width: 340,
+            height: 480
+          )
+          self.isAlwaysOnTop = true
+          self.level = .floating
+          self.isMiniPlayerMode = true
+          self.setFrame(miniFrame, display: true, animate: true)
+        } else if !enabled && self.isMiniPlayerMode {
+          self.isMiniPlayerMode = false
+          self.isAlwaysOnTop = self.savedMiniAlwaysOnTop
+          self.level = self.isAlwaysOnTop ? .floating : .normal
+          self.minSize = self.savedMiniSize ?? NSSize(width: 820, height: 560)
+          if let frame = self.savedMiniFrame {
+            self.setFrame(frame, display: true, animate: true)
+          }
+          self.savedMiniFrame = nil
+          self.savedMiniSize = nil
+        }
+        result(true)
+      case "setMinimizeToTray":
+        let enabled = (call.arguments as? Bool) ?? false
+        (NSApp.delegate as? AppDelegate)?.setMinimizeToTray(enabled)
+        if !enabled && !self.isVisible {
+          NSApp.activate(ignoringOtherApps: true)
+          self.makeKeyAndOrderFront(nil)
+        }
+        result(true)
       default:
         result(FlutterMethodNotImplemented)
       }

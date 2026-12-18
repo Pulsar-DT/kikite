@@ -34,9 +34,17 @@ enum AppThemeMode {
       this == AppThemeMode.materialYou ||
       this == AppThemeMode.materialYouAmoled;
 
-  static AppThemeMode fromId(String? id) => values.firstWhere(
+  bool get isLightCapable =>
+      this == AppThemeMode.light || this == AppThemeMode.materialYou;
+
+  bool get isDarkCapable => this != AppThemeMode.light;
+
+  static AppThemeMode fromId(
+    String? id, {
+    AppThemeMode fallback = AppThemeMode.dark,
+  }) => values.firstWhere(
     (e) => e.id == id,
-    orElse: () => AppThemeMode.dark,
+    orElse: () => fallback,
   );
 }
 
@@ -55,8 +63,13 @@ enum AppAccent {
   final Color color;
   final Color lightColor;
 
-  Color colorFor(AppThemeMode mode) =>
-      mode == AppThemeMode.light ? lightColor : color;
+  Color colorFor(AppThemeMode mode, {Brightness? brightnessOverride}) {
+    final useLight =
+        mode == AppThemeMode.light ||
+        (mode == AppThemeMode.materialYou &&
+            brightnessOverride == Brightness.light);
+    return useLight ? lightColor : color;
+  }
 
   Color get dim => color.withValues(alpha: 0.15);
   Color get line => color.withValues(alpha: 0.40);
@@ -411,8 +424,15 @@ class AppColors extends ThemeExtension<AppColors> {
     );
   }
 
-  factory AppColors.from(AppThemeMode mode, AppAccent accent) {
-    final accentColor = accent.colorFor(mode);
+  factory AppColors.from(
+    AppThemeMode mode,
+    AppAccent accent, {
+    Brightness? brightnessOverride,
+  }) {
+    final accentColor = accent.colorFor(
+      mode,
+      brightnessOverride: brightnessOverride,
+    );
     final accentDim = accentColor.withValues(alpha: 0.15);
     final accentLine = accentColor.withValues(alpha: 0.40);
     final onAccent = AppAccent.onAccentFor(accentColor);
@@ -584,7 +604,8 @@ class AppColors extends ThemeExtension<AppColors> {
           isLight: false,
         );
       case AppThemeMode.materialYou:
-        final brightness = PlatformDispatcher.instance.platformBrightness;
+        final brightness =
+            brightnessOverride ?? PlatformDispatcher.instance.platformBrightness;
         final seed = brightness == Brightness.light
             ? accent.lightColor
             : accent.color;

@@ -51,6 +51,21 @@ class FlutterWindow : public Win32Window {
 
   // Windows SMTC bridge ("kikite/media_controls").
   std::unique_ptr<WindowsMediaControls> media_controls_;
+
+  // Always-on-top, mini-player mode, and system tray state.
+  void CreateTrayIcon();
+  void DestroyTrayIcon();
+  void ToggleWindowVisibility();
+
+  bool always_on_top_ = false;
+  bool mini_player_mode_ = false;
+  bool saved_always_on_top_ = false;
+  bool has_saved_mini_bounds_ = false;
+  WINDOWPLACEMENT saved_mini_placement_{sizeof(WINDOWPLACEMENT)};
+  bool minimize_to_tray_ = false;
+  bool tray_icon_created_ = false;
+  bool quitting_ = false;
+  UINT taskbar_created_msg_ = 0;
 };
 
 #endif  // RUNNER_FLUTTER_WINDOW_H_

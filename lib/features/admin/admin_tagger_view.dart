@@ -428,7 +428,7 @@ class _AdminTaggerTabState extends State<AdminTaggerTab> {
               const SizedBox(width: 12),
               Expanded(
                 child: Text(
-                  'Review queued Beets matches and edit song, album, or artist tags in Settings → Tagging.',
+                  'Review queued Beets matches and edit song, album, or artist tags in Onzoku Manager → Tagging.',
                   style: TextStyle(color: c.dim, fontSize: 13, height: 1.35),
                 ),
               ),
@@ -437,11 +437,11 @@ class _AdminTaggerTabState extends State<AdminTaggerTab> {
                 onPressed: () {
                   final router = GoRouter.maybeOf(context);
                   if (router != null) {
-                    router.go('/settings');
+                    unawaited(router.push('/onzoku?tab=tagging'));
                   }
                 },
                 icon: const Icon(LucideIcons.arrowUpRight, size: 14),
-                label: const Text('Open Settings'),
+                label: const Text('Open Tagging'),
               ),
             ],
           ),

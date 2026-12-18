@@ -20,6 +20,7 @@ class MediaKitPlayerService implements PlayerService {
     Player? player,
     this._logger,
     this._getActiveServer,
+    @visibleForTesting this._standbyPlayerFactory,
   }) : _injectedPlayer = player != null,
        _player = _initAndCreatePlayer(player) {
     _webVisualizer = WebAudioVisualizer(
@@ -171,6 +172,14 @@ class MediaKitPlayerService implements PlayerService {
   int? _lastLoggedPlaylistIndex;
   String? _lastLoggedPlaylistUid;
   Future<void> Function(Duration position)? _onSeekBeforeOffset;
+  final Player Function()? _standbyPlayerFactory;
+  Player? _crossfadeStandbyPlayer;
+  List<PlaybackTrackSource> _crossfadeStandbySources = const [];
+  int _crossfadeStandbyIndex = -1;
+  bool _crossfadeStandbyPlaying = false;
+  double _crossfadeStandbyMultiplier = 0.0;
+  double? _lastSentStandbyVolume;
+  int _crossfadePrepareGen = 0;
 
   bool get _isMutatingQueue => _mutatingQueueDepth > 0;
 
@@ -1157,6 +1166,10 @@ class MediaKitPlayerService implements PlayerService {
       kIsWeb ? _webVisualizer.isAvailable : true;
 
   @override
+  bool get supportsDualDeckCrossfade =>
+      !kIsWeb && (!_injectedPlayer || _standbyPlayerFactory != null);
+
+  @override
   bool get playing => _player.state.playing;
 
   @override
@@ -1206,6 +1219,7 @@ class MediaKitPlayerService implements PlayerService {
     int initialIndex = 0,
     bool play = true,
   }) async {
+    await _disposeCrossfadeStandbyUnlocked();
     _lastAudioFilterFallbackAt = null;
     if (sources.isEmpty) {
       _stopPositionInterpTimer();
@@ -1760,10 +1774,244 @@ class MediaKitPlayerService implements PlayerService {
   }
 
   @override
+  Future<bool> prepareCrossfadeDeck(
+    List<PlaybackTrackSource> sources, {
+    required int nextIndex,
+  }) async {
+    if (!supportsDualDeckCrossfade ||
+        sources.isEmpty ||
+        nextIndex < 0 ||
+        nextIndex >= sources.length) {
+      return false;
+    }
+    final myGen = ++_crossfadePrepareGen;
+    await _disposeCrossfadeStandbyUnlocked();
+    final standby = _standbyPlayerFactory?.call() ?? _initAndCreatePlayer(null);
+    try {
+      await _networkConfigFuture;
+      await _configureCrossfadeStandbyPlayer(
+        standby,
+        sources: sources,
+        nextIndex: nextIndex,
+      );
+      final playlist = Playlist(
+        sources.map(_toMedia).toList(growable: false),
+        index: nextIndex,
+      );
+      await standby
+          .open(playlist, play: false)
+          .timeout(const Duration(seconds: 15));
+      if (standby.state.buffering && myGen == _crossfadePrepareGen) {
+        await standby.stream.buffering
+            .firstWhere((b) => !b || myGen != _crossfadePrepareGen)
+            .timeout(const Duration(seconds: 10), onTimeout: () => false);
+      }
+      if (myGen != _crossfadePrepareGen) {
+        unawaited(standby.dispose().catchError((Object _) {}));
+        return false;
+      }
+      _crossfadeStandbyPlayer = standby;
+      _crossfadeStandbySources = List<PlaybackTrackSource>.of(sources);
+      _crossfadeStandbyIndex = nextIndex;
+      _crossfadeStandbyPlaying = false;
+      _crossfadeStandbyMultiplier = 0.0;
+      _lastSentStandbyVolume = 0.0;
+      _logInfo(
+        '[media_kit] Crossfade standby deck ready '
+        '(index=$nextIndex/${sources.length})',
+      );
+      return true;
+    } catch (e) {
+      _logWarn('[media_kit] Crossfade standby deck prepare failed: $e');
+      unawaited(standby.dispose().catchError((Object _) {}));
+      return false;
+    }
+  }
+
+  Future<void> _configureCrossfadeStandbyPlayer(
+    Player standby, {
+    required List<PlaybackTrackSource> sources,
+    required int nextIndex,
+  }) async {
+    final props = buildNetworkProperties(
+      gaplessEnabled: _gaplessEnabled,
+      isLinux: !kIsWeb && Platform.isLinux,
+    );
+    await Future.wait<void>([
+      for (final entry in props.entries)
+        _setPlayerProperty(standby, entry.key, entry.value),
+    ]);
+    await _applyStandbyEqualizerFilter(standby);
+    await standby.setVolume(0.0);
+    await standby.setPlaylistMode(_toPlaylistMode(_repeatMode));
+    if ((_playbackSpeed - 1.0).abs() > 0.001) {
+      await standby.setRate(_playbackSpeed);
+    }
+    await _applyReplayGainPropertiesOnly(
+      standby,
+      index: nextIndex,
+      sourcesOverride: sources,
+    );
+    if (_selectedAudioDeviceId != AudioOutputDevice.auto.id) {
+      final device = _findAudioDevice(_selectedAudioDeviceId, standby);
+      await standby.setAudioDevice(device);
+    }
+  }
+
+  Future<void> _applyStandbyEqualizerFilter(Player standby) {
+    final chain = buildMpvAudioFilterChain(
+      equalizer: _equalizerFilterSupported
+          ? _equalizerConfig
+          : const EqualizerConfig.flat(),
+      visualizerFilter: null,
+    );
+    return _setPlayerProperty(standby, 'af', chain);
+  }
+
+  Future<void> _applyStandbyVolume(double incomingMultiplier) async {
+    final standby = _crossfadeStandbyPlayer;
+    if (standby == null) return;
+    final clamped =
+        incomingMultiplier.isFinite ? incomingMultiplier.clamp(0.0, 1.0) : 0.0;
+    _crossfadeStandbyMultiplier = clamped;
+    final vol = desktopVolumeForCrossfade(_userVolume, clamped);
+    if (_lastSentStandbyVolume != null &&
+        (vol - _lastSentStandbyVolume!).abs() < 0.01 &&
+        !(vol == 0.0 && _lastSentStandbyVolume != 0.0) &&
+        !(vol == 100.0 && _lastSentStandbyVolume != 100.0)) {
+      return;
+    }
+    _lastSentStandbyVolume = vol;
+    await standby.setVolume(vol);
+  }
+
+  Future<void> _disposeCrossfadeStandbyUnlocked({bool bumpGen = false}) async {
+    if (bumpGen) {
+      ++_crossfadePrepareGen;
+    }
+    final standby = _crossfadeStandbyPlayer;
+    _crossfadeStandbyPlayer = null;
+    _crossfadeStandbySources = const [];
+    _crossfadeStandbyIndex = -1;
+    _crossfadeStandbyPlaying = false;
+    _crossfadeStandbyMultiplier = 0.0;
+    _lastSentStandbyVolume = null;
+    if (standby != null) {
+      try {
+        await standby.pause();
+      } catch (_) {}
+      try {
+        await standby.dispose();
+      } catch (_) {}
+    }
+  }
+
+  @override
+  Future<bool> startCrossfadeOverlap({
+    double outgoingMultiplier = 1.0,
+    double incomingMultiplier = 0.0,
+  }) async {
+    final standby = _crossfadeStandbyPlayer;
+    if (standby == null) return false;
+    _crossfadeStandbyPlaying = true;
+    await setDualDeckCrossfadeMultipliers(
+      outgoingMultiplier: outgoingMultiplier,
+      incomingMultiplier: incomingMultiplier,
+    );
+    await standby.play();
+    return true;
+  }
+
+  @override
+  Future<void> setDualDeckCrossfadeMultipliers({
+    required double outgoingMultiplier,
+    required double incomingMultiplier,
+  }) async {
+    final nextOut =
+        outgoingMultiplier.isFinite ? outgoingMultiplier.clamp(0.0, 1.0) : 1.0;
+    _crossfadeMultiplier = nextOut;
+    await Future.wait<void>([
+      _applyVolumeOnly(),
+      _applyStandbyVolume(incomingMultiplier),
+    ]);
+  }
+
+  @override
+  Future<bool> commitCrossfadeSwap() async {
+    if (_crossfadeStandbyPlayer == null) return false;
+    ++_jumpGen;
+    return _runPlaylistMutation(() async {
+      final standby = _crossfadeStandbyPlayer;
+      if (standby == null) return false;
+      final oldPlayer = _player;
+      final nextSources = _crossfadeStandbySources;
+      final nextIdx = nextSources.isEmpty
+          ? 0
+          : _crossfadeStandbyIndex.clamp(0, nextSources.length - 1);
+
+      _crossfadeStandbyPlayer = null;
+      _crossfadeStandbySources = const [];
+      _crossfadeStandbyIndex = -1;
+      _crossfadeStandbyPlaying = false;
+      _crossfadeStandbyMultiplier = 0.0;
+      _lastSentStandbyVolume = null;
+
+      if (nextSources.isNotEmpty) {
+        _sources
+          ..clear()
+          ..addAll(nextSources);
+        _rebuildOffsetMap(nextSources);
+        _activeStartOffset = nextSources[nextIdx].startOffset;
+      }
+
+      _crossfadeMultiplier = 1.0;
+      _lastSentVolume = null;
+      _player = standby;
+      _bindPlayer(standby);
+      if (!kIsWeb) {
+        await _applyAudioFilters(standby);
+      }
+      await _applyReplayGainAndVolume(
+        target: standby,
+        index: nextIdx,
+        sourcesOverride: nextSources.isNotEmpty ? nextSources : null,
+      );
+      if (!_playing && standby.state.playing) {
+        _playing = true;
+      }
+      if (!_positionController.isClosed) {
+        _positionController.add(standby.state.position + _activeStartOffset);
+      }
+      if (!_durationController.isClosed && standby.state.duration > Duration.zero) {
+        _durationController.add(standby.state.duration + _activeStartOffset);
+      }
+      _logInfo(
+        '[media_kit] Dual-deck crossfade swap completed (index=$nextIdx)',
+      );
+      unawaited(
+        oldPlayer
+            .pause()
+            .then((_) => oldPlayer.dispose())
+            .catchError((Object e) {
+              _logWarn('[media_kit] Old crossfade deck teardown failed: $e');
+            }),
+      );
+      return true;
+    });
+  }
+
+  @override
+  Future<void> cancelCrossfadeDeck({double crossfadeMultiplier = 1.0}) async {
+    await _disposeCrossfadeStandbyUnlocked(bumpGen: true);
+    await setCrossfadeMultiplier(crossfadeMultiplier);
+  }
+
+  @override
   Future<void> jumpToIndex(int index, {bool? play}) {
     final myGen = ++_jumpGen;
     return _runPlaylistMutation(() async {
       if (myGen != _jumpGen) return;
+      await _disposeCrossfadeStandbyUnlocked(bumpGen: true);
       final medias = _player.state.playlist.medias;
       if (index < 0 || index >= medias.length) return;
       final prevPos = _lastEmittedPosition ?? _player.state.position;
@@ -1796,15 +2044,34 @@ class MediaKitPlayerService implements PlayerService {
   }
 
   @override
-  Future<void> play() => _player.play();
+  Future<void> play() async {
+    if (_crossfadeStandbyPlayer != null && _crossfadeStandbyPlaying) {
+      await Future.wait<void>([
+        _player.play(),
+        _crossfadeStandbyPlayer!.play(),
+      ]);
+      return;
+    }
+    await _player.play();
+  }
 
   @override
-  Future<void> pause() => _player.pause();
+  Future<void> pause() async {
+    if (_crossfadeStandbyPlayer != null && _crossfadeStandbyPlaying) {
+      await Future.wait<void>([
+        _player.pause(),
+        _crossfadeStandbyPlayer!.pause(),
+      ]);
+      return;
+    }
+    await _player.pause();
+  }
 
   @override
   Future<void> stop() {
     ++_jumpGen;
     return _runPlaylistMutation(() async {
+      await _disposeCrossfadeStandbyUnlocked(bumpGen: true);
       _stopPositionInterpTimer();
       _playing = false;
       _buffering = false;
@@ -1845,9 +2112,12 @@ class MediaKitPlayerService implements PlayerService {
   }
 
   @override
-  Future<void> setVolume(double volume01) {
+  Future<void> setVolume(double volume01) async {
     _userVolume = volume01.clamp(0.0, 1.0);
-    return _applyVolumeOnly();
+    await _applyVolumeOnly();
+    if (_crossfadeStandbyPlayer != null) {
+      await _applyStandbyVolume(_crossfadeStandbyMultiplier);
+    }
   }
 
   @override
@@ -1985,6 +2255,10 @@ class MediaKitPlayerService implements PlayerService {
     final device = _findAudioDevice(normalized, _player);
     _logInfo('[media_kit] Audio output device -> ${device.name}');
     await _player.setAudioDevice(device);
+    final standby = _crossfadeStandbyPlayer;
+    if (standby != null) {
+      await standby.setAudioDevice(_findAudioDevice(normalized, standby));
+    }
   }
 
   @override
@@ -1997,6 +2271,10 @@ class MediaKitPlayerService implements PlayerService {
       'preset=${config.presetName}',
     );
     await _applyAudioFilters(_player);
+    final standby = _crossfadeStandbyPlayer;
+    if (standby != null) {
+      await _applyStandbyEqualizerFilter(standby);
+    }
   }
 
   @override
@@ -2012,17 +2290,21 @@ class MediaKitPlayerService implements PlayerService {
   }
 
   @override
-  Future<void> setPlaybackSpeed(double speed) {
+  Future<void> setPlaybackSpeed(double speed) async {
     final clamped = speed.isFinite ? speed.clamp(0.5, 2.0) : 1.0;
     if ((clamped - _playbackSpeed).abs() < 1e-6) {
-      return Future<void>.value();
+      return;
     }
     if (_playing && !_effectiveBuffering) {
       _anchorPosition(_currentInterpolatedPosition());
     }
     _playbackSpeed = clamped;
     _logInfo('[media_kit] Playback speed -> ${clamped.toStringAsFixed(2)}x');
-    return _player.setRate(clamped);
+    await _player.setRate(clamped);
+    final standby = _crossfadeStandbyPlayer;
+    if (standby != null) {
+      await standby.setRate(clamped);
+    }
   }
 
   @override
@@ -2679,6 +2961,7 @@ class MediaKitPlayerService implements PlayerService {
     _stopPositionInterpTimer();
     _stopVisualizerTimer();
     _webVisualizer.dispose();
+    await _disposeCrossfadeStandbyUnlocked(bumpGen: true);
     _visualizerEnabled = false;
     _equalizerConfig = const EqualizerConfig.flat();
     if (!kIsWeb) {

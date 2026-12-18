@@ -1,12 +1,12 @@
 # Themes & Customization
 
-Kikite pairs **9 themes** (**8 curated multi-tone themes** + an auto-detected **Material You** system dynamic theme) and **6 accent palettes** with dynamic album-art color extraction, full-bleed edge-to-edge backdrops, and desktop window chrome controls.
+Kikite pairs **10 themes** (**8 curated multi-tone themes** + **Material You** & **Material You AMOLED** dynamic themes), an **Auto Light/Dark system theme pair**, and **6 accent palettes** with dynamic album-art color extraction, desktop window transparency, and system tray controls.
 
 ![Kikite Themes: Midnight, Light, Espresso, Sakura and Material You (Dynamic)](./images/themes-editorial.png)
 
 ---
 
-## 9 Themes (8 Curated Multi-Tone + Material You Dynamic)
+## 10 Themes (8 Curated Multi-Tone + Material You Dynamic)
 
 Choose your base surface palette in **Settings → Appearance → Theme**:
 
@@ -21,10 +21,15 @@ Choose your base surface palette in **Settings → Appearance → Theme**:
 | **`Sakura`** | Soft rose-tinted evening aesthetic. |
 | **`Forest`** | Rich evergreen and deep moss palette. |
 | **`Material You`** | Live-reloading dynamic palette auto-detected from your OS, desktop environment, or `matugen` / GTK color tokens. |
+| **`Material You AMOLED`** | True-black `#000000` AMOLED surfaces paired with live Material You / `matugen` / OS accent colors. |
 
 Every curated theme subtly harmonizes its neutral surfaces, borders, and analogous secondary/tertiary tones with your chosen **Accent Color** (`Teal`, `Green`, `Blue`, `Purple`, `Orange`, or `Pink`).
 
 On mobile, Kikite can also update its **dynamic app icon** to match your selected accent color.
+
+### Auto Light/Dark System Theme Pair
+
+Enable **Settings → Appearance → Follow system light/dark** to pair independent **Light mode theme** (`Light` or `Material You`) and **Dark mode theme** (any dark-capable theme, including `Dark`, `AMOLED`, `Midnight`, `Nordic`, `Espresso`, `Sakura`, `Forest`, `Material You`, or `Material You AMOLED`) choices. Kikite automatically switches between your chosen Light and Dark themes whenever your OS appearance changes.
 
 ---
 
@@ -98,7 +103,9 @@ Inside the [Visual Layout Editor](./player-layouts-and-editor.md), each modular 
 
 ---
 
-## Desktop Window Chrome (Custom vs. Native Titlebar)
+## Desktop Window Chrome, Transparency & System Tray
+
+### Custom vs. Native Titlebar
 
 On **Linux, macOS, and Windows**, navigate to **Settings → Appearance → Custom window titlebar (frameless)**:
 
@@ -106,6 +113,15 @@ On **Linux, macOS, and Windows**, navigate to **Settings → Appearance → Cust
 - **Disabled (Native Titlebar):** Uses your operating system or window manager's standard titlebar and window decorations.
 
 > If Kikite prompts you after toggling this setting, restart the app to apply the new window chrome cleanly.
+
+### Desktop Window Transparency
+
+On Linux, macOS, and Windows, enable **Settings → Appearance → Transparent window** to make window surfaces translucent (compatible with any theme and OS compositor blur) and adjust **Window opacity** from **`20%` to `95%`**.
+
+### System Tray & Always-On-Top Mini-Player
+
+- **Minimize to system tray** (**Settings → Appearance**): Keeps Kikite running in the system tray when closing the window, with quick tray menu controls for playback and restoring the window.
+- **Always-On-Top Mini-Player:** Toggle compact Mini-Player mode from the desktop window controls or tray to keep artwork and transport controls floating above other windows.
 
 ---
 

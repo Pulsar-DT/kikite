@@ -36,6 +36,16 @@ import 'modules/volume_slider_module.dart';
 import 'modules/workspace_tile_colors.dart';
 import 'workspace_layout.dart';
 
+class _WorkspaceDraftSnapshot {
+  const _WorkspaceDraftSnapshot({
+    required this.buckets,
+    required this.style,
+  });
+
+  final Map<WorkspaceAspectBucket, WorkspaceBucketLayout> buckets;
+  final WorkspaceStyleConfig style;
+}
+
 /// Player Layout Editor & embedded modular player renderer — aspect-ratio-aware
 /// snapped grid with live Kikite modules and full drag/resize/preset/JSON
 /// customization.
@@ -112,7 +122,7 @@ class _ModularWorkspaceScreenState
   late bool _editMode = widget.initialEditMode && !widget.embeddedInPlayer;
   bool _livePreview = false;
   late WorkspaceAspectBucket? _selectedBucket = widget.initialBucket;
-  WorkspaceStyleConfig _fallbackDraftStyle = const WorkspaceStyleConfig();
+  WorkspaceStyleConfig _draftStyle = const WorkspaceStyleConfig();
 
   // Local draft & undo/redo state for direct layout editing (non-embedded).
   String? _editingPresetId;
@@ -122,10 +132,10 @@ class _ModularWorkspaceScreenState
   Map<WorkspaceAspectBucket, WorkspaceBucketLayout> _draftBuckets =
       <WorkspaceAspectBucket, WorkspaceBucketLayout>{};
   String _savedHash = '';
-  final List<Map<WorkspaceAspectBucket, WorkspaceBucketLayout>> _undoStack =
-      <Map<WorkspaceAspectBucket, WorkspaceBucketLayout>>[];
-  final List<Map<WorkspaceAspectBucket, WorkspaceBucketLayout>> _redoStack =
-      <Map<WorkspaceAspectBucket, WorkspaceBucketLayout>>[];
+  final List<_WorkspaceDraftSnapshot> _undoStack =
+      <_WorkspaceDraftSnapshot>[];
+  final List<_WorkspaceDraftSnapshot> _redoStack =
+      <_WorkspaceDraftSnapshot>[];
   bool _isDirty = false;
 
   // Selection & inspector panel state.
@@ -262,6 +272,7 @@ class _ModularWorkspaceScreenState
             sourceBuckets[b] ??
             WorkspaceBucketLayout.preset(WorkspacePreset.foobarStudio, b),
     };
+    _draftStyle = resolved?.style ?? const WorkspaceStyleConfig();
     _editingPresetId = resolved?.id;
     _editingPresetName =
         resolved?.name ??
@@ -269,12 +280,30 @@ class _ModularWorkspaceScreenState
           activePlayerLayoutId,
           savedPresets: layoutState.savedPresets,
         );
-    _savedHash = layoutBucketsContentHash(_draftBuckets);
+    _savedHash = _currentDraftHash();
     _undoStack.clear();
     _redoStack.clear();
     _isDirty = false;
     _draftInitialized = true;
     _draftLoadedFromDb = layoutState.loaded;
+    _styleNotifier.value = _draftStyle;
+  }
+
+  String _currentDraftHash() =>
+      layoutBucketsContentHash(_draftBuckets, style: _draftStyle);
+
+  void _pushUndoSnapshot() {
+    final snapshot = _WorkspaceDraftSnapshot(
+      buckets: Map<WorkspaceAspectBucket, WorkspaceBucketLayout>.of(
+        _draftBuckets,
+      ),
+      style: _draftStyle,
+    );
+    _undoStack.add(snapshot);
+    if (_undoStack.length > _maxUndoEntries) {
+      _undoStack.removeAt(0);
+    }
+    _redoStack.clear();
   }
 
   WorkspaceBucketLayout _draftLayoutFor(WorkspaceAspectBucket bucket) =>
@@ -315,14 +344,7 @@ class _ModularWorkspaceScreenState
     bool clearSelection = false,
   }) {
     final current = _draftLayoutFor(bucket);
-    final snapshot = Map<WorkspaceAspectBucket, WorkspaceBucketLayout>.of(
-      _draftBuckets,
-    );
-    _undoStack.add(snapshot);
-    if (_undoStack.length > _maxUndoEntries) {
-      _undoStack.removeAt(0);
-    }
-    _redoStack.clear();
+    _pushUndoSnapshot();
 
     final nextMap = Map<WorkspaceAspectBucket, WorkspaceBucketLayout>.of(
       _draftBuckets,
@@ -333,7 +355,7 @@ class _ModularWorkspaceScreenState
 
     setState(() {
       _draftBuckets = nextMap;
-      _isDirty = layoutBucketsContentHash(_draftBuckets) != _savedHash;
+      _isDirty = _currentDraftHash() != _savedHash;
       if (clearSelection) {
         _selectedTileId = null;
         _desktopPanelTab = LayoutEditorPanelTab.modules;
@@ -342,49 +364,56 @@ class _ModularWorkspaceScreenState
         _desktopPanelTab = LayoutEditorPanelTab.inspector;
       }
     });
+    _bucketLayoutNotifier.value = _draftLayoutFor(bucket);
+    _syncSelectedNotifier(bucket);
+  }
+
+  void _applyDraftSnapshot(
+    WorkspaceAspectBucket bucket,
+    _WorkspaceDraftSnapshot target,
+  ) {
+    setState(() {
+      _clearInteraction();
+      _draftBuckets = target.buckets;
+      _draftStyle = target.style;
+      _isDirty = _currentDraftHash() != _savedHash;
+      if (_selectedTileId != null &&
+          !_draftLayoutFor(bucket).tiles.any((t) => t.id == _selectedTileId)) {
+        _selectedTileId = null;
+        _desktopPanelTab = LayoutEditorPanelTab.modules;
+      }
+    });
+    _styleNotifier.value = _draftStyle;
+    _bucketLayoutNotifier.value = _draftLayoutFor(bucket);
     _syncSelectedNotifier(bucket);
   }
 
   void _undo(WorkspaceAspectBucket bucket) {
     if (_undoStack.isEmpty) return;
     AppHaptics.selection();
-    final current = Map<WorkspaceAspectBucket, WorkspaceBucketLayout>.of(
-      _draftBuckets,
+    final current = _WorkspaceDraftSnapshot(
+      buckets: Map<WorkspaceAspectBucket, WorkspaceBucketLayout>.of(
+        _draftBuckets,
+      ),
+      style: _draftStyle,
     );
     final previous = _undoStack.removeLast();
     _redoStack.add(current);
-    setState(() {
-      _clearInteraction();
-      _draftBuckets = previous;
-      _isDirty = layoutBucketsContentHash(_draftBuckets) != _savedHash;
-      if (_selectedTileId != null &&
-          !_draftLayoutFor(bucket).tiles.any((t) => t.id == _selectedTileId)) {
-        _selectedTileId = null;
-        _desktopPanelTab = LayoutEditorPanelTab.modules;
-      }
-    });
-    _syncSelectedNotifier(bucket);
+    _applyDraftSnapshot(bucket, previous);
   }
 
   void _redo(WorkspaceAspectBucket bucket) {
     if (_redoStack.isEmpty) return;
     AppHaptics.selection();
-    final current = Map<WorkspaceAspectBucket, WorkspaceBucketLayout>.of(
-      _draftBuckets,
+    final current = _WorkspaceDraftSnapshot(
+      buckets: Map<WorkspaceAspectBucket, WorkspaceBucketLayout>.of(
+        _draftBuckets,
+      ),
+      style: _draftStyle,
     );
     final next = _redoStack.removeLast();
     _undoStack.add(current);
-    setState(() {
-      _clearInteraction();
-      _draftBuckets = next;
-      _isDirty = layoutBucketsContentHash(_draftBuckets) != _savedHash;
-      if (_selectedTileId != null &&
-          !_draftLayoutFor(bucket).tiles.any((t) => t.id == _selectedTileId)) {
-        _selectedTileId = null;
-        _desktopPanelTab = LayoutEditorPanelTab.modules;
-      }
-    });
-    _syncSelectedNotifier(bucket);
+    _applyDraftSnapshot(bucket, next);
   }
 
   void _addModule(
@@ -601,18 +630,93 @@ class _ModularWorkspaceScreenState
 
   bool _isTextInputFocused() {
     final focus = FocusManager.instance.primaryFocus;
-    return focus?.context?.widget is EditableText;
+    final ctx = focus?.context;
+    if (ctx == null) return false;
+    if (ctx.widget is EditableText) return true;
+    return ctx.findAncestorWidgetOfExactType<EditableText>() != null;
+  }
+
+  void _nudgeSelectedTile(
+    WorkspaceAspectBucket bucket,
+    WorkspaceTile tile,
+    int dCol,
+    int dRow,
+  ) {
+    final layout = _draftLayoutFor(bucket);
+    if (layout.clampedGridScale > 1 && layout.allowOverlap) {
+      final effCols = layout.effectiveCols(bucket);
+      final effRows = layout.effectiveRows(bucket);
+      final snapped = tile.withSnappedNormRect(
+        x: tile.effectiveNormX(bucket) + dCol / effCols,
+        y: tile.effectiveNormY(bucket) + dRow / effRows,
+        w: tile.effectiveNormW(bucket),
+        h: tile.effectiveNormH(bucket),
+        bucket: bucket,
+        gridScale: layout.clampedGridScale,
+      );
+      if (snapped != tile) {
+        final next = layout.tiles
+            .map((t) => t.id == tile.id ? snapped : t)
+            .toList(growable: false);
+        _commitDraftTiles(bucket, next, selectTileId: tile.id);
+      }
+      return;
+    }
+    _updateTileGeometry(
+      bucket,
+      tile.id,
+      col: tile.col + dCol,
+      row: tile.row + dRow,
+    );
+  }
+
+  void _resizeSelectedTile(
+    WorkspaceAspectBucket bucket,
+    WorkspaceTile tile,
+    int dColSpan,
+    int dRowSpan,
+  ) {
+    final layout = _draftLayoutFor(bucket);
+    if (layout.clampedGridScale > 1 && layout.allowOverlap) {
+      final effCols = layout.effectiveCols(bucket);
+      final effRows = layout.effectiveRows(bucket);
+      final snapped = tile.withSnappedNormRect(
+        x: tile.effectiveNormX(bucket),
+        y: tile.effectiveNormY(bucket),
+        w: tile.effectiveNormW(bucket) + dColSpan / effCols,
+        h: tile.effectiveNormH(bucket) + dRowSpan / effRows,
+        bucket: bucket,
+        gridScale: layout.clampedGridScale,
+      );
+      if (snapped != tile) {
+        final next = layout.tiles
+            .map((t) => t.id == tile.id ? snapped : t)
+            .toList(growable: false);
+        _commitDraftTiles(bucket, next, selectTileId: tile.id);
+      }
+      return;
+    }
+    _updateTileGeometry(
+      bucket,
+      tile.id,
+      colSpan: tile.colSpan + dColSpan,
+      rowSpan: tile.rowSpan + dRowSpan,
+    );
   }
 
   Future<bool> _saveInPlace(BuildContext context) async {
     if (_editingPresetId != null) {
       final ok = ref
           .read(workspaceLayoutProvider.notifier)
-          .updateSavedPreset(_editingPresetId!, buckets: _draftBuckets);
+          .updateSavedPreset(
+            _editingPresetId!,
+            buckets: _draftBuckets,
+            style: _draftStyle,
+          );
       if (ok) {
         AppHaptics.selection();
         setState(() {
-          _savedHash = layoutBucketsContentHash(_draftBuckets);
+          _savedHash = _currentDraftHash();
           _isDirty = false;
         });
         if (context.mounted) {
@@ -627,128 +731,40 @@ class _ModularWorkspaceScreenState
   }
 
   Future<bool> _showSaveAsDialog(BuildContext context) async {
-    final controller = TextEditingController(
-      text: _editingPresetName.isEmpty ? 'My Layout' : '$_editingPresetName Copy',
-    );
-    var isSubLayout = isSubLayoutName(_editingPresetName);
-    String? errorText;
-    SavedPlayerLayoutPreset? created;
-
-    await showDialog<void>(
+    final result = await showDialog<({String name, bool isSubLayout})>(
       context: context,
-      builder: (ctx) => StatefulBuilder(
-        builder: (ctx, setDialogState) {
-          final c = ctx.colors;
-          void submit() {
-            final name = controller.text.trim();
-            if (name.isEmpty) {
-              setDialogState(() => errorText = 'Enter a layout name.');
-              return;
-            }
-            final activeStyle = _editingPresetId != null
-                ? (ref
-                          .read(workspaceLayoutProvider)
-                          .savedPresetById(_editingPresetId)
-                          ?.style ??
-                      const WorkspaceStyleConfig())
-                : _fallbackDraftStyle;
-            created = ref
-                .read(workspaceLayoutProvider.notifier)
-                .createLayoutPreset(
-                  name: name,
-                  buckets: _draftBuckets,
-                  style: activeStyle,
-                  isSubLayout: isSubLayout,
-                );
-            Navigator.of(ctx).pop();
-          }
-
-          return AlertDialog(
-            backgroundColor: c.elevated,
-            title: Row(
-              children: [
-                Icon(LucideIcons.bookmarkPlus, size: 18, color: c.accent),
-                const SizedBox(width: 8),
-                const Text('Save Layout As', style: TextStyle(fontSize: 16)),
-              ],
-            ),
-            content: SizedBox(
-              width: 380,
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  Text(
-                    'Create a new saved layout from this draft without changing the original.',
-                    style: TextStyle(fontSize: 12, color: c.dim),
-                  ),
-                  const SizedBox(height: 12),
-                  TextField(
-                    controller: controller,
-                    autofocus: true,
-                    decoration: InputDecoration(
-                      labelText: 'Layout name',
-                      hintText: isSubLayout
-                          ? 'e.g. _Lyrics Drawer'
-                          : 'e.g. Desk Studio',
-                      filled: true,
-                      fillColor: c.bg,
-                      border: OutlineInputBorder(
-                        borderSide: BorderSide(color: c.line),
-                      ),
-                      errorText: errorText,
-                    ),
-                    onSubmitted: (_) => submit(),
-                  ),
-                  const SizedBox(height: 10),
-                  SwitchListTile(
-                    contentPadding: EdgeInsets.zero,
-                    dense: true,
-                    title: const Text(
-                      'Sub-layout (_)',
-                      style: TextStyle(fontSize: 13),
-                    ),
-                    subtitle: Text(
-                      'Prefix with "_" to group as a helper layout for Layout Buttons',
-                      style: TextStyle(fontSize: 11, color: c.dim),
-                    ),
-                    value: isSubLayout,
-                    onChanged: (v) => setDialogState(() => isSubLayout = v),
-                  ),
-                ],
-              ),
-            ),
-            actions: [
-              TextButton(
-                onPressed: () => Navigator.of(ctx).pop(),
-                child: const Text('Cancel'),
-              ),
-              FilledButton(
-                onPressed: submit,
-                child: const Text('Save As'),
-              ),
-            ],
-          );
-        },
+      builder: (_) => _SaveLayoutAsDialog(
+        initialName: _editingPresetName.isEmpty
+            ? 'My Layout'
+            : '$_editingPresetName Copy',
+        initialIsSubLayout: isSubLayoutName(_editingPresetName),
       ),
     );
-    controller.dispose();
+    if (result == null) return false;
 
-    if (created != null) {
+    final created = ref
+        .read(workspaceLayoutProvider.notifier)
+        .createLayoutPreset(
+          name: result.name,
+          buckets: _draftBuckets,
+          style: _draftStyle,
+          isSubLayout: result.isSubLayout,
+        );
+
+    if (mounted) {
       setState(() {
-        _editingPresetId = created!.id;
-        _editingPresetName = created!.name;
-        _savedHash = layoutBucketsContentHash(_draftBuckets);
+        _editingPresetId = created.id;
+        _editingPresetName = created.name;
+        _savedHash = _currentDraftHash();
         _isDirty = false;
       });
       if (context.mounted) {
         ScaffoldMessenger.maybeOf(context)?.showSnackBar(
-          SnackBar(content: Text('Saved "${created!.name}"')),
+          SnackBar(content: Text('Saved "${created.name}"')),
         );
       }
-      return true;
     }
-    return false;
+    return true;
   }
 
   Future<void> _switchEditingPreset(
@@ -774,11 +790,13 @@ class _ModularWorkspaceScreenState
       _draftBuckets = Map<WorkspaceAspectBucket, WorkspaceBucketLayout>.of(
         target.layoutsByBucket,
       );
-      _savedHash = layoutBucketsContentHash(_draftBuckets);
+      _draftStyle = target.style;
+      _savedHash = _currentDraftHash();
       _undoStack.clear();
       _redoStack.clear();
       _isDirty = false;
     });
+    _styleNotifier.value = _draftStyle;
     _selectedTileNotifier.value = null;
   }
 
@@ -842,6 +860,7 @@ class _ModularWorkspaceScreenState
       savedPresetId: _editingPresetId,
       exportName: _editingPresetName,
       draftBuckets: _draftBuckets,
+      draftStyle: _draftStyle,
     );
     if (imported != null && context.mounted) {
       setState(() {
@@ -852,24 +871,42 @@ class _ModularWorkspaceScreenState
         _draftBuckets = Map<WorkspaceAspectBucket, WorkspaceBucketLayout>.of(
           imported.layoutsByBucket,
         );
-        _savedHash = layoutBucketsContentHash(_draftBuckets);
+        _draftStyle = imported.style;
+        _savedHash = _currentDraftHash();
         _undoStack.clear();
         _redoStack.clear();
         _isDirty = false;
       });
+      _styleNotifier.value = _draftStyle;
       _selectedTileNotifier.value = null;
     }
   }
 
   void _updatePresetStyle(WorkspaceStyleConfig nextStyle) {
-    if (_editingPresetId != null) {
-      ref
-          .read(workspaceLayoutProvider.notifier)
-          .updateSavedPresetStyle(_editingPresetId!, nextStyle);
-    } else {
-      setState(() => _fallbackDraftStyle = nextStyle);
-    }
+    if (nextStyle == _draftStyle) return;
+    _pushUndoSnapshot();
+    setState(() {
+      _draftStyle = nextStyle;
+      _isDirty = _currentDraftHash() != _savedHash;
+    });
     _styleNotifier.value = nextStyle;
+  }
+
+  void _commitDraftBucketLayout(
+    WorkspaceAspectBucket bucket,
+    WorkspaceBucketLayout updated,
+  ) {
+    final current = _draftLayoutFor(bucket);
+    if (updated == current) return;
+    _pushUndoSnapshot();
+    final nextMap = Map<WorkspaceAspectBucket, WorkspaceBucketLayout>.of(
+      _draftBuckets,
+    )..[bucket] = updated;
+    setState(() {
+      _draftBuckets = nextMap;
+      _isDirty = _currentDraftHash() != _savedHash;
+    });
+    _bucketLayoutNotifier.value = updated;
   }
 
   void _updateBucketAspectRatio(
@@ -885,28 +922,7 @@ class _ModularWorkspaceScreenState
             customAspectHeight: height.clamp(1, 64),
           )
         : current.copyWith(clearCustomAspect: true);
-    final nextMap = Map<WorkspaceAspectBucket, WorkspaceBucketLayout>.of(
-      _draftBuckets,
-    )..[bucket] = updated;
-    final wasDirty = _isDirty;
-    setState(() {
-      _draftBuckets = nextMap;
-      if (!wasDirty) {
-        _savedHash = layoutBucketsContentHash(_draftBuckets);
-        _isDirty = false;
-      } else {
-        _isDirty = layoutBucketsContentHash(_draftBuckets) != _savedHash;
-      }
-    });
-    _bucketLayoutNotifier.value = updated;
-    ref
-        .read(workspaceLayoutProvider.notifier)
-        .updateBucketAspectRatio(
-          bucket,
-          width,
-          height,
-          presetId: _editingPresetId,
-        );
+    _commitDraftBucketLayout(bucket, updated);
   }
 
   void _updateBucketAllowOverlap(
@@ -915,50 +931,14 @@ class _ModularWorkspaceScreenState
   ) {
     final current = _draftLayoutFor(bucket);
     final updated = current.copyWith(allowOverlap: allowOverlap);
-    final nextMap = Map<WorkspaceAspectBucket, WorkspaceBucketLayout>.of(
-      _draftBuckets,
-    )..[bucket] = updated;
-    final wasDirty = _isDirty;
-    setState(() {
-      _draftBuckets = nextMap;
-      if (!wasDirty) {
-        _savedHash = layoutBucketsContentHash(_draftBuckets);
-        _isDirty = false;
-      } else {
-        _isDirty = layoutBucketsContentHash(_draftBuckets) != _savedHash;
-      }
-    });
-    _bucketLayoutNotifier.value = updated;
-    ref
-        .read(workspaceLayoutProvider.notifier)
-        .updateBucketAllowOverlap(
-          bucket,
-          allowOverlap,
-          presetId: _editingPresetId,
-        );
+    _commitDraftBucketLayout(bucket, updated);
   }
 
   void _updateBucketGridScale(WorkspaceAspectBucket bucket, int gridScale) {
     final safeScale = gridScale.clamp(1, 4);
     final current = _draftLayoutFor(bucket);
     final updated = current.withGridScale(safeScale);
-    final nextMap = Map<WorkspaceAspectBucket, WorkspaceBucketLayout>.of(
-      _draftBuckets,
-    )..[bucket] = updated;
-    final wasDirty = _isDirty;
-    setState(() {
-      _draftBuckets = nextMap;
-      if (!wasDirty) {
-        _savedHash = layoutBucketsContentHash(_draftBuckets);
-        _isDirty = false;
-      } else {
-        _isDirty = layoutBucketsContentHash(_draftBuckets) != _savedHash;
-      }
-    });
-    _bucketLayoutNotifier.value = updated;
-    ref
-        .read(workspaceLayoutProvider.notifier)
-        .updateBucketGridScale(bucket, safeScale, presetId: _editingPresetId);
+    _commitDraftBucketLayout(bucket, updated);
   }
 
   Color _resolveTileBackground(
@@ -1116,10 +1096,7 @@ class _ModularWorkspaceScreenState
 
     _syncDraftFromState(layoutState, activePlayerLayoutId);
 
-    final activeStyle = _editingPresetId != null
-        ? (layoutState.savedPresetById(_editingPresetId)?.style ??
-              const WorkspaceStyleConfig())
-        : _fallbackDraftStyle;
+    final activeStyle = _draftStyle;
     final resolvedTheme = resolveWorkspaceTheme(
       base: c,
       style: activeStyle,
@@ -1548,6 +1525,98 @@ class _ModularWorkspaceScreenState
             },
             const SingleActivator(LogicalKeyboardKey.keyY, control: true): () {
               if (!_isTextInputFocused()) _redo(bucket);
+            },
+            const SingleActivator(LogicalKeyboardKey.keyS, control: true): () {
+              if (!_isTextInputFocused() && _editMode) {
+                unawaited(_saveInPlace(context));
+              }
+            },
+            const SingleActivator(LogicalKeyboardKey.keyS, meta: true): () {
+              if (!_isTextInputFocused() && _editMode) {
+                unawaited(_saveInPlace(context));
+              }
+            },
+            const SingleActivator(LogicalKeyboardKey.keyD, control: true): () {
+              if (!_isTextInputFocused() &&
+                  isEditingCanvas &&
+                  selectedTile != null) {
+                _duplicateTile(context, bucket, selectedTile);
+              }
+            },
+            const SingleActivator(LogicalKeyboardKey.keyD, meta: true): () {
+              if (!_isTextInputFocused() &&
+                  isEditingCanvas &&
+                  selectedTile != null) {
+                _duplicateTile(context, bucket, selectedTile);
+              }
+            },
+            const SingleActivator(LogicalKeyboardKey.arrowLeft): () {
+              if (!_isTextInputFocused() &&
+                  isEditingCanvas &&
+                  selectedTile != null) {
+                _nudgeSelectedTile(bucket, selectedTile, -1, 0);
+              }
+            },
+            const SingleActivator(LogicalKeyboardKey.arrowRight): () {
+              if (!_isTextInputFocused() &&
+                  isEditingCanvas &&
+                  selectedTile != null) {
+                _nudgeSelectedTile(bucket, selectedTile, 1, 0);
+              }
+            },
+            const SingleActivator(LogicalKeyboardKey.arrowUp): () {
+              if (!_isTextInputFocused() &&
+                  isEditingCanvas &&
+                  selectedTile != null) {
+                _nudgeSelectedTile(bucket, selectedTile, 0, -1);
+              }
+            },
+            const SingleActivator(LogicalKeyboardKey.arrowDown): () {
+              if (!_isTextInputFocused() &&
+                  isEditingCanvas &&
+                  selectedTile != null) {
+                _nudgeSelectedTile(bucket, selectedTile, 0, 1);
+              }
+            },
+            const SingleActivator(
+              LogicalKeyboardKey.arrowLeft,
+              shift: true,
+            ): () {
+              if (!_isTextInputFocused() &&
+                  isEditingCanvas &&
+                  selectedTile != null) {
+                _resizeSelectedTile(bucket, selectedTile, -1, 0);
+              }
+            },
+            const SingleActivator(
+              LogicalKeyboardKey.arrowRight,
+              shift: true,
+            ): () {
+              if (!_isTextInputFocused() &&
+                  isEditingCanvas &&
+                  selectedTile != null) {
+                _resizeSelectedTile(bucket, selectedTile, 1, 0);
+              }
+            },
+            const SingleActivator(
+              LogicalKeyboardKey.arrowUp,
+              shift: true,
+            ): () {
+              if (!_isTextInputFocused() &&
+                  isEditingCanvas &&
+                  selectedTile != null) {
+                _resizeSelectedTile(bucket, selectedTile, 0, -1);
+              }
+            },
+            const SingleActivator(
+              LogicalKeyboardKey.arrowDown,
+              shift: true,
+            ): () {
+              if (!_isTextInputFocused() &&
+                  isEditingCanvas &&
+                  selectedTile != null) {
+                _resizeSelectedTile(bucket, selectedTile, 0, 1);
+              }
             },
             const SingleActivator(LogicalKeyboardKey.delete): () {
               if (!_isTextInputFocused() &&
@@ -5914,6 +5983,7 @@ Future<SavedPlayerLayoutPreset?> showImportExportPlayerLayoutDialog(
   String? savedPresetId,
   String? exportName,
   Map<WorkspaceAspectBucket, WorkspaceBucketLayout>? draftBuckets,
+  WorkspaceStyleConfig? draftStyle,
 }) async {
   final layoutState = ref.read(workspaceLayoutProvider);
   final notifier = ref.read(workspaceLayoutProvider.notifier);
@@ -5932,6 +6002,7 @@ Future<SavedPlayerLayoutPreset?> showImportExportPlayerLayoutDialog(
     exportedBase64 = encodePlayerLayoutPresetBase64(
       name: effectiveName,
       layoutsByBucket: draftBuckets,
+      style: draftStyle ?? const WorkspaceStyleConfig(),
       rootPresetId: effectiveSavedId,
       allSavedPresets: layoutState.savedPresets,
     );
@@ -6381,6 +6452,113 @@ class _UpNextNearEndGate extends ConsumerWidget {
         curve: Curves.easeOutCubic,
         child: child,
       ),
+    );
+  }
+}
+
+class _SaveLayoutAsDialog extends StatefulWidget {
+  const _SaveLayoutAsDialog({
+    required this.initialName,
+    required this.initialIsSubLayout,
+  });
+
+  final String initialName;
+  final bool initialIsSubLayout;
+
+  @override
+  State<_SaveLayoutAsDialog> createState() => _SaveLayoutAsDialogState();
+}
+
+class _SaveLayoutAsDialogState extends State<_SaveLayoutAsDialog> {
+  late final TextEditingController _controller = TextEditingController(
+    text: widget.initialName,
+  );
+  late bool _isSubLayout = widget.initialIsSubLayout;
+  String? _errorText;
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  void _submit() {
+    final name = _controller.text.trim();
+    if (name.isEmpty) {
+      setState(() => _errorText = 'Enter a layout name.');
+      return;
+    }
+    Navigator.of(context).pop((name: name, isSubLayout: _isSubLayout));
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.colors;
+    return AlertDialog(
+      backgroundColor: c.elevated,
+      title: Row(
+        children: [
+          Icon(LucideIcons.bookmarkPlus, size: 18, color: c.accent),
+          const SizedBox(width: 8),
+          const Text('Save Layout As', style: TextStyle(fontSize: 16)),
+        ],
+      ),
+      content: SizedBox(
+        width: 380,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Text(
+              'Create a new saved layout from this draft without changing the original.',
+              style: TextStyle(fontSize: 12, color: c.dim),
+            ),
+            const SizedBox(height: 12),
+            TextField(
+              controller: _controller,
+              autofocus: true,
+              decoration: InputDecoration(
+                labelText: 'Layout name',
+                hintText: _isSubLayout
+                    ? 'e.g. _Lyrics Drawer'
+                    : 'e.g. Desk Studio',
+                filled: true,
+                fillColor: c.bg,
+                border: OutlineInputBorder(
+                  borderSide: BorderSide(color: c.line),
+                ),
+                errorText: _errorText,
+              ),
+              onSubmitted: (_) => _submit(),
+            ),
+            const SizedBox(height: 10),
+            SwitchListTile(
+              contentPadding: EdgeInsets.zero,
+              dense: true,
+              title: const Text(
+                'Sub-layout (_)',
+                style: TextStyle(fontSize: 13),
+              ),
+              subtitle: Text(
+                'Prefix with "_" to group as a helper layout for Layout Buttons',
+                style: TextStyle(fontSize: 11, color: c.dim),
+              ),
+              value: _isSubLayout,
+              onChanged: (v) => setState(() => _isSubLayout = v),
+            ),
+          ],
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.of(context).pop(),
+          child: const Text('Cancel'),
+        ),
+        FilledButton(
+          onPressed: _submit,
+          child: const Text('Save As'),
+        ),
+      ],
     );
   }
 }

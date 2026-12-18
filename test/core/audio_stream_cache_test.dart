@@ -437,6 +437,122 @@ void main() {
       expect(await cache.entryCount(), 0);
       await cache.clear();
     });
+
+    test('contentLength mismatch deletes .part file and fails cleanly without caching truncated stream', () async {
+      final cacheKey = AudioStreamCache.computeCacheKey(
+        serverId: 'srv-1',
+        trackId: 'tr-trunc',
+        format: 'flac',
+        maxBitRate: 0,
+      );
+      final client = MockClient.streaming((request, _) async {
+        // Declare 1024 bytes but only deliver 64 bytes -> truncated stream.
+        return http.StreamedResponse(
+          Stream<List<int>>.value(List<int>.filled(64, 0x2A)),
+          200,
+          contentLength: 1024,
+        );
+      });
+
+      final cache = AudioStreamCache(
+        maxBytes: 1024 * 1024,
+        overrideDir: tempDir,
+        client: client,
+      );
+      addTearDown(cache.dispose);
+      await cache.warmUp();
+
+      final result = await cache.prefetch(
+        cacheKey,
+        Uri.parse('https://music.example.com/rest/stream.view?id=tr-trunc'),
+        fileExtension: 'flac',
+      );
+      expect(result, isNull);
+      expect(cache.getCachedPathSync(cacheKey), isNull);
+      expect(await File(p.join(tempDir.path, '$cacheKey.flac')).exists(), isFalse);
+      expect(await File(p.join(tempDir.path, '$cacheKey.flac.part')).exists(), isFalse);
+      expect(await cache.entryCount(), 0);
+    });
+
+    test('per-chunk stream timeout cleans .part file and clears in-flight entry so subsequent prefetch retries', () async {
+      var attempt = 0;
+      final cacheKey = AudioStreamCache.computeCacheKey(
+        serverId: 'srv-1',
+        trackId: 'tr-stall',
+        format: 'opus',
+        maxBitRate: 192,
+      );
+      final client = MockClient.streaming((request, _) async {
+        attempt++;
+        if (attempt == 1) {
+          final ctrl = StreamController<List<int>>();
+          addTearDown(ctrl.close);
+          ctrl.add(const [1, 2, 3, 4]);
+          // Intentionally never close or emit more chunks -> triggers chunkTimeout.
+          return http.StreamedResponse(ctrl.stream, 200);
+        }
+        const okBytes = [9, 8, 7, 6, 5];
+        return http.StreamedResponse(
+          Stream<List<int>>.value(okBytes),
+          200,
+          contentLength: okBytes.length,
+        );
+      });
+
+      final cache = AudioStreamCache(
+        maxBytes: 1024 * 1024,
+        overrideDir: tempDir,
+        client: client,
+        chunkTimeout: const Duration(milliseconds: 60),
+      );
+      addTearDown(cache.dispose);
+      await cache.warmUp();
+
+      final first = await cache.prefetch(
+        cacheKey,
+        Uri.parse('https://music.example.com/rest/stream.view?id=tr-stall'),
+        fileExtension: 'opus',
+      );
+      expect(first, isNull);
+      expect(await File(p.join(tempDir.path, '$cacheKey.opus.part')).exists(), isFalse);
+
+      // Not stuck in _inFlight -> retry succeeds.
+      final second = await cache.prefetch(
+        cacheKey,
+        Uri.parse('https://music.example.com/rest/stream.view?id=tr-stall'),
+        fileExtension: 'opus',
+      );
+      expect(attempt, 2);
+      expect(second, isNotNull);
+      expect(await File(second!).readAsBytes(), [9, 8, 7, 6, 5]);
+    });
+
+    test('getCachedPathSync evicts stale entry when backing file was deleted externally', () async {
+      final cacheKey = AudioStreamCache.computeCacheKey(
+        serverId: 'srv-1',
+        trackId: 'tr-evict',
+        format: 'mp3',
+        maxBitRate: 320,
+      );
+      final cachedFile = File(p.join(tempDir.path, '$cacheKey.mp3'));
+      await cachedFile.writeAsBytes(Uint8List.fromList(List<int>.filled(128, 3)));
+
+      final cache = AudioStreamCache(
+        maxBytes: 1024 * 1024,
+        overrideDir: tempDir,
+        client: MockClient((_) async => http.Response('unexpected', 500)),
+      );
+      addTearDown(cache.dispose);
+      await cache.warmUp();
+
+      expect(cache.getCachedPathSync(cacheKey), cachedFile.path);
+      expect(await cache.entryCount(), 1);
+
+      await cachedFile.delete();
+      expect(cache.getCachedPathSync(cacheKey), isNull);
+      expect(await cache.entryCount(), 0);
+      expect(await cache.currentSizeBytes(), 0);
+    });
   });
 
   group('CoverDiskCache cross-bucket concurrent dedup', () {

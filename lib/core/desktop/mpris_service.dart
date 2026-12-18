@@ -64,6 +64,7 @@ class MprisPlayerSnapshot {
     this.position = Duration.zero,
     this.duration = Duration.zero,
     this.volume = 1.0,
+    this.playbackSpeed = 1.0,
     this.shuffled = false,
     this.repeatMode = RepeatMode.off,
     this.artUrl,
@@ -74,6 +75,7 @@ class MprisPlayerSnapshot {
   final Duration position;
   final Duration duration;
   final double volume;
+  final double playbackSpeed;
   final bool shuffled;
   final RepeatMode repeatMode;
   final String? artUrl;
@@ -105,6 +107,7 @@ class MprisCommandHandlers {
     required this.onSetVolume,
     required this.onSetShuffle,
     required this.onSetLoopStatus,
+    this.onSetRate,
     this.onRaise,
     this.onQuit,
     this.onOpenUri,
@@ -121,6 +124,7 @@ class MprisCommandHandlers {
   final Future<void> Function(double volume01) onSetVolume;
   final Future<void> Function(bool shuffled) onSetShuffle;
   final Future<void> Function(RepeatMode mode) onSetLoopStatus;
+  final Future<void> Function(double rate)? onSetRate;
   final Future<void> Function()? onRaise;
   final Future<void> Function()? onQuit;
   final Future<void> Function(String uri)? onOpenUri;
@@ -296,6 +300,15 @@ class LinuxMprisService implements DesktopMediaControls {
     }
     if ((prev.volume - next.volume).abs() > 0.005) {
       changed['Volume'] = DBusDouble(next.volume.clamp(0.0, 1.0));
+    }
+    final prevRate = prev.playbackSpeed.isFinite
+        ? prev.playbackSpeed.clamp(0.5, 2.0).toDouble()
+        : 1.0;
+    final nextRate = next.playbackSpeed.isFinite
+        ? next.playbackSpeed.clamp(0.5, 2.0).toDouble()
+        : 1.0;
+    if ((prevRate - nextRate).abs() > 0.005) {
+      changed['Rate'] = DBusDouble(nextRate);
     }
     if (prev.track?.id != next.track?.id ||
         prevArtUrl != nextArtUrl ||
@@ -556,7 +569,12 @@ class LinuxMprisService implements DesktopMediaControls {
   int _effectivePositionUs() {
     var baseUs = _snapshot.position.inMicroseconds;
     if (_snapshot.playing) {
-      baseUs += DateTime.now().difference(_positionAnchorTime).inMicroseconds;
+      final elapsedUs =
+          DateTime.now().difference(_positionAnchorTime).inMicroseconds;
+      final rate = _snapshot.playbackSpeed.isFinite
+          ? _snapshot.playbackSpeed.clamp(0.5, 2.0)
+          : 1.0;
+      baseUs += (elapsedUs * rate).round();
     }
     final maxUs = _snapshot.duration.inMicroseconds;
     if (maxUs > 0 && baseUs > maxUs) return maxUs;
@@ -721,18 +739,21 @@ class _MprisDBusObject extends DBusObject {
 
   Map<String, DBusValue> _playerProperties() {
     final s = _service._snapshot;
+    final rate = s.playbackSpeed.isFinite
+        ? s.playbackSpeed.clamp(0.5, 2.0).toDouble()
+        : 1.0;
     return {
       'PlaybackStatus': DBusString(s.playbackStatus),
       'LoopStatus': DBusString(s.loopStatus),
-      'Rate': const DBusDouble(1.0),
+      'Rate': DBusDouble(rate),
       'Shuffle': DBusBoolean(s.shuffled),
       'Metadata': DBusDict.stringVariant(
         buildMprisMetadata(s, resolvedArtUrl: _service._effectiveArtUrl),
       ),
       'Volume': DBusDouble(s.volume.clamp(0.0, 1.0)),
       'Position': DBusInt64(_service._effectivePositionUs()),
-      'MinimumRate': const DBusDouble(1.0),
-      'MaximumRate': const DBusDouble(1.0),
+      'MinimumRate': const DBusDouble(0.5),
+      'MaximumRate': const DBusDouble(2.0),
       'CanGoNext': const DBusBoolean(true),
       'CanGoPrevious': const DBusBoolean(true),
       'CanPlay': DBusBoolean(s.track != null),
@@ -802,6 +823,12 @@ class _MprisDBusObject extends DBusObject {
         await _service.handlers.onSetLoopStatus(mode);
         return DBusMethodSuccessResponse();
       case 'Rate':
+        if (value is! DBusDouble || !value.value.isFinite) {
+          return DBusMethodErrorResponse.invalidArgs();
+        }
+        await _service.handlers.onSetRate?.call(
+          value.value.clamp(0.5, 2.0).toDouble(),
+        );
         return DBusMethodSuccessResponse();
       default:
         return DBusMethodErrorResponse.propertyReadOnly();

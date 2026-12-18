@@ -79,6 +79,21 @@ struct _MyApplication {
   FlMethodChannel* deeplink_channel;
   gboolean is_frameless;
   gboolean is_transparent;
+  gboolean is_always_on_top;
+  gboolean is_mini_player;
+  gboolean has_saved_mini_bounds;
+  gboolean saved_mini_maximized;
+  gboolean saved_mini_always_on_top;
+  gint saved_mini_x;
+  gint saved_mini_y;
+  gint saved_mini_width;
+  gint saved_mini_height;
+  gboolean minimize_to_tray;
+  gboolean quitting;
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wdeprecated-declarations"
+  GtkStatusIcon* tray_icon;
+#pragma GCC diagnostic pop
   guint32 last_button_press_time;
   gint last_button_press_root_x;
   gint last_button_press_root_y;
@@ -256,6 +271,157 @@ static gboolean window_state_event_cb(GtkWidget* widget,
   return FALSE;
 }
 
+static void destroy_tray_icon(MyApplication* self) {
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wdeprecated-declarations"
+  if (self->tray_icon != nullptr) {
+    gtk_status_icon_set_visible(self->tray_icon, FALSE);
+    g_clear_object(&self->tray_icon);
+  }
+#pragma GCC diagnostic pop
+}
+
+static void toggle_window_visibility(MyApplication* self) {
+  if (self->main_window == nullptr) {
+    return;
+  }
+  if (gtk_widget_get_visible(GTK_WIDGET(self->main_window))) {
+    gtk_widget_hide(GTK_WIDGET(self->main_window));
+  } else {
+    gtk_widget_show(GTK_WIDGET(self->main_window));
+    gtk_window_present(self->main_window);
+    if (self->view != nullptr) {
+      gtk_widget_queue_draw(GTK_WIDGET(self->view));
+    }
+  }
+}
+
+static void invoke_tray_command(MyApplication* self, const gchar* command) {
+  if (self->window_channel == nullptr) {
+    return;
+  }
+  g_autoptr(FlValue) arg = fl_value_new_string(command);
+  fl_method_channel_invoke_method(self->window_channel, "onTrayCommand", arg,
+                                  nullptr, nullptr, nullptr);
+}
+
+static void tray_menu_toggle_cb(GtkMenuItem* item, gpointer user_data) {
+  toggle_window_visibility(MY_APPLICATION(user_data));
+}
+
+static void tray_menu_play_pause_cb(GtkMenuItem* item, gpointer user_data) {
+  invoke_tray_command(MY_APPLICATION(user_data), "playPause");
+}
+
+static void tray_menu_next_cb(GtkMenuItem* item, gpointer user_data) {
+  invoke_tray_command(MY_APPLICATION(user_data), "next");
+}
+
+static void tray_menu_quit_cb(GtkMenuItem* item, gpointer user_data) {
+  MyApplication* self = MY_APPLICATION(user_data);
+  self->quitting = TRUE;
+  destroy_tray_icon(self);
+  if (self->window_channel != nullptr) {
+    invoke_tray_command(self, "quit");
+  } else {
+    g_application_quit(G_APPLICATION(self));
+  }
+}
+
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wdeprecated-declarations"
+static void tray_icon_activate_cb(GtkStatusIcon* status_icon,
+                                  gpointer user_data) {
+  toggle_window_visibility(MY_APPLICATION(user_data));
+}
+
+static void tray_icon_popup_menu_cb(GtkStatusIcon* status_icon,
+                                    guint button,
+                                    guint activate_time,
+                                    gpointer user_data) {
+  MyApplication* self = MY_APPLICATION(user_data);
+  GtkWidget* menu = gtk_menu_new();
+
+  const gboolean visible =
+      self->main_window != nullptr &&
+      gtk_widget_get_visible(GTK_WIDGET(self->main_window));
+  GtkWidget* toggle_item =
+      gtk_menu_item_new_with_label(visible ? "Hide Kikite" : "Show Kikite");
+  g_signal_connect(toggle_item, "activate", G_CALLBACK(tray_menu_toggle_cb),
+                   self);
+  gtk_menu_shell_append(GTK_MENU_SHELL(menu), toggle_item);
+
+  gtk_menu_shell_append(GTK_MENU_SHELL(menu), gtk_separator_menu_item_new());
+
+  GtkWidget* play_pause_item = gtk_menu_item_new_with_label("Play / Pause");
+  g_signal_connect(play_pause_item, "activate",
+                   G_CALLBACK(tray_menu_play_pause_cb), self);
+  gtk_menu_shell_append(GTK_MENU_SHELL(menu), play_pause_item);
+
+  GtkWidget* next_item = gtk_menu_item_new_with_label("Next Track");
+  g_signal_connect(next_item, "activate", G_CALLBACK(tray_menu_next_cb), self);
+  gtk_menu_shell_append(GTK_MENU_SHELL(menu), next_item);
+
+  gtk_menu_shell_append(GTK_MENU_SHELL(menu), gtk_separator_menu_item_new());
+
+  GtkWidget* quit_item = gtk_menu_item_new_with_label("Quit");
+  g_signal_connect(quit_item, "activate", G_CALLBACK(tray_menu_quit_cb), self);
+  gtk_menu_shell_append(GTK_MENU_SHELL(menu), quit_item);
+
+  gtk_widget_show_all(menu);
+  g_signal_connect(menu, "selection-done", G_CALLBACK(gtk_widget_destroy),
+                   nullptr);
+  gtk_menu_popup(GTK_MENU(menu), nullptr, nullptr,
+                 gtk_status_icon_position_menu, status_icon, button,
+                 activate_time);
+}
+
+static void ensure_tray_icon(MyApplication* self) {
+  if (self->tray_icon != nullptr) {
+    gtk_status_icon_set_visible(self->tray_icon, TRUE);
+    return;
+  }
+
+  GtkStatusIcon* icon = nullptr;
+  g_autofree gchar* exe_path = g_file_read_link("/proc/self/exe", nullptr);
+  if (exe_path != nullptr) {
+    g_autofree gchar* exe_dir = g_path_get_dirname(exe_path);
+    g_autofree gchar* icon_path = g_build_filename(
+        exe_dir, "data", "flutter_assets", "assets", "icons", "kikite.png",
+        nullptr);
+    if (g_file_test(icon_path, G_FILE_TEST_EXISTS)) {
+      icon = gtk_status_icon_new_from_file(icon_path);
+    }
+  }
+  if (icon == nullptr) {
+    GtkIconTheme* theme = gtk_icon_theme_get_default();
+    if (theme != nullptr && gtk_icon_theme_has_icon(theme, "kikite")) {
+      icon = gtk_status_icon_new_from_icon_name("kikite");
+    } else {
+      icon = gtk_status_icon_new_from_icon_name("audio-x-generic");
+    }
+  }
+
+  self->tray_icon = icon;
+  gtk_status_icon_set_tooltip_text(icon, "Kikite");
+  gtk_status_icon_set_visible(icon, TRUE);
+  g_signal_connect(icon, "activate", G_CALLBACK(tray_icon_activate_cb), self);
+  g_signal_connect(icon, "popup-menu", G_CALLBACK(tray_icon_popup_menu_cb),
+                   self);
+}
+#pragma GCC diagnostic pop
+
+static gboolean window_delete_event_cb(GtkWidget* widget,
+                                       GdkEvent* event,
+                                       gpointer user_data) {
+  MyApplication* self = MY_APPLICATION(user_data);
+  if (self->minimize_to_tray && !self->quitting) {
+    gtk_widget_hide(widget);
+    return TRUE;
+  }
+  return FALSE;
+}
+
 static void window_destroy_cb(GtkWidget* widget, gpointer user_data) {
   MyApplication* self = MY_APPLICATION(user_data);
   if (GTK_WIDGET(self->main_window) == widget) {
@@ -390,7 +556,11 @@ static void window_method_call_cb(FlMethodChannel* channel,
     response = FL_METHOD_RESPONSE(
         fl_method_success_response_new(fl_value_new_bool(TRUE)));
   } else if (strcmp(method, "raise") == 0) {
+    gtk_widget_show(GTK_WIDGET(self->main_window));
     gtk_window_present(GTK_WINDOW(self->main_window));
+    if (self->view != nullptr) {
+      gtk_widget_queue_draw(GTK_WIDGET(self->view));
+    }
     response = FL_METHOD_RESPONSE(
         fl_method_success_response_new(fl_value_new_bool(TRUE)));
   } else if (strcmp(method, "minimize") == 0) {
@@ -418,6 +588,84 @@ static void window_method_call_cb(FlMethodChannel* channel,
         fl_method_success_response_new(fl_value_new_bool(is_max)));
   } else if (strcmp(method, "close") == 0) {
     gtk_window_close(self->main_window);
+    response = FL_METHOD_RESPONSE(
+        fl_method_success_response_new(fl_value_new_bool(TRUE)));
+  } else if (strcmp(method, "setAlwaysOnTop") == 0) {
+    gboolean enabled = FALSE;
+    FlValue* args = fl_method_call_get_args(method_call);
+    if (args != nullptr && fl_value_get_type(args) == FL_VALUE_TYPE_BOOL) {
+      enabled = fl_value_get_bool(args);
+    }
+    self->is_always_on_top = enabled;
+    gtk_window_set_keep_above(self->main_window, enabled);
+    response = FL_METHOD_RESPONSE(
+        fl_method_success_response_new(fl_value_new_bool(TRUE)));
+  } else if (strcmp(method, "setMiniPlayerMode") == 0) {
+    gboolean enabled = FALSE;
+    FlValue* args = fl_method_call_get_args(method_call);
+    if (args != nullptr && fl_value_get_type(args) == FL_VALUE_TYPE_BOOL) {
+      enabled = fl_value_get_bool(args);
+    }
+    if (enabled && !self->is_mini_player) {
+      GdkWindow* gdk_win =
+          gtk_widget_get_window(GTK_WIDGET(self->main_window));
+      self->saved_mini_maximized =
+          gdk_win != nullptr &&
+          (gdk_window_get_state(gdk_win) & GDK_WINDOW_STATE_MAXIMIZED) != 0;
+      if (!self->saved_mini_maximized) {
+        gtk_window_get_position(self->main_window, &self->saved_mini_x,
+                                &self->saved_mini_y);
+        gtk_window_get_size(self->main_window, &self->saved_mini_width,
+                            &self->saved_mini_height);
+      } else {
+        self->saved_mini_x = 0;
+        self->saved_mini_y = 0;
+        self->saved_mini_width = 1280;
+        self->saved_mini_height = 720;
+        gtk_window_unmaximize(self->main_window);
+      }
+      self->has_saved_mini_bounds = TRUE;
+      self->saved_mini_always_on_top = self->is_always_on_top;
+      self->is_always_on_top = TRUE;
+      self->is_mini_player = TRUE;
+      gtk_window_set_keep_above(self->main_window, TRUE);
+      gtk_window_resize(self->main_window, 340, 480);
+    } else if (!enabled && self->is_mini_player) {
+      self->is_mini_player = FALSE;
+      self->is_always_on_top = self->saved_mini_always_on_top;
+      gtk_window_set_keep_above(self->main_window, self->is_always_on_top);
+      if (self->has_saved_mini_bounds) {
+        if (self->saved_mini_width > 0 && self->saved_mini_height > 0) {
+          gtk_window_resize(self->main_window, self->saved_mini_width,
+                            self->saved_mini_height);
+        }
+        if (!self->saved_mini_maximized) {
+          gtk_window_move(self->main_window, self->saved_mini_x,
+                          self->saved_mini_y);
+        } else {
+          gtk_window_maximize(self->main_window);
+        }
+        self->has_saved_mini_bounds = FALSE;
+      }
+    }
+    response = FL_METHOD_RESPONSE(
+        fl_method_success_response_new(fl_value_new_bool(TRUE)));
+  } else if (strcmp(method, "setMinimizeToTray") == 0) {
+    gboolean enabled = FALSE;
+    FlValue* args = fl_method_call_get_args(method_call);
+    if (args != nullptr && fl_value_get_type(args) == FL_VALUE_TYPE_BOOL) {
+      enabled = fl_value_get_bool(args);
+    }
+    self->minimize_to_tray = enabled;
+    if (enabled) {
+      ensure_tray_icon(self);
+    } else {
+      destroy_tray_icon(self);
+      if (!gtk_widget_get_visible(GTK_WIDGET(self->main_window))) {
+        gtk_widget_show(GTK_WIDGET(self->main_window));
+        gtk_window_present(self->main_window);
+      }
+    }
     response = FL_METHOD_RESPONSE(
         fl_method_success_response_new(fl_value_new_bool(TRUE)));
   } else {
@@ -455,7 +703,11 @@ static void my_application_activate(GApplication* application) {
   MyApplication* self = MY_APPLICATION(application);
 
   if (self->main_window != nullptr) {
+    gtk_widget_show(GTK_WIDGET(self->main_window));
     gtk_window_present(self->main_window);
+    if (self->view != nullptr) {
+      gtk_widget_queue_draw(GTK_WIDGET(self->view));
+    }
     return;
   }
 
@@ -471,6 +723,8 @@ static void my_application_activate(GApplication* application) {
   }
   gtk_widget_set_app_paintable(GTK_WIDGET(window), TRUE);
   g_signal_connect(window, "draw", G_CALLBACK(window_draw_cb), self);
+  g_signal_connect(window, "delete-event",
+                   G_CALLBACK(window_delete_event_cb), self);
   g_signal_connect(window, "destroy", G_CALLBACK(window_destroy_cb), self);
   g_signal_connect(window, "window-state-event",
                    G_CALLBACK(window_state_event_cb), self);
@@ -561,6 +815,7 @@ static gint my_application_command_line(GApplication* application,
     g_application_activate(application);
   } else {
     if (self->main_window != nullptr) {
+      gtk_widget_show(GTK_WIDGET(self->main_window));
       gtk_window_present(self->main_window);
     }
     if (self->deeplink_channel != nullptr && argc > 1) {
@@ -613,6 +868,7 @@ static void my_application_shutdown(GApplication* application) {
 // Implements GObject::dispose.
 static void my_application_dispose(GObject* object) {
   MyApplication* self = MY_APPLICATION(object);
+  destroy_tray_icon(self);
   g_clear_object(&self->capture_press_gesture);
   g_clear_object(&self->capture_motion_controller);
   self->active_resize_cursor = nullptr;

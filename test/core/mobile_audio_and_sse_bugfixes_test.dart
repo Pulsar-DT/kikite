@@ -1,13 +1,16 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:math' as math;
 
 import 'package:audio_service/audio_service.dart' as asvc;
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:just_audio/just_audio.dart' as ja;
 import 'package:kikite/core/api/subsonic_client.dart';
 import 'package:kikite/core/api/subsonic_models.dart';
+import 'package:kikite/core/audio/equalizer.dart';
 import 'package:kikite/core/audio/mobile_audio_player_service.dart';
 import 'package:kikite/core/audio/playback_quality.dart';
 import 'package:kikite/core/audio/player_service.dart';
@@ -746,4 +749,190 @@ void main() {
       },
     );
   });
+
+  group('iOS visualizer pause & Mobile 10-band Equalizer', () {
+    test(
+      'iOS visualizer pauses on playback pause and skips redundant start on repeated playing=true events',
+      () async {
+        const vizChannel = MethodChannel('kikite/visualizer_ctrl');
+        final calls = <String>[];
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+            .setMockMethodCallHandler(vizChannel, (call) async {
+          calls.add(call.method);
+          return call.method == 'start' ? true : null;
+        });
+        addTearDown(() {
+          TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+              .setMockMethodCallHandler(vizChannel, null);
+        });
+
+        final fakePlayer = _FakeAudioPlayer();
+        final handler = KikiteMobileAudioHandler(player: fakePlayer);
+        final service = MobileAudioPlayerService(
+          getActiveServer: () => null,
+          handler: handler,
+          isAndroidOverride: false,
+          isIosOverride: true,
+        );
+        addTearDown(() async {
+          await service.dispose();
+          await handler.shutdown();
+        });
+
+        await service.setVisualizerEnabled(true);
+        await Future<void>.delayed(Duration.zero);
+        expect(calls, isEmpty); // Not playing yet -> not started.
+
+        fakePlayer.emitPlaying(true);
+        await Future<void>.delayed(Duration.zero);
+        fakePlayer.emitPlaying(true);
+        await Future<void>.delayed(Duration.zero);
+        // Must only invoke 'start' once despite repeated playing=true emissions.
+        expect(calls, ['start']);
+
+        fakePlayer.emitPlaying(false);
+        await Future<void>.delayed(Duration.zero);
+        expect(calls, ['start', 'pause']);
+
+        fakePlayer.emitPlaying(true);
+        await Future<void>.delayed(Duration.zero);
+        expect(calls, ['start', 'pause', 'start']);
+
+        await service.setVisualizerEnabled(false);
+        await Future<void>.delayed(Duration.zero);
+        expect(calls, ['start', 'pause', 'start', 'stop']);
+      },
+    );
+
+    test(
+      'AndroidEqualizer log-frequency interpolation maps 10-band gains smoothly, clamps bounds, and honors enabled state',
+      () async {
+        final gains = <double>[6.0, 2.0, -2.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, -4.0];
+        expect(
+          MobileAudioPlayerService.mapGainDbAtFrequencyHz(16, gains),
+          closeTo(6.0, 1e-6),
+        );
+        expect(
+          MobileAudioPlayerService.mapGainDbAtFrequencyHz(32, gains),
+          closeTo(6.0, 1e-6),
+        );
+        expect(
+          MobileAudioPlayerService.mapGainDbAtFrequencyHz(
+            math.sqrt(64 * 125),
+            gains,
+          ),
+          closeTo(0.0, 1e-6),
+        );
+        expect(
+          MobileAudioPlayerService.mapGainDbAtFrequencyHz(20000, gains),
+          closeTo(-4.0, 1e-6),
+        );
+
+        final bandLow = _FakeEqBand(centerFrequency: 60);
+        final bandMid = _FakeEqBand(centerFrequency: math.sqrt(64 * 125));
+        final bandHigh = _FakeEqBand(centerFrequency: 14000);
+        final params = _FakeEqParams(
+          minDecibels: -3.0,
+          maxDecibels: 3.0,
+          bands: [bandLow, bandMid, bandHigh],
+        );
+        final fakeEq = _FakeAndroidEqualizer(params);
+        final fakePlayer = _FakeAudioPlayer();
+        final handler = KikiteMobileAudioHandler(
+          player: fakePlayer,
+          androidEqualizer: fakeEq,
+        );
+        final service = MobileAudioPlayerService(
+          getActiveServer: () => null,
+          handler: handler,
+          isAndroidOverride: true,
+          isIosOverride: false,
+        );
+        addTearDown(() async {
+          await service.dispose();
+          await handler.shutdown();
+        });
+
+        await service.setEqualizer(
+          EqualizerConfig(
+            enabled: true,
+            presetName: EqualizerPresets.custom,
+            bandGainsDb: gains,
+          ),
+        );
+        await Future<void>.delayed(Duration.zero);
+        expect(fakeEq.enabledCalls.last, isTrue);
+        expect(bandLow.gainHistory.last, closeTo(2.37, 0.1));
+        expect(bandMid.gainHistory.last, closeTo(0.0, 1e-6));
+        // Clamped to hardware minDecibels (-3.0) rather than -3.62dB.
+        expect(bandHigh.gainHistory.last, closeTo(-3.0, 1e-6));
+
+        // Disabling resets hardware bands to 0 dB.
+        await service.setEqualizer(
+          EqualizerConfig(
+            enabled: false,
+            presetName: EqualizerPresets.custom,
+            bandGainsDb: gains,
+          ),
+        );
+        await Future<void>.delayed(Duration.zero);
+        expect(fakeEq.enabledCalls.last, isFalse);
+        expect(bandLow.gainHistory.last, 0.0);
+        expect(bandHigh.gainHistory.last, 0.0);
+      },
+    );
+  });
+}
+
+class _FakeEqBand extends Fake implements ja.AndroidEqualizerBand {
+  _FakeEqBand({required this.centerFrequency});
+
+  @override
+  final double centerFrequency;
+
+  @override
+  double get lowerFrequency => centerFrequency * 0.7;
+
+  @override
+  double get upperFrequency => centerFrequency * 1.4;
+
+  final List<double> gainHistory = [];
+
+  @override
+  Future<void> setGain(double gain) async {
+    gainHistory.add(gain);
+  }
+}
+
+class _FakeEqParams extends Fake implements ja.AndroidEqualizerParameters {
+  _FakeEqParams({
+    required this.minDecibels,
+    required this.maxDecibels,
+    required this.bands,
+  });
+
+  @override
+  final double minDecibels;
+
+  @override
+  final double maxDecibels;
+
+  @override
+  final List<ja.AndroidEqualizerBand> bands;
+}
+
+class _FakeAndroidEqualizer extends Fake implements ja.AndroidEqualizer {
+  _FakeAndroidEqualizer(this._params);
+
+  final ja.AndroidEqualizerParameters _params;
+  final List<bool> enabledCalls = [];
+
+  @override
+  Future<ja.AndroidEqualizerParameters> get parameters =>
+      Future<ja.AndroidEqualizerParameters>.value(_params);
+
+  @override
+  Future<void> setEnabled(bool enabled) async {
+    enabledCalls.add(enabled);
+  }
 }

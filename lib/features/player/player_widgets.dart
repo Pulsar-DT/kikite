@@ -24,6 +24,7 @@ import '../playlists/smart_playlist_dialog.dart';
 import '../sessions/sessions_sheet.dart';
 import '../shares/shares_sheet.dart';
 import 'expanded_player_screen.dart';
+import 'sonic_path_dialog.dart';
 
 /// Native window fullscreen bridge for desktop and web targets.
 abstract final class WindowFullscreen {
@@ -1766,6 +1767,12 @@ Future<void> showTrackContextMenuAt({
           label: 'Start radio',
           icon: LucideIcons.radio,
         ),
+        if (activeSrv.isOnzoku && !track.id.startsWith('fed:'))
+          const _AdaptiveMenuAction(
+            value: 'sonic_path',
+            label: 'Build Acoustic Bridge…',
+            icon: LucideIcons.waypoints,
+          ),
         const _AdaptiveMenuAction(
           value: 'share',
           label: 'Share…',
@@ -1818,6 +1825,10 @@ Future<void> showTrackContextMenuAt({
       }
     case 'radio':
       await ctrl.startRadio(track, fallbackPool: trackList);
+    case 'sonic_path':
+      if (context.mounted) {
+        await showSonicPathDialog(context, ref, startTrack: track);
+      }
     case 'share':
       if (context.mounted) {
         await showCreateShareDialog(
@@ -2093,6 +2104,7 @@ Future<void> showPlaylistContextMenu(
 ) async {
   final dm = ref.read(downloadManagerProvider);
   final ctrl = ref.read(playbackControllerProvider);
+  final isOnzoku = ref.read(activeServerProvider)?.isOnzoku == true;
   final isPlaylistSaved = ref
       .read(downloadsProvider)
       .playlists
@@ -2133,6 +2145,12 @@ Future<void> showPlaylistContextMenu(
         label: 'Rename / edit…',
         icon: LucideIcons.pencil,
       ),
+      if (isOnzoku)
+        const _AdaptiveMenuAction(
+          value: 'export_m3u8',
+          label: 'Export M3U8…',
+          icon: LucideIcons.fileDown,
+        ),
       const _AdaptiveMenuAction(
         value: 'share',
         label: 'Share…',
@@ -2162,6 +2180,10 @@ Future<void> showPlaylistContextMenu(
   }
   if (selected == 'edit') {
     if (context.mounted) await editPlaylistOrSmart(context, ref, playlist);
+    return;
+  }
+  if (selected == 'export_m3u8') {
+    if (context.mounted) await exportPlaylistM3U8Action(context, ref, playlist);
     return;
   }
   if (selected == 'delete') {
@@ -2433,6 +2455,12 @@ Future<void> showQueueItemContextMenu(
           label: 'Start radio',
           icon: LucideIcons.radio,
         ),
+        if (activeSrv.isOnzoku && !track.id.startsWith('fed:'))
+          const _AdaptiveMenuAction(
+            value: 'sonic_path',
+            label: 'Build Acoustic Bridge…',
+            icon: LucideIcons.waypoints,
+          ),
         const _AdaptiveMenuAction(
           value: 'share',
           label: 'Share…',

@@ -11,6 +11,7 @@ import '../../core/api/subsonic_client.dart';
 import '../../core/api/subsonic_models.dart';
 import '../../core/audio/playback_controller.dart';
 import '../../core/theme/tokens.dart';
+import '../settings/qr_code_widget.dart';
 
 /// Prompts for a name and saves [tracks] as a new server playlist.
 Future<void> showSaveAsPlaylistDialog(
@@ -452,6 +453,28 @@ class _SharesManagerDialog extends ConsumerWidget {
                                 ),
                               ),
                               IconButton(
+                                tooltip: 'Show QR code',
+                                onPressed: () {
+                                  final shareUrl = resolvePublicShareUrl(
+                                    sh.url,
+                                    ref.read(activeServerProvider),
+                                    kind: inferShareKind(sh),
+                                    shareId: sh.id,
+                                  );
+                                  final label = sh.description.isNotEmpty
+                                      ? sh.description
+                                      : sh.id;
+                                  unawaited(
+                                    _showShareQrDialog(
+                                      context,
+                                      label: label,
+                                      shareUrl: shareUrl,
+                                    ),
+                                  );
+                                },
+                                icon: const Icon(LucideIcons.qrCode, size: 15),
+                              ),
+                              IconButton(
                                 tooltip: 'Copy URL',
                                 onPressed: () {
                                   final copyUrl = resolvePublicShareUrl(
@@ -547,6 +570,78 @@ class _SharesManagerDialog extends ConsumerWidget {
       ),
     );
   }
+}
+
+/// Opens a dialog showing a scannable QR code for [shareUrl].
+Future<void> _showShareQrDialog(
+  BuildContext context, {
+  required String label,
+  required String shareUrl,
+}) async {
+  final messenger = ScaffoldMessenger.maybeOf(context);
+  await showDialog<void>(
+    context: context,
+    builder: (dialogCtx) {
+      final c = dialogCtx.colors;
+      return AlertDialog(
+        backgroundColor: c.elevated,
+        title: Row(
+          children: [
+            Icon(LucideIcons.qrCode, size: 18, color: c.accent),
+            const SizedBox(width: 8),
+            Expanded(
+              child: Text(
+                label,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(fontSize: 16),
+              ),
+            ),
+          ],
+        ),
+        content: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 320),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Container(
+                padding: const EdgeInsets.all(12),
+                decoration: BoxDecoration(
+                  color: Colors.white,
+                  borderRadius: BorderRadius.circular(AppTokens.radiusMd),
+                ),
+                child: QrCodeWidget(data: shareUrl, size: 210),
+              ),
+              const SizedBox(height: 12),
+              Text(
+                shareUrl,
+                textAlign: TextAlign.center,
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(fontSize: 11.5, color: c.dim),
+              ),
+            ],
+          ),
+        ),
+        actions: [
+          TextButton.icon(
+            onPressed: () {
+              unawaited(Clipboard.setData(ClipboardData(text: shareUrl)));
+              messenger?.showSnackBar(
+                SnackBar(content: Text('Copied share URL: $shareUrl')),
+              );
+            },
+            icon: const Icon(LucideIcons.copy, size: 14),
+            label: const Text('Copy URL'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(dialogCtx).pop(),
+            child: const Text('Close'),
+          ),
+        ],
+      );
+    },
+  );
 }
 
 /// Opens a dialog to edit a share's description and expiry.

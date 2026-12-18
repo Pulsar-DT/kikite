@@ -1316,6 +1316,97 @@ class MusicFolder {
 }
 
 @immutable
+class SubsonicGenre {
+  const SubsonicGenre({
+    required this.value,
+    this.songCount = 0,
+    this.albumCount = 0,
+  });
+
+  final String value;
+  final int songCount;
+  final int albumCount;
+
+  factory SubsonicGenre.fromJson(Map<String, dynamic> json) => SubsonicGenre(
+    value: _asString(json['value']),
+    songCount: _asInt(json['songCount']),
+    albumCount: _asInt(json['albumCount']),
+  );
+}
+
+@immutable
+class MusicDirectory {
+  const MusicDirectory({
+    required this.id,
+    this.parent = '',
+    this.name = '',
+    this.folders = const [],
+    this.tracks = const [],
+  });
+
+  final String id;
+  final String parent;
+  final String name;
+  final List<MusicDirectoryFolder> folders;
+  final List<Track> tracks;
+
+  factory MusicDirectory.fromJson(Map<String, dynamic> json) {
+    final rawChildren = json['child'] as List<dynamic>? ?? const [];
+    final folders = <MusicDirectoryFolder>[];
+    final tracks = <Track>[];
+    for (final item in rawChildren) {
+      if (item is! Map<String, dynamic>) continue;
+      if (item['isDir'] == true) {
+        folders.add(MusicDirectoryFolder.fromJson(item));
+      } else {
+        tracks.add(Track.fromJson(item));
+      }
+    }
+    return MusicDirectory(
+      id: _asString(json['id']),
+      parent: _asString(json['parent']),
+      name: _asString(json['name']),
+      folders: folders,
+      tracks: tracks,
+    );
+  }
+}
+
+@immutable
+class MusicDirectoryFolder {
+  const MusicDirectoryFolder({
+    required this.id,
+    required this.title,
+    this.parent = '',
+    this.coverArt = '',
+    this.artist = '',
+    this.album = '',
+    this.songCount = 0,
+  });
+
+  final String id;
+  final String title;
+  final String parent;
+  final String coverArt;
+  final String artist;
+  final String album;
+  final int songCount;
+
+  factory MusicDirectoryFolder.fromJson(Map<String, dynamic> json) =>
+      MusicDirectoryFolder(
+        id: _asString(json['id']),
+        title: _asString(json['title']).isNotEmpty
+            ? _asString(json['title'])
+            : _asString(json['name']),
+        parent: _asString(json['parent']),
+        coverArt: _asString(json['coverArt']),
+        artist: _asString(json['artist']),
+        album: _asString(json['album']),
+        songCount: _asInt(json['songCount']),
+      );
+}
+
+@immutable
 class UploadItem {
   const UploadItem({
     required this.id,

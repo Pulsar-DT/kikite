@@ -36,6 +36,7 @@ class MainActivity : AudioServiceActivity() {
     private val batteryChannel = "com.pulsar.kikite/battery"
     private val notificationsChannel = "com.pulsar.kikite/notifications"
     private val androidLifecycleChannel = "com.pulsar.kikite/android_lifecycle"
+    private val mediaWidgetChannel = "com.pulsar.kikite/media_widget"
     private val permissionsPrefsName = "kikite_permissions"
     private val prefPostNotificationsRequested = "post_notifications_requested"
     private val reqNearbyWifiDevices = 4102
@@ -257,6 +258,32 @@ class MainActivity : AudioServiceActivity() {
                     playbackActive = playing
                     if (playing) {
                         detachedWhileIdle = false
+                    }
+                    result.success(null)
+                }
+                else -> result.notImplemented()
+            }
+        }
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, mediaWidgetChannel).setMethodCallHandler { call, result ->
+            when (call.method) {
+                "updateWidget" -> {
+                    val args = call.arguments as? Map<*, *>
+                    if (args != null) {
+                        val hasTrack = args["hasTrack"] == true
+                        val title = args["title"] as? String ?: ""
+                        val artist = args["artist"] as? String ?: ""
+                        val album = args["album"] as? String ?: ""
+                        val playing = args["playing"] == true
+                        val artUri = args["artUri"] as? String
+                        KikiteMediaWidgetUpdater.updateState(
+                            context = applicationContext,
+                            hasTrack = hasTrack,
+                            title = title,
+                            artist = artist,
+                            album = album,
+                            playing = playing,
+                            artUri = artUri,
+                        )
                     }
                     result.success(null)
                 }

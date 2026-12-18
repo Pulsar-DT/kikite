@@ -1,8 +1,13 @@
+import 'dart:io';
+
+import 'package:drift/drift.dart' show Value;
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:kikite/core/api/subsonic_models.dart';
 import 'package:kikite/core/cache/server_cache.dart';
 import 'package:kikite/core/persistence/app_database.dart';
+import 'package:kikite/core/persistence/secure_credential_store.dart';
+import 'package:path/path.dart' as p;
 
 void main() {
   group('ServerCache', () {
@@ -139,6 +144,223 @@ void main() {
         'accent': 'amber',
         'volume': '0.8',
       });
+    });
+
+    test('PendingScrobbles FIFO enqueue, filter by serverId, and delete', () async {
+      await db.enqueuePendingScrobble(
+        serverId: 'srv-1',
+        trackId: 'tr-1',
+        timestampMs: 1000,
+      );
+      await db.enqueuePendingScrobble(
+        serverId: 'srv-1',
+        trackId: 'tr-2',
+        timestampMs: 2000,
+      );
+      await db.enqueuePendingScrobble(
+        serverId: 'srv-2',
+        trackId: 'tr-3',
+        timestampMs: 3000,
+      );
+
+      final s1 = await db.getPendingScrobbles(serverId: 'srv-1');
+      expect(s1.map((e) => e.trackId).toList(), ['tr-1', 'tr-2']);
+      expect(s1.every((e) => e.submission), isTrue);
+
+      await db.deletePendingScrobble(s1.first.id);
+      final s1After = await db.getPendingScrobbles(serverId: 'srv-1');
+      expect(s1After.map((e) => e.trackId).toList(), ['tr-2']);
+      expect((await db.getPendingScrobbles(serverId: 'srv-2')).length, 1);
+    });
+
+    test('SecureCredentialStore isolates credentials from SQLite and migrates plaintext rows on load', () async {
+      final vaultDir = await Directory.systemTemp.createTemp('kikite_vault_test_');
+      addTearDown(() async {
+        if (await vaultDir.exists()) {
+          await vaultDir.delete(recursive: true);
+        }
+      });
+
+      final store = createDefaultSecureCredentialStore(overrideDir: vaultDir);
+      final secureDb = AppDatabase(NativeDatabase.memory(), store);
+      addTearDown(secureDb.close);
+
+      await secureDb.upsertServer(
+        const ServerConfig(
+          id: 'srv-sec',
+          name: 'SecureSrv',
+          baseUrl: 'https://music.example.com',
+          username: 'alice',
+          credential: 'super-secret-token',
+          authMode: AuthMode.apiKey,
+          isActive: true,
+        ),
+      );
+
+      // SQLite column must hold only sentinel, never the plaintext secret.
+      final rawRows = await secureDb.customSelect(
+        "SELECT id, credential FROM servers WHERE id = 'srv-sec'",
+      ).get();
+      expect(rawRows.single.read<String>('credential'), AppDatabase.credentialStoredExternallySentinel);
+      expect(await store.read('srv-sec'), 'super-secret-token');
+
+      final loaded = await secureDb.loadServers();
+      expect(loaded.single.credential, 'super-secret-token');
+
+      // Raw file on disk must be encrypted (not containing plaintext secret).
+      final vaultBytes = await File(p.join(vaultDir.path, 'credentials.vault')).readAsBytes();
+      expect(String.fromCharCodes(vaultBytes), isNot(contains('super-secret-token')));
+
+      // Legacy plaintext SQLite row migrates transparently on loadServers().
+      await secureDb.customStatement(
+        'INSERT INTO servers (id, name, base_url, username, credential, auth_mode, is_active) '
+        'VALUES (?, ?, ?, ?, ?, ?, ?)',
+        [
+          'srv-legacy',
+          'LegacySrv',
+          'https://legacy.example.com',
+          'bob',
+          'legacy-plain-pw',
+          'password',
+          0,
+        ],
+      );
+      final migrated = await secureDb.loadServers();
+      final legacy = migrated.firstWhere((s) => s.id == 'srv-legacy');
+      expect(legacy.credential, 'legacy-plain-pw');
+      expect(await store.read('srv-legacy'), 'legacy-plain-pw');
+      final legacyRaw = await secureDb.customSelect(
+        "SELECT credential FROM servers WHERE id = 'srv-legacy'",
+      ).get();
+      expect(
+        legacyRaw.single.read<String>('credential'),
+        AppDatabase.credentialStoredExternallySentinel,
+      );
+    });
+
+    test('deleteServer cascades to downloadedTracks, downloadContainers, uiCacheEntries, pendingScrobbles, and credential store', () async {
+      await db.upsertServer(
+        const ServerConfig(
+          id: 'srv-a',
+          name: 'A',
+          baseUrl: 'https://a.example.com',
+          authMode: AuthMode.apiKey,
+          username: 'u',
+          credential: 'secret-a',
+          isActive: true,
+        ),
+      );
+      await db.upsertServer(
+        const ServerConfig(
+          id: 'srv-b',
+          name: 'B',
+          baseUrl: 'https://b.example.com',
+          authMode: AuthMode.apiKey,
+          username: 'u',
+          credential: 'secret-b',
+          isActive: false,
+        ),
+      );
+
+      await db.upsertDownloadedTrack(
+        DownloadedTracksCompanion.insert(
+          serverId: 'srv-a',
+          trackId: 'tr-1',
+          title: 'Track 1',
+          trackJson: '{}',
+          localPath: const Value('/tmp/a.flac'),
+        ),
+      );
+      await db.upsertDownloadContainer(
+        DownloadContainersCompanion.insert(
+          serverId: 'srv-a',
+          containerType: 'album',
+          containerId: 'dc-1',
+          title: 'Album',
+          trackIdsJson: const Value('[]'),
+        ),
+      );
+      await db.writeUiCache('srv-a', 'album::srv-a::1', '{}');
+      await db.enqueuePendingScrobble(
+        serverId: 'srv-a',
+        trackId: 'tr-1',
+        timestampMs: 500,
+      );
+
+      await db.upsertDownloadedTrack(
+        DownloadedTracksCompanion.insert(
+          serverId: 'srv-b',
+          trackId: 'tr-2',
+          title: 'Track 2',
+          trackJson: '{}',
+          localPath: const Value('/tmp/b.flac'),
+        ),
+      );
+      await db.enqueuePendingScrobble(
+        serverId: 'srv-b',
+        trackId: 'tr-2',
+        timestampMs: 600,
+      );
+
+      await db.deleteServer('srv-a');
+
+      expect(await db.loadDownloadedTracks('srv-a'), isEmpty);
+      expect(await db.loadDownloadContainers('srv-a'), isEmpty);
+      expect(await db.readUiCache('srv-a', 'album::srv-a::1'), isNull);
+      expect(await db.getPendingScrobbles(serverId: 'srv-a'), isEmpty);
+      expect(await db.credentialStore.read('srv-a'), isNull);
+
+      expect((await db.loadDownloadedTracks('srv-b')).length, 1);
+      expect((await db.getPendingScrobbles(serverId: 'srv-b')).length, 1);
+      expect(await db.credentialStore.read('srv-b'), 'secret-b');
+    });
+
+    test('schema v3 -> v4 migration adds pending_scrobbles table without data loss', () async {
+      final dbFile = File(
+        p.join(
+          (await Directory.systemTemp.createTemp('kikite_mig_test_')).path,
+          'v3.sqlite',
+        ),
+      );
+      addTearDown(() async {
+        if (await dbFile.parent.exists()) {
+          await dbFile.parent.delete(recursive: true);
+        }
+      });
+
+      // Seed a v3 schema database using a raw NativeDatabase executor.
+      final seedDb = AppDatabase(NativeDatabase(dbFile));
+      await seedDb.customStatement('DROP TABLE IF EXISTS pending_scrobbles');
+      await seedDb.customStatement('PRAGMA user_version = 3');
+      await seedDb.upsertServer(
+        const ServerConfig(
+          id: 'srv-v3',
+          name: 'V3',
+          baseUrl: 'https://v3.example.com',
+          authMode: AuthMode.apiKey,
+          username: 'u',
+          credential: 'pw',
+        ),
+      );
+      await seedDb.close();
+
+      // Re-open and trigger Drift migration from v3 -> v4.
+      final migratedDb = AppDatabase(
+        NativeDatabase(dbFile),
+        seedDb.credentialStore,
+      );
+      addTearDown(migratedDb.close);
+
+      await migratedDb.enqueuePendingScrobble(
+        serverId: 'srv-v3',
+        trackId: 'tr-v3',
+        timestampMs: 999,
+      );
+      final rows = await migratedDb.getPendingScrobbles(serverId: 'srv-v3');
+      expect(rows.length, 1);
+      expect(rows.single.trackId, 'tr-v3');
+      final uv = await migratedDb.customSelect('PRAGMA user_version').get();
+      expect(uv.single.read<int>('user_version'), 4);
     });
   });
 }

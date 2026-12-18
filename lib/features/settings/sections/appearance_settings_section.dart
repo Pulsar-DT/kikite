@@ -18,109 +18,193 @@ class AppearanceSettingsSection extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final c = context.colors;
     final settings = ref.watch(settingsProvider);
-    final systemPalette = settings.themeMode.isMaterialYou
+    final platformBrightness = MediaQuery.platformBrightnessOf(context);
+    final activeMode = settings.effectiveThemeModeFor(platformBrightness);
+    final needsSystemPalette = settings.followSystemTheme
+        ? (settings.lightThemeMode.isMaterialYou ||
+              settings.darkThemeMode.isMaterialYou)
+        : settings.themeMode.isMaterialYou;
+    final systemPalette = needsSystemPalette
         ? ref.watch(systemMaterialThemeProvider)
         : null;
 
-    return SettingsEditorialList(
-      children: [
-        SettingsControlRow(
-          title: 'Theme',
-          subtitle: settings.themeMode.isMaterialYou
-              ? (systemPalette != null
-                    ? '${settings.themeMode.subtitle!} · Active: ${systemPalette.sourceLabel}'
-                    : settings.themeMode.subtitle!)
-              : 'Choose the base surface palette across Kikite',
-          alwaysStacked: true,
-          control: Wrap(
-            spacing: 8,
-            runSpacing: 8,
+    Widget buildThemeChip({
+      required AppThemeMode mode,
+      required bool selected,
+      required VoidCallback onTap,
+      Brightness? brightnessOverride,
+    }) {
+      final usePalette =
+          mode.isMaterialYou &&
+          systemPalette != null &&
+          (brightnessOverride == null ||
+              systemPalette.brightness == brightnessOverride ||
+              mode == AppThemeMode.materialYouAmoled);
+      final preview = usePalette
+          ? (mode == AppThemeMode.materialYouAmoled
+                ? systemPalette.colors.toAmoled()
+                : systemPalette.colors)
+          : AppColors.from(
+              mode,
+              settings.accent,
+              brightnessOverride: brightnessOverride,
+            );
+      final chip = InkWell(
+        borderRadius: BorderRadius.circular(AppTokens.radiusMd),
+        onTap: onTap,
+        child: AnimatedContainer(
+          duration: const Duration(milliseconds: 180),
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
+          decoration: BoxDecoration(
+            color: preview.bg,
+            borderRadius: BorderRadius.circular(AppTokens.radiusMd),
+            border: Border.all(
+              color: selected ? c.accent : preview.line,
+              width: selected ? 1.8 : 1,
+            ),
+          ),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
             children: [
-              for (final m in AppThemeMode.values)
-                Builder(
-                  builder: (context) {
-                    final preview =
-                        m == AppThemeMode.materialYou && systemPalette != null
-                        ? systemPalette.colors
-                        : (m == AppThemeMode.materialYouAmoled &&
-                                  systemPalette != null
-                              ? systemPalette.colors.toAmoled()
-                              : AppColors.from(m, settings.accent));
-                    final selected = settings.themeMode == m;
-                    final chip = InkWell(
-                      borderRadius: BorderRadius.circular(AppTokens.radiusMd),
-                      onTap: () =>
-                          ref.read(settingsProvider.notifier).setTheme(m),
-                      child: AnimatedContainer(
-                        duration: const Duration(milliseconds: 180),
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 10,
-                          vertical: 7,
-                        ),
-                        decoration: BoxDecoration(
-                          color: preview.bg,
-                          borderRadius: BorderRadius.circular(
-                            AppTokens.radiusMd,
-                          ),
-                          border: Border.all(
-                            color: selected ? c.accent : preview.line,
-                            width: selected ? 1.8 : 1,
-                          ),
-                        ),
-                        child: Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            Container(
-                              width: 10,
-                              height: 16,
-                              decoration: BoxDecoration(
-                                color: preview.card,
-                                borderRadius: const BorderRadius.horizontal(
-                                  left: Radius.circular(3),
-                                ),
-                              ),
-                            ),
-                            Container(
-                              width: 6,
-                              height: 16,
-                              color: preview.secondary,
-                            ),
-                            Container(
-                              width: 6,
-                              height: 16,
-                              decoration: BoxDecoration(
-                                color: preview.accent,
-                                borderRadius: const BorderRadius.horizontal(
-                                  right: Radius.circular(3),
-                                ),
-                              ),
-                            ),
-                            const SizedBox(width: 8),
-                            Text(
-                              m.label,
-                              style: TextStyle(
-                                color: preview.text,
-                                fontSize: 12.5,
-                                fontWeight: selected
-                                    ? FontWeight.w700
-                                    : FontWeight.w500,
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                    );
-                    return m.subtitle != null
-                        ? Tooltip(message: m.subtitle!, child: chip)
-                        : chip;
-                  },
+              Container(
+                width: 10,
+                height: 16,
+                decoration: BoxDecoration(
+                  color: preview.card,
+                  borderRadius: const BorderRadius.horizontal(
+                    left: Radius.circular(3),
+                  ),
                 ),
+              ),
+              Container(width: 6, height: 16, color: preview.secondary),
+              Container(
+                width: 6,
+                height: 16,
+                decoration: BoxDecoration(
+                  color: preview.accent,
+                  borderRadius: const BorderRadius.horizontal(
+                    right: Radius.circular(3),
+                  ),
+                ),
+              ),
+              const SizedBox(width: 8),
+              Text(
+                mode.label,
+                style: TextStyle(
+                  color: preview.text,
+                  fontSize: 12.5,
+                  fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
+                ),
+              ),
             ],
           ),
         ),
+      );
+      return mode.subtitle != null
+          ? Tooltip(message: mode.subtitle!, child: chip)
+          : chip;
+    }
+
+    String themeSubtitle(AppThemeMode mode, String fallback) {
+      if (!mode.isMaterialYou) return fallback;
+      if (systemPalette != null) {
+        return '${mode.subtitle!} · Active: ${systemPalette.sourceLabel}';
+      }
+      return mode.subtitle!;
+    }
+
+    return SettingsEditorialList(
+      children: [
+        SettingsToggleRow(
+          icon: LucideIcons.sunMoon,
+          title: 'Follow system light/dark',
+          subtitle:
+              'Automatically switch between your chosen Light and Dark themes when OS appearance changes',
+          value: settings.followSystemTheme,
+          onChanged: (v) => unawaited(
+            ref.read(settingsProvider.notifier).setFollowSystemTheme(v),
+          ),
+        ),
+        if (!settings.followSystemTheme)
+          SettingsControlRow(
+            title: 'Theme',
+            subtitle: themeSubtitle(
+              settings.themeMode,
+              'Choose the base surface palette across Kikite',
+            ),
+            alwaysStacked: true,
+            control: Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              children: [
+                for (final m in AppThemeMode.values)
+                  buildThemeChip(
+                    mode: m,
+                    selected: settings.themeMode == m,
+                    onTap: () => unawaited(
+                      ref.read(settingsProvider.notifier).setTheme(m),
+                    ),
+                  ),
+              ],
+            ),
+          )
+        else ...[
+          SettingsControlRow(
+            title: 'Light mode theme',
+            subtitle: themeSubtitle(
+              settings.lightThemeMode,
+              'Used when your system is in Light mode',
+            ),
+            alwaysStacked: true,
+            control: Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              children: [
+                for (final m in AppThemeMode.values)
+                  if (m.isLightCapable)
+                    buildThemeChip(
+                      mode: m,
+                      selected: settings.lightThemeMode == m,
+                      brightnessOverride: Brightness.light,
+                      onTap: () => unawaited(
+                        ref
+                            .read(settingsProvider.notifier)
+                            .setLightThemeMode(m),
+                      ),
+                    ),
+              ],
+            ),
+          ),
+          SettingsControlRow(
+            title: 'Dark mode theme',
+            subtitle: themeSubtitle(
+              settings.darkThemeMode,
+              'Used when your system is in Dark mode',
+            ),
+            alwaysStacked: true,
+            control: Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              children: [
+                for (final m in AppThemeMode.values)
+                  if (m.isDarkCapable)
+                    buildThemeChip(
+                      mode: m,
+                      selected: settings.darkThemeMode == m,
+                      brightnessOverride: Brightness.dark,
+                      onTap: () => unawaited(
+                        ref
+                            .read(settingsProvider.notifier)
+                            .setDarkThemeMode(m),
+                      ),
+                    ),
+              ],
+            ),
+          ),
+        ],
         SettingsControlRow(
           title: 'Accent color',
-          subtitle: settings.themeMode.isMaterialYou
+          subtitle: activeMode.isMaterialYou
               ? 'Fallback seed color when the OS does not expose a dynamic accent'
               : 'Highlight color for active controls, indicators, and focus states',
           alwaysStacked: true,
@@ -278,6 +362,17 @@ class AppearanceSettingsSection extends ConsumerWidget {
                   ),
                 ),
               ],
+            ),
+          ),
+        if (isDesktopOS)
+          SettingsToggleRow(
+            icon: LucideIcons.panelBottomClose,
+            title: 'Minimize to system tray',
+            subtitle:
+                'Keep Kikite running in the system tray when closing the window',
+            value: settings.minimizeToTray,
+            onChanged: (v) => unawaited(
+              ref.read(settingsProvider.notifier).setMinimizeToTray(v),
             ),
           ),
         if (!kIsWeb && defaultTargetPlatform == TargetPlatform.android)

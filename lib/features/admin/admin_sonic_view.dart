@@ -612,8 +612,8 @@ class _AdminSonicTabState extends State<AdminSonicTab> {
                 Expanded(
                   child: Text(
                     hasStats && stats.totalCount > 0
-                        ? '${_formatInt(stats.analyzedCount)} / ${_formatInt(stats.totalCount)} tracks analyzed (${((stats.analyzedCount / stats.totalCount) * 100).round().clamp(0, 100)}%). Detailed BPM, energy, mood distribution, and per-library analysis live in Settings → Sonic.'
-                        : 'Detailed BPM, energy, mood distribution, and per-library analysis live in Settings → Sonic.',
+                        ? '${_formatInt(stats.analyzedCount)} / ${_formatInt(stats.totalCount)} tracks analyzed (${((stats.analyzedCount / stats.totalCount) * 100).round().clamp(0, 100)}%). Detailed BPM, energy, mood distribution, and per-library analysis live in Onzoku Manager → Sonic.'
+                        : 'Detailed BPM, energy, mood distribution, and per-library analysis live in Onzoku Manager → Sonic.',
                     style: TextStyle(color: c.dim, fontSize: 13, height: 1.35),
                   ),
                 ),
@@ -622,11 +622,11 @@ class _AdminSonicTabState extends State<AdminSonicTab> {
                   onPressed: () {
                     final router = GoRouter.maybeOf(context);
                     if (router != null) {
-                      router.go('/settings');
+                      unawaited(router.push('/onzoku?tab=sonic'));
                     }
                   },
                   icon: const Icon(LucideIcons.arrowUpRight, size: 14),
-                  label: const Text('Open Settings'),
+                  label: const Text('Open Sonic'),
                 ),
               ],
             ),

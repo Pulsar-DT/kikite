@@ -4,6 +4,7 @@ import 'package:drift/drift.dart';
 import 'package:drift_flutter/drift_flutter.dart';
 
 import '../api/subsonic_models.dart';
+import 'secure_credential_store.dart';
 
 part 'app_database.g.dart';
 
@@ -93,6 +94,15 @@ class UiCacheEntries extends Table {
   Set<Column> get primaryKey => {scopeKey, cacheKey};
 }
 
+class PendingScrobbles extends Table {
+  IntColumn get id => integer().autoIncrement()();
+  TextColumn get serverId => text()();
+  TextColumn get trackId => text()();
+  IntColumn get timestampMs => integer()();
+  BoolColumn get submission => boolean().withDefault(const Constant(true))();
+  IntColumn get createdAtMs => integer()();
+}
+
 @DriftDatabase(
   tables: [
     Servers,
@@ -101,11 +111,28 @@ class UiCacheEntries extends Table {
     DownloadedTracks,
     DownloadContainers,
     UiCacheEntries,
+    PendingScrobbles,
   ],
 )
 class AppDatabase extends _$AppDatabase {
-  AppDatabase([QueryExecutor? executor])
-    : super(executor ?? _openConnection());
+  AppDatabase([
+    QueryExecutor? executor,
+    SecureCredentialStore? credentialStore,
+  ]) : _credentialStore =
+           credentialStore ??
+           (executor == null
+               ? createDefaultSecureCredentialStore()
+               : SecureCredentialStore.inMemory()),
+       super(executor ?? _openConnection());
+
+  /// Sentinel stored in `servers.credential` once the real secret lives in
+  /// [SecureCredentialStore]. Any non-empty SQLite value that differs from
+  /// this sentinel is transparently migrated out of SQLite on read/save.
+  static const String credentialStoredExternallySentinel =
+      '__kikite_secure_cred__';
+
+  final SecureCredentialStore _credentialStore;
+  SecureCredentialStore get credentialStore => _credentialStore;
 
   static const int maxAppLogEntries = 500;
   static const int _appLogPruneInterval = 25;
@@ -116,7 +143,7 @@ class AppDatabase extends _$AppDatabase {
   int _uiCacheWritesSincePrune = 0;
 
   @override
-  int get schemaVersion => 3;
+  int get schemaVersion => 4;
 
   @override
   MigrationStrategy get migration => MigrationStrategy(
@@ -131,6 +158,9 @@ class AppDatabase extends _$AppDatabase {
       }
       if (from < 3) {
         await m.createTable(uiCacheEntries);
+      }
+      if (from < 4) {
+        await m.createTable(pendingScrobbles);
       }
       await _ensureIndexes();
     },
@@ -161,6 +191,10 @@ class AppDatabase extends _$AppDatabase {
       'CREATE INDEX IF NOT EXISTS idx_app_logs_level_id '
       'ON app_logs (level, id)',
     );
+    await customStatement(
+      'CREATE INDEX IF NOT EXISTS idx_pending_scrobbles_server_id '
+      'ON pending_scrobbles (server_id, id)',
+    );
   }
 
   static QueryExecutor _openConnection() => driftDatabase(
@@ -175,10 +209,39 @@ class AppDatabase extends _$AppDatabase {
     final rows = await (select(servers)
           ..orderBy([(t) => OrderingTerm.asc(t.name)]))
         .get();
-    return rows.map(_rowToServerConfig).toList();
+    final configs = <ServerConfig>[];
+    for (final row in rows) {
+      String resolvedCredential;
+      if (row.credential == credentialStoredExternallySentinel) {
+        resolvedCredential = (await _credentialStore.read(row.id)) ?? '';
+      } else if (row.credential.isNotEmpty) {
+        // Transparently migrate plaintext credentials out of SQLite.
+        resolvedCredential = row.credential;
+        await _credentialStore.write(row.id, resolvedCredential);
+        await (update(servers)..where((t) => t.id.equals(row.id))).write(
+          const ServersCompanion(
+            credential: Value(credentialStoredExternallySentinel),
+          ),
+        );
+      } else {
+        resolvedCredential = (await _credentialStore.read(row.id)) ?? '';
+      }
+      configs.add(_rowToServerConfig(row, credentialOverride: resolvedCredential));
+    }
+    return configs;
   }
 
   Future<void> upsertServer(ServerConfig server) async {
+    final String sqliteCredential;
+    if (server.credential == credentialStoredExternallySentinel) {
+      sqliteCredential = credentialStoredExternallySentinel;
+    } else if (server.credential.isNotEmpty) {
+      await _credentialStore.write(server.id, server.credential);
+      sqliteCredential = credentialStoredExternallySentinel;
+    } else {
+      await _credentialStore.delete(server.id);
+      sqliteCredential = '';
+    }
     await into(servers).insertOnConflictUpdate(
       ServersCompanion.insert(
         id: server.id,
@@ -186,7 +249,7 @@ class AppDatabase extends _$AppDatabase {
         baseUrl: server.baseUrl,
         authMode: server.authMode.id,
         username: Value(server.username),
-        credential: server.credential,
+        credential: sqliteCredential,
         isActive: Value(server.isActive),
         isAdmin: Value(server.isAdmin),
         serverType: Value(server.serverType),
@@ -210,7 +273,22 @@ class AppDatabase extends _$AppDatabase {
   }
 
   Future<void> deleteServer(String serverId) async {
-    await (delete(servers)..where((t) => t.id.equals(serverId))).go();
+    await transaction(() async {
+      await (delete(downloadedTracks)..where((t) => t.serverId.equals(serverId)))
+          .go();
+      await (delete(downloadContainers)
+            ..where((t) => t.serverId.equals(serverId)))
+          .go();
+      await (delete(uiCacheEntries)..where(
+            (t) =>
+                t.scopeKey.equals(serverId) | t.scopeKey.like('$serverId::%'),
+          ))
+          .go();
+      await (delete(pendingScrobbles)..where((t) => t.serverId.equals(serverId)))
+          .go();
+      await (delete(servers)..where((t) => t.id.equals(serverId))).go();
+    });
+    await _credentialStore.delete(serverId);
   }
 
   Future<Map<String, String>> loadAllSettings() async {
@@ -629,7 +707,44 @@ class AppDatabase extends _$AppDatabase {
     });
   }
 
-  ServerConfig _rowToServerConfig(Server row) {
+  Future<int> enqueuePendingScrobble({
+    required String serverId,
+    required String trackId,
+    required int timestampMs,
+    bool submission = true,
+    int? createdAtMs,
+  }) {
+    return into(pendingScrobbles).insert(
+      PendingScrobblesCompanion.insert(
+        serverId: serverId,
+        trackId: trackId,
+        timestampMs: timestampMs,
+        submission: Value(submission),
+        createdAtMs: createdAtMs ?? DateTime.now().millisecondsSinceEpoch,
+      ),
+    );
+  }
+
+  Future<List<PendingScrobble>> getPendingScrobbles({
+    String? serverId,
+    int? limit,
+  }) {
+    final query = select(pendingScrobbles)
+      ..orderBy([(t) => OrderingTerm.asc(t.id)]);
+    if (serverId != null) {
+      query.where((t) => t.serverId.equals(serverId));
+    }
+    if (limit != null && limit > 0) {
+      query.limit(limit);
+    }
+    return query.get();
+  }
+
+  Future<void> deletePendingScrobble(int id) async {
+    await (delete(pendingScrobbles)..where((t) => t.id.equals(id))).go();
+  }
+
+  ServerConfig _rowToServerConfig(Server row, {String? credentialOverride}) {
     final exts = <OpenSubsonicExtension>[];
     try {
       final raw = jsonDecode(row.extensionsJson);
@@ -649,7 +764,7 @@ class AppDatabase extends _$AppDatabase {
       baseUrl: row.baseUrl,
       authMode: AuthMode.fromId(row.authMode),
       username: row.username,
-      credential: row.credential,
+      credential: credentialOverride ?? row.credential,
       isActive: row.isActive,
       isAdmin: row.isAdmin,
       serverType: row.serverType,

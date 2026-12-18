@@ -102,6 +102,9 @@ final class VisualizerPlugin: NSObject, FlutterStreamHandler {
       case "start":
         self.start()
         result(true)
+      case "pause":
+        self.pause()
+        result(true)
       case "stop":
         self.stop()
         result(nil)
@@ -142,6 +145,13 @@ final class VisualizerPlugin: NSObject, FlutterStreamHandler {
       attachTapIfSafe(to: item)
     }
     startTimerIfNeeded()
+  }
+
+  private func pause() {
+    enabled = false
+    ringBuffer.setEnabled(false)
+    ringBuffer.reset()
+    stopTimer()
   }
 
   private func stop() {

@@ -17,18 +17,21 @@ ThemeData buildAppTheme(
   AppColors? overrideColors,
   ColorScheme? overrideColorScheme,
   double? windowOpacity,
+  Brightness? brightnessOverride,
 }) {
   final hasCustomOpacity = windowOpacity != null && windowOpacity < 0.999;
   if (overrideColors != null ||
       overrideColorScheme != null ||
       mode.isMaterialYou ||
-      hasCustomOpacity) {
+      hasCustomOpacity ||
+      brightnessOverride != null) {
     return _buildAppThemeUncached(
       mode,
       accent,
       overrideColors: overrideColors,
       overrideColorScheme: overrideColorScheme,
       windowOpacity: hasCustomOpacity ? windowOpacity : null,
+      brightnessOverride: brightnessOverride,
     );
   }
   return _themeCache.putIfAbsent(
@@ -43,12 +46,17 @@ ThemeData _buildAppThemeUncached(
   AppColors? overrideColors,
   ColorScheme? overrideColorScheme,
   double? windowOpacity,
+  Brightness? brightnessOverride,
 }) {
   final baseColors =
       overrideColors ??
       (overrideColorScheme != null
           ? AppColors.fromColorScheme(overrideColorScheme)
-          : AppColors.from(mode, accent));
+          : AppColors.from(
+              mode,
+              accent,
+              brightnessOverride: brightnessOverride,
+            ));
   final solidColors = mode == AppThemeMode.materialYouAmoled
       ? baseColors.toAmoled()
       : baseColors;

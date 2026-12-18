@@ -31,10 +31,22 @@ class SystemMaterialThemeNotifier extends Notifier<SystemMaterialPalette?> {
   @override
   SystemMaterialPalette? build() {
     final prefs = ref.watch(
-      settingsProvider.select((s) => (s.themeMode, s.accent)),
+      settingsProvider.select(
+        (s) => (
+          s.themeMode,
+          s.followSystemTheme,
+          s.lightThemeMode,
+          s.darkThemeMode,
+          s.accent,
+        ),
+      ),
     );
-    final mode = prefs.$1;
-    final accent = prefs.$2;
+    final mode = prefs.$2
+        ? (PlatformDispatcher.instance.platformBrightness == Brightness.light
+              ? prefs.$3
+              : prefs.$4)
+        : prefs.$1;
+    final accent = prefs.$5;
 
     ref.onDispose(_stopWatching);
     _stopWatching();
@@ -100,8 +112,10 @@ class SystemMaterialThemeNotifier extends Notifier<SystemMaterialPalette?> {
   /// resume from background).
   Future<void> refresh() async {
     final settings = ref.read(settingsProvider);
+    final activeMode = settings.effectiveThemeMode;
+    if (!activeMode.isMaterialYou) return;
     final service = ref.read(systemMaterialThemeServiceProvider);
-    final forceDark = settings.themeMode == AppThemeMode.materialYouAmoled;
+    final forceDark = activeMode == AppThemeMode.materialYouAmoled;
     final brightness =
         forceDark ? Brightness.dark : PlatformDispatcher.instance.platformBrightness;
     final seed = brightness == Brightness.light

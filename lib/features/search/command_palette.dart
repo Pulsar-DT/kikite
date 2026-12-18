@@ -15,6 +15,16 @@ import '../../core/theme/tokens.dart';
 import '../../core/theme/widgets.dart';
 import '../player/expanded_player_screen.dart';
 import '../player/player_widgets.dart';
+import '../player/sonic_path_dialog.dart';
+import '../sessions/sessions_sheet.dart';
+import '../workspace/modules/workspace_tile_colors.dart'
+    show showWorkspaceEqualizerSheet;
+import '../workspace/workspace_layout.dart'
+    show
+        isSavedPlayerLayoutId,
+        kAllPlayerLayoutIds,
+        playerLayoutLabel,
+        workspaceLayoutProvider;
 
 VoidCallback? _closeCommandPalette;
 VoidCallback? _closeShortcutsDialog;
@@ -391,11 +401,13 @@ class _CommandPaletteDialogState extends ConsumerState<CommandPaletteDialog> {
     required GoRouter router,
     required bool rightPanelOpen,
     required DesktopRightPanelTab rightPanelTab,
+    required String query,
   }) {
     final pb = ref.watch(
       playbackProvider.select(
         (s) => (
           hasTrack: s.hasTrack,
+          currentTrack: s.currentTrack,
           playing: s.playing,
           shuffled: s.queue.shuffled,
           repeatMode: s.queue.repeatMode,
@@ -404,7 +416,32 @@ class _CommandPaletteDialogState extends ConsumerState<CommandPaletteDialog> {
         ),
       ),
     );
+    final srv = ref.watch(activeServerProvider);
+    final settings = ref.watch(
+      settingsProvider.select(
+        (s) => (
+          themeMode: s.themeMode,
+          lightThemeMode: s.lightThemeMode,
+          darkThemeMode: s.darkThemeMode,
+          expandedPlayerLayout: s.expandedPlayerLayout,
+        ),
+      ),
+    );
+    final savedPresets = ref.watch(
+      workspaceLayoutProvider.select((w) => w.savedPresets),
+    );
     final ctrl = ref.read(playbackControllerProvider);
+    final settingsNotifier = ref.read(settingsProvider.notifier);
+    final qLower = query.toLowerCase();
+    final layoutChoices = <String>[
+      for (final id in kAllPlayerLayoutIds)
+        if (id != 'custom') id,
+      for (final preset in savedPresets) preset.id,
+    ];
+    final currentLayoutLabel = playerLayoutLabel(
+      settings.expandedPlayerLayout,
+      savedPresets: savedPresets,
+    );
 
     return <_PaletteAction>[
       _PaletteAction(
@@ -482,6 +519,50 @@ class _CommandPaletteDialogState extends ConsumerState<CommandPaletteDialog> {
         }),
       ),
       _PaletteAction(
+        icon: LucideIcons.slidersHorizontal,
+        title: 'Equalizer',
+        subtitle: 'Open parametric and graphic EQ presets',
+        keywords: 'eq audio sound bass treble frequencies',
+        onTap: () => _runAndClose(() {
+          final navCtx = rootNavigatorKey.currentContext;
+          if (navCtx != null && navCtx.mounted) {
+            unawaited(showWorkspaceEqualizerSheet(navCtx, ref));
+          }
+        }),
+      ),
+      if (srv != null)
+        _PaletteAction(
+          icon: LucideIcons.radio,
+          title: 'Listening Sessions',
+          subtitle: 'Host or join a shared listening session',
+          keywords: 'listen along party group session sync',
+          onTap: () => _runAndClose(() {
+            final navCtx = rootNavigatorKey.currentContext;
+            if (navCtx != null && navCtx.mounted) {
+              unawaited(showSessionsSheet(navCtx, ref));
+            }
+          }),
+        ),
+      if (srv?.isOnzoku == true)
+        _PaletteAction(
+          icon: LucideIcons.route,
+          title: 'Build Acoustic Bridge (Sonic Path)',
+          subtitle: 'Find a smooth sonic transition between two tracks',
+          keywords: 'sonic path acoustic bridge transition dj mix',
+          onTap: () => _runAndClose(() {
+            final navCtx = rootNavigatorKey.currentContext;
+            if (navCtx != null && navCtx.mounted) {
+              unawaited(
+                showSonicPathDialog(
+                  navCtx,
+                  ref,
+                  startTrack: pb.currentTrack,
+                ),
+              );
+            }
+          }),
+        ),
+      _PaletteAction(
         icon: LucideIcons.house,
         title: 'Go to Home',
         subtitle: 'Jump to your home feed',
@@ -491,8 +572,8 @@ class _CommandPaletteDialogState extends ConsumerState<CommandPaletteDialog> {
       _PaletteAction(
         icon: LucideIcons.library,
         title: 'Go to Library',
-        subtitle: 'Browse albums, tracks, and artists',
-        keywords: 'albums artists tracks music',
+        subtitle: 'Browse albums, tracks, genres, folders, and artists',
+        keywords: 'albums artists tracks genres decades folders music',
         onTap: () => _runAndClose(() => router.go('/library')),
       ),
       _PaletteAction(
@@ -510,12 +591,112 @@ class _CommandPaletteDialogState extends ConsumerState<CommandPaletteDialog> {
         onTap: () => _runAndClose(() => router.go('/downloads')),
       ),
       _PaletteAction(
+        icon: LucideIcons.chartColumn,
+        title: 'Listening Stats',
+        subtitle: 'View top artists, albums, tracks, and listening recap',
+        keywords: 'stats analytics recap wrapped history plays',
+        onTap: () => _runAndClose(() => unawaited(router.push('/stats'))),
+      ),
+      if (srv?.isOnzoku == true)
+        _PaletteAction(
+          icon: LucideIcons.server,
+          title: 'Onzoku Manager',
+          subtitle: 'Manage API keys, shares, invites, and federation',
+          keywords: 'onzoku manager keys shares federation',
+          onTap: () => _runAndClose(() => unawaited(router.push('/onzoku'))),
+        ),
+      if (srv?.canOpenAdmin == true)
+        _PaletteAction(
+          icon: LucideIcons.shieldCheck,
+          title: 'Server Admin',
+          subtitle: 'Users, libraries, tagger, sonic, transcode, and logs',
+          keywords: 'admin server settings management transcode',
+          onTap: () => _runAndClose(() => unawaited(router.push('/admin'))),
+        ),
+      _PaletteAction(
+        icon: LucideIcons.layoutTemplate,
+        title: 'Player Layout Editor',
+        subtitle: 'Customize modular Now Playing layout and presets',
+        keywords: 'player layout editor modular workspace customize',
+        onTap: () =>
+            _runAndClose(() => unawaited(router.push('/player-layout'))),
+      ),
+      _PaletteAction(
         icon: LucideIcons.settings,
         title: 'Go to Settings',
         subtitle: 'Appearance, playback, equalizer, and desktop preferences',
         keywords: 'preferences config options',
         onTap: () => _runAndClose(() => unawaited(router.push('/settings'))),
       ),
+      _PaletteAction(
+        icon: LucideIcons.sunMoon,
+        title: 'Toggle Light / Dark Theme',
+        subtitle: 'Current: ${settings.themeMode.label}',
+        keywords: 'theme appearance light dark mode',
+        onTap: () => _runAndClose(() {
+          final isLight = settings.themeMode == AppThemeMode.light ||
+              settings.themeMode == AppThemeMode.materialYou;
+          final next = isLight
+              ? settings.darkThemeMode
+              : settings.lightThemeMode;
+          unawaited(settingsNotifier.setTheme(next));
+        }),
+      ),
+      _PaletteAction(
+        icon: LucideIcons.palette,
+        title: 'Cycle Color Theme',
+        subtitle: 'Current: ${settings.themeMode.label}',
+        keywords: 'theme palette color scheme',
+        onTap: () => _runAndClose(() {
+          final modes = AppThemeMode.values;
+          final nextIdx = (modes.indexOf(settings.themeMode) + 1) % modes.length;
+          unawaited(settingsNotifier.setTheme(modes[nextIdx]));
+        }),
+      ),
+      if (qLower.contains('theme'))
+        for (final mode in AppThemeMode.values)
+          _PaletteAction(
+            icon: LucideIcons.palette,
+            title: 'Theme: ${mode.label}',
+            subtitle: mode.id == settings.themeMode.id
+                ? 'Active theme'
+                : (mode.subtitle ?? 'Switch color theme'),
+            keywords: 'theme appearance ${mode.id}',
+            onTap: () =>
+                _runAndClose(() => unawaited(settingsNotifier.setTheme(mode))),
+          ),
+      _PaletteAction(
+        icon: LucideIcons.layers,
+        title: 'Cycle Player Layout',
+        subtitle: 'Current: $currentLayoutLabel',
+        keywords: 'layout player preset switch workspace',
+        onTap: () => _runAndClose(() {
+          final curIdx = layoutChoices.indexOf(settings.expandedPlayerLayout);
+          final nextId =
+              layoutChoices[(curIdx + 1) % layoutChoices.length];
+          if (isSavedPlayerLayoutId(nextId)) {
+            ref.read(workspaceLayoutProvider.notifier).applySavedPreset(nextId);
+          }
+          unawaited(settingsNotifier.setExpandedPlayerLayout(nextId));
+        }),
+      ),
+      if (qLower.contains('layout'))
+        for (final id in layoutChoices)
+          _PaletteAction(
+            icon: LucideIcons.layers,
+            title:
+                'Layout: ${playerLayoutLabel(id, savedPresets: savedPresets)}',
+            subtitle: id == settings.expandedPlayerLayout
+                ? 'Active layout'
+                : 'Switch Now Playing layout',
+            keywords: 'layout player preset',
+            onTap: () => _runAndClose(() {
+              if (isSavedPlayerLayoutId(id)) {
+                ref.read(workspaceLayoutProvider.notifier).applySavedPreset(id);
+              }
+              unawaited(settingsNotifier.setExpandedPlayerLayout(id));
+            }),
+          ),
       _PaletteAction(
         icon: LucideIcons.listVideo,
         title: 'Open Queue',
@@ -697,6 +878,7 @@ class _CommandPaletteDialogState extends ConsumerState<CommandPaletteDialog> {
       router: router,
       rightPanelOpen: rightPanelOpen,
       rightPanelTab: rightPanelTab,
+      query: query,
     );
 
     final matchedActions = query.isEmpty

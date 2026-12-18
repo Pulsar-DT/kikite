@@ -1447,7 +1447,6 @@ class DownloadManager {
       preset,
       track,
       serverProfile: decodedProfile,
-      mobileServerProfile: _getMobileServerTranscodeProfile?.call(),
     );
     final streamUri = buildStreamUri(
       srv,

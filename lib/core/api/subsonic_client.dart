@@ -46,6 +46,7 @@ class SubsonicClient {
     this.timeout = const Duration(seconds: 30),
     this.preferFormPost = false,
     this.logger,
+    this.onApiSuccess,
   }) : _http = httpClient ?? http.Client(),
        _ownsHttpClient = httpClient == null;
 
@@ -55,6 +56,7 @@ class SubsonicClient {
   final Duration timeout;
   final bool preferFormPost;
   final AppLogger? logger;
+  final void Function()? onApiSuccess;
 
   static const int _slowRequestThresholdMs = 1500;
 
@@ -148,7 +150,7 @@ class SubsonicClient {
     if (usePost) {
       final postUri = baseUri.replace(path: '${baseUri.path}/rest/$cleanEndpoint');
       final formBody = _encodeQuery(authParams, multiParams);
-      return _performPost(
+      final env = await _performPost(
         _http,
         postUri,
         formBody,
@@ -156,6 +158,10 @@ class SubsonicClient {
         logger: logger,
         logApiErrors: logApiErrors,
       );
+      if (rawName != 'scrobble') {
+        onApiSuccess?.call();
+      }
+      return env;
     }
 
     final uri = multiParams.isEmpty
@@ -168,13 +174,17 @@ class SubsonicClient {
             query: _encodeQuery(authParams, multiParams),
           );
 
-    return _performGet(
+    final env = await _performGet(
       _http,
       uri,
       timeout,
       logger: logger,
       logApiErrors: logApiErrors,
     );
+    if (rawName != 'scrobble') {
+      onApiSuccess?.call();
+    }
+    return env;
   }
 
   /// Calls an unauthenticated public Subsonic/Onzoku endpoint (e.g. `getShare.view`).
@@ -862,6 +872,100 @@ class SubsonicClient {
     return SearchResult.fromJson(box);
   }
 
+  /// Paginated `search3` wrapper supporting artist/album/song offsets.
+  Future<SearchResult> search3Paged(
+    String query, {
+    int artistCount = 20,
+    int artistOffset = 0,
+    int albumCount = 20,
+    int albumOffset = 0,
+    int songCount = 30,
+    int songOffset = 0,
+  }) async {
+    if (artistOffset == 0 && albumOffset == 0 && songOffset == 0) {
+      return search3(
+        query,
+        artistCount: artistCount,
+        albumCount: albumCount,
+        songCount: songCount,
+      );
+    }
+    final env = await call(
+      'search3',
+      params: {
+        'query': query,
+        'artistCount': artistCount.toString(),
+        'artistOffset': artistOffset.toString(),
+        'albumCount': albumCount.toString(),
+        'albumOffset': albumOffset.toString(),
+        'songCount': songCount.toString(),
+        'songOffset': songOffset.toString(),
+      },
+    );
+    final box = env['searchResult3'] as Map<String, dynamic>? ?? const {};
+    return SearchResult.fromJson(box);
+  }
+
+  /// Lists all genres with track and album counts (`getGenres`).
+  Future<List<SubsonicGenre>> getGenres() async {
+    final env = await call('getGenres');
+    final box = env['genres'] as Map<String, dynamic>? ?? const {};
+    final raw = box['genre'] as List<dynamic>? ?? const [];
+    return raw
+        .whereType<Map<String, dynamic>>()
+        .map(SubsonicGenre.fromJson)
+        .where((g) => g.value.trim().isNotEmpty)
+        .toList(growable: false);
+  }
+
+  /// Lists top-level folder entries via `getIndexes`, optionally scoped to [musicFolderId].
+  Future<MusicDirectory> getIndexes({String? musicFolderId}) async {
+    final env = await call(
+      'getIndexes',
+      params: {
+        if (musicFolderId != null && musicFolderId.isNotEmpty)
+          'musicFolderId': musicFolderId,
+      },
+    );
+    final box = env['indexes'] as Map<String, dynamic>? ?? const {};
+    final folders = <MusicDirectoryFolder>[];
+    final rawIndices = box['index'] as List<dynamic>? ?? const [];
+    for (final idx in rawIndices) {
+      if (idx is! Map<String, dynamic>) continue;
+      final rawArtists = idx['artist'] as List<dynamic>? ?? const [];
+      for (final item in rawArtists) {
+        if (item is! Map<String, dynamic>) continue;
+        folders.add(
+          MusicDirectoryFolder(
+            id: item['id']?.toString() ?? '',
+            title: item['name']?.toString() ?? '',
+            coverArt: item['coverArt']?.toString() ?? '',
+          ),
+        );
+      }
+    }
+    final rawChildren = box['child'] as List<dynamic>? ?? const [];
+    final tracks = rawChildren
+        .whereType<Map<String, dynamic>>()
+        .map(Track.fromJson)
+        .toList(growable: false);
+    return MusicDirectory(
+      id: musicFolderId ?? '',
+      folders: folders,
+      tracks: tracks,
+    );
+  }
+
+  /// Lists subfolders and tracks inside a music directory (`getMusicDirectory`).
+  Future<MusicDirectory> getMusicDirectory(String id) async {
+    final env = await call(
+      'getMusicDirectory',
+      params: {if (id.isNotEmpty) 'id': id},
+    );
+    final box = env['directory'] as Map<String, dynamic>? ?? const {};
+    return MusicDirectory.fromJson(box);
+  }
+
   Future<ScanStatus> getScanStatus() async {
     final env = await call('getScanStatus');
     final box = env['scanStatus'] as Map<String, dynamic>? ?? const {};
@@ -1019,6 +1123,28 @@ class SubsonicClient {
       'getSonicSimilarTracks',
       params: {'id': id, 'count': count.toString()},
     );
+    return _parseSonicMatches(env);
+  }
+
+  /// Builds an acoustic bridge between [startSongId] and [endSongId]
+  /// (`GET /rest/findSonicPath.view`).
+  Future<List<Track>> findSonicPath(
+    String startSongId,
+    String endSongId, {
+    int? maxSteps,
+  }) async {
+    final env = await call(
+      'findSonicPath',
+      params: {
+        'startSongId': startSongId,
+        'endSongId': endSongId,
+        if (maxSteps != null && maxSteps > 0) 'count': maxSteps.toString(),
+      },
+    );
+    return _parseSonicMatches(env);
+  }
+
+  List<Track> _parseSonicMatches(Map<String, dynamic> env) {
     final raw = env['sonicMatch'] as List<dynamic>? ?? const [];
     final tracks = <Track>[];
     for (final item in raw) {
@@ -2065,11 +2191,53 @@ class SubsonicClient {
     return OnzokuLogPage.fromJson(box);
   }
 
-  Future<String> downloadOnzokuLogsText() async {
+  Future<String> downloadOnzokuLogsText() =>
+      _getRawText('onzoku/logs/download', label: 'Log download');
+
+  /// Exports a standard or smart playlist as raw M3U8 text
+  /// (`GET /rest/onzoku/playlist/export.m3u8?id=<playlistId>`).
+  Future<String> exportPlaylistM3U8(String playlistId) => _getRawText(
+    'onzoku/playlist/export.m3u8',
+    params: {'id': playlistId},
+    label: 'Playlist export',
+  );
+
+  /// Imports an M3U/M3U8 playlist payload (`POST /rest/onzoku/playlist/import.m3u8`).
+  Future<M3UImportResult> importPlaylistM3U8({
+    String? name,
+    String? playlistId,
+    String? comment,
+    bool? public,
+    String mode = 'replace',
+    required String content,
+  }) async {
+    final data = await _callOnzokuJson(
+      'POST',
+      'onzoku/playlist/import.m3u8',
+      jsonBody: {
+        if (name != null && name.trim().isNotEmpty) 'name': name.trim(),
+        if (playlistId != null && playlistId.trim().isNotEmpty)
+          'playlistId': playlistId.trim(),
+        if (comment != null && comment.trim().isNotEmpty)
+          'comment': comment.trim(),
+        'public': ?public,
+        'mode': mode,
+        'content': content,
+      },
+    );
+    return M3UImportResult.fromJson(data);
+  }
+
+  Future<String> _getRawText(
+    String endpoint, {
+    Map<String, String> params = const {},
+    required String label,
+  }) async {
     final baseUri = _parseBaseUri(server.baseUrl);
+    final cleanEndpoint = endpoint.startsWith('/') ? endpoint.substring(1) : endpoint;
     final uri = baseUri.replace(
-      path: '${baseUri.path}/rest/onzoku/logs/download',
-      queryParameters: buildAuthParams(server),
+      path: '${baseUri.path}/rest/$cleanEndpoint',
+      queryParameters: buildAuthParams(server, extra: params),
     );
     final sw = Stopwatch()..start();
     http.Response resp;
@@ -2078,31 +2246,31 @@ class SubsonicClient {
     } on TimeoutException {
       sw.stop();
       logger?.error(
-        '[api] Log download timed out (${sw.elapsedMilliseconds}ms): ${AppLogger.redactUri(uri)}',
+        '[api] $label timed out (${sw.elapsedMilliseconds}ms): ${AppLogger.redactUri(uri)}',
       );
-      throw const SubsonicException(
+      throw SubsonicException(
         code: 0,
-        message: 'Log download timed out',
+        message: '$label timed out',
         isNetworkError: true,
       );
     } on SocketException catch (e) {
       sw.stop();
       logger?.error(
-        '[api] Log download network error (${AppLogger.redactUri(uri)}): ${e.message}',
+        '[api] $label network error (${AppLogger.redactUri(uri)}): ${e.message}',
       );
       throw SubsonicException(
         code: 0,
-        message: 'Log download network error: ${e.message}',
+        message: '$label network error: ${e.message}',
         isNetworkError: true,
       );
     } on http.ClientException catch (e) {
       sw.stop();
       logger?.error(
-        '[api] Log download client error (${AppLogger.redactUri(uri)}): ${e.message}',
+        '[api] $label client error (${AppLogger.redactUri(uri)}): ${e.message}',
       );
       throw SubsonicException(
         code: 0,
-        message: 'Log download error: ${e.message}',
+        message: '$label error: ${e.message}',
         isNetworkError: true,
       );
     }
@@ -2114,30 +2282,40 @@ class SubsonicClient {
     }
     if (resp.statusCode >= 500) {
       logger?.error(
-        '[api] Log download failed (HTTP ${resp.statusCode}): ${AppLogger.redactUri(uri)}',
+        '[api] $label failed (HTTP ${resp.statusCode}): ${AppLogger.redactUri(uri)}',
       );
       throw SubsonicException(
         code: resp.statusCode,
-        message: 'Log download failed (HTTP ${resp.statusCode})',
+        message: '$label failed (HTTP ${resp.statusCode})',
         isNetworkError: true,
       );
     }
     if (resp.statusCode == 401 || resp.statusCode == 403) {
       logger?.error(
-        '[api] Log download auth failure (HTTP ${resp.statusCode}): ${AppLogger.redactUri(uri)}',
+        '[api] $label auth failure (HTTP ${resp.statusCode}): ${AppLogger.redactUri(uri)}',
       );
       throw SubsonicException(
         code: resp.statusCode == 401 ? 40 : 50,
-        message: 'Log download authentication failed (HTTP ${resp.statusCode})',
+        message: '$label authentication failed (HTTP ${resp.statusCode})',
       );
     }
     if (resp.statusCode >= 400) {
+      var errMsg = '$label failed (HTTP ${resp.statusCode})';
+      try {
+        final decoded = jsonDecode(utf8.decode(resp.bodyBytes));
+        if (decoded is Map<String, dynamic>) {
+          final rawErr = decoded['error']?.toString();
+          if (rawErr != null && rawErr.isNotEmpty) {
+            errMsg = rawErr;
+          }
+        }
+      } catch (_) {}
       logger?.error(
-        '[api] Log download failed (HTTP ${resp.statusCode}): ${AppLogger.redactUri(uri)}',
+        '[api] $label failed (HTTP ${resp.statusCode}): ${AppLogger.redactUri(uri)}',
       );
       throw SubsonicException(
         code: resp.statusCode,
-        message: 'Log download failed (HTTP ${resp.statusCode})',
+        message: errMsg,
       );
     }
     return utf8.decode(resp.bodyBytes, allowMalformed: true);
@@ -2266,6 +2444,7 @@ class SubsonicClient {
             errObj?['message']?.toString() ?? 'Unknown OpenSubsonic error';
         throw SubsonicException(code: code, message: msg);
       }
+      onApiSuccess?.call();
       return envelope;
     }
 
@@ -2281,6 +2460,7 @@ class SubsonicClient {
       );
     }
 
+    onApiSuccess?.call();
     return decoded;
   }
 
@@ -2462,6 +2642,27 @@ class SubsonicClient {
       return playlist;
     }
     return SmartPlaylist.fromJson(box);
+  }
+
+  /// Previews matching track count and sample tracks for [rules]
+  /// (`POST /rest/onzoku/smartPlaylist/preview`).
+  Future<SmartPlaylistPreview> previewSmartPlaylist(
+    SmartPlaylistRules rules, {
+    String sortBy = 'random',
+    int maxItems = 50,
+    int sampleLimit = 10,
+  }) async {
+    final data = await _callOnzokuJson(
+      'POST',
+      'onzoku/smartPlaylist/preview',
+      jsonBody: {
+        'rules': rules.toJson(),
+        'sortBy': sortBy,
+        'maxItems': maxItems,
+        'sampleLimit': sampleLimit,
+      },
+    );
+    return SmartPlaylistPreview.fromJson(data);
   }
 
   /// Deletes a smart playlist (`DELETE /rest/onzoku/smartPlaylist?id=...`).
@@ -3036,6 +3237,27 @@ class SubsonicClient {
         (data['settings'] ?? data['onzokuSettings']) as Map<String, dynamic>? ??
         data;
     return OnzokuRuntimeSettings.fromJson(box);
+  }
+
+  /// Fetches transcoder FFmpeg readiness and disk cache statistics
+  /// (`GET /rest/onzoku/transcodeStats`).
+  Future<OnzokuTranscodeStats> getTranscodeStats() async {
+    final data = await _callOnzokuJson('GET', 'onzoku/transcodeStats');
+    return OnzokuTranscodeStats.fromJson(data);
+  }
+
+  /// Clears cached transcoded files on the server and returns the removed count
+  /// (`POST /rest/onzoku/transcodeClear`).
+  Future<int> clearTranscodeCache() async {
+    final data = await _callOnzokuJson('POST', 'onzoku/transcodeClear');
+    final box =
+        (data['onzokuTranscodeClear'] ?? data['transcodeClear'])
+            as Map<String, dynamic>? ??
+        data;
+    final raw = box['removed'];
+    if (raw is int) return raw;
+    if (raw is num) return raw.toInt();
+    return int.tryParse(raw?.toString() ?? '') ?? 0;
   }
 
   /// Updates live runtime server settings (`POST /rest/onzoku/settings`).

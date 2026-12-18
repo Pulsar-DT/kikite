@@ -215,6 +215,22 @@ class _DesktopWindowButtonsState extends State<DesktopWindowButtons>
                 Center(child: Container(width: 1, height: 18, color: c.line)),
                 const SizedBox(width: 4),
               ],
+              ValueListenableBuilder<bool>(
+                valueListenable: DesktopWindow.miniPlayerModeNotifier,
+                builder: (context, isMini, _) {
+                  return _WindowControlButton(
+                    key: const ValueKey('desktop_window_mini_player'),
+                    tooltip: isMini
+                        ? 'Exit mini-player'
+                        : 'Mini-player (always on top)',
+                    icon: LucideIcons.pictureInPicture2,
+                    iconSize: 13,
+                    width: 36,
+                    defaultFgColor: isMini ? c.accent : widget.iconColor,
+                    onTap: () => unawaited(DesktopWindow.toggleMiniPlayerMode()),
+                  );
+                },
+              ),
               _WindowControlButton(
                 key: const ValueKey('desktop_window_minimize'),
                 tooltip: 'Minimize',

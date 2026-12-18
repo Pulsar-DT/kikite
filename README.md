@@ -40,7 +40,7 @@ Pre-built installers and packages are published automatically on **[GitHub Relea
 | **Windows** | [`.exe` Installer](https://github.com/Pulsar-DT/kikite/releases/latest/download/kikite-windows-x64-setup.exe) · [`.zip` Portable](https://github.com/Pulsar-DT/kikite/releases/latest/download/kikite-windows-x64.zip) | x64 Inno Setup installer & portable archive |
 | **macOS** | [`.dmg`](https://github.com/Pulsar-DT/kikite/releases/latest/download/kikite-macos.dmg) · [`.zip`](https://github.com/Pulsar-DT/kikite/releases/latest/download/kikite-macos.zip) | Apple Silicon native app bundle |
 | **Linux** | [`x64 .AppImage`](https://github.com/Pulsar-DT/kikite/releases/latest/download/kikite-linux-x64.AppImage) · [`x64 .tar.gz`](https://github.com/Pulsar-DT/kikite/releases/latest/download/kikite-linux-x64.tar.gz) · [`ARM64 .AppImage`](https://github.com/Pulsar-DT/kikite/releases/latest/download/kikite-linux-arm64.AppImage) · [`ARM64 .tar.gz`](https://github.com/Pulsar-DT/kikite/releases/latest/download/kikite-linux-arm64.tar.gz) | Wayland & X11 + `.desktop` deep-link installer |
-| **Android** | [`arm64 .apk`](https://github.com/Pulsar-DT/kikite/releases/latest/download/kikite-android-arm64.apk) · [`armv7 .apk`](https://github.com/Pulsar-DT/kikite/releases/latest/download/kikite-android-armv7.apk) | Android Auto, Chromecast, Foldables & Shizuku/PackageInstaller self-updater |
+| **Android** | [`arm64 .apk`](https://github.com/Pulsar-DT/kikite/releases/latest/download/kikite-android-arm64.apk) · [`armv7 .apk`](https://github.com/Pulsar-DT/kikite/releases/latest/download/kikite-android-armv7.apk) | Android Auto (with auto-resume), Home Screen Widget, 10-band EQ, Chromecast & Foldables |
 | **iOS** | [`.ipa` (Unsigned)](https://github.com/Pulsar-DT/kikite/releases/latest/download/kikite-ios-unsigned.ipa) | Apple CarPlay & Siri voice playback |
 | **Web** | [`.tar.gz` Static SPA](https://github.com/Pulsar-DT/kikite/releases/latest/download/kikite-web.tar.gz) · [`ghcr.io/pulsar-dt/kikite`](https://github.com/Pulsar-DT/kikite/pkgs/container/kikite) | Also **bundled out of the box** in [`ghcr.io/pulsar-dt/onzoku`](https://github.com/Pulsar-DT/onzoku) |
 
@@ -100,7 +100,7 @@ Works with **any OpenSubsonic / Subsonic server** ([Onzoku](https://github.com/P
 
 <p align="center">
   <img src="docs/images/themes-editorial.png" alt="Kikite Themes: Midnight, Light, Espresso, Sakura & Material You (Dynamic)" width="100%" />
-  <sub><strong>9 Themes (8 Curated Palettes + Live Material You)</strong> · Auto-follows <code>matugen</code> (<code>~/.config/kikite/colors.json</code> &amp; GTK4/GTK3 CSS), XDG Desktop Portal, Android 12+ <code>CorePalette</code>, and Windows/macOS accents with live hot-reload.</sub>
+  <sub><strong>10 Themes (8 Curated Palettes + Material You &amp; Material You AMOLED)</strong> · Auto Light/Dark system theme pair, desktop window transparency, <code>matugen</code> (<code>~/.config/kikite/colors.json</code> &amp; GTK4/GTK3 CSS), XDG Portal, Android 12+ <code>CorePalette</code>, and live hot-reload.</sub>
 </p>
 
 <details>
@@ -131,12 +131,12 @@ Works with **any OpenSubsonic / Subsonic server** ([Onzoku](https://github.com/P
 
 ## Highlights
 
-- **Modular Player Layout Engine v2** — 23 atomic rearrangeable modules, 10 v8 presets, Portrait/Landscape buckets, overlapping/bleed tiles, per-tile colors & icons, Live Preset Preview, and Base64 sharing. ([Guide →](docs/player-layouts-and-editor.md))
-- **Instant Skips & 7-Style FFT Visualizer** — 500 MiB audio & cover caches with next-2-tracks + lyrics prefetch, real-time AudioMotion-inspired FFT visualizer across Desktop/Web/Android/iOS (`bars`, `area`, `led`, `mirrored`, `line`, `radial`, `waveform`), 10-band desktop EQ, ReplayGain, crossfade, and gapless playback. ([Guide →](docs/audio-visualizer-and-playback.md))
-- **Listen-Along & Discord Rich Presence** — Multi-device, federated cross-server, and zero-setup **Temporary Guest** sessions (`guestToken`) with smooth track-start & `seekRevision` sync, plus client & server-side Discord RPC with Join buttons. ([Guide →](docs/listen-along-and-discord-rpc.md))
-- **9 Themes + Live Material You** — 8 curated palettes plus automatic **Material You** system dynamic theming (`matugen` JSON, GTK4/GTK3 CSS, XDG Portal, Android 12+, Windows/macOS) with live hot-reload. ([Guide →](docs/themes-and-customization.md))
-- **Lyrics, Tagging & Uploads** — Word/line-synced lyrics, built-in Synced Lyrics Editor, inline tag editor, streaming folder/archive uploads, and full Onzoku Server Admin & Beets Tagger integration. ([Guide →](docs/lyrics-metadata-and-uploads.md))
-- **Desktop, Mobile, Foldable & Automotive Polish** — Wayland/X11/macOS/Win32 titlebar modes, 4K/HiDPI `AppScale`, `Ctrl+K` Command Palette, Foldables (Book & Tabletop), Chromecast, Android Auto, Apple CarPlay, and Siri. ([Guide →](docs/getting-started.md))
+- **Modular Player Layout Engine v2** — 23 atomic rearrangeable modules, 10 presets, Portrait/Landscape buckets, overlapping/bleed tiles, draft/undo/redo, keyboard shortcuts, Live Preset Preview, and Base64 sharing. ([Guide →](docs/player-layouts-and-editor.md))
+- **Instant Skips, Dual-Deck Crossfade & 7-Style FFT Visualizer** — 500 MiB integrity-checked audio & cover caches with next-2-tracks + lyrics prefetch, SQLite offline scrobble queue, 10-band EQ (Desktop & Android), ReplayGain, dual-deck overlapping crossfade, and 7-style FFT visualizer (`bars`, `area`, `led`, `mirrored`, `line`, `radial`, `waveform`). ([Guide →](docs/audio-visualizer-and-playback.md))
+- **Listen-Along, QR Sharing & Discord RPC** — Multi-device, federated cross-server, and zero-setup **Temporary Guest** sessions (`guestToken`) with QR sharing, smooth `seekRevision` sync, plus client & server-side Discord RPC. ([Guide →](docs/listen-along-and-discord-rpc.md))
+- **10 Themes + Auto Light/Dark + Transparency** — 8 curated palettes plus **Material You** & **Material You AMOLED** with Auto Light/Dark theme pairing, `matugen`/GTK/OS live hot-reload, and desktop window transparency. ([Guide →](docs/themes-and-customization.md))
+- **Onzoku Manager, Library Browsing & Smart Playlists** — Unified `/onzoku` workspace for uploads, Beets tagging, 96-dim Sonic analysis & **Acoustic Bridge**, synced lyrics editor, Genres/Decades/Folders tabs, Multi-Select bulk actions, Smart Playlist preview, and `.m3u8` import/export. ([Guide →](docs/lyrics-metadata-and-uploads.md))
+- **Desktop, Mobile, Foldable & Automotive Polish** — System tray & always-on-top mini-player, Windows SMTC artwork/timeline/seek, Android home screen widget, Wayland/X11/macOS/Win32 titlebars, `Ctrl+K` Command Palette, Foldables, Chromecast, Android Auto, CarPlay, and Siri. ([Guide →](docs/getting-started.md))
 
 ---
 
@@ -148,10 +148,10 @@ Full guides live on the **[Kikite GitHub Wiki](https://github.com/Pulsar-DT/kiki
 |---|---|
 | **[Getting Started](docs/getting-started.md)** | Platforms, server setup, Guest Listen-Along, titlebar modes, 4K/HiDPI `AppScale`, shortcuts |
 | **[Player Layouts & Editor](docs/player-layouts-and-editor.md)** | 23 atomic modules, 10 v8 presets, `_Lyrics`/`_Queue` sub-layouts, grid density & sharing |
-| **[Audio Visualizer & Playback](docs/audio-visualizer-and-playback.md)** | 7-style FFT visualizer, 500 MiB caches, adaptive Mobile Data picker, EQ, ReplayGain & queue |
-| **[Listen-Along & Discord RPC](docs/listen-along-and-discord-rpc.md)** | Shared/Federated/Guest sessions, NTP/RTT/`seekRevision` sync, Client & Server Discord RPC |
-| **[Lyrics, Metadata & Uploads](docs/lyrics-metadata-and-uploads.md)** | Synced lyrics & editor, inline tag editor, Beets uploads, CarPlay/Android Auto/MPRIS/SMTC |
-| **[Themes & Customization](docs/themes-and-customization.md)** | 9 themes, **Material You** & `matugen` template, dynamic ambience & window chrome |
+| **[Audio Visualizer & Playback](docs/audio-visualizer-and-playback.md)** | 7-style FFT visualizer, 500 MiB caches, offline scrobble queue, 10-band EQ (Desktop/Android), dual-deck crossfade |
+| **[Listen-Along & Discord RPC](docs/listen-along-and-discord-rpc.md)** | Shared/Federated/Guest sessions, QR invites, `seekRevision` sync, Client & Onzoku Manager Discord RPC |
+| **[Lyrics, Metadata & Uploads](docs/lyrics-metadata-and-uploads.md)** | Onzoku Manager (`/onzoku`), Genres/Decades/Folders, Multi-Select, Acoustic Bridge, Smart Playlists & `.m3u8` |
+| **[Themes & Customization](docs/themes-and-customization.md)** | 10 themes (`Material You AMOLED`), Auto Light/Dark pair, `matugen` template, window transparency & tray |
 | **[Troubleshooting & FAQ](docs/troubleshooting-and-faq.md)** | Streaming/transcoding, clearing caches, desktop tips, diagnostics & privacy |
 
 ---
@@ -164,7 +164,7 @@ Requires **Flutter 3.50+** (Dart SDK `^3.14.0`).
 git clone https://github.com/Pulsar-DT/kikite.git
 cd kikite
 flutter pub get
-flutter build linux --release --dart-define=KIKITE_VERSION=0.0.50
+flutter build linux --release --dart-define=KIKITE_VERSION=0.0.73
 ```
 
 <details>
@@ -175,11 +175,11 @@ flutter build linux --release --dart-define=KIKITE_VERSION=0.0.50
 dart run build_runner build --delete-conflicting-outputs
 
 # Desktop / Mobile / Web builds
-flutter build macos --release --dart-define=KIKITE_VERSION=0.0.50
-flutter build windows --release --dart-define=KIKITE_VERSION=0.0.50
-flutter build apk --release --split-per-abi --dart-define=KIKITE_VERSION=0.0.50
-flutter build ios --release --no-codesign --dart-define=KIKITE_VERSION=0.0.50
-flutter build web --release --dart-define=KIKITE_VERSION=0.0.50
+flutter build macos --release --dart-define=KIKITE_VERSION=0.0.73
+flutter build windows --release --dart-define=KIKITE_VERSION=0.0.73
+flutter build apk --release --split-per-abi --dart-define=KIKITE_VERSION=0.0.73
+flutter build ios --release --no-codesign --dart-define=KIKITE_VERSION=0.0.73
+flutter build web --release --dart-define=KIKITE_VERSION=0.0.73
 
 # Standalone Web Docker container
 cp web/settings.example.js web/settings.js

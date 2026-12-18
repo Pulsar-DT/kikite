@@ -42,16 +42,17 @@ Listen-Along sessions keep every participant locked to the same beat using:
 Kikite registers `kikite://` and `onzoku://` custom URL schemes across **Android, iOS, macOS, Windows, and Linux** (via the bundled `.desktop` + installer script):
 
 - **Join a Session:** `kikite://session/<CODE>` or `kikite://session/<CODE>?server=https://music.example.com`
+- **QR Code Sharing (Sessions & Shares):** Generate scannable QR codes directly in the **Sessions** sheet and **Public Shares** manager so nearby friends can scan and join or open shared links immediately.
 - Clicking a Discord **Join Listen-Along** button or pasting an invite URL into the Join Session dialog routes directly into the session.
 
 ---
 
 ## Discord Rich Presence
 
-Kikite supports **two complementary Discord presence modes**, both configurable in **Settings → Discord**:
+Kikite supports **two complementary Discord presence modes**:
 
-### 1. Desktop Rich Presence (Local IPC)
-Available on **Windows, macOS, and Linux** when the Discord desktop app is running locally:
+### 1. Desktop Rich Presence (Local IPC — **Settings → Discord**)
+Available on **Windows, macOS, and Linux** when the Discord desktop app is running locally (configured in **Settings → Discord**):
 - **Show when paused:** Keep your activity visible while playback is paused.
 - **Show timestamps:** Display live elapsed/remaining track progress in Discord.
 - **Status display line:** Choose whether Discord displays the **App name**, **Song title**, or **Artist name**.
@@ -63,5 +64,5 @@ Available on **Windows, macOS, and Linux** when the Discord desktop app is runni
 - **Listen-Along Party & Join Button:** When hosting or participating in a shareable Listen-Along session, Kikite publishes party size, Listen-Along thumbnails, and a **Join** button that hands off `kikite://session/<CODE>?server=<url>` to friends.
 - **Custom Client ID:** Override the default Discord Application Client ID if desired.
 
-### 2. Server-Side Discord Gateway Presence (Onzoku)
-When connected to an **Onzoku** server, you can configure **Server-Side Discord Presence** in **Settings → Discord**. Because Onzoku updates Discord directly on your behalf, your listening status — including track artwork, timestamps, and Listen-Along invites — updates even when listening from **Android, iOS, Web, CarPlay, or Android Auto**.
+### 2. Server-Side Discord Gateway Presence (**Onzoku Manager (`/onzoku`) → Discord Presence**)
+When connected to an **Onzoku** server, configure **Server-Side Discord Presence** in **Onzoku Manager (`/onzoku`) → Discord Presence** (via token or QR login). Because Onzoku updates Discord directly on your behalf, your listening status — including track artwork, timestamps, and Listen-Along invites — updates even when listening from **Android, iOS, Web, CarPlay, or Android Auto**.

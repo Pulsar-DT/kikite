@@ -1,8 +1,14 @@
 import 'dart:async';
+import 'dart:convert';
 
+import 'package:file_selector/file_selector.dart';
+import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:path_provider/path_provider.dart';
+import 'package:share_plus/share_plus.dart' show ShareParams, SharePlus;
 
 import '../../app/providers.dart';
 import '../../core/api/subsonic_client.dart';
@@ -769,6 +775,329 @@ class _AddTracksToPlaylistSheetState
               ),
             ],
           ),
+        ),
+      ],
+    );
+  }
+}
+
+String _sanitizeM3U8Filename(String raw) {
+  final cleaned = raw.trim().replaceAll(RegExp(r'[\\/:*?"<>|]+'), '_');
+  final base = cleaned.isEmpty ? 'playlist' : cleaned;
+  return '$base.m3u8';
+}
+
+/// Exports [playlist] as M3U8 via `/rest/onzoku/playlist/export.m3u8` and
+/// saves or shares the file (with clipboard fallback).
+Future<void> exportPlaylistM3U8Action(
+  BuildContext context,
+  WidgetRef ref,
+  Playlist playlist,
+) async {
+  final client = ref.read(subsonicClientProvider);
+  if (client == null) return;
+  try {
+    final m3uText = await client.exportPlaylistM3U8(playlist.id);
+    if (!context.mounted) return;
+    final filename = _sanitizeM3U8Filename(playlist.name);
+    final bytes = Uint8List.fromList(utf8.encode(m3uText));
+    final isDesktop =
+        !kIsWeb &&
+        (defaultTargetPlatform == TargetPlatform.linux ||
+            defaultTargetPlatform == TargetPlatform.windows ||
+            defaultTargetPlatform == TargetPlatform.macOS);
+    final isMobile =
+        !kIsWeb &&
+        (defaultTargetPlatform == TargetPlatform.android ||
+            defaultTargetPlatform == TargetPlatform.iOS);
+
+    if (isDesktop) {
+      final loc = await getSaveLocation(
+        suggestedName: filename,
+        acceptedTypeGroups: const [
+          XTypeGroup(label: 'M3U8 Playlists', extensions: ['m3u8', 'm3u']),
+        ],
+      );
+      if (loc == null) return;
+      await XFile.fromData(
+        bytes,
+        name: filename,
+        mimeType: 'audio/x-mpegurl',
+      ).saveTo(loc.path);
+      if (context.mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Exported "$filename" to ${loc.path}')),
+        );
+      }
+      return;
+    }
+
+    if (isMobile) {
+      final tempDir = await getTemporaryDirectory();
+      final savePath = '${tempDir.path}/$filename';
+      await XFile.fromData(
+        bytes,
+        name: filename,
+        mimeType: 'audio/x-mpegurl',
+      ).saveTo(savePath);
+      if (!context.mounted) return;
+      Rect? shareOrigin;
+      final box = context.findRenderObject() as RenderBox?;
+      if (box != null && box.hasSize) {
+        shareOrigin = box.localToGlobal(Offset.zero) & box.size;
+      }
+      await SharePlus.instance.share(
+        ShareParams(
+          files: [XFile(savePath, mimeType: 'audio/x-mpegurl')],
+          subject: playlist.name,
+          sharePositionOrigin: shareOrigin,
+        ),
+      );
+      return;
+    }
+
+    await Clipboard.setData(ClipboardData(text: m3uText));
+    if (context.mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('Copied M3U8 export for "${playlist.name}" to clipboard'),
+        ),
+      );
+    }
+  } catch (e) {
+    if (context.mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Failed to export M3U8: $e')),
+      );
+    }
+  }
+}
+
+/// Opens a dialog to import an `.m3u8`/`.m3u` file or pasted playlist text.
+Future<M3UImportResult?> showImportM3U8Dialog(
+  BuildContext context,
+  WidgetRef ref, {
+  Playlist? targetPlaylist,
+}) async {
+  final client = ref.read(subsonicClientProvider);
+  if (client == null) return null;
+
+  final draft = await showDialog<
+    ({String name, String content, String mode, bool? isPublic})
+  >(
+    context: context,
+    builder: (_) => _ImportM3U8Dialog(targetPlaylist: targetPlaylist),
+  );
+  if (draft == null || !context.mounted) return null;
+
+  try {
+    final result = await client.importPlaylistM3U8(
+      name: draft.name,
+      playlistId: targetPlaylist?.id,
+      public: draft.isPublic,
+      mode: draft.mode,
+      content: draft.content,
+    );
+    if (!context.mounted) return result;
+    invalidatePlaylistCaches(ref, playlistId: result.playlist?.id);
+    final plName = result.playlist?.name ?? (draft.name.isNotEmpty ? draft.name : 'Imported Playlist');
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(
+          'Imported "$plName": ${result.matchedCount}/${result.totalEntries} tracks matched'
+          '${result.unmatchedCount > 0 ? ' (${result.unmatchedCount} unmatched)' : ''}',
+        ),
+      ),
+    );
+    return result;
+  } catch (e) {
+    if (context.mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Failed to import M3U8: $e')),
+      );
+    }
+    return null;
+  }
+}
+
+class _ImportM3U8Dialog extends StatefulWidget {
+  const _ImportM3U8Dialog({this.targetPlaylist});
+
+  final Playlist? targetPlaylist;
+
+  @override
+  State<_ImportM3U8Dialog> createState() => _ImportM3U8DialogState();
+}
+
+class _ImportM3U8DialogState extends State<_ImportM3U8Dialog> {
+  late final TextEditingController _nameCtrl;
+  late final TextEditingController _contentCtrl;
+  String _mode = 'replace';
+  bool _isPublic = false;
+  String? _fileName;
+  String? _err;
+
+  @override
+  void initState() {
+    super.initState();
+    _nameCtrl = TextEditingController(text: widget.targetPlaylist?.name ?? '');
+    _contentCtrl = TextEditingController();
+    _isPublic = widget.targetPlaylist?.public ?? false;
+  }
+
+  @override
+  void dispose() {
+    _nameCtrl.dispose();
+    _contentCtrl.dispose();
+    super.dispose();
+  }
+
+  Future<void> _pickFile() async {
+    try {
+      final file = await openFile(
+        acceptedTypeGroups: const [
+          XTypeGroup(
+            label: 'M3U / M3U8 Playlists',
+            extensions: ['m3u8', 'm3u', 'txt'],
+          ),
+        ],
+      );
+      if (file == null || !mounted) return;
+      final text = await file.readAsString();
+      if (!mounted) return;
+      setState(() {
+        _fileName = file.name;
+        _contentCtrl.text = text;
+        _err = null;
+        if (_nameCtrl.text.trim().isEmpty) {
+          final dot = file.name.lastIndexOf('.');
+          _nameCtrl.text = dot > 0 ? file.name.substring(0, dot) : file.name;
+        }
+      });
+    } catch (e) {
+      if (mounted) setState(() => _err = 'Could not read file: $e');
+    }
+  }
+
+  void _submit() {
+    final content = _contentCtrl.text.trim();
+    if (content.isEmpty) {
+      setState(() => _err = 'Choose an M3U8 file or paste playlist entries.');
+      return;
+    }
+    Navigator.of(context).pop((
+      name: _nameCtrl.text.trim(),
+      content: _contentCtrl.text,
+      mode: _mode,
+      isPublic: widget.targetPlaylist == null ? _isPublic : null,
+    ));
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.colors;
+    return AlertDialog(
+      title: Row(
+        children: [
+          Icon(LucideIcons.fileUp, size: 19, color: c.accent),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Text(
+              widget.targetPlaylist == null
+                  ? 'Import M3U8 Playlist'
+                  : 'Import M3U8 into "${widget.targetPlaylist!.name}"',
+              overflow: TextOverflow.ellipsis,
+            ),
+          ),
+        ],
+      ),
+      content: SizedBox(
+        width: 500,
+        child: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                children: [
+                  OutlinedButton.icon(
+                    onPressed: _pickFile,
+                    icon: const Icon(LucideIcons.folderOpen, size: 15),
+                    label: const Text('Choose .m3u8 / .m3u file…'),
+                  ),
+                  if (_fileName != null)
+                    Text(
+                      _fileName!,
+                      style: TextStyle(fontSize: 12, color: c.dim),
+                    ),
+                ],
+              ),
+              const SizedBox(height: AppTokens.spaceMd),
+              if (widget.targetPlaylist == null) ...[
+                TextField(
+                  controller: _nameCtrl,
+                  decoration: const InputDecoration(
+                    labelText: 'Playlist name (optional if set in file)',
+                    hintText: 'Imported Playlist',
+                  ),
+                ),
+                const SizedBox(height: AppTokens.spaceSm),
+              ] else ...[
+                Wrap(
+                  spacing: 8,
+                  children: [
+                    ChoiceChip(
+                      label: const Text('Replace tracks'),
+                      selected: _mode == 'replace',
+                      onSelected: (_) => setState(() => _mode = 'replace'),
+                    ),
+                    ChoiceChip(
+                      label: const Text('Append tracks'),
+                      selected: _mode == 'append',
+                      onSelected: (_) => setState(() => _mode = 'append'),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: AppTokens.spaceSm),
+              ],
+              TextField(
+                controller: _contentCtrl,
+                minLines: 5,
+                maxLines: 10,
+                decoration: const InputDecoration(
+                  labelText: 'M3U8 / M3U content',
+                  hintText: '#EXTM3U\n#EXTINF:240,Artist - Title\n/music/track.flac',
+                  alignLabelWithHint: true,
+                ),
+              ),
+              if (widget.targetPlaylist == null) ...[
+                const SizedBox(height: AppTokens.spaceXs),
+                SwitchListTile.adaptive(
+                  contentPadding: EdgeInsets.zero,
+                  title: const Text('Public playlist'),
+                  value: _isPublic,
+                  onChanged: (v) => setState(() => _isPublic = v),
+                ),
+              ],
+              if (_err != null) ...[
+                const SizedBox(height: AppTokens.spaceSm),
+                Text(_err!, style: TextStyle(color: c.err, fontSize: 12.5)),
+              ],
+            ],
+          ),
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.of(context).pop(),
+          child: const Text('Cancel'),
+        ),
+        FilledButton(
+          onPressed: _submit,
+          child: const Text('Import'),
         ),
       ],
     );

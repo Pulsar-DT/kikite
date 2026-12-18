@@ -4,6 +4,153 @@ All notable changes to Kikite are documented in this file. Release versions foll
 
 ## [Unreleased]
 
+## [0.0.73] - 2026-12-18
+
+### Added
+- **Android 10-Band Equalizer:** Wired native `AndroidEqualizer` parameters on Android with smooth 10-band interpolation matching the desktop parametric EQ presets and custom bands.
+- **Dual-Deck Overlapping Crossfade:** Implemented true dual-deck equal-power overlapping crossfade playback on desktop (`media_kit`), eliminating hard cuts between tracks.
+- **Desktop System Tray & Always-On-Top Mini-Player:** Added native **Minimize to system tray** support, tray playback controls, and a compact always-on-top **Mini-Player** mode across Linux, macOS, and Windows.
+- **Windows SMTC Artwork, Timeline & Seek:** Added live album artwork, timeline duration/position reporting, and seek scrubbing support to Windows System Media Transport Controls (SMTC).
+- **Android Now Playing Home Screen Widget:** Added a native Android home screen widget (`KikiteMediaWidgetProvider`) displaying artwork, track info, and Play/Pause/Previous/Next transport controls.
+- **SQLite Offline Scrobble Queue (`PendingScrobbles`):** Persisted failed or offline playback scrobbles in SQLite and automatically flushed them when connectivity returns.
+- **Secure Credential Storage:** Added platform-native secure storage (`SecureCredentialStore`) for saved server credentials and API keys.
+- **Auto Light/Dark System Theme Pair:** Added **Follow system light/dark** in **Settings → Appearance** with independent Light and Dark theme selectors.
+- **QR Sharing for Sessions & Shares:** Added scannable QR code modals for Listen-Along session invites and public share links.
+- **Full-Catalog Library Views & Multi-Select:** Added **Genres**, **Decades**, and **Folders** browse tabs, full-catalog library sorting and filtering, and **Multi-Select** bulk track actions (Play, Queue, Add to Playlist, Download, Star).
+- **Transcode Cache Admin UI:** Added live transcode cache file count, disk usage, and one-click **Clear Cache** inside **Server admin → Transcoding**.
+- **Acoustic Bridge (Sonic Path) UI:** Added the interactive **Acoustic Bridge (Sonic Path)** dialog (`sonic_path_dialog`) to build smooth transition queues and playlists between any two tracks.
+- **Enhanced Smart Playlists & M3U8 Import/Export:** Added expanded rule fields/operators, nested rule groups, live **Smart Playlist Preview**, and `.m3u8` playlist import & export.
+- **Layout Editor Draft, Undo/Redo & Keyboard Shortcuts:** Added local draft isolation with Save/Discard protection, Undo/Redo history (`Ctrl+Z` / `Ctrl+Shift+Z` / `Ctrl+Y`), and keyboard shortcuts (`Ctrl+S`, `Ctrl+D`, Arrow nudge, `Shift+Arrow` resize, `Delete`/`Backspace`, `Escape`).
+- **Command Palette, Stats & Search Upgrades:** Added Top Genres breakdown in Stats, Acoustic Bridge & Equalizer commands in the Command Palette, and improved search interactions.
+
+### Changed
+- **Desktop Media Playback Speed:** Synchronized playback speed state across desktop `media_kit` and OS media controls (MPRIS, macOS, Windows SMTC).
+
+### Fixed
+- **Audio Stream Cache Integrity & Timeouts:** Hardened `AudioStreamCache` file completeness checks, atomic writes, and fetch timeouts to prevent partial or corrupt cached streams.
+- **iOS Visualizer Pause Freeze:** Fixed native `VisualizerPlugin.swift` tap/buffer handling when pausing or swiping away on iOS.
+
+## [0.0.72] - 2026-12-18
+
+### Fixed
+- **Android Auto Queue Persistence & Auto-Resume:** Persisted local playback queues across process restarts and automatically resumed Android Auto `MediaSession` state on reconnect.
+
+## [0.0.71] - 2026-12-18
+
+### Fixed
+- **Windows `lavfi` Audio Filter Fallback & Frameless Window Dragging:** Added graceful fallback when `libmpv` `lavfi` equalizer filters are unsupported on Windows and fixed frameless titlebar window dragging.
+
+## [0.0.70] - 2026-12-17
+
+### Added
+- **Desktop Window Transparency & Opacity Slider:** Added **Transparent window** toggle and **Window opacity** slider (`20%–95%`) across Linux, macOS, and Windows.
+
+## [0.0.69] - 2026-12-17
+
+### Changed
+- Updated settings hub test assertions for Server admin navigation.
+
+## [0.0.68] - 2026-12-17
+
+### Added
+- **Dedicated Onzoku Manager (`/onzoku`):** Consolidated Uploads & Ingest, Tagging & Beets, Sonic Analysis, Lyrics & Sync, Integrations, Server-Side Discord Presence, and API Keys into a unified workspace accessible from Settings and navigation.
+- **Material You AMOLED Theme:** Added `Material You AMOLED` pairing true-black `#000000` surfaces with live system/matugen dynamic colors.
+
+## [0.0.67] - 2026-12-17
+
+### Fixed
+- **Audio Specs, Seekbar Alignment & Beets Diffs:** Fixed transcoded audio spec badges, edge-to-edge modular seekbar alignment, and per-track Beets metadata diff previews.
+
+## [0.0.66] - 2026-12-16
+
+### Fixed
+- **Mobile Visualizer AGC & Pause/Swipe Freeze:** Scaled mobile visualizer AGC to per-band peaks and fixed playback/visualizer freezes after pausing and swiping off on Android and iOS.
+
+## [0.0.65] - 2026-12-16
+
+### Fixed
+- **Mobile FFT DSP Parity:** Switched Android and iOS native visualizer plugins to Hann-windowed Parseval band-integrated FFT.
+
+## [0.0.64] - 2026-12-16
+
+### Fixed
+- **ActionBar Layout Switch & Editor Backdrop Parity:** Unified `ActionBar` layout-switch items and matched Visual Layout Editor theme backdrops to the live player.
+
+## [0.0.63] - 2026-12-16
+
+### Fixed
+- **Android Auto Hardening:** Hardened cold-start media browsing, recent queue resumption, patchy-signal offline fallbacks, and `MediaSession` transport controls (plus live emulator instrumentation tests).
+
+## [0.0.62] - 2026-12-15
+
+### Added
+- **Desktop Search Quick Actions:** Added right-click Quick Action Menu (QAM) and inline queue/radio buttons to desktop search results.
+
+## [0.0.61] - 2026-12-15
+
+### Fixed
+- **User Preset Protection & Lyrics Cache Keys:** Protected `userModified` presets from default migrations and keyed L2 SQLite lyrics cache entries by `enhanced`/structured mode.
+
+## [0.0.60] - 2026-12-15
+
+### Fixed
+- **Seekbar/Volume Accent Tint & Buffer Indicator:** Tinted seekbar and volume tracks with the active accent color, added a playback buffer indicator, and revealed Up Next near track end.
+
+## [0.0.59] - 2026-12-15
+
+### Fixed
+- **Queue Cover Art Aspect Ratio:** Removed `ListTile` leading height clamping so queue cover thumbnails stay true 1:1 squares.
+
+## [0.0.58] - 2026-12-15
+
+### Added
+- **Bidirectional Stack Groups & Expand-When-Panel-Hidden Primitives:** Added new modular layout primitives and migrated `Immersive` to v13.
+
+## [0.0.57] - 2026-12-15
+
+### Added
+- **Inactivity Auto-Hide, Queue Density & Collapsible Side Panel:** Added per-tile inactivity auto-hide, Queue row density modes, and OG `Immersive` collapsible side panel.
+
+## [0.0.56] - 2026-12-15
+
+### Fixed
+- **Playback Startup & Android Session Recovery:** Optimized playback startup latency, fixed Android session recovery and visualizer DSP parity, and fixed headless CI tests.
+
+## [0.0.55] - 2026-12-15
+
+### Added
+- **Cover Blur Backdrop & Fullscreen Lyrics Surface Hiding:** Added `Cover Blur` ambience/backdrop mode, `hideBgInFullscreen` for lyrics tiles, and independent lyrics tab backgrounds.
+
+## [0.0.54] - 2026-12-15
+
+### Changed
+- Removed cover-art drop shadows from all default player presets (v11).
+
+## [0.0.53] - 2026-12-15
+
+### Changed
+- Ported legacy `Immersive` pixel-perfectly to modular layout v10 and removed the legacy bypass.
+
+## [0.0.52] - 2026-12-15
+
+### Changed
+- Unified `QueuePanel` buttons into the modular `queue` tile and restored `Immersive` `_Lyrics` & `_Queue` sub-layouts (v9).
+
+## [0.0.51] - 2026-12-15
+
+### Changed
+- Switched GitHub Release asset filenames to stable unversioned names for direct latest-release download links.
+
+## [0.0.50] - 2026-12-15
+
+### Added
+- **Material You System Dynamic Theme:** Added automatic Material You palette detection (`~/.config/kikite/colors.json`, GTK4/GTK3 CSS, XDG Desktop Portal, Android 12+ `CorePalette`, Windows/macOS accents) with live hot-reload and authentic rendered README screenshots.
+
+## [0.0.49] - 2026-12-15
+
+### Fixed
+- Decoupled `trackLyricsProvider` from `MediaKit` via `guestSessionCredentialsProvider` so Temporary Guest lyrics work cleanly across platforms.
+
 ## [0.0.48] - 2026-12-15
 
 ### Added

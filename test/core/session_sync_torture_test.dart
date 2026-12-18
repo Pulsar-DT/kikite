@@ -126,7 +126,9 @@ Map<String, dynamic> _sessionToJson(SharedSession s) => {
   'updatedAtMs': s.updatedAtMs,
 };
 
-class _FakePlayerService implements PlayerService {
+class _FakePlayerService
+    with NoOpDualDeckCrossfadeMixin
+    implements PlayerService {
   final _playingCtrl = StreamController<bool>.broadcast();
   final _positionCtrl = StreamController<Duration>.broadcast();
   final _durationCtrl = StreamController<Duration>.broadcast();

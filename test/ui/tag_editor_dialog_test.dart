@@ -172,7 +172,7 @@ void main() {
     expect(posts.first.body, {
       'songIds': ['s-1'],
     });
-    expect(find.textContaining('Settings → Tagging'), findsOneWidget);
+    expect(find.textContaining('Onzoku Manager → Tagging'), findsOneWidget);
 
     // Edit title & save.
     await tester.enterText(

@@ -121,13 +121,15 @@ final class MediaControlsPlugin {
     let durationMs = (args["durationMs"] as? NSNumber)?.doubleValue ?? 0
     let positionMs = (args["positionMs"] as? NSNumber)?.doubleValue ?? 0
     let playing = (args["playing"] as? Bool) ?? false
+    let rawPlaybackSpeed = (args["playbackSpeed"] as? NSNumber)?.doubleValue ?? 1.0
+    let playbackSpeed = rawPlaybackSpeed.isFinite ? min(max(rawPlaybackSpeed, 0.5), 2.0) : 1.0
     let artUrl = args["artUrl"] as? String
 
     var info: [String: Any] = [
       MPMediaItemPropertyTitle: title,
       MPMediaItemPropertyArtist: artist,
       MPNowPlayingInfoPropertyElapsedPlaybackTime: max(0.0, positionMs / 1000.0),
-      MPNowPlayingInfoPropertyPlaybackRate: playing ? 1.0 : 0.0,
+      MPNowPlayingInfoPropertyPlaybackRate: playing ? playbackSpeed : 0.0,
       MPNowPlayingInfoPropertyDefaultPlaybackRate: 1.0,
     ]
     if !album.isEmpty {

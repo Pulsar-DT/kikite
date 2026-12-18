@@ -37,6 +37,7 @@ import '../core/mobile/android_auto_service.dart';
 import '../core/mobile/carplay_service.dart';
 import '../core/mobile/mobile_wake_lock_service.dart';
 import '../core/persistence/app_database.dart';
+import '../core/persistence/secure_credential_store.dart';
 import '../core/persistence/theme_bootstrap_cache.dart';
 import '../core/platform/app_icon_service.dart';
 import '../core/sessions/shared_session_controller.dart';
@@ -57,9 +58,14 @@ final initialBootAppearanceProvider = Provider<BootAppearanceCache>(
   (ref) => readBootAppearanceSync(),
 );
 
+final secureCredentialStoreProvider = Provider<SecureCredentialStore>(
+  (_) => createDefaultSecureCredentialStore(),
+);
+
 final appDatabaseProvider = Provider<AppDatabase>(
   (ref) {
-    final db = AppDatabase();
+    final credStore = ref.read(secureCredentialStoreProvider);
+    final db = AppDatabase(null, credStore);
     ref.onDispose(db.close);
     return db;
   },
@@ -220,6 +226,9 @@ final appLoggerProvider = Provider<AppLogger>((ref) {
 class SettingsState {
   const SettingsState({
     this.themeMode = AppThemeMode.dark,
+    this.followSystemTheme = false,
+    this.lightThemeMode = AppThemeMode.light,
+    this.darkThemeMode = AppThemeMode.dark,
     this.accent = AppAccent.teal,
     this.dynamicAppIcon = false,
     this.ambienceStyle = AmbienceStyle.blur,
@@ -255,6 +264,7 @@ class SettingsState {
     this.desktopCustomTitleBarRestartPending = false,
     this.desktopWindowTransparent = false,
     this.desktopWindowOpacity = 0.82,
+    this.minimizeToTray = false,
     this.discordRpcEnabled = false,
     this.discordShowWhenPaused = true,
     this.discordDisplayType = 0,
@@ -293,6 +303,9 @@ class SettingsState {
   });
 
   final AppThemeMode themeMode;
+  final bool followSystemTheme;
+  final AppThemeMode lightThemeMode;
+  final AppThemeMode darkThemeMode;
   final AppAccent accent;
   final bool dynamicAppIcon;
   final AmbienceStyle ambienceStyle;
@@ -330,6 +343,7 @@ class SettingsState {
   final bool desktopCustomTitleBarRestartPending;
   final bool desktopWindowTransparent;
   final double desktopWindowOpacity;
+  final bool minimizeToTray;
   final bool discordRpcEnabled;
   final bool discordShowWhenPaused;
   final int discordDisplayType;
@@ -369,6 +383,14 @@ class SettingsState {
   bool get effectiveDesktopCustomTitleBar =>
       liveDesktopCustomTitleBar ?? desktopCustomTitleBar;
 
+  AppThemeMode effectiveThemeModeFor(Brightness brightness) {
+    if (!followSystemTheme) return themeMode;
+    return brightness == Brightness.light ? lightThemeMode : darkThemeMode;
+  }
+
+  AppThemeMode get effectiveThemeMode =>
+      effectiveThemeModeFor(PlatformDispatcher.instance.platformBrightness);
+
   DiscordRpcConfig get discordRpcConfig => DiscordRpcConfig(
     enabled: discordRpcEnabled,
     showWhenPaused: discordShowWhenPaused,
@@ -381,6 +403,9 @@ class SettingsState {
 
   SettingsState copyWith({
     AppThemeMode? themeMode,
+    bool? followSystemTheme,
+    AppThemeMode? lightThemeMode,
+    AppThemeMode? darkThemeMode,
     AppAccent? accent,
     bool? dynamicAppIcon,
     AmbienceStyle? ambienceStyle,
@@ -421,6 +446,7 @@ class SettingsState {
     bool? desktopCustomTitleBarRestartPending,
     bool? desktopWindowTransparent,
     double? desktopWindowOpacity,
+    bool? minimizeToTray,
     bool? discordRpcEnabled,
     bool? discordShowWhenPaused,
     int? discordDisplayType,
@@ -458,6 +484,9 @@ class SettingsState {
     bool? loaded,
   }) => SettingsState(
     themeMode: themeMode ?? this.themeMode,
+    followSystemTheme: followSystemTheme ?? this.followSystemTheme,
+    lightThemeMode: lightThemeMode ?? this.lightThemeMode,
+    darkThemeMode: darkThemeMode ?? this.darkThemeMode,
     accent: accent ?? this.accent,
     dynamicAppIcon: dynamicAppIcon ?? this.dynamicAppIcon,
     ambienceStyle: ambienceStyle ?? this.ambienceStyle,
@@ -511,6 +540,7 @@ class SettingsState {
     desktopWindowTransparent:
         desktopWindowTransparent ?? this.desktopWindowTransparent,
     desktopWindowOpacity: desktopWindowOpacity ?? this.desktopWindowOpacity,
+    minimizeToTray: minimizeToTray ?? this.minimizeToTray,
     discordRpcEnabled: discordRpcEnabled ?? this.discordRpcEnabled,
     discordShowWhenPaused: discordShowWhenPaused ?? this.discordShowWhenPaused,
     discordDisplayType: discordDisplayType ?? this.discordDisplayType,
@@ -610,11 +640,17 @@ final userPreferencesClientFactoryProvider =
 
 class SettingsNotifier extends Notifier<SettingsState> {
   static const _kBootTheme = 'boot.theme';
+  static const _kBootFollowSystemTheme = 'boot.followSystemTheme';
+  static const _kBootLightTheme = 'boot.lightTheme';
+  static const _kBootDarkTheme = 'boot.darkTheme';
   static const _kBootAccent = 'boot.accent';
   static const _kBootAmbience = 'boot.ambience';
   static const _kBootShowVisualizer = 'boot.showVisualizer';
 
   static const _kTheme = 'appearance.theme';
+  static const _kFollowSystemTheme = 'appearance.followSystemTheme';
+  static const _kLightTheme = 'appearance.lightTheme';
+  static const _kDarkTheme = 'appearance.darkTheme';
   static const _kSessionDeviceId = 'sessions.deviceId';
   static const _kSessionDeviceName = 'sessions.deviceName';
   static const _kGuestDisplayName = 'sessions.guestDisplayName';
@@ -652,6 +688,7 @@ class SettingsNotifier extends Notifier<SettingsState> {
   static const _kDesktopCustomTitleBar = 'desktop_custom_title_bar';
   static const _kDesktopWindowTransparent = 'desktop.windowTransparent';
   static const _kDesktopWindowOpacity = 'desktop.windowOpacity';
+  static const _kMinimizeToTray = 'desktop.minimizeToTray';
   static const _kDiscordRpc = 'desktop.discordRpc';
   static const _kDiscordPaused = 'desktop.discordShowWhenPaused';
   static const _kDiscordDisplay = 'desktop.discordDisplayType';
@@ -688,6 +725,9 @@ class SettingsNotifier extends Notifier<SettingsState> {
   /// All other keys remain device-local and are never synced across devices.
   static const Set<String> userScopedKeys = <String>{
     _kTheme,
+    _kFollowSystemTheme,
+    _kLightTheme,
+    _kDarkTheme,
     _kAccent,
     _kAmbience,
     _kQuality,
@@ -787,6 +827,15 @@ class SettingsNotifier extends Notifier<SettingsState> {
     unawaited(_load());
     return SettingsState(
       themeMode: AppThemeMode.fromId(boot.themeId),
+      followSystemTheme: boot.followSystemTheme ?? false,
+      lightThemeMode: AppThemeMode.fromId(
+        boot.lightThemeId,
+        fallback: AppThemeMode.light,
+      ),
+      darkThemeMode: AppThemeMode.fromId(
+        boot.darkThemeId,
+        fallback: AppThemeMode.dark,
+      ),
       accent: AppAccent.fromId(boot.accentId),
       ambienceStyle: AmbienceStyle.fromId(boot.ambienceId),
       expandedShowVisualizer: boot.showVisualizer ?? false,
@@ -890,6 +939,10 @@ class SettingsNotifier extends Notifier<SettingsState> {
     final rawExpandedTab = (userMap[_kExpandedDefaultPanelTab] ?? '').trim();
 
     final bootTheme = (bootFallbackMap?[_kBootTheme] ?? '').trim();
+    final bootFollowSystem = (bootFallbackMap?[_kBootFollowSystemTheme] ?? '')
+        .trim();
+    final bootLightTheme = (bootFallbackMap?[_kBootLightTheme] ?? '').trim();
+    final bootDarkTheme = (bootFallbackMap?[_kBootDarkTheme] ?? '').trim();
     final bootAccent = (bootFallbackMap?[_kBootAccent] ?? '').trim();
     final bootAmbience = (bootFallbackMap?[_kBootAmbience] ?? '').trim();
     final bootViz = (bootFallbackMap?[_kBootShowVisualizer] ?? '').trim();
@@ -903,6 +956,44 @@ class SettingsNotifier extends Notifier<SettingsState> {
                           ? AppThemeMode.fromId(bootTheme)
                           : base.themeMode))
               : AppThemeMode.fromId(null));
+    final resolvedFollowSystem = userMap.containsKey(_kFollowSystemTheme)
+        ? userMap[_kFollowSystemTheme] == 'true'
+        : (preserveAppearanceWhenUnset
+              ? (_bootAppearance.followSystemTheme ??
+                    (bootFollowSystem.isNotEmpty
+                        ? bootFollowSystem == 'true'
+                        : base.followSystemTheme))
+              : false);
+    final resolvedLightTheme = userMap.containsKey(_kLightTheme)
+        ? AppThemeMode.fromId(
+            userMap[_kLightTheme],
+            fallback: AppThemeMode.light,
+          )
+        : (preserveAppearanceWhenUnset
+              ? (_bootAppearance.lightThemeId != null
+                    ? base.lightThemeMode
+                    : (bootLightTheme.isNotEmpty
+                          ? AppThemeMode.fromId(
+                              bootLightTheme,
+                              fallback: AppThemeMode.light,
+                            )
+                          : base.lightThemeMode))
+              : AppThemeMode.light);
+    final resolvedDarkTheme = userMap.containsKey(_kDarkTheme)
+        ? AppThemeMode.fromId(
+            userMap[_kDarkTheme],
+            fallback: AppThemeMode.dark,
+          )
+        : (preserveAppearanceWhenUnset
+              ? (_bootAppearance.darkThemeId != null
+                    ? base.darkThemeMode
+                    : (bootDarkTheme.isNotEmpty
+                          ? AppThemeMode.fromId(
+                              bootDarkTheme,
+                              fallback: AppThemeMode.dark,
+                            )
+                          : base.darkThemeMode))
+              : AppThemeMode.dark);
     final resolvedAccent = userMap.containsKey(_kAccent)
         ? AppAccent.fromId(userMap[_kAccent])
         : (preserveAppearanceWhenUnset
@@ -945,6 +1036,9 @@ class SettingsNotifier extends Notifier<SettingsState> {
 
     return base.copyWith(
       themeMode: resolvedTheme,
+      followSystemTheme: resolvedFollowSystem,
+      lightThemeMode: resolvedLightTheme,
+      darkThemeMode: resolvedDarkTheme,
       accent: resolvedAccent,
       ambienceStyle: resolvedAmbience,
       audioQuality: AudioQualityPreset.fromId(userMap[_kQuality]),
@@ -1072,6 +1166,7 @@ class SettingsNotifier extends Notifier<SettingsState> {
       desktopWindowOpacity:
           (double.tryParse(map[_kDesktopWindowOpacity] ?? '') ?? 0.82)
               .clamp(0.20, 0.95),
+      minimizeToTray: map[_kMinimizeToTray] == 'true',
       discordRpcEnabled: map[_kDiscordRpc] == 'true',
       discordShowWhenPaused: map[_kDiscordPaused] != 'false',
       discordDisplayType: displayRaw.clamp(0, 2),
@@ -1234,6 +1329,9 @@ class SettingsNotifier extends Notifier<SettingsState> {
     final s = state;
     final prefs = <String, dynamic>{
       _kTheme: s.themeMode.id,
+      _kFollowSystemTheme: s.followSystemTheme ? 'true' : 'false',
+      _kLightTheme: s.lightThemeMode.id,
+      _kDarkTheme: s.darkThemeMode.id,
       _kAccent: s.accent.id,
       _kAmbience: s.ambienceStyle.id,
       _kQuality: s.audioQuality.id,
@@ -1401,6 +1499,9 @@ class SettingsNotifier extends Notifier<SettingsState> {
     final prev = _persistedBootAppearance;
     if (prev != null &&
         prev.themeId == s.themeMode.id &&
+        prev.followSystemTheme == s.followSystemTheme &&
+        prev.lightThemeId == s.lightThemeMode.id &&
+        prev.darkThemeId == s.darkThemeMode.id &&
         prev.accentId == s.accent.id &&
         prev.ambienceId == s.ambienceStyle.id &&
         prev.showVisualizer == s.expandedShowVisualizer) {
@@ -1408,6 +1509,9 @@ class SettingsNotifier extends Notifier<SettingsState> {
     }
     final nextBoot = BootAppearanceCache(
       themeId: s.themeMode.id,
+      followSystemTheme: s.followSystemTheme,
+      lightThemeId: s.lightThemeMode.id,
+      darkThemeId: s.darkThemeMode.id,
       accentId: s.accent.id,
       ambienceId: s.ambienceStyle.id,
       showVisualizer: s.expandedShowVisualizer,
@@ -1416,6 +1520,9 @@ class SettingsNotifier extends Notifier<SettingsState> {
     _persistedBootAppearance = nextBoot;
     writeBootAppearanceSync(
       themeId: s.themeMode.id,
+      followSystemTheme: s.followSystemTheme,
+      lightThemeId: s.lightThemeMode.id,
+      darkThemeId: s.darkThemeMode.id,
       accentId: s.accent.id,
       ambienceId: s.ambienceStyle.id,
       showVisualizer: s.expandedShowVisualizer,
@@ -1424,6 +1531,9 @@ class SettingsNotifier extends Notifier<SettingsState> {
       final db = ref.read(appDatabaseProvider);
       await db.setSettingsBatch({
         _kBootTheme: s.themeMode.id,
+        _kBootFollowSystemTheme: s.followSystemTheme ? 'true' : 'false',
+        _kBootLightTheme: s.lightThemeMode.id,
+        _kBootDarkTheme: s.darkThemeMode.id,
         _kBootAccent: s.accent.id,
         _kBootAmbience: s.ambienceStyle.id,
         _kBootShowVisualizer: s.expandedShowVisualizer ? 'true' : 'false',
@@ -1448,6 +1558,24 @@ class SettingsNotifier extends Notifier<SettingsState> {
     state = state.copyWith(themeMode: mode);
     await _persistBootAppearance(state);
     await _persistUserSetting(_kTheme, mode.id);
+  }
+
+  Future<void> setFollowSystemTheme(bool enabled) async {
+    state = state.copyWith(followSystemTheme: enabled);
+    await _persistBootAppearance(state);
+    await _persistUserSetting(_kFollowSystemTheme, enabled ? 'true' : 'false');
+  }
+
+  Future<void> setLightThemeMode(AppThemeMode mode) async {
+    state = state.copyWith(lightThemeMode: mode);
+    await _persistBootAppearance(state);
+    await _persistUserSetting(_kLightTheme, mode.id);
+  }
+
+  Future<void> setDarkThemeMode(AppThemeMode mode) async {
+    state = state.copyWith(darkThemeMode: mode);
+    await _persistBootAppearance(state);
+    await _persistUserSetting(_kDarkTheme, mode.id);
   }
 
   Future<void> setAccent(AppAccent accent) async {
@@ -1624,15 +1752,18 @@ class SettingsNotifier extends Notifier<SettingsState> {
   }
 
   Future<void> setNetworkCondition(NetworkCondition condition) async {
+    final wasOffline = state.networkCondition == NetworkCondition.offline;
     _hasLiveNetworkCondition = true;
     state = state.copyWith(networkCondition: condition);
     if (condition != NetworkCondition.offline) {
       await _persistDeviceSetting(_kNetworkCondition, condition.id);
     }
     if (!ref.mounted) return;
-    await ref
-        .read(playbackControllerProvider)
-        .applyPlaybackPreferences(qualityChanged: true);
+    final ctrl = ref.read(playbackControllerProvider);
+    await ctrl.applyPlaybackPreferences(qualityChanged: true);
+    if (wasOffline && condition != NetworkCondition.offline) {
+      unawaited(ctrl.flushPendingScrobbles());
+    }
   }
 
   Future<void> setAutoExtendEnabled(bool enabled) async {
@@ -1790,6 +1921,13 @@ class SettingsNotifier extends Notifier<SettingsState> {
       );
     }
     await DesktopWindow.setTransparent(state.desktopWindowTransparent);
+    await DesktopWindow.setMinimizeToTray(state.minimizeToTray);
+  }
+
+  Future<void> setMinimizeToTray(bool enabled) async {
+    state = state.copyWith(minimizeToTray: enabled);
+    await _persistSetting(_kMinimizeToTray, enabled ? 'true' : 'false');
+    await DesktopWindow.setMinimizeToTray(enabled);
   }
 
   Future<void> setDesktopWindowTransparent(bool enabled) async {
@@ -2220,6 +2358,7 @@ class ServersNotifier extends Notifier<ServersState> {
       unawaited(refreshActiveStatus(fullProbe: true));
       unawaited(() async {
         final ctrl = ref.read(playbackControllerProvider);
+        unawaited(ctrl.flushPendingScrobbles());
         final restoredLocal = switched
             ? false
             : await ctrl.restoreLocalQueueOnLaunch(force: false);
@@ -2381,6 +2520,10 @@ class ServersNotifier extends Notifier<ServersState> {
       );
       if (!wasReachable) {
         logger.info('[servers] Server "${srv.name}" is reachable again');
+        final cbs = ref.read(_apiActivityCallbacksProvider);
+        for (final cb in List<void Function()>.of(cbs)) {
+          cb();
+        }
       }
     } on SubsonicException catch (e) {
       if (!ref.mounted || state.activeServer?.id != srv.id) return;
@@ -2615,14 +2758,26 @@ final activeServerProvider = Provider<ServerConfig?>(
   (ref) => ref.watch(serversProvider.select((s) => s.activeServer)),
 );
 
-final subsonicClientProvider = Provider<SubsonicClient?>((ref) {
+final _apiActivityCallbacksProvider = Provider<List<void Function()>>(
+  (_) => <void Function()>[],
+);
+
+final Provider<SubsonicClient?> subsonicClientProvider =
+    Provider<SubsonicClient?>((ref) {
   final srv = ref.watch(activeServerProvider);
   if (srv == null) return null;
   final extFormPost = ref.watch(settingsProvider.select((s) => s.extFormPost));
+  final apiActivityCallbacks = ref.read(_apiActivityCallbacksProvider);
   final client = SubsonicClient(
     srv,
     preferFormPost: extFormPost && srv.supportsExtension('formPost'),
     logger: ref.read(appLoggerProvider),
+    onApiSuccess: () {
+      if (!ref.mounted) return;
+      for (final cb in List<void Function()>.of(apiActivityCallbacks)) {
+        cb();
+      }
+    },
   );
   ref.onDispose(client.close);
   return client;
@@ -3918,7 +4073,8 @@ void _precacheNetworkCoverInImageCache(Uri uri) {
   } catch (_) {}
 }
 
-final playbackControllerProvider = Provider<PlaybackController>((ref) {
+final Provider<PlaybackController> playbackControllerProvider =
+    Provider<PlaybackController>((ref) {
   final player = ref.watch(playerServiceProvider);
   final cast = ref.watch(castControllerProvider);
   final ctrl = PlaybackController(
@@ -4013,6 +4169,37 @@ final playbackControllerProvider = Provider<PlaybackController>((ref) {
         ref.read(appDatabaseProvider).setSetting('playback.localQueue', json),
     clearLocalQueueJson: () =>
         ref.read(appDatabaseProvider).deleteSetting('playback.localQueue'),
+    isOffline: () =>
+        ref.read(isDeviceOfflineProvider) ||
+        !ref.read(serversProvider).reachable,
+    enqueuePendingScrobble: ({
+      required String serverId,
+      required String trackId,
+      required int timestampMs,
+      required bool submission,
+    }) => ref.read(appDatabaseProvider).enqueuePendingScrobble(
+          serverId: serverId,
+          trackId: trackId,
+          timestampMs: timestampMs,
+          submission: submission,
+        ),
+    loadPendingScrobbles: (serverId) async {
+      final rows = await ref
+          .read(appDatabaseProvider)
+          .getPendingScrobbles(serverId: serverId);
+      return [
+        for (final row in rows)
+          PendingScrobbleEntry(
+            id: row.id,
+            serverId: row.serverId,
+            trackId: row.trackId,
+            timestampMs: row.timestampMs,
+            submission: row.submission,
+          ),
+      ];
+    },
+    deletePendingScrobble: (id) =>
+        ref.read(appDatabaseProvider).deletePendingScrobble(id),
     logger: ref.read(appLoggerProvider),
   );
   final initialSettings = ref.read(settingsProvider);
@@ -4031,7 +4218,19 @@ final playbackControllerProvider = Provider<PlaybackController>((ref) {
   } else {
     settingsNotifier.registerVolumeSync(onVolumeLoaded);
   }
+  final apiActivityCallbacks = ref.read(_apiActivityCallbacksProvider);
+  void onApiActivity() {
+    unawaited(ctrl.notifyApiActivity());
+  }
+  apiActivityCallbacks.add(onApiActivity);
+  Future<void>.microtask(() {
+    if (!ref.mounted) return;
+    if (ref.read(activeServerProvider) != null) {
+      unawaited(ctrl.flushPendingScrobbles());
+    }
+  });
   ref.onDispose(() {
+    apiActivityCallbacks.remove(onApiActivity);
     settingsNotifier.registerVolumeSync(null);
     settingsNotifier.registerPlaybackSettingsSync(null);
     unawaited(ctrl.dispose());
@@ -5164,7 +5363,27 @@ final desktopCoordinatorProvider = Provider<DesktopIntegrationCoordinator>((ref)
     (_, _) => syncSession(ref.read(sharedSessionProvider)),
   );
   unawaited(coordinator.start());
+  final traySub = enabled
+      ? DesktopWindow.onTrayCommand.listen((command) {
+          switch (command) {
+            case 'playPause':
+              unawaited(ctrl.togglePlayPause());
+            case 'next':
+              unawaited(ctrl.next());
+            case 'previous':
+              unawaited(ctrl.previous());
+            case 'quit':
+              unawaited(() async {
+                await coordinator
+                    .dispose()
+                    .timeout(const Duration(seconds: 2), onTimeout: () {});
+                exit(0);
+              }());
+          }
+        })
+      : null;
   ref.onDispose(() {
+    unawaited(traySub?.cancel());
     unawaited(coordinator.dispose());
   });
   return coordinator;

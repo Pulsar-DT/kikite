@@ -15,6 +15,7 @@ import '../../core/theme/haptics.dart';
 import '../../core/theme/tokens.dart';
 import '../../core/theme/widgets.dart';
 import '../../core/utils/formatters.dart';
+import '../../shared/bulk_track_selection.dart';
 import '../library/tag_editor_dialog.dart';
 import '../player/player_widgets.dart';
 import '../playlists/playlist_dialogs.dart';
@@ -293,6 +294,7 @@ class ActionPills extends StatelessWidget {
     this.onShare,
     this.onSavePlaylist,
     this.onAddTracks,
+    this.onExportM3U8,
     this.onEdit,
     this.onEditTags,
     this.onDelete,
@@ -307,6 +309,7 @@ class ActionPills extends StatelessWidget {
   final VoidCallback? onShare;
   final VoidCallback? onSavePlaylist;
   final VoidCallback? onAddTracks;
+  final VoidCallback? onExportM3U8;
   final VoidCallback? onEdit;
   final VoidCallback? onEditTags;
   final VoidCallback? onDelete;
@@ -454,6 +457,19 @@ class ActionPills extends StatelessWidget {
                 onPressed: _haptic(onEdit),
                 style: secondaryIconStyle,
                 child: const Icon(LucideIcons.pencil, size: 17),
+              ),
+            ),
+          ),
+        if (onExportM3U8 != null)
+          SizedBox(
+            width: 48,
+            height: 42,
+            child: Tooltip(
+              message: 'Export M3U8',
+              child: OutlinedButton(
+                onPressed: _haptic(onExportM3U8),
+                style: secondaryIconStyle,
+                child: const Icon(LucideIcons.fileDown, size: 17),
               ),
             ),
           ),
@@ -635,6 +651,7 @@ class _AlbumDetailScreenState extends ConsumerState<AlbumDetailScreen> {
   String _lastCoverKey = '';
   final TextEditingController _filterCtrl = TextEditingController();
   String _filterQuery = '';
+  final TrackSelectionController _selectionCtrl = TrackSelectionController();
 
   @override
   void didUpdateWidget(covariant AlbumDetailScreen oldWidget) {
@@ -642,11 +659,13 @@ class _AlbumDetailScreenState extends ConsumerState<AlbumDetailScreen> {
     if (oldWidget.albumId != widget.albumId) {
       _filterCtrl.clear();
       _filterQuery = '';
+      _selectionCtrl.clear();
     }
   }
 
   @override
   void dispose() {
+    _selectionCtrl.dispose();
     _filterCtrl.dispose();
     super.dispose();
   }
@@ -764,17 +783,36 @@ class _AlbumDetailScreenState extends ConsumerState<AlbumDetailScreen> {
         Widget buildTrackHeader() => Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            if (showFilter)
-              _DetailTrackFilterBar(
-                controller: _filterCtrl,
-                hintText: 'Filter tracks…',
-                onChanged: (v) => setState(() => _filterQuery = v),
-                onClear: () {
-                  _filterCtrl.clear();
-                  setState(() => _filterQuery = '');
-                },
-                totalCount: alb.songs.length,
-                filteredCount: visibleIndexes.length,
+            if (showFilter || alb.songs.isNotEmpty)
+              Padding(
+                padding: const EdgeInsets.only(bottom: AppTokens.spaceXs),
+                child: Row(
+                  children: [
+                    if (showFilter)
+                      Expanded(
+                        child: _DetailTrackFilterBar(
+                          controller: _filterCtrl,
+                          hintText: 'Filter tracks…',
+                          onChanged: (v) => setState(() => _filterQuery = v),
+                          onClear: () {
+                            _filterCtrl.clear();
+                            setState(() => _filterQuery = '');
+                          },
+                          totalCount: alb.songs.length,
+                          filteredCount: visibleIndexes.length,
+                        ),
+                      )
+                    else
+                      const Spacer(),
+                    if (alb.songs.isNotEmpty) ...[
+                      const SizedBox(width: 8),
+                      BulkSelectToggleButton(
+                        controller: _selectionCtrl,
+                        compact: true,
+                      ),
+                    ],
+                  ],
+                ),
               ),
             const TrackTableHeader(),
           ],
@@ -782,9 +820,8 @@ class _AlbumDetailScreenState extends ConsumerState<AlbumDetailScreen> {
 
         Widget buildAlbumTrackRow(BuildContext context, int idx) {
           final i = visibleIndexes[idx];
-          return buildPlayableTrackRow(
-            context: context,
-            ref: ref,
+          return SelectableTrackRow(
+            controller: _selectionCtrl,
             track: alb.songs[i],
             trackList: alb.songs,
             listIndex: i,
@@ -803,7 +840,9 @@ class _AlbumDetailScreenState extends ConsumerState<AlbumDetailScreen> {
           ),
         );
 
-        return LayoutBuilder(
+        return Stack(
+          children: [
+            LayoutBuilder(
           builder: (context, constraints) {
             final width = constraints.maxWidth.isFinite
                 ? constraints.maxWidth
@@ -954,7 +993,7 @@ class _AlbumDetailScreenState extends ConsumerState<AlbumDetailScreen> {
                                       ? noMatchPlaceholder
                                       : ListView.builder(
                                           padding: const EdgeInsets.only(
-                                            bottom: AppTokens.spaceXl,
+                                            bottom: 84,
                                           ),
                                           itemCount: visibleIndexes.length,
                                           itemBuilder: buildAlbumTrackRow,
@@ -1092,7 +1131,7 @@ class _AlbumDetailScreenState extends ConsumerState<AlbumDetailScreen> {
                     AppTokens.spaceLg,
                     0,
                     AppTokens.spaceLg,
-                    AppTokens.spaceLg,
+                    84,
                   ),
                   sliver: visibleIndexes.isEmpty && q.isNotEmpty
                       ? SliverToBoxAdapter(child: noMatchPlaceholder)
@@ -1104,7 +1143,13 @@ class _AlbumDetailScreenState extends ConsumerState<AlbumDetailScreen> {
               ],
             );
           },
-        );
+        ),
+        BulkTrackActionBar(
+          controller: _selectionCtrl,
+          tracks: alb.songs,
+        ),
+      ],
+    );
       },
     );
   }
@@ -1506,6 +1551,9 @@ class _PlaylistDetailScreenState extends ConsumerState<PlaylistDetailScreen> {
   List<Track>? _optimisticEntries;
   bool _removing = false;
   bool _reordering = false;
+  final TrackSelectionController _selectionCtrl = TrackSelectionController(
+    keyBuilder: (track, index) => '${track.id}#$index',
+  );
 
   @override
   void didUpdateWidget(covariant PlaylistDetailScreen oldWidget) {
@@ -1516,13 +1564,72 @@ class _PlaylistDetailScreenState extends ConsumerState<PlaylistDetailScreen> {
       _optimisticEntries = null;
       _removing = false;
       _reordering = false;
+      _selectionCtrl.clear();
     }
   }
 
   @override
   void dispose() {
+    _selectionCtrl.dispose();
     _filterCtrl.dispose();
     super.dispose();
+  }
+
+  Future<void> _bulkRemoveTracks(Playlist pl, List<int> indices) async {
+    if (_removing || _reordering || indices.isEmpty) return;
+    final current = List<Track>.from(_optimisticEntries ?? pl.entries);
+    final sortedDesc = List<int>.from(indices)..sort((a, b) => b.compareTo(a));
+    for (final idx in sortedDesc) {
+      if (idx >= 0 && idx < current.length) {
+        current.removeAt(idx);
+      }
+    }
+    setState(() {
+      _removing = true;
+      _optimisticEntries = current;
+    });
+    final client = ref.read(subsonicClientProvider);
+    if (client == null) {
+      setState(() {
+        _removing = false;
+        _optimisticEntries = null;
+      });
+      return;
+    }
+    try {
+      await client.updatePlaylist(
+        playlistId: pl.id,
+        songIndexesToRemove: sortedDesc,
+      );
+      if (!mounted) return;
+      _selectionCtrl.clear();
+      invalidatePlaylistCaches(ref, playlistId: pl.id);
+      try {
+        await ref.read(playlistDetailProvider(pl.id).future);
+      } catch (_) {}
+      if (mounted && widget.playlistId == pl.id) {
+        setState(() {
+          _optimisticEntries = null;
+          _removing = false;
+        });
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              'Removed ${sortedDesc.length} ${sortedDesc.length == 1 ? 'track' : 'tracks'} from playlist',
+            ),
+          ),
+        );
+      }
+    } catch (e) {
+      if (!mounted || widget.playlistId != pl.id) return;
+      setState(() {
+        _optimisticEntries = null;
+        _removing = false;
+      });
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Failed to remove tracks: $e')),
+      );
+    }
   }
 
   Future<void> _undoRemoveTrack(
@@ -1821,6 +1928,9 @@ class _PlaylistDetailScreenState extends ConsumerState<PlaylistDetailScreen> {
               : () => unawaited(
                   showAddTracksToPlaylistDialog(context, ref, pl),
                 ),
+          onExportM3U8: srv?.isOnzoku == true
+              ? () => unawaited(exportPlaylistM3U8Action(context, ref, pl))
+              : null,
           onEdit: () => editPlaylistOrSmart(context, ref, pl),
           onDelete: () async {
             final deleted = await deletePlaylistOrSmart(
@@ -1848,16 +1958,30 @@ class _PlaylistDetailScreenState extends ConsumerState<PlaylistDetailScreen> {
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             if (entries.isNotEmpty)
-              _DetailTrackFilterBar(
-                controller: _filterCtrl,
-                hintText: 'Filter playlist…',
-                onChanged: (v) => setState(() => _filterQuery = v),
-                onClear: () {
-                  _filterCtrl.clear();
-                  setState(() => _filterQuery = '');
-                },
-                totalCount: entries.length,
-                filteredCount: visibleIndexes.length,
+              Padding(
+                padding: const EdgeInsets.only(bottom: AppTokens.spaceXs),
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: _DetailTrackFilterBar(
+                        controller: _filterCtrl,
+                        hintText: 'Filter playlist…',
+                        onChanged: (v) => setState(() => _filterQuery = v),
+                        onClear: () {
+                          _filterCtrl.clear();
+                          setState(() => _filterQuery = '');
+                        },
+                        totalCount: entries.length,
+                        filteredCount: visibleIndexes.length,
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    BulkSelectToggleButton(
+                      controller: _selectionCtrl,
+                      compact: true,
+                    ),
+                  ],
+                ),
               ),
             if (!isTouchLayout)
               Padding(
@@ -1918,6 +2042,7 @@ class _PlaylistDetailScreenState extends ConsumerState<PlaylistDetailScreen> {
               listIndex: i,
               busy: busy,
               showDuration: showDurationOnCompact,
+              selectionController: _selectionCtrl,
               dragHandle: ReorderableDragStartListener(
                 index: i,
                 enabled: !busy,
@@ -1962,9 +2087,8 @@ class _PlaylistDetailScreenState extends ConsumerState<PlaylistDetailScreen> {
                 ),
               ),
               Expanded(
-                child: buildPlayableTrackRow(
-                  context: context,
-                  ref: ref,
+                child: SelectableTrackRow(
+                  controller: _selectionCtrl,
                   track: track,
                   trackList: entries,
                   listIndex: i,
@@ -2006,15 +2130,15 @@ class _PlaylistDetailScreenState extends ConsumerState<PlaylistDetailScreen> {
               listIndex: i,
               busy: busy,
               showDuration: showDurationOnCompact,
+              selectionController: _selectionCtrl,
               onRemove: () => unawaited(_removeTrackAt(pl, i)),
             );
           }
           return Row(
             children: [
               Expanded(
-                child: buildPlayableTrackRow(
-                  context: context,
-                  ref: ref,
+                child: SelectableTrackRow(
+                  controller: _selectionCtrl,
                   track: entries[i],
                   trackList: entries,
                   listIndex: i,
@@ -2023,27 +2147,30 @@ class _PlaylistDetailScreenState extends ConsumerState<PlaylistDetailScreen> {
                   includeAlbumAction: true,
                 ),
               ),
-              IconButton(
-                tooltip: 'Remove from playlist',
-                visualDensity: VisualDensity.compact,
-                constraints: const BoxConstraints(
-                  minWidth: 32,
-                  minHeight: 32,
+              if (!isSmartPlaylist)
+                IconButton(
+                  tooltip: 'Remove from playlist',
+                  visualDensity: VisualDensity.compact,
+                  constraints: const BoxConstraints(
+                    minWidth: 32,
+                    minHeight: 32,
+                  ),
+                  onPressed: busy
+                      ? null
+                      : () => unawaited(_removeTrackAt(pl, i)),
+                  icon: Icon(
+                    LucideIcons.x,
+                    size: 15,
+                    color: c.faint,
+                  ),
                 ),
-                onPressed: busy
-                    ? null
-                    : () => unawaited(_removeTrackAt(pl, i)),
-                icon: Icon(
-                  LucideIcons.x,
-                  size: 15,
-                  color: c.faint,
-                ),
-              ),
             ],
           );
         }
 
-        return LayoutBuilder(
+        return Stack(
+          children: [
+            LayoutBuilder(
           builder: (context, constraints) {
             final width = constraints.maxWidth.isFinite
                 ? constraints.maxWidth
@@ -2271,7 +2398,16 @@ class _PlaylistDetailScreenState extends ConsumerState<PlaylistDetailScreen> {
               ],
             );
           },
-        );
+        ),
+        BulkTrackActionBar(
+          controller: _selectionCtrl,
+          tracks: entries,
+          onRemoveFromPlaylist: isSmartPlaylist
+              ? null
+              : (_, indices) => _bulkRemoveTracks(pl, indices),
+        ),
+      ],
+    );
       },
     );
   }
@@ -2289,6 +2425,7 @@ class _CompactPlaylistTrackRow extends ConsumerWidget {
     required this.busy,
     required this.showDuration,
     required this.onRemove,
+    this.selectionController,
     this.dragHandle,
   });
 
@@ -2298,6 +2435,7 @@ class _CompactPlaylistTrackRow extends ConsumerWidget {
   final bool busy;
   final bool showDuration;
   final VoidCallback onRemove;
+  final TrackSelectionController? selectionController;
   final Widget? dragHandle;
 
   @override
@@ -2327,34 +2465,79 @@ class _CompactPlaylistTrackRow extends ConsumerWidget {
       includeAlbumAction: true,
     );
 
-    return GestureDetector(
-      onSecondaryTapDown: (d) => openTrackMenu(d.globalPosition),
-      onLongPressStart: (d) => openTrackMenu(d.globalPosition),
-      child: InkWell(
-        borderRadius: BorderRadius.circular(AppTokens.radiusMd),
-        onTap: () {
-          AppHaptics.light();
-          if (isActive) {
-            unawaited(ctrl.togglePlayPause());
-          } else {
-            unawaited(ctrl.playTracks(trackList, startIndex: listIndex));
-          }
-        },
-        child: Container(
-          decoration: isActive
-              ? BoxDecoration(
-                  color: Color.alphaBlend(
-                    c.accent.withValues(alpha: 0.14),
-                    c.elevated.withValues(alpha: 0.80),
-                  ),
-                  border: Border.all(color: c.accent.withValues(alpha: 0.35)),
-                  borderRadius: BorderRadius.circular(AppTokens.radiusMd),
-                )
-              : null,
-          padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 6),
-          child: Row(
-            children: [
-              ?dragHandle,
+    Widget buildRow(bool inSelectionMode, bool selected) {
+      return GestureDetector(
+        onSecondaryTapDown: (d) => openTrackMenu(d.globalPosition),
+        onLongPress: selectionController != null
+            ? () {
+                AppHaptics.medium();
+                final mods = readSelectionModifiers();
+                selectionController!.handlePrimaryTap(
+                  trackList,
+                  listIndex,
+                  shiftPressed: mods.shift,
+                );
+              }
+            : null,
+        onLongPressStart: selectionController == null
+            ? (d) => openTrackMenu(d.globalPosition)
+            : null,
+        child: InkWell(
+          borderRadius: BorderRadius.circular(AppTokens.radiusMd),
+          onTap: () {
+            final mods = readSelectionModifiers();
+            if (selectionController != null &&
+                (inSelectionMode || mods.shift || mods.toggle)) {
+              AppHaptics.selection();
+              selectionController!.handlePrimaryTap(
+                trackList,
+                listIndex,
+                shiftPressed: mods.shift,
+              );
+              return;
+            }
+            AppHaptics.light();
+            if (isActive) {
+              unawaited(ctrl.togglePlayPause());
+            } else {
+              unawaited(ctrl.playTracks(trackList, startIndex: listIndex));
+            }
+          },
+          child: Container(
+            decoration: selected
+                ? BoxDecoration(
+                    color: c.accent.withValues(alpha: 0.12),
+                    border: Border.all(color: c.accent.withValues(alpha: 0.45)),
+                    borderRadius: BorderRadius.circular(AppTokens.radiusMd),
+                  )
+                : isActive
+                ? BoxDecoration(
+                    color: Color.alphaBlend(
+                      c.accent.withValues(alpha: 0.14),
+                      c.elevated.withValues(alpha: 0.80),
+                    ),
+                    border: Border.all(color: c.accent.withValues(alpha: 0.35)),
+                    borderRadius: BorderRadius.circular(AppTokens.radiusMd),
+                  )
+                : null,
+            padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 6),
+            child: Row(
+              children: [
+                if (inSelectionMode && selectionController != null)
+                  Checkbox(
+                    value: selected,
+                    visualDensity: VisualDensity.compact,
+                    onChanged: (_) {
+                      final mods = readSelectionModifiers();
+                      selectionController!.handlePrimaryTap(
+                        trackList,
+                        listIndex,
+                        shiftPressed: mods.shift,
+                      );
+                    },
+                  )
+                else
+                  ?dragHandle,
               SizedBox(
                 width: 44,
                 height: 44,
@@ -2508,6 +2691,18 @@ class _CompactPlaylistTrackRow extends ConsumerWidget {
             ],
           ),
         ),
+      ),
+    );
+    }
+
+    if (selectionController == null) {
+      return buildRow(false, false);
+    }
+    return ListenableBuilder(
+      listenable: selectionController!,
+      builder: (context, _) => buildRow(
+        selectionController!.isActive,
+        selectionController!.isSelected(track, listIndex),
       ),
     );
   }

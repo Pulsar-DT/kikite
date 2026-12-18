@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -27,6 +29,97 @@ class AdminTranscodeTab extends StatefulWidget {
 class _AdminTranscodeTabState extends State<AdminTranscodeTab> {
   bool _busy = false;
   String? _err;
+  OnzokuTranscodeStats? _stats;
+  bool _loadingStats = false;
+  String? _statsErr;
+
+  @override
+  void initState() {
+    super.initState();
+    unawaited(_loadStats());
+  }
+
+  @override
+  void didUpdateWidget(covariant AdminTranscodeTab oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.client != widget.client) {
+      unawaited(_loadStats());
+    }
+  }
+
+  Future<void> _loadStats() async {
+    if (!mounted) return;
+    setState(() {
+      _loadingStats = true;
+      _statsErr = null;
+    });
+    try {
+      final stats = await widget.client.getTranscodeStats();
+      if (!mounted) return;
+      setState(() {
+        _stats = stats;
+        _loadingStats = false;
+      });
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _statsErr = '$e';
+        _loadingStats = false;
+      });
+    }
+  }
+
+  Future<void> _clearCache() async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Clear transcode cache?'),
+        content: Text(
+          _stats != null
+              ? 'This will remove ${_stats!.fileCount} cached transcode '
+                    '${_stats!.fileCount == 1 ? 'file' : 'files'} '
+                    '(${formatAdminBytes(_stats!.sizeBytes)}) from the server.'
+              : 'This will remove all cached transcoded audio files from the server.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('Clear Cache'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
+    setState(() {
+      _busy = true;
+      _err = null;
+    });
+    try {
+      final removed = await widget.client.clearTranscodeCache();
+      await _loadStats();
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            'Cleared $removed cached transcode ${removed == 1 ? 'file' : 'files'}.',
+          ),
+        ),
+      );
+    } catch (e) {
+      if (mounted) {
+        setState(() => _err = '$e');
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Failed to clear cache: $e')),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
 
   Future<void> _runOp(Future<void> Function() op) async {
     if (!mounted) return;
@@ -91,6 +184,8 @@ class _AdminTranscodeTabState extends State<AdminTranscodeTab> {
           AdminErrorBanner(message: _err!),
           const SizedBox(height: AppTokens.spaceMd),
         ],
+        _buildCacheStatsCard(c),
+        const SizedBox(height: AppTokens.spaceMd),
         AdminSectionCard(
           title: 'Transcode profiles (${profiles.length})',
           trailing: FilledButton.icon(
@@ -195,6 +290,70 @@ class _AdminTranscodeTabState extends State<AdminTranscodeTab> {
                 ),
         ),
       ],
+    );
+  }
+
+  Widget _buildCacheStatsCard(AppColors c) {
+    final stats = _stats;
+    final budgetText = stats != null && stats.maxBytes > 0
+        ? '${formatAdminBytes(stats.sizeBytes)} / ${formatAdminBytes(stats.maxBytes)}'
+        : (stats != null ? formatAdminBytes(stats.sizeBytes) : '—');
+    return AdminSectionCard(
+      title: 'Transcode Cache & FFmpeg Status',
+      trailing: Wrap(
+        spacing: 8,
+        runSpacing: 8,
+        children: [
+          IconButton(
+            tooltip: 'Refresh transcode stats',
+            onPressed: _loadingStats || _busy ? null : _loadStats,
+            icon: Icon(LucideIcons.refreshCw, size: 15, color: c.dim),
+          ),
+          OutlinedButton.icon(
+            onPressed: _busy || _loadingStats ? null : _clearCache,
+            icon: const Icon(LucideIcons.trash2, size: 15),
+            label: const Text('Clear Transcode Cache'),
+          ),
+        ],
+      ),
+      child: _loadingStats && stats == null
+          ? const Padding(
+              padding: EdgeInsets.symmetric(vertical: 8),
+              child: LinearProgressIndicator(minHeight: 2),
+            )
+          : _statsErr != null && stats == null
+          ? Text(
+              'Transcode stats unavailable: $_statsErr',
+              style: TextStyle(fontSize: 13, color: c.dim),
+            )
+          : stats == null
+          ? Text(
+              'No transcode cache data returned.',
+              style: TextStyle(fontSize: 13, color: c.dim),
+            )
+          : Column(
+              children: [
+                AdminKvRow(
+                  label: 'FFmpeg',
+                  value: stats.ffmpegReady ? 'Available' : 'Unavailable',
+                  valueColor: stats.ffmpegReady ? c.ok : c.err,
+                ),
+                if (stats.ffmpegPath.isNotEmpty)
+                  AdminKvRow(label: 'FFmpeg path', value: stats.ffmpegPath),
+                AdminKvRow(
+                  label: 'Cached files',
+                  value: '${stats.fileCount}',
+                ),
+                AdminKvRow(label: 'Cache disk usage', value: budgetText),
+                if (stats.maxConcurrent > 0)
+                  AdminKvRow(
+                    label: 'Max concurrent jobs',
+                    value: '${stats.maxConcurrent}',
+                  ),
+                if (stats.cacheDir.isNotEmpty)
+                  AdminKvRow(label: 'Cache directory', value: stats.cacheDir),
+              ],
+            ),
     );
   }
 }

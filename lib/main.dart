@@ -79,8 +79,17 @@ Future<void> main(List<String> args) async {
         'boot.showVisualizer',
         'player.expandedShowVisualizer',
       );
+      final rawFollowSystem = pick(
+        'boot.followSystemTheme',
+        'appearance.followSystemTheme',
+      );
       preloadedBootCache = BootAppearanceCache(
         themeId: pick('boot.theme', 'appearance.theme'),
+        followSystemTheme: rawFollowSystem == null
+            ? null
+            : rawFollowSystem == 'true',
+        lightThemeId: pick('boot.lightTheme', 'appearance.lightTheme'),
+        darkThemeId: pick('boot.darkTheme', 'appearance.darkTheme'),
         accentId: pick('boot.accent', 'appearance.accent'),
         ambienceId: pick('boot.ambience', 'appearance.ambience'),
         showVisualizer: rawViz == null ? null : rawViz == 'true',
@@ -146,7 +155,7 @@ class _KikiteAppState extends ConsumerState<KikiteApp>
     _lifecycle = AppLifecycleListener(
       onResume: () {
         if (!mounted) return;
-        if (ref.read(settingsProvider).themeMode.isMaterialYou) {
+        if (ref.read(settingsProvider).effectiveThemeMode.isMaterialYou) {
           unawaited(ref.read(systemMaterialThemeProvider.notifier).refresh());
         }
         unawaited(
@@ -452,7 +461,12 @@ class _KikiteAppState extends ConsumerState<KikiteApp>
   void didChangePlatformBrightness() {
     super.didChangePlatformBrightness();
     if (!mounted) return;
-    if (ref.read(settingsProvider).themeMode.isMaterialYou) {
+    final settings = ref.read(settingsProvider);
+    if (settings.followSystemTheme &&
+        (settings.lightThemeMode.isMaterialYou ||
+            settings.darkThemeMode.isMaterialYou)) {
+      ref.invalidate(systemMaterialThemeProvider);
+    } else if (settings.effectiveThemeMode.isMaterialYou) {
       unawaited(ref.read(systemMaterialThemeProvider.notifier).refresh());
     }
   }
@@ -532,6 +546,9 @@ class _KikiteAppState extends ConsumerState<KikiteApp>
       settingsProvider.select(
         (s) => (
           s.themeMode,
+          s.followSystemTheme,
+          s.lightThemeMode,
+          s.darkThemeMode,
           s.accent,
           s.desktopWindowTransparent,
           s.desktopWindowOpacity,
@@ -546,18 +563,49 @@ class _KikiteAppState extends ConsumerState<KikiteApp>
     ref.watch(networkMonitorProvider);
     ref.watch(automotiveCoordinatorProvider);
     ref.watch(lyricsPreloaderProvider);
-    final systemPalette = themePrefs.$1.isMaterialYou
+    final followSystem = themePrefs.$2;
+    final needsSystemPalette = followSystem
+        ? (themePrefs.$3.isMaterialYou || themePrefs.$4.isMaterialYou)
+        : themePrefs.$1.isMaterialYou;
+    final systemPalette = needsSystemPalette
         ? ref.watch(systemMaterialThemeProvider)
         : null;
-    final theme = buildAppTheme(
-      themePrefs.$1,
-      themePrefs.$2,
-      overrideColors: systemPalette?.colors,
-      overrideColorScheme: systemPalette?.colorScheme,
-      windowOpacity: DesktopWindow.isSupported && themePrefs.$3
-          ? themePrefs.$4
-          : null,
-    );
+    final windowOpacity = DesktopWindow.isSupported && themePrefs.$6
+        ? themePrefs.$7
+        : null;
+
+    ThemeData buildResolvedTheme(
+      AppThemeMode mode, {
+      Brightness? brightnessOverride,
+    }) {
+      final usePalette =
+          mode.isMaterialYou &&
+          systemPalette != null &&
+          (brightnessOverride == null ||
+              systemPalette.brightness == brightnessOverride ||
+              mode == AppThemeMode.materialYouAmoled);
+      return buildAppTheme(
+        mode,
+        themePrefs.$5,
+        overrideColors: usePalette ? systemPalette.colors : null,
+        overrideColorScheme: usePalette ? systemPalette.colorScheme : null,
+        windowOpacity: windowOpacity,
+        brightnessOverride: brightnessOverride,
+      );
+    }
+
+    final theme = followSystem
+        ? buildResolvedTheme(
+            themePrefs.$3,
+            brightnessOverride: Brightness.light,
+          )
+        : buildResolvedTheme(themePrefs.$1);
+    final darkTheme = followSystem
+        ? buildResolvedTheme(
+            themePrefs.$4,
+            brightnessOverride: Brightness.dark,
+          )
+        : null;
 
     ref.listen<PlayerSurfaceMode>(playerSurfaceProvider, _syncPlayerRoute);
     ref.listen<bool>(playbackProvider.select((s) => s.hasTrack), (
@@ -646,7 +694,9 @@ class _KikiteAppState extends ConsumerState<KikiteApp>
           PointerDeviceKind.unknown,
         },
       ),
+      themeMode: followSystem ? ThemeMode.system : ThemeMode.light,
       theme: theme,
+      darkTheme: darkTheme,
       themeAnimationDuration: Duration.zero,
       routerConfig: router,
       builder: (context, child) {
