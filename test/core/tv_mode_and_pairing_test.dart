@@ -18,6 +18,8 @@ import 'package:kikite/features/settings/sections/appearance_settings_section.da
 import 'package:kikite/features/settings/sections/server_settings_section.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../helpers/fake_player_service.dart';
+
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
@@ -229,6 +231,7 @@ void main() {
         ProviderScope(
           overrides: [
             appDatabaseProvider.overrideWithValue(db),
+            playerServiceProvider.overrideWithValue(FakePlayerService()),
             isAndroidTvProvider.overrideWith((ref) async => false),
           ],
           child: MaterialApp(
@@ -292,6 +295,7 @@ void main() {
         ProviderScope(
           overrides: [
             appDatabaseProvider.overrideWithValue(db),
+            playerServiceProvider.overrideWithValue(FakePlayerService()),
             subsonicClientProvider.overrideWithValue(fakeClient),
           ],
           child: MaterialApp(
