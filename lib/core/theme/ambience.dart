@@ -5,6 +5,8 @@ import 'dart:typed_data';
 import 'dart:ui' as ui;
 
 import 'package:flutter/foundation.dart' show debugPrint, kDebugMode;
+import 'package:material_color_utilities/material_color_utilities.dart'
+    show Hct, MathUtils, QuantizerWsmeans, QuantizerWu, Score;
 import 'package:material_ui/material_ui.dart';
 
 import 'tokens.dart';
@@ -21,6 +23,7 @@ class AmbiencePalette {
     this.imageUrl,
     this.blurredImage,
     this.coverImageProvider,
+    this.seedColor,
   }) : _imageState = null;
 
   AmbiencePalette._managed(
@@ -29,10 +32,14 @@ class AmbiencePalette {
     this.imageUrl,
     this.blurredImage,
     this.coverImageProvider,
+    this.seedColor,
   }) : _imageState = blurredImage != null ? _BlurredImageState() : null;
 
   final Color primary;
   final Color secondary;
+
+  /// Top-scored perceptual seed color from the cover art before backdrop tone mapping.
+  final Color? seedColor;
   final String? imageUrl;
   final ui.Image? blurredImage;
   final ImageProvider<Object>? coverImageProvider;
@@ -58,13 +65,18 @@ class AmbiencePalette {
     blurredImage?.dispose();
   }
 
+  /// Returns a perceptually legible control/accent color derived via HCT,
+  /// matching Android 13–15 Media Notification `accentPrimary` tones
+  /// (T82 on dark surfaces, T40 on light surfaces).
   Color controlsColor(bool isLight) {
-    final hsl = HSLColor.fromColor(primary);
-    final sat = hsl.saturation < 0.08 ? 0.14 : hsl.saturation.clamp(0.42, 0.90);
-    final light = isLight
-        ? hsl.lightness.clamp(0.28, 0.48)
-        : hsl.lightness.clamp(0.54, 0.74);
-    return hsl.withSaturation(sat).withLightness(light).toColor();
+    final source = seedColor ?? primary;
+    final hct = Hct.fromInt(source.toARGB32());
+    final isMonochrome = hct.chroma < 5.0;
+    final targetChroma = isMonochrome
+        ? math.min(hct.chroma, 12.0)
+        : math.max(hct.chroma, 48.0);
+    final targetTone = isLight ? 40.0 : 82.0;
+    return Color(Hct.from(hct.hue, targetChroma, targetTone).toInt());
   }
 }
 
@@ -146,7 +158,7 @@ class AmbienceExtractor {
   }) async {
     final gen = _generation;
 
-    const sampleSize = 32;
+    const sampleSize = 64;
     final resized = ResizeImage(
       provider,
       width: sampleSize,
@@ -214,6 +226,7 @@ class AmbienceExtractor {
         imageUrl: imageUrl,
         blurredImage: blurredImg,
         coverImageProvider: provider,
+        seedColor: base.seedColor,
       );
       _store(key, palette);
       return palette;
@@ -335,94 +348,111 @@ class AmbienceExtractor {
     return completer.future;
   }
 
-  /// Pure function over raw RGBA bytes so palette extraction can be deterministically unit-tested without Flutter asset I/O.
+  /// Pure function over raw RGBA bytes using Material Color Utilities
+  /// (Wu + WSMeans Celebi quantization, Score ranking, and HCT tone mapping)
+  /// to match Android 13–15 Media Notification colors deterministically.
   static AmbiencePalette extractPaletteFromRgba(Uint8List rgba) {
-    final buckets = <int, _ColorBucket>{};
+    final pixels = <int>[];
+    final pixelToCount = <int, int>{};
     for (var i = 0; i + 3 < rgba.length; i += 4) {
-      final a = rgba[i + 3];
-      if (a < 128) continue;
-      final r = rgba[i];
-      final g = rgba[i + 1];
-      final b = rgba[i + 2];
-      final key = ((r >> 3) << 10) | ((g >> 3) << 5) | (b >> 3);
-      final bucket = buckets.putIfAbsent(key, _ColorBucket.new);
-      bucket.count++;
-      bucket.rSum += r;
-      bucket.gSum += g;
-      bucket.bSum += b;
+      if (rgba[i + 3] < 128) continue;
+      final argb =
+          0xFF000000 | (rgba[i] << 16) | (rgba[i + 1] << 8) | rgba[i + 2];
+      pixels.add(argb);
+      pixelToCount[argb] = (pixelToCount[argb] ?? 0) + 1;
     }
-    if (buckets.isEmpty) {
+    if (pixels.isEmpty) {
       return const AmbiencePalette(Color(0xFF1A343B), Color(0xFF131824));
     }
 
-    final scored = [
-      for (final b in buckets.values) (bucket: b, score: b.score),
-    ]..sort((a, b) => b.score.compareTo(a.score));
-    final sorted = [for (final entry in scored) entry.bucket];
+    // Synchronous equivalent of QuantizerCelebi.quantize(pixels, 128).
+    const maxColors = 128;
+    final wu = QuantizerWu();
+    wu.constructHistogram(pixelToCount);
+    wu.computeMoments();
+    final wuBoxes = wu.createBoxes(maxColors);
+    final wuColors = wu.createResult(wuBoxes.resultCount);
+    final quantized = QuantizerWsmeans.quantize(
+      pixels,
+      maxColors,
+      startingClusters: wuColors,
+    );
 
-    final rawPrimary = sorted.first.toColor();
-    final primaryHue = HSLColor.fromColor(rawPrimary).hue;
-    var rawSecondary = rawPrimary;
-    for (final cand in sorted.skip(1)) {
-      final c = cand.toColor();
-      final hueDiff = ((HSLColor.fromColor(c).hue - primaryHue).abs()) % 360;
-      final minHueDist = hueDiff > 180 ? 360 - hueDiff : hueDiff;
-      if (_colorDistance(rawPrimary, c) > 105 || minHueDist > 26) {
-        rawSecondary = c;
-        break;
+    // Sentinel alpha=0x00 unambiguously signals that no chromatic cluster
+    // passed Score's chroma/excited-proportion filter (e.g. B&W artwork),
+    // preventing Score's default Google Blue fallback on monochrome covers.
+    const noChromaticMatchSentinel = 0x00000000;
+    var scored = Score.score(
+      quantized.colorToCount,
+      desired: 4,
+      fallbackColorARGB: noChromaticMatchSentinel,
+      filter: true,
+    );
+    final isMonochrome =
+        scored.length == 1 && scored.first == noChromaticMatchSentinel;
+    if (isMonochrome) {
+      scored = Score.score(
+        quantized.colorToCount,
+        desired: 4,
+        fallbackColorARGB: 0xFF5A5E66,
+        filter: false,
+      );
+    }
+
+    final rawSeedHct = Hct.fromInt(scored.first);
+    final primarySeedHct = isMonochrome
+        ? Hct.from(
+            rawSeedHct.hue,
+            math.min(rawSeedHct.chroma, 4.0),
+            rawSeedHct.tone,
+          )
+        : rawSeedHct;
+
+    final primaryHct = _toneForBackdropHct(
+      primarySeedHct,
+      isMonochrome: isMonochrome,
+    );
+
+    Hct? secondaryHct;
+    if (!isMonochrome) {
+      for (final candArgb in scored.skip(1)) {
+        final candHct = Hct.fromInt(candArgb);
+        if (candHct.chroma < 5.0) continue;
+        final hueDiff = MathUtils.differenceDegrees(
+          primarySeedHct.hue,
+          candHct.hue,
+        );
+        if (hueDiff >= 22.0) {
+          secondaryHct = _toneForBackdropHct(candHct, isMonochrome: false);
+          break;
+        }
       }
     }
-    if (rawSecondary == rawPrimary && sorted.length > 1) {
-      rawSecondary = sorted[1].toColor();
+
+    if (secondaryHct == null || secondaryHct.toInt() == primaryHct.toInt()) {
+      final shiftedHue = isMonochrome
+          ? primaryHct.hue
+          : MathUtils.sanitizeDegreesDouble(primaryHct.hue + 26.0);
+      final secondaryTone = (primaryHct.tone - 10.0).clamp(24.0, 44.0);
+      secondaryHct = Hct.from(shiftedHue, primaryHct.chroma, secondaryTone);
     }
 
-    final primary = _toneForBackdrop(rawPrimary);
-    var secondary = _toneForBackdrop(rawSecondary);
-    if (_colorDistance(primary, secondary) < 36) {
-      final hsl = HSLColor.fromColor(primary);
-      secondary = hsl
-          .withHue((hsl.hue + 28) % 360)
-          .withLightness((hsl.lightness * 0.78).clamp(0.16, 0.48))
-          .toColor();
-    }
-    return AmbiencePalette(primary, secondary);
+    return AmbiencePalette(
+      Color(primaryHct.toInt()),
+      Color(secondaryHct.toInt()),
+      seedColor: Color(primarySeedHct.toInt()),
+    );
   }
 
-  static Color _toneForBackdrop(Color input) {
-    final hsl = HSLColor.fromColor(input);
-    final sat = hsl.saturation < 0.08 ? 0.12 : hsl.saturation.clamp(0.28, 0.85);
-    final light = hsl.lightness.clamp(0.22, 0.50);
-    return hsl.withSaturation(sat).withLightness(light).toColor();
-  }
-
-  static double _colorDistance(Color a, Color b) {
-    final dr = (a.r - b.r) * 255.0;
-    final dg = (a.g - b.g) * 255.0;
-    final db = (a.b - b.b) * 255.0;
-    return dr.abs() + dg.abs() + db.abs();
-  }
-}
-
-class _ColorBucket {
-  int count = 0;
-  int rSum = 0;
-  int gSum = 0;
-  int bSum = 0;
-
-  Color toColor() => Color.fromARGB(
-    255,
-    (rSum / count).round().clamp(0, 255),
-    (gSum / count).round().clamp(0, 255),
-    (bSum / count).round().clamp(0, 255),
-  );
-
-  double get score {
-    final c = toColor();
-    final hsl = HSLColor.fromColor(c);
-    final satBoost = 0.35 + math.pow(hsl.saturation, 1.35) * 4.5;
-    final lightPenalty =
-        (hsl.lightness < 0.12 || hsl.lightness > 0.90) ? 0.15 : 1.0;
-    return count * satBoost * lightPenalty;
+  static Hct _toneForBackdropHct(
+    Hct source, {
+    required bool isMonochrome,
+  }) {
+    final targetTone = source.tone.clamp(34.0, 54.0);
+    final targetChroma = isMonochrome
+        ? math.min(source.chroma, 4.0)
+        : source.chroma;
+    return Hct.from(source.hue, targetChroma, targetTone);
   }
 }
 
@@ -587,6 +617,7 @@ class _AmbienceBackdropState extends State<AmbienceBackdrop>
       imageUrl: source.imageUrl,
       blurredImage: cloned,
       coverImageProvider: source.coverImageProvider,
+      seedColor: source.seedColor,
     );
   }
 
@@ -599,6 +630,7 @@ class _AmbienceBackdropState extends State<AmbienceBackdrop>
     if (a == null || b == null) return false;
     return a.primary == b.primary &&
         a.secondary == b.secondary &&
+        a.seedColor == b.seedColor &&
         a.imageUrl == b.imageUrl &&
         a.coverImageProvider == b.coverImageProvider &&
         a.hasLiveBlurredImage == b.hasLiveBlurredImage &&
