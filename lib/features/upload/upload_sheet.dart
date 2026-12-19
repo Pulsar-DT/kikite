@@ -680,13 +680,13 @@ class _UploadDialogState extends ConsumerState<_UploadDialog> {
   }
 
   String _resolveDestinationLabel(List<MusicFolder> folders, bool isOnzoku) {
-    if (_selectedFolderId.isEmpty) {
-      return isOnzoku ? 'Uploads folder' : 'server library';
-    }
     for (final f in folders) {
       if (f.id == _selectedFolderId) return f.name;
     }
-    return isOnzoku ? 'Uploads folder' : 'server library';
+    if (isOnzoku && folders.isNotEmpty) {
+      return folders.first.name;
+    }
+    return isOnzoku ? 'music library' : 'server library';
   }
 
   Future<void> _startUpload() async {
@@ -705,10 +705,14 @@ class _UploadDialogState extends ConsumerState<_UploadDialog> {
     if (client == null || srv == null) return;
 
     final folders = ref.read(musicFoldersProvider).asData?.value ?? const [];
-    final validIds = <String>{'', for (final f in folders) f.id};
+    final isOnzoku = srv.isOnzoku;
+    final validIds = <String>{
+      if (!isOnzoku) '',
+      for (final f in folders) f.id,
+    };
     final effectiveFolderId = validIds.contains(_selectedFolderId)
         ? _selectedFolderId
-        : '';
+        : (isOnzoku && folders.isNotEmpty ? folders.first.id : '');
 
     final useBatch =
         targets.length > 1 || targets.any((i) => i.relativePath != null);
@@ -1013,9 +1017,34 @@ class _UploadDialogState extends ConsumerState<_UploadDialog> {
                   loading: () => const SizedBox.shrink(),
                   error: (_, _) => const SizedBox.shrink(),
                   data: (folders) {
-                    // '' sends no sid: the server picks its default (Onzoku:
-                    // the caller's own upload library). Library ids below are
-                    // resolved by Onzoku as that library's root.
+                    if (isOnzoku) {
+                      // Onzoku uploads directly into the user's music library;
+                      // only show the selector when multiple libraries exist.
+                      if (folders.length <= 1) return const SizedBox.shrink();
+                      final validIds = <String>{for (final f in folders) f.id};
+                      final effectiveValue = validIds.contains(_selectedFolderId)
+                          ? _selectedFolderId
+                          : folders.first.id;
+                      return Padding(
+                        padding: const EdgeInsets.only(bottom: AppTokens.spaceMd),
+                        child: DropdownButtonFormField<String>(
+                          key: ValueKey(
+                            'upload-folder-$effectiveValue-${folders.length}',
+                          ),
+                          initialValue: effectiveValue,
+                          decoration: const InputDecoration(
+                            labelText: 'Upload destination',
+                          ),
+                          items: [
+                            for (final f in folders)
+                              DropdownMenuItem(value: f.id, child: Text(f.name)),
+                          ],
+                          onChanged: _uploading
+                              ? null
+                              : (v) => setState(() => _selectedFolderId = v ?? ''),
+                        ),
+                      );
+                    }
                     final validIds = <String>{
                       '',
                       for (final f in folders) f.id,
@@ -1023,33 +1052,31 @@ class _UploadDialogState extends ConsumerState<_UploadDialog> {
                     final effectiveValue = validIds.contains(_selectedFolderId)
                         ? _selectedFolderId
                         : '';
-                    return DropdownButtonFormField<String>(
-                      key: ValueKey(
-                        'upload-folder-$effectiveValue-${folders.length}',
-                      ),
-                      initialValue: effectiveValue,
-                      decoration: const InputDecoration(
-                        labelText: 'Upload destination',
-                      ),
-                      items: [
-                        DropdownMenuItem(
-                          value: '',
-                          child: Text(
-                            isOnzoku
-                                ? 'Your upload library'
-                                : 'Server default',
-                          ),
+                    return Padding(
+                      padding: const EdgeInsets.only(bottom: AppTokens.spaceMd),
+                      child: DropdownButtonFormField<String>(
+                        key: ValueKey(
+                          'upload-folder-$effectiveValue-${folders.length}',
                         ),
-                        for (final f in folders)
-                          DropdownMenuItem(value: f.id, child: Text(f.name)),
-                      ],
-                      onChanged: _uploading
-                          ? null
-                          : (v) => setState(() => _selectedFolderId = v ?? ''),
+                        initialValue: effectiveValue,
+                        decoration: const InputDecoration(
+                          labelText: 'Upload destination',
+                        ),
+                        items: [
+                          const DropdownMenuItem(
+                            value: '',
+                            child: Text('Server default'),
+                          ),
+                          for (final f in folders)
+                            DropdownMenuItem(value: f.id, child: Text(f.name)),
+                        ],
+                        onChanged: _uploading
+                            ? null
+                            : (v) => setState(() => _selectedFolderId = v ?? ''),
+                      ),
                     );
                   },
                 ),
-                const SizedBox(height: AppTokens.spaceMd),
                 Wrap(
                   spacing: 8,
                   runSpacing: 8,
@@ -1922,16 +1949,10 @@ class _ShareUploadDialogState extends ConsumerState<_ShareUploadDialog> {
     });
 
     final folders = ref.read(musicFoldersProvider).asData?.value ?? const [];
-    final showDefault = srv.isOnzoku;
-    final validIds = <String>{
-      if (showDefault) '',
-      for (final f in folders) f.id,
-    };
+    final validIds = <String>{for (final f in folders) f.id};
     final effectiveFolderId = validIds.contains(_selectedFolderId)
         ? _selectedFolderId
-        : (showDefault
-              ? ''
-              : (folders.isNotEmpty ? folders.first.id : ''));
+        : (folders.isNotEmpty ? folders.first.id : '');
 
     final ownedHttp = widget.httpClient == null;
     final downloader = widget.httpClient ?? http.Client();
@@ -2106,15 +2127,11 @@ class _ShareUploadDialogState extends ConsumerState<_ShareUploadDialog> {
                 loading: () => const SizedBox.shrink(),
                 error: (_, _) => const SizedBox.shrink(),
                 data: (folders) {
-                  if (folders.isEmpty) return const SizedBox.shrink();
-                  final showDefault = srv?.isOnzoku == true;
-                  final validIds = <String>{
-                    if (showDefault) '',
-                    for (final f in folders) f.id,
-                  };
+                  if (folders.length <= 1) return const SizedBox.shrink();
+                  final validIds = <String>{for (final f in folders) f.id};
                   final effectiveValue = validIds.contains(_selectedFolderId)
                       ? _selectedFolderId
-                      : (showDefault ? '' : folders.first.id);
+                      : folders.first.id;
                   return Padding(
                     padding: const EdgeInsets.only(bottom: AppTokens.spaceSm),
                     child: DropdownButtonFormField<String>(
@@ -2126,11 +2143,6 @@ class _ShareUploadDialogState extends ConsumerState<_ShareUploadDialog> {
                         labelText: 'Destination folder',
                       ),
                       items: [
-                        if (showDefault)
-                          const DropdownMenuItem(
-                            value: '',
-                            child: Text('Your upload library (default)'),
-                          ),
                         for (final f in folders)
                           DropdownMenuItem(value: f.id, child: Text(f.name)),
                       ],

@@ -4,9 +4,9 @@ import 'dart:io';
 import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart';
-import 'package:media_kit/media_kit.dart';
+import 'package:media_kit/media_kit.dart' hide Track;
 
-import '../api/subsonic_models.dart' show ServerConfig;
+import '../api/subsonic_models.dart' show ServerConfig, Track;
 import '../logging/app_logger.dart';
 import 'equalizer.dart';
 import 'playback_quality.dart';
@@ -906,7 +906,7 @@ class MediaKitPlayerService implements PlayerService {
           );
           if (playlist.index >= 0) {
             unawaited(
-              _applyReplayGainPropertiesOnly(_player, index: playlist.index),
+              _applyReplayGainAndVolume(index: playlist.index),
             );
           }
         } else if (playlist.medias.isNotEmpty &&
@@ -1286,6 +1286,9 @@ class MediaKitPlayerService implements PlayerService {
         await _prepareWebMediaElements(_player);
       }
       await _networkConfigFuture;
+      // Apply ReplayGain and volume BEFORE opening audio so loud tracks never
+      // blare for the first fraction of a second on Desktop or Web.
+      await _applyReplayGainAndVolume(index: safeIdx);
       await _player.open(playlist, play: play);
       if ((_playbackSpeed - 1.0).abs() > 0.001) {
         await _player.setRate(_playbackSpeed);
@@ -1306,7 +1309,9 @@ class MediaKitPlayerService implements PlayerService {
         index: safeIdx,
         force: true,
       );
-      await _applyReplayGainAndVolume(index: safeIdx);
+      if (kIsWeb) {
+        await _applyVolumeOnly(index: safeIdx);
+      }
       if (switchingOffset) {
         _suppressStreamEvents = false;
         if (_awaitingTrackLoad && _player.state.position > Duration.zero) {
@@ -1512,6 +1517,26 @@ class MediaKitPlayerService implements PlayerService {
         _syncActiveOffset(force: true);
       }),
     );
+  }
+
+  @override
+  Future<void> updateTrackMetadata(int index, Track track) {
+    return _runPlaylistMutation(() async {
+      if (index < 0 || index >= _sources.length) return;
+      final prev = _sources[index];
+      _sources[index] = PlaybackTrackSource(
+        uid: prev.uid,
+        track: track,
+        uri: prev.uri,
+        quality: prev.quality,
+        startOffset: prev.startOffset,
+        localPath: prev.localPath,
+        localCoverPath: prev.localCoverPath,
+      );
+      if (index == _player.state.playlist.index) {
+        await _applyReplayGainAndVolume(index: index);
+      }
+    });
   }
 
   @override
@@ -2032,8 +2057,10 @@ class MediaKitPlayerService implements PlayerService {
         _awaitingTrackPosReset = false;
         _trackPosResetStartedAt = null;
       }
+      // Apply target track's ReplayGain BEFORE jumping so loud tracks never
+      // briefly blare with the previous track's gain.
+      await _applyReplayGainAndVolume(index: index);
       await _player.jump(index);
-      unawaited(_applyReplayGainAndVolume(index: index));
       if (play == true && !_player.state.playing) {
         await _player.play();
       } else if (play == false && _player.state.playing) {
@@ -2045,6 +2072,9 @@ class MediaKitPlayerService implements PlayerService {
 
   @override
   Future<void> play() async {
+    if (_sources.isNotEmpty && _lastSentReplayGain == null) {
+      await _applyReplayGainAndVolume();
+    }
     if (_crossfadeStandbyPlayer != null && _crossfadeStandbyPlaying) {
       await Future.wait<void>([
         _player.play(),

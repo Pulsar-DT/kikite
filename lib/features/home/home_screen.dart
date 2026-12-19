@@ -828,17 +828,8 @@ class _HeroSongSlide extends ConsumerWidget {
         : (track.albumId.isNotEmpty ? 'al-${track.albumId}' : track.id);
 
     Future<void> startMix({required bool shuffle}) async {
-      final client = ref.read(subsonicClientProvider);
       final playbackController = ref.read(playbackControllerProvider);
-      List<Track> sim = const [];
-      if (client != null) {
-        try {
-          sim = await client.getSimilarSongs2(track.id, count: 20);
-        } catch (_) {}
-      }
-      final rest = sim.where((t) => t.id != track.id).toList();
-      if (shuffle) rest.shuffle();
-      await playbackController.playTracks([track, ...rest]);
+      await playbackController.startRadio(track, shuffleMix: shuffle);
     }
 
     return LayoutBuilder(

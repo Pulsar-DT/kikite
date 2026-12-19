@@ -620,6 +620,17 @@ class AppDatabase extends _$AppDatabase {
         .write(DownloadedTracksCompanion(lyricsJson: Value(lyricsJson)));
   }
 
+  Future<void> updateDownloadTrackJson(
+    String serverId,
+    String trackId,
+    String trackJson,
+  ) async {
+    await (update(downloadedTracks)..where(
+          (t) => t.serverId.equals(serverId) & t.trackId.equals(trackId),
+        ))
+        .write(DownloadedTracksCompanion(trackJson: Value(trackJson)));
+  }
+
   Future<void> touchDownloadPlayed(String serverId, String trackId) async {
     await (update(downloadedTracks)..where(
           (t) => t.serverId.equals(serverId) & t.trackId.equals(trackId),

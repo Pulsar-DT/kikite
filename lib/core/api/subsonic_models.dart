@@ -731,7 +731,7 @@ class Track {
     return '$mins:$secs';
   }
 
-  Track copyWith({String? coverArt}) => Track(
+  Track copyWith({String? coverArt, ReplayGainInfo? replayGain}) => Track(
     id: id,
     title: title,
     artist: artist,
@@ -752,7 +752,7 @@ class Track {
     playCount: playCount,
     starred: starred,
     moods: moods,
-    replayGain: replayGain,
+    replayGain: replayGain ?? this.replayGain,
   );
 
   factory Track.fromJson(Map<String, dynamic> json) {

@@ -24,6 +24,15 @@ Future<void> playAlbumById(
       : 'album';
   var tracks = prefetchedTracks;
   if (tracks.isEmpty) {
+    final localAlbumTracks = ref
+        .read(downloadManagerProvider)
+        .state
+        .completedTracksForContainer('album', albumId);
+    if (localAlbumTracks != null && localAlbumTracks.isNotEmpty) {
+      tracks = localAlbumTracks;
+    }
+  }
+  if (tracks.isEmpty) {
     final client = ref.read(subsonicClientProvider);
     if (client == null) return;
     try {
@@ -75,6 +84,15 @@ Future<void> playPlaylistById(
       ? '"$playlistName"'
       : 'playlist';
   var tracks = prefetchedTracks;
+  if (tracks.isEmpty) {
+    final localPlaylistTracks = ref
+        .read(downloadManagerProvider)
+        .state
+        .completedTracksForContainer('playlist', playlistId);
+    if (localPlaylistTracks != null && localPlaylistTracks.isNotEmpty) {
+      tracks = localPlaylistTracks;
+    }
+  }
   if (tracks.isEmpty) {
     final client = ref.read(subsonicClientProvider);
     if (client == null) return;

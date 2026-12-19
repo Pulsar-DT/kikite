@@ -167,6 +167,13 @@ class _KikiteAppState extends ConsumerState<KikiteApp>
                 ref
                     .read(sharedSessionControllerProvider)
                     .ensureConnected(forceReconnect: true);
+                if (ref.read(settingsProvider).prioritizeServerQueue) {
+                  unawaited(
+                    ref
+                        .read(playbackControllerProvider)
+                        .syncFromServerQueueOnResume(),
+                  );
+                }
               })
               .catchError((_) {}),
         );

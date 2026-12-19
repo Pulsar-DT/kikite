@@ -153,6 +153,7 @@ class PlaybackController {
     bool Function()? getPlaybackReportEnabled,
     bool Function()? getTranscodeOffsetEnabled,
     this._getLocalAudioPath,
+    this._getLocalTrackMetadata,
     this._getLocalCoverPath,
     this._prefetchCoverArt,
     this._precacheCoverImage,
@@ -253,6 +254,7 @@ class PlaybackController {
   final bool Function() _getPlaybackReportEnabled;
   final bool Function() _getTranscodeOffsetEnabled;
   final String? Function(String trackId)? _getLocalAudioPath;
+  final Track? Function(String trackId)? _getLocalTrackMetadata;
   final String? Function(Track track)? _getLocalCoverPath;
   final Future<void> Function(Uri uri, int sizeBucket)? _prefetchCoverArt;
   final Future<void> Function(String localFilePath)? _precacheCoverImage;
@@ -379,6 +381,14 @@ class PlaybackController {
   int _dualDeckGen = 0;
   bool _mayHavePendingScrobbles = true;
   Future<int>? _flushScrobblesInFlight;
+  final Map<String, ReplayGainInfo> _replayGainCache = {};
+  final Set<String> _replayGainCheckedIds = {};
+  final Map<String, Future<ReplayGainInfo?>> _replayGainInFlight = {};
+  static const int _maxReplayGainCacheEntries = 2000;
+  static const Duration _replayGainFetchTimeout = Duration(milliseconds: 1500);
+  Future<void>? _pendingHydration;
+  int _jumpOpSeq = 0;
+  bool _resumingServerQueueSync = false;
   int get crossfadeSeconds => _crossfadeEngine.crossfadeSeconds;
   Future<void> setCrossfadeSeconds(int seconds) async {
     _crossfadeMultiplier = _crossfadeEngine.setCrossfadeSeconds(seconds);
@@ -772,6 +782,7 @@ class PlaybackController {
               }
             }
           }
+          _queueDirtyForServerSync = true;
           _handleProgressTick(playing: true, position: _state.position);
           _ensurePeriodicQueueSync();
           _syncStallWatchdog();
@@ -779,7 +790,7 @@ class PlaybackController {
           _stopCrossfadeRampTimer();
           _cancelPeriodicQueueSync();
           _cancelStallWatchdog();
-          if (_queueDirtyForServerSync || _state.queue.items.isNotEmpty) {
+          if (_queueDirtyForServerSync) {
             unawaited(syncQueueToServer());
           }
         }
@@ -1260,6 +1271,7 @@ class PlaybackController {
   }) async {
     if (tracks.isEmpty) return;
     if (!_canEditSharedQueue) return;
+    _cacheTracksReplayGain(tracks);
     _sharedSession?.cacheTracks(tracks);
     if (_isRemoteSessionControlling && !_applyingSharedSession) {
       final rawRemote = _queueEngine.replaceQueue(
@@ -1282,8 +1294,11 @@ class PlaybackController {
     if (cancelActiveMix) {
       ++_mixRequestId;
     }
-    final rawQueue = _queueEngine.replaceQueue(
-      tracks,
+    final hydratedInput = [
+      for (final t in tracks) _applyCachedReplayGainSync(t),
+    ];
+    var rawQueue = _queueEngine.replaceQueue(
+      hydratedInput,
       startIndex: startIndex,
       shuffle: shuffle,
       pickRandomStart: pickRandomStart,
@@ -1294,6 +1309,10 @@ class PlaybackController {
     _offsetSourceUids.clear();
     _cachedAudioUids.clear();
     _prefetchedLyricsTrackIds.clear();
+    _replayGainCache.clear();
+    _replayGainCheckedIds.clear();
+    _replayGainInFlight.clear();
+    _pendingHydration = null;
     _cancelAudioPrefetch();
     ++_qualityHandoffGen;
     _activeStartOffset = Duration.zero;
@@ -1309,6 +1328,126 @@ class PlaybackController {
     _lastLocalSessionPlayingAt = null;
     _lastSentSessionPlaying = null;
     _userPausedDuringSessionStart = false;
+
+    final myMutationSeq = ++_queueMutationSeq;
+    final targetIdx = rawQueue.currentIndex;
+    var targetItem = rawQueue.currentItem;
+
+    // IMPERATIVE: Ensure ReplayGain metadata is resolved BEFORE starting audio
+    // so loud tracks never briefly blare out on start. When ReplayGain is
+    // already present on the Track, local download metadata, or cache, this
+    // resolves synchronously with 0ms delay.
+    if (targetItem != null &&
+        !_isCasting &&
+        _needsReplayGainFetch(targetItem.track)) {
+      _emit(
+        _state.copyWith(
+          queue: rawQueue,
+          position: Duration.zero,
+          buffer: Duration.zero,
+          duration: _trackDuration(targetItem.track),
+          clearError: true,
+          retryAttempt: 0,
+          buildingMix: cancelActiveMix ? false : _state.buildingMix,
+        ),
+      );
+      final enriched = await _ensureTrackReplayGain(targetItem.track);
+      if (_disposed || myMutationSeq != _queueMutationSeq) return;
+      if (enriched.replayGain.hasAny) {
+        rawQueue = _replaceTrackInQueuePreservingUid(
+          rawQueue,
+          targetIdx,
+          enriched,
+        );
+        targetItem = rawQueue.currentItem;
+      }
+    }
+
+    // Fast-startup path: for larger queues (albums, playlists, mixes), open
+    // and play the target track immediately (1-item playlist) with ReplayGain
+    // locked in, then hydrate the surrounding tracks and non-critical engine
+    // settings/sync in the background. Small queues (<= 4 tracks) open in a
+    // single call to avoid unnecessary playlist-mutation round-trips.
+    final useFastStartup =
+        !_isCasting &&
+        autoPlay &&
+        rawQueue.items.length > 4 &&
+        targetItem != null;
+    if (useFastStartup) {
+      final targetSource = _buildSource(targetItem);
+      if (targetSource != null) {
+        final nextQueue = rawQueue;
+        _scrobbleTracker.startTrack(
+          targetItem.track.id,
+          _trackDuration(targetItem.track),
+        );
+        if (_resolvedQualityByUid[targetItem.uid]?.source ==
+            PlaybackSource.download) {
+          _onLocalTrackPlayed?.call(targetItem.track.id);
+        }
+        final currentQuality = _resolvedQualityByUid[targetItem.uid];
+        _logger?.info(
+          '[player] Fast-start track (${_formatTrackMeta(targetItem.track, quality: currentQuality, isCast: false)}, '
+          'queue=${nextQueue.items.length}, index=${nextQueue.currentIndex}, '
+          'shuffle=${nextQueue.shuffled})',
+        );
+        _emit(
+          _state.copyWith(
+            queue: nextQueue,
+            position: Duration.zero,
+            buffer: Duration.zero,
+            duration: _trackDuration(targetItem.track),
+            effectiveQuality: currentQuality,
+            clearError: true,
+            retryAttempt: 0,
+            buildingMix: cancelActiveMix ? false : _state.buildingMix,
+          ),
+        );
+
+        _player.setShuffleModeEnabled(nextQueue.shuffled);
+        _player.setCurrentTrackStarred(targetItem.track.starred.isNotEmpty);
+        await _syncReplayGain(nextQueue);
+        final effectiveSpeed =
+            _shouldLockPlaybackSpeed ? 1.0 : _userPlaybackSpeed;
+        if ((effectiveSpeed - 1.0).abs() > 0.001 || _shouldLockPlaybackSpeed) {
+          await _player.setPlaybackSpeed(effectiveSpeed);
+        }
+        if (_disposed || myMutationSeq != _queueMutationSeq) return;
+
+        if (_inSharedSession && !_applyingSharedSession) {
+          _lastLocalSessionPlaying = true;
+          _lastLocalSessionPlayingAt = DateTime.now();
+          _lastSentSessionPlaying = true;
+        }
+        await _runSuppressedIndexSync(
+          () => _player.openPlaylist(
+            [targetSource],
+            initialIndex: 0,
+            play: true,
+          ),
+        );
+        if (_disposed || myMutationSeq != _queueMutationSeq) return;
+        _recordSingleOffsetSource(targetSource);
+        _localPlayerHasQueue = true;
+        _castQueueDirtyForLocal = false;
+
+        _markQueueDirtyAndScheduleSync();
+        _syncLocalPlayStartToSession(
+          nextQueue,
+          playing: true,
+          position: Duration.zero,
+        );
+        _prefetchUpcomingCovers(nextQueue);
+        _prefetchUpcomingReplayGain(nextQueue);
+        _maybeAutoExtend();
+        _startBackgroundQueueHydration(
+          queue: nextQueue,
+          targetIndex: targetIdx,
+          mutationSeq: myMutationSeq,
+        );
+        return;
+      }
+    }
 
     final built = _buildSourcesForQueue(rawQueue);
     final nextQueue = built.queue;
@@ -1350,7 +1489,6 @@ class PlaybackController {
       );
     }
 
-    ++_queueMutationSeq;
     _emit(
       _state.copyWith(
         queue: nextQueue,
@@ -1386,7 +1524,23 @@ class PlaybackController {
       return;
     }
 
-    await _applyEngineSettings();
+    if (autoPlay) {
+      // Apply imperative ReplayGain (and non-1x speed) before opening audio;
+      // defer repeat/gapless settings until right after openPlaylist starts.
+      _player.setShuffleModeEnabled(nextQueue.shuffled);
+      _player.setCurrentTrackStarred(
+        currentItem?.track.starred.isNotEmpty ?? false,
+      );
+      await _syncReplayGain(nextQueue);
+      final effectiveSpeed =
+          _shouldLockPlaybackSpeed ? 1.0 : _userPlaybackSpeed;
+      if ((effectiveSpeed - 1.0).abs() > 0.001 || _shouldLockPlaybackSpeed) {
+        await _player.setPlaybackSpeed(effectiveSpeed);
+      }
+      if (_disposed || myMutationSeq != _queueMutationSeq) return;
+    } else {
+      await _applyEngineSettings();
+    }
     _markQueueDirtyAndScheduleSync();
     if (_inSharedSession && !_applyingSharedSession) {
       _lastLocalSessionPlaying = autoPlay;
@@ -1400,10 +1554,20 @@ class PlaybackController {
         play: autoPlay,
       ),
     );
+    if (_disposed || myMutationSeq != _queueMutationSeq) return;
     _recordPlaylistOffsetSources(sources);
     _localPlayerHasQueue = true;
     _castQueueDirtyForLocal = false;
+    if (autoPlay) {
+      unawaited(
+        Future.wait<void>([
+          _player.setRepeatMode(nextQueue.repeatMode),
+          _player.setGapless(_getGaplessEnabled()),
+        ]).catchError((Object _) => const <void>[]),
+      );
+    }
     _prefetchUpcomingCovers(nextQueue);
+    _prefetchUpcomingReplayGain(nextQueue);
     _scheduleAudioPrefetch(nextQueue);
     _maybeAutoExtend();
     _syncLocalPlayStartToSession(
@@ -1452,6 +1616,7 @@ class PlaybackController {
       );
       _pendingResumePos = null;
     } else {
+      await _ensureCurrentTrackReplayGainBeforePlay();
       await _player.play();
       if (resumePos != null && resumePos > Duration.zero) {
         _pendingResumePos = null;
@@ -1524,6 +1689,7 @@ class PlaybackController {
       if (!_localPlayerHasQueue && _state.queue.items.isNotEmpty) {
         await _ensureLocalPlayerLoadedFromState(play: true);
       } else {
+        await _ensureCurrentTrackReplayGainBeforePlay();
         await _player.play();
       }
       if (_inSharedSession && !_applyingSharedSession) {
@@ -1764,6 +1930,7 @@ class PlaybackController {
   /// Adds [tracks] at the end of the queue without interrupting playback.
   Future<void> addToQueue(List<Track> tracks) async {
     if (!_canEditSharedQueue) return;
+    _cacheTracksReplayGain(tracks);
     _sharedSession?.cacheTracks(tracks);
     if (_isRemoteSessionControlling && !_applyingSharedSession) {
       if (tracks.isEmpty) return;
@@ -1775,7 +1942,11 @@ class PlaybackController {
       );
       return;
     }
-    final res = _queueEngine.addToQueue(_state.queue, tracks);
+    await _awaitPendingHydration();
+    final hydratedTracks = [
+      for (final t in tracks) _applyCachedReplayGainSync(t),
+    ];
+    final res = _queueEngine.addToQueue(_state.queue, hydratedTracks);
     if (res.trackChanged) {
       await playTracks(tracks);
       return;
@@ -1830,6 +2001,7 @@ class PlaybackController {
     _syncDualDeckAfterQueueMutation();
     await _syncReplayGain();
     _prefetchUpcomingCovers(nextQueue);
+    _prefetchUpcomingReplayGain(nextQueue);
     _scheduleAudioPrefetch(nextQueue);
     if (_inSharedSession && !_applyingSharedSession) {
       unawaited(
@@ -1845,6 +2017,7 @@ class PlaybackController {
   /// Inserts [tracks] immediately after the current track without interrupting active playback.
   Future<void> playNext(List<Track> tracks) async {
     if (!_canEditSharedQueue) return;
+    _cacheTracksReplayGain(tracks);
     _sharedSession?.cacheTracks(tracks);
     if (_isRemoteSessionControlling && !_applyingSharedSession) {
       if (tracks.isEmpty) return;
@@ -1856,7 +2029,11 @@ class PlaybackController {
       );
       return;
     }
-    final res = _queueEngine.playNext(_state.queue, tracks);
+    await _awaitPendingHydration();
+    final hydratedTracks = [
+      for (final t in tracks) _applyCachedReplayGainSync(t),
+    ];
+    final res = _queueEngine.playNext(_state.queue, hydratedTracks);
     if (res.trackChanged) {
       await playTracks(tracks);
       return;
@@ -1917,6 +2094,7 @@ class PlaybackController {
     _syncDualDeckAfterQueueMutation();
     await _syncReplayGain();
     _prefetchUpcomingCovers(nextQueue);
+    _prefetchUpcomingReplayGain(nextQueue);
     _scheduleAudioPrefetch(nextQueue);
     if (_inSharedSession && !_applyingSharedSession) {
       unawaited(
@@ -1940,6 +2118,7 @@ class PlaybackController {
       );
       return;
     }
+    await _awaitPendingHydration();
     final removedUid =
         index >= 0 && index < _state.queue.items.length
             ? _state.queue.items[index].uid
@@ -2070,6 +2249,7 @@ class PlaybackController {
       );
       return;
     }
+    await _awaitPendingHydration();
     final res = _queueEngine.reorder(_state.queue, oldIndex, newIndex);
     if (res.state == _state.queue) return;
     ++_queueMutationSeq;
@@ -2114,6 +2294,7 @@ class PlaybackController {
       );
       return;
     }
+    await _awaitPendingHydration();
     final curIdx = _state.queue.currentIndex;
     final res = _queueEngine.clearUpNext(_state.queue);
     if (res.state == _state.queue) return;
@@ -2157,6 +2338,7 @@ class PlaybackController {
       );
       return;
     }
+    await _awaitPendingHydration();
     final res = _queueEngine.toggleShuffle(_state.queue);
     if (res.state.items.isEmpty) {
       ++_queueMutationSeq;
@@ -2519,6 +2701,7 @@ class PlaybackController {
     bool? playOverride,
   }) async {
     if (_disposed || _isCasting) return;
+    await _awaitPendingHydration();
     final initialItem = _state.queue.currentItem;
     if (initialItem == null) return;
 
@@ -2693,6 +2876,12 @@ class PlaybackController {
     bool clearError = true,
     bool sendCastJump = true,
   }) async {
+    if (_pendingHydration != null) {
+      await _awaitPendingHydration();
+    }
+    if (_disposed) return;
+    final myJumpSeq = ++_jumpOpSeq;
+    final myMutationSeq = _queueMutationSeq;
     final prevUid = _state.queue.currentItem?.uid;
     ++_qualityHandoffGen;
     _queuedReanchorTarget = null;
@@ -2706,7 +2895,50 @@ class PlaybackController {
     _autoAdvanceAt = null;
     _resetCrossfade();
     _cancelStallWatchdog();
-    final item = nextQueue.currentItem;
+    var item = nextQueue.currentItem;
+    var replayGainEnriched = false;
+    if (item != null) {
+      final cachedTrack = _applyCachedReplayGainSync(item.track);
+      if (!identical(cachedTrack, item.track)) {
+        nextQueue = _replaceTrackInQueuePreservingUid(
+          nextQueue,
+          nextQueue.currentIndex,
+          cachedTrack,
+        );
+        item = nextQueue.currentItem;
+        replayGainEnriched = true;
+      }
+      // IMPERATIVE: Fetch missing ReplayGain BEFORE jumping to the track so
+      // loud tracks never blare out for the first fraction of a second.
+      if (item != null && !_isCasting && _needsReplayGainFetch(item.track)) {
+        _emit(
+          _state.copyWith(
+            queue: nextQueue,
+            position: Duration.zero,
+            buffer: Duration.zero,
+            duration: _trackDuration(item.track),
+            effectiveQuality: _resolvedQualityByUid[item.uid],
+            clearError: clearError,
+            retryAttempt: 0,
+          ),
+        );
+        final enriched = await _ensureTrackReplayGain(item.track);
+        if (_disposed ||
+            myJumpSeq != _jumpOpSeq ||
+            myMutationSeq != _queueMutationSeq) {
+          return;
+        }
+        if (enriched.replayGain.hasAny) {
+          nextQueue = _replaceTrackInQueuePreservingUid(
+            nextQueue,
+            nextQueue.currentIndex,
+            enriched,
+          );
+          item = nextQueue.currentItem;
+          replayGainEnriched = true;
+        }
+      }
+    }
     if (item != null) {
       _pendingJumpTargetUid = item.uid;
       _pendingJumpPrevUid = prevUid != item.uid ? prevUid : null;
@@ -2744,6 +2976,7 @@ class PlaybackController {
       );
       _markQueueDirtyAndScheduleSync();
       _prefetchUpcomingCovers(nextQueue);
+      _prefetchUpcomingReplayGain(nextQueue);
       _scheduleAudioPrefetch(nextQueue);
       if (refreshed != null) {
         final toReplace = refreshed;
@@ -2751,6 +2984,8 @@ class PlaybackController {
           () => _player.replaceSourceAt(nextQueue.currentIndex, toReplace),
         );
         _recordSingleOffsetSource(toReplace);
+      } else if (replayGainEnriched && !_isCasting) {
+        await _player.updateTrackMetadata(nextQueue.currentIndex, item.track);
       }
     }
     if (_isCasting) {
@@ -2759,6 +2994,12 @@ class PlaybackController {
       }
       return;
     }
+    if (_disposed ||
+        myJumpSeq != _jumpOpSeq ||
+        myMutationSeq != _queueMutationSeq) {
+      return;
+    }
+    await _syncReplayGain(nextQueue);
     await _runSuppressedIndexSync(
       () => _player.jumpToIndex(nextQueue.currentIndex),
     );
@@ -2770,7 +3011,6 @@ class PlaybackController {
         ).catchError((Object _) {}),
       );
     }
-    unawaited(_syncReplayGain(nextQueue).catchError((Object _) {}));
   }
 
   void _onEngineIndexChanged(EngineIndexEvent event) {
@@ -2890,6 +3130,7 @@ class PlaybackController {
       );
     }
     _prefetchUpcomingCovers(nextQueue);
+    _prefetchUpcomingReplayGain(nextQueue);
     _scheduleAudioPrefetch(nextQueue);
     _maybeAutoExtend();
   }
@@ -3636,6 +3877,302 @@ class PlaybackController {
     );
   }
 
+  void _cacheTrackReplayGain(Track track) {
+    if (!track.replayGain.hasAny || track.id.isEmpty) return;
+    if (_replayGainCache.length >= _maxReplayGainCacheEntries &&
+        !_replayGainCache.containsKey(track.id)) {
+      _replayGainCache.remove(_replayGainCache.keys.first);
+    }
+    _replayGainCache[track.id] = track.replayGain;
+    _replayGainCheckedIds.add(track.id);
+  }
+
+  void _cacheTracksReplayGain(Iterable<Track> tracks) {
+    for (final track in tracks) {
+      if (track.replayGain.hasAny) {
+        _cacheTrackReplayGain(track);
+      }
+    }
+  }
+
+  Track _applyCachedReplayGainSync(Track track) {
+    if (track.replayGain.hasAny) {
+      _cacheTrackReplayGain(track);
+      return track;
+    }
+    final cached = _replayGainCache[track.id];
+    if (cached != null && cached.hasAny) {
+      return track.copyWith(replayGain: cached);
+    }
+    final localMeta = _getLocalTrackMetadata?.call(track.id);
+    if (localMeta != null && localMeta.replayGain.hasAny) {
+      _cacheTrackReplayGain(localMeta);
+      return track.copyWith(replayGain: localMeta.replayGain);
+    }
+    return track;
+  }
+
+  bool _needsReplayGainFetch(Track track) {
+    if (_getReplayGainMode() == ReplayGainMode.off) return false;
+    if (track.id.isEmpty || track.replayGain.hasAny) return false;
+    if (_replayGainCache.containsKey(track.id)) return false;
+    if (_replayGainCheckedIds.contains(track.id)) return false;
+    if (track.id.startsWith('fed:') ||
+        (_resolveExternalStreamUrl(track) ?? '').isNotEmpty) {
+      return false;
+    }
+    return _getClient() != null;
+  }
+
+  Future<Track> _ensureTrackReplayGain(Track track) async {
+    final synced = _applyCachedReplayGainSync(track);
+    if (synced.replayGain.hasAny || !_needsReplayGainFetch(synced)) {
+      return synced;
+    }
+    final existing = _replayGainInFlight[synced.id];
+    if (existing != null) {
+      final rg = await existing;
+      return rg != null && rg.hasAny ? synced.copyWith(replayGain: rg) : synced;
+    }
+    final client = _getClient();
+    if (client == null) return synced;
+    final epoch = _serverEpoch;
+    final future = () async {
+      try {
+        final full = await client
+            .getSong(synced.id)
+            .timeout(_replayGainFetchTimeout);
+        if (_disposed || _serverEpoch != epoch) return null;
+        _replayGainCheckedIds.add(synced.id);
+        if (full.replayGain.hasAny) {
+          _cacheTrackReplayGain(full);
+          return full.replayGain;
+        }
+        return null;
+      } catch (e) {
+        _logger?.info('[replaygain] Lookup failed for id=${synced.id}: $e');
+        return null;
+      } finally {
+        unawaited(_replayGainInFlight.remove(synced.id));
+      }
+    }();
+    _replayGainInFlight[synced.id] = future;
+    final rg = await future;
+    return rg != null && rg.hasAny ? synced.copyWith(replayGain: rg) : synced;
+  }
+
+  QueueState _replaceTrackInQueuePreservingUid(
+    QueueState queue,
+    int index,
+    Track updatedTrack,
+  ) {
+    if (index < 0 || index >= queue.items.length) return queue;
+    final oldItem = queue.items[index];
+    final replacement = QueueItem(uid: oldItem.uid, track: updatedTrack);
+    final updatedItems = List<QueueItem>.of(queue.items);
+    updatedItems[index] = replacement;
+    List<QueueItem> updatedOriginal = queue.originalItems;
+    if (queue.originalItems.isNotEmpty) {
+      final origIdx = queue.originalItems.indexWhere(
+        (item) => item.uid == oldItem.uid,
+      );
+      if (origIdx >= 0) {
+        updatedOriginal = List<QueueItem>.of(queue.originalItems);
+        updatedOriginal[origIdx] = replacement;
+      }
+    }
+    return queue.copyWith(
+      items: updatedItems,
+      originalItems: updatedOriginal,
+    );
+  }
+
+  Future<void> _ensureCurrentTrackReplayGainBeforePlay() async {
+    if (_disposed || _isCasting) return;
+    final curItem = _state.queue.currentItem;
+    if (curItem == null) return;
+    var track = _applyCachedReplayGainSync(curItem.track);
+    if (_needsReplayGainFetch(track)) {
+      track = await _ensureTrackReplayGain(track);
+      if (_disposed) return;
+    }
+    if (track.replayGain.hasAny && !curItem.track.replayGain.hasAny) {
+      final idx = _state.queue.items.indexWhere((i) => i.uid == curItem.uid);
+      if (idx >= 0) {
+        final updatedQueue = _replaceTrackInQueuePreservingUid(
+          _state.queue,
+          idx,
+          track,
+        );
+        _emit(_state.copyWith(queue: updatedQueue));
+        if (_localPlayerHasQueue) {
+          await _awaitPendingHydration();
+          if (_disposed) return;
+          final hydratedIdx = _state.queue.items.indexWhere(
+            (i) => i.uid == curItem.uid,
+          );
+          if (hydratedIdx >= 0) {
+            await _player.updateTrackMetadata(hydratedIdx, track);
+          }
+        }
+      }
+    }
+    await _syncReplayGain(_state.queue);
+  }
+
+  void _prefetchUpcomingReplayGain(QueueState queue) {
+    if (_disposed || _isCasting || _getReplayGainMode() == ReplayGainMode.off) {
+      return;
+    }
+    if (queue.items.isEmpty) return;
+    final candidates = <QueueItem>[];
+    for (var offset = 1; offset <= 3; offset++) {
+      final idx = queue.currentIndex + offset;
+      if (idx >= 0 && idx < queue.items.length) {
+        final item = queue.items[idx];
+        if (_needsReplayGainFetch(item.track)) {
+          candidates.add(item);
+        }
+      }
+    }
+    if (candidates.isEmpty) return;
+    final epoch = _serverEpoch;
+    unawaited(() async {
+      for (final item in candidates) {
+        if (_disposed || _serverEpoch != epoch) return;
+        final enriched = await _ensureTrackReplayGain(item.track);
+        if (_disposed || _serverEpoch != epoch) return;
+        if (!enriched.replayGain.hasAny) continue;
+        final liveIdx = _state.queue.items.indexWhere((i) => i.uid == item.uid);
+        if (liveIdx < 0) continue;
+        if (!_state.queue.items[liveIdx].track.replayGain.hasAny) {
+          final updatedQueue = _replaceTrackInQueuePreservingUid(
+            _state.queue,
+            liveIdx,
+            enriched,
+          );
+          _emit(_state.copyWith(queue: updatedQueue));
+        }
+        if (_localPlayerHasQueue && _pendingHydration == null) {
+          try {
+            await _player.updateTrackMetadata(liveIdx, enriched);
+          } catch (_) {}
+        }
+      }
+    }());
+  }
+
+  Future<void> _awaitPendingHydration() async {
+    final pending = _pendingHydration;
+    if (pending == null) return;
+    try {
+      await pending;
+    } catch (_) {}
+  }
+
+  void _startBackgroundQueueHydration({
+    required QueueState queue,
+    required int targetIndex,
+    required int mutationSeq,
+  }) {
+    final epoch = _serverEpoch;
+    const chunkSize = 25;
+
+    late final Future<void> hydrationFuture;
+    hydrationFuture = () async {
+      try {
+        bool isStale() =>
+            _disposed ||
+            _serverEpoch != epoch ||
+            _queueMutationSeq != mutationSeq ||
+            _isCasting;
+
+        if (isStale()) return;
+
+        // 1. Append tracks after the currently playing track first so next/
+        // auto-advance is ready almost immediately.
+        final total = queue.items.length;
+        for (var start = targetIndex + 1; start < total; start += chunkSize) {
+          if (isStale()) return;
+          final end = min(start + chunkSize, total);
+          final chunkSources = <PlaybackTrackSource>[];
+          for (var i = start; i < end; i++) {
+            final liveItem = i < _state.queue.items.length &&
+                    _state.queue.items[i].uid == queue.items[i].uid
+                ? _state.queue.items[i]
+                : queue.items[i];
+            final enrichedTrack = _applyCachedReplayGainSync(liveItem.track);
+            final src = _buildSource(
+              identical(enrichedTrack, liveItem.track)
+                  ? liveItem
+                  : QueueItem(uid: liveItem.uid, track: enrichedTrack),
+            );
+            if (src != null) chunkSources.add(src);
+          }
+          if (chunkSources.isNotEmpty) {
+            await _runSuppressedIndexSync(
+              () => _player.appendSources(chunkSources),
+            );
+            _recordPlaylistOffsetSources(chunkSources);
+          }
+          if (end < total) {
+            await Future<void>.delayed(Duration.zero);
+          }
+        }
+
+        // 2. Insert tracks before the currently playing track in chunks at the
+        // growing prefix index so original order 0..targetIndex-1 is preserved.
+        for (var start = 0; start < targetIndex; start += chunkSize) {
+          if (isStale()) return;
+          final end = min(start + chunkSize, targetIndex);
+          final chunkSources = <PlaybackTrackSource>[];
+          for (var i = start; i < end; i++) {
+            final liveItem = i < _state.queue.items.length &&
+                    _state.queue.items[i].uid == queue.items[i].uid
+                ? _state.queue.items[i]
+                : queue.items[i];
+            final enrichedTrack = _applyCachedReplayGainSync(liveItem.track);
+            final src = _buildSource(
+              identical(enrichedTrack, liveItem.track)
+                  ? liveItem
+                  : QueueItem(uid: liveItem.uid, track: enrichedTrack),
+            );
+            if (src != null) chunkSources.add(src);
+          }
+          if (chunkSources.isNotEmpty) {
+            await _runSuppressedIndexSync(
+              () => _player.insertSources(start, chunkSources),
+            );
+            _recordPlaylistOffsetSources(chunkSources);
+          }
+          if (end < targetIndex) {
+            await Future<void>.delayed(Duration.zero);
+          }
+        }
+
+        if (isStale()) return;
+
+        // 3. Apply deferred non-critical playback settings and start audio
+        // prefetching once the playlist is hydrated.
+        await Future.wait<void>([
+          _player.setRepeatMode(_state.queue.repeatMode),
+          _player.setGapless(_getGaplessEnabled()),
+        ]).catchError((Object _) => const <void>[]);
+        if (!isStale()) {
+          _scheduleAudioPrefetch(_state.queue);
+        }
+      } catch (e) {
+        _logger?.warn('[player] Background queue hydration error: $e');
+      } finally {
+        if (identical(_pendingHydration, hydrationFuture)) {
+          _pendingHydration = null;
+        }
+      }
+    }();
+    _pendingHydration = hydrationFuture;
+    unawaited(hydrationFuture);
+  }
+
   Future<void> _applyEngineSettings() async {
     _player.setShuffleModeEnabled(_state.queue.shuffled);
     _player.setCurrentTrackStarred(
@@ -3914,6 +4451,7 @@ class PlaybackController {
   Future<void> startRadio(
     Track seed, {
     List<Track> fallbackPool = const [],
+    bool shuffleMix = false,
   }) async {
     final mixId = ++_mixRequestId;
     _logger?.info(
@@ -3937,6 +4475,9 @@ class PlaybackController {
     );
     if (resolved.isEmpty && fallbackPool.isNotEmpty) {
       resolved = buildLocalHeuristicMix(seed, fallbackPool, limit: 30);
+    }
+    if (shuffleMix && resolved.length > 1) {
+      resolved = List<Track>.of(resolved)..shuffle(Random());
     }
 
     if (resolved.isNotEmpty && mixId == _mixRequestId && !_disposed) {
@@ -4046,6 +4587,10 @@ class PlaybackController {
     _offsetSourceUids.clear();
     _cachedAudioUids.clear();
     _prefetchedLyricsTrackIds.clear();
+    _replayGainCache.clear();
+    _replayGainCheckedIds.clear();
+    _replayGainInFlight.clear();
+    _pendingHydration = null;
     _cancelAudioPrefetch();
     ++_mixRequestId;
     ++_serverEpoch;
@@ -4131,7 +4676,8 @@ class PlaybackController {
       if (rawTracks is! List || rawTracks.isEmpty) return false;
       final tracks = <Track>[
         for (final entry in rawTracks)
-          if (entry is Map<String, dynamic>) Track.fromJson(entry),
+          if (entry is Map<String, dynamic>)
+            _applyCachedReplayGainSync(Track.fromJson(entry)),
       ];
       if (tracks.isEmpty) return false;
       final rawIdx = (decoded['currentIndex'] as num?)?.toInt() ?? 0;
@@ -4188,6 +4734,7 @@ class PlaybackController {
         ),
       );
       _pendingResumePos = resumePos > Duration.zero ? resumePos : null;
+      await _syncReplayGain(restored);
       await _runSuppressedIndexSync(() async {
         await _player.setRepeatMode(restored.repeatMode);
         await _player.openPlaylist(
@@ -4197,6 +4744,7 @@ class PlaybackController {
         );
         _localPlayerHasQueue = true;
       });
+      _prefetchUpcomingReplayGain(restored);
       _logger?.info(
         '[queue] Restored local playQueue (${tracks.length} track(s), '
         'index=$idx, pos=${_formatDuration(resumePos)})',
@@ -4325,8 +4873,11 @@ class PlaybackController {
       _lastObservedPosition = Duration.zero;
       _autoAdvanceAt = null;
       _lastPreloadedWebUid = null;
+      final hydratedEntries = [
+        for (final t in pq.entries) _applyCachedReplayGainSync(t),
+      ];
       final rawRestored = _queueEngine.replaceQueue(
-        pq.entries,
+        hydratedEntries,
         startIndex: idx,
       );
       final built = _buildSourcesForQueue(rawRestored);
@@ -4362,6 +4913,7 @@ class PlaybackController {
         ),
       );
       _pendingResumePos = resumePos > Duration.zero ? resumePos : null;
+      await _syncReplayGain(restored);
       await _runSuppressedIndexSync(() async {
         await _player.openPlaylist(
           sources,
@@ -4386,9 +4938,11 @@ class PlaybackController {
           }
         }
       });
-      await _syncReplayGain(restored);
       if (_disposed || _serverEpoch != epoch) return false;
+      _queueDirtyForServerSync = false;
+      unawaited(saveLocalQueueSnapshot());
       _prefetchUpcomingCovers(restored);
+      _prefetchUpcomingReplayGain(restored);
       _scheduleAudioPrefetch(restored);
       _logger?.info(
         '[queue] Loaded server playQueue (${pq.entries.length} track(s), '
@@ -4401,6 +4955,174 @@ class PlaybackController {
       _logger?.warn('[queue] Load server playQueue skipped: $e');
       if (force) rethrow;
       return false;
+    }
+  }
+
+  /// Refreshes the paused/idle local queue from the server playQueue when the
+  /// user returns to the app from background with "Prioritize server queue"
+  /// enabled. Never interrupts active playback, casting, or shared sessions.
+  Future<bool> syncFromServerQueueOnResume() async {
+    if (_disposed ||
+        _resumingServerQueueSync ||
+        _state.playing ||
+        _isCasting ||
+        _inSharedSession ||
+        _queueDirtyForServerSync) {
+      return false;
+    }
+    final client = _getClient();
+    if (client == null) return false;
+    _resumingServerQueueSync = true;
+    final epoch = _serverEpoch;
+    final mutationSeq = _queueMutationSeq;
+    try {
+      ServerPlayQueue? byIndexQueue;
+      final useByIndex = _canUseIndexBasedQueue();
+      if (useByIndex) {
+        try {
+          byIndexQueue = await client
+              .getPlayQueueByIndex()
+              .timeout(const Duration(seconds: 5));
+        } catch (e) {
+          _logger?.info(
+            '[queue] Resume getPlayQueueByIndex failed, falling back: $e',
+          );
+        }
+        if (_disposed ||
+            _serverEpoch != epoch ||
+            _queueMutationSeq != mutationSeq ||
+            _state.playing ||
+            _isCasting ||
+            _inSharedSession) {
+          return false;
+        }
+      }
+      final pq = byIndexQueue ??
+          await client.getPlayQueue().timeout(const Duration(seconds: 5));
+      if (_disposed ||
+          _serverEpoch != epoch ||
+          _queueMutationSeq != mutationSeq ||
+          _state.playing ||
+          _isCasting ||
+          _inSharedSession) {
+        return false;
+      }
+      if (pq == null || pq.entries.isEmpty) return false;
+      var idx = 0;
+      if (useByIndex &&
+          pq.currentIndex >= 0 &&
+          pq.currentIndex < pq.entries.length) {
+        idx = pq.currentIndex;
+      } else if (pq.currentId.isNotEmpty) {
+        final found = pq.entries.indexWhere((t) => t.id == pq.currentId);
+        if (found >= 0) idx = found;
+      }
+      final resumePos = pq.positionMs > 0
+          ? Duration(milliseconds: pq.positionMs)
+          : Duration.zero;
+      final curItems = _state.queue.items;
+      final sameLength = curItems.length == pq.entries.length;
+      var sameOrder = sameLength && idx == _state.queue.currentIndex;
+      if (sameOrder) {
+        for (var i = 0; i < curItems.length; i++) {
+          if (curItems[i].track.id != pq.entries[i].id) {
+            sameOrder = false;
+            break;
+          }
+        }
+      }
+      if (sameOrder &&
+          (resumePos - _state.position).abs() < const Duration(seconds: 3)) {
+        return false;
+      }
+
+      _resolvedQualityByUid.clear();
+      _preResolvedNextUids.clear();
+      _offsetSourceUids.clear();
+      ++_qualityHandoffGen;
+      _activeStartOffset = Duration.zero;
+      _lastObservedPosition = Duration.zero;
+      _autoAdvanceAt = null;
+      _lastPreloadedWebUid = null;
+      final hydratedEntries = [
+        for (final t in pq.entries) _applyCachedReplayGainSync(t),
+      ];
+      final rawRestored = _queueEngine.replaceQueue(
+        hydratedEntries,
+        startIndex: idx,
+      );
+      final built = _buildSourcesForQueue(rawRestored);
+      final restored = built.queue;
+      final sources = built.sources;
+      if (sources.isEmpty) return false;
+
+      final activeItem = restored.currentItem;
+      if (activeItem != null) {
+        _scrobbleTracker.startTrack(
+          activeItem.track.id,
+          _trackDuration(activeItem.track),
+        );
+        if (resumePos > Duration.zero) {
+          _scrobbleTracker.onSeek(resumePos);
+        }
+      }
+      ++_queueMutationSeq;
+      _emit(
+        _state.copyWith(
+          queue: restored,
+          playing: false,
+          position: resumePos,
+          duration: activeItem == null
+              ? Duration.zero
+              : _trackDuration(activeItem.track),
+          effectiveQuality: activeItem == null
+              ? null
+              : _resolvedQualityByUid[activeItem.uid],
+        ),
+      );
+      _pendingResumePos = resumePos > Duration.zero ? resumePos : null;
+      await _syncReplayGain(restored);
+      await _runSuppressedIndexSync(() async {
+        await _player.openPlaylist(
+          sources,
+          initialIndex: restored.currentIndex,
+          play: false,
+        );
+        _recordPlaylistOffsetSources(sources);
+        _localPlayerHasQueue = true;
+        _castQueueDirtyForLocal = false;
+        if (_disposed || _serverEpoch != epoch) return;
+        if (resumePos > Duration.zero) {
+          if (_isCurrentTrackTranscoded() && _canUseTranscodeOffset()) {
+            _pendingResumePos = null;
+            await _handleSeekBeforeOffset(resumePos);
+          } else if (_player.isStreamSeekable) {
+            _pendingResumePos = null;
+            try {
+              await _player.seek(resumePos);
+            } catch (e) {
+              _logger?.warn('[queue] Resume playQueue seek failed: $e');
+            }
+          }
+        }
+      });
+      if (_disposed || _serverEpoch != epoch) return false;
+      _queueDirtyForServerSync = false;
+      unawaited(saveLocalQueueSnapshot());
+      _prefetchUpcomingCovers(restored);
+      _prefetchUpcomingReplayGain(restored);
+      _scheduleAudioPrefetch(restored);
+      _logger?.info(
+        '[queue] Refreshed server playQueue on app resume (${pq.entries.length} track(s), '
+        'index=$idx, pos=${_formatDuration(resumePos)})',
+      );
+      return true;
+    } catch (e) {
+      if (_disposed || _serverEpoch != epoch) return false;
+      _logger?.info('[queue] Resume server playQueue sync skipped: $e');
+      return false;
+    } finally {
+      _resumingServerQueueSync = false;
     }
   }
 
@@ -4432,7 +5154,7 @@ class PlaybackController {
         )) {
       return false;
     }
-    if (!force && _state.queue.isEmpty && !_queueDirtyForServerSync) {
+    if (!force && !_queueDirtyForServerSync) {
       return false;
     }
     try {
@@ -4500,6 +5222,7 @@ class PlaybackController {
   void _ensurePeriodicQueueSync() {
     _periodicSyncTimer ??= Timer.periodic(const Duration(seconds: 30), (_) {
       if (!_disposed && _state.playing && !_state.queue.isEmpty) {
+        _queueDirtyForServerSync = true;
         unawaited(syncQueueToServer());
       }
     });
@@ -4664,6 +5387,7 @@ class PlaybackController {
   }
 
   Future<void> _prepareDualDeckTarget(({int index, QueueItem item}) target) async {
+    await _awaitPendingHydration();
     final gen = ++_dualDeckGen;
     final curItem = _state.queue.currentItem;
     final curUid = curItem?.uid;
@@ -5600,15 +6324,30 @@ class PlaybackController {
           _queuedReanchorTarget = null;
           _queuedReanchorUid = null;
           _pendingResumePos = null;
-          final rawQueue = _queueEngine
+          var rawQueue = _queueEngine
               .replaceQueue(
-                resolvedTracks,
+                [for (final t in resolvedTracks) _applyCachedReplayGainSync(t)],
                 startIndex: clampedIdx,
                 shuffle: false,
                 existing: _state.queue,
               )
               .copyWith(shuffled: session.shuffle, repeatMode: repeatMode);
-          final rawCurItem = rawQueue.currentItem;
+          var rawCurItem = rawQueue.currentItem;
+          if (session.playing &&
+              !isScheduledStart &&
+              rawCurItem != null &&
+              _needsReplayGainFetch(rawCurItem.track)) {
+            final enriched = await _ensureTrackReplayGain(rawCurItem.track);
+            if (_disposed) return;
+            if (enriched.replayGain.hasAny) {
+              rawQueue = _replaceTrackInQueuePreservingUid(
+                rawQueue,
+                rawQueue.currentIndex,
+                enriched,
+              );
+              rawCurItem = rawQueue.currentItem;
+            }
+          }
           final rawDur = rawCurItem == null
               ? Duration.zero
               : _trackDuration(rawCurItem.track);
@@ -5745,7 +6484,31 @@ class PlaybackController {
         _lastObservedPosition = Duration.zero;
         _pendingResumePos = null;
         nextQueue = nextQueue.copyWith(currentIndex: clampedIdx);
-        final curItem = nextQueue.currentItem;
+        var curItem = nextQueue.currentItem;
+        if (curItem != null) {
+          final cachedTrack = _applyCachedReplayGainSync(curItem.track);
+          if (!identical(cachedTrack, curItem.track)) {
+            nextQueue = _replaceTrackInQueuePreservingUid(
+              nextQueue,
+              clampedIdx,
+              cachedTrack,
+            );
+            curItem = nextQueue.currentItem;
+            await _player.updateTrackMetadata(clampedIdx, cachedTrack);
+          } else if (session.playing && _needsReplayGainFetch(curItem.track)) {
+            final enriched = await _ensureTrackReplayGain(curItem.track);
+            if (_disposed) return;
+            if (enriched.replayGain.hasAny) {
+              nextQueue = _replaceTrackInQueuePreservingUid(
+                nextQueue,
+                clampedIdx,
+                enriched,
+              );
+              curItem = nextQueue.currentItem;
+              await _player.updateTrackMetadata(clampedIdx, enriched);
+            }
+          }
+        }
         final dur = curItem == null ? Duration.zero : _trackDuration(curItem.track);
         if (curItem != null) {
           _scrobbleTracker.startTrack(curItem.track.id, dur);
@@ -5765,6 +6528,7 @@ class PlaybackController {
                 : _resolvedQualityByUid[curItem.uid],
           ),
         );
+        await _syncReplayGain(nextQueue);
         await _runSuppressedIndexSync(() async {
           if (isScheduledStart && _player.playing) {
             await _player.pause();
@@ -5917,9 +6681,24 @@ class PlaybackController {
     required bool play,
     Duration? overridePosition,
   }) async {
-    final queue = _state.queue;
+    var queue = _state.queue;
     if (_disposed || queue.items.isEmpty) return;
-    final curItem = queue.currentItem;
+    var curItem = queue.currentItem;
+    if (curItem != null && !_isCasting) {
+      var track = _applyCachedReplayGainSync(curItem.track);
+      if (play && _needsReplayGainFetch(track)) {
+        track = await _ensureTrackReplayGain(track);
+        if (_disposed) return;
+      }
+      if (!identical(track, curItem.track) && track.replayGain.hasAny) {
+        queue = _replaceTrackInQueuePreservingUid(
+          queue,
+          queue.currentIndex,
+          track,
+        );
+        curItem = queue.currentItem;
+      }
+    }
     final dur = curItem == null ? Duration.zero : _trackDuration(curItem.track);
     final targetPos = _clampToDuration(overridePosition ?? _state.position, dur);
     PlaybackTrackSource? activeOverride;

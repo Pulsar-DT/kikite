@@ -248,7 +248,10 @@ class SettingsState {
     this.adaptiveQuality = false,
     this.networkCondition = NetworkCondition.wifi,
     this.autoExtendEnabled = false,
+    this.prioritizeServerQueue = false,
     this.volume = 1.0,
+    this.downloadFormat = DownloadFormatPreset.sameAsStreaming,
+    this.downloadServerTranscodeProfile,
     this.downloadCapMb = 4096,
     this.offlineMaxStorageBytes = 0,
     this.coverCacheMaxBytes = defaultCoverCacheMaxBytes,
@@ -329,9 +332,12 @@ class SettingsState {
   final bool adaptiveQuality;
   final NetworkCondition networkCondition;
   final bool autoExtendEnabled;
+  final bool prioritizeServerQueue;
   final double volume;
   static const int defaultCoverCacheMaxBytes = 500 * 1024 * 1024;
 
+  final DownloadFormatPreset downloadFormat;
+  final TranscodeProfileSelection? downloadServerTranscodeProfile;
   final int downloadCapMb;
   final int offlineMaxStorageBytes;
   final int coverCacheMaxBytes;
@@ -435,7 +441,11 @@ class SettingsState {
     bool? adaptiveQuality,
     NetworkCondition? networkCondition,
     bool? autoExtendEnabled,
+    bool? prioritizeServerQueue,
     double? volume,
+    DownloadFormatPreset? downloadFormat,
+    TranscodeProfileSelection? downloadServerTranscodeProfile,
+    bool clearDownloadServerTranscodeProfile = false,
     int? downloadCapMb,
     int? offlineMaxStorageBytes,
     int? coverCacheMaxBytes,
@@ -522,7 +532,14 @@ class SettingsState {
     adaptiveQuality: adaptiveQuality ?? this.adaptiveQuality,
     networkCondition: networkCondition ?? this.networkCondition,
     autoExtendEnabled: autoExtendEnabled ?? this.autoExtendEnabled,
+    prioritizeServerQueue:
+        prioritizeServerQueue ?? this.prioritizeServerQueue,
     volume: volume ?? this.volume,
+    downloadFormat: downloadFormat ?? this.downloadFormat,
+    downloadServerTranscodeProfile: clearDownloadServerTranscodeProfile
+        ? null
+        : (downloadServerTranscodeProfile ??
+              this.downloadServerTranscodeProfile),
     downloadCapMb: downloadCapMb ?? this.downloadCapMb,
     offlineMaxStorageBytes:
         offlineMaxStorageBytes ?? this.offlineMaxStorageBytes,
@@ -691,7 +708,11 @@ class SettingsNotifier extends Notifier<SettingsState> {
   static const _kAdaptiveQuality = 'playback.adaptiveQuality';
   static const _kNetworkCondition = 'playback.networkCondition';
   static const _kAutoExtend = 'playback.autoExtend';
+  static const _kPrioritizeServerQueue = 'playback.prioritizeServerQueue';
   static const _kVolume = 'playback.volume';
+  static const _kDownloadFormat = 'downloads.format';
+  static const _kDownloadServerTranscodeProfile =
+      'downloads.serverTranscodeProfile';
   static const _kDownloadCapMb = 'downloads.capMb';
   static const _kOfflineMaxStorageBytes = 'downloads.offlineMaxStorageBytes';
   static const _kCoverCacheMaxBytes = 'cache.coverMaxBytes';
@@ -1165,7 +1186,12 @@ class SettingsNotifier extends Notifier<SettingsState> {
       networkCondition: _hasLiveNetworkCondition
           ? state.networkCondition
           : NetworkCondition.fromId(map[_kNetworkCondition]),
+      prioritizeServerQueue: map[_kPrioritizeServerQueue] == 'true',
       volume: _hasUserVolume ? state.volume : volRaw.clamp(0.0, 1.0),
+      downloadFormat: DownloadFormatPreset.fromId(map[_kDownloadFormat]),
+      downloadServerTranscodeProfile: TranscodeProfileSelection.tryDecode(
+        map[_kDownloadServerTranscodeProfile],
+      ),
       downloadCapMb: capMbRaw < 0 ? 0 : capMbRaw,
       offlineMaxStorageBytes: offlineMaxBytesRaw < 0 ? 0 : offlineMaxBytesRaw,
       coverCacheMaxBytes: coverCacheMaxBytesRaw > 0
@@ -1801,6 +1827,45 @@ class SettingsNotifier extends Notifier<SettingsState> {
     await _persistUserSetting(_kAutoExtend, enabled ? 'true' : 'false');
   }
 
+  Future<void> setPrioritizeServerQueue(bool enabled) async {
+    state = state.copyWith(prioritizeServerQueue: enabled);
+    await _persistDeviceSetting(
+      _kPrioritizeServerQueue,
+      enabled ? 'true' : 'false',
+    );
+  }
+
+  Future<void> setDownloadFormat(DownloadFormatPreset preset) async {
+    state = state.copyWith(
+      downloadFormat: preset,
+      clearDownloadServerTranscodeProfile: true,
+    );
+    final db = ref.read(appDatabaseProvider);
+    await db.setSetting(_kDownloadFormat, preset.id);
+    await db.deleteSetting(_kDownloadServerTranscodeProfile);
+  }
+
+  Future<void> setDownloadServerTranscodeProfile(
+    TranscodeProfileSelection? profile,
+  ) async {
+    state = profile == null
+        ? state.copyWith(clearDownloadServerTranscodeProfile: true)
+        : state.copyWith(
+            downloadFormat: DownloadFormatPreset.sameAsStreaming,
+            downloadServerTranscodeProfile: profile,
+          );
+    final db = ref.read(appDatabaseProvider);
+    if (profile == null) {
+      await db.deleteSetting(_kDownloadServerTranscodeProfile);
+    } else {
+      await db.setSetting(
+        _kDownloadFormat,
+        DownloadFormatPreset.sameAsStreaming.id,
+      );
+      await db.setSetting(_kDownloadServerTranscodeProfile, profile.encode());
+    }
+  }
+
   Future<void> setVolume(double volume01) async {
     _hasUserVolume = true;
     final clamped = volume01.clamp(0.0, 1.0);
@@ -2432,11 +2497,29 @@ class ServersNotifier extends Notifier<ServersState> {
       unawaited(() async {
         final ctrl = ref.read(playbackControllerProvider);
         unawaited(ctrl.flushPendingScrobbles());
-        final restoredLocal = switched
-            ? false
-            : await ctrl.restoreLocalQueueOnLaunch(force: false);
-        if (!restoredLocal && ref.mounted) {
-          await ctrl.loadServerQueueFromServer(force: switched);
+        var prioritizeServer = false;
+        try {
+          prioritizeServer =
+              (await ref
+                  .read(appDatabaseProvider)
+                  .getSetting('playback.prioritizeServerQueue')) ==
+              'true';
+        } catch (_) {}
+        if (!ref.mounted) return;
+        if (prioritizeServer) {
+          final loadedServer = await ctrl.loadServerQueueFromServer(
+            force: switched,
+          );
+          if (!loadedServer && !switched && ref.mounted) {
+            await ctrl.restoreLocalQueueOnLaunch(force: false);
+          }
+        } else {
+          final restoredLocal = switched
+              ? false
+              : await ctrl.restoreLocalQueueOnLaunch(force: false);
+          if (!restoredLocal && ref.mounted) {
+            await ctrl.loadServerQueueFromServer(force: switched);
+          }
         }
       }());
     }
@@ -3889,6 +3972,12 @@ final downloadManagerProvider = Provider<DownloadManager>((ref) {
     getClient: () => ref.read(subsonicClientProvider),
     getQualityPreset: () {
       final s = ref.read(settingsProvider);
+      if (s.downloadServerTranscodeProfile != null) {
+        return AudioQualityPreset.max;
+      }
+      if (s.downloadFormat != DownloadFormatPreset.sameAsStreaming) {
+        return AudioQualityPreset.max;
+      }
       if (!kIsWeb && (Platform.isAndroid || Platform.isIOS)) {
         return s.mobileAudioQuality;
       }
@@ -3896,6 +3985,15 @@ final downloadManagerProvider = Provider<DownloadManager>((ref) {
     },
     getServerTranscodeProfile: () {
       final s = ref.read(settingsProvider);
+      if (s.downloadServerTranscodeProfile != null) {
+        return s.downloadServerTranscodeProfile;
+      }
+      if (s.downloadFormat == DownloadFormatPreset.original) {
+        return null;
+      }
+      if (s.downloadFormat != DownloadFormatPreset.sameAsStreaming) {
+        return s.downloadFormat.toTranscodeProfile();
+      }
       if (!kIsWeb && (Platform.isAndroid || Platform.isIOS)) {
         return s.mobileServerTranscodeProfile;
       }
@@ -4175,6 +4273,8 @@ final Provider<PlaybackController> playbackControllerProvider =
         ref.read(settingsProvider).extTranscodeOffset,
     getLocalAudioPath: (trackId) =>
         ref.read(downloadManagerProvider).state.localAudioPath(trackId),
+    getLocalTrackMetadata: (trackId) =>
+        ref.read(downloadManagerProvider).state.localTrackMetadata(trackId),
     getLocalCoverPath: (track) =>
         ref.read(downloadManagerProvider).state.localCoverPathFor(
           track.coverArt.isNotEmpty ? track.coverArt : track.id,

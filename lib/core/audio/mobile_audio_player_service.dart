@@ -1164,12 +1164,8 @@ class MobileAudioPlayerService
         _handler.syncQueueMediaItems(_sources, currentIndex: event.index);
       }
       final idx = event.index;
-      final genBefore = _volumeUpdateGeneration;
       unawaited(
-        Future<void>.microtask(() {
-          if (_volumeUpdateGeneration != genBefore) return Future<void>.value();
-          return _applyEffectiveVolume(index: idx);
-        }).catchError((Object e) {
+        _applyEffectiveVolume(index: idx).catchError((Object e) {
           _handler._logWarn(
             '[mobile-audio] ReplayGain volume update failed: $e',
           );
@@ -1342,7 +1338,6 @@ class MobileAudioPlayerService
   double _crossfadeMultiplier = 1.0;
   double _duckMultiplier = 1.0;
   bool _gaplessEnabled = true;
-  int _volumeUpdateGeneration = 0;
   double _playbackSpeed = 1.0;
   ja.LoopMode _lastSentLoopMode = ja.LoopMode.off;
   double? _lastSentVolume;
@@ -1421,7 +1416,6 @@ class MobileAudioPlayerService
   }
 
   Future<void> _applyEffectiveVolume({int? index}) {
-    _volumeUpdateGeneration++;
     final idx = index ?? currentIndex;
     final rgScale = _currentReplayGainScale(index: idx);
     final effective =
@@ -1805,6 +1799,26 @@ class MobileAudioPlayerService
   }
 
   @override
+  Future<void> updateTrackMetadata(int index, Track track) {
+    return _runPlaylistMutation(() async {
+      if (index < 0 || index >= _sources.length) return;
+      final prev = _sources[index];
+      _sources[index] = PlaybackTrackSource(
+        uid: prev.uid,
+        track: track,
+        uri: prev.uri,
+        quality: prev.quality,
+        startOffset: prev.startOffset,
+        localPath: prev.localPath,
+        localCoverPath: prev.localCoverPath,
+      );
+      if (index == currentIndex) {
+        await _applyEffectiveVolume(index: index);
+      }
+    });
+  }
+
+  @override
   Future<void> reconcileQueueKeepingCurrent(
     List<PlaybackTrackSource> nextSources,
     int nextCurrentIndex,
@@ -1978,6 +1992,11 @@ class MobileAudioPlayerService
         _sources
           ..clear()
           ..addAll(sources);
+        final standbyRgScale = _currentReplayGainScale(index: safeIdx);
+        final standbyVol =
+            (_userVolume * standbyRgScale * _crossfadeMultiplier * _duckMultiplier)
+                .clamp(0.0, 1.0);
+        await standby.setVolume(standbyVol);
         await _handler.swapToPreparedPlayer(
           standby,
           List<PlaybackTrackSource>.unmodifiable(_sources),
@@ -1989,8 +2008,7 @@ class MobileAudioPlayerService
         if (standbyEq != null) {
           unawaited(_applyEqualizerToCurrentLocked(_equalizerGeneration));
         }
-        _lastSentVolume = null;
-        await _applyEffectiveVolume(index: safeIdx);
+        _lastSentVolume = standbyVol;
         if (_visualizerEnabled && !kIsWeb && Platform.isAndroid) {
           final gen = _visualizerGeneration;
           unawaited(
@@ -2084,6 +2102,11 @@ class MobileAudioPlayerService
       } catch (_) {
         // Fall through to _player.play() so normal retry handling still fires.
       }
+    }
+    if (_sources.isNotEmpty) {
+      await _applyEffectiveVolume(
+        index: currentIndex.clamp(0, _sources.length - 1),
+      );
     }
     // just_audio's AudioPlayer.play() sets playing=true synchronously and then
     // awaits playback completion/pause. Never await it here, or callers like

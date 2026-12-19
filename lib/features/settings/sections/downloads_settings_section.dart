@@ -8,6 +8,8 @@ import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../../app/providers.dart';
+import '../../../core/api/subsonic_models.dart';
+import '../../../core/audio/playback_quality.dart';
 import '../../../core/downloads/download_folder_service.dart';
 import '../../../core/theme/tokens.dart';
 import '../../downloads/downloads_screen.dart';
@@ -56,11 +58,92 @@ String _formatOfflineStorageLimit(int bytes) {
 class DownloadsSettingsSection extends ConsumerWidget {
   const DownloadsSettingsSection({super.key});
 
+  Widget _buildDownloadFormatDropdown({
+    required DownloadFormatPreset preset,
+    required TranscodeProfileSelection? serverProfile,
+    required List<OnzokuTranscodeProfileItem> onzokuProfiles,
+    required ValueChanged<DownloadFormatPreset> onPresetSelected,
+    required ValueChanged<TranscodeProfileSelection> onProfileSelected,
+  }) {
+    final items = <DropdownMenuItem<String>>[];
+    final seenValues = <String>{};
+    final profileById = <String, OnzokuTranscodeProfileItem>{};
+
+    void addPreset(DownloadFormatPreset p) {
+      final val = 'preset:${p.id}';
+      if (!seenValues.add(val)) return;
+      items.add(DropdownMenuItem(value: val, child: Text(p.label)));
+    }
+
+    addPreset(DownloadFormatPreset.sameAsStreaming);
+    addPreset(DownloadFormatPreset.original);
+
+    for (final p in onzokuProfiles) {
+      final val = 'profile:${p.id}';
+      if (!seenValues.add(val)) continue;
+      profileById[p.id] = p;
+      final label = p.bitRate > 0
+          ? '${p.format.toUpperCase()} · ${p.bitRate} kbps (Server)'
+          : '${p.format.toUpperCase()} · Lossless (Server)';
+      items.add(DropdownMenuItem(value: val, child: Text(label)));
+    }
+
+    for (final p in DownloadFormatPreset.values) {
+      addPreset(p);
+    }
+
+    final currentValue = serverProfile != null
+        ? 'profile:${serverProfile.id}'
+        : 'preset:${preset.id}';
+    if (!seenValues.contains(currentValue)) {
+      items.add(
+        DropdownMenuItem(
+          value: currentValue,
+          child: Text(serverProfile?.label ?? preset.label),
+        ),
+      );
+    }
+
+    return DropdownButtonFormField<String>(
+      key: ValueKey('download_format_$currentValue'),
+      initialValue: currentValue,
+      isExpanded: true,
+      decoration: const InputDecoration(
+        isDense: true,
+        contentPadding: EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+      ),
+      items: items,
+      onChanged: (value) {
+        if (value == null) return;
+        if (value.startsWith('preset:')) {
+          final presetId = value.substring('preset:'.length);
+          onPresetSelected(DownloadFormatPreset.fromId(presetId));
+        } else if (value.startsWith('profile:')) {
+          final profileId = value.substring('profile:'.length);
+          final matched = profileById[profileId];
+          if (matched != null) {
+            onProfileSelected(
+              TranscodeProfileSelection(
+                id: matched.id,
+                format: matched.format,
+                bitRate: matched.bitRate,
+              ),
+            );
+          } else if (serverProfile != null && serverProfile.id == profileId) {
+            onProfileSelected(serverProfile);
+          }
+        }
+      },
+    );
+  }
+
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final c = context.colors;
     final settings = ref.watch(settingsProvider);
     final dl = ref.watch(downloadsProvider);
+    final onzokuProfiles =
+        ref.watch(onzokuTranscodeProfilesProvider).asData?.value ?? const [];
     final options = <int>[..._kOfflineStorageLimitOptionsBytes];
     if (!options.contains(settings.offlineMaxStorageBytes)) {
       options.add(settings.offlineMaxStorageBytes);
@@ -72,6 +155,25 @@ class DownloadsSettingsSection extends ConsumerWidget {
       children: [
         SettingsEditorialList(
           children: [
+            SettingsControlRow(
+              title: 'Download format',
+              subtitle:
+                  '${settings.downloadServerTranscodeProfile?.subtitle ?? settings.downloadFormat.subtitle}. Applies to new downloads.',
+              desktopControlWidth: 280,
+              control: _buildDownloadFormatDropdown(
+                preset: settings.downloadFormat,
+                serverProfile: settings.downloadServerTranscodeProfile,
+                onzokuProfiles: onzokuProfiles,
+                onPresetSelected: (preset) => unawaited(
+                  ref.read(settingsProvider.notifier).setDownloadFormat(preset),
+                ),
+                onProfileSelected: (profile) => unawaited(
+                  ref
+                      .read(settingsProvider.notifier)
+                      .setDownloadServerTranscodeProfile(profile),
+                ),
+              ),
+            ),
             SettingsControlRow(
               title: 'Offline storage limit',
               subtitle:

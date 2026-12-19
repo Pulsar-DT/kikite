@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:kikite/core/api/subsonic_models.dart';
 import 'package:kikite/core/audio/equalizer.dart';
 import 'package:kikite/core/audio/playback_quality.dart';
 import 'package:kikite/core/audio/player_service.dart';
@@ -228,6 +229,23 @@ class FakePlayerService with NoOpDualDeckCrossfadeMixin implements PlayerService
   }
 
   @override
+  Future<void> updateTrackMetadata(int index, Track track) async {
+    opsLog.add('updateTrackMetadata($index, ${track.id})');
+    if (index >= 0 && index < sources.length) {
+      final prev = sources[index];
+      sources[index] = PlaybackTrackSource(
+        uid: prev.uid,
+        track: track,
+        uri: prev.uri,
+        quality: prev.quality,
+        startOffset: prev.startOffset,
+        localPath: prev.localPath,
+        localCoverPath: prev.localCoverPath,
+      );
+    }
+  }
+
+  @override
   Future<void> reconcileQueueKeepingCurrent(
     List<PlaybackTrackSource> nextSources,
     int nextCurrentIndex,
@@ -373,6 +391,7 @@ class FakePlayerService with NoOpDualDeckCrossfadeMixin implements PlayerService
     replayGainMode = mode;
     replayGainPreAmpDb = preAmpDb;
     preferAlbumReplayGain = preferAlbum;
+    opsLog.add('setReplayGain(${mode.id}, album=$preferAlbum)');
   }
 
   @override

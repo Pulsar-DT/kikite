@@ -338,6 +338,16 @@ class PlaybackSettingsSection extends ConsumerWidget {
           onChanged: (v) =>
               ref.read(settingsProvider.notifier).setAutoExtendEnabled(v),
         ),
+        SettingsToggleRow(
+          icon: LucideIcons.cloudDownload,
+          title: 'Prioritize server queue',
+          subtitle:
+              'Prefer the server play queue over the local queue on launch and when returning to the app while paused',
+          value: settings.prioritizeServerQueue,
+          onChanged: (v) => unawaited(
+            ref.read(settingsProvider.notifier).setPrioritizeServerQueue(v),
+          ),
+        ),
         SettingsActionRow(
           icon: LucideIcons.monitorSpeaker,
           title: 'Device name',

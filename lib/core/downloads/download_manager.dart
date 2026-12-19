@@ -339,6 +339,29 @@ class DownloadsState {
     return null;
   }
 
+  Track? localTrackMetadata(String trackId) => tracks[trackId]?.track;
+
+  /// Returns the ordered [Track]s for a downloaded album/playlist container if
+  /// every track in the container is locally completed and readable on disk.
+  List<Track>? completedTracksForContainer(String type, String id) {
+    for (final c in containers) {
+      if (c.type != type || c.id != id) continue;
+      if (c.trackIds.isEmpty) return null;
+      final out = <Track>[];
+      for (final tid in c.trackIds) {
+        final entry = tracks[tid];
+        if (entry == null ||
+            !entry.isCompleted ||
+            localAudioPath(tid) == null) {
+          return null;
+        }
+        out.add(entry.track);
+      }
+      return out;
+    }
+    return null;
+  }
+
   String? localCoverPathFor(String coverIdOrTrackId) {
     if (coverIdOrTrackId.isEmpty) return null;
     return coverPathByKey[coverIdOrTrackId];
@@ -1645,6 +1668,29 @@ class DownloadManager {
           }
         }
       }
+
+      // Best-effort ReplayGain metadata persistence so offline local playback
+      // always has ReplayGain immediately available with 0 network calls.
+      if (!track.replayGain.hasAny) {
+        try {
+          final fullTrack = await client
+              .getSong(track.id)
+              .timeout(const Duration(seconds: 5));
+          if (!isStale() && fullTrack.replayGain.hasAny) {
+            final enriched = track.copyWith(replayGain: fullTrack.replayGain);
+            await _db.updateDownloadTrackJson(
+              serverId,
+              track.id,
+              jsonEncode(enriched.toJson()),
+            );
+          }
+        } catch (e) {
+          _logger?.info(
+            '[downloads] ReplayGain metadata fetch skipped for "${track.title}": $e',
+          );
+        }
+      }
+      if (isStale()) return;
 
       if (inFlightProgressWrite != null) {
         try {

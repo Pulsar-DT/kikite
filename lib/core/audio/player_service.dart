@@ -101,6 +101,8 @@ mixin NoOpDualDeckCrossfadeMixin {
   Future<bool> commitCrossfadeSwap() async => false;
 
   Future<void> cancelCrossfadeDeck({double crossfadeMultiplier = 1.0}) async {}
+
+  Future<void> updateTrackMetadata(int index, Track track) async {}
 }
 
 /// Abstract playback engine boundary.
@@ -178,6 +180,9 @@ abstract class PlayerService {
   Future<void> moveSource(int oldIndex, int newIndex);
   Future<void> clearAfter(int index);
   Future<void> replaceSourceAt(int index, PlaybackTrackSource source);
+  /// Updates in-memory [Track] metadata (e.g. ReplayGain tags) at [index]
+  /// without interrupting or reloading the active audio stream.
+  Future<void> updateTrackMetadata(int index, Track track) async {}
   Future<void> reconcileQueueKeepingCurrent(
     List<PlaybackTrackSource> nextSources,
     int nextCurrentIndex,

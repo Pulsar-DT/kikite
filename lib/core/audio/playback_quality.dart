@@ -58,6 +58,121 @@ enum AudioQualityPreset {
   }
 }
 
+/// User-selected format preset for local offline downloads.
+enum DownloadFormatPreset {
+  sameAsStreaming(
+    id: 'same_as_streaming',
+    label: 'Same as streaming quality',
+    subtitle: 'Follow your active streaming quality setting',
+    format: null,
+    maxBitRate: null,
+  ),
+  original(
+    id: 'original',
+    label: 'Original (Lossless / Source)',
+    subtitle: 'Save the original source file without transcoding',
+    format: 'raw',
+    maxBitRate: null,
+  ),
+  flac(
+    id: 'flac',
+    label: 'FLAC · Lossless',
+    subtitle: 'Lossless FLAC transcode',
+    format: 'flac',
+    maxBitRate: null,
+  ),
+  opus256(
+    id: 'opus_256',
+    label: 'OPUS · 256 kbps',
+    subtitle: 'Near-transparent 256 kbps Opus',
+    format: 'opus',
+    maxBitRate: 256,
+  ),
+  opus192(
+    id: 'opus_192',
+    label: 'OPUS · 192 kbps',
+    subtitle: 'High-efficiency 192 kbps Opus',
+    format: 'opus',
+    maxBitRate: 192,
+  ),
+  opus128(
+    id: 'opus_128',
+    label: 'OPUS · 128 kbps',
+    subtitle: 'Compact 128 kbps Opus for smaller offline storage',
+    format: 'opus',
+    maxBitRate: 128,
+  ),
+  aac256(
+    id: 'aac_256',
+    label: 'AAC · 256 kbps',
+    subtitle: '256 kbps AAC (.m4a)',
+    format: 'aac',
+    maxBitRate: 256,
+  ),
+  aac192(
+    id: 'aac_192',
+    label: 'AAC · 192 kbps',
+    subtitle: '192 kbps AAC (.m4a)',
+    format: 'aac',
+    maxBitRate: 192,
+  ),
+  mp3_320(
+    id: 'mp3_320',
+    label: 'MP3 · 320 kbps',
+    subtitle: '320 kbps MP3 for maximum compatibility',
+    format: 'mp3',
+    maxBitRate: 320,
+  ),
+  mp3_192(
+    id: 'mp3_192',
+    label: 'MP3 · 192 kbps',
+    subtitle: '192 kbps MP3',
+    format: 'mp3',
+    maxBitRate: 192,
+  ),
+  mp3_128(
+    id: 'mp3_128',
+    label: 'MP3 · 128 kbps',
+    subtitle: '128 kbps MP3 for smaller downloads',
+    format: 'mp3',
+    maxBitRate: 128,
+  );
+
+  const DownloadFormatPreset({
+    required this.id,
+    required this.label,
+    required this.subtitle,
+    required this.format,
+    required this.maxBitRate,
+  });
+
+  final String id;
+  final String label;
+  final String subtitle;
+  final String? format;
+  final int? maxBitRate;
+
+  /// Converts a non-original transcode preset to a [TranscodeProfileSelection]
+  /// so [DownloadManager] encodes and requests the exact format + bitrate.
+  /// Returns `null` for [sameAsStreaming] and [original].
+  TranscodeProfileSelection? toTranscodeProfile() {
+    final fmt = format;
+    if (fmt == null || fmt == 'raw') return null;
+    return TranscodeProfileSelection(
+      id: 'download_$id',
+      format: fmt,
+      bitRate: maxBitRate ?? 0,
+    );
+  }
+
+  static DownloadFormatPreset fromId(String? id) {
+    for (final preset in values) {
+      if (preset.id == id) return preset;
+    }
+    return DownloadFormatPreset.sameAsStreaming;
+  }
+}
+
 /// User-selected Onzoku server transcode profile.
 @immutable
 class TranscodeProfileSelection {
