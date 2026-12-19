@@ -3,10 +3,12 @@ package com.pulsar.kikite
 import android.Manifest
 import android.annotation.SuppressLint
 import android.app.SearchManager
+import android.app.UiModeManager
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.content.res.Configuration
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -37,6 +39,7 @@ class MainActivity : AudioServiceActivity() {
     private val notificationsChannel = "com.pulsar.kikite/notifications"
     private val androidLifecycleChannel = "com.pulsar.kikite/android_lifecycle"
     private val mediaWidgetChannel = "com.pulsar.kikite/media_widget"
+    private val platformModeChannel = "com.pulsar.kikite/platform_mode"
     private val permissionsPrefsName = "kikite_permissions"
     private val prefPostNotificationsRequested = "post_notifications_requested"
     private val reqNearbyWifiDevices = 4102
@@ -290,12 +293,25 @@ class MainActivity : AudioServiceActivity() {
                 else -> result.notImplemented()
             }
         }
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, platformModeChannel).setMethodCallHandler { call, result ->
+            when (call.method) {
+                "isTelevision" -> result.success(isTelevisionDevice())
+                else -> result.notImplemented()
+            }
+        }
         storageFolderPlugin?.dispose()
         storageFolderPlugin = StorageFolderPlugin(this, flutterEngine.dartExecutor.binaryMessenger)
         visualizerPlugin?.dispose()
         visualizerPlugin = VisualizerPlugin(this, flutterEngine.dartExecutor.binaryMessenger)
         androidUpdaterPlugin?.dispose()
         androidUpdaterPlugin = AndroidUpdaterPlugin(this, flutterEngine.dartExecutor.binaryMessenger)
+    }
+
+    private fun isTelevisionDevice(): Boolean {
+        val uiModeManager = getSystemService(Context.UI_MODE_SERVICE) as? UiModeManager
+        val isTvUiMode = uiModeManager?.currentModeType == Configuration.UI_MODE_TYPE_TELEVISION
+        val hasLeanback = packageManager.hasSystemFeature(PackageManager.FEATURE_LEANBACK)
+        return isTvUiMode || hasLeanback
     }
 
     private fun isIgnoringBatteryOptimizations(): Boolean {

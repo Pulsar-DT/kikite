@@ -1,0 +1,56 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="320dp"
+    android:height="180dp"
+    android:viewportWidth="320"
+    android:viewportHeight="180">
+    <!-- Dark slate backdrop -->
+    <path
+        android:fillColor="#FF0E1116"
+        android:pathData="M0,0 L320,0 L320,180 L0,180 Z" />
+
+    <!-- Subtle elevated panel -->
+    <path
+        android:fillColor="#FF151A22"
+        android:strokeColor="#282DD4BF"
+        android:strokeWidth="1.2"
+        android:pathData="M24,14 L296,14 A12,12 0 0,1 308,26 L308,154 A12,12 0 0,1 296,166 L24,166 A12,12 0 0,1 12,154 L12,26 A12,12 0 0,1 24,14 Z" />
+
+    <!-- Subtle teal horizon accents -->
+    <path
+        android:pathData="M34,90 L74,90"
+        android:strokeWidth="2.0"
+        android:strokeColor="#382DD4BF"
+        android:strokeLineCap="round" />
+    <path
+        android:pathData="M246,90 L286,90"
+        android:strokeWidth="2.0"
+        android:strokeColor="#382DD4BF"
+        android:strokeLineCap="round" />
+
+    <!-- Kikite emblem centered -->
+    <group
+        android:translateX="102.4"
+        android:translateY="32.4"
+        android:scaleX="1.8"
+        android:scaleY="1.8">
+        <path
+            android:pathData="M25.36,40.35 A10.5,10.5 0 1,1 19.00,21.50 C26.20,21.50 36.20,49.50 48.00,49.50 M37.60,21.80 C40.40,17.60 43.80,14.50 48.00,14.50"
+            android:strokeWidth="7.6"
+            android:strokeColor="#FFF4F6FA"
+            android:strokeLineCap="round"
+            android:strokeLineJoin="round" />
+        <path
+            android:fillColor="#FF2DD4BF"
+            android:pathData="M15.80,32.00 A3.20,3.20 0 1,0 22.20,32.00 A3.20,3.20 0 1,0 15.80,32.00 Z" />
+        <path
+            android:pathData="M45.12,25.78 A22.5,22.5 0 0,1 45.12,38.22"
+            android:strokeWidth="5.6"
+            android:strokeColor="#FF2DD4BF"
+            android:strokeLineCap="round" />
+        <path
+            android:pathData="M54.61,20.99 A33.0,33.0 0 0,1 54.61,43.01"
+            android:strokeWidth="5.6"
+            android:strokeColor="#FF2DD4BF"
+            android:strokeLineCap="round" />
+    </group>
+</vector>

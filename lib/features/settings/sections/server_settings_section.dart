@@ -183,6 +183,20 @@ class _ServerSettingsSectionState extends ConsumerState<ServerSettingsSection> {
               ),
             ),
           ),
+        if (srv != null && srv.isOnzoku)
+          SettingsActionRow(
+            key: const Key('settings-server-pair-device'),
+            icon: LucideIcons.tv,
+            title: 'Pair a TV / Device',
+            subtitle:
+                'Approve a 6-character pairing code shown on another screen',
+            onTap: () => unawaited(
+              showDialog<void>(
+                context: context,
+                builder: (_) => const _PairDeviceDialog(),
+              ),
+            ),
+          ),
         if (kIsWeb && srv != null)
           SettingsActionRow(
             icon: LucideIcons.externalLink,
@@ -852,6 +866,130 @@ class _PersonalApiKeysDialogState
         TextButton(
           onPressed: _busy ? null : () => Navigator.of(context).pop(),
           child: const Text('Close'),
+        ),
+      ],
+    );
+  }
+}
+
+class _PairDeviceDialog extends ConsumerStatefulWidget {
+  const _PairDeviceDialog();
+
+  @override
+  ConsumerState<_PairDeviceDialog> createState() => _PairDeviceDialogState();
+}
+
+class _PairDeviceDialogState extends ConsumerState<_PairDeviceDialog> {
+  final TextEditingController _codeCtrl = TextEditingController();
+  bool _submitting = false;
+  String? _error;
+
+  @override
+  void dispose() {
+    _codeCtrl.dispose();
+    super.dispose();
+  }
+
+  Future<void> _submit() async {
+    final client = ref.read(subsonicClientProvider);
+    if (client == null || _submitting) return;
+    final code = _codeCtrl.text.replaceAll(RegExp(r'[\s-]'), '').toUpperCase();
+    if (code.length != 6) {
+      setState(() => _error = 'Enter the 6-character pairing code.');
+      return;
+    }
+    setState(() {
+      _submitting = true;
+      _error = null;
+    });
+    try {
+      await client.approveDevicePair(code);
+      if (!mounted) return;
+      final messenger = ScaffoldMessenger.maybeOf(context);
+      Navigator.of(context).pop();
+      messenger?.showSnackBar(
+        const SnackBar(content: Text('Device paired successfully.')),
+      );
+    } on SubsonicException catch (e) {
+      if (mounted) {
+        setState(() {
+          _submitting = false;
+          _error = e.message;
+        });
+      }
+    } catch (e) {
+      if (mounted) {
+        setState(() {
+          _submitting = false;
+          _error = '$e';
+        });
+      }
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.colors;
+
+    return AlertDialog(
+      backgroundColor: c.elevated,
+      title: const Text('Pair a TV / Device'),
+      content: SizedBox(
+        width: 380,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Text(
+              'Enter the 6-character code displayed on your TV or device to sign it in to your account.',
+              style: TextStyle(color: c.dim, fontSize: 13),
+            ),
+            const SizedBox(height: 14),
+            TextField(
+              key: const Key('pair-device-code-input'),
+              controller: _codeCtrl,
+              enabled: !_submitting,
+              autofocus: true,
+              textCapitalization: TextCapitalization.characters,
+              maxLength: 7,
+              style: const TextStyle(
+                fontFamily: 'monospace',
+                fontSize: 20,
+                letterSpacing: 3,
+                fontWeight: FontWeight.w700,
+              ),
+              decoration: const InputDecoration(
+                labelText: 'Pairing code',
+                hintText: 'ABC123',
+                counterText: '',
+              ),
+              onSubmitted: (_) => unawaited(_submit()),
+            ),
+            if (_error != null) ...[
+              const SizedBox(height: 10),
+              Text(
+                _error!,
+                style: TextStyle(color: c.err, fontSize: 12.5),
+              ),
+            ],
+          ],
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: _submitting ? null : () => Navigator.of(context).pop(),
+          child: const Text('Cancel'),
+        ),
+        FilledButton(
+          key: const Key('pair-device-submit'),
+          onPressed: _submitting ? null : () => unawaited(_submit()),
+          child: _submitting
+              ? const SizedBox(
+                  width: 16,
+                  height: 16,
+                  child: CircularProgressIndicator(strokeWidth: 2),
+                )
+              : const Text('Pair device'),
         ),
       ],
     );

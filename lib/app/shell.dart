@@ -26,6 +26,7 @@ import '../features/player/player_widgets.dart';
 import '../features/playlists/playlist_dialogs.dart';
 import '../features/search/command_palette.dart';
 import '../features/sessions/sessions_sheet.dart';
+import '../features/tv/tv_shell.dart';
 import '../shared/desktop_window_chrome.dart';
 import 'providers.dart';
 import 'router.dart';
@@ -470,6 +471,34 @@ class _AppShellState extends ConsumerState<AppShell> {
       ref.listen<PlaybackState>(playbackProvider, (_, next) {
         _syncWebMediaSession(next);
       });
+    }
+    final isTvMode = ref.watch(isTvModeProvider);
+    if (isTvMode) {
+      final tvSettings = ref.watch(
+        settingsProvider.select(
+          (s) => (
+            screensaverSeconds: s.tvScreensaverSeconds,
+            oledShift: s.tvOledBurnInShift,
+            autoTarget: s.tvAutoAdvertiseSession,
+          ),
+        ),
+      );
+      final settingsNotifier = ref.read(settingsProvider.notifier);
+      return TvShell(
+        initialScreensaverSeconds: tvSettings.screensaverSeconds,
+        onScreensaverSecondsChanged: (v) =>
+            unawaited(settingsNotifier.setTvScreensaverSeconds(v)),
+        initialOledBurnInShift: tvSettings.oledShift,
+        onOledBurnInShiftChanged: (v) =>
+            unawaited(settingsNotifier.setTvOledBurnInShift(v)),
+        initialAlwaysReadyTarget: tvSettings.autoTarget,
+        onAlwaysReadyTargetChanged: (v) =>
+            unawaited(settingsNotifier.setTvAutoAdvertiseSession(v)),
+        onExitTvMode: () => unawaited(
+          settingsNotifier.setTvModePreference(TvModePreference.off),
+        ),
+        onOpenManualLogin: () => unawaited(context.push('/auth/add')),
+      );
     }
     final castInfo = ref.watch(
       castProvider.select(

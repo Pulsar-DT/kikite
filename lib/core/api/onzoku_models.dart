@@ -1369,3 +1369,83 @@ class OnzokuDiscordQrSession {
     );
   }
 }
+
+// =============================================================================
+// Onzoku TV / Device Pairing Models
+// =============================================================================
+
+/// Response from `POST /rest/onzoku/devicePair/start`.
+@immutable
+class DevicePairStartResponse {
+  const DevicePairStartResponse({
+    required this.code,
+    required this.pollToken,
+    this.expiresAt = '',
+    this.approveUrl = '',
+  });
+
+  final String code;
+  final String pollToken;
+  final String expiresAt;
+  final String approveUrl;
+
+  factory DevicePairStartResponse.fromJson(Map<String, dynamic> json) {
+    final box = json['devicePair'] is Map<String, dynamic>
+        ? json['devicePair'] as Map<String, dynamic>
+        : json;
+    return DevicePairStartResponse(
+      code: _asStr(box['code']).trim(),
+      pollToken: _asStr(box['pollToken']).trim(),
+      expiresAt: _asStr(box['expiresAt']).trim(),
+      approveUrl: _asStr(box['approveUrl']).trim(),
+    );
+  }
+}
+
+/// Response from `GET /rest/onzoku/devicePair/poll`.
+@immutable
+class DevicePairPollResponse {
+  const DevicePairPollResponse({
+    this.status = 'pending',
+    this.username = '',
+    this.apiKey = '',
+    this.label = '',
+    this.serverName = '',
+  });
+
+  final String status;
+  final String username;
+  final String apiKey;
+  final String label;
+  final String serverName;
+
+  bool get isApproved {
+    final s = status.toLowerCase();
+    return s == 'approved' || s == 'completed' || s == 'paired';
+  }
+
+  bool get isExpired => status.toLowerCase() == 'expired';
+
+  bool get isTerminal {
+    final s = status.toLowerCase();
+    return isApproved ||
+        isExpired ||
+        s == 'cancelled' ||
+        s == 'canceled' ||
+        s == 'denied';
+  }
+
+  factory DevicePairPollResponse.fromJson(Map<String, dynamic> json) {
+    final box = json['devicePair'] is Map<String, dynamic>
+        ? json['devicePair'] as Map<String, dynamic>
+        : json;
+    final rawStatus = _asStr(box['status']).trim();
+    return DevicePairPollResponse(
+      status: rawStatus.isEmpty ? 'pending' : rawStatus,
+      username: _asStr(box['username']).trim(),
+      apiKey: _asStr(box['apiKey']).trim(),
+      label: _asStr(box['label']).trim(),
+      serverName: _asStr(box['serverName']).trim(),
+    );
+  }
+}

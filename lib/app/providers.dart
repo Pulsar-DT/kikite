@@ -40,6 +40,7 @@ import '../core/persistence/app_database.dart';
 import '../core/persistence/secure_credential_store.dart';
 import '../core/persistence/theme_bootstrap_cache.dart';
 import '../core/platform/app_icon_service.dart';
+import '../core/platform/tv_mode.dart';
 import '../core/sessions/shared_session_controller.dart';
 import '../core/sessions/shared_session_models.dart';
 import '../features/workspace/workspace_layout.dart'
@@ -48,6 +49,8 @@ import '../core/theme/ambience.dart';
 import '../core/theme/tokens.dart';
 import '../core/updates/update_checker.dart' hide compareSemver;
 import '../core/web/web_settings.dart';
+
+export '../core/platform/tv_mode.dart' show TvModePreference;
 
 /// Core singletons initialized before runApp or overridden in widget tests.
 final webSettingsProvider = Provider<WebRuntimeSettings>(
@@ -299,6 +302,10 @@ class SettingsState {
     this.sessionDeviceId = '',
     this.sessionDeviceName = '',
     this.guestDisplayName = '',
+    this.tvModePreference = TvModePreference.auto,
+    this.tvScreensaverSeconds = 20,
+    this.tvOledBurnInShift = true,
+    this.tvAutoAdvertiseSession = true,
     this.loaded = false,
   });
 
@@ -378,6 +385,10 @@ class SettingsState {
   final String sessionDeviceId;
   final String sessionDeviceName;
   final String guestDisplayName;
+  final TvModePreference tvModePreference;
+  final int tvScreensaverSeconds;
+  final bool tvOledBurnInShift;
+  final bool tvAutoAdvertiseSession;
   final bool loaded;
 
   bool get effectiveDesktopCustomTitleBar =>
@@ -481,6 +492,10 @@ class SettingsState {
     String? sessionDeviceId,
     String? sessionDeviceName,
     String? guestDisplayName,
+    TvModePreference? tvModePreference,
+    int? tvScreensaverSeconds,
+    bool? tvOledBurnInShift,
+    bool? tvAutoAdvertiseSession,
     bool? loaded,
   }) => SettingsState(
     themeMode: themeMode ?? this.themeMode,
@@ -580,6 +595,11 @@ class SettingsState {
     sessionDeviceId: sessionDeviceId ?? this.sessionDeviceId,
     sessionDeviceName: sessionDeviceName ?? this.sessionDeviceName,
     guestDisplayName: guestDisplayName ?? this.guestDisplayName,
+    tvModePreference: tvModePreference ?? this.tvModePreference,
+    tvScreensaverSeconds: tvScreensaverSeconds ?? this.tvScreensaverSeconds,
+    tvOledBurnInShift: tvOledBurnInShift ?? this.tvOledBurnInShift,
+    tvAutoAdvertiseSession:
+        tvAutoAdvertiseSession ?? this.tvAutoAdvertiseSession,
     loaded: loaded ?? this.loaded,
   );
 }
@@ -720,6 +740,10 @@ class SettingsNotifier extends Notifier<SettingsState> {
   static const _kVisualizerBarGap = 'player.visualizerBarGap';
   static const _kVisualizerStyle = 'player.visualizerStyle';
   static const _kVisualizerPeakHold = 'player.visualizerPeakHold';
+  static const _kTvMode = 'ui.tvMode';
+  static const _kTvScreensaverSeconds = 'tv.screensaverSeconds';
+  static const _kTvOledBurnInShift = 'tv.oledShift';
+  static const _kTvAutoAdvertiseSession = 'tv.autoAdvertiseSession';
 
   /// Per-user synced preference keys managed by [SettingsNotifier].
   /// All other keys remain device-local and are never synced across devices.
@@ -1114,6 +1138,8 @@ class SettingsNotifier extends Notifier<SettingsState> {
     }
     final rawSessionDeviceName = (map[_kSessionDeviceName] ?? '').trim();
     final guestDisplayName = (map[_kGuestDisplayName] ?? '').trim();
+    final tvScreensaverRaw =
+        int.tryParse(map[_kTvScreensaverSeconds] ?? '') ?? 20;
     final sessionDeviceName = rawSessionDeviceName.isEmpty
         ? defaultSessionDeviceName()
         : rawSessionDeviceName;
@@ -1188,6 +1214,10 @@ class SettingsNotifier extends Notifier<SettingsState> {
       sessionDeviceId: sessionDeviceId,
       sessionDeviceName: sessionDeviceName,
       guestDisplayName: guestDisplayName,
+      tvModePreference: TvModePreference.fromId(map[_kTvMode]),
+      tvScreensaverSeconds: tvScreensaverRaw < 0 ? 0 : tvScreensaverRaw,
+      tvOledBurnInShift: map[_kTvOledBurnInShift] != 'false',
+      tvAutoAdvertiseSession: map[_kTvAutoAdvertiseSession] != 'false',
       loaded: true,
     );
 
@@ -2190,11 +2220,54 @@ class SettingsNotifier extends Notifier<SettingsState> {
       kDefaultVisualizerPeakHold ? 'true' : 'false',
     );
   }
+
+  Future<void> setTvModePreference(TvModePreference pref) async {
+    state = state.copyWith(tvModePreference: pref);
+    await _persistDeviceSetting(_kTvMode, pref.id);
+  }
+
+  Future<void> setTvScreensaverSeconds(int seconds) async {
+    final clamped = seconds < 0 ? 0 : seconds;
+    state = state.copyWith(tvScreensaverSeconds: clamped);
+    await _persistDeviceSetting(_kTvScreensaverSeconds, '$clamped');
+  }
+
+  Future<void> setTvOledBurnInShift(bool enabled) async {
+    state = state.copyWith(tvOledBurnInShift: enabled);
+    await _persistDeviceSetting(_kTvOledBurnInShift, enabled ? 'true' : 'false');
+  }
+
+  Future<void> setTvAutoAdvertiseSession(bool enabled) async {
+    state = state.copyWith(tvAutoAdvertiseSession: enabled);
+    await _persistDeviceSetting(
+      _kTvAutoAdvertiseSession,
+      enabled ? 'true' : 'false',
+    );
+  }
 }
 
 final settingsProvider = NotifierProvider<SettingsNotifier, SettingsState>(
   SettingsNotifier.new,
 );
+
+/// Detects whether the current device is an Android TV / Leanback device.
+final isAndroidTvProvider = FutureProvider<bool>(
+  (ref) => TvPlatformDetector.isAndroidTv(),
+);
+
+/// Resolves whether TV / 10-foot mode is active based on [TvModePreference]
+/// and [isAndroidTvProvider].
+final isTvModeProvider = Provider<bool>((ref) {
+  final pref = ref.watch(
+    settingsProvider.select((s) => s.tvModePreference),
+  );
+  return switch (pref) {
+    TvModePreference.on => true,
+    TvModePreference.off => false,
+    TvModePreference.auto =>
+      ref.watch(isAndroidTvProvider).asData?.value ?? false,
+  };
+});
 
 @immutable
 class ServersState {

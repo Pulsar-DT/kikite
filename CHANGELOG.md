@@ -4,6 +4,14 @@ All notable changes to Kikite are documented in this file. Release versions foll
 
 ## [Unreleased]
 
+## [0.0.75] - 2026-12-19
+
+### Added
+- **Android TV / Google TV / Fire TV Support & 10-Foot TV Mode:** Added a full 10-foot Leanback interface (`TvShell`, `TvNowPlayingScreen`, `TvPairScreen`, and D-pad focus widgets) with Android `LEANBACK_LAUNCHER` manifest support, a dedicated `tv_banner` drawable, and automatic Android TV detection (`UiModeManager.UI_MODE_TYPE_TELEVISION` / `PackageManager.FEATURE_LEANBACK`) via `TvPlatformDetector`.
+- **Toggleable TV / 10-Foot Mode Setting:** Added **Settings → Appearance → TV / 10-Foot Mode** (`Auto`, `On`, `Off`) so any device (Desktop, Mobile, Tablet, or Web) can preview or use the 10-foot D-pad interface, plus **Exit TV Mode** in **TV Settings**.
+- **Zero-Typing QR & 6-Character TV Device Pairing:** Added `TvPairScreen` (`POST /rest/onzoku/devicePair/start` & `GET /rest/onzoku/devicePair/poll`), **Settings → Server & Account → Pair a TV / Device** approval dialog (`POST /rest/onzoku/devicePair/approve`), and `/pair/:code` (`kikite://pair/<CODE>`) deep-link approval flow so TVs receive a personal API key without typing passwords on a remote.
+- **TV Screensaver, OLED Burn-In Shift & Always-Ready Target:** Added configurable **Screensaver Delay** (`Off`, `15s`, `20s`, `30s`, `60s`), **OLED Burn-In Pixel Shift**, and **Always-Ready TV Target Session** auto-advertising for Listen-Along handoff in **TV Settings**.
+
 ## [0.0.73] - 2026-12-18
 
 ### Added

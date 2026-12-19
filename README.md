@@ -1,7 +1,7 @@
 <div align="center">
   <img src="assets/icons/kikite-github-icon.svg" alt="Kikite" width="84" height="84" />
   <h1>Kikite</h1>
-  <p><strong>A unified, cross-platform OpenSubsonic music player built with Flutter — for Desktop, Mobile, Foldables, Web, and the Car, and the official companion client for <a href="https://github.com/Pulsar-DT/onzoku">Onzoku</a>.</strong></p>
+  <p><strong>A unified, cross-platform OpenSubsonic music player built with Flutter — for Desktop, Mobile, TV, Foldables, Web, and the Car, and the official companion client for <a href="https://github.com/Pulsar-DT/onzoku">Onzoku</a>.</strong></p>
 
   <p>
     <a href="https://github.com/Pulsar-DT/onzoku"><img src="https://img.shields.io/badge/Companion%20Server-Onzoku-2dd4bf?style=flat-square&logo=go&logoColor=white" alt="Companion Server: Onzoku" /></a>
@@ -40,7 +40,7 @@ Pre-built installers and packages are published automatically on **[GitHub Relea
 | **Windows** | [`.exe` Installer](https://github.com/Pulsar-DT/kikite/releases/latest/download/kikite-windows-x64-setup.exe) · [`.zip` Portable](https://github.com/Pulsar-DT/kikite/releases/latest/download/kikite-windows-x64.zip) | x64 Inno Setup installer & portable archive |
 | **macOS** | [`.dmg`](https://github.com/Pulsar-DT/kikite/releases/latest/download/kikite-macos.dmg) · [`.zip`](https://github.com/Pulsar-DT/kikite/releases/latest/download/kikite-macos.zip) | Apple Silicon native app bundle |
 | **Linux** | [`x64 .AppImage`](https://github.com/Pulsar-DT/kikite/releases/latest/download/kikite-linux-x64.AppImage) · [`x64 .tar.gz`](https://github.com/Pulsar-DT/kikite/releases/latest/download/kikite-linux-x64.tar.gz) · [`ARM64 .AppImage`](https://github.com/Pulsar-DT/kikite/releases/latest/download/kikite-linux-arm64.AppImage) · [`ARM64 .tar.gz`](https://github.com/Pulsar-DT/kikite/releases/latest/download/kikite-linux-arm64.tar.gz) | Wayland & X11 + `.desktop` deep-link installer |
-| **Android** | [`arm64 .apk`](https://github.com/Pulsar-DT/kikite/releases/latest/download/kikite-android-arm64.apk) · [`armv7 .apk`](https://github.com/Pulsar-DT/kikite/releases/latest/download/kikite-android-armv7.apk) | Android Auto (with auto-resume), Home Screen Widget, 10-band EQ, Chromecast & Foldables |
+| **Android** | [`arm64 .apk`](https://github.com/Pulsar-DT/kikite/releases/latest/download/kikite-android-arm64.apk) · [`armv7 .apk`](https://github.com/Pulsar-DT/kikite/releases/latest/download/kikite-android-armv7.apk) | Android Auto (with auto-resume), **Android TV / Google TV / Fire TV** (Leanback 10-foot UI), Home Screen Widget, 10-band EQ, Chromecast & Foldables |
 | **iOS** | [`.ipa` (Unsigned)](https://github.com/Pulsar-DT/kikite/releases/latest/download/kikite-ios-unsigned.ipa) | Apple CarPlay & Siri voice playback |
 | **Web** | [`.tar.gz` Static SPA](https://github.com/Pulsar-DT/kikite/releases/latest/download/kikite-web.tar.gz) · [`ghcr.io/pulsar-dt/kikite`](https://github.com/Pulsar-DT/kikite/pkgs/container/kikite) | Also **bundled out of the box** in [`ghcr.io/pulsar-dt/onzoku`](https://github.com/Pulsar-DT/onzoku) |
 
@@ -136,6 +136,7 @@ Works with **any OpenSubsonic / Subsonic server** ([Onzoku](https://github.com/P
 - **Listen-Along, QR Sharing & Discord RPC** — Multi-device, federated cross-server, and zero-setup **Temporary Guest** sessions (`guestToken`) with QR sharing, smooth `seekRevision` sync, plus client & server-side Discord RPC. ([Guide →](docs/listen-along-and-discord-rpc.md))
 - **10 Themes + Auto Light/Dark + Transparency** — 8 curated palettes plus **Material You** & **Material You AMOLED** with Auto Light/Dark theme pairing, `matugen`/GTK/OS live hot-reload, and desktop window transparency. ([Guide →](docs/themes-and-customization.md))
 - **Onzoku Manager, Library Browsing & Smart Playlists** — Unified `/onzoku` workspace for uploads, Beets tagging, 96-dim Sonic analysis & **Acoustic Bridge**, synced lyrics editor, Genres/Decades/Folders tabs, Multi-Select bulk actions, Smart Playlist preview, and `.m3u8` import/export. ([Guide →](docs/lyrics-metadata-and-uploads.md))
+- **Android TV / Google TV / Fire TV & Toggleable 10-Foot TV Mode** — Auto-detected Leanback D-pad interface (or manually toggled via **Settings → Appearance → TV / 10-Foot Mode** on any platform), horizontal shelves, zero-typing QR/code pairing with Onzoku, OLED burn-in pixel shift screensaver, and Always-Ready Listen-Along target handoff. ([Guide →](docs/getting-started.md#android-tv--google-tv--fire-tv-10-foot-tv-mode))
 - **Desktop, Mobile, Foldable & Automotive Polish** — System tray & always-on-top mini-player, Windows SMTC artwork/timeline/seek, Android home screen widget, Wayland/X11/macOS/Win32 titlebars, `Ctrl+K` Command Palette, Foldables, Chromecast, Android Auto, CarPlay, and Siri. ([Guide →](docs/getting-started.md))
 
 ---
@@ -146,7 +147,7 @@ Full guides live on the **[Kikite GitHub Wiki](https://github.com/Pulsar-DT/kiki
 
 | Guide | Topics |
 |---|---|
-| **[Getting Started](docs/getting-started.md)** | Platforms, server setup, Guest Listen-Along, titlebar modes, 4K/HiDPI `AppScale`, shortcuts |
+| **[Getting Started](docs/getting-started.md)** | Platforms, Android TV / 10-foot TV Mode & QR pairing, server setup, Guest Listen-Along, titlebars, shortcuts |
 | **[Player Layouts & Editor](docs/player-layouts-and-editor.md)** | 23 atomic modules, 10 v8 presets, `_Lyrics`/`_Queue` sub-layouts, grid density & sharing |
 | **[Audio Visualizer & Playback](docs/audio-visualizer-and-playback.md)** | 7-style FFT visualizer, 500 MiB caches, offline scrobble queue, 10-band EQ (Desktop/Android), dual-deck crossfade |
 | **[Listen-Along & Discord RPC](docs/listen-along-and-discord-rpc.md)** | Shared/Federated/Guest sessions, QR invites, `seekRevision` sync, Client & Onzoku Manager Discord RPC |

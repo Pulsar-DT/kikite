@@ -448,6 +448,43 @@ class SubsonicClient {
     return OnzokuAccountInfo.fromJson(data);
   }
 
+  /// Starts an unauthenticated TV / device pairing session
+  /// (`POST /rest/onzoku/devicePair/start`).
+  static Future<DevicePairStartResponse> startDevicePair(
+    String baseUrl, {
+    String deviceName = 'Kikite TV',
+    http.Client? httpClient,
+  }) async {
+    final trimmedName = deviceName.trim();
+    final data = await _callPublicOnzokuJson(
+      baseUrl,
+      'POST',
+      'onzoku/devicePair/start',
+      jsonBody: <String, dynamic>{
+        'deviceName': trimmedName.isEmpty ? 'Kikite TV' : trimmedName,
+      },
+      httpClient: httpClient,
+    );
+    return DevicePairStartResponse.fromJson(data);
+  }
+
+  /// Polls the status of a pending TV / device pairing session
+  /// (`GET /rest/onzoku/devicePair/poll`).
+  static Future<DevicePairPollResponse> pollDevicePair(
+    String baseUrl,
+    String pollToken, {
+    http.Client? httpClient,
+  }) async {
+    final data = await _callPublicOnzokuJson(
+      baseUrl,
+      'GET',
+      'onzoku/devicePair/poll',
+      params: {'pollToken': pollToken.trim()},
+      httpClient: httpClient,
+    );
+    return DevicePairPollResponse.fromJson(data);
+  }
+
   static List<StructuredLyrics> _parseLyricsList(Map<String, dynamic> env) {
     final listBox = env['lyricsList'] as Map<String, dynamic>? ?? const {};
     final list = listBox['structuredLyrics'] as List<dynamic>? ?? const [];
@@ -3280,6 +3317,28 @@ class SubsonicClient {
       return OnzokuRuntimeSettings.fromJson(box);
     }
     return settings;
+  }
+
+  // ---------------------------------------------------------------------------
+  // Onzoku TV / Device Pairing
+  // ---------------------------------------------------------------------------
+
+  /// Approves a pending TV / device pairing code for the signed-in user
+  /// (`POST /rest/onzoku/devicePair/approve`).
+  Future<Map<String, dynamic>> approveDevicePair(
+    String code, {
+    String? deviceName,
+  }) {
+    final trimmedName = deviceName?.trim();
+    return _callOnzokuJson(
+      'POST',
+      'onzoku/devicePair/approve',
+      jsonBody: <String, dynamic>{
+        'code': code.trim(),
+        if (trimmedName != null && trimmedName.isNotEmpty)
+          'deviceName': trimmedName,
+      },
+    );
   }
 }
 

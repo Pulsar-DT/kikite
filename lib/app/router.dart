@@ -25,6 +25,7 @@ import '../features/settings/player_layouts_settings_screen.dart';
 import '../features/settings/settings_screen.dart';
 import '../features/shares/public_share_screen.dart';
 import '../features/stats/stats_screen.dart';
+import '../features/tv/tv_pair_screen.dart';
 import '../features/workspace/modular_workspace_screen.dart';
 import '../features/workspace/workspace_layout.dart';
 import 'providers.dart';
@@ -426,7 +427,37 @@ final routerProvider = Provider<GoRouter>((ref) {
       GoRoute(
         parentNavigatorKey: rootNavigatorKey,
         path: '/onboarding',
-        builder: (_, _) => const OnboardingScreen(),
+        builder: (context, _) => Consumer(
+          builder: (context, ref, _) {
+            if (ref.watch(isTvModeProvider)) {
+              return Scaffold(
+                body: TvPairScreen(
+                  onPaired: () => router.go('/'),
+                  onManualLogin: () => router.push('/auth/add'),
+                ),
+              );
+            }
+            return const OnboardingScreen();
+          },
+        ),
+      ),
+      GoRoute(
+        parentNavigatorKey: rootNavigatorKey,
+        path: '/tv/pair',
+        builder: (_, _) => Scaffold(
+          body: TvPairScreen(
+            onPaired: () => router.go('/'),
+            onManualLogin: () => router.push('/auth/add'),
+          ),
+        ),
+      ),
+      GoRoute(
+        parentNavigatorKey: rootNavigatorKey,
+        path: '/pair/:code',
+        builder: (_, state) => _PairApproveScreen(
+          code: state.pathParameters['code'] ?? '',
+          onDone: () => router.go('/'),
+        ),
       ),
       GoRoute(
         parentNavigatorKey: rootNavigatorKey,
@@ -496,6 +527,105 @@ final routerProvider = Provider<GoRouter>((ref) {
   ref.onDispose(router.dispose);
   return router;
 });
+
+class _PairApproveScreen extends ConsumerStatefulWidget {
+  const _PairApproveScreen({required this.code, required this.onDone});
+
+  final String code;
+  final VoidCallback onDone;
+
+  @override
+  ConsumerState<_PairApproveScreen> createState() => _PairApproveScreenState();
+}
+
+class _PairApproveScreenState extends ConsumerState<_PairApproveScreen> {
+  bool _submitting = false;
+  String? _status;
+  bool _approved = false;
+
+  Future<void> _approve() async {
+    final client = ref.read(subsonicClientProvider);
+    if (client == null) {
+      setState(() => _status = 'Sign in to an Onzoku server first to approve this TV.');
+      return;
+    }
+    setState(() {
+      _submitting = true;
+      _status = null;
+    });
+    try {
+      await client.approveDevicePair(widget.code);
+      if (!mounted) return;
+      setState(() {
+        _submitting = false;
+        _approved = true;
+        _status = 'TV paired! You can return to your TV now.';
+      });
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _submitting = false;
+        _status = 'Could not approve pairing code: $e';
+      });
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final formatted = widget.code.trim().toUpperCase();
+    return Scaffold(
+      appBar: AppBar(title: const Text('Pair TV / Device')),
+      body: Center(
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 420),
+          child: Padding(
+            padding: const EdgeInsets.all(24),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text(
+                  'Approve TV Pairing',
+                  style: Theme.of(context).textTheme.headlineSmall,
+                ),
+                const SizedBox(height: 12),
+                Text(
+                  formatted,
+                  style: Theme.of(context).textTheme.headlineMedium?.copyWith(
+                    fontFamily: 'monospace',
+                    letterSpacing: 3,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+                const SizedBox(height: 16),
+                if (_status != null)
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 16),
+                    child: Text(_status!, textAlign: TextAlign.center),
+                  ),
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    OutlinedButton(
+                      onPressed: widget.onDone,
+                      child: Text(_approved ? 'Done' : 'Cancel'),
+                    ),
+                    if (!_approved) ...[
+                      const SizedBox(width: 12),
+                      FilledButton(
+                        onPressed: _submitting ? null : _approve,
+                        child: Text(_submitting ? 'Approving…' : 'Approve TV'),
+                      ),
+                    ],
+                  ],
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
 
 class _AnimatedBranchContainer extends StatelessWidget {
   const _AnimatedBranchContainer({

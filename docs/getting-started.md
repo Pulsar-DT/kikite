@@ -12,7 +12,7 @@ Pre-built packages are published on [GitHub Releases](https://github.com/Pulsar-
 
 | Platform | Package Format | Highlights |
 |---|---|---|
-| **Android** | `.apk` (`--split-per-abi`: `arm64` & `armv7`) | `just_audio` + `audio_service`, Android Auto (with queue persistence & auto-resume), Now Playing home screen widget, 10-band EQ, Chromecast, foldable Book/Tabletop modes, Shizuku + PackageInstaller self-updater. |
+| **Android** | `.apk` (`--split-per-abi`: `arm64` & `armv7`) | `just_audio` + `audio_service`, **Android TV / Google TV / Fire TV** (`LEANBACK_LAUNCHER` & 10-foot D-pad UI), Android Auto (with queue persistence & auto-resume), Now Playing home screen widget, 10-band EQ, Chromecast, foldable Book/Tabletop modes, Shizuku + PackageInstaller self-updater. |
 | **iOS** | `.ipa` | `just_audio` + `audio_service`, Apple CarPlay, Siri (`INPlayMediaIntent`), Chromecast, `MTAudioProcessingTap` FFT visualizer. |
 | **macOS** | `.dmg` (Apple Silicon) | `media_kit` audio engine, frameless/native & transparent window chrome, system tray & mini-player, Discord Rich Presence, 10-band EQ, dual-deck crossfade. |
 | **Windows** | `-setup.exe` / portable `.zip` | `media_kit` audio engine, Win32 DWM frameless/native & transparent titlebar, system tray & mini-player, SMTC artwork/timeline/seek, Discord Rich Presence, 10-band EQ, dual-deck crossfade. |
@@ -52,6 +52,27 @@ If a friend invites you to an Onzoku Listen-Along session and you do **not** hav
 4. When you leave the session (or close the app), the temporary `guestToken` is discarded cleanly.
 
 See [Listen-Along & Discord RPC](./listen-along-and-discord-rpc.md) for the full join decision tree and sync details.
+
+---
+
+## Android TV / Google TV / Fire TV & 10-Foot TV Mode
+
+Kikite includes a dedicated **10-foot Leanback interface** built for **Android TV, Google TV, and Fire TV** remotes — and toggleable on any desktop, tablet, mobile, or web device.
+
+### Activation & Toggle
+
+- **Automatic on TV Hardware:** On Android, Kikite automatically detects television devices (`UiModeManager.UI_MODE_TYPE_TELEVISION` or `PackageManager.FEATURE_LEANBACK`) and launches directly into the 10-foot UI with a `LEANBACK_LAUNCHER` entry and TV banner.
+- **Manual Toggle on Any Platform:** Open **Settings → Appearance → TV / 10-Foot Mode** and choose **`Auto`** (default), **`On`**, or **`Off`**. You can exit back to the standard interface at any time from **TV Settings → Exit TV Mode**.
+
+### 10-Foot Interface & Controls
+
+- **Collapsible D-Pad Navigation Rail:** Switch cleanly between **Home**, **Library** (Albums, Artists, Playlists, Favorites with drill-down), **Search**, **Now Playing**, **Pair TV**, and **Settings**.
+- **Zero-Typing QR & Code TV Pairing (Onzoku):**
+  1. On a fresh TV launch (or via **Pair TV** / **TV Settings → Pair New Server**), enter your Onzoku server URL to display a scannable QR code (`https://<server>/pair/<CODE>`) and a 6-character code (`XXX-XXX`, valid for 10 minutes).
+  2. Scan the QR code with your phone (opening `kikite://pair/<CODE>?server=...` or the `/pair/<CODE>` web handoff page) — or open **Settings → Server & Account → Pair a TV / Device** in an already signed-in Kikite client and enter the code.
+  3. Once approved, Kikite receives a dedicated per-device API key automatically without typing passwords on a TV remote. A **Manual Login** option remains available for any OpenSubsonic/Subsonic server.
+- **Now Playing Screensaver & OLED Protection:** In **TV Settings**, configure **Screensaver Delay** (`Off`, `15s`, `20s`, `30s`, `60s`; default `20s`) to fade transport controls during playback, and **OLED Burn-In Pixel Shift** to gently drift Now Playing elements while the screensaver is active.
+- **Always-Ready TV Target Session:** Enabled by default in **TV Settings**, automatically advertising a solo Onzoku Listen-Along session so phones can hand off playback directly to the TV.
 
 ---
 

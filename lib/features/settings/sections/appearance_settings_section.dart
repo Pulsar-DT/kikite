@@ -283,6 +283,38 @@ class AppearanceSettingsSection extends ConsumerWidget {
                 .setAmbienceStyle(sel.first),
           ),
         ),
+        SettingsControlRow(
+          title: 'TV / 10-Foot Mode',
+          subtitle:
+              'Leanback D-pad interface for televisions and big screens',
+          desktopControlWidth: 300,
+          control: SegmentedButton<TvModePreference>(
+            key: const Key('settings-appearance-tv-mode'),
+            showSelectedIcon: false,
+            style: const ButtonStyle(
+              visualDensity: VisualDensity.compact,
+              padding: WidgetStatePropertyAll(
+                EdgeInsets.symmetric(horizontal: 6),
+              ),
+            ),
+            segments: [
+              for (final mode in TvModePreference.values)
+                ButtonSegment(
+                  value: mode,
+                  label: FittedBox(
+                    fit: BoxFit.scaleDown,
+                    child: Text(mode.label, maxLines: 1),
+                  ),
+                ),
+            ],
+            selected: {settings.tvModePreference},
+            onSelectionChanged: (sel) => unawaited(
+              ref
+                  .read(settingsProvider.notifier)
+                  .setTvModePreference(sel.first),
+            ),
+          ),
+        ),
         if (kIsWeb ||
             defaultTargetPlatform == TargetPlatform.linux ||
             defaultTargetPlatform == TargetPlatform.macOS ||
