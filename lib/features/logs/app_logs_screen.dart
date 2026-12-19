@@ -105,6 +105,23 @@ class _AppLogsScreenState extends ConsumerState<AppLogsScreen> {
     }
   }
 
+  String _formatSingleEntry(AppLog entry) =>
+      '[${entry.createdAt.toUtc().toIso8601String()}] [${entry.level.toUpperCase()}] ${entry.message}';
+
+  Future<void> _copySingleEntry(AppLog entry) async {
+    await Clipboard.setData(ClipboardData(text: _formatSingleEntry(entry)));
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(content: Text('Copied log entry to clipboard')),
+    );
+  }
+
+  String _filterLabel() => switch (_levelFilter) {
+    'warn' => 'warn',
+    'error' => 'error',
+    _ => 'all',
+  };
+
   @override
   Widget build(BuildContext context) {
     final c = context.colors;
@@ -116,6 +133,7 @@ class _AppLogsScreenState extends ConsumerState<AppLogsScreen> {
     final entries = _levelFilter == 'all'
         ? allEntries
         : allEntries.where((e) => e.level == _levelFilter).toList();
+    final filterLabel = _filterLabel();
     final compact = MediaQuery.sizeOf(context).width < AppLayoutClass.compactMax;
 
     return Scaffold(
@@ -126,36 +144,51 @@ class _AppLogsScreenState extends ConsumerState<AppLogsScreen> {
         actions: [
           if (_isDesktop)
             IconButton(
-              tooltip: 'Save to file',
-              onPressed: () => _saveExportToFile(
-                allEntries,
-                serverSummary: serverSummary,
-              ),
+              tooltip: _levelFilter == 'all'
+                  ? 'Save all logs to file'
+                  : 'Save $filterLabel logs to file',
+              onPressed: entries.isEmpty
+                  ? null
+                  : () => _saveExportToFile(
+                      entries,
+                      serverSummary: serverSummary,
+                    ),
               icon: const Icon(LucideIcons.download, size: 18),
             ),
           if (_isMobile)
             IconButton(
-              tooltip: 'Share logs',
-              onPressed: () => _shareExport(
-                allEntries,
-                serverSummary: serverSummary,
-              ),
+              tooltip: _levelFilter == 'all'
+                  ? 'Share all logs'
+                  : 'Share $filterLabel logs',
+              onPressed: entries.isEmpty
+                  ? null
+                  : () => _shareExport(
+                      entries,
+                      serverSummary: serverSummary,
+                    ),
               icon: const Icon(LucideIcons.share2, size: 18),
             ),
           IconButton(
-            tooltip: 'Copy export',
-            onPressed: () async {
-              final text = AppLogger.formatExport(
-                allEntries,
-                serverSummary: serverSummary,
-              );
-              await Clipboard.setData(ClipboardData(text: text));
-              if (context.mounted) {
-                ScaffoldMessenger.of(context).showSnackBar(
-                  const SnackBar(content: Text('Copied logs to clipboard')),
-                );
-              }
-            },
+            tooltip: _levelFilter == 'all'
+                ? 'Copy all logs'
+                : 'Copy $filterLabel logs',
+            onPressed: entries.isEmpty
+                ? null
+                : () async {
+                    final text = AppLogger.formatExport(
+                      entries,
+                      serverSummary: serverSummary,
+                    );
+                    await Clipboard.setData(ClipboardData(text: text));
+                    if (context.mounted) {
+                      final scope = _levelFilter == 'all'
+                          ? '${entries.length} log(s)'
+                          : '${entries.length} $filterLabel log(s)';
+                      ScaffoldMessenger.of(context).showSnackBar(
+                        SnackBar(content: Text('Copied $scope to clipboard')),
+                      );
+                    }
+                  },
             icon: const Icon(LucideIcons.copy, size: 18),
           ),
           IconButton(
@@ -215,6 +248,7 @@ class _AppLogsScreenState extends ConsumerState<AppLogsScreen> {
                       final isExpanded = _expandedIds.contains(e.id);
                       return InkWell(
                         borderRadius: BorderRadius.circular(AppTokens.radiusSm),
+                        onLongPress: () => _copySingleEntry(e),
                         onTap: isLong
                             ? () => setState(() {
                                 if (isExpanded) {
@@ -274,6 +308,22 @@ class _AppLogsScreenState extends ConsumerState<AppLogsScreen> {
                                   color: c.dim,
                                 ),
                               ],
+                              const SizedBox(width: 4),
+                              IconButton(
+                                tooltip: 'Copy entry',
+                                visualDensity: VisualDensity.compact,
+                                constraints: const BoxConstraints(
+                                  minWidth: 28,
+                                  minHeight: 28,
+                                ),
+                                padding: const EdgeInsets.all(4),
+                                onPressed: () => _copySingleEntry(e),
+                                icon: Icon(
+                                  LucideIcons.copy,
+                                  size: 13.5,
+                                  color: c.dim,
+                                ),
+                              ),
                             ],
                           ),
                         ),

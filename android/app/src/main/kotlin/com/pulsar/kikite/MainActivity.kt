@@ -74,8 +74,16 @@ class MainActivity : AudioServiceActivity() {
             detachedWhileIdle = false
             disposeCachedEngineAndIdleService()
         }
-        AudioServicePlugin.getFlutterEngine(this)
+        val existingCached = FlutterEngineCache.getInstance().get(AudioServicePlugin.getFlutterEngineId())
+        if (existingCached != null && !existingCached.dartExecutor.isExecutingDart) {
+            disposeCachedEngineAndIdleService()
+        }
+        val engine = AudioServicePlugin.getFlutterEngine(this)
         super.onCreate(savedInstanceState)
+        if (activeEngine == null) {
+            activeActivity = WeakReference(this)
+            activeEngine = flutterEngine ?: engine
+        }
         WindowCompat.setDecorFitsSystemWindows(window, false)
         enableHighRefreshRate()
         window.decorView.post {
@@ -85,16 +93,35 @@ class MainActivity : AudioServiceActivity() {
         }
     }
 
+    private fun wakeFlutterLifecycle(requireFocus: Boolean) {
+        if (isFinishing || isDestroyed) return
+        val engine = activeEngine ?: flutterEngine ?: return
+        if (!requireFocus || hasWindowFocus()) {
+            engine.lifecycleChannel.aWindowIsFocused()
+            engine.lifecycleChannel.appIsResumed()
+        }
+    }
+
     override fun onResume() {
         super.onResume()
         // Guard against Flutter's LifecycleChannel staying stuck in INACTIVE /
         // DETACHED when reattaching a fresh Activity to a surviving cached
         // engine (e.g. reopened while background audio is playing).
+        wakeFlutterLifecycle(requireFocus = false)
         window.decorView.post {
-            if (!isFinishing && !isDestroyed && hasWindowFocus()) {
-                activeEngine?.lifecycleChannel?.aWindowIsFocused()
-                activeEngine?.lifecycleChannel?.appIsResumed()
-            }
+            wakeFlutterLifecycle(requireFocus = false)
+        }
+    }
+
+    override fun onPostResume() {
+        super.onPostResume()
+        wakeFlutterLifecycle(requireFocus = false)
+    }
+
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (hasFocus) {
+            wakeFlutterLifecycle(requireFocus = false)
         }
     }
 

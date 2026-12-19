@@ -1071,13 +1071,8 @@ class _DesktopTopBar extends StatelessWidget {
     final shortcutLabel =
         defaultTargetPlatform == TargetPlatform.macOS ? '⌘K' : 'Ctrl K';
 
-    final barContent = Container(
-      height: 52,
+    final barContent = Padding(
       padding: EdgeInsets.fromLTRB(12, 0, customTitleBar ? 0 : 12, 0),
-      decoration: BoxDecoration(
-        color: c.shellSurface,
-        border: Border(bottom: BorderSide(color: c.line)),
-      ),
       child: Row(
         children: [
           Row(
@@ -1312,9 +1307,16 @@ class _DesktopTopBar extends StatelessWidget {
       ),
     );
 
-    return DesktopWindowDragArea(
-      enabled: customTitleBar,
-      child: barContent,
+    return Container(
+      height: 52,
+      decoration: BoxDecoration(
+        color: c.shellSurface,
+        border: Border(bottom: BorderSide(color: c.line)),
+      ),
+      child: DesktopWindowDragArea(
+        enabled: customTitleBar,
+        child: barContent,
+      ),
     );
   }
 }
@@ -1327,30 +1329,32 @@ class _CompactDesktopTitleBar extends StatelessWidget {
     final c = context.colors;
     return Material(
       color: c.shellSurface,
-      child: DesktopWindowDragArea(
-        enabled: true,
-        child: Container(
-          height: 38,
-          padding: const EdgeInsets.only(left: 12),
-          decoration: BoxDecoration(
-            border: Border(bottom: BorderSide(color: c.line)),
-          ),
-          child: Row(
-            children: [
-              const KikiteLogo(size: 18),
-              const SizedBox(width: 8),
-              Text(
-                'Kikite',
-                style: TextStyle(
-                  fontWeight: FontWeight.w700,
-                  fontSize: 13,
-                  color: c.text,
-                  letterSpacing: -0.2,
+      child: Container(
+        height: 38,
+        decoration: BoxDecoration(
+          border: Border(bottom: BorderSide(color: c.line)),
+        ),
+        child: DesktopWindowDragArea(
+          enabled: true,
+          child: Padding(
+            padding: const EdgeInsets.only(left: 12),
+            child: Row(
+              children: [
+                const KikiteLogo(size: 18),
+                const SizedBox(width: 8),
+                Text(
+                  'Kikite',
+                  style: TextStyle(
+                    fontWeight: FontWeight.w700,
+                    fontSize: 13,
+                    color: c.text,
+                    letterSpacing: -0.2,
+                  ),
                 ),
-              ),
-              const Spacer(),
-              const DesktopWindowButtons(showLeadingDivider: false),
-            ],
+                const Spacer(),
+                const DesktopWindowButtons(showLeadingDivider: false),
+              ],
+            ),
           ),
         ),
       ),

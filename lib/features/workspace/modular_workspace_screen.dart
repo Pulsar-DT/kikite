@@ -3197,21 +3197,22 @@ class _EditorTopBar extends StatelessWidget {
       );
     }
 
-    return DesktopWindowDragArea(
-      enabled: customTitleBar,
-      child: Container(
-        height: 48,
-        padding: EdgeInsets.fromLTRB(
-          isDesktop ? 10 : 6,
-          0,
-          customTitleBar ? 0 : (isDesktop ? 10 : 6),
-          0,
-        ),
-        decoration: BoxDecoration(
-          color: c.shellSurface,
-          border: Border(bottom: BorderSide(color: c.line)),
-        ),
-        child: Row(
+    return Container(
+      height: 48,
+      decoration: BoxDecoration(
+        color: c.shellSurface,
+        border: Border(bottom: BorderSide(color: c.line)),
+      ),
+      child: DesktopWindowDragArea(
+        enabled: customTitleBar,
+        child: Padding(
+          padding: EdgeInsets.fromLTRB(
+            isDesktop ? 10 : 6,
+            0,
+            customTitleBar ? 0 : (isDesktop ? 10 : 6),
+            0,
+          ),
+          child: Row(
         children: [
           IconButton(
             tooltip: 'Back',
@@ -3402,6 +3403,7 @@ class _EditorTopBar extends StatelessWidget {
           ],
           if (customTitleBar) const DesktopWindowButtons(),
         ],
+      ),
       ),
       ),
     );

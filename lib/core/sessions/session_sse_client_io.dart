@@ -27,17 +27,21 @@ Stream<SessionSseEvent> openSessionSseStream(
   Uri uri, {
   http.Client? httpClient,
   Map<String, String>? headers,
+  Duration? inactivityTimeout = const Duration(seconds: 45),
 }) {
   late StreamController<SessionSseEvent> controller;
   http.Client? ownedClient;
   StreamSubscription<List<int>>? rawSub;
   StreamController<List<int>>? byteCtrl;
   StreamSubscription<SessionSseEvent>? sub;
+  Timer? watchdog;
   var cancelled = false;
 
   void cleanup() {
     if (cancelled) return;
     cancelled = true;
+    watchdog?.cancel();
+    watchdog = null;
     unawaited(
       rawSub
           ?.cancel()
@@ -70,6 +74,28 @@ Stream<SessionSseEvent> openSessionSseStream(
     }
   }
 
+  void resetWatchdog() {
+    watchdog?.cancel();
+    watchdog = null;
+    if (cancelled || inactivityTimeout == null || inactivityTimeout <= Duration.zero) {
+      return;
+    }
+    watchdog = Timer(inactivityTimeout, () {
+      if (cancelled || controller.isClosed) return;
+      final err = TimeoutException(
+        'SSE stream inactive for ${inactivityTimeout.inSeconds}s',
+        inactivityTimeout,
+      );
+      if (controller.hasListener) {
+        controller.addError(err);
+      }
+      cleanup();
+      if (!controller.isClosed) {
+        unawaited(controller.close());
+      }
+    });
+  }
+
   controller = StreamController<SessionSseEvent>(
     onListen: () {
       unawaited(() async {
@@ -77,10 +103,12 @@ Stream<SessionSseEvent> openSessionSseStream(
         try {
           final req = http.Request('GET', uri)
             ..headers['Accept'] = 'text/event-stream'
+            ..headers['Accept-Encoding'] = 'identity'
             ..headers['Cache-Control'] = 'no-cache';
           if (headers != null && headers.isNotEmpty) {
             req.headers.addAll(headers);
           }
+          resetWatchdog();
           final resp = await client.send(req);
           if (cancelled) {
             unawaited(
@@ -92,6 +120,8 @@ Stream<SessionSseEvent> openSessionSseStream(
             return;
           }
           if (resp.statusCode != 200) {
+            watchdog?.cancel();
+            watchdog = null;
             unawaited(
               resp.stream
                   .listen((_) {}, onError: (Object _) {})
@@ -113,6 +143,7 @@ Stream<SessionSseEvent> openSessionSseStream(
               .transform(const LineSplitter());
           sub = parseSessionSseLineStream(lines).listen(
             (event) {
+              resetWatchdog();
               if (!cancelled && !controller.isClosed) controller.add(event);
             },
             onError: (Object err, StackTrace st) {
@@ -124,6 +155,8 @@ Stream<SessionSseEvent> openSessionSseStream(
               controller.addError(err, st);
             },
             onDone: () {
+              watchdog?.cancel();
+              watchdog = null;
               if (!cancelled && !controller.isClosed) {
                 unawaited(controller.close());
               }
@@ -132,11 +165,16 @@ Stream<SessionSseEvent> openSessionSseStream(
           );
           rawSub = resp.stream.listen(
             (chunk) {
+              if (chunk.isNotEmpty) {
+                resetWatchdog();
+              }
               if (!cancelled && !bytes.isClosed) {
                 bytes.add(chunk);
               }
             },
             onError: (Object err, StackTrace st) {
+              watchdog?.cancel();
+              watchdog = null;
               if (cancelled && _isExpectedSseDisconnectError(err)) {
                 return;
               }
@@ -145,6 +183,8 @@ Stream<SessionSseEvent> openSessionSseStream(
               }
             },
             onDone: () {
+              watchdog?.cancel();
+              watchdog = null;
               if (!bytes.isClosed) {
                 unawaited(bytes.close().catchError((Object _) {}));
               }
@@ -152,6 +192,8 @@ Stream<SessionSseEvent> openSessionSseStream(
             cancelOnError: false,
           );
         } catch (err, st) {
+          watchdog?.cancel();
+          watchdog = null;
           if (cancelled && _isExpectedSseDisconnectError(err)) {
             return;
           }

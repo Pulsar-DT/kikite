@@ -56,6 +56,10 @@ class VisualizerPlugin(
         private const val FRAME_SILENCE_RMS_DB = -58.0
         private const val FRAME_SILENCE_PEAK_DB = -54.0
         private const val MIN_EMIT_INTERVAL_MS = 16L
+        // Bridge brief Android AudioFlinger / deep-buffer Visualizer capture
+        // dropouts (~50-250 ms) so bars do not momentarily settle to zero
+        // mid-song while real silence (>280 ms) and pauses still settle cleanly.
+        private const val DROPOUT_BRIDGE_MS = 280L
         private const val HANN_ENERGY_GAIN = 0.375 // mean(hann^2) = 3/8
         const val REQ_RECORD_AUDIO = 4104
 
@@ -169,6 +173,9 @@ class VisualizerPlugin(
     private var pendingPermissionResult: MethodChannel.Result? = null
     @Volatile
     private var lastEmitMs: Long = 0L
+    private var silentSinceMs: Long = 0L
+    private var lastValidGainOffsetDb: Double = 0.0
+    private var lastValidBands: List<Double>? = null
 
     init {
         methodChannel.setMethodCallHandler(this)
@@ -315,6 +322,7 @@ class VisualizerPlugin(
                             waveform = waveform,
                             samplingRateMilliHz = samplingRate,
                             dtSec = dtSec,
+                            nowMs = now,
                         )
                         mainHandler.post {
                             eventSink?.let { currentSink ->
@@ -498,15 +506,34 @@ class VisualizerPlugin(
      *    (`0.0 .. +4.5 dB`), `^1.35` power curve, transient boost, and
      *    Catmull-Rom 16 -> 64 spline interpolation as Desktop.
      */
+    private fun handleSilentFrame(nowMs: Long, dtSec: Double): List<Double> {
+        val prev = lastValidBands
+        if (prev != null) {
+            if (silentSinceMs == 0L) {
+                silentSinceMs = nowMs
+            }
+            if (nowMs - silentSinceMs < DROPOUT_BRIDGE_MS) {
+                return prev
+            }
+            lastValidBands = null
+        }
+        envelope.decayTowardsSilence(dtSec)
+        return List(BAND_COUNT) { 0.0 }
+    }
+
     private fun computeBandsFromWaveform(
         visualizer: Visualizer?,
         waveform: ByteArray,
         samplingRateMilliHz: Int,
         dtSec: Double,
+        nowMs: Long,
     ): List<Double> {
         if (resetEnvelopePending) {
             resetEnvelopePending = false
             envelope.reset()
+            silentSinceMs = 0L
+            lastValidGainOffsetDb = 0.0
+            lastValidBands = null
         }
 
         val sampleRateHz = if (samplingRateMilliHz > 100_000) {
@@ -543,10 +570,10 @@ class VisualizerPlugin(
         }
 
         val waveRms = sqrt(waveSqSum / n)
-        // Gate 1-LSB idle chatter when waveform itself is silent.
+        // Gate 1-LSB idle chatter when waveform itself is silent, bridging
+        // brief deep-buffer HAL dropouts before settling to zero.
         if (waveRms < 0.006 && wavePeak < 0.015) {
-            envelope.decayTowardsSilence(dtSec)
-            return List(BAND_COUNT) { 0.0 }
+            return handleSilentFrame(nowMs, dtSec)
         }
 
         val waveRmsDb = 20.0 * log10(max(waveRms, 1e-6))
@@ -556,6 +583,7 @@ class VisualizerPlugin(
         var trueRmsDb = waveRmsDb
         var truePeakDb = wavePeakDb
         var gainOffsetDb = 0.0
+        var measurementReportedSilence = false
         if (measurementSupported && visualizer != null) {
             val status = runCatching {
                 visualizer.getMeasurementPeakRms(measurementBuf)
@@ -566,21 +594,40 @@ class VisualizerPlugin(
                 val hasValidReading =
                     (mRms in -9599..-1) || (mPeak in -9599..-1)
                 if (mRms <= -9600 && mPeak <= -9600) {
-                    envelope.decayTowardsSilence(dtSec)
-                    return List(BAND_COUNT) { 0.0 }
-                }
-                if (hasValidReading) {
+                    measurementReportedSilence = true
+                } else if (hasValidReading) {
                     trueRmsDb = (mRms / 100.0).coerceIn(-96.0, 0.0)
                     truePeakDb = (mPeak / 100.0).coerceIn(trueRmsDb, 0.0)
                     if (trueRmsDb <= FRAME_SILENCE_RMS_DB &&
                         truePeakDb <= FRAME_SILENCE_PEAK_DB
                     ) {
-                        envelope.decayTowardsSilence(dtSec)
-                        return List(BAND_COUNT) { 0.0 }
+                        measurementReportedSilence = true
+                    } else {
+                        gainOffsetDb = (trueRmsDb - waveRmsDb).coerceIn(-48.0, 6.0)
+                        lastValidGainOffsetDb = gainOffsetDb
                     }
-                    gainOffsetDb = (trueRmsDb - waveRmsDb).coerceIn(-48.0, 6.0)
                 }
             }
+        }
+        if (measurementReportedSilence) {
+            // Some Android HALs momentarily report -9600 mB on deep-buffer
+            // tracks even while waveform audio is active. Bridge brief glitches
+            // with the last valid gain offset, and only gate to silence once
+            // sustained past DROPOUT_BRIDGE_MS.
+            if (lastValidBands != null) {
+                if (silentSinceMs == 0L) {
+                    silentSinceMs = nowMs
+                }
+                if (nowMs - silentSinceMs < DROPOUT_BRIDGE_MS) {
+                    gainOffsetDb = lastValidGainOffsetDb
+                } else {
+                    return handleSilentFrame(nowMs, dtSec)
+                }
+            } else {
+                return handleSilentFrame(nowMs, dtSec)
+            }
+        } else {
+            silentSinceMs = 0L
         }
 
         fftInPlace(fftRe, fftIm, n)
@@ -670,8 +717,7 @@ class VisualizerPlugin(
         }
 
         if (activeBands == 0) {
-            envelope.decayTowardsSilence(dtSec)
-            return List(BAND_COUNT) { 0.0 }
+            return handleSilentFrame(nowMs, dtSec)
         }
 
         val avgBandDb = sumBandDb / activeBands
@@ -717,6 +763,9 @@ class VisualizerPlugin(
                     (-p0 + 3.0 * p1 - 3.0 * p2 + p3) * t3
                 )
             bands.add(interp.coerceIn(0.0, 1.0))
+        }
+        if (!measurementReportedSilence) {
+            lastValidBands = bands
         }
         return bands
     }

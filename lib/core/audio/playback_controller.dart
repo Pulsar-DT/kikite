@@ -5407,7 +5407,12 @@ class PlaybackController {
           myDevice.activeOutputId != _player.selectedAudioDeviceId) {
         await _player.setAudioDevice(myDevice.activeOutputId);
       }
-      if (myDevice != null && (myDevice.volume - _state.volume).abs() > 0.01) {
+      final isRemoteVolumeCommand =
+          session.lastCommandDeviceId.isNotEmpty &&
+          session.lastCommandDeviceId != _sharedSession?.state.deviceId;
+      if (myDevice != null &&
+          isRemoteVolumeCommand &&
+          (myDevice.volume - _state.volume).abs() > 0.01) {
         _emit(_state.copyWith(volume: myDevice.volume));
         await _player.setVolume(myDevice.volume);
       }
@@ -5476,9 +5481,15 @@ class PlaybackController {
           final existingCurrentItem = _state.queue.currentItem;
           if (existingCurrentItem != null && clampedIdx < rawQueue.items.length) {
             final replacedUid = rawQueue.items[clampedIdx].uid;
+            final incomingTrack = rawQueue.items[clampedIdx].track;
+            final mergedTrack =
+                !incomingTrack.replayGain.hasAny &&
+                    existingCurrentItem.track.replayGain.hasAny
+                ? existingCurrentItem.track
+                : incomingTrack;
             final preservedItem = QueueItem(
               uid: existingCurrentItem.uid,
-              track: rawQueue.items[clampedIdx].track,
+              track: mergedTrack,
             );
             rawQueue = rawQueue.copyWith(
               items: List<QueueItem>.unmodifiable([

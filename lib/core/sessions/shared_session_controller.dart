@@ -472,6 +472,9 @@ class SharedSessionController {
   StreamSubscription<SessionSseEvent>? _sseSub;
   Timer? _reconnectTimer;
   Timer? _heartbeatTimer;
+  Timer? _sseInitialWatchdogTimer;
+  Timer? _fallbackPollTimer;
+  bool _sseLoggedConnected = false;
   int _reconnectAttempts = 0;
   final List<({int rttMs, int offsetMs})> _httpClockSamples = [];
   int _lastMeasuredRttMs = 0;
@@ -507,11 +510,15 @@ class SharedSessionController {
   String? _lastAppliedPlaybackFingerprint;
   bool _hasUnresolvedTracks = false;
 
-  static String _playbackFingerprint(SharedSession s) {
+  String _playbackFingerprint(SharedSession s) {
     final trackId = s.currentTrackId ?? '';
+    final myDev = _state.deviceId.isEmpty ? null : s.deviceById(_state.deviceId);
+    final myVol = myDev == null ? '' : myDev.volume.toStringAsFixed(2);
+    final myOut = myDev?.activeOutputId ?? '';
     return '${s.id}|$trackId|${s.queue.length}|${s.queue.join(",")}|'
         '${s.currentIndex}|${s.playing}|${s.shuffle}|${s.repeatMode}|'
-        '${s.positionMs}|${s.positionUpdatedAtMs}|${s.startAtMs}|${s.seekRevision}';
+        '${s.positionMs}|${s.positionUpdatedAtMs}|${s.startAtMs}|${s.seekRevision}|'
+        '$myOut|$myVol';
   }
   bool _isApplyingSession = false;
   SharedSession? _pendingApplySession;
@@ -1119,6 +1126,9 @@ class SharedSessionController {
         }
       }
 
+      if (current != null) {
+        _logger?.info('[sessions] Left session ${current.id}');
+      }
       if (!_disposed) {
         _emit(
           _state.copyWith(
@@ -1330,16 +1340,30 @@ class SharedSessionController {
       if (applyResponse) {
         await _applyIncomingSession(resp.session, force: true);
       } else {
-        // Track our own revision so the echoed SSE state does not cause a redundant seek.
-        if (resp.session.revision > _lastAppliedRevision) {
-          _lastAppliedRevision = resp.session.revision;
+        final isOwnPlaybackCommand =
+            command != 'heartbeat' &&
+            command != 'setDeviceVolume' &&
+            command != 'setShareable' &&
+            command != 'setDiscordRpc' &&
+            (resp.session.lastCommandDeviceId.isEmpty ||
+                resp.session.lastCommandDeviceId == _state.deviceId);
+        if (isOwnPlaybackCommand) {
+          // Track our own revision so the echoed SSE state does not cause a redundant seek.
+          if (resp.session.revision > _lastAppliedRevision) {
+            _lastAppliedRevision = resp.session.revision;
+          }
+          if (_lastAppliedSeekRevision == null ||
+              resp.session.seekRevision > _lastAppliedSeekRevision!) {
+            _lastAppliedSeekRevision = resp.session.seekRevision;
+          }
+          _lastAppliedSession = resp.session;
+          _lastAppliedPlaybackFingerprint = _playbackFingerprint(resp.session);
+        } else {
+          // Heartbeat or non-playback command response may carry remote playback
+          // changes (especially if SSE is delayed or proxy-buffered): apply them
+          // instead of silently advancing _lastAppliedRevision and dropping them.
+          await _applyIncomingSession(resp.session);
         }
-        if (_lastAppliedSeekRevision == null ||
-            resp.session.seekRevision > _lastAppliedSeekRevision!) {
-          _lastAppliedSeekRevision = resp.session.seekRevision;
-        }
-        _lastAppliedSession = resp.session;
-        _lastAppliedPlaybackFingerprint = _playbackFingerprint(resp.session);
       }
       return resp.session;
     } catch (e) {
@@ -1551,6 +1575,13 @@ class SharedSessionController {
   @visibleForTesting
   Future<void> handleSseEvent(SessionSseEvent event) async {
     if (_disposed) return;
+    _sseInitialWatchdogTimer?.cancel();
+    _sseInitialWatchdogTimer = null;
+    _stopFallbackPolling();
+    if (!_sseLoggedConnected) {
+      _sseLoggedConnected = true;
+      _logger?.info('[sessions] SSE connected');
+    }
     if (event.serverNowMs > 0) {
       _recordClockSample(event.serverNowMs);
     }
@@ -1670,6 +1701,8 @@ class SharedSessionController {
     }
     unawaited(_sseSub?.cancel().catchError((Object _) {}));
     _sseSub = null;
+    _sseLoggedConnected = false;
+    _armSseInitialWatchdog(sessionId);
     _sseSub = _openGuestEvents(_guestClient, credentials, _state.deviceId)
         .listen(
           (event) {
@@ -1703,6 +1736,8 @@ class SharedSessionController {
     if (_disposed || _state.session?.id != sessionId) return;
     unawaited(_sseSub?.cancel().catchError((Object _) {}));
     _sseSub = null;
+    _sseLoggedConnected = false;
+    _armSseInitialWatchdog(sessionId);
     _sseSub = _openEvents(client, sessionId, _state.deviceId).listen(
       (event) {
         _reconnectAttempts = 0;
@@ -1763,9 +1798,52 @@ class SharedSessionController {
     });
   }
 
+  void _armSseInitialWatchdog(String sessionId) {
+    _sseInitialWatchdogTimer?.cancel();
+    _sseInitialWatchdogTimer = Timer(const Duration(seconds: 6), () {
+      if (_disposed || _state.session?.id != sessionId) return;
+      if (_sseLoggedConnected) return;
+      _logger?.warn(
+        '[sessions] SSE snapshot not received within 6s — enabling fallback polling',
+      );
+      _startFallbackPolling(sessionId);
+    });
+  }
+
+  void _startFallbackPolling(String sessionId) {
+    if (_fallbackPollTimer != null) return;
+    _fallbackPollTimer = Timer.periodic(const Duration(seconds: 2), (_) {
+      if (_disposed || _state.session?.id != sessionId) {
+        _stopFallbackPolling();
+        return;
+      }
+      if (_sseLoggedConnected) {
+        _stopFallbackPolling();
+        return;
+      }
+      final sess = _state.session;
+      if (sess != null &&
+          (sess.totalListenerCount > 1 ||
+              _state.isRemoteControlling ||
+              sess.isFederated ||
+              _state.isGuestSession)) {
+        unawaited(sendHeartbeat());
+      }
+    });
+  }
+
+  void _stopFallbackPolling() {
+    _fallbackPollTimer?.cancel();
+    _fallbackPollTimer = null;
+  }
+
   void _disconnectSse() {
     _reconnectTimer?.cancel();
     _reconnectTimer = null;
+    _sseInitialWatchdogTimer?.cancel();
+    _sseInitialWatchdogTimer = null;
+    _stopFallbackPolling();
+    _sseLoggedConnected = false;
     unawaited(_sseSub?.cancel().catchError((Object _) {}));
     _sseSub = null;
   }

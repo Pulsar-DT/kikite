@@ -16,6 +16,11 @@ import '../core/theme/tokens.dart';
 /// rapid clicks, while any empty space in [child] drags or maximizes the
 /// native frameless window.
 ///
+/// Important: do not pass an opaque [DecoratedBox] / decorated [Container] as
+/// [child] — `RenderDecoratedBox.hitTestSelf` returns `true` for the whole
+/// rectangle and blocks hits from reaching the drag target behind it. Place
+/// background/border decorations *outside* [DesktopWindowDragArea] instead.
+///
 /// Set [translucentOverlay] to `true` when using this widget as an overlay strip
 /// on top of a canvas with no child controls of its own.
 class DesktopWindowDragArea extends StatelessWidget {
