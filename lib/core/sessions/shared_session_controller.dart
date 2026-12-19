@@ -406,6 +406,7 @@ class SharedSessionController {
     this._isDeviceOffline,
     required this._getAudioOutputs,
     required this._getActiveOutputId,
+    this._getVolume,
     required String deviceId,
     required String deviceName,
     String? platform,
@@ -448,6 +449,7 @@ class SharedSessionController {
   final bool Function()? _isDeviceOffline;
   final List<SessionAudioOutput> Function() _getAudioOutputs;
   final String Function() _getActiveOutputId;
+  final double Function()? _getVolume;
   final String _platform;
   final OpenSessionEventsFn _openEvents;
   final GuestSessionClient _guestClient;
@@ -845,6 +847,7 @@ class SharedSessionController {
         platform: _platform,
         audioOutputs: _getAudioOutputs(),
         activeOutputId: _getActiveOutputId(),
+        volume: _getVolume?.call(),
         rttMs: _lastMeasuredRttMs > 0 ? _lastMeasuredRttMs : null,
       );
       _recordClockSample(
@@ -972,6 +975,7 @@ class SharedSessionController {
         platform: _platform,
         audioOutputs: _getAudioOutputs(),
         activeOutputId: _getActiveOutputId(),
+        volume: _getVolume?.call(),
         rttMs: _lastMeasuredRttMs > 0 ? _lastMeasuredRttMs : null,
         guestToken: reuseToken,
       );
@@ -1337,6 +1341,14 @@ class SharedSessionController {
         return current;
       }
       _emit(_state.copyWith(session: resp.session, clearError: true));
+      if (command != 'heartbeat' &&
+          (resp.session.totalListenerCount > 1 || _state.isRemoteControlling)) {
+        _logger?.info(
+          '[sessions] Sent "$command" -> rev=${resp.session.revision} '
+          '(playing=${resp.session.playing}, idx=${resp.session.currentIndex}, '
+          'pos=${resp.session.positionMs}ms)',
+        );
+      }
       if (applyResponse) {
         await _applyIncomingSession(resp.session, force: true);
       } else {
@@ -1532,6 +1544,7 @@ class SharedSessionController {
         platform: _platform,
         audioOutputs: _getAudioOutputs(),
         activeOutputId: _getActiveOutputId(),
+        volume: _getVolume?.call(),
         rttMs: _lastMeasuredRttMs > 0 ? _lastMeasuredRttMs : null,
       );
       _recordClockSample(
@@ -2083,6 +2096,19 @@ class SharedSessionController {
 
     final cb = _onApplyRemoteSession;
     if (cb != null) {
+      if (session.totalListenerCount > 1 || !isOutputActive) {
+        final actor = session.lastCommandDeviceId.isEmpty
+            ? 'server'
+            : session.lastCommandDeviceId.substring(
+                0,
+                min(8, session.lastCommandDeviceId.length),
+              );
+        _logger?.info(
+          '[sessions] Applied rev=${session.revision} '
+          '(playing=${session.playing}, idx=${session.currentIndex}, '
+          'pos=${session.positionMs}ms, outputActive=$isOutputActive, by=$actor)',
+        );
+      }
       await cb(
         session,
         resolvedTracks,

@@ -4332,6 +4332,7 @@ final Provider<SharedSessionController> sharedSessionControllerProvider =
     isDeviceOffline: () => ref.read(isDeviceOfflineProvider),
     getAudioOutputs: () => toSessionAudioOutputs(playback.audioDevices),
     getActiveOutputId: () => playback.selectedAudioDeviceId,
+    getVolume: () => playback.localVolume,
     deviceId: initialDeviceId,
     deviceName: initialDeviceName,
     logger: ref.read(appLoggerProvider),

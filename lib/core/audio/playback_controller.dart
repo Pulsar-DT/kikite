@@ -529,6 +529,9 @@ class PlaybackController {
   int _applyingSharedSessionDepth = 0;
   bool get _applyingSharedSession => _applyingSharedSessionDepth > 0;
   bool _inForeignSharedSession = false;
+  double? _localVolumeBeforeRemote;
+  double? _lastKnownServerDeviceVolume;
+  String? _lastKnownServerDeviceVolumeSessionId;
   Timer? _remoteSessionPosTimer;
   Timer? _scheduledPlayTimer;
   int _scheduledPlayRev = 0;
@@ -552,6 +555,10 @@ class PlaybackController {
   bool get _isCasting => _cast?.state.isConnected == true;
   bool get _isRemoteSessionControlling =>
       _sharedSession?.state.isRemoteControlling == true;
+
+  /// The device's own local playback volume, preserved even while displaying
+  /// another device's volume in remote-control mode.
+  double get localVolume => _localVolumeBeforeRemote ?? _state.volume;
   bool get _inSharedSession => _sharedSession?.state.isInSession == true;
   bool get _isGuestSharedSession =>
       _sharedSession?.state.isGuestSession == true;
@@ -1438,14 +1445,22 @@ class PlaybackController {
       _lastSentSessionPlaying = true;
     }
     final resumePos = _pendingResumePos;
-    await _player.play();
-    if (resumePos != null && resumePos > Duration.zero) {
-      _pendingResumePos = null;
-      unawaited(
-        _player.seek(resumePos).catchError((Object e) {
-          _logger?.warn('[queue] Resume seek on media play failed: $e');
-        }),
+    if (!_localPlayerHasQueue && _state.queue.items.isNotEmpty) {
+      await _ensureLocalPlayerLoadedFromState(
+        play: true,
+        overridePosition: resumePos,
       );
+      _pendingResumePos = null;
+    } else {
+      await _player.play();
+      if (resumePos != null && resumePos > Duration.zero) {
+        _pendingResumePos = null;
+        unawaited(
+          _player.seek(resumePos).catchError((Object e) {
+            _logger?.warn('[queue] Resume seek on media play failed: $e');
+          }),
+        );
+      }
     }
     if (_inSharedSession && !_applyingSharedSession) {
       unawaited(_sharedSession!.sendCommand('play'));
@@ -1506,7 +1521,11 @@ class PlaybackController {
         _lastLocalSessionPlayingAt = DateTime.now();
         _lastSentSessionPlaying = true;
       }
-      await _player.play();
+      if (!_localPlayerHasQueue && _state.queue.items.isNotEmpty) {
+        await _ensureLocalPlayerLoadedFromState(play: true);
+      } else {
+        await _player.play();
+      }
       if (_inSharedSession && !_applyingSharedSession) {
         unawaited(_sharedSession!.sendCommand('play'));
       } else if (!_applyingSharedSession) {
@@ -1595,6 +1614,12 @@ class PlaybackController {
       _pendingSeekAt = null;
       _pendingSeekTrackId = null;
       await _handleSeekBeforeOffset(clamped);
+    } else if (!_localPlayerHasQueue && _state.queue.items.isNotEmpty) {
+      _pendingSeekTarget = null;
+      _pendingSeekAt = null;
+      _pendingSeekTrackId = null;
+      _lastObservedPosition = clamped;
+      _emit(_state.copyWith(position: clamped));
     } else {
       _pendingSeekTarget = clamped;
       _pendingSeekAt = DateTime.now();
@@ -2300,6 +2325,8 @@ class PlaybackController {
       if (_inSharedSession &&
           !_applyingSharedSession &&
           _sharedSession!.state.deviceId.isNotEmpty) {
+        _lastKnownServerDeviceVolumeSessionId = _sharedSession!.state.session?.id;
+        _lastKnownServerDeviceVolume = v;
         unawaited(
           _sharedSession!.setDeviceVolume(_sharedSession!.state.deviceId, v),
         );
@@ -4168,6 +4195,7 @@ class PlaybackController {
           initialIndex: restored.currentIndex,
           play: false,
         );
+        _localPlayerHasQueue = true;
       });
       _logger?.info(
         '[queue] Restored local playQueue (${tracks.length} track(s), '
@@ -5358,11 +5386,17 @@ class PlaybackController {
       if (!isOutputActive) {
         // Remote-control mode: pause local audio and mirror remote state in UI.
         _cancelSharedSessionDriftTimers();
+        _localPlayerHasQueue = false;
+        _localVolumeBeforeRemote ??= _state.volume;
+        if (myDevice != null) {
+          _lastKnownServerDeviceVolumeSessionId = session.id;
+          _lastKnownServerDeviceVolume = myDevice.volume;
+        }
         if (_player.playing) {
           if (!_applyingSharedSession) {
-      _cancelScheduledPlay();
-    }
-    await _player.pause();
+            _cancelScheduledPlay();
+          }
+          await _player.pause();
         }
         final nextQueue = resolvedTracks.isEmpty
             ? QueueState(
@@ -5402,19 +5436,40 @@ class PlaybackController {
       _remoteSessionPosTimer?.cancel();
       _remoteSessionPosTimer = null;
 
+      if (_localVolumeBeforeRemote != null) {
+        final restoredLocalVol = _localVolumeBeforeRemote!;
+        _localVolumeBeforeRemote = null;
+        if ((_state.volume - restoredLocalVol).abs() > 0.001) {
+          _emit(_state.copyWith(volume: restoredLocalVol));
+        }
+        await _player.setVolume(restoredLocalVol);
+      }
+
       if (myDevice != null &&
           myDevice.activeOutputId.isNotEmpty &&
           myDevice.activeOutputId != _player.selectedAudioDeviceId) {
         await _player.setAudioDevice(myDevice.activeOutputId);
       }
-      final isRemoteVolumeCommand =
+      final isRemoteCommand =
           session.lastCommandDeviceId.isNotEmpty &&
           session.lastCommandDeviceId != _sharedSession?.state.deviceId;
-      if (myDevice != null &&
-          isRemoteVolumeCommand &&
-          (myDevice.volume - _state.volume).abs() > 0.01) {
-        _emit(_state.copyWith(volume: myDevice.volume));
-        await _player.setVolume(myDevice.volume);
+      if (myDevice != null) {
+        final sameTrackedSession =
+            _lastKnownServerDeviceVolumeSessionId == session.id;
+        final prevKnownServerVol = sameTrackedSession
+            ? _lastKnownServerDeviceVolume
+            : (isInitialJoin ? null : _state.volume);
+        final serverVolumeChangedByRemote =
+            isRemoteCommand &&
+            prevKnownServerVol != null &&
+            (myDevice.volume - prevKnownServerVol).abs() > 0.01;
+        _lastKnownServerDeviceVolumeSessionId = session.id;
+        _lastKnownServerDeviceVolume = myDevice.volume;
+        if (serverVolumeChangedByRemote &&
+            (myDevice.volume - _state.volume).abs() > 0.01) {
+          _emit(_state.copyWith(volume: myDevice.volume));
+          await _player.setVolume(myDevice.volume);
+        }
       }
 
       if (resolvedTracks.isEmpty) {
@@ -5858,6 +5913,71 @@ class PlaybackController {
     }
   }
 
+  Future<void> _ensureLocalPlayerLoadedFromState({
+    required bool play,
+    Duration? overridePosition,
+  }) async {
+    final queue = _state.queue;
+    if (_disposed || queue.items.isEmpty) return;
+    final curItem = queue.currentItem;
+    final dur = curItem == null ? Duration.zero : _trackDuration(curItem.track);
+    final targetPos = _clampToDuration(overridePosition ?? _state.position, dur);
+    PlaybackTrackSource? activeOverride;
+    if (curItem != null &&
+        targetPos.inSeconds > 0 &&
+        _canUseTranscodeOffset()) {
+      activeOverride = _buildSource(
+        curItem,
+        timeOffsetSeconds: targetPos.inSeconds,
+      );
+    }
+    final built = _buildSourcesForQueue(
+      queue,
+      overrideIndex: activeOverride != null ? queue.currentIndex : null,
+      overrideSource: activeOverride,
+    );
+    if (built.sources.isEmpty) return;
+    final nextQueue = built.queue;
+    final activeSource =
+        nextQueue.currentIndex >= 0 &&
+            nextQueue.currentIndex < built.sources.length
+        ? built.sources[nextQueue.currentIndex]
+        : null;
+    final isAlignedTranscode =
+        activeSource != null && activeSource.startOffset > Duration.zero;
+    _activeStartOffset = activeSource?.startOffset ?? Duration.zero;
+    _lastObservedPosition = targetPos;
+    _emit(
+      _state.copyWith(
+        queue: nextQueue,
+        position: targetPos,
+        duration: dur,
+        effectiveQuality: curItem == null
+            ? null
+            : _resolvedQualityByUid[curItem.uid],
+        clearError: true,
+      ),
+    );
+    await _applyEngineSettings();
+    await _runSuppressedIndexSync(() async {
+      await _player.openPlaylist(
+        built.sources,
+        initialIndex: nextQueue.currentIndex,
+        play: false,
+      );
+      _recordPlaylistOffsetSources(built.sources);
+      _localPlayerHasQueue = true;
+      await _player.setRepeatMode(nextQueue.repeatMode);
+      if (!isAlignedTranscode && targetPos > Duration.zero) {
+        await _player.seek(targetPos);
+      }
+      if (play) {
+        await _player.play();
+      }
+    });
+    await _syncReplayGain(nextQueue);
+  }
+
   void _onSharedSessionLeft() {
     _remoteSessionPosTimer?.cancel();
     _remoteSessionPosTimer = null;
@@ -5868,6 +5988,10 @@ class PlaybackController {
     _userPausedDuringSessionStart = false;
     final wasForeign = _inForeignSharedSession;
     _inForeignSharedSession = false;
+    final restoredLocalVol = _localVolumeBeforeRemote;
+    _localVolumeBeforeRemote = null;
+    _lastKnownServerDeviceVolume = null;
+    _lastKnownServerDeviceVolumeSessionId = null;
     if (_disposed) return;
     if (wasForeign) {
       ++_qualityHandoffGen;
@@ -5896,11 +6020,18 @@ class PlaybackController {
           position: Duration.zero,
           buffer: Duration.zero,
           duration: Duration.zero,
+          volume: restoredLocalVol ?? _state.volume,
           clearEffectiveQuality: true,
         ),
       );
-    } else if (!_player.playing && _state.playing) {
-      _emit(_state.copyWith(playing: false));
+    } else if ((!_player.playing && _state.playing) ||
+        restoredLocalVol != null) {
+      _emit(
+        _state.copyWith(
+          playing: !_player.playing && _state.playing ? false : _state.playing,
+          volume: restoredLocalVol ?? _state.volume,
+        ),
+      );
     }
     unawaited(_syncSessionPlaybackSpeedLock());
   }

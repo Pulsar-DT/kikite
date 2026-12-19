@@ -662,7 +662,11 @@ class KikiteMobileAudioHandler extends asvc.BaseAudioHandler
                   '[mobile-audio] Audio interruption end (pause) -> resuming',
                 );
                 _playInterrupted = false;
-                unawaited(_player.play());
+                unawaited(
+                  _player.play().catchError((Object e) {
+                    _logWarn('[mobile-audio] Interruption resume play failed: $e');
+                  }),
+                );
               } else {
                 _logInfo('[mobile-audio] Audio interruption end (pause)');
               }
@@ -778,7 +782,11 @@ class KikiteMobileAudioHandler extends asvc.BaseAudioHandler
     _bindPlayerEvents(nextPlayer);
 
     if (shouldPlay && !nextPlayer.playing) {
-      unawaited(nextPlayer.play());
+      unawaited(
+        nextPlayer.play().catchError((Object e) {
+          _logWarn('[mobile-audio] Player swap play failed: $e');
+        }),
+      );
     }
     if (!_positionController.isClosed) {
       _positionController.add(effectivePosition);
@@ -888,7 +896,13 @@ class KikiteMobileAudioHandler extends asvc.BaseAudioHandler
       await hook();
       return;
     }
-    await _player.play();
+    // just_audio's AudioPlayer.play() does not resolve until playback pauses,
+    // stops, or finishes; fire unawaited so audio_service callers don't stall.
+    unawaited(
+      _player.play().catchError((Object e) {
+        _logWarn('[mobile-audio] Play failed: $e');
+      }),
+    );
   }
 
   @override
@@ -979,7 +993,11 @@ class KikiteMobileAudioHandler extends asvc.BaseAudioHandler
     if (realIndex < 0 || realIndex >= _player.audioSources.length) return;
     await _player.seek(Duration.zero, index: realIndex);
     if (!_player.playing) {
-      unawaited(_player.play());
+      unawaited(
+        _player.play().catchError((Object e) {
+          _logWarn('[mobile-audio] Queue item play failed: $e');
+        }),
+      );
     }
   }
 
@@ -1631,7 +1649,11 @@ class MobileAudioPlayerService
           .timeout(const Duration(seconds: 20));
       if (play) {
         _requestAndroidNotificationPermissionIfNeeded();
-        unawaited(_player.play());
+        unawaited(
+          _player.play().catchError((Object e) {
+            _handler._logWarn('[mobile-audio] Open playlist play failed: $e');
+          }),
+        );
       } else {
         _handler._rebroadcastPlaybackState();
       }
@@ -2031,7 +2053,11 @@ class MobileAudioPlayerService
       }
       if (play == true && !_player.playing) {
         _requestAndroidNotificationPermissionIfNeeded();
-        unawaited(_player.play());
+        unawaited(
+          _player.play().catchError((Object e) {
+            _handler._logWarn('[mobile-audio] Jump play failed: $e');
+          }),
+        );
       } else if (play == false && _player.playing) {
         await _player.pause();
       }
@@ -2059,7 +2085,15 @@ class MobileAudioPlayerService
         // Fall through to _player.play() so normal retry handling still fires.
       }
     }
-    await _player.play();
+    // just_audio's AudioPlayer.play() sets playing=true synchronously and then
+    // awaits playback completion/pause. Never await it here, or callers like
+    // PlaybackController and SharedSessionController deadlock for the entire
+    // duration of the track.
+    unawaited(
+      _player.play().catchError((Object e) {
+        _handler._logWarn('[mobile-audio] Play failed: $e');
+      }),
+    );
   }
 
   @override
@@ -2422,7 +2456,12 @@ class MobileAudioPlayerService
     _visualizerPaused = false;
     await _androidSessionSub?.cancel();
     _androidSessionSub = null;
-    await _nativeVisualizerSub?.cancel();
+    try {
+      await _nativeVisualizerSub?.cancel();
+    } catch (_) {
+      // Ignore PlatformException("No active stream to cancel") when the native
+      // EventChannel stream is already torn down.
+    }
     _nativeVisualizerSub = null;
     if (generation != _visualizerGeneration) return;
     try {
