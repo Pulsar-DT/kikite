@@ -216,6 +216,7 @@ abstract class PlayerService {
   Future<void> setVisualizerEnabled(bool enabled) async {}
   Future<void> setAudioDevice(String deviceId) async {}
   Future<void> setEqualizer(EqualizerConfig config) async {}
+  Future<void> setDspConfig(AudioDspConfig config) async {}
   Future<void> setCrossfadeMultiplier(double multiplier) async {}
   Future<void> setPlaybackSpeed(double speed) async {}
 

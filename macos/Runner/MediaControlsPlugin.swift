@@ -97,6 +97,42 @@ final class MediaControlsPlugin {
       }
       return .success
     }
+    addCommand(center.changeShuffleModeCommand) { [weak self] event in
+      guard let shuffleEvent = event as? MPChangeShuffleModeCommandEvent else {
+        return .commandFailed
+      }
+      let enabled = shuffleEvent.shuffleType != .off
+      DispatchQueue.main.async {
+        self?.channel.invokeMethod("setShuffle", arguments: enabled)
+      }
+      return .success
+    }
+    addCommand(center.changeRepeatModeCommand) { [weak self] event in
+      guard let repeatEvent = event as? MPChangeRepeatModeCommandEvent else {
+        return .commandFailed
+      }
+      let mode: String
+      switch repeatEvent.repeatType {
+      case .one:
+        mode = "Track"
+      case .all:
+        mode = "Playlist"
+      default:
+        mode = "None"
+      }
+      DispatchQueue.main.async {
+        self?.channel.invokeMethod("setRepeatMode", arguments: mode)
+      }
+      return .success
+    }
+    center.likeCommand.localizedTitle = "Favorite"
+    center.likeCommand.localizedShortTitle = "Favorite"
+    addCommand(center.likeCommand) { [weak self] _ in
+      DispatchQueue.main.async {
+        self?.channel.invokeMethod("toggleFavorite", arguments: nil)
+      }
+      return .success
+    }
   }
 
   private func addCommand(
@@ -125,6 +161,27 @@ final class MediaControlsPlugin {
     let playbackSpeed = rawPlaybackSpeed.isFinite ? min(max(rawPlaybackSpeed, 0.5), 2.0) : 1.0
     let artUrl = args["artUrl"] as? String
 
+    let remoteCenter = MPRemoteCommandCenter.shared()
+    if let shuffled = args["shuffled"] as? Bool {
+      remoteCenter.changeShuffleModeCommand.currentShuffleType =
+        shuffled ? .items : .off
+    }
+    if let repeatMode = args["repeatMode"] as? String {
+      let repeatType: MPRepeatType
+      switch repeatMode {
+      case "Track":
+        repeatType = .one
+      case "Playlist":
+        repeatType = .all
+      default:
+        repeatType = .off
+      }
+      remoteCenter.changeRepeatModeCommand.currentRepeatType = repeatType
+    }
+    if let isStarred = args["isStarred"] as? Bool {
+      remoteCenter.likeCommand.isActive = isStarred
+    }
+
     var info: [String: Any] = [
       MPMediaItemPropertyTitle: title,
       MPMediaItemPropertyArtist: artist,
@@ -143,7 +200,11 @@ final class MediaControlsPlugin {
       if artUrl == lastArtworkUrl, let cached = cachedArtwork {
         info[MPMediaItemPropertyArtwork] = cached
       } else if artUrl != lastArtworkUrl {
-        fetchArtwork(for: artUrl)
+        if let localArtwork = loadLocalArtworkIfFile(for: artUrl) {
+          info[MPMediaItemPropertyArtwork] = localArtwork
+        } else {
+          fetchArtwork(for: artUrl)
+        }
       }
     } else {
       artworkTask?.cancel()
@@ -155,6 +216,30 @@ final class MediaControlsPlugin {
     let center = MPNowPlayingInfoCenter.default()
     center.nowPlayingInfo = info
     center.playbackState = playing ? .playing : .paused
+  }
+
+  private func loadLocalArtworkIfFile(for urlString: String) -> MPMediaItemArtwork? {
+    let fileUrl: URL?
+    if urlString.hasPrefix("file://") {
+      fileUrl = URL(string: urlString)
+    } else if urlString.hasPrefix("/") {
+      fileUrl = URL(fileURLWithPath: urlString)
+    } else {
+      fileUrl = nil
+    }
+    guard let localUrl = fileUrl, localUrl.isFileURL else {
+      return nil
+    }
+    artworkTask?.cancel()
+    artworkTask = nil
+    lastArtworkUrl = urlString
+    guard let image = NSImage(contentsOf: localUrl) else {
+      cachedArtwork = nil
+      return nil
+    }
+    let artwork = MPMediaItemArtwork(boundsSize: image.size) { _ in image }
+    cachedArtwork = artwork
+    return artwork
   }
 
   private func fetchArtwork(for urlString: String) {
@@ -188,6 +273,10 @@ final class MediaControlsPlugin {
     artworkTask = nil
     lastArtworkUrl = nil
     cachedArtwork = nil
+    let remoteCenter = MPRemoteCommandCenter.shared()
+    remoteCenter.changeShuffleModeCommand.currentShuffleType = .off
+    remoteCenter.changeRepeatModeCommand.currentRepeatType = .off
+    remoteCenter.likeCommand.isActive = false
     let center = MPNowPlayingInfoCenter.default()
     center.nowPlayingInfo = nil
     center.playbackState = .stopped

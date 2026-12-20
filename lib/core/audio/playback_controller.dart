@@ -7,6 +7,7 @@ import 'package:flutter/foundation.dart';
 import '../api/subsonic_auth.dart';
 import '../api/subsonic_client.dart';
 import '../api/subsonic_models.dart';
+import '../cache/audio_stream_cache.dart';
 import '../cast/cast_bridge.dart';
 import '../cast/cast_controller.dart';
 import '../logging/app_logger.dart';
@@ -64,6 +65,8 @@ class PlaybackState {
     this.buildingMix = false,
     this.autoExtendAdded = false,
     this.sleepTimer = const SleepTimerState.off(),
+    this.abLoopStart,
+    this.abLoopEnd,
   });
 
   final QueueState queue;
@@ -82,9 +85,15 @@ class PlaybackState {
   final bool buildingMix;
   final bool autoExtendAdded;
   final SleepTimerState sleepTimer;
+  final Duration? abLoopStart;
+  final Duration? abLoopEnd;
 
   SleepTimerMode get sleepTimerMode => sleepTimer.mode;
   Duration? get sleepRemaining => sleepTimer.remaining;
+
+  bool get hasAbLoopStart => abLoopStart != null;
+  bool get isAbLoopActive =>
+      abLoopStart != null && abLoopEnd != null && abLoopEnd! > abLoopStart!;
 
   Track? get currentTrack => queue.currentTrack;
   bool get hasTrack => queue.currentTrack != null;
@@ -110,6 +119,10 @@ class PlaybackState {
     bool? buildingMix,
     bool? autoExtendAdded,
     SleepTimerState? sleepTimer,
+    Duration? abLoopStart,
+    Duration? abLoopEnd,
+    bool clearAbLoopStart = false,
+    bool clearAbLoopEnd = false,
   }) => PlaybackState(
     queue: queue ?? this.queue,
     playing: playing ?? this.playing,
@@ -130,6 +143,8 @@ class PlaybackState {
     buildingMix: buildingMix ?? this.buildingMix,
     autoExtendAdded: autoExtendAdded ?? this.autoExtendAdded,
     sleepTimer: sleepTimer ?? this.sleepTimer,
+    abLoopStart: clearAbLoopStart ? null : (abLoopStart ?? this.abLoopStart),
+    abLoopEnd: clearAbLoopEnd ? null : (abLoopEnd ?? this.abLoopEnd),
   );
 }
 
@@ -159,6 +174,7 @@ class PlaybackController {
     this._precacheCoverImage,
     this._getCachedAudioPath,
     this._prefetchAudioStream,
+    this._setProtectedAudioCacheKeys,
     this._prefetchLyrics,
     this._onLocalTrackPlayed,
     this._getPublicStreamUrl,
@@ -272,6 +288,7 @@ class PlaybackController {
     Uri uri,
     String fileExtension,
   )? _prefetchAudioStream;
+  final void Function(Set<String> keys)? _setProtectedAudioCacheKeys;
   final Future<void> Function(Track track)? _prefetchLyrics;
   final void Function(String trackId)? _onLocalTrackPlayed;
   final String? Function(Track track)? _getPublicStreamUrl;
@@ -359,6 +376,88 @@ class PlaybackController {
   Future<void> setEqualizer(EqualizerConfig config) {
     _equalizerConfig = config;
     return _player.setEqualizer(config);
+  }
+
+  AudioDspConfig _dspConfig = const AudioDspConfig();
+  AudioDspConfig get dspConfig => _dspConfig;
+  Future<void> setDspConfig(AudioDspConfig config) {
+    _dspConfig = config;
+    return _player.setDspConfig(config);
+  }
+
+  DateTime? _lastAbLoopSeekAt;
+
+  /// Advances the 3-state A-B loop toggle at the current playback position:
+  /// 1st tap sets point A, 2nd tap sets point B (swapping if B < A) and
+  /// activates looping, 3rd tap clears the A-B loop.
+  void toggleAbLoopPoint() {
+    if (!_state.hasTrack) return;
+    final next = computeNextAbLoopToggle(
+      currentStart: _state.abLoopStart,
+      currentEnd: _state.abLoopEnd,
+      position: _state.position,
+      duration: _state.duration,
+    );
+    setAbLoop(next.start, next.end);
+  }
+
+  /// Sets explicit A-B loop bounds (normalizing/swapping if needed) or clears
+  /// the loop when both are `null`.
+  void setAbLoop(Duration? start, Duration? end) {
+    if (start == null && end == null) {
+      clearAbLoop();
+      return;
+    }
+    Duration? nextStart = start;
+    Duration? nextEnd = end;
+    if (start != null && end != null) {
+      final normalized = normalizeAbLoopBounds(
+        start,
+        end,
+        duration: _state.duration,
+      );
+      nextStart = normalized.start;
+      nextEnd = normalized.end;
+      _cancelDualDeckCrossfade();
+    } else if (start != null) {
+      nextStart = start.isNegative ? Duration.zero : start;
+      nextEnd = null;
+    }
+    _lastAbLoopSeekAt = null;
+    _emit(
+      _state.copyWith(
+        abLoopStart: nextStart,
+        abLoopEnd: nextEnd,
+        clearAbLoopStart: nextStart == null,
+        clearAbLoopEnd: nextEnd == null,
+      ),
+    );
+  }
+
+  /// Clears any active or pending A-B loop points.
+  void clearAbLoop() {
+    _lastAbLoopSeekAt = null;
+    if (_state.abLoopStart == null && _state.abLoopEnd == null) return;
+    _emit(
+      _state.copyWith(
+        clearAbLoopStart: true,
+        clearAbLoopEnd: true,
+      ),
+    );
+  }
+
+  void _maybeTriggerAbLoop(Duration pos) {
+    if (!_state.playing || !_state.isAbLoopActive) return;
+    final start = _state.abLoopStart!;
+    final end = _state.abLoopEnd!;
+    if (pos < end) return;
+    final now = DateTime.now();
+    if (_lastAbLoopSeekAt != null &&
+        now.difference(_lastAbLoopSeekAt!) < const Duration(milliseconds: 250)) {
+      return;
+    }
+    _lastAbLoopSeekAt = now;
+    unawaited(seek(start));
   }
 
   final CrossfadeEngine _crossfadeEngine = CrossfadeEngine();
@@ -493,6 +592,8 @@ class PlaybackController {
   final Set<String> _preResolvedNextUids = {};
   final Set<String> _offsetSourceUids = {};
   final Set<String> _cachedAudioUids = {};
+  final Map<String, String> _audioCacheKeyByUid = {};
+  Set<String> _lastProtectedAudioCacheKeys = const <String>{};
   final Set<String> _prefetchedLyricsTrackIds = {};
   Timer? _audioPrefetchTimer;
 
@@ -573,14 +674,126 @@ class PlaybackController {
   bool get _isGuestSharedSession =>
       _sharedSession?.state.isGuestSession == true;
 
+  /// Prefix for standalone local audio files opened directly from disk
+  /// ("Open With" / local file picker).
+  static const String localTrackIdPrefix = 'local:';
+
+  /// Returns `true` when [trackId] refers to a standalone local audio file
+  /// that is not backed by a Subsonic server.
+  static bool isLocalFileTrackId(String trackId) =>
+      trackId.startsWith(localTrackIdPrefix);
+
+  /// Common audio file extensions recognized for standalone local playback.
+  static const Set<String> supportedLocalAudioExtensions = {
+    'mp3',
+    'flac',
+    'ogg',
+    'oga',
+    'opus',
+    'm4a',
+    'm4b',
+    'aac',
+    'wav',
+    'aif',
+    'aiff',
+    'alac',
+    'wma',
+    'wv',
+    'ape',
+    'dsf',
+    'dff',
+    'mp4',
+    'webm',
+    'mka',
+  };
+
+  /// Returns `true` if [pathOrUri] looks like a supported local audio file path.
+  static bool isSupportedLocalAudioPath(String pathOrUri) {
+    final normalized = normalizeLocalFilePath(pathOrUri);
+    if (normalized.isEmpty) return false;
+    final ext = _extractExtension(normalized);
+    return ext.isNotEmpty && supportedLocalAudioExtensions.contains(ext);
+  }
+
+  /// Normalizes a local file path or `file://` URI into a clean filesystem path.
+  static String normalizeLocalFilePath(String rawPath) {
+    final trimmed = rawPath.trim();
+    if (trimmed.isEmpty) return '';
+    if (trimmed.startsWith('file://')) {
+      try {
+        return Uri.parse(trimmed).toFilePath();
+      } catch (_) {
+        return trimmed.substring('file://'.length);
+      }
+    }
+    return trimmed;
+  }
+
+  static String _extractExtension(String path) {
+    final slash = max(path.lastIndexOf('/'), path.lastIndexOf('\\'));
+    final base = slash >= 0 ? path.substring(slash + 1) : path;
+    final dot = base.lastIndexOf('.');
+    if (dot <= 0 || dot == base.length - 1) return '';
+    return base.substring(dot + 1).toLowerCase();
+  }
+
+  /// Builds a lightweight [Track] representing a standalone local audio file.
+  static Track buildLocalFileTrack(String rawPath) {
+    final normalized = normalizeLocalFilePath(rawPath);
+    final slash = max(normalized.lastIndexOf('/'), normalized.lastIndexOf('\\'));
+    final fileName = slash >= 0 ? normalized.substring(slash + 1) : normalized;
+    final dot = fileName.lastIndexOf('.');
+    final title = (dot > 0 ? fileName.substring(0, dot) : fileName).trim();
+    final ext = (dot > 0 && dot < fileName.length - 1)
+        ? fileName.substring(dot + 1).toLowerCase()
+        : '';
+    var parentFolder = '';
+    if (slash > 0) {
+      final parentPath = normalized.substring(0, slash);
+      final parentSlash = max(
+        parentPath.lastIndexOf('/'),
+        parentPath.lastIndexOf('\\'),
+      );
+      parentFolder = parentSlash >= 0
+          ? parentPath.substring(parentSlash + 1)
+          : parentPath;
+    }
+    return Track(
+      id: '$localTrackIdPrefix$normalized',
+      title: title.isNotEmpty ? title : normalized,
+      artist: 'Local File',
+      album: parentFolder,
+      suffix: ext,
+      duration: 0,
+    );
+  }
+
+  /// External direct stream URLs registered for live streams such as
+  /// Internet Radio stations (`radio:<stationId>`).
+  final Map<String, String> _externalStreamUrlByTrackId = {};
+
+  /// Standalone local audio file paths registered for `local:<path>` tracks.
+  final Map<String, String> _localFilePathByTrackId = {};
+
+  String? _resolveStandaloneLocalPath(Track track) {
+    if (!isLocalFileTrackId(track.id)) return null;
+    final registered = _localFilePathByTrackId[track.id];
+    if (registered != null && registered.isNotEmpty) return registered;
+    final derived = track.id.substring(localTrackIdPrefix.length).trim();
+    return derived.isNotEmpty ? derived : null;
+  }
+
   /// Resolves an external (non-saved-server) stream URL for [track], preferring
-  /// active Temporary Guest Listen-Along session streams before public share links.
+  /// active Temporary Guest Listen-Along session streams, then registered
+  /// direct streams (e.g. Internet Radio), then public share links.
   String? _resolveExternalStreamUrl(Track track) {
     final guestState = _sharedSession?.state;
     if (guestState != null && guestState.isGuestSession) {
       final guestUri = guestState.guestStreamUriForTrack(track.id);
       if (guestUri != null) return guestUri.toString();
     }
+    final registered = _externalStreamUrlByTrackId[track.id];
+    if (registered != null && registered.isNotEmpty) return registered;
     return _getPublicStreamUrl?.call(track);
   }
   bool get _canControlSharedPlayback =>
@@ -607,29 +820,7 @@ class PlaybackController {
           : '';
       if (nextStarred == t.starred) return t;
       changed = true;
-      return Track(
-        id: t.id,
-        title: t.title,
-        artist: t.artist,
-        artistId: t.artistId,
-        artists: t.artists,
-        displayArtist: t.displayArtist,
-        album: t.album,
-        albumId: t.albumId,
-        coverArt: t.coverArt,
-        duration: t.duration,
-        track: t.track,
-        discNumber: t.discNumber,
-        year: t.year,
-        genre: t.genre,
-        bitRate: t.bitRate,
-        suffix: t.suffix,
-        size: t.size,
-        playCount: t.playCount,
-        starred: nextStarred,
-        moods: t.moods,
-        replayGain: t.replayGain,
-      );
+      return t.copyWith(starred: nextStarred);
     }
 
     final nextItems = [
@@ -644,6 +835,40 @@ class PlaybackController {
     if (_player is MobileAudioPlayerService) {
       _player.updateTrackStarred(trackId, starred);
     }
+    _emit(
+      _state.copyWith(
+        queue: _state.queue.copyWith(
+          items: List<QueueItem>.unmodifiable(nextItems),
+          originalItems: List<QueueItem>.unmodifiable(nextOriginal),
+        ),
+      ),
+    );
+  }
+
+  /// Updates the `userRating` (0..5) of any matching track in the active queue.
+  void updateTrackRating(String trackId, int rating) {
+    if (_disposed || trackId.isEmpty) return;
+    final clamped = rating.clamp(0, 5);
+    final nextRating = clamped > 0 ? clamped : null;
+    var changed = false;
+    Track updateTrack(Track t) {
+      if (t.id != trackId) return t;
+      if (t.userRating == nextRating) return t;
+      changed = true;
+      return nextRating == null
+          ? t.copyWith(clearUserRating: true)
+          : t.copyWith(userRating: nextRating);
+    }
+
+    final nextItems = [
+      for (final item in _state.queue.items)
+        QueueItem(uid: item.uid, track: updateTrack(item.track)),
+    ];
+    final nextOriginal = [
+      for (final item in _state.queue.originalItems)
+        QueueItem(uid: item.uid, track: updateTrack(item.track)),
+    ];
+    if (!changed) return;
     _emit(
       _state.copyWith(
         queue: _state.queue.copyWith(
@@ -692,25 +917,105 @@ class PlaybackController {
         _ => RepeatMode.off,
       };
 
+  void _syncProtectedAudioCacheKeys() {
+    final setter = _setProtectedAudioCacheKeys;
+    if (setter == null || _disposed) return;
+    final keys = <String>{};
+    final queue = _state.queue;
+    final currentItem = queue.currentItem;
+    final server = _getServer();
+
+    void addForItem(QueueItem item) {
+      final recorded = _audioCacheKeyByUid[item.uid];
+      if (recorded != null && recorded.isNotEmpty) {
+        keys.add(recorded);
+      }
+      if (server != null) {
+        final quality =
+            _resolvedQualityByUid[item.uid] ??
+            resolveEffectiveQuality(
+              _getQualityPreset(),
+              item.track,
+              mobilePreset: _getMobileQualityPreset(),
+              serverProfile: _getServerTranscodeProfile?.call(),
+              mobileServerProfile: _getMobileServerTranscodeProfile?.call(),
+              adaptiveQuality: _getAdaptiveQuality(),
+              network: _getNetworkCondition(),
+            );
+        if (quality.source == PlaybackSource.stream) {
+          final reqFormat = (quality.requestFormat ?? '').isNotEmpty
+              ? quality.requestFormat!
+              : 'raw';
+          final reqBitrate = quality.requestMaxBitRate ?? 0;
+          keys.add(
+            AudioStreamCache.computeCacheKey(
+              serverId: server.id,
+              trackId: item.track.id,
+              format: reqFormat,
+              maxBitRate: reqBitrate,
+            ),
+          );
+        }
+      }
+    }
+
+    if (currentItem != null) {
+      addForItem(currentItem);
+      final idx = queue.currentIndex;
+      final total = queue.items.length;
+      if (idx >= 0 && total > 1) {
+        final nextIdx = idx + 1 < total
+            ? idx + 1
+            : (queue.repeatMode == RepeatMode.all ? 0 : -1);
+        if (nextIdx >= 0 && nextIdx != idx) {
+          final nextItem = queue.items[nextIdx];
+          if (_audioCacheKeyByUid.containsKey(nextItem.uid) ||
+              _preResolvedNextUids.contains(nextItem.uid)) {
+            addForItem(nextItem);
+          }
+        }
+      }
+    }
+
+    if (setEquals(_lastProtectedAudioCacheKeys, keys)) return;
+    _lastProtectedAudioCacheKeys = keys;
+    setter(keys);
+  }
+
   void _emit(PlaybackState next) {
     if (_disposed) return;
     final prevTrackId = _state.currentTrack?.id;
+    final prevItemUid = _state.queue.currentItem?.uid;
     final prevStarred = _state.currentTrack?.starred.isNotEmpty ?? false;
     final prevShuffled = _state.queue.shuffled;
-    _state = next;
     final nextTrackId = next.currentTrack?.id;
-    final nextStarred = next.currentTrack?.starred.isNotEmpty ?? false;
-    final nextShuffled = next.queue.shuffled;
+    final nextItemUid = next.queue.currentItem?.uid;
+    final trackChanged =
+        (prevItemUid != null && nextItemUid != prevItemUid) ||
+        (prevTrackId != null && nextTrackId != prevTrackId);
+    final effectiveNext =
+        (trackChanged && (next.abLoopStart != null || next.abLoopEnd != null))
+            ? next.copyWith(clearAbLoopStart: true, clearAbLoopEnd: true)
+            : next;
+    if (trackChanged) {
+      _lastAbLoopSeekAt = null;
+    }
+    _state = effectiveNext;
+    final nextStarred = effectiveNext.currentTrack?.starred.isNotEmpty ?? false;
+    final nextShuffled = effectiveNext.queue.shuffled;
     if (nextTrackId != prevTrackId || nextStarred != prevStarred) {
       _player.setCurrentTrackStarred(nextStarred);
+    }
+    if (nextItemUid != prevItemUid || nextTrackId != prevTrackId) {
+      _syncProtectedAudioCacheKeys();
     }
     if (nextShuffled != prevShuffled) {
       _player.setShuffleModeEnabled(nextShuffled);
     }
     if (!_stateCtrl.isClosed) {
-      _stateCtrl.add(next);
+      _stateCtrl.add(effectiveNext);
     }
-    _onStateChanged?.call(next);
+    _onStateChanged?.call(effectiveNext);
   }
 
   void _bindStreams() {
@@ -961,6 +1266,7 @@ class PlaybackController {
           }
         }
         _emit(_state.copyWith(position: pos));
+        _maybeTriggerAbLoop(pos);
         _updateCrossfadeForPosition(pos);
         _handleProgressTick(playing: _state.playing, position: pos);
         final inSyncedSession =
@@ -1580,6 +1886,48 @@ class PlaybackController {
   Future<void> playTrack(Track track, {bool autoPlay = true}) =>
       playTracks([track], autoPlay: autoPlay);
 
+  /// Plays a live [InternetRadioStation] directly from its [station.streamUrl]
+  /// without triggering Subsonic ReplayGain, scrobbling, or server queue sync.
+  Future<void> playInternetRadioStation(
+    InternetRadioStation station, {
+    bool autoPlay = true,
+  }) async {
+    final streamUrl = station.streamUrl.trim();
+    if (streamUrl.isEmpty) return;
+    final trackId = 'radio:${station.id.isNotEmpty ? station.id : streamUrl}';
+    _externalStreamUrlByTrackId[trackId] = streamUrl;
+    final stationTrack = Track(
+      id: trackId,
+      title: station.name.trim().isNotEmpty ? station.name.trim() : streamUrl,
+      artist: 'Internet Radio',
+      album: station.homePageUrl.trim(),
+      coverArt: station.coverArt.trim(),
+      duration: 0,
+    );
+    await playTrack(stationTrack, autoPlay: autoPlay);
+  }
+
+  /// Plays one or more standalone local audio files directly from disk without
+  /// requiring an active server, skipping Subsonic scrobbling and server queue
+  /// sync cleanly.
+  Future<void> playLocalFiles(
+    List<String> filePaths, {
+    int startIndex = 0,
+    bool autoPlay = true,
+  }) async {
+    final tracks = <Track>[];
+    for (final raw in filePaths) {
+      final normalized = normalizeLocalFilePath(raw);
+      if (normalized.isEmpty) continue;
+      final track = buildLocalFileTrack(normalized);
+      _localFilePathByTrackId[track.id] = normalized;
+      tracks.add(track);
+    }
+    if (tracks.isEmpty) return;
+    final safeStart = startIndex.clamp(0, tracks.length - 1);
+    await playTracks(tracks, startIndex: safeStart, autoPlay: autoPlay);
+  }
+
   /// Handles an external media-session Play command (e.g. Android Auto plug-in
   /// auto-resume or Bluetooth headset play), restoring the saved queue first if
   /// none is currently loaded.
@@ -1729,6 +2077,7 @@ class PlaybackController {
     }
     await _player.pause();
     _stopCrossfadeRampTimer();
+    _cancelDualDeckCrossfade();
     if (_inSharedSession && !_applyingSharedSession) {
       unawaited(_sharedSession!.sendCommand('pause'));
     }
@@ -3385,8 +3734,10 @@ class PlaybackController {
       await _runSuppressedIndexSync(
         () => _player.replaceSourceAt(idx, localSrc),
       );
+      _syncProtectedAudioCacheKeys();
     } catch (_) {
       _cachedAudioUids.remove(item.uid);
+      _audioCacheKeyByUid.remove(item.uid);
     }
   }
 
@@ -3683,7 +4034,10 @@ class PlaybackController {
           true);
 
   Future<void> _sendScrobble(String trackId, {required bool submission}) async {
-    if (trackId.isEmpty || ScrobbleTracker.isFederatedTrackId(trackId)) {
+    if (trackId.isEmpty ||
+        isLocalFileTrackId(trackId) ||
+        trackId.startsWith('radio:') ||
+        ScrobbleTracker.isFederatedTrackId(trackId)) {
       return;
     }
     final timestampMs = DateTime.now().millisecondsSinceEpoch;
@@ -3918,6 +4272,8 @@ class PlaybackController {
     if (_replayGainCache.containsKey(track.id)) return false;
     if (_replayGainCheckedIds.contains(track.id)) return false;
     if (track.id.startsWith('fed:') ||
+        isLocalFileTrackId(track.id) ||
+        track.id.startsWith('radio:') ||
         (_resolveExternalStreamUrl(track) ?? '').isNotEmpty) {
       return false;
     }
@@ -4334,6 +4690,25 @@ class PlaybackController {
         );
       }
     }
+    final standaloneLocalPath = _resolveStandaloneLocalPath(item.track);
+    if (standaloneLocalPath != null && standaloneLocalPath.isNotEmpty) {
+      final quality = resolveEffectiveQuality(
+        AudioQualityPreset.max,
+        item.track,
+        isDownloaded: true,
+      );
+      _resolvedQualityByUid[item.uid] = quality;
+      _cachedAudioUids.remove(item.uid);
+      return PlaybackTrackSource(
+        uid: item.uid,
+        track: item.track,
+        uri: standaloneLocalPath.startsWith('content://')
+            ? standaloneLocalPath
+            : Uri.file(standaloneLocalPath).toString(),
+        quality: quality,
+        localPath: standaloneLocalPath,
+      );
+    }
     final localPath = _getLocalAudioPath?.call(item.track.id);
     if (localPath != null && localPath.isNotEmpty) {
       final quality = resolveEffectiveQuality(
@@ -4408,6 +4783,15 @@ class PlaybackController {
       if (cachedPath != null && cachedPath.isNotEmpty) {
         _resolvedQualityByUid[item.uid] = quality;
         _cachedAudioUids.add(item.uid);
+        _audioCacheKeyByUid[item.uid] = AudioStreamCache.computeCacheKey(
+          serverId: server.id,
+          trackId: item.track.id,
+          format: reqFormat,
+          maxBitRate: reqBitrate,
+        );
+        if (item.uid == _state.queue.currentItem?.uid) {
+          _syncProtectedAudioCacheKeys();
+        }
         return PlaybackTrackSource(
           uid: item.uid,
           track: item.track,
@@ -4419,6 +4803,7 @@ class PlaybackController {
       }
     }
     _cachedAudioUids.remove(item.uid);
+    _audioCacheKeyByUid.remove(item.uid);
     final isTranscoded =
         (quality.requestFormat ?? '').isNotEmpty && quality.requestFormat != 'raw';
     final canOffset =
@@ -4445,6 +4830,7 @@ class PlaybackController {
       uri: uri.toString(),
       quality: quality,
       startOffset: Duration(seconds: effectiveOffsetSec ?? 0),
+      headers: server.customHeaders,
     );
   }
 
@@ -5150,7 +5536,10 @@ class PlaybackController {
     }
     if (_isGuestSharedSession ||
         _state.queue.items.any(
-          (item) => (_resolveExternalStreamUrl(item.track) ?? '').isNotEmpty,
+          (item) =>
+              isLocalFileTrackId(item.track.id) ||
+              item.track.id.startsWith('radio:') ||
+              (_resolveExternalStreamUrl(item.track) ?? '').isNotEmpty,
         )) {
       return false;
     }
@@ -5314,6 +5703,7 @@ class PlaybackController {
       _crossfadeEngine.isEnabled &&
       !_isCasting &&
       !_isRemoteSessionControlling &&
+      !_state.isAbLoopActive &&
       _state.queue.repeatMode != RepeatMode.one &&
       _state.sleepTimerMode != SleepTimerMode.endOfTrack;
 
@@ -6839,6 +7229,9 @@ class PlaybackController {
     _queueSyncTimer?.cancel();
     _periodicSyncTimer?.cancel();
     _cancelAudioPrefetch();
+    _audioCacheKeyByUid.clear();
+    _lastProtectedAudioCacheKeys = const <String>{};
+    _setProtectedAudioCacheKeys?.call(const <String>{});
     _prefetchedLyricsTrackIds.clear();
     _cancelStallWatchdog();
     for (final s in _subs) {

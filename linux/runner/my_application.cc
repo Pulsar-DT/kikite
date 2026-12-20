@@ -89,7 +89,12 @@ struct _MyApplication {
   gint saved_mini_width;
   gint saved_mini_height;
   gboolean minimize_to_tray;
+  gboolean suppress_native_tray_icon;
   gboolean quitting;
+  gchar* tray_now_playing;
+  gboolean tray_has_track;
+  gboolean tray_playing;
+  gboolean tray_is_starred;
 #pragma GCC diagnostic push
 #pragma GCC diagnostic ignored "-Wdeprecated-declarations"
   GtkStatusIcon* tray_icon;
@@ -281,18 +286,31 @@ static void destroy_tray_icon(MyApplication* self) {
 #pragma GCC diagnostic pop
 }
 
-static void toggle_window_visibility(MyApplication* self) {
-  if (self->main_window == nullptr) {
+static void emit_visibility_changed(MyApplication* self, gboolean visible) {
+  if (self->window_channel == nullptr) {
     return;
+  }
+  g_autoptr(FlValue) arg = fl_value_new_bool(visible);
+  fl_method_channel_invoke_method(self->window_channel, "onVisibilityChanged",
+                                  arg, nullptr, nullptr, nullptr);
+}
+
+static gboolean toggle_window_visibility(MyApplication* self) {
+  if (self->main_window == nullptr) {
+    return FALSE;
   }
   if (gtk_widget_get_visible(GTK_WIDGET(self->main_window))) {
     gtk_widget_hide(GTK_WIDGET(self->main_window));
+    emit_visibility_changed(self, FALSE);
+    return FALSE;
   } else {
     gtk_widget_show(GTK_WIDGET(self->main_window));
     gtk_window_present(self->main_window);
     if (self->view != nullptr) {
       gtk_widget_queue_draw(GTK_WIDGET(self->view));
     }
+    emit_visibility_changed(self, TRUE);
+    return TRUE;
   }
 }
 
@@ -313,8 +331,17 @@ static void tray_menu_play_pause_cb(GtkMenuItem* item, gpointer user_data) {
   invoke_tray_command(MY_APPLICATION(user_data), "playPause");
 }
 
+static void tray_menu_previous_cb(GtkMenuItem* item, gpointer user_data) {
+  invoke_tray_command(MY_APPLICATION(user_data), "previous");
+}
+
 static void tray_menu_next_cb(GtkMenuItem* item, gpointer user_data) {
   invoke_tray_command(MY_APPLICATION(user_data), "next");
+}
+
+static void tray_menu_toggle_favorite_cb(GtkMenuItem* item,
+                                         gpointer user_data) {
+  invoke_tray_command(MY_APPLICATION(user_data), "toggleFavorite");
 }
 
 static void tray_menu_quit_cb(GtkMenuItem* item, gpointer user_data) {
@@ -342,6 +369,45 @@ static void tray_icon_popup_menu_cb(GtkStatusIcon* status_icon,
   MyApplication* self = MY_APPLICATION(user_data);
   GtkWidget* menu = gtk_menu_new();
 
+  const gchar* now_playing =
+      (self->tray_now_playing != nullptr && self->tray_now_playing[0] != '\0')
+          ? self->tray_now_playing
+          : "Not Playing";
+  GtkWidget* now_playing_item = gtk_menu_item_new_with_label(now_playing);
+  gtk_widget_set_sensitive(now_playing_item, FALSE);
+  gtk_menu_shell_append(GTK_MENU_SHELL(menu), now_playing_item);
+
+  gtk_menu_shell_append(GTK_MENU_SHELL(menu), gtk_separator_menu_item_new());
+
+  const gchar* play_label =
+      self->tray_has_track ? (self->tray_playing ? "Pause" : "Play")
+                           : "Play / Pause";
+  GtkWidget* play_pause_item = gtk_menu_item_new_with_label(play_label);
+  gtk_widget_set_sensitive(play_pause_item, self->tray_has_track);
+  g_signal_connect(play_pause_item, "activate",
+                   G_CALLBACK(tray_menu_play_pause_cb), self);
+  gtk_menu_shell_append(GTK_MENU_SHELL(menu), play_pause_item);
+
+  GtkWidget* prev_item = gtk_menu_item_new_with_label("Previous Track");
+  gtk_widget_set_sensitive(prev_item, self->tray_has_track);
+  g_signal_connect(prev_item, "activate", G_CALLBACK(tray_menu_previous_cb),
+                   self);
+  gtk_menu_shell_append(GTK_MENU_SHELL(menu), prev_item);
+
+  GtkWidget* next_item = gtk_menu_item_new_with_label("Next Track");
+  gtk_widget_set_sensitive(next_item, self->tray_has_track);
+  g_signal_connect(next_item, "activate", G_CALLBACK(tray_menu_next_cb), self);
+  gtk_menu_shell_append(GTK_MENU_SHELL(menu), next_item);
+
+  GtkWidget* fav_item = gtk_menu_item_new_with_label(
+      self->tray_is_starred ? "Remove from Favorites" : "Add to Favorites");
+  gtk_widget_set_sensitive(fav_item, self->tray_has_track);
+  g_signal_connect(fav_item, "activate",
+                   G_CALLBACK(tray_menu_toggle_favorite_cb), self);
+  gtk_menu_shell_append(GTK_MENU_SHELL(menu), fav_item);
+
+  gtk_menu_shell_append(GTK_MENU_SHELL(menu), gtk_separator_menu_item_new());
+
   const gboolean visible =
       self->main_window != nullptr &&
       gtk_widget_get_visible(GTK_WIDGET(self->main_window));
@@ -350,17 +416,6 @@ static void tray_icon_popup_menu_cb(GtkStatusIcon* status_icon,
   g_signal_connect(toggle_item, "activate", G_CALLBACK(tray_menu_toggle_cb),
                    self);
   gtk_menu_shell_append(GTK_MENU_SHELL(menu), toggle_item);
-
-  gtk_menu_shell_append(GTK_MENU_SHELL(menu), gtk_separator_menu_item_new());
-
-  GtkWidget* play_pause_item = gtk_menu_item_new_with_label("Play / Pause");
-  g_signal_connect(play_pause_item, "activate",
-                   G_CALLBACK(tray_menu_play_pause_cb), self);
-  gtk_menu_shell_append(GTK_MENU_SHELL(menu), play_pause_item);
-
-  GtkWidget* next_item = gtk_menu_item_new_with_label("Next Track");
-  g_signal_connect(next_item, "activate", G_CALLBACK(tray_menu_next_cb), self);
-  gtk_menu_shell_append(GTK_MENU_SHELL(menu), next_item);
 
   gtk_menu_shell_append(GTK_MENU_SHELL(menu), gtk_separator_menu_item_new());
 
@@ -417,6 +472,7 @@ static gboolean window_delete_event_cb(GtkWidget* widget,
   MyApplication* self = MY_APPLICATION(user_data);
   if (self->minimize_to_tray && !self->quitting) {
     gtk_widget_hide(widget);
+    emit_visibility_changed(self, FALSE);
     return TRUE;
   }
   return FALSE;
@@ -561,6 +617,7 @@ static void window_method_call_cb(FlMethodChannel* channel,
     if (self->view != nullptr) {
       gtk_widget_queue_draw(GTK_WIDGET(self->view));
     }
+    emit_visibility_changed(self, TRUE);
     response = FL_METHOD_RESPONSE(
         fl_method_success_response_new(fl_value_new_bool(TRUE)));
   } else if (strcmp(method, "minimize") == 0) {
@@ -658,13 +715,76 @@ static void window_method_call_cb(FlMethodChannel* channel,
     }
     self->minimize_to_tray = enabled;
     if (enabled) {
-      ensure_tray_icon(self);
+      if (!self->suppress_native_tray_icon) {
+        ensure_tray_icon(self);
+      }
     } else {
       destroy_tray_icon(self);
       if (!gtk_widget_get_visible(GTK_WIDGET(self->main_window))) {
         gtk_widget_show(GTK_WIDGET(self->main_window));
         gtk_window_present(self->main_window);
+        emit_visibility_changed(self, TRUE);
       }
+    }
+    response = FL_METHOD_RESPONSE(
+        fl_method_success_response_new(fl_value_new_bool(TRUE)));
+  } else if (strcmp(method, "setNativeTrayIconSuppressed") == 0) {
+    gboolean suppressed = FALSE;
+    FlValue* args = fl_method_call_get_args(method_call);
+    if (args != nullptr && fl_value_get_type(args) == FL_VALUE_TYPE_BOOL) {
+      suppressed = fl_value_get_bool(args);
+    }
+    self->suppress_native_tray_icon = suppressed;
+    if (suppressed) {
+      destroy_tray_icon(self);
+    } else if (self->minimize_to_tray) {
+      ensure_tray_icon(self);
+    }
+    response = FL_METHOD_RESPONSE(
+        fl_method_success_response_new(fl_value_new_bool(TRUE)));
+  } else if (strcmp(method, "toggleVisibility") == 0) {
+    gboolean visible = toggle_window_visibility(self);
+    response = FL_METHOD_RESPONSE(
+        fl_method_success_response_new(fl_value_new_bool(visible)));
+  } else if (strcmp(method, "isVisible") == 0) {
+    gboolean visible = gtk_widget_get_visible(GTK_WIDGET(self->main_window));
+    response = FL_METHOD_RESPONSE(
+        fl_method_success_response_new(fl_value_new_bool(visible)));
+  } else if (strcmp(method, "updateTrayState") == 0) {
+    FlValue* args = fl_method_call_get_args(method_call);
+    if (args != nullptr && fl_value_get_type(args) == FL_VALUE_TYPE_MAP) {
+      FlValue* np_val = fl_value_lookup_string(args, "nowPlaying");
+      if (np_val != nullptr &&
+          fl_value_get_type(np_val) == FL_VALUE_TYPE_STRING) {
+        g_clear_pointer(&self->tray_now_playing, g_free);
+        self->tray_now_playing = g_strdup(fl_value_get_string(np_val));
+      }
+      FlValue* has_val = fl_value_lookup_string(args, "hasTrack");
+      if (has_val != nullptr &&
+          fl_value_get_type(has_val) == FL_VALUE_TYPE_BOOL) {
+        self->tray_has_track = fl_value_get_bool(has_val);
+      }
+      FlValue* playing_val = fl_value_lookup_string(args, "playing");
+      if (playing_val != nullptr &&
+          fl_value_get_type(playing_val) == FL_VALUE_TYPE_BOOL) {
+        self->tray_playing = fl_value_get_bool(playing_val);
+      }
+      FlValue* starred_val = fl_value_lookup_string(args, "isStarred");
+      if (starred_val != nullptr &&
+          fl_value_get_type(starred_val) == FL_VALUE_TYPE_BOOL) {
+        self->tray_is_starred = fl_value_get_bool(starred_val);
+      }
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wdeprecated-declarations"
+      if (self->tray_icon != nullptr) {
+        const gchar* tip =
+            (self->tray_has_track && self->tray_now_playing != nullptr &&
+             self->tray_now_playing[0] != '\0')
+                ? self->tray_now_playing
+                : "Kikite";
+        gtk_status_icon_set_tooltip_text(self->tray_icon, tip);
+      }
+#pragma GCC diagnostic pop
     }
     response = FL_METHOD_RESPONSE(
         fl_method_success_response_new(fl_value_new_bool(TRUE)));
@@ -708,6 +828,7 @@ static void my_application_activate(GApplication* application) {
     if (self->view != nullptr) {
       gtk_widget_queue_draw(GTK_WIDGET(self->view));
     }
+    emit_visibility_changed(self, TRUE);
     return;
   }
 
@@ -869,6 +990,7 @@ static void my_application_shutdown(GApplication* application) {
 static void my_application_dispose(GObject* object) {
   MyApplication* self = MY_APPLICATION(object);
   destroy_tray_icon(self);
+  g_clear_pointer(&self->tray_now_playing, g_free);
   g_clear_object(&self->capture_press_gesture);
   g_clear_object(&self->capture_motion_controller);
   self->active_resize_cursor = nullptr;

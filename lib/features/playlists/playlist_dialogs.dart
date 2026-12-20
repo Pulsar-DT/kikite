@@ -36,6 +36,361 @@ void invalidatePlaylistCaches(WidgetRef ref, {String? playlistId}) {
   }
 }
 
+/// Sort fields supported by playlist maintenance "Sort & Save Order".
+enum PlaylistSortField {
+  title('Title'),
+  artist('Artist'),
+  album('Album'),
+  year('Year'),
+  rating('Rating'),
+  duration('Duration');
+
+  const PlaylistSortField(this.label);
+  final String label;
+}
+
+/// Returns the indices of duplicate track IDs in [entries], preserving the first occurrence.
+List<int> findDuplicatePlaylistIndices(List<Track> entries) {
+  final seen = <String>{};
+  final duplicates = <int>[];
+  for (var i = 0; i < entries.length; i++) {
+    final id = entries[i].id;
+    if (id.isEmpty) continue;
+    if (!seen.add(id)) {
+      duplicates.add(i);
+    }
+  }
+  return duplicates;
+}
+
+/// Partitions [incomingIds] against [existingIds] to detect duplicate additions.
+({List<String> uniqueNewIds, int duplicateCount}) partitionDuplicateSongIds(
+  Iterable<String> existingIds,
+  List<String> incomingIds,
+) {
+  final existingSet = existingIds.toSet();
+  final unique = <String>[];
+  var duplicates = 0;
+  for (final id in incomingIds) {
+    if (existingSet.contains(id)) {
+      duplicates++;
+    } else {
+      unique.add(id);
+    }
+  }
+  return (uniqueNewIds: unique, duplicateCount: duplicates);
+}
+
+/// Returns a new list of [entries] sorted by [field] in ascending or descending order.
+List<Track> sortPlaylistTracks(
+  List<Track> entries,
+  PlaylistSortField field, {
+  required bool ascending,
+}) {
+  final sorted = List<Track>.from(entries);
+  int compareStrings(String a, String b) =>
+      a.toLowerCase().compareTo(b.toLowerCase());
+  sorted.sort((a, b) {
+    final cmp = switch (field) {
+      PlaylistSortField.title => compareStrings(a.title, b.title),
+      PlaylistSortField.artist => () {
+        final c1 = compareStrings(a.formattedArtist, b.formattedArtist);
+        if (c1 != 0) return c1;
+        return compareStrings(a.title, b.title);
+      }(),
+      PlaylistSortField.album => () {
+        final c1 = compareStrings(a.album, b.album);
+        if (c1 != 0) return c1;
+        final c2 = a.discNumber.compareTo(b.discNumber);
+        if (c2 != 0) return c2;
+        final c3 = a.track.compareTo(b.track);
+        if (c3 != 0) return c3;
+        return compareStrings(a.title, b.title);
+      }(),
+      PlaylistSortField.year => () {
+        final c1 = a.year.compareTo(b.year);
+        if (c1 != 0) return c1;
+        return compareStrings(a.title, b.title);
+      }(),
+      PlaylistSortField.rating => () {
+        final c1 = (a.userRating ?? 0).compareTo(b.userRating ?? 0);
+        if (c1 != 0) return c1;
+        return compareStrings(a.title, b.title);
+      }(),
+      PlaylistSortField.duration => () {
+        final c1 = a.duration.compareTo(b.duration);
+        if (c1 != 0) return c1;
+        return compareStrings(a.title, b.title);
+      }(),
+    };
+    return ascending ? cmp : -cmp;
+  });
+  return sorted;
+}
+
+enum _DuplicateAction { addAnyway, skipDuplicates, cancel }
+
+Future<_DuplicateAction> _showDuplicateTracksDialog(
+  BuildContext context, {
+  required String playlistName,
+  required int duplicateCount,
+  required int totalIncoming,
+  required bool hasUniqueRemaining,
+}) async {
+  final c = context.colors;
+  final message = duplicateCount == totalIncoming
+      ? (duplicateCount == 1
+            ? 'This track is already in "$playlistName".'
+            : 'All $duplicateCount tracks are already in "$playlistName".')
+      : '$duplicateCount of $totalIncoming tracks are already in "$playlistName".';
+  final choice = await showDialog<_DuplicateAction>(
+    context: context,
+    builder: (dlgCtx) => AlertDialog(
+      backgroundColor: c.elevated,
+      title: const Text('Duplicate tracks'),
+      content: Text(message),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.of(dlgCtx).pop(_DuplicateAction.cancel),
+          child: const Text('Cancel'),
+        ),
+        if (hasUniqueRemaining)
+          OutlinedButton(
+            onPressed: () =>
+                Navigator.of(dlgCtx).pop(_DuplicateAction.skipDuplicates),
+            child: const Text('Skip Duplicates'),
+          ),
+        FilledButton(
+          onPressed: () => Navigator.of(dlgCtx).pop(_DuplicateAction.addAnyway),
+          child: const Text('Add Anyway'),
+        ),
+      ],
+    ),
+  );
+  return choice ?? _DuplicateAction.cancel;
+}
+
+/// Removes duplicate tracks from [playlist], preserving the first occurrence.
+Future<bool> removePlaylistDuplicatesAction(
+  BuildContext context,
+  WidgetRef ref,
+  Playlist playlist,
+  List<Track> entries,
+) async {
+  final duplicateIndexes = findDuplicatePlaylistIndices(entries);
+  if (duplicateIndexes.isEmpty) {
+    if (context.mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('No duplicate tracks found')),
+      );
+    }
+    return false;
+  }
+  final client = ref.read(subsonicClientProvider);
+  if (client == null) return false;
+  try {
+    final sortedDesc = List<int>.from(duplicateIndexes)
+      ..sort((a, b) => b.compareTo(a));
+    await client.updatePlaylist(
+      playlistId: playlist.id,
+      songIndexesToRemove: sortedDesc,
+    );
+    if (!context.mounted) return true;
+    invalidatePlaylistCaches(ref, playlistId: playlist.id);
+    final n = duplicateIndexes.length;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(
+          'Removed $n duplicate ${n == 1 ? 'track' : 'tracks'} from "${playlist.name}"',
+        ),
+      ),
+    );
+    return true;
+  } on SubsonicException catch (e) {
+    if (context.mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Failed to remove duplicates: ${e.message}')),
+      );
+    }
+    return false;
+  }
+}
+
+/// Prompts for a sort field/direction and saves the reordered track list to the server.
+Future<bool> showSortPlaylistDialog(
+  BuildContext context,
+  WidgetRef ref,
+  Playlist playlist,
+  List<Track> entries,
+) async {
+  if (entries.length < 2) {
+    if (context.mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Need at least 2 tracks to sort')),
+      );
+    }
+    return false;
+  }
+  final picked = await showDialog<({PlaylistSortField field, bool ascending})>(
+    context: context,
+    builder: (_) => const _SortPlaylistDialog(),
+  );
+  if (picked == null || !context.mounted) return false;
+
+  final client = ref.read(subsonicClientProvider);
+  if (client == null) return false;
+  final sorted = sortPlaylistTracks(
+    entries,
+    picked.field,
+    ascending: picked.ascending,
+  );
+  try {
+    await client.updatePlaylist(
+      playlistId: playlist.id,
+      songIndexesToRemove: List<int>.generate(entries.length, (i) => i),
+      songIdsToAdd: [for (final t in sorted) t.id],
+    );
+    if (!context.mounted) return true;
+    invalidatePlaylistCaches(ref, playlistId: playlist.id);
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(
+          'Sorted "${playlist.name}" by ${picked.field.label} (${picked.ascending ? 'A–Z / Low–High' : 'Z–A / High–Low'})',
+        ),
+      ),
+    );
+    return true;
+  } on SubsonicException catch (e) {
+    if (context.mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Failed to sort playlist: ${e.message}')),
+      );
+    }
+    return false;
+  }
+}
+
+class _SortPlaylistDialog extends StatefulWidget {
+  const _SortPlaylistDialog();
+
+  @override
+  State<_SortPlaylistDialog> createState() => _SortPlaylistDialogState();
+}
+
+class _SortPlaylistDialogState extends State<_SortPlaylistDialog> {
+  PlaylistSortField _field = PlaylistSortField.title;
+  bool _ascending = true;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.colors;
+    return AlertDialog(
+      backgroundColor: c.elevated,
+      title: const Text('Sort & Save Order'),
+      content: SizedBox(
+        width: 340,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            DropdownButtonFormField<PlaylistSortField>(
+              initialValue: _field,
+              decoration: const InputDecoration(labelText: 'Sort by'),
+              items: [
+                for (final f in PlaylistSortField.values)
+                  DropdownMenuItem(value: f, child: Text(f.label)),
+              ],
+              onChanged: (v) {
+                if (v != null) setState(() => _field = v);
+              },
+            ),
+            const SizedBox(height: AppTokens.spaceMd),
+            Wrap(
+              spacing: 8,
+              children: [
+                ChoiceChip(
+                  label: const Text('Ascending'),
+                  selected: _ascending,
+                  onSelected: (_) => setState(() => _ascending = true),
+                ),
+                ChoiceChip(
+                  label: const Text('Descending'),
+                  selected: !_ascending,
+                  onSelected: (_) => setState(() => _ascending = false),
+                ),
+              ],
+            ),
+          ],
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.of(context).pop(),
+          child: const Text('Cancel'),
+        ),
+        FilledButton(
+          onPressed: () => Navigator.of(context).pop(
+            (field: _field, ascending: _ascending),
+          ),
+          child: const Text('Sort & Save'),
+        ),
+      ],
+    );
+  }
+}
+
+/// Clones [playlist] and all [entries] into a new server playlist.
+Future<Playlist?> showClonePlaylistDialog(
+  BuildContext context,
+  WidgetRef ref,
+  Playlist playlist,
+  List<Track> entries,
+) async {
+  final result = await showDialog<({String name, String comment, bool isPublic})>(
+    context: context,
+    builder: (_) => _PlaylistFormDialog(
+      title: 'Clone playlist',
+      confirmLabel: 'Clone',
+      initialName: '${playlist.name} (Copy)',
+      initialComment: playlist.comment,
+      initialPublic: playlist.public,
+      showDescription: true,
+      subtitle:
+          'Copies ${entries.length} ${entries.length == 1 ? 'track' : 'tracks'}',
+    ),
+  );
+  if (result == null || result.name.isEmpty || !context.mounted) return null;
+  final client = ref.read(subsonicClientProvider);
+  if (client == null) return null;
+  try {
+    final created = await client.createPlaylist(
+      name: result.name,
+      songIds: [for (final t in entries) t.id],
+    );
+    if (created != null &&
+        (result.isPublic || result.comment.trim().isNotEmpty)) {
+      await client.updatePlaylist(
+        playlistId: created.id,
+        comment: result.comment.trim().isNotEmpty ? result.comment : null,
+        isPublic: result.isPublic,
+      );
+    }
+    if (!context.mounted) return created;
+    invalidatePlaylistCaches(ref);
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(content: Text('Cloned playlist as "${result.name}"')),
+    );
+    return created;
+  } on SubsonicException catch (e) {
+    if (context.mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Failed to clone playlist: ${e.message}')),
+      );
+    }
+    return null;
+  }
+}
+
 /// Prompts for a playlist name and creates it on the active server.
 Future<Playlist?> showCreatePlaylistDialog(
   BuildContext context,
@@ -45,7 +400,7 @@ Future<Playlist?> showCreatePlaylistDialog(
   final srv = ref.read(activeServerProvider);
   if (srv == null) return null;
 
-  final result = await showDialog<({String name, String comment})>(
+  final result = await showDialog<({String name, String comment, bool isPublic})>(
     context: context,
     builder: (_) => _PlaylistFormDialog(
       title: 'New playlist',
@@ -64,6 +419,14 @@ Future<Playlist?> showCreatePlaylistDialog(
       name: result.name,
       songIds: initialSongIds,
     );
+    if (created != null &&
+        (result.isPublic || result.comment.trim().isNotEmpty)) {
+      await client.updatePlaylist(
+        playlistId: created.id,
+        comment: result.comment.trim().isNotEmpty ? result.comment : null,
+        isPublic: result.isPublic,
+      );
+    }
     if (!context.mounted) return created;
     invalidatePlaylistCaches(ref);
     ScaffoldMessenger.of(context).showSnackBar(
@@ -114,8 +477,35 @@ Future<void> showAddToPlaylistDialog(
     if (!context.mounted) return;
     final client = ref.read(subsonicClientProvider);
     if (client == null) return;
+    var idsToSend = songIds;
     try {
-      await client.updatePlaylist(playlistId: pl.id, songIdsToAdd: songIds);
+      List<Track> existingEntries = pl.entries;
+      if (existingEntries.isEmpty && pl.songCount > 0) {
+        try {
+          existingEntries = (await client.getPlaylist(pl.id)).entries;
+        } catch (_) {}
+      }
+      if (existingEntries.isNotEmpty && context.mounted) {
+        final part = partitionDuplicateSongIds(
+          existingEntries.map((t) => t.id),
+          songIds,
+        );
+        if (part.duplicateCount > 0) {
+          final action = await _showDuplicateTracksDialog(
+            context,
+            playlistName: pl.name,
+            duplicateCount: part.duplicateCount,
+            totalIncoming: songIds.length,
+            hasUniqueRemaining: part.uniqueNewIds.isNotEmpty,
+          );
+          if (!context.mounted || action == _DuplicateAction.cancel) return;
+          if (action == _DuplicateAction.skipDuplicates) {
+            idsToSend = part.uniqueNewIds;
+          }
+        }
+      }
+      if (idsToSend.isEmpty) return;
+      await client.updatePlaylist(playlistId: pl.id, songIdsToAdd: idsToSend);
       if (!context.mounted) return;
       invalidatePlaylistCaches(ref, playlistId: pl.id);
       ScaffoldMessenger.of(context).showSnackBar(
@@ -233,16 +623,18 @@ Future<void> showEditPlaylistDialog(
   WidgetRef ref,
   Playlist playlist,
 ) async {
-  final saved = await showDialog<({String name, String comment})>(
-    context: context,
-    builder: (_) => _PlaylistFormDialog(
-      title: 'Edit playlist',
-      confirmLabel: 'Save',
-      initialName: playlist.name,
-      initialComment: playlist.comment,
-      showDescription: true,
-    ),
-  );
+  final saved =
+      await showDialog<({String name, String comment, bool isPublic})>(
+        context: context,
+        builder: (_) => _PlaylistFormDialog(
+          title: 'Edit playlist',
+          confirmLabel: 'Save',
+          initialName: playlist.name,
+          initialComment: playlist.comment,
+          initialPublic: playlist.public,
+          showDescription: true,
+        ),
+      );
   if (saved == null || !context.mounted) return;
 
   try {
@@ -252,6 +644,7 @@ Future<void> showEditPlaylistDialog(
       playlistId: playlist.id,
       name: saved.name,
       comment: saved.comment,
+      isPublic: saved.isPublic,
     );
     if (!context.mounted) return;
     invalidatePlaylistCaches(ref, playlistId: playlist.id);
@@ -270,6 +663,7 @@ class _PlaylistFormDialog extends StatefulWidget {
     required this.confirmLabel,
     this.initialName = '',
     this.initialComment = '',
+    this.initialPublic = false,
     this.showDescription = false,
     this.subtitle,
   });
@@ -278,6 +672,7 @@ class _PlaylistFormDialog extends StatefulWidget {
   final String confirmLabel;
   final String initialName;
   final String initialComment;
+  final bool initialPublic;
   final bool showDescription;
   final String? subtitle;
 
@@ -292,6 +687,7 @@ class _PlaylistFormDialogState extends State<_PlaylistFormDialog> {
   late final TextEditingController _commentCtrl = TextEditingController(
     text: widget.initialComment,
   );
+  late bool _isPublic = widget.initialPublic;
 
   @override
   void dispose() {
@@ -303,7 +699,11 @@ class _PlaylistFormDialogState extends State<_PlaylistFormDialog> {
   void _submit() {
     final name = _nameCtrl.text.trim();
     if (name.isEmpty) return;
-    Navigator.of(context).pop((name: name, comment: _commentCtrl.text));
+    Navigator.of(context).pop((
+      name: name,
+      comment: _commentCtrl.text,
+      isPublic: _isPublic,
+    ));
   }
 
   @override
@@ -340,6 +740,19 @@ class _PlaylistFormDialogState extends State<_PlaylistFormDialog> {
                 ),
               ),
             ],
+            const SizedBox(height: AppTokens.spaceSm),
+            SwitchListTile.adaptive(
+              contentPadding: EdgeInsets.zero,
+              title: const Text('Public playlist'),
+              subtitle: Text(
+                _isPublic
+                    ? 'Visible to other users on this server'
+                    : 'Only visible to you',
+                style: TextStyle(color: c.dim, fontSize: 12),
+              ),
+              value: _isPublic,
+              onChanged: (v) => setState(() => _isPublic = v),
+            ),
             if (widget.subtitle != null) ...[
               const SizedBox(height: 8),
               Text(
@@ -551,9 +964,24 @@ class _AddTracksToPlaylistSheetState
     if (_selectedIds.isEmpty || _submitting) return;
     final client = ref.read(subsonicClientProvider);
     if (client == null) return;
+    var ids = _selectedIds.toList(growable: false);
+    final part = partitionDuplicateSongIds(_existingIds, ids);
+    if (part.duplicateCount > 0 && mounted) {
+      final action = await _showDuplicateTracksDialog(
+        context,
+        playlistName: widget.playlist.name,
+        duplicateCount: part.duplicateCount,
+        totalIncoming: ids.length,
+        hasUniqueRemaining: part.uniqueNewIds.isNotEmpty,
+      );
+      if (!mounted || action == _DuplicateAction.cancel) return;
+      if (action == _DuplicateAction.skipDuplicates) {
+        ids = part.uniqueNewIds;
+      }
+    }
+    if (ids.isEmpty) return;
     setState(() => _submitting = true);
     try {
-      final ids = _selectedIds.toList(growable: false);
       await client.updatePlaylist(
         playlistId: widget.playlist.id,
         songIdsToAdd: ids,

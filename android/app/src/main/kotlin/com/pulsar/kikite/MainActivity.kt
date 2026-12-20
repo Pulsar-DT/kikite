@@ -9,6 +9,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.res.Configuration
+import android.media.MediaRouter2
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -40,6 +41,7 @@ class MainActivity : AudioServiceActivity() {
     private val androidLifecycleChannel = "com.pulsar.kikite/android_lifecycle"
     private val mediaWidgetChannel = "com.pulsar.kikite/media_widget"
     private val platformModeChannel = "com.pulsar.kikite/platform_mode"
+    private val outputSwitcherChannel = "kikite/output_switcher"
     private val permissionsPrefsName = "kikite_permissions"
     private val prefPostNotificationsRequested = "post_notifications_requested"
     private val reqNearbyWifiDevices = 4102
@@ -326,6 +328,12 @@ class MainActivity : AudioServiceActivity() {
                 else -> result.notImplemented()
             }
         }
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, outputSwitcherChannel).setMethodCallHandler { call, result ->
+            when (call.method) {
+                "showOutputSwitcher" -> result.success(showSystemOutputSwitcher())
+                else -> result.notImplemented()
+            }
+        }
         storageFolderPlugin?.dispose()
         storageFolderPlugin = StorageFolderPlugin(this, flutterEngine.dartExecutor.binaryMessenger)
         visualizerPlugin?.dispose()
@@ -339,6 +347,32 @@ class MainActivity : AudioServiceActivity() {
         val isTvUiMode = uiModeManager?.currentModeType == Configuration.UI_MODE_TYPE_TELEVISION
         val hasLeanback = packageManager.hasSystemFeature(PackageManager.FEATURE_LEANBACK)
         return isTvUiMode || hasLeanback
+    }
+
+    private fun showSystemOutputSwitcher(): Boolean {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            try {
+                if (MediaRouter2.getInstance(this).showSystemOutputSwitcher()) {
+                    return true
+                }
+            } catch (_: Throwable) {
+                // Fall back to system volume / Bluetooth settings below.
+            }
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            try {
+                startActivity(Intent(Settings.Panel.ACTION_VOLUME))
+                return true
+            } catch (_: Throwable) {
+                // Fall through to Bluetooth settings.
+            }
+        }
+        return try {
+            startActivity(Intent(Settings.ACTION_BLUETOOTH_SETTINGS))
+            true
+        } catch (_: Throwable) {
+            false
+        }
     }
 
     private fun isIgnoringBatteryOptimizations(): Boolean {

@@ -14,6 +14,8 @@ abstract final class DesktopWindow {
   static const MethodChannel _channel = MethodChannel('kikite/window');
   static final StreamController<bool> _maximizedController =
       StreamController<bool>.broadcast();
+  static final StreamController<bool> _visibilityController =
+      StreamController<bool>.broadcast();
   static final StreamController<String> _trayCommandController =
       StreamController<String>.broadcast();
   static final ValueNotifier<bool> miniPlayerModeNotifier =
@@ -22,12 +24,25 @@ abstract final class DesktopWindow {
       ValueNotifier<bool>(false);
   static bool _handlerRegistered = false;
 
+  static bool get _canUsePlatformChannel {
+    if (!isSupported) return false;
+    var hasBinding = true;
+    assert(() {
+      hasBinding = BindingBase.debugBindingType() != null;
+      return true;
+    }());
+    return hasBinding;
+  }
+
   static void _ensureHandlerRegistered() {
-    if (_handlerRegistered || !isSupported) return;
+    if (_handlerRegistered || !_canUsePlatformChannel) return;
     _handlerRegistered = true;
     _channel.setMethodCallHandler((call) async {
       if (call.method == 'onMaximizedChanged' && call.arguments is bool) {
         _maximizedController.add(call.arguments as bool);
+      } else if (call.method == 'onVisibilityChanged' &&
+          call.arguments is bool) {
+        _visibilityController.add(call.arguments as bool);
       } else if (call.method == 'onTrayCommand' && call.arguments is String) {
         _trayCommandController.add(call.arguments as String);
       }
@@ -41,8 +56,14 @@ abstract final class DesktopWindow {
     return _maximizedController.stream;
   }
 
+  /// Broadcast stream of native window visibility changes (shown/hidden to tray).
+  static Stream<bool> get onVisibilityChanged {
+    _ensureHandlerRegistered();
+    return _visibilityController.stream;
+  }
+
   /// Broadcast stream of native system tray menu commands
-  /// (`'playPause'`, `'next'`, `'previous'`, `'quit'`).
+  /// (`'playPause'`, `'next'`, `'previous'`, `'toggleFavorite'`, `'quit'`).
   static Stream<String> get onTrayCommand {
     _ensureHandlerRegistered();
     return _trayCommandController.stream;
@@ -234,6 +255,69 @@ abstract final class DesktopWindow {
     if (!isSupported) return;
     try {
       await _channel.invokeMethod<bool>('setMinimizeToTray', enabled);
+    } on MissingPluginException {
+      // Ignore in tests.
+    } on PlatformException {
+      // Ignore native errors gracefully.
+    }
+  }
+
+  /// Suppresses or restores the native GTK tray icon on Linux when a D-Bus
+  /// StatusNotifierItem tray is active, without disabling close-to-tray.
+  static Future<void> setNativeTrayIconSuppressed(bool suppressed) async {
+    if (!_canUsePlatformChannel) return;
+    try {
+      await _channel.invokeMethod<bool>(
+        'setNativeTrayIconSuppressed',
+        suppressed,
+      );
+    } on MissingPluginException {
+      // Ignore in tests or platforms that do not need suppression.
+    } on PlatformException {
+      // Ignore native errors gracefully.
+    }
+  }
+
+  /// Toggles window visibility (hide if visible, show & raise if hidden) and
+  /// returns the resulting visibility state.
+  static Future<bool> toggleVisibility() async {
+    if (!_canUsePlatformChannel) return true;
+    try {
+      return await _channel.invokeMethod<bool>('toggleVisibility') ?? true;
+    } on MissingPluginException {
+      return true;
+    } on PlatformException {
+      return true;
+    }
+  }
+
+  /// Returns whether the main application window is currently visible.
+  static Future<bool> isVisible() async {
+    if (!_canUsePlatformChannel) return true;
+    try {
+      return await _channel.invokeMethod<bool>('isVisible') ?? true;
+    } on MissingPluginException {
+      return true;
+    } on PlatformException {
+      return true;
+    }
+  }
+
+  /// Updates the native system tray tooltip and context-menu labels.
+  static Future<void> updateTrayState({
+    required String nowPlaying,
+    required bool hasTrack,
+    required bool playing,
+    required bool isStarred,
+  }) async {
+    if (!_canUsePlatformChannel) return;
+    try {
+      await _channel.invokeMethod<bool>('updateTrayState', <String, Object>{
+        'nowPlaying': nowPlaying,
+        'hasTrack': hasTrack,
+        'playing': playing,
+        'isStarred': isStarred,
+      });
     } on MissingPluginException {
       // Ignore in tests.
     } on PlatformException {

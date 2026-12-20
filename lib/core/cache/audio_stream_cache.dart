@@ -64,6 +64,10 @@ abstract class AudioStreamCache {
   /// Updates [maxBytes] at runtime and schedules LRU eviction if over budget.
   void setMaxBytes(int bytes);
 
+  /// Sets the cache keys that must never be deleted by LRU eviction (for
+  /// example, the currently playing track and active preloading next track).
+  void setProtectedKeys(Set<String> keys);
+
   /// Eagerly resolves the cache directory, cleans stale `.part` files, and
   /// populates the in-memory path index for O(1) synchronous lookups.
   Future<void> warmUp();

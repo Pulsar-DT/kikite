@@ -17,6 +17,7 @@ import '../../core/theme/display_topology.dart';
 import '../../core/theme/haptics.dart';
 import '../../core/theme/tokens.dart';
 import '../../core/theme/widgets.dart';
+import '../../shared/widgets/music_folder_filter_pill.dart';
 import '../player/player_widgets.dart';
 
 /// Home screen: single vertically scrollable page of horizontal rows.
@@ -170,6 +171,12 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
               vertical: AppTokens.spaceLg,
             ),
             children: [
+              const Align(
+                alignment: Alignment.centerLeft,
+                child: MusicFolderFilterPill(
+                  padding: EdgeInsets.only(bottom: AppTokens.spaceMd),
+                ),
+              ),
               if (feed.heroSongs.isNotEmpty || heroAlbum != null) ...[
                 RepaintBoundary(
                   child: _HeroBanner(

@@ -35,6 +35,7 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
   static const String _historySettingPrefix = 'search_recent_history_v1';
 
   late final TextEditingController _ctrl;
+  final FocusNode _searchFocusNode = FocusNode();
   final TrackSelectionController _selection = TrackSelectionController();
   Timer? _debounce;
 
@@ -98,6 +99,7 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
   @override
   void dispose() {
     _debounce?.cancel();
+    _searchFocusNode.dispose();
     _ctrl.dispose();
     _selection.dispose();
     super.dispose();
@@ -222,6 +224,7 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
         artistOffset: currentCount,
         albumCount: 0,
         songCount: 0,
+        musicFolderId: ref.read(selectedMusicFolderIdProvider),
       );
       if (!mounted || epoch != _paginationEpoch) return;
       final existing = <String>{for (final a in _extraArtists) a.id};
@@ -261,6 +264,7 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
         albumCount: _pageSize,
         albumOffset: currentCount,
         songCount: 0,
+        musicFolderId: ref.read(selectedMusicFolderIdProvider),
       );
       if (!mounted || epoch != _paginationEpoch) return;
       final existing = <String>{for (final a in _extraAlbums) a.id};
@@ -300,6 +304,7 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
         albumCount: 0,
         songCount: _pageSize,
         songOffset: currentCount,
+        musicFolderId: ref.read(selectedMusicFolderIdProvider),
       );
       if (!mounted || epoch != _paginationEpoch) return;
       final existing = <String>{for (final t in _extraSongs) t.id};
@@ -386,6 +391,15 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
         unawaited(_recordHistory(q));
       }
     });
+    ref.listen<int>(searchFocusRequestProvider, (_, _) {
+      if (mounted) {
+        _searchFocusNode.requestFocus();
+        _ctrl.selection = TextSelection(
+          baseOffset: 0,
+          extentOffset: _ctrl.text.length,
+        );
+      }
+    });
     final resAsync = ref.watch(searchResultsProvider);
 
     return Column(
@@ -399,6 +413,7 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
           ),
           child: TextField(
             controller: _ctrl,
+            focusNode: _searchFocusNode,
             autofocus: isDesktopOS,
             onChanged: _applyQuery,
             onSubmitted: (v) => _applyQuery(v, immediate: true),

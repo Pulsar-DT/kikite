@@ -108,6 +108,7 @@ class MprisCommandHandlers {
     required this.onSetShuffle,
     required this.onSetLoopStatus,
     this.onSetRate,
+    this.onToggleFavorite,
     this.onRaise,
     this.onQuit,
     this.onOpenUri,
@@ -125,6 +126,7 @@ class MprisCommandHandlers {
   final Future<void> Function(bool shuffled) onSetShuffle;
   final Future<void> Function(RepeatMode mode) onSetLoopStatus;
   final Future<void> Function(double rate)? onSetRate;
+  final Future<void> Function()? onToggleFavorite;
   final Future<void> Function()? onRaise;
   final Future<void> Function()? onQuit;
   final Future<void> Function(String uri)? onOpenUri;

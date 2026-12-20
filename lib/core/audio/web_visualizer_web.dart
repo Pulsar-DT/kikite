@@ -3,8 +3,11 @@ import 'dart:js_interop';
 import 'dart:js_interop_unsafe';
 import 'dart:math' as math;
 
-/// Real Web Audio API (`AudioContext` + `AnalyserNode`) frequency visualizer
-/// for Flutter Web playback.
+import 'equalizer.dart';
+
+/// Real Web Audio API (`AudioContext` + 10-band `BiquadFilterNode` EQ +
+/// preamp/ReplayGain `GainNode` + mono downmix + `StereoPannerNode` +
+/// `AnalyserNode`) DSP & frequency visualizer for Flutter Web playback.
 ///
 /// Only attaches to the playing `<audio>`/`<video>` element when the media
 /// source is same-origin or when the active server is CORS-safe (e.g. Onzoku)
@@ -28,6 +31,7 @@ class WebAudioVisualizer {
   static const double _minDecibels = -68.0;
   static const double _maxDecibels = -6.0;
   static const double _smoothingTimeConstant = 0.15;
+  static const double _peakingFilterQ = 1.41;
   static const Duration _pollInterval = Duration(milliseconds: 16);
 
   static final List<double> _zeroBands = List<double>.unmodifiable(
@@ -39,6 +43,10 @@ class WebAudioVisualizer {
   final void Function(String message)? _logWarn;
 
   JSObject? _audioCtx;
+  JSObject? _preampGain;
+  List<JSObject> _eqFilters = const [];
+  JSObject? _monoNode;
+  JSObject? _panner;
   JSObject? _analyser;
   JSObject? _attachedElement;
   JSObject? _failedElement;
@@ -51,7 +59,20 @@ class WebAudioVisualizer {
   bool _disposed = false;
   bool _gestureResumeHooked = false;
 
+  EqualizerConfig _equalizerConfig = const EqualizerConfig.flat();
+  AudioDspConfig _dspConfig = const AudioDspConfig();
+  double _replayGainBoostDb = 0.0;
+
   bool get isAttached => _attachedElement != null && _analyser != null;
+
+  bool get isDspAttached =>
+      _attachedElement != null && _preampGain != null && _eqFilters.length == kEqualizerBandCount;
+
+  bool get _hasActiveDsp =>
+      _equalizerConfig.isActive ||
+      _replayGainBoostDb.abs() >= 0.05 ||
+      _dspConfig.monoDownmix ||
+      _dspConfig.clampedBalance.abs() >= 0.01;
 
   bool get isAvailable =>
       !_disposed && !_attachFailed && (isAttached || canAttachForCurrentOrigin());
@@ -89,13 +110,49 @@ class WebAudioVisualizer {
   void setPlaying(bool playing) {
     if (_disposed) return;
     _playing = playing;
-    if (!_enabled) return;
     if (playing) {
-      _ensureAttachedAndStart();
+      if (_enabled) {
+        _ensureAttachedAndStart();
+      } else if (_hasActiveDsp) {
+        _ensureDspAttached();
+      }
     } else {
       _stopTimer();
-      _onBands(_zeroBands);
+      if (_enabled) {
+        _onBands(_zeroBands);
+      }
     }
+  }
+
+  void setEqualizer(EqualizerConfig config) {
+    if (_disposed) return;
+    _equalizerConfig = config;
+    if (_hasActiveDsp && _playing) {
+      _ensureDspAttached();
+    }
+    _applyDspParams();
+  }
+
+  void setDspConfig(AudioDspConfig config) {
+    if (_disposed) return;
+    _dspConfig = config;
+    if (_hasActiveDsp && _playing) {
+      _ensureDspAttached();
+    }
+    _applyDspParams();
+  }
+
+  void setReplayGainBoostDb(double boostDb) {
+    if (_disposed) return;
+    final clamped = boostDb.isFinite
+        ? boostDb.clamp(0.0, kMaxPositiveBoostDb).toDouble()
+        : 0.0;
+    if ((clamped - _replayGainBoostDb).abs() < 0.01) return;
+    _replayGainBoostDb = clamped;
+    if (_hasActiveDsp && _playing) {
+      _ensureDspAttached();
+    }
+    _applyDspParams();
   }
 
   void prepareMediaElements() {
@@ -130,11 +187,19 @@ class WebAudioVisualizer {
       if (prevEl != null) {
         try {
           prevEl['__kikiteAudioCtx'] = null;
+          prevEl['__kikitePreampGain'] = null;
+          prevEl['__kikiteEqFilters'] = null;
+          prevEl['__kikiteMonoNode'] = null;
+          prevEl['__kikitePanner'] = null;
           prevEl['__kikiteAnalyser'] = null;
         } catch (_) {}
       }
     }
     _attachedElement = null;
+    _preampGain = null;
+    _eqFilters = const [];
+    _monoNode = null;
+    _panner = null;
     _analyser = null;
     _audioCtx = null;
     _freqBuffer = null;
@@ -145,19 +210,90 @@ class WebAudioVisualizer {
     }
   }
 
-  void _ensureAttachedAndStart() {
-    if (_disposed || !_enabled || !_playing) return;
+  void _ensureDspAttached() {
+    if (_disposed) return;
+    final attached = _attachedElement;
+    if (attached != null) {
+      final stillActive = _isElementStillActive(attached);
+      final latest = _findActiveMediaElement();
+      final replacedByPlaying = latest != null &&
+          latest != attached &&
+          !((latest['paused'] as JSBoolean?)?.toDart ?? true);
+      if (!stillActive || replacedByPlaying) {
+        detach(closeContext: !stillActive);
+      }
+    }
     if (!isAttached) {
+      prepareMediaElements();
       _tryAttach();
     } else {
       _resumeContextIfNeeded();
+      _applyDspParams();
     }
+  }
+
+  void _ensureAttachedAndStart() {
+    if (_disposed || !_enabled || !_playing) return;
+    _ensureDspAttached();
     _timer ??= Timer.periodic(_pollInterval, (_) => _poll());
   }
 
   void _stopTimer() {
     _timer?.cancel();
     _timer = null;
+  }
+
+  static void _setAudioParam(JSObject? node, String paramName, double value) {
+    if (node == null || !value.isFinite) return;
+    try {
+      final param = node[paramName] as JSObject?;
+      if (param != null) {
+        param['value'] = value.toJS;
+      }
+    } catch (_) {}
+  }
+
+  void _applyDspParams() {
+    final preamp = _preampGain;
+    if (preamp != null) {
+      final eqPreampDb = _equalizerConfig.enabled
+          ? EqualizerConfig.normalizePreampDb(_equalizerConfig.preampDb)
+          : 0.0;
+      final totalDb = (eqPreampDb + _replayGainBoostDb).clamp(-24.0, 18.0);
+      final linearGain = math.pow(10.0, totalDb / 20.0).toDouble();
+      _setAudioParam(preamp, 'gain', linearGain);
+    }
+
+    if (_eqFilters.length == kEqualizerBandCount) {
+      for (var i = 0; i < kEqualizerBandCount; i++) {
+        final gainDb = _equalizerConfig.enabled
+            ? _equalizerConfig.bandGainsDb[i]
+                .clamp(kEqualizerMinGainDb, kEqualizerMaxGainDb)
+                .toDouble()
+            : 0.0;
+        _setAudioParam(_eqFilters[i], 'gain', gainDb);
+      }
+    }
+
+    final mono = _monoNode;
+    if (mono != null) {
+      try {
+        if (_dspConfig.monoDownmix) {
+          mono['channelCount'] = 1.toJS;
+          mono['channelCountMode'] = 'explicit'.toJS;
+          mono['channelInterpretation'] = 'speakers'.toJS;
+        } else {
+          mono['channelCount'] = 2.toJS;
+          mono['channelCountMode'] = 'max'.toJS;
+          mono['channelInterpretation'] = 'speakers'.toJS;
+        }
+      } catch (_) {}
+    }
+
+    final panner = _panner;
+    if (panner != null) {
+      _setAudioParam(panner, 'pan', _dspConfig.clampedBalance);
+    }
   }
 
   List<JSObject> _mediaKitElements() {
@@ -283,6 +419,20 @@ class WebAudioVisualizer {
     return _isServerCorsSafe();
   }
 
+  List<JSObject> _readExistingEqFilters(JSObject el) {
+    final raw = el['__kikiteEqFilters'] as JSObject?;
+    if (raw == null) return const [];
+    final len = (raw['length'] as JSNumber?)?.toDartInt ?? 0;
+    if (len != kEqualizerBandCount) return const [];
+    final filters = <JSObject>[];
+    for (var i = 0; i < len; i++) {
+      final f = raw[i.toString()] as JSObject?;
+      if (f == null) return const [];
+      filters.add(f);
+    }
+    return filters;
+  }
+
   void _tryAttach() {
     if (_disposed) return;
     final el = _findActiveMediaElement();
@@ -309,9 +459,14 @@ class WebAudioVisualizer {
         existingAnalyser['minDecibels'] = _minDecibels.toJS;
         existingAnalyser['maxDecibels'] = _maxDecibels.toJS;
         _audioCtx = existingCtx;
+        _preampGain = el['__kikitePreampGain'] as JSObject?;
+        _eqFilters = _readExistingEqFilters(el);
+        _monoNode = el['__kikiteMonoNode'] as JSObject?;
+        _panner = el['__kikitePanner'] as JSObject?;
         _analyser = existingAnalyser;
         _attachedElement = el;
         _initFreqBuffer(existingAnalyser);
+        _applyDspParams();
         _resumeContextIfNeeded();
         return;
       }
@@ -351,17 +506,79 @@ class WebAudioVisualizer {
       analyser['minDecibels'] = _minDecibels.toJS;
       analyser['maxDecibels'] = _maxDecibels.toJS;
 
-      source.callMethod<JSAny?>('connect'.toJS, analyser);
+      // Build DSP graph:
+      // source -> preampGain -> 10x peaking BiquadFilterNode -> monoNode
+      // -> StereoPannerNode (optional) -> analyser -> destination
+      JSObject tail = source;
+      final preampGain = ctx.callMethod<JSObject?>('createGain'.toJS);
+      if (preampGain != null) {
+        tail.callMethod<JSAny?>('connect'.toJS, preampGain);
+        tail = preampGain;
+      }
+
+      final eqFilters = <JSObject>[];
+      for (var i = 0; i < kEqualizerBandCount; i++) {
+        final filter = ctx.callMethod<JSObject?>('createBiquadFilter'.toJS);
+        if (filter == null) break;
+        filter['type'] = 'peaking'.toJS;
+        _setAudioParam(
+          filter,
+          'frequency',
+          kEqualizerBandFrequenciesHz[i].toDouble(),
+        );
+        _setAudioParam(filter, 'Q', _peakingFilterQ);
+        _setAudioParam(filter, 'gain', 0.0);
+        tail.callMethod<JSAny?>('connect'.toJS, filter);
+        tail = filter;
+        eqFilters.add(filter);
+      }
+
+      final monoNode = ctx.callMethod<JSObject?>('createGain'.toJS);
+      if (monoNode != null) {
+        tail.callMethod<JSAny?>('connect'.toJS, monoNode);
+        tail = monoNode;
+      }
+
+      JSObject? panner;
+      try {
+        panner = ctx.callMethod<JSObject?>('createStereoPanner'.toJS);
+        if (panner != null) {
+          tail.callMethod<JSAny?>('connect'.toJS, panner);
+          tail = panner;
+        }
+      } catch (_) {
+        panner = null;
+      }
+
+      tail.callMethod<JSAny?>('connect'.toJS, analyser);
       analyser.callMethod<JSAny?>('connect'.toJS, destination);
 
       el['__kikiteAudioCtx'] = ctx;
+      el['__kikitePreampGain'] = preampGain;
+      if (eqFilters.length == kEqualizerBandCount) {
+        final arrayCtor = globalContext['Array'] as JSFunction?;
+        if (arrayCtor != null) {
+          final jsArr = arrayCtor.callAsConstructor<JSObject>();
+          for (var i = 0; i < eqFilters.length; i++) {
+            jsArr[i.toString()] = eqFilters[i];
+          }
+          el['__kikiteEqFilters'] = jsArr;
+        }
+      }
+      el['__kikiteMonoNode'] = monoNode;
+      el['__kikitePanner'] = panner;
       el['__kikiteAnalyser'] = analyser;
 
       _audioCtx = ctx;
+      _preampGain = preampGain;
+      _eqFilters = eqFilters;
+      _monoNode = monoNode;
+      _panner = panner;
       _analyser = analyser;
       _attachedElement = el;
       _failedElement = null;
       _initFreqBuffer(analyser);
+      _applyDspParams();
       _resumeContextIfNeeded();
     } catch (e) {
       if (createdCtx != null) {

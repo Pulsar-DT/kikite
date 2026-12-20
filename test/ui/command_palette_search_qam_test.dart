@@ -64,6 +64,7 @@ class _FakeSearchClient extends SubsonicClient {
     int artistCount = 10,
     int albumCount = 15,
     int songCount = 30,
+    String? musicFolderId,
   }) async => const SearchResult(
     artists: [_testArtist],
     albums: [_testAlbum],

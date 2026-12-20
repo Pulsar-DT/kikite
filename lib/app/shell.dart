@@ -338,8 +338,14 @@ class _AppShellState extends ConsumerState<AppShell> {
     final ctrlOrMeta = hw.isControlPressed || hw.isMetaPressed;
     final alt = hw.isAltPressed;
     final shift = hw.isShiftPressed;
+    final bindings = ref.read(settingsProvider).shortcutBindings;
 
-    if (ctrlOrMeta && !alt && !shift && key == LogicalKeyboardKey.keyK) {
+    if (bindings.comboFor(ShortcutAction.commandPalette).matches(
+      key: key,
+      ctrlOrMetaPressed: ctrlOrMeta,
+      shiftPressed: shift,
+      altPressed: alt,
+    )) {
       if (ref.read(playerSurfaceProvider) != PlayerSurfaceMode.mini) {
         ref.read(playerSurfaceProvider.notifier).collapseToMini();
       }
@@ -349,6 +355,27 @@ class _AppShellState extends ConsumerState<AppShell> {
         return true;
       }
       return false;
+    }
+
+    if (bindings.comboFor(ShortcutAction.focusSearch).matches(
+      key: key,
+      ctrlOrMetaPressed: ctrlOrMeta,
+      shiftPressed: shift,
+      altPressed: alt,
+    )) {
+      if (ctrlOrMeta || alt || !_isTextInputFocused()) {
+        if (ref.read(playerSurfaceProvider) != PlayerSurfaceMode.mini) {
+          ref.read(playerSurfaceProvider.notifier).collapseToMini();
+        }
+        final loc = widget.location;
+        if (loc == '/search' || loc == '/downloads') {
+          ref.read(searchFocusRequestProvider.notifier).requestFocus();
+        } else {
+          ref.read(routerProvider).go('/search');
+          ref.read(searchFocusRequestProvider.notifier).requestFocus();
+        }
+        return true;
+      }
     }
 
     if (_isTextInputFocused()) return false;
@@ -522,6 +549,9 @@ class _AppShellState extends ConsumerState<AppShell> {
       ),
     );
     final isDeviceOffline = ref.watch(isDeviceOfflineProvider);
+    final isManualOffline = ref.watch(
+      settingsProvider.select((s) => s.offlineMode),
+    );
     final availableUpdate = kIsWeb
         ? null
         : ref.watch(updateBannerProvider.select((s) => s.availableRelease));
@@ -546,6 +576,14 @@ class _AppShellState extends ConsumerState<AppShell> {
               (srvInfo.activeServer != null && !srvInfo.reachable))
             _OfflineBanner(
               isDeviceOffline: isDeviceOffline,
+              isManualOffline: isManualOffline,
+              onGoOnline: isManualOffline
+                  ? () => unawaited(
+                        ref
+                            .read(settingsProvider.notifier)
+                            .setOfflineMode(false),
+                      )
+                  : null,
               onTapDownloads: () => _selectDest(NavDest.downloads.index),
             ),
           if (availableUpdate != null)
@@ -1575,10 +1613,14 @@ class _PanelSegmentButton extends StatelessWidget {
 class _OfflineBanner extends StatelessWidget {
   const _OfflineBanner({
     required this.isDeviceOffline,
+    this.isManualOffline = false,
+    this.onGoOnline,
     required this.onTapDownloads,
   });
 
   final bool isDeviceOffline;
+  final bool isManualOffline;
+  final VoidCallback? onGoOnline;
   final VoidCallback onTapDownloads;
 
   @override
@@ -1602,16 +1644,27 @@ class _OfflineBanner extends StatelessWidget {
       ),
       child: Row(
         children: [
-          Icon(LucideIcons.wifiOff, size: 16, color: c.warn),
+          Icon(
+            isManualOffline ? LucideIcons.cloudOff : LucideIcons.wifiOff,
+            size: 16,
+            color: c.warn,
+          ),
           const SizedBox(width: 8),
           Expanded(
             child: Text(
-              isDeviceOffline
-                  ? 'No internet connection — offline mode'
-                  : 'Server unreachable — offline mode',
+              isManualOffline
+                  ? 'Offline mode active — playing from local downloads'
+                  : (isDeviceOffline
+                        ? 'No internet connection — offline mode'
+                        : 'Server unreachable — offline mode'),
               style: TextStyle(color: c.warn, fontSize: 12),
             ),
           ),
+          if (onGoOnline != null)
+            TextButton(
+              onPressed: onGoOnline,
+              child: const Text('Go online'),
+            ),
           TextButton(
             onPressed: onTapDownloads,
             child: const Text('Downloads'),

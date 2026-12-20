@@ -26,3 +26,10 @@ Future<bool> existsUri(String uri) async => false;
 Future<int> getTreeSize(String treeUri) async => 0;
 
 Future<bool> clearTree(String treeUri) async => false;
+
+Future<String?> copyUriToTemp(
+  String uri, {
+  String? fileExtension,
+}) async => null;
+
+Future<void> deleteTempFile(String path) async {}

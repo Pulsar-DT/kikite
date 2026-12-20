@@ -6,6 +6,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../app/providers.dart';
 import '../../core/api/subsonic_models.dart';
+import '../../core/desktop/desktop_shortcuts.dart';
 import '../../core/downloads/download_manager.dart';
 import '../../core/downloads/download_storage.dart';
 import '../../core/theme/haptics.dart';
@@ -24,7 +25,15 @@ String formatDownloadCapLabel(int capMb) {
   return '$capMb MB';
 }
 
-enum _DownloadsTab { albums, playlists, tracks }
+String formatOfflineQualityTag(OfflineTrackEntry entry) {
+  final fmt = (entry.format.isNotEmpty && entry.format != 'raw')
+      ? entry.format.toUpperCase()
+      : (entry.track.suffix.isNotEmpty
+            ? entry.track.suffix.toUpperCase()
+            : 'RAW');
+  if (entry.bitRate > 0) return '$fmt · ${entry.bitRate}k';
+  return fmt;
+}
 
 class DownloadsScreen extends ConsumerStatefulWidget {
   const DownloadsScreen({super.key});
@@ -34,7 +43,89 @@ class DownloadsScreen extends ConsumerStatefulWidget {
 }
 
 class _DownloadsScreenState extends ConsumerState<DownloadsScreen> {
-  _DownloadsTab _tab = _DownloadsTab.albums;
+  final TextEditingController _searchCtrl = TextEditingController();
+  final FocusNode _searchFocusNode = FocusNode();
+  OfflineFilterKind _filter = OfflineFilterKind.all;
+  String _searchQuery = '';
+
+  @override
+  void dispose() {
+    _searchCtrl.dispose();
+    _searchFocusNode.dispose();
+    super.dispose();
+  }
+
+  Future<void> _syncAllCollections(BuildContext context) async {
+    final dm = ref.read(downloadManagerProvider);
+    final added = await dm.syncAllDownloadedCollections();
+    if (!context.mounted) return;
+    ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+      SnackBar(
+        content: Text(
+          added > 0
+              ? 'Synced downloads — queued $added new ${added == 1 ? 'track' : 'tracks'}.'
+              : 'All downloaded albums and playlists are up to date.',
+        ),
+      ),
+    );
+  }
+
+  Future<void> _syncSingleContainer(
+    BuildContext context,
+    OfflineContainerEntry container,
+  ) async {
+    final dm = ref.read(downloadManagerProvider);
+    final added = await dm.syncDownloadedCollection(container);
+    if (!context.mounted) return;
+    ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+      SnackBar(
+        content: Text(
+          added > 0
+              ? 'Synced "${container.title}" — queued $added new ${added == 1 ? 'track' : 'tracks'}.'
+              : '"${container.title}" is already up to date.',
+        ),
+      ),
+    );
+  }
+
+  Future<void> _redownloadContainer(
+    BuildContext context,
+    OfflineContainerEntry container,
+  ) async {
+    final dm = ref.read(downloadManagerProvider);
+    final count = await dm.redownloadContainerAtCurrentQuality(
+      container.type,
+      container.id,
+    );
+    if (!context.mounted) return;
+    ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+      SnackBar(
+        content: Text(
+          count > 0
+              ? 'Re-downloading $count ${count == 1 ? 'track' : 'tracks'} from "${container.title}" at current quality.'
+              : 'No tracks available to re-download for "${container.title}".',
+        ),
+      ),
+    );
+  }
+
+  Future<void> _redownloadTrack(
+    BuildContext context,
+    OfflineTrackEntry entry,
+  ) async {
+    final dm = ref.read(downloadManagerProvider);
+    final ok = await dm.redownloadTrackAtCurrentQuality(entry.track.id);
+    if (!context.mounted) return;
+    ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+      SnackBar(
+        content: Text(
+          ok
+              ? 'Re-downloading "${entry.track.title}" at current quality.'
+              : 'Unable to re-download "${entry.track.title}".',
+        ),
+      ),
+    );
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -55,6 +146,42 @@ class _DownloadsScreenState extends ConsumerState<DownloadsScreen> {
         ? (usedBytes / capBytes).clamp(0.0, 1.0)
         : 0.0;
 
+    final filteredAlbums = filterOfflineContainers(
+      dl.albums,
+      dl.tracks,
+      query: _searchQuery,
+    );
+    final filteredPlaylists = filterOfflineContainers(
+      dl.playlists,
+      dl.tracks,
+      query: _searchQuery,
+    );
+    final filteredCompletedTracks = filterOfflineTracks(
+      dl.completedTracks,
+      query: _searchQuery,
+    );
+    final filteredActiveTransfers = filterOfflineTracks(
+      dl.inProgressTransfers,
+      query: _searchQuery,
+    );
+    final filteredFailedTransfers = filterOfflineTracks(
+      dl.failedTransfers,
+      query: _searchQuery,
+    );
+    final filteredAllTransfers = filterOfflineTracks(
+      dl.activeTransfers,
+      query: _searchQuery,
+    );
+
+    ref.listen<int>(searchFocusRequestProvider, (_, _) {
+      if (mounted) {
+        _searchFocusNode.requestFocus();
+      }
+    });
+
+    final hasTransfersOrPaused =
+        dl.inProgressTransfers.isNotEmpty || dl.isPaused;
+
     return ListView(
       padding: EdgeInsets.fromLTRB(
         horizontalPad,
@@ -63,34 +190,97 @@ class _DownloadsScreenState extends ConsumerState<DownloadsScreen> {
         AppTokens.spaceXl,
       ),
       children: [
-        if (isDesktop || dl.completedTracks.isNotEmpty) ...[
-          Row(
-            children: [
-              if (isDesktop)
-                Expanded(
-                  child: Text(
-                    'Downloads',
-                    style: Theme.of(context).textTheme.headlineMedium,
-                  ),
-                )
-              else
-                const Spacer(),
-              if (dl.completedTracks.isNotEmpty)
-                FilledButton.icon(
-                  onPressed: () {
-                    AppHaptics.light();
-                    final list = [for (final e in dl.completedTracks) e.track];
+        Wrap(
+          spacing: 8,
+          runSpacing: 8,
+          alignment: WrapAlignment.spaceBetween,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          children: [
+            if (isDesktop)
+              Text(
+                'Downloads',
+                style: Theme.of(context).textTheme.headlineMedium,
+              )
+            else
+              const SizedBox.shrink(),
+            Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: [
+                _DownloadsPillToggle(
+                  key: const Key('downloads-offline-mode-chip'),
+                  icon: settings.offlineMode
+                      ? LucideIcons.cloudOff
+                      : LucideIcons.cloud,
+                  iconColor: settings.offlineMode ? c.warn : c.dim,
+                  label: settings.offlineMode
+                      ? 'Offline Mode: ON'
+                      : 'Offline Mode',
+                  selected: settings.offlineMode,
+                  accentColor: c.warn,
+                  onTap: () {
+                    AppHaptics.selection();
                     unawaited(
-                      ref.read(playbackControllerProvider).playTracks(list),
+                      ref
+                          .read(settingsProvider.notifier)
+                          .setOfflineMode(!settings.offlineMode),
                     );
                   },
-                  icon: const Icon(Icons.play_arrow_rounded, size: 18),
-                  label: const Text('Play all'),
                 ),
-            ],
-          ),
-          const SizedBox(height: AppTokens.spaceMd),
-        ],
+                if (DownloadStorage.isSupported && hasTransfersOrPaused)
+                  OutlinedButton.icon(
+                    key: const Key('downloads-pause-resume-all-btn'),
+                    onPressed: () {
+                      AppHaptics.light();
+                      final dm = ref.read(downloadManagerProvider);
+                      unawaited(dl.isPaused ? dm.resumeAll() : dm.pauseAll());
+                    },
+                    icon: Icon(
+                      dl.isPaused ? LucideIcons.play : LucideIcons.pause,
+                      size: 15,
+                    ),
+                    label: Text(dl.isPaused ? 'Resume All' : 'Pause All'),
+                  ),
+                if (DownloadStorage.isSupported &&
+                    dl.containers.isNotEmpty &&
+                    !settings.offlineMode)
+                  OutlinedButton.icon(
+                    key: const Key('downloads-sync-now-btn'),
+                    onPressed: dl.syncingCollections
+                        ? null
+                        : () => unawaited(_syncAllCollections(context)),
+                    icon: dl.syncingCollections
+                        ? const SizedBox(
+                            width: 14,
+                            height: 14,
+                            child: CircularProgressIndicator(strokeWidth: 2),
+                          )
+                        : const Icon(LucideIcons.refreshCw, size: 15),
+                    label: Text(
+                      dl.syncingCollections ? 'Syncing…' : 'Sync Now',
+                    ),
+                  ),
+                if (dl.completedTracks.isNotEmpty)
+                  FilledButton.icon(
+                    onPressed: () {
+                      AppHaptics.light();
+                      final source = filteredCompletedTracks.isNotEmpty
+                          ? filteredCompletedTracks
+                          : dl.completedTracks;
+                      final list = [for (final e in source) e.track];
+                      unawaited(
+                        ref.read(playbackControllerProvider).playTracks(list),
+                      );
+                    },
+                    icon: const Icon(Icons.play_arrow_rounded, size: 18),
+                    label: const Text('Play all'),
+                  ),
+              ],
+            ),
+          ],
+        ),
+        const SizedBox(height: AppTokens.spaceMd),
         if (!DownloadStorage.isSupported)
           Container(
             padding: const EdgeInsets.all(AppTokens.spaceMd),
@@ -120,9 +310,11 @@ class _DownloadsScreenState extends ConsumerState<DownloadsScreen> {
             trackCount: dl.completedTracks.length,
             missingLyricsCount: dl.missingLyricsCount,
             backfillingLyrics: dl.backfillingLyrics,
+            isPaused: dl.isPaused,
             hasAnyDownloads: dl.allList.isNotEmpty || dl.containers.isNotEmpty,
-            onCapChanged: (mb) =>
-                unawaited(ref.read(settingsProvider.notifier).setDownloadCapMb(mb)),
+            onCapChanged: (mb) => unawaited(
+              ref.read(settingsProvider.notifier).setDownloadCapMb(mb),
+            ),
             onBackfillLyrics: () async {
               final updated = await ref
                   .read(downloadManagerProvider)
@@ -140,100 +332,346 @@ class _DownloadsScreenState extends ConsumerState<DownloadsScreen> {
             },
             onClearAll: () => _confirmClearAll(context),
           ),
-          if (dl.activeTransfers.isNotEmpty) ...[
-            const SizedBox(height: AppTokens.spaceLg),
-            Text(
-              'Queue & transfers (${dl.activeTransfers.length})',
-              style: Theme.of(context).textTheme.titleMedium,
+          const SizedBox(height: AppTokens.spaceMd),
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
+            decoration: BoxDecoration(
+              color: c.card,
+              borderRadius: BorderRadius.circular(AppTokens.radiusMd),
+              border: Border.all(color: c.line),
             ),
-            const SizedBox(height: AppTokens.spaceSm),
-            for (final entry in dl.activeTransfers)
-              _TransferTile(
-                entry: entry,
-                onRetry: () => unawaited(
-                  ref.read(downloadManagerProvider).retryDownload(entry.track.id),
-                ),
-                onRemove: () => unawaited(
-                  ref
-                      .read(downloadManagerProvider)
-                      .removeTrackDownload(entry.track.id),
-                ),
-              ),
-          ],
-          const SizedBox(height: AppTokens.spaceLg),
-          SegmentedButton<_DownloadsTab>(
-            showSelectedIcon: false,
-            style: const ButtonStyle(
-              visualDensity: VisualDensity.compact,
-              padding: WidgetStatePropertyAll(
-                EdgeInsets.symmetric(horizontal: 6),
-              ),
-            ),
-            segments: [
-              ButtonSegment(
-                value: _DownloadsTab.albums,
-                label: FittedBox(
-                  fit: BoxFit.scaleDown,
-                  child: Text('Albums (${dl.albums.length})', maxLines: 1),
-                ),
-              ),
-              ButtonSegment(
-                value: _DownloadsTab.playlists,
-                label: FittedBox(
-                  fit: BoxFit.scaleDown,
-                  child: Text('Playlists (${dl.playlists.length})', maxLines: 1),
-                ),
-              ),
-              ButtonSegment(
-                value: _DownloadsTab.tracks,
-                label: FittedBox(
-                  fit: BoxFit.scaleDown,
-                  child: Text(
-                    'Tracks (${dl.completedTracks.length})',
-                    maxLines: 1,
+            child: Row(
+              children: [
+                Icon(LucideIcons.search, size: 16, color: c.dim),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Stack(
+                    alignment: Alignment.centerLeft,
+                    children: [
+                      if (_searchQuery.isEmpty)
+                        IgnorePointer(
+                          child: Text(
+                            'Filter by title, artist, album, or format (e.g. flac, opus)…',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(color: c.faint, fontSize: 13.5),
+                          ),
+                        ),
+                      TextField(
+                        key: const Key('downloads-search-field'),
+                        controller: _searchCtrl,
+                        focusNode: _searchFocusNode,
+                        onChanged: (v) => setState(() => _searchQuery = v),
+                        style: TextStyle(color: c.text, fontSize: 13.5),
+                        decoration: const InputDecoration(
+                          isDense: true,
+                          border: InputBorder.none,
+                          enabledBorder: InputBorder.none,
+                          focusedBorder: InputBorder.none,
+                          contentPadding: EdgeInsets.symmetric(vertical: 8),
+                        ),
+                      ),
+                    ],
                   ),
                 ),
-              ),
-            ],
-            selected: {_tab},
-            onSelectionChanged: (sel) {
-              AppHaptics.selection();
-              setState(() => _tab = sel.first);
-            },
+                if (_searchQuery.isNotEmpty)
+                  IconButton(
+                    tooltip: 'Clear search',
+                    visualDensity: VisualDensity.compact,
+                    icon: const Icon(LucideIcons.x, size: 15),
+                    onPressed: () {
+                      _searchCtrl.clear();
+                      setState(() => _searchQuery = '');
+                    },
+                  ),
+              ],
+            ),
+          ),
+          const SizedBox(height: AppTokens.spaceSm),
+          SingleChildScrollView(
+            scrollDirection: Axis.horizontal,
+            child: Row(
+              children: [
+                for (final kind in OfflineFilterKind.values) ...[
+                  _DownloadsPillToggle(
+                    key: Key('downloads-filter-${kind.name}'),
+                    label: _chipLabel(kind, dl),
+                    selected: _filter == kind,
+                    accentColor: c.accent,
+                    onTap: () {
+                      AppHaptics.selection();
+                      setState(() => _filter = kind);
+                    },
+                  ),
+                  const SizedBox(width: 6),
+                ],
+              ],
+            ),
           ),
           const SizedBox(height: AppTokens.spaceMd),
-          switch (_tab) {
-            _DownloadsTab.albums => _ContainerList(
-                emptyLabel: 'No downloaded albums yet.',
-                containers: dl.albums,
-                allTracks: dl.tracks,
-                fallbackIcon: LucideIcons.disc3,
-                onPlay: (tracks) =>
-                    ref.read(playbackControllerProvider).playTracks(tracks),
-                onShuffle: (tracks) => ref
-                    .read(playbackControllerProvider)
-                    .playTracks(tracks, shuffle: true, pickRandomStart: true),
-                onDelete: (container) =>
-                    unawaited(_confirmRemoveContainer(context, container)),
-              ),
-            _DownloadsTab.playlists => _ContainerList(
-                emptyLabel: 'No downloaded playlists yet.',
-                containers: dl.playlists,
-                allTracks: dl.tracks,
-                fallbackIcon: LucideIcons.listMusic,
-                onPlay: (tracks) =>
-                    ref.read(playbackControllerProvider).playTracks(tracks),
-                onShuffle: (tracks) => ref
-                    .read(playbackControllerProvider)
-                    .playTracks(tracks, shuffle: true, pickRandomStart: true),
-                onDelete: (container) =>
-                    unawaited(_confirmRemoveContainer(context, container)),
-              ),
-            _DownloadsTab.tracks => _OfflineTracksList(entries: dl.completedTracks),
-          },
+          ..._buildFilteredBody(
+            context: context,
+            dl: dl,
+            offlineMode: settings.offlineMode,
+            filteredAlbums: filteredAlbums,
+            filteredPlaylists: filteredPlaylists,
+            filteredCompletedTracks: filteredCompletedTracks,
+            filteredActiveTransfers: filteredActiveTransfers,
+            filteredFailedTransfers: filteredFailedTransfers,
+            filteredAllTransfers: filteredAllTransfers,
+          ),
         ],
       ],
     );
+  }
+
+  String _chipLabel(OfflineFilterKind kind, DownloadsState dl) => switch (kind) {
+    OfflineFilterKind.all => 'All',
+    OfflineFilterKind.albums => 'Albums',
+    OfflineFilterKind.playlists => 'Playlists',
+    OfflineFilterKind.tracks => 'Tracks',
+    OfflineFilterKind.active =>
+      dl.inProgressTransfers.isNotEmpty
+          ? 'Active · ${dl.inProgressTransfers.length}'
+          : 'Active',
+    OfflineFilterKind.failed =>
+      dl.failedTransfers.isNotEmpty
+          ? 'Failed · ${dl.failedTransfers.length}'
+          : 'Failed',
+  };
+
+  List<Widget> _buildFilteredBody({
+    required BuildContext context,
+    required DownloadsState dl,
+    required bool offlineMode,
+    required List<OfflineContainerEntry> filteredAlbums,
+    required List<OfflineContainerEntry> filteredPlaylists,
+    required List<OfflineTrackEntry> filteredCompletedTracks,
+    required List<OfflineTrackEntry> filteredActiveTransfers,
+    required List<OfflineTrackEntry> filteredFailedTransfers,
+    required List<OfflineTrackEntry> filteredAllTransfers,
+  }) {
+    final c = context.colors;
+    final hasQuery = _searchQuery.trim().isNotEmpty;
+
+    Widget buildTransferSection(
+      String title,
+      List<OfflineTrackEntry> items,
+      String emptyMsg,
+    ) {
+      if (items.isEmpty) {
+        return Padding(
+          padding: const EdgeInsets.symmetric(vertical: AppTokens.spaceXl),
+          child: Center(child: Text(emptyMsg, style: TextStyle(color: c.dim))),
+        );
+      }
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Text(title, style: Theme.of(context).textTheme.titleMedium),
+          const SizedBox(height: AppTokens.spaceSm),
+          for (final entry in items)
+            _TransferTile(
+              entry: entry,
+              isPaused: dl.isPaused,
+              onRetry: () => unawaited(
+                ref.read(downloadManagerProvider).retryDownload(entry.track.id),
+              ),
+              onRemove: () => unawaited(
+                ref
+                    .read(downloadManagerProvider)
+                    .removeTrackDownload(entry.track.id),
+              ),
+            ),
+        ],
+      );
+    }
+
+    switch (_filter) {
+      case OfflineFilterKind.active:
+        return [
+          buildTransferSection(
+            'Active & queued (${filteredActiveTransfers.length})',
+            filteredActiveTransfers,
+            hasQuery
+                ? 'No matching active downloads.'
+                : 'No active or queued downloads.',
+          ),
+        ];
+      case OfflineFilterKind.failed:
+        return [
+          buildTransferSection(
+            'Failed downloads (${filteredFailedTransfers.length})',
+            filteredFailedTransfers,
+            hasQuery
+                ? 'No matching failed downloads.'
+                : 'No failed downloads.',
+          ),
+        ];
+      case OfflineFilterKind.albums:
+        return [
+          _ContainerList(
+            emptyLabel: hasQuery
+                ? 'No matching downloaded albums.'
+                : 'No downloaded albums yet.',
+            containers: filteredAlbums,
+            allTracks: dl.tracks,
+            fallbackIcon: LucideIcons.disc3,
+            offlineMode: offlineMode,
+            onPlay: (tracks) =>
+                ref.read(playbackControllerProvider).playTracks(tracks),
+            onShuffle: (tracks) => ref
+                .read(playbackControllerProvider)
+                .playTracks(tracks, shuffle: true, pickRandomStart: true),
+            onSync: (container) =>
+                unawaited(_syncSingleContainer(context, container)),
+            onRedownload: (container) =>
+                unawaited(_redownloadContainer(context, container)),
+            onDelete: (container) =>
+                unawaited(_confirmRemoveContainer(context, container)),
+          ),
+        ];
+      case OfflineFilterKind.playlists:
+        return [
+          _ContainerList(
+            emptyLabel: hasQuery
+                ? 'No matching downloaded playlists.'
+                : 'No downloaded playlists yet.',
+            containers: filteredPlaylists,
+            allTracks: dl.tracks,
+            fallbackIcon: LucideIcons.listMusic,
+            offlineMode: offlineMode,
+            onPlay: (tracks) =>
+                ref.read(playbackControllerProvider).playTracks(tracks),
+            onShuffle: (tracks) => ref
+                .read(playbackControllerProvider)
+                .playTracks(tracks, shuffle: true, pickRandomStart: true),
+            onSync: (container) =>
+                unawaited(_syncSingleContainer(context, container)),
+            onRedownload: (container) =>
+                unawaited(_redownloadContainer(context, container)),
+            onDelete: (container) =>
+                unawaited(_confirmRemoveContainer(context, container)),
+          ),
+        ];
+      case OfflineFilterKind.tracks:
+        return [
+          _OfflineTracksList(
+            entries: filteredCompletedTracks,
+            emptyLabel: hasQuery
+                ? 'No matching downloaded tracks.'
+                : 'No downloaded tracks yet.',
+            offlineMode: offlineMode,
+            onRedownload: (entry) => unawaited(_redownloadTrack(context, entry)),
+          ),
+        ];
+      case OfflineFilterKind.all:
+        final sections = <Widget>[];
+        if (filteredAllTransfers.isNotEmpty) {
+          sections.add(
+            buildTransferSection(
+              'Queue & transfers (${filteredAllTransfers.length})',
+              filteredAllTransfers,
+              '',
+            ),
+          );
+          sections.add(const SizedBox(height: AppTokens.spaceLg));
+        }
+        if (filteredAlbums.isNotEmpty) {
+          sections.add(
+            Text(
+              'Albums (${filteredAlbums.length})',
+              style: Theme.of(context).textTheme.titleMedium,
+            ),
+          );
+          sections.add(const SizedBox(height: AppTokens.spaceSm));
+          sections.add(
+            _ContainerList(
+              emptyLabel: '',
+              containers: filteredAlbums,
+              allTracks: dl.tracks,
+              fallbackIcon: LucideIcons.disc3,
+              offlineMode: offlineMode,
+              onPlay: (tracks) =>
+                  ref.read(playbackControllerProvider).playTracks(tracks),
+              onShuffle: (tracks) => ref
+                  .read(playbackControllerProvider)
+                  .playTracks(tracks, shuffle: true, pickRandomStart: true),
+              onSync: (container) =>
+                  unawaited(_syncSingleContainer(context, container)),
+              onRedownload: (container) =>
+                  unawaited(_redownloadContainer(context, container)),
+              onDelete: (container) =>
+                  unawaited(_confirmRemoveContainer(context, container)),
+            ),
+          );
+          sections.add(const SizedBox(height: AppTokens.spaceLg));
+        }
+        if (filteredPlaylists.isNotEmpty) {
+          sections.add(
+            Text(
+              'Playlists (${filteredPlaylists.length})',
+              style: Theme.of(context).textTheme.titleMedium,
+            ),
+          );
+          sections.add(const SizedBox(height: AppTokens.spaceSm));
+          sections.add(
+            _ContainerList(
+              emptyLabel: '',
+              containers: filteredPlaylists,
+              allTracks: dl.tracks,
+              fallbackIcon: LucideIcons.listMusic,
+              offlineMode: offlineMode,
+              onPlay: (tracks) =>
+                  ref.read(playbackControllerProvider).playTracks(tracks),
+              onShuffle: (tracks) => ref
+                  .read(playbackControllerProvider)
+                  .playTracks(tracks, shuffle: true, pickRandomStart: true),
+              onSync: (container) =>
+                  unawaited(_syncSingleContainer(context, container)),
+              onRedownload: (container) =>
+                  unawaited(_redownloadContainer(context, container)),
+              onDelete: (container) =>
+                  unawaited(_confirmRemoveContainer(context, container)),
+            ),
+          );
+          sections.add(const SizedBox(height: AppTokens.spaceLg));
+        }
+        if (filteredCompletedTracks.isNotEmpty) {
+          sections.add(
+            Text(
+              'Tracks (${filteredCompletedTracks.length})',
+              style: Theme.of(context).textTheme.titleMedium,
+            ),
+          );
+          sections.add(const SizedBox(height: AppTokens.spaceSm));
+          sections.add(
+            _OfflineTracksList(
+              entries: filteredCompletedTracks,
+              emptyLabel: '',
+              offlineMode: offlineMode,
+              onRedownload: (entry) =>
+                  unawaited(_redownloadTrack(context, entry)),
+            ),
+          );
+        }
+        if (sections.isEmpty) {
+          sections.add(
+            Padding(
+              padding: const EdgeInsets.symmetric(vertical: AppTokens.spaceXl),
+              child: Center(
+                child: Text(
+                  hasQuery
+                      ? 'No downloaded items match "$_searchQuery".'
+                      : 'No downloaded items yet.',
+                  style: TextStyle(color: c.dim),
+                ),
+              ),
+            ),
+          );
+        }
+        return sections;
+    }
   }
 
   Future<void> _confirmRemoveContainer(
@@ -307,6 +745,7 @@ class _StorageSummaryCard extends StatelessWidget {
     required this.trackCount,
     required this.missingLyricsCount,
     required this.backfillingLyrics,
+    required this.isPaused,
     required this.hasAnyDownloads,
     required this.onCapChanged,
     required this.onBackfillLyrics,
@@ -319,6 +758,7 @@ class _StorageSummaryCard extends StatelessWidget {
   final int trackCount;
   final int missingLyricsCount;
   final bool backfillingLyrics;
+  final bool isPaused;
   final bool hasAnyDownloads;
   final void Function(int mb) onCapChanged;
   final VoidCallback onBackfillLyrics;
@@ -343,7 +783,7 @@ class _StorageSummaryCard extends StatelessWidget {
               const SizedBox(width: 8),
               Expanded(
                 child: Text(
-                  '${formatDownloadBytes(usedBytes)} used · $trackCount offline tracks',
+                  '${formatDownloadBytes(usedBytes)} used · $trackCount offline tracks${isPaused ? ' · Paused' : ''}',
                   style: const TextStyle(
                     fontWeight: FontWeight.w600,
                     fontSize: 13.5,
@@ -421,11 +861,13 @@ class _StorageSummaryCard extends StatelessWidget {
 class _TransferTile extends StatelessWidget {
   const _TransferTile({
     required this.entry,
+    required this.isPaused,
     required this.onRetry,
     required this.onRemove,
   });
 
   final OfflineTrackEntry entry;
+  final bool isPaused;
   final VoidCallback onRetry;
   final VoidCallback onRemove;
 
@@ -433,10 +875,11 @@ class _TransferTile extends StatelessWidget {
   Widget build(BuildContext context) {
     final c = context.colors;
     final statusLabel = switch (entry.status) {
-      DownloadTaskStatus.queued => 'Queued',
-      DownloadTaskStatus.downloading => entry.totalBytes > 0
-          ? 'Downloading · ${formatDownloadBytes(entry.bytesReceived)} / ${formatDownloadBytes(entry.totalBytes)}'
-          : 'Downloading…',
+      DownloadTaskStatus.queued => isPaused ? 'Paused' : 'Queued',
+      DownloadTaskStatus.downloading =>
+        entry.totalBytes > 0
+            ? 'Downloading · ${formatDownloadBytes(entry.bytesReceived)} / ${formatDownloadBytes(entry.totalBytes)}'
+            : 'Downloading…',
       DownloadTaskStatus.failed => entry.errorMessage ?? 'Download failed',
       DownloadTaskStatus.completed => 'Completed',
     };
@@ -477,7 +920,9 @@ class _TransferTile extends StatelessWidget {
                   style: TextStyle(
                     color: entry.status == DownloadTaskStatus.failed
                         ? c.err
-                        : c.dim,
+                        : (isPaused && entry.status == DownloadTaskStatus.queued
+                              ? c.warn
+                              : c.dim),
                     fontSize: 11.5,
                   ),
                 ),
@@ -514,8 +959,11 @@ class _ContainerList extends StatelessWidget {
     required this.containers,
     required this.allTracks,
     required this.fallbackIcon,
+    required this.offlineMode,
     required this.onPlay,
     required this.onShuffle,
+    required this.onSync,
+    required this.onRedownload,
     required this.onDelete,
   });
 
@@ -523,14 +971,18 @@ class _ContainerList extends StatelessWidget {
   final List<OfflineContainerEntry> containers;
   final Map<String, OfflineTrackEntry> allTracks;
   final IconData fallbackIcon;
+  final bool offlineMode;
   final void Function(List<Track> tracks) onPlay;
   final void Function(List<Track> tracks) onShuffle;
+  final void Function(OfflineContainerEntry container) onSync;
+  final void Function(OfflineContainerEntry container) onRedownload;
   final void Function(OfflineContainerEntry container) onDelete;
 
   @override
   Widget build(BuildContext context) {
     final c = context.colors;
     if (containers.isEmpty) {
+      if (emptyLabel.isEmpty) return const SizedBox.shrink();
       return Padding(
         padding: const EdgeInsets.symmetric(vertical: AppTokens.spaceXl),
         child: Center(
@@ -546,8 +998,11 @@ class _ContainerList extends StatelessWidget {
             entry: item,
             allTracks: allTracks,
             fallbackIcon: fallbackIcon,
+            offlineMode: offlineMode,
             onPlay: onPlay,
             onShuffle: onShuffle,
+            onSync: () => onSync(item),
+            onRedownload: () => onRedownload(item),
             onDelete: () => onDelete(item),
           ),
       ],
@@ -560,16 +1015,22 @@ class _ContainerCard extends StatelessWidget {
     required this.entry,
     required this.allTracks,
     required this.fallbackIcon,
+    required this.offlineMode,
     required this.onPlay,
     required this.onShuffle,
+    required this.onSync,
+    required this.onRedownload,
     required this.onDelete,
   });
 
   final OfflineContainerEntry entry;
   final Map<String, OfflineTrackEntry> allTracks;
   final IconData fallbackIcon;
+  final bool offlineMode;
   final void Function(List<Track> tracks) onPlay;
   final void Function(List<Track> tracks) onShuffle;
+  final VoidCallback onSync;
+  final VoidCallback onRedownload;
   final VoidCallback onDelete;
 
   @override
@@ -632,7 +1093,9 @@ class _ContainerCard extends StatelessWidget {
             constraints: const BoxConstraints.tightFor(width: 34, height: 34),
             padding: EdgeInsets.zero,
             visualDensity: VisualDensity.compact,
-            onPressed: resolvedTracks.isEmpty ? null : () => onPlay(resolvedTracks),
+            onPressed: resolvedTracks.isEmpty
+                ? null
+                : () => onPlay(resolvedTracks),
             icon: const Icon(Icons.play_arrow_rounded, size: 20),
           ),
           IconButton(
@@ -640,17 +1103,58 @@ class _ContainerCard extends StatelessWidget {
             constraints: const BoxConstraints.tightFor(width: 34, height: 34),
             padding: EdgeInsets.zero,
             visualDensity: VisualDensity.compact,
-            onPressed:
-                resolvedTracks.isEmpty ? null : () => onShuffle(resolvedTracks),
+            onPressed: resolvedTracks.isEmpty
+                ? null
+                : () => onShuffle(resolvedTracks),
             icon: const Icon(LucideIcons.shuffle, size: 17),
           ),
-          IconButton(
-            tooltip: 'Remove download',
-            constraints: const BoxConstraints.tightFor(width: 34, height: 34),
-            padding: EdgeInsets.zero,
-            visualDensity: VisualDensity.compact,
-            onPressed: onDelete,
-            icon: Icon(LucideIcons.trash2, size: 17, color: c.err),
+          PopupMenuButton<String>(
+            tooltip: 'More actions',
+            icon: Icon(LucideIcons.ellipsisVertical, size: 17, color: c.dim),
+            itemBuilder: (_) => [
+              if (!offlineMode)
+                const PopupMenuItem(
+                  value: 'sync',
+                  child: Row(
+                    children: [
+                      Icon(LucideIcons.refreshCw, size: 15),
+                      SizedBox(width: 8),
+                      Text('Sync collection'),
+                    ],
+                  ),
+                ),
+              if (!offlineMode)
+                const PopupMenuItem(
+                  value: 'redownload',
+                  child: Row(
+                    children: [
+                      Icon(LucideIcons.arrowUpCircle, size: 15),
+                      SizedBox(width: 8),
+                      Text('Re-download at Current Quality'),
+                    ],
+                  ),
+                ),
+              PopupMenuItem(
+                value: 'delete',
+                child: Row(
+                  children: [
+                    Icon(LucideIcons.trash2, size: 15, color: c.err),
+                    const SizedBox(width: 8),
+                    Text('Remove download', style: TextStyle(color: c.err)),
+                  ],
+                ),
+              ),
+            ],
+            onSelected: (value) {
+              switch (value) {
+                case 'sync':
+                  onSync();
+                case 'redownload':
+                  onRedownload();
+                case 'delete':
+                  onDelete();
+              }
+            },
           ),
         ],
       ),
@@ -659,21 +1163,27 @@ class _ContainerCard extends StatelessWidget {
 }
 
 class _OfflineTracksList extends ConsumerWidget {
-  const _OfflineTracksList({required this.entries});
+  const _OfflineTracksList({
+    required this.entries,
+    required this.emptyLabel,
+    required this.offlineMode,
+    required this.onRedownload,
+  });
 
   final List<OfflineTrackEntry> entries;
+  final String emptyLabel;
+  final bool offlineMode;
+  final void Function(OfflineTrackEntry entry) onRedownload;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final c = context.colors;
     if (entries.isEmpty) {
+      if (emptyLabel.isEmpty) return const SizedBox.shrink();
       return Padding(
         padding: const EdgeInsets.symmetric(vertical: AppTokens.spaceXl),
         child: Center(
-          child: Text(
-            'No downloaded tracks yet.',
-            style: TextStyle(color: c.dim),
-          ),
+          child: Text(emptyLabel, style: TextStyle(color: c.dim)),
         ),
       );
     }
@@ -698,10 +1208,42 @@ class _OfflineTracksList extends ConsumerWidget {
                       includeAlbumAction: true,
                     ),
                   ),
-                  if (!compact)
+                  if (!compact) ...[
+                    Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 6,
+                        vertical: 2,
+                      ),
+                      decoration: BoxDecoration(
+                        color: c.elevated,
+                        borderRadius: BorderRadius.circular(4),
+                        border: Border.all(color: c.line),
+                      ),
+                      child: Text(
+                        formatOfflineQualityTag(entries[i]),
+                        style: TextStyle(color: c.dim, fontSize: 10.5),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
                     Text(
                       formatDownloadBytes(entries[i].fileBytes),
                       style: TextStyle(color: c.faint, fontSize: 11.5),
+                    ),
+                  ],
+                  if (!offlineMode)
+                    IconButton(
+                      tooltip: 'Re-download at Current Quality',
+                      constraints: compact
+                          ? const BoxConstraints.tightFor(width: 34, height: 34)
+                          : null,
+                      padding: compact ? EdgeInsets.zero : null,
+                      visualDensity: compact ? VisualDensity.compact : null,
+                      onPressed: () => onRedownload(entries[i]),
+                      icon: Icon(
+                        LucideIcons.arrowUpCircle,
+                        size: 15,
+                        color: c.dim,
+                      ),
                     ),
                   IconButton(
                     tooltip: 'Remove download',
@@ -722,6 +1264,63 @@ class _OfflineTracksList extends ConsumerWidget {
           ],
         );
       },
+    );
+  }
+}
+
+class _DownloadsPillToggle extends StatelessWidget {
+  const _DownloadsPillToggle({
+    super.key,
+    required this.label,
+    required this.selected,
+    required this.accentColor,
+    required this.onTap,
+    this.icon,
+    this.iconColor,
+  });
+
+  final String label;
+  final bool selected;
+  final Color accentColor;
+  final VoidCallback onTap;
+  final IconData? icon;
+  final Color? iconColor;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.colors;
+    return Material(
+      color: selected ? accentColor.withValues(alpha: 0.16) : c.card,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(999),
+        side: BorderSide(
+          color: selected ? accentColor.withValues(alpha: 0.65) : c.line,
+        ),
+      ),
+      child: InkWell(
+        borderRadius: BorderRadius.circular(999),
+        onTap: onTap,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              if (icon != null) ...[
+                Icon(icon, size: 14, color: iconColor ?? accentColor),
+                const SizedBox(width: 6),
+              ],
+              Text(
+                label,
+                style: TextStyle(
+                  fontSize: 12.5,
+                  fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
+                  color: selected ? accentColor : c.text,
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
     );
   }
 }

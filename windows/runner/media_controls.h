@@ -14,6 +14,8 @@
 inline constexpr UINT kMediaControlCommandMessage = WM_APP + 0x41;
 inline constexpr UINT kMediaControlSeekMessage = WM_APP + 0x42;
 inline constexpr UINT kMediaControlArtworkMessage = WM_APP + 0x43;
+inline constexpr UINT kMediaControlShuffleMessage = WM_APP + 0x45;
+inline constexpr UINT kMediaControlRepeatMessage = WM_APP + 0x46;
 
 // Bridges Windows SystemMediaTransportControls (SMTC) to Flutter over the
 // `kikite/media_controls` MethodChannel. Falls back safely to a no-op if the
@@ -35,6 +37,12 @@ class WindowsMediaControls {
 
   // Applies an asynchronously loaded album artwork thumbnail on the UI thread.
   void HandlePostedArtwork(WPARAM wparam);
+
+  // Dispatches a posted SMTC shuffle state change on the UI thread.
+  void HandlePostedShuffle();
+
+  // Dispatches a posted SMTC auto-repeat mode change on the UI thread.
+  void HandlePostedRepeat();
 
   void Dispose();
 

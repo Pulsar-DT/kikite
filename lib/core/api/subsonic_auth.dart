@@ -106,7 +106,7 @@ Uri? buildCoverArtUri(
     return parsed;
   }
   if (server == null) return null;
-  final base = normalizeServerUrl(server.baseUrl);
+  final base = normalizeServerUrl(server.effectiveBaseUrl);
   if (base.isEmpty) return null;
   final baseUri = Uri.tryParse(base);
   if (baseUri == null || baseUri.host.isEmpty) return null;
@@ -135,7 +135,7 @@ Uri? buildStreamUri(
   String? saltOverride,
 }) {
   if (trackId.isEmpty || server == null) return null;
-  final base = normalizeServerUrl(server.baseUrl);
+  final base = normalizeServerUrl(server.effectiveBaseUrl);
   if (base.isEmpty) return null;
   final baseUri = Uri.tryParse(base);
   if (baseUri == null || baseUri.host.isEmpty) return null;
@@ -367,8 +367,9 @@ Uri? buildGuestSessionLyricsUri(
 
 bool _canAppendCoverSize(ServerConfig? server, Uri parsed) {
   if (server != null) {
-    final base = normalizeServerUrl(server.baseUrl);
-    if (base.isNotEmpty) {
+    for (final candidate in [server.effectiveBaseUrl, server.baseUrl, server.localUrl]) {
+      final base = normalizeServerUrl(candidate ?? '');
+      if (base.isEmpty) continue;
       final serverUri = Uri.tryParse(base);
       if (serverUri != null &&
           serverUri.host.isNotEmpty &&

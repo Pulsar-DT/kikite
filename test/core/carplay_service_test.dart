@@ -70,7 +70,7 @@ class _FakeSubsonicClient extends SubsonicClient {
   }
 
   @override
-  Future<List<Artist>> getArtists() async => artists;
+  Future<List<Artist>> getArtists({String? musicFolderId}) async => artists;
 
   @override
   Future<Artist> getArtist(String id) async {
@@ -102,8 +102,11 @@ class _FakeSubsonicClient extends SubsonicClient {
   }
 
   @override
-  Future<List<Track>> getRandomSongs({int size = 40, String? genre}) async =>
-      randomSongs.take(size).toList();
+  Future<List<Track>> getRandomSongs({
+    int size = 40,
+    String? genre,
+    String? musicFolderId,
+  }) async => randomSongs.take(size).toList();
 
   @override
   Future<SearchResult> getStarred2() async => starredResult;
@@ -114,6 +117,7 @@ class _FakeSubsonicClient extends SubsonicClient {
     int artistCount = 20,
     int albumCount = 20,
     int songCount = 30,
+    String? musicFolderId,
   }) async => searchResult;
 
   @override

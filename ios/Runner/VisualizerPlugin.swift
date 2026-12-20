@@ -21,6 +21,7 @@ final class VisualizerPlugin: NSObject, FlutterStreamHandler {
 
   private static let ctrlChannelName = "kikite/visualizer_ctrl"
   private static let eventChannelName = "kikite/visualizer"
+  private static let dspChannelName = "kikite/audio_dsp"
   private static let fftSize = 1024
   private static let log2n: vDSP_Length = 10
   private static let bandCount = 64
@@ -47,6 +48,7 @@ final class VisualizerPlugin: NSObject, FlutterStreamHandler {
   private var envInitialized: Bool = false
 
   private var methodChannel: FlutterMethodChannel?
+  private var dspMethodChannel: FlutterMethodChannel?
   private var eventChannel: FlutterEventChannel?
   private var eventSink: FlutterEventSink?
 
@@ -64,11 +66,16 @@ final class VisualizerPlugin: NSObject, FlutterStreamHandler {
   private var mags = [Float](repeating: 0, count: fftSize / 2)
 
   fileprivate let ringBuffer = VisualizerRingBuffer(capacity: 2048)
+  private let dspStore = AudioDspParamsStore()
   private weak var lastObservedPlayer: AVPlayer?
   private weak var lastObservedItem: AVPlayerItem?
   private var currentItemObservation: NSKeyValueObservation?
   private var enabled = false
   private var swizzled = false
+
+  private var shouldAttachTap: Bool {
+    return enabled || dspStore.isActive
+  }
 
   private override init() {
     super.init()
@@ -120,6 +127,71 @@ final class VisualizerPlugin: NSObject, FlutterStreamHandler {
     )
     events.setStreamHandler(self)
     eventChannel = events
+
+    let dspMethod = FlutterMethodChannel(
+      name: Self.dspChannelName,
+      binaryMessenger: messenger
+    )
+    dspMethod.setMethodCallHandler { [weak self] call, result in
+      guard let self = self else {
+        result(nil)
+        return
+      }
+      switch call.method {
+      case "updateDsp":
+        if let args = call.arguments as? [String: Any] {
+          self.handleUpdateDsp(args)
+        }
+        result(true)
+      default:
+        result(FlutterMethodNotImplemented)
+      }
+    }
+    dspMethodChannel = dspMethod
+  }
+
+  private func handleUpdateDsp(_ args: [String: Any]) {
+    let eqEnabled = (args["eqEnabled"] as? Bool) ?? false
+    var gains = [Float](repeating: 0.0, count: 10)
+    if let rawBands = args["bandGainsDb"] as? [NSNumber] {
+      for i in 0..<min(10, rawBands.count) {
+        let v = rawBands[i].doubleValue
+        if v.isFinite {
+          gains[i] = Float(min(max(v, -12.0), 12.0))
+        }
+      }
+    }
+    let rawPreamp = (args["preampDb"] as? NSNumber)?.doubleValue ?? 0.0
+    let preampDb = rawPreamp.isFinite ? Float(min(max(rawPreamp, -12.0), 12.0)) : 0.0
+    let rawBoost = (args["replayGainBoostDb"] as? NSNumber)?.doubleValue ?? 0.0
+    let replayGainBoostDb = rawBoost.isFinite ? Float(min(max(rawBoost, 0.0), 12.0)) : 0.0
+    let monoDownmix = (args["monoDownmix"] as? Bool) ?? false
+    let rawBalance = (args["stereoBalance"] as? NSNumber)?.doubleValue ?? 0.0
+    let stereoBalance = rawBalance.isFinite ? Float(min(max(rawBalance, -1.0), 1.0)) : 0.0
+
+    dspStore.update(
+      eqEnabled: eqEnabled,
+      bandGainsDb: gains,
+      preampDb: preampDb,
+      replayGainBoostDb: replayGainBoostDb,
+      monoDownmix: monoDownmix,
+      stereoBalance: stereoBalance
+    )
+    if dspStore.isActive {
+      installPlayerSwizzleIfNeeded()
+      attachTapToObservedItems()
+    }
+  }
+
+  private func attachTapToObservedItems() {
+    if let queuePlayer = lastObservedPlayer as? AVQueuePlayer {
+      for item in queuePlayer.items() {
+        attachTapIfSafe(to: item)
+      }
+    }
+    if let item = lastObservedPlayer?.currentItem ?? lastObservedItem {
+      attachTapIfSafe(to: item)
+    }
   }
 
   func onListen(withArguments arguments: Any?, eventSink events: @escaping FlutterEventSink) -> FlutterError? {
@@ -136,14 +208,7 @@ final class VisualizerPlugin: NSObject, FlutterStreamHandler {
     enabled = true
     ringBuffer.setEnabled(true)
     installPlayerSwizzleIfNeeded()
-    if let queuePlayer = lastObservedPlayer as? AVQueuePlayer {
-      for item in queuePlayer.items() {
-        attachTapIfSafe(to: item)
-      }
-    }
-    if let item = lastObservedPlayer?.currentItem ?? lastObservedItem {
-      attachTapIfSafe(to: item)
-    }
+    attachTapToObservedItems()
     startTimerIfNeeded()
   }
 
@@ -186,7 +251,7 @@ final class VisualizerPlugin: NSObject, FlutterStreamHandler {
 
   private func handleCurrentItemUpdate(_ item: AVPlayerItem?) {
     lastObservedItem = item
-    guard enabled, let item = item else { return }
+    guard shouldAttachTap, let item = item else { return }
     attachTapIfSafe(to: item)
   }
 
@@ -218,7 +283,7 @@ final class VisualizerPlugin: NSObject, FlutterStreamHandler {
         if self.lastObservedItem == nil {
           self.lastObservedItem = item
         }
-        if self.enabled {
+        if self.shouldAttachTap {
           self.attachTapIfSafe(to: item)
         }
       }
@@ -247,7 +312,7 @@ final class VisualizerPlugin: NSObject, FlutterStreamHandler {
     }
 
     asset.loadValuesAsynchronously(forKeys: ["tracks"]) { [weak self, weak item] in
-      guard let self = self, let item = item, self.enabled else { return }
+      guard let self = self, let item = item, self.shouldAttachTap else { return }
       var err: NSError?
       let status = asset.statusOfValue(forKey: "tracks", error: &err)
       guard status == .loaded, err == nil else { return }
@@ -255,7 +320,7 @@ final class VisualizerPlugin: NSObject, FlutterStreamHandler {
       guard let track = audioTracks.first, track.isPlayable else { return }
 
       DispatchQueue.main.async { [weak self, weak item] in
-        guard let self = self, let item = item, self.enabled, item.audioMix == nil else {
+        guard let self = self, let item = item, self.shouldAttachTap, item.audioMix == nil else {
           return
         }
         guard let tap = self.createProcessingTap() else { return }
@@ -269,7 +334,7 @@ final class VisualizerPlugin: NSObject, FlutterStreamHandler {
   }
 
   private func createProcessingTap() -> MTAudioProcessingTap? {
-    let context = VisualizerTapContext(ringBuffer: ringBuffer)
+    let context = VisualizerTapContext(ringBuffer: ringBuffer, dspStore: dspStore)
     let retainedContext = Unmanaged.passRetained(context)
     var callbacks = MTAudioProcessingTapCallbacks(
       version: kMTAudioProcessingTapCallbacksVersion_0,
@@ -290,6 +355,7 @@ final class VisualizerPlugin: NSObject, FlutterStreamHandler {
         ctx.isNonInterleaved = (asbd.mFormatFlags & kAudioFormatFlagIsNonInterleaved) != 0
         ctx.channels = max(1, Int(asbd.mChannelsPerFrame))
         ctx.ringBuffer.setSampleRate(ctx.sampleRate)
+        ctx.dspProcessor.resetFilterState()
       },
       unprepare: nil,
       process: { tap, numberFrames, _, bufferListInOut, numberFramesOut, flagsOut in
@@ -311,6 +377,13 @@ final class VisualizerPlugin: NSObject, FlutterStreamHandler {
 
         let abl = UnsafeMutableAudioBufferListPointer(bufferListInOut)
         guard !abl.isEmpty else { return }
+        ctx.dspProcessor.process(
+          abl,
+          frameCount: frames,
+          channels: ctx.channels,
+          nonInterleaved: ctx.isNonInterleaved,
+          sampleRate: ctx.sampleRate
+        )
         ctx.ringBuffer.pushAudioBuffers(
           abl,
           frameCount: frames,
@@ -524,13 +597,310 @@ final class VisualizerPlugin: NSObject, FlutterStreamHandler {
 
 private final class VisualizerTapContext {
   let ringBuffer: VisualizerRingBuffer
+  let dspProcessor: AudioDspProcessor
   var sampleRate: Float = 44100.0
   var isFloat: Bool = true
   var isNonInterleaved: Bool = true
   var channels: Int = 2
 
-  init(ringBuffer: VisualizerRingBuffer) {
+  init(ringBuffer: VisualizerRingBuffer, dspStore: AudioDspParamsStore) {
     self.ringBuffer = ringBuffer
+    self.dspProcessor = AudioDspProcessor(store: dspStore)
+  }
+}
+
+/// Thread-safe shared DSP configuration store for the iOS `MTAudioProcessingTap`.
+/// Main thread writes under `os_unfair_lock`; the realtime audio thread polls
+/// with `os_unfair_lock_trylock` and only recomputes biquad coefficients when
+/// `version` changes.
+private final class AudioDspParamsStore {
+  private let lock: UnsafeMutablePointer<os_unfair_lock>
+  private var version: UInt64 = 0
+  private var eqEnabled: Bool = false
+  private var bandGainsDb: [Float] = [Float](repeating: 0.0, count: 10)
+  private var preampDb: Float = 0.0
+  private var replayGainBoostDb: Float = 0.0
+  private var monoDownmix: Bool = false
+  private var stereoBalance: Float = 0.0
+  private var activeFlag: Bool = false
+
+  init() {
+    self.lock = UnsafeMutablePointer<os_unfair_lock>.allocate(capacity: 1)
+    self.lock.initialize(to: os_unfair_lock())
+  }
+
+  deinit {
+    lock.deinitialize(count: 1)
+    lock.deallocate()
+  }
+
+  var isActive: Bool {
+    os_unfair_lock_lock(lock)
+    let val = activeFlag
+    os_unfair_lock_unlock(lock)
+    return val
+  }
+
+  func update(
+    eqEnabled: Bool,
+    bandGainsDb: [Float],
+    preampDb: Float,
+    replayGainBoostDb: Float,
+    monoDownmix: Bool,
+    stereoBalance: Float
+  ) {
+    os_unfair_lock_lock(lock)
+    self.eqEnabled = eqEnabled
+    for i in 0..<10 {
+      self.bandGainsDb[i] = i < bandGainsDb.count ? bandGainsDb[i] : 0.0
+    }
+    self.preampDb = preampDb
+    self.replayGainBoostDb = replayGainBoostDb
+    self.monoDownmix = monoDownmix
+    self.stereoBalance = stereoBalance
+    let hasEqGain = eqEnabled && (abs(preampDb) >= 0.05 || self.bandGainsDb.contains { abs($0) >= 0.05 })
+    self.activeFlag =
+      hasEqGain ||
+      replayGainBoostDb >= 0.05 ||
+      monoDownmix ||
+      abs(stereoBalance) >= 0.005
+    self.version &+= 1
+    os_unfair_lock_unlock(lock)
+  }
+
+  /// Non-blocking snapshot copy for the audio render thread.
+  /// Returns `true` if parameters changed since `currentVersion`.
+  func tryCopyIfChanged(
+    currentVersion: inout UInt64,
+    eqEnabledOut: inout Bool,
+    gainsOut: inout [Float],
+    preampDbOut: inout Float,
+    replayGainBoostDbOut: inout Float,
+    monoDownmixOut: inout Bool,
+    stereoBalanceOut: inout Float
+  ) -> Bool {
+    guard os_unfair_lock_trylock(lock) else { return false }
+    defer { os_unfair_lock_unlock(lock) }
+    if version == currentVersion {
+      return false
+    }
+    currentVersion = version
+    eqEnabledOut = eqEnabled
+    for i in 0..<10 {
+      gainsOut[i] = bandGainsDb[i]
+    }
+    preampDbOut = preampDb
+    replayGainBoostDbOut = replayGainBoostDb
+    monoDownmixOut = monoDownmix
+    stereoBalanceOut = stereoBalance
+    return true
+  }
+}
+
+/// Per-tap realtime DSP processor implementing a 10-band Audio EQ Cookbook
+/// peaking biquad EQ (Q=1.41), preamp/ReplayGain gain, mono downmix, and L/R
+/// stereo balance using Direct Form II Transposed biquads with zero audio-thread
+/// allocations.
+private final class AudioDspProcessor {
+  private static let bandFrequenciesHz: [Double] = [
+    31.0, 62.0, 125.0, 250.0, 500.0,
+    1000.0, 2000.0, 4000.0, 8000.0, 16000.0,
+  ]
+  private static let bandQ: Double = 1.41
+
+  private struct BiquadStage {
+    var active: Bool = false
+    var b0: Float = 1.0
+    var b1: Float = 0.0
+    var b2: Float = 0.0
+    var a1: Float = 0.0
+    var a2: Float = 0.0
+    var z1L: Float = 0.0
+    var z2L: Float = 0.0
+    var z1R: Float = 0.0
+    var z2R: Float = 0.0
+  }
+
+  private let store: AudioDspParamsStore
+  private var appliedVersion: UInt64 = UInt64.max
+  private var appliedSampleRate: Float = 0.0
+  private var eqEnabled: Bool = false
+  private var bandGainsDb: [Float] = [Float](repeating: 0.0, count: 10)
+  private var preampDb: Float = 0.0
+  private var replayGainBoostDb: Float = 0.0
+  private var monoDownmix: Bool = false
+  private var stereoBalance: Float = 0.0
+
+  private var stages: [BiquadStage] = [BiquadStage](repeating: BiquadStage(), count: 10)
+  private var hasActiveEqBands: Bool = false
+  private var linearGain: Float = 1.0
+  private var leftGain: Float = 1.0
+  private var rightGain: Float = 1.0
+  private var bypassed: Bool = true
+
+  init(store: AudioDspParamsStore) {
+    self.store = store
+  }
+
+  func resetFilterState() {
+    for i in 0..<10 {
+      stages[i].z1L = 0.0
+      stages[i].z2L = 0.0
+      stages[i].z1R = 0.0
+      stages[i].z2R = 0.0
+    }
+  }
+
+  private func syncIfNeeded(sampleRate: Float) {
+    let changed = store.tryCopyIfChanged(
+      currentVersion: &appliedVersion,
+      eqEnabledOut: &eqEnabled,
+      gainsOut: &bandGainsDb,
+      preampDbOut: &preampDb,
+      replayGainBoostDbOut: &replayGainBoostDb,
+      monoDownmixOut: &monoDownmix,
+      stereoBalanceOut: &stereoBalance
+    )
+    let rateChanged = abs(sampleRate - appliedSampleRate) > 1.0
+    guard changed || rateChanged else { return }
+    appliedSampleRate = sampleRate > 0 ? sampleRate : 44100.0
+    recomputeCoefficients(sampleRate: Double(appliedSampleRate))
+  }
+
+  private func recomputeCoefficients(sampleRate: Double) {
+    var anyBandActive = false
+    for i in 0..<10 {
+      let gainDb = Double(bandGainsDb[i])
+      let freq = Self.bandFrequenciesHz[i]
+      if !eqEnabled || abs(gainDb) < 0.05 || freq >= sampleRate * 0.49 {
+        stages[i].active = false
+        stages[i].b0 = 1.0
+        stages[i].b1 = 0.0
+        stages[i].b2 = 0.0
+        stages[i].a1 = 0.0
+        stages[i].a2 = 0.0
+        continue
+      }
+      // Audio EQ Cookbook peaking EQ coefficients.
+      let a = pow(10.0, gainDb / 40.0)
+      let w0 = 2.0 * Double.pi * freq / sampleRate
+      let cosW0 = cos(w0)
+      let sinW0 = sin(w0)
+      let alpha = sinW0 / (2.0 * Self.bandQ)
+      let b0 = 1.0 + alpha * a
+      let b1 = -2.0 * cosW0
+      let b2 = 1.0 - alpha * a
+      let a0 = 1.0 + alpha / a
+      let a1 = -2.0 * cosW0
+      let a2 = 1.0 - alpha / a
+      let invA0 = 1.0 / a0
+      stages[i].active = true
+      stages[i].b0 = Float(b0 * invA0)
+      stages[i].b1 = Float(b1 * invA0)
+      stages[i].b2 = Float(b2 * invA0)
+      stages[i].a1 = Float(a1 * invA0)
+      stages[i].a2 = Float(a2 * invA0)
+      anyBandActive = true
+    }
+    hasActiveEqBands = anyBandActive
+    let totalDb = Double(eqEnabled ? preampDb : 0.0) + Double(replayGainBoostDb)
+    let clampedDb = min(max(totalDb, -12.0), 12.0)
+    linearGain = Float(pow(10.0, clampedDb / 20.0))
+    let bal = min(max(stereoBalance, -1.0), 1.0)
+    leftGain = bal > 0.0 ? (1.0 - bal) : 1.0
+    rightGain = bal < 0.0 ? (1.0 + bal) : 1.0
+    bypassed =
+      !hasActiveEqBands &&
+      abs(linearGain - 1.0) < 0.001 &&
+      !monoDownmix &&
+      abs(bal) < 0.005
+  }
+
+  @inline(__always)
+  private func processSampleLeft(_ input: Float) -> Float {
+    var x = input * linearGain
+    if hasActiveEqBands {
+      for i in 0..<10 {
+        if !stages[i].active { continue }
+        let y = stages[i].b0 * x + stages[i].z1L
+        stages[i].z1L = stages[i].b1 * x - stages[i].a1 * y + stages[i].z2L
+        stages[i].z2L = stages[i].b2 * x - stages[i].a2 * y
+        x = y
+      }
+    }
+    return x.isFinite ? min(max(x, -1.0), 1.0) : 0.0
+  }
+
+  @inline(__always)
+  private func processSampleRight(_ input: Float) -> Float {
+    var x = input * linearGain
+    if hasActiveEqBands {
+      for i in 0..<10 {
+        if !stages[i].active { continue }
+        let y = stages[i].b0 * x + stages[i].z1R
+        stages[i].z1R = stages[i].b1 * x - stages[i].a1 * y + stages[i].z2R
+        stages[i].z2R = stages[i].b2 * x - stages[i].a2 * y
+        x = y
+      }
+    }
+    return x.isFinite ? min(max(x, -1.0), 1.0) : 0.0
+  }
+
+  func process(
+    _ abl: UnsafeMutableAudioBufferListPointer,
+    frameCount: Int,
+    channels: Int,
+    nonInterleaved: Bool,
+    sampleRate: Float
+  ) {
+    syncIfNeeded(sampleRate: sampleRate)
+    if bypassed { return }
+
+    if nonInterleaved {
+      let bufCount = abl.count
+      guard bufCount >= 1, let ch0Raw = abl[0].mData else { return }
+      let ch0 = ch0Raw.assumingMemoryBound(to: Float.self)
+      if bufCount >= 2, let ch1Raw = abl[1].mData {
+        let ch1 = ch1Raw.assumingMemoryBound(to: Float.self)
+        for i in 0..<frameCount {
+          var l = processSampleLeft(ch0[i])
+          var r = processSampleRight(ch1[i])
+          if monoDownmix {
+            let m = (l + r) * 0.5
+            l = m
+            r = m
+          }
+          ch0[i] = l * leftGain
+          ch1[i] = r * rightGain
+        }
+      } else {
+        for i in 0..<frameCount {
+          ch0[i] = processSampleLeft(ch0[i])
+        }
+      }
+    } else {
+      guard let raw = abl[0].mData else { return }
+      let ptr = raw.assumingMemoryBound(to: Float.self)
+      let stride = max(1, channels)
+      if stride >= 2 {
+        for i in 0..<frameCount {
+          let base = i * stride
+          var l = processSampleLeft(ptr[base])
+          var r = processSampleRight(ptr[base + 1])
+          if monoDownmix {
+            let m = (l + r) * 0.5
+            l = m
+            r = m
+          }
+          ptr[base] = l * leftGain
+          ptr[base + 1] = r * rightGain
+        }
+      } else {
+        for i in 0..<frameCount {
+          ptr[i] = processSampleLeft(ptr[i])
+        }
+      }
+    }
   }
 }
 

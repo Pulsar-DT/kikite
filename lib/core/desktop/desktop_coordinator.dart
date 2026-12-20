@@ -13,8 +13,10 @@ import '../sessions/shared_session_controller.dart';
 import 'desktop_media_controls.dart';
 import 'discord_cover_resolver.dart';
 import 'discord_rpc_service.dart';
+import 'linux_sni_tray.dart';
 import 'mpris_service.dart';
 import 'wake_lock_service.dart';
+import 'window_controls.dart';
 
 /// Coordinates desktop OS integrations across playback and settings updates.
 class DesktopIntegrationCoordinator {
@@ -22,13 +24,17 @@ class DesktopIntegrationCoordinator {
     required this.controller,
     required this.getActiveServer,
     this.getSubsonicClient,
+    this.getLocalCoverPath,
     this.onRaiseRequested,
+    this.onToggleWindowRequested,
+    this.onToggleFavoriteRequested,
     this.onQuitRequested,
     this.onVolumeSaved,
     this.onOpenUriRequested,
     this.coverDiskCache,
     DesktopMediaControls? mediaControls,
     LinuxMprisService? mpris,
+    LinuxSniTrayService? linuxSniTray,
     DesktopWakeLockService? wakeLock,
     DiscordRpcService? discordRpc,
     DiscordCoverResolver? coverResolver,
@@ -36,6 +42,7 @@ class DesktopIntegrationCoordinator {
   }) : _wakeLock = wakeLock ?? DesktopWakeLockService(),
        _discordRpc = discordRpc ?? DiscordRpcService(),
        _coverResolver = coverResolver ?? DiscordCoverResolver(),
+       _linuxSniTrayOverride = linuxSniTray,
        _enabled = enabled && !kIsWeb && _isDesktopPlatform {
     _mediaControls =
         mediaControls ?? mpris ?? _createDefaultMediaControls(_buildMprisHandlers());
@@ -53,13 +60,18 @@ class DesktopIntegrationCoordinator {
   final PlaybackController controller;
   final ServerConfig? Function() getActiveServer;
   final SubsonicClient? Function()? getSubsonicClient;
+  final String? Function(Track track)? getLocalCoverPath;
   final Future<void> Function()? onRaiseRequested;
+  final Future<void> Function()? onToggleWindowRequested;
+  final Future<void> Function()? onToggleFavoriteRequested;
   final Future<void> Function()? onQuitRequested;
   final Future<void> Function(double volume01)? onVolumeSaved;
   final Future<void> Function(String uri)? onOpenUriRequested;
   final CoverDiskCache? coverDiskCache;
 
   late final DesktopMediaControls _mediaControls;
+  final LinuxSniTrayService? _linuxSniTrayOverride;
+  LinuxSniTrayService? _linuxSniTray;
   final DesktopWakeLockService _wakeLock;
   final DiscordRpcService _discordRpc;
   final DiscordCoverResolver _coverResolver;
@@ -67,12 +79,17 @@ class DesktopIntegrationCoordinator {
 
   // ignore: cancel_subscriptions - cancelled cleanly in dispose()
   StreamSubscription<PlaybackState>? _playbackSub;
+  // ignore: cancel_subscriptions - cancelled cleanly in dispose()
+  StreamSubscription<bool>? _visibilitySub;
   bool _wakeLockEnabled = false;
+  bool _minimizeToTray = false;
+  bool _windowVisible = true;
   DiscordRpcConfig _discordConfig = const DiscordRpcConfig();
   DiscordSessionInfo? _discordSession;
   Duration _lastPosition = Duration.zero;
   String? _lastTrackId;
   bool _lastPlaying = false;
+  bool _lastStarred = false;
   double? _lastVolume;
   double? _lastPlaybackSpeed;
   bool? _lastShuffled;
@@ -85,6 +102,10 @@ class DesktopIntegrationCoordinator {
   String? _lastResolvedTrackKey;
   String? _lastResolvedArtUrl;
   String? _resolvingTrackKey;
+  String? _lastTrayNowPlaying;
+  bool? _lastTrayHasTrack;
+  bool? _lastTrayPlaying;
+  bool? _lastTrayStarred;
   bool _disposed = false;
   DateTime _lastDiscordTick = DateTime.fromMillisecondsSinceEpoch(0);
 
@@ -98,18 +119,33 @@ class DesktopIntegrationCoordinator {
     if (!_enabled || _disposed || _playbackSub != null) return;
     await _mediaControls.start();
     if (_disposed || _playbackSub != null) return;
+    if (!kIsWeb && Platform.isLinux) {
+      _visibilitySub = DesktopWindow.onVisibilityChanged.listen((visible) {
+        _windowVisible = visible;
+        unawaited(_syncTrayState(controller.state, force: true));
+      });
+    }
     _playbackSub = controller.stream.listen(_onPlaybackState);
     _onPlaybackState(controller.state, forceDiscord: true);
+    if (_minimizeToTray) {
+      await _syncLinuxSniTray();
+    }
   }
 
   /// Applies updated user preferences from Settings.
   Future<void> applySettings({
     required bool wakeLockEnabled,
     required DiscordRpcConfig discordConfig,
+    bool? minimizeToTray,
   }) async {
     final discordChanged = _discordConfig != discordConfig;
+    final trayChanged =
+        minimizeToTray != null && _minimizeToTray != minimizeToTray;
     _wakeLockEnabled = wakeLockEnabled;
     _discordConfig = discordConfig;
+    if (minimizeToTray != null) {
+      _minimizeToTray = minimizeToTray;
+    }
     if (!_enabled || _disposed) return;
 
     final state = controller.state;
@@ -117,6 +153,110 @@ class DesktopIntegrationCoordinator {
     if (discordChanged) {
       await _syncDiscord(state, force: true);
     }
+    if (trayChanged) {
+      await _syncLinuxSniTray();
+      await _syncTrayState(state, force: true);
+    }
+  }
+
+  LinuxSniTrayService _ensureLinuxSniTray() {
+    return _linuxSniTray ??=
+        _linuxSniTrayOverride ??
+        LinuxSniTrayService(
+          handlers: LinuxSniTrayHandlers(
+            onPlayPause: () => controller.togglePlayPause(),
+            onPrevious: () => controller.previous(),
+            onNext: () => controller.next(),
+            onToggleFavorite: () async {
+              await onToggleFavoriteRequested?.call();
+            },
+            onToggleWindow: () async {
+              if (onToggleWindowRequested != null) {
+                await onToggleWindowRequested!();
+              } else {
+                _windowVisible = await DesktopWindow.toggleVisibility();
+                await _syncTrayState(controller.state, force: true);
+              }
+            },
+            onQuit: () async {
+              await onQuitRequested?.call();
+            },
+          ),
+        );
+  }
+
+  Future<void> _syncLinuxSniTray() async {
+    if (!_enabled || _disposed || kIsWeb || !Platform.isLinux) return;
+    if (_minimizeToTray) {
+      final sni = _ensureLinuxSniTray();
+      final started = await sni.start();
+      if (_disposed) return;
+      if (started) {
+        // Suppress GTK GtkStatusIcon so Wayland / SNI hosts do not show a broken
+        // or duplicate X11 status icon while keeping close-to-tray active.
+        await DesktopWindow.setNativeTrayIconSuppressed(true);
+        await _syncTrayState(controller.state, force: true);
+      } else {
+        await DesktopWindow.setNativeTrayIconSuppressed(false);
+      }
+    } else {
+      await _linuxSniTray?.stop();
+      await DesktopWindow.setNativeTrayIconSuppressed(false);
+    }
+  }
+
+  static String formatNowPlayingLabel(Track? track) {
+    if (track == null) return 'Not Playing';
+    final title = track.title.trim();
+    final artist = track.formattedArtist.trim().isNotEmpty
+        ? track.formattedArtist.trim()
+        : track.artist.trim();
+    if (title.isNotEmpty && artist.isNotEmpty) {
+      return '$title — $artist';
+    }
+    return title.isNotEmpty ? title : 'Not Playing';
+  }
+
+  Future<void> _syncTrayState(PlaybackState state, {bool force = false}) async {
+    if (!_enabled || _disposed) return;
+    final track = state.currentTrack;
+    final hasTrack = track != null;
+    final nowPlaying = formatNowPlayingLabel(track);
+    final playing = state.playing;
+    final isStarred = track != null && track.starred.isNotEmpty;
+
+    final changed =
+        force ||
+        nowPlaying != _lastTrayNowPlaying ||
+        hasTrack != _lastTrayHasTrack ||
+        playing != _lastTrayPlaying ||
+        isStarred != _lastTrayStarred;
+    if (!changed) return;
+
+    _lastTrayNowPlaying = nowPlaying;
+    _lastTrayHasTrack = hasTrack;
+    _lastTrayPlaying = playing;
+    _lastTrayStarred = isStarred;
+
+    final sni = _linuxSniTray;
+    if (sni != null && sni.isRunning) {
+      await sni.updateState(
+        LinuxSniTrayState(
+          nowPlaying: nowPlaying,
+          hasTrack: hasTrack,
+          playing: playing,
+          isStarred: isStarred,
+          canStar: onToggleFavoriteRequested != null,
+          windowVisible: _windowVisible,
+        ),
+      );
+    }
+    await DesktopWindow.updateTrayState(
+      nowPlaying: nowPlaying,
+      hasTrack: hasTrack,
+      playing: playing,
+      isStarred: isStarred,
+    );
   }
 
   /// Derives Discord Rich Presence session info from the active listening session.
@@ -207,6 +347,7 @@ class DesktopIntegrationCoordinator {
         }
       },
       onSetRate: (rate) => controller.setPlaybackSpeed(rate),
+      onToggleFavorite: onToggleFavoriteRequested,
       onRaise: onRaiseRequested,
       onQuit: onQuitRequested,
       onOpenUri: handleOpenUri,
@@ -245,6 +386,8 @@ class DesktopIntegrationCoordinator {
     final track = state.currentTrack;
     final trackChanged = track?.id != _lastTrackId;
     final playingChanged = state.playing != _lastPlaying;
+    final starred = track != null && track.starred.isNotEmpty;
+    final starredChanged = starred != _lastStarred;
     final volumeChanged = state.volume != _lastVolume;
     final speedChanged = state.playbackSpeed != _lastPlaybackSpeed;
     final shuffleChanged = state.queue.shuffled != _lastShuffled;
@@ -255,6 +398,7 @@ class DesktopIntegrationCoordinator {
 
     _lastTrackId = track?.id;
     _lastPlaying = state.playing;
+    _lastStarred = starred;
     _lastPosition = state.position;
     _lastVolume = state.volume;
     _lastPlaybackSpeed = state.playbackSpeed;
@@ -267,6 +411,7 @@ class DesktopIntegrationCoordinator {
         forceDiscord ||
         trackChanged ||
         playingChanged ||
+        starredChanged ||
         volumeChanged ||
         speedChanged ||
         shuffleChanged ||
@@ -290,6 +435,10 @@ class DesktopIntegrationCoordinator {
           seeked: jumped || trackChanged,
         ),
       );
+    }
+
+    if (forceDiscord || trackChanged || playingChanged || starredChanged) {
+      unawaited(_syncTrayState(state, force: forceDiscord));
     }
 
     if (playingChanged || forceDiscord) {
@@ -396,8 +545,19 @@ class DesktopIntegrationCoordinator {
   /// Cover art size bucket shared with player UI and queue prefetching.
   static const int mprisCoverSizeBucket = 640;
 
+  String? _resolveLocalDownloadCoverUrl(Track track) {
+    final localPath = getLocalCoverPath?.call(track)?.trim();
+    if (localPath == null || localPath.isEmpty) return null;
+    try {
+      if (File(localPath).existsSync()) {
+        return Uri.file(localPath).toString();
+      }
+    } catch (_) {}
+    return null;
+  }
+
   String? _resolveArtUrl(Track? track) {
-    if (track == null || track.coverArt.isEmpty) {
+    if (track == null) {
       _cachedArtServerId = null;
       _cachedArtTrackId = null;
       _cachedArtUrl = null;
@@ -405,8 +565,8 @@ class DesktopIntegrationCoordinator {
       return null;
     }
     final srv = getActiveServer();
-    if (srv == null) return null;
-    if (_cachedArtServerId == srv.id &&
+    final serverId = srv?.id ?? '';
+    if (_cachedArtServerId == serverId &&
         _cachedArtTrackId == track.id &&
         _cachedArtUrl != null) {
       final cachedUrl = _cachedArtUrl!;
@@ -422,7 +582,30 @@ class DesktopIntegrationCoordinator {
         _cachedArtUrl = fileUrl;
         return fileUrl;
       }
+      final downloadFileUrl = _resolveLocalDownloadCoverUrl(track);
+      if (downloadFileUrl != null) {
+        _cachedArtUrl = downloadFileUrl;
+        return downloadFileUrl;
+      }
       return cachedUrl;
+    }
+
+    // Prefer downloaded local cover art immediately when present (works offline
+    // and avoids unnecessary authenticated HTTP requests over D-Bus/SMTC).
+    final downloadFileUrl = _resolveLocalDownloadCoverUrl(track);
+    if (downloadFileUrl != null) {
+      _cachedArtServerId = serverId;
+      _cachedArtTrackId = track.id;
+      _cachedArtUrl = downloadFileUrl;
+      return downloadFileUrl;
+    }
+
+    if (srv == null || track.coverArt.isEmpty) {
+      _cachedArtServerId = null;
+      _cachedArtTrackId = null;
+      _cachedArtUrl = null;
+      _resolvingMprisArtKey = null;
+      return null;
     }
 
     final uri = buildCoverArtUri(
@@ -520,6 +703,10 @@ class DesktopIntegrationCoordinator {
     _disposed = true;
     await _playbackSub?.cancel();
     _playbackSub = null;
+    await _visibilitySub?.cancel();
+    _visibilitySub = null;
+    await _linuxSniTray?.dispose();
+    _linuxSniTray = null;
     await _mediaControls.dispose();
     await _wakeLock.dispose();
     await _discordRpc.dispose();

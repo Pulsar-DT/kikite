@@ -31,7 +31,11 @@ class KikiteMediaWidgetProvider : AppWidgetProvider() {
         appWidgetManager: AppWidgetManager,
         appWidgetIds: IntArray,
     ) {
-        KikiteMediaWidgetUpdater.pushToWidgets(context, appWidgetManager, appWidgetIds)
+        KikiteMediaWidgetUpdater.refreshFromPersistedState(
+            context,
+            appWidgetManager,
+            appWidgetIds,
+        )
     }
 
     override fun onReceive(context: Context, intent: Intent) {
@@ -42,11 +46,16 @@ class KikiteMediaWidgetProvider : AppWidgetProvider() {
             ACTION_PREVIOUS -> KeyEvent.KEYCODE_MEDIA_PREVIOUS
             else -> return
         }
-        val mediaIntent = Intent(Intent.ACTION_MEDIA_BUTTON).apply {
+        val downIntent = Intent(Intent.ACTION_MEDIA_BUTTON).apply {
             component = ComponentName(context, MediaButtonReceiver::class.java)
             putExtra(Intent.EXTRA_KEY_EVENT, KeyEvent(KeyEvent.ACTION_DOWN, keyCode))
         }
-        context.sendBroadcast(mediaIntent)
+        val upIntent = Intent(Intent.ACTION_MEDIA_BUTTON).apply {
+            component = ComponentName(context, MediaButtonReceiver::class.java)
+            putExtra(Intent.EXTRA_KEY_EVENT, KeyEvent(KeyEvent.ACTION_UP, keyCode))
+        }
+        context.sendBroadcast(downIntent)
+        context.sendBroadcast(upIntent)
     }
 
     companion object {
@@ -131,6 +140,36 @@ object KikiteMediaWidgetUpdater {
                 )
                 if (currentIds.isNotEmpty()) {
                     pushToWidgets(appContext, manager, currentIds)
+                }
+            }
+        }
+    }
+
+    fun refreshFromPersistedState(
+        context: Context,
+        appWidgetManager: AppWidgetManager,
+        appWidgetIds: IntArray,
+    ) {
+        if (appWidgetIds.isEmpty()) return
+        val appContext = context.applicationContext
+        pushToWidgets(appContext, appWidgetManager, appWidgetIds)
+
+        val prefs = appContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        val hasTrack = prefs.getBoolean(KEY_HAS_TRACK, false)
+        val artUri = prefs.getString(KEY_ART_URI, "")?.trim().orEmpty()
+        if (!hasTrack || artUri.isEmpty()) return
+        if (cachedArtBitmap != null && cachedArtUri == artUri) return
+
+        executor.execute {
+            val decoded = decodeArtBitmap(appContext, artUri)
+            if (decoded != null) {
+                cachedArtUri = artUri
+                cachedArtBitmap = decoded
+                val currentIds = appWidgetManager.getAppWidgetIds(
+                    ComponentName(appContext, KikiteMediaWidgetProvider::class.java),
+                )
+                if (currentIds.isNotEmpty()) {
+                    pushToWidgets(appContext, appWidgetManager, currentIds)
                 }
             }
         }

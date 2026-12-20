@@ -16,10 +16,24 @@ std::unordered_map<HWND, bool> g_last_maximized_state;
 
 inline constexpr UINT kTrayCallbackMessage = WM_APP + 0x44;
 constexpr UINT kTrayIconId = 1001;
+constexpr UINT kTrayCmdNowPlaying = 2000;
 constexpr UINT kTrayCmdShowHide = 2001;
 constexpr UINT kTrayCmdPlayPause = 2002;
 constexpr UINT kTrayCmdNext = 2003;
 constexpr UINT kTrayCmdQuit = 2004;
+constexpr UINT kTrayCmdPrevious = 2005;
+constexpr UINT kTrayCmdToggleFavorite = 2006;
+
+std::wstring Utf8ToWideTray(const std::string& utf8) {
+  if (utf8.empty()) return std::wstring();
+  const int required = MultiByteToWideChar(
+      CP_UTF8, 0, utf8.data(), static_cast<int>(utf8.size()), nullptr, 0);
+  if (required <= 0) return std::wstring();
+  std::wstring wide(static_cast<size_t>(required), L'\0');
+  MultiByteToWideChar(CP_UTF8, 0, utf8.data(), static_cast<int>(utf8.size()),
+                      wide.data(), required);
+  return wide;
+}
 
 bool GetBoolCallArg(const flutter::MethodCall<flutter::EncodableValue>& call) {
   if (call.arguments() != nullptr) {
@@ -157,6 +171,48 @@ bool FlutterWindow::OnCreate() {
             }
           }
           result->Success(flutter::EncodableValue(true));
+        } else if (method == "setNativeTrayIconSuppressed") {
+          result->Success(flutter::EncodableValue(true));
+        } else if (method == "toggleVisibility") {
+          const bool visible = ToggleWindowVisibility();
+          result->Success(flutter::EncodableValue(visible));
+        } else if (method == "isVisible") {
+          const bool visible = IsWindowVisible(hwnd) && !IsIconic(hwnd);
+          result->Success(flutter::EncodableValue(visible));
+        } else if (method == "updateTrayState") {
+          if (call.arguments() != nullptr) {
+            if (const auto* map =
+                    std::get_if<flutter::EncodableMap>(call.arguments())) {
+              auto np_it = map->find(flutter::EncodableValue("nowPlaying"));
+              if (np_it != map->end()) {
+                if (const auto* s = std::get_if<std::string>(&np_it->second)) {
+                  std::wstring wide = Utf8ToWideTray(*s);
+                  tray_now_playing_ =
+                      wide.empty() ? L"Not Playing" : std::move(wide);
+                }
+              }
+              auto has_it = map->find(flutter::EncodableValue("hasTrack"));
+              if (has_it != map->end()) {
+                if (const auto* b = std::get_if<bool>(&has_it->second)) {
+                  tray_has_track_ = *b;
+                }
+              }
+              auto play_it = map->find(flutter::EncodableValue("playing"));
+              if (play_it != map->end()) {
+                if (const auto* b = std::get_if<bool>(&play_it->second)) {
+                  tray_playing_ = *b;
+                }
+              }
+              auto star_it = map->find(flutter::EncodableValue("isStarred"));
+              if (star_it != map->end()) {
+                if (const auto* b = std::get_if<bool>(&star_it->second)) {
+                  tray_is_starred_ = *b;
+                }
+              }
+              UpdateTrayTooltip();
+            }
+          }
+          result->Success(flutter::EncodableValue(true));
         } else {
           result->NotImplemented();
         }
@@ -285,6 +341,16 @@ FlutterWindow::MessageHandler(HWND hwnd, UINT const message,
         media_controls_->HandlePostedArtwork(wparam);
       }
       return 0;
+    case kMediaControlShuffleMessage:
+      if (media_controls_) {
+        media_controls_->HandlePostedShuffle();
+      }
+      return 0;
+    case kMediaControlRepeatMessage:
+      if (media_controls_) {
+        media_controls_->HandlePostedRepeat();
+      }
+      return 0;
     case WM_CLOSE:
       if (minimize_to_tray_ && !quitting_) {
         ShowWindow(hwnd, SW_HIDE);
@@ -301,11 +367,25 @@ FlutterWindow::MessageHandler(HWND hwnd, UINT const message,
         HMENU menu = CreatePopupMenu();
         if (menu != nullptr) {
           const bool visible = IsWindowVisible(hwnd) && !IsIconic(hwnd);
+          const UINT track_flags =
+              tray_has_track_ ? MF_STRING : (MF_STRING | MF_GRAYED);
+          const wchar_t* play_label =
+              tray_has_track_ ? (tray_playing_ ? L"Pause" : L"Play")
+                              : L"Play / Pause";
+          const wchar_t* fav_label = tray_is_starred_
+                                         ? L"Remove from Favorites"
+                                         : L"Add to Favorites";
+
+          AppendMenuW(menu, MF_STRING | MF_GRAYED, kTrayCmdNowPlaying,
+                      tray_now_playing_.c_str());
+          AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
+          AppendMenuW(menu, track_flags, kTrayCmdPlayPause, play_label);
+          AppendMenuW(menu, track_flags, kTrayCmdPrevious, L"Previous Track");
+          AppendMenuW(menu, track_flags, kTrayCmdNext, L"Next Track");
+          AppendMenuW(menu, track_flags, kTrayCmdToggleFavorite, fav_label);
+          AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
           AppendMenuW(menu, MF_STRING, kTrayCmdShowHide,
                       visible ? L"Hide Kikite" : L"Show Kikite");
-          AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
-          AppendMenuW(menu, MF_STRING, kTrayCmdPlayPause, L"Play / Pause");
-          AppendMenuW(menu, MF_STRING, kTrayCmdNext, L"Next Track");
           AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
           AppendMenuW(menu, MF_STRING, kTrayCmdQuit, L"Quit");
 
@@ -327,11 +407,26 @@ FlutterWindow::MessageHandler(HWND hwnd, UINT const message,
                     std::make_unique<flutter::EncodableValue>("playPause"));
               }
               break;
+            case kTrayCmdPrevious:
+              if (window_channel_) {
+                window_channel_->InvokeMethod(
+                    "onTrayCommand",
+                    std::make_unique<flutter::EncodableValue>("previous"));
+              }
+              break;
             case kTrayCmdNext:
               if (window_channel_) {
                 window_channel_->InvokeMethod(
                     "onTrayCommand",
                     std::make_unique<flutter::EncodableValue>("next"));
+              }
+              break;
+            case kTrayCmdToggleFavorite:
+              if (window_channel_) {
+                window_channel_->InvokeMethod(
+                    "onTrayCommand",
+                    std::make_unique<flutter::EncodableValue>(
+                        "toggleFavorite"));
               }
               break;
             case kTrayCmdQuit:
@@ -391,10 +486,27 @@ void FlutterWindow::CreateTrayIcon() {
   nid.uFlags = NIF_ICON | NIF_MESSAGE | NIF_TIP;
   nid.uCallbackMessage = kTrayCallbackMessage;
   nid.hIcon = LoadIcon(GetModuleHandle(nullptr), MAKEINTRESOURCE(IDI_APP_ICON));
-  wcsncpy_s(nid.szTip, L"Kikite", _TRUNCATE);
+  const wchar_t* tip =
+      tray_has_track_ ? tray_now_playing_.c_str() : L"Kikite";
+  wcsncpy_s(nid.szTip, tip, _TRUNCATE);
   if (Shell_NotifyIconW(NIM_ADD, &nid)) {
     tray_icon_created_ = true;
   }
+}
+
+void FlutterWindow::UpdateTrayTooltip() {
+  if (!tray_icon_created_) return;
+  HWND hwnd = GetHandle();
+  if (hwnd == nullptr) return;
+  NOTIFYICONDATAW nid{};
+  nid.cbSize = sizeof(NOTIFYICONDATAW);
+  nid.hWnd = hwnd;
+  nid.uID = kTrayIconId;
+  nid.uFlags = NIF_TIP;
+  const wchar_t* tip =
+      tray_has_track_ ? tray_now_playing_.c_str() : L"Kikite";
+  wcsncpy_s(nid.szTip, tip, _TRUNCATE);
+  Shell_NotifyIconW(NIM_MODIFY, &nid);
 }
 
 void FlutterWindow::DestroyTrayIcon() {
@@ -410,13 +522,15 @@ void FlutterWindow::DestroyTrayIcon() {
   tray_icon_created_ = false;
 }
 
-void FlutterWindow::ToggleWindowVisibility() {
+bool FlutterWindow::ToggleWindowVisibility() {
   HWND hwnd = GetHandle();
-  if (hwnd == nullptr) return;
+  if (hwnd == nullptr) return false;
   if (IsWindowVisible(hwnd) && !IsIconic(hwnd)) {
     ShowWindow(hwnd, SW_HIDE);
+    return false;
   } else {
     ShowWindow(hwnd, IsIconic(hwnd) ? SW_RESTORE : SW_SHOW);
     SetForegroundWindow(hwnd);
+    return true;
   }
 }

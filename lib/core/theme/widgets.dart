@@ -16,6 +16,7 @@ import '../downloads/download_storage.dart';
 import '../theme/haptics.dart';
 import '../theme/tokens.dart';
 import '../../app/providers.dart';
+import '../../shared/widgets/star_rating.dart';
 
 int quantizeCoverBucketPx(int rawPx) =>
     rawPx <= 128 ? 128 : (rawPx <= 280 ? 256 : (rawPx <= 520 ? 384 : 640));
@@ -85,9 +86,15 @@ class CoverArtView extends ConsumerWidget {
         : null;
 
     final Widget img;
+    final customHeaders = srv != null && srv.customHeaders.isNotEmpty
+        ? srv.customHeaders
+        : null;
     if (localImg != null) {
       img = localImg;
-    } else if (diskCache != null && diskCache.isSupported) {
+    } else if (diskCache != null &&
+        diskCache.isSupported &&
+        customHeaders == null &&
+        srv?.allowSelfSignedCert != true) {
       img = _DiskCachedCoverImage(
         cache: diskCache,
         uri: uri!,
@@ -99,6 +106,7 @@ class CoverArtView extends ConsumerWidget {
     } else {
       img = Image.network(
         uri.toString(),
+        headers: customHeaders,
         width: size,
         height: size,
         cacheWidth: bucketPx,
@@ -639,15 +647,26 @@ class _TrackRowTileState extends State<TrackRowTile> {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  Text(
-                    track.title,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(
-                      color: isActive ? c.accent : c.text,
-                      fontSize: 14.5,
-                      fontWeight: isActive ? FontWeight.w600 : FontWeight.w500,
-                    ),
+                  Row(
+                    children: [
+                      Flexible(
+                        child: Text(
+                          track.title,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            color: isActive ? c.accent : c.text,
+                            fontSize: 14.5,
+                            fontWeight:
+                                isActive ? FontWeight.w600 : FontWeight.w500,
+                          ),
+                        ),
+                      ),
+                      if (track.isExplicit) ...[
+                        const SizedBox(width: 6),
+                        const ExplicitBadge(compact: true),
+                      ],
+                    ],
                   ),
                   const SizedBox(height: 2),
                   Text(

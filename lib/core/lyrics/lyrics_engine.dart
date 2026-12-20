@@ -19,6 +19,10 @@ const int kLyricsGlowFadeMs = 500;
 const int kLyricsSweetHoldMs = 800;
 const int kLyricsBgLingerMs = 400;
 
+/// Maximum timestamp delta (in milliseconds) for grouping consecutive
+/// co-timed synced lines into a bilingual primary + secondary line cluster.
+const int kLyricsBilingualGroupThresholdMs = 50;
+
 enum LyricsMode { word, line, unsynced, none }
 
 enum LinePhase { future, active, past }
@@ -81,6 +85,7 @@ class PreparedLine {
     required this.side,
     required this.pastState,
     required this.futureState,
+    this.secondaryLines = const [],
   });
 
   final int index;
@@ -95,10 +100,16 @@ class PreparedLine {
   /// Zone side: 0 = left (`main` or shared grid), 1 = center (`v1000`), 2 = right (`v2+`/`v2000+`).
   final int side;
 
+  /// Co-timed secondary lines (e.g. translation or romanization) grouped under
+  /// this primary line when timestamps are within [kLyricsBilingualGroupThresholdMs].
+  final List<String> secondaryLines;
+
   /// Precomputed immutable states for inactive lines so high-refresh tickers
   /// (120–480+ Hz) do zero heap allocations for past/future lines.
   final LineTickState pastState;
   final LineTickState futureState;
+
+  bool get hasSecondaryLines => secondaryLines.isNotEmpty;
 
   bool get isGrid =>
       columns.where((c) => c.hasCues && c.role != 'bg').length > 1;
@@ -121,6 +132,9 @@ class PreparedLyrics {
   final List<LyricAgent> agents;
   final LyricsMode mode;
   final bool instrumental;
+
+  /// Whether at least one line carries grouped bilingual/translation lines.
+  bool get hasBilingualLines => lines.any((l) => l.hasSecondaryLines);
 }
 
 @immutable
@@ -202,6 +216,93 @@ StructuredLyrics? selectPreferredLyrics(
   return entries.first;
 }
 
+final _lrcTimestampRe = RegExp(r'\[(\d{1,3}):(\d{2})(?:[.:](\d{1,3}))?\]');
+final _lrcOffsetTagRe = RegExp(
+  r'^\s*\[offset\s*:\s*([+-]?\d+)\s*\]\s*$',
+  caseSensitive: false,
+);
+final _lrcMetaTagRe = RegExp(r'^\s*\[[a-zA-Z]{2,12}\s*:[^\]]*\]\s*$');
+
+/// Parses raw LRC text (including multi-timestamp lines and bilingual co-timed
+/// original + translation/romaji lines) into a [StructuredLyrics] payload ready
+/// for [prepareLyrics].
+StructuredLyrics parseSyncedLrcToStructuredLyrics(
+  String raw, {
+  String lang = 'und',
+  String source = 'lrc',
+  String displayArtist = '',
+  String displayTitle = '',
+}) {
+  final normalized = raw.replaceAll('\r\n', '\n').replaceAll('\r', '\n');
+  final rawLines = normalized.split('\n');
+  var offsetMs = 0;
+  final timedEntries = <(int ms, int order, String text)>[];
+  final plainLines = <LyricLine>[];
+  var order = 0;
+
+  for (final rawLine in rawLines) {
+    final trimmed = rawLine.trim();
+    if (trimmed.isEmpty) continue;
+
+    final offsetMatch = _lrcOffsetTagRe.firstMatch(trimmed);
+    if (offsetMatch != null) {
+      offsetMs = int.tryParse(offsetMatch.group(1)!) ?? offsetMs;
+      continue;
+    }
+
+    final matches = _lrcTimestampRe.allMatches(rawLine).toList();
+    if (matches.isEmpty) {
+      if (_lrcMetaTagRe.hasMatch(trimmed)) continue;
+      plainLines.add(LyricLine(value: trimmed));
+      continue;
+    }
+
+    final text = rawLine.replaceAll(_lrcTimestampRe, '').trim();
+    for (final m in matches) {
+      final min = int.tryParse(m.group(1)!) ?? 0;
+      final sec = int.tryParse(m.group(2)!) ?? 0;
+      final fracRaw = m.group(3) ?? '';
+      final ms = switch (fracRaw.length) {
+        0 => 0,
+        1 => (int.tryParse(fracRaw) ?? 0) * 100,
+        2 => (int.tryParse(fracRaw) ?? 0) * 10,
+        _ => int.tryParse(fracRaw.substring(0, 3)) ?? 0,
+      };
+      final startMs = min * 60000 + sec * 1000 + ms;
+      timedEntries.add((startMs, order++, text));
+    }
+  }
+
+  if (timedEntries.isNotEmpty) {
+    timedEntries.sort((a, b) {
+      final cmp = a.$1.compareTo(b.$1);
+      return cmp != 0 ? cmp : a.$2.compareTo(b.$2);
+    });
+    return StructuredLyrics(
+      lang: lang,
+      synced: true,
+      offset: offsetMs,
+      source: source,
+      displayArtist: displayArtist,
+      displayTitle: displayTitle,
+      lines: [
+        for (final entry in timedEntries)
+          LyricLine(start: entry.$1, value: entry.$3),
+      ],
+    );
+  }
+
+  return StructuredLyrics(
+    lang: lang,
+    synced: false,
+    offset: offsetMs,
+    source: source,
+    displayArtist: displayArtist,
+    displayTitle: displayTitle,
+    lines: plainLines,
+  );
+}
+
 /// Pure preparation step matching `prepareLyrics` + `computeWindows` in `onzoku/tools/lyrics-test.html`.
 PreparedLyrics prepareLyrics(StructuredLyrics entry) {
   final agentsById = <String, LyricAgent>{};
@@ -278,6 +379,29 @@ PreparedLyrics prepareLyrics(StructuredLyrics entry) {
       ),
     );
   }
+
+  // Group consecutive co-timed lines (<= kLyricsBilingualGroupThresholdMs) into
+  // primary + secondary lines for bilingual/translation/romaji synced lyrics
+  // instead of flickering between them or truncating the primary line window.
+  final groupedDraftLines = <_DraftLine>[];
+  for (final curr in draftLines) {
+    if (groupedDraftLines.isNotEmpty &&
+        _canMergeAsBilingualSecondary(groupedDraftLines.last, curr)) {
+      final prev = groupedDraftLines.last;
+      final secondaryText = _draftLinePrimaryText(curr);
+      if (secondaryText.isNotEmpty) {
+        prev.secondaryLines.add(secondaryText);
+        if (curr.end != null && (prev.end == null || curr.end! > prev.end!)) {
+          prev.end = curr.end;
+        }
+        continue;
+      }
+    }
+    groupedDraftLines.add(curr);
+  }
+  draftLines
+    ..clear()
+    ..addAll(groupedDraftLines);
 
   for (var i = 0; i < draftLines.length; i++) {
     final ln = draftLines[i];
@@ -483,6 +607,7 @@ PreparedLyrics prepareLyrics(StructuredLyrics entry) {
         columns: immutableCols,
         isBg: ln.isBg,
         side: ln.side,
+        secondaryLines: List<String>.unmodifiable(ln.secondaryLines),
         pastState: pastState,
         futureState: futureState,
       ),
@@ -828,6 +953,48 @@ class _DraftCol {
   bool synthetic = false;
 }
 
+String _draftLinePrimaryText(_DraftLine line) {
+  final raw = line.value.trim();
+  if (raw.isNotEmpty) return raw;
+  for (final col in line.cols) {
+    final t = col.value.trim();
+    if (t.isNotEmpty) return t;
+  }
+  return '';
+}
+
+bool _canMergeAsBilingualSecondary(_DraftLine prev, _DraftLine curr) {
+  if (prev.start == null || curr.start == null) return false;
+  if ((curr.start! - prev.start!).abs() > kLyricsBilingualGroupThresholdMs) {
+    return false;
+  }
+  if (prev.isBg || curr.isBg) return false;
+  if (curr.type.isNotEmpty) return false;
+  if (_draftLinePrimaryText(prev).isEmpty ||
+      _draftLinePrimaryText(curr).isEmpty) {
+    return false;
+  }
+  // Keep multi-cue karaoke lines separate so word-level sync is never lost.
+  if (curr.cols.any((c) => c.cues != null && c.cues!.length > 1)) {
+    return false;
+  }
+  // Preserve multi-agent duets when distinct vocal agents sing together.
+  final prevAgents = <String>{
+    for (final c in prev.cols)
+      if (c.agentId != null && c.agentId!.isNotEmpty) c.agentId!,
+  };
+  final currAgents = <String>{
+    for (final c in curr.cols)
+      if (c.agentId != null && c.agentId!.isNotEmpty) c.agentId!,
+  };
+  if (prevAgents.isNotEmpty &&
+      currAgents.isNotEmpty &&
+      !setEquals(prevAgents, currAgents)) {
+    return false;
+  }
+  return true;
+}
+
 class _DraftLine {
   _DraftLine({
     required this.index,
@@ -846,5 +1013,6 @@ class _DraftLine {
   final String type;
   final List<_DraftCol> cols;
   final bool isBg;
+  final List<String> secondaryLines = <String>[];
   int side = 0;
 }

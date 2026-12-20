@@ -246,6 +246,9 @@ class _FakePlayerService
   Future<void> setAudioDevice(String deviceId) async {}
   @override
   Future<void> setEqualizer(EqualizerConfig config) async {}
+
+  @override
+  Future<void> setDspConfig(AudioDspConfig config) async {}
   @override
   Future<void> setCrossfadeMultiplier(double multiplier) async {}
   @override

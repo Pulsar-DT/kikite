@@ -50,17 +50,27 @@ class KikiteMobileAudioHandler extends asvc.BaseAudioHandler
   KikiteMobileAudioHandler({
     @visibleForTesting ja.AudioPlayer? player,
     @visibleForTesting ja.AndroidEqualizer? androidEqualizer,
+    @visibleForTesting ja.AndroidLoudnessEnhancer? androidLoudnessEnhancer,
   }) {
     if (player != null) {
       _player = player;
       _androidEqualizer = androidEqualizer;
+      _androidLoudnessEnhancer = androidLoudnessEnhancer;
     } else {
-      final eq = androidEqualizer ??
-          ((!kIsWeb && Platform.isAndroid) ? ja.AndroidEqualizer() : null);
+      final isAndroid = !kIsWeb && Platform.isAndroid;
+      final eq = androidEqualizer ?? (isAndroid ? ja.AndroidEqualizer() : null);
+      final enhancer =
+          androidLoudnessEnhancer ??
+          (isAndroid ? ja.AndroidLoudnessEnhancer() : null);
       _androidEqualizer = eq;
+      _androidLoudnessEnhancer = enhancer;
+      final effects = <ja.AndroidAudioEffect>[
+        ?eq,
+        ?enhancer,
+      ];
       _player = ja.AudioPlayer(
-        audioPipeline: eq != null
-            ? ja.AudioPipeline(androidAudioEffects: [eq])
+        audioPipeline: effects.isNotEmpty
+            ? ja.AudioPipeline(androidAudioEffects: effects)
             : null,
         audioLoadConfiguration: loadConfig,
         handleInterruptions: false,
@@ -85,6 +95,12 @@ class KikiteMobileAudioHandler extends asvc.BaseAudioHandler
   late ja.AudioPlayer _player;
   ja.AndroidEqualizer? _androidEqualizer;
   ja.AndroidEqualizer? get androidEqualizer => _androidEqualizer;
+  ja.AndroidLoudnessEnhancer? _androidLoudnessEnhancer;
+  ja.AndroidLoudnessEnhancer? get androidLoudnessEnhancer =>
+      _androidLoudnessEnhancer;
+  bool singleItemMode = false;
+  int logicalIndex = -1;
+  bool Function()? onSingleItemCompleted;
   final StreamController<bool> _playingController =
       StreamController<bool>.broadcast();
   final StreamController<Duration> _positionController =
@@ -541,9 +557,13 @@ class KikiteMobileAudioHandler extends asvc.BaseAudioHandler
 
     _playerSubs.add(
       target.playerStateStream.listen((ps) {
-        if (ps.processingState == ja.ProcessingState.completed &&
-            !_completedController.isClosed) {
-          _completedController.add(true);
+        if (ps.processingState == ja.ProcessingState.completed) {
+          if (singleItemMode && onSingleItemCompleted?.call() == true) {
+            return;
+          }
+          if (!_completedController.isClosed) {
+            _completedController.add(true);
+          }
         }
       }),
     );
@@ -558,11 +578,28 @@ class KikiteMobileAudioHandler extends asvc.BaseAudioHandler
     );
   }
 
+  void emitLogicalIndexTransition(int index, PlaybackTrackSource src) {
+    logicalIndex = index;
+    if (_indexController.isClosed) return;
+    final item = toMediaItem(src);
+    _lastEmittedIndex = index;
+    _lastEmittedUid = src.uid;
+    setActiveMediaItem(item, fromEngineTag: true);
+    if (!suppressOffsetSync) {
+      _activeStartOffset =
+          _offsetByUid.containsKey(src.uid)
+              ? _offsetByUid[src.uid]!
+              : src.startOffset;
+    }
+    _indexController.add(EngineIndexEvent(index: index, uid: src.uid));
+  }
+
   @visibleForTesting
   void handleEngineIndexEvent(
     int? idx, {
     required List<ja.IndexedAudioSource> sequence,
   }) {
+    if (singleItemMode) return;
     if (idx == null || _indexController.isClosed) return;
     String? uid;
     asvc.MediaItem? tagItem;
@@ -694,7 +731,9 @@ class KikiteMobileAudioHandler extends asvc.BaseAudioHandler
       ja.ProcessingState.completed => asvc.AudioProcessingState.completed,
     };
 
-    final rawIndex = event.currentIndex;
+    final rawIndex = singleItemMode
+        ? (logicalIndex >= 0 ? logicalIndex : null)
+        : event.currentIndex;
     final winLen = queue.value.length;
     final windowedIndex =
         (rawIndex != null &&
@@ -752,9 +791,11 @@ class KikiteMobileAudioHandler extends asvc.BaseAudioHandler
     required bool shouldPlay,
     List<asvc.MediaItem>? prebuiltItems,
     ja.AndroidEqualizer? equalizer,
+    ja.AndroidLoudnessEnhancer? loudnessEnhancer,
+    double? targetVolume,
   }) async {
     final oldPlayer = _player;
-    final targetVolume = oldPlayer.volume.clamp(0.0, 1.0);
+    final resolvedVolume = (targetVolume ?? oldPlayer.volume).clamp(0.0, 1.0);
     _offsetByUid
       ..clear()
       ..addEntries(sources.map((s) => MapEntry(s.uid, s.startOffset)));
@@ -762,6 +803,7 @@ class KikiteMobileAudioHandler extends asvc.BaseAudioHandler
         (activeIndex >= 0 && activeIndex < sources.length)
             ? sources[activeIndex].startOffset
             : Duration.zero;
+    logicalIndex = activeIndex;
     syncQueueMediaItems(
       sources,
       currentIndex: activeIndex,
@@ -775,10 +817,11 @@ class KikiteMobileAudioHandler extends asvc.BaseAudioHandler
       );
     }
 
-    await nextPlayer.setVolume(targetVolume);
+    await nextPlayer.setVolume(resolvedVolume);
     resetIndexTracking();
     _player = nextPlayer;
     _androidEqualizer = equalizer;
+    _androidLoudnessEnhancer = loudnessEnhancer;
     _bindPlayerEvents(nextPlayer);
 
     if (shouldPlay && !nextPlayer.playing) {
@@ -1129,15 +1172,14 @@ class KikiteMobileAudioHandler extends asvc.BaseAudioHandler
 }
 
 /// Mobile (`Android` / `iOS`) [PlayerService] implementation powered by `just_audio` + `audio_service` + `audio_session`.
-class MobileAudioPlayerService
-    with NoOpDualDeckCrossfadeMixin
-    implements PlayerService {
+class MobileAudioPlayerService implements PlayerService {
   MobileAudioPlayerService({
     required ServerConfig? Function() getActiveServer,
     KikiteMobileAudioHandler? handler,
     AppLogger? logger,
     @visibleForTesting this._isAndroidOverride,
     @visibleForTesting this._isIosOverride,
+    @visibleForTesting this._standbyPlayerFactory,
   }) : _handler = handler ?? _sharedHandler ?? KikiteMobileAudioHandler() {
     if (logger != null) {
       _handler.logger = logger;
@@ -1148,6 +1190,8 @@ class MobileAudioPlayerService
       '[mobile-audio] Player service bound (sharedHandler=${!_ownsHandler})',
     );
     _duckMultiplier = _handler.duckMultiplier;
+    _handler.singleItemMode = !_gaplessEnabled;
+    _handler.onSingleItemCompleted = _handleSingleItemCompleted;
     _handler.onDuckMultiplierChanged = (multiplier) {
       _duckMultiplier = multiplier;
       unawaited(
@@ -1155,6 +1199,11 @@ class MobileAudioPlayerService
           _handler._logWarn('[mobile-audio] Duck volume update failed: $e');
         }),
       );
+      if (_crossfadePlayer != null) {
+        unawaited(
+          _applyStandbyEffectiveVolume().catchError((Object _) {}),
+        );
+      }
     };
     _indexSub = _handler.indexStream.listen((event) {
       if (_isMutatingQueue) return;
@@ -1320,6 +1369,8 @@ class MobileAudioPlayerService
 
   static const MethodChannel _visualizerCtrlChannel =
       MethodChannel('kikite/visualizer_ctrl');
+  static const MethodChannel _iosAudioDspChannel =
+      MethodChannel('kikite/audio_dsp');
   static const EventChannel _visualizerEventChannel =
       EventChannel('kikite/visualizer');
   static final List<double> _zeroVisualizerBands = List<double>.unmodifiable(
@@ -1338,9 +1389,25 @@ class MobileAudioPlayerService
   double _crossfadeMultiplier = 1.0;
   double _duckMultiplier = 1.0;
   bool _gaplessEnabled = true;
+  int _logicalIndex = -1;
+  bool _advancingSingleItem = false;
   double _playbackSpeed = 1.0;
   ja.LoopMode _lastSentLoopMode = ja.LoopMode.off;
   double? _lastSentVolume;
+  bool? _lastSentEnhancerEnabled;
+  double? _lastSentEnhancerGainDb;
+  double _lastSentIosReplayGainBoostDb = 0.0;
+  AudioDspConfig _dspConfig = const AudioDspConfig();
+
+  final ja.AudioPlayer Function()? _standbyPlayerFactory;
+  ja.AudioPlayer? _crossfadePlayer;
+  ja.AndroidEqualizer? _crossfadeEqualizer;
+  ja.AndroidLoudnessEnhancer? _crossfadeLoudnessEnhancer;
+  List<PlaybackTrackSource> _crossfadeSources = const [];
+  int _crossfadeIndex = -1;
+  double _crossfadeStandbyMultiplier = 0.0;
+  double? _lastSentStandbyVolume;
+  int _crossfadePrepareGen = 0;
 
   bool get gaplessEnabled => _gaplessEnabled;
   double? _lastLoggedRgScale;
@@ -1401,26 +1468,139 @@ class MobileAudioPlayerService
 
   ja.AudioPlayer get _player => _handler.player;
 
-  double _currentReplayGainScale({int? index}) {
+  double _currentReplayGainScale({
+    int? index,
+    List<PlaybackTrackSource>? sourcesOverride,
+  }) {
+    final srcs = sourcesOverride ?? _sources;
     final idx = index ?? currentIndex;
-    final info = (idx >= 0 && idx < _sources.length)
-        ? _sources[idx].track.replayGain
+    final info = (idx >= 0 && idx < srcs.length)
+        ? srcs[idx].track.replayGain
         : null;
     return computeReplayGainScale(
       info,
       _replayGainMode,
       preferAlbum: _preferAlbumReplayGain,
       preAmpDb: _replayGainPreAmpDb,
-      maxScale: 1.0,
+      maxScale: (_isAndroid || _isIos) ? kMaxPositiveReplayGainScale : 1.0,
     );
   }
 
-  Future<void> _applyEffectiveVolume({int? index}) {
+  Future<void> _applyAndroidLoudnessEnhancer(
+    ja.AndroidLoudnessEnhancer? enhancer, {
+    required bool enabled,
+    required double gainDb,
+    bool cacheOnPrimary = true,
+  }) async {
+    if (enhancer == null) return;
+    final unchanged = cacheOnPrimary &&
+        _lastSentEnhancerEnabled == enabled &&
+        _lastSentEnhancerGainDb != null &&
+        (gainDb - _lastSentEnhancerGainDb!).abs() < 0.01;
+    if (unchanged) return;
+    if (cacheOnPrimary) {
+      _lastSentEnhancerEnabled = enabled;
+      _lastSentEnhancerGainDb = gainDb;
+    }
+    try {
+      await enhancer.setEnabled(enabled);
+      if (enabled) {
+        await enhancer.setTargetGain(gainDb);
+      }
+    } catch (e) {
+      _handler._logWarn('[mobile-audio] LoudnessEnhancer update failed: $e');
+    }
+  }
+
+  Future<void> _syncIosAudioDsp({double? replayGainBoostDb}) async {
+    if (!_isIos) return;
+    final boost = replayGainBoostDb ?? _lastSentIosReplayGainBoostDb;
+    _lastSentIosReplayGainBoostDb = boost;
+    try {
+      await _iosAudioDspChannel.invokeMethod<void>(
+        'updateDsp',
+        <String, Object?>{
+          'eqEnabled': _equalizerConfig.enabled,
+          'bandGainsDb': _equalizerConfig.bandGainsDb,
+          'preampDb': _equalizerConfig.enabled
+              ? _equalizerConfig.preampDb
+              : 0.0,
+          'replayGainBoostDb': boost,
+          'monoDownmix': _dspConfig.monoDownmix,
+          'stereoBalance': _dspConfig.stereoBalance,
+        },
+      );
+    } on MissingPluginException {
+      // iOS channel not attached (e.g. headless/test environment); ignore.
+    } on PlatformException catch (e) {
+      _handler._logWarn('[mobile-audio] iOS audio DSP update failed: $e');
+    } catch (_) {}
+  }
+
+  Future<void> _applySkipSilenceToPlayer(
+    ja.AudioPlayer player,
+    bool enabled,
+  ) async {
+    if (!_isAndroid) return;
+    try {
+      await player.setSkipSilenceEnabled(enabled);
+    } catch (e) {
+      _handler._logWarn('[mobile-audio] setSkipSilenceEnabled failed: $e');
+    }
+  }
+
+  Future<void> _applyPitchToPlayer(
+    ja.AudioPlayer player,
+    double semitones,
+  ) async {
+    if (!_isAndroid && !_isIos) return;
+    final pitch = pitchRatioFromSemitones(semitones);
+    try {
+      await player.setPitch(pitch);
+    } catch (e) {
+      _handler._logWarn('[mobile-audio] setPitch failed: $e');
+    }
+  }
+
+  Future<void> _applyEffectiveVolume({int? index}) async {
     final idx = index ?? currentIndex;
     final rgScale = _currentReplayGainScale(index: idx);
-    final effective =
-        (_userVolume * rgScale * _crossfadeMultiplier * _duckMultiplier)
-            .clamp(0.0, 1.0);
+    final double effective;
+    if (_isAndroid) {
+      final plan = computeAndroidGainPlan(
+        userVolume: _userVolume,
+        replayGainScale: rgScale,
+        crossfadeMultiplier: _crossfadeMultiplier,
+        duckMultiplier: _duckMultiplier,
+        eqEnabled: _equalizerConfig.enabled,
+        eqPreampDb: _equalizerConfig.preampDb,
+      );
+      effective = plan.playerVolume;
+      await _applyAndroidLoudnessEnhancer(
+        _handler.androidLoudnessEnhancer,
+        enabled: plan.loudnessEnhancerEnabled,
+        gainDb: plan.loudnessEnhancerGainDb,
+        cacheOnPrimary: true,
+      );
+    } else if (_isIos) {
+      final boostDb = computePositiveReplayGainBoostDb(rgScale);
+      if ((boostDb - _lastSentIosReplayGainBoostDb).abs() >= 0.01) {
+        unawaited(_syncIosAudioDsp(replayGainBoostDb: boostDb));
+      }
+      effective =
+          (_userVolume *
+                  rgScale.clamp(0.0, 1.0) *
+                  _crossfadeMultiplier *
+                  _duckMultiplier)
+              .clamp(0.0, 1.0);
+    } else {
+      effective =
+          (_userVolume *
+                  rgScale.clamp(0.0, 1.0) *
+                  _crossfadeMultiplier *
+                  _duckMultiplier)
+              .clamp(0.0, 1.0);
+    }
     if (rgScale != _lastLoggedRgScale || idx != _lastLoggedRgIndex) {
       _lastLoggedRgScale = rgScale;
       _lastLoggedRgIndex = idx;
@@ -1435,10 +1615,10 @@ class MobileAudioPlayerService
         (effective - _lastSentVolume!).abs() < 1e-4 &&
         !(effective == 0.0 && _lastSentVolume != 0.0) &&
         !(effective == 1.0 && _lastSentVolume != 1.0)) {
-      return Future<void>.value();
+      return;
     }
     _lastSentVolume = effective;
-    return _player.setVolume(effective);
+    await _player.setVolume(effective);
   }
 
   void _syncOffsets({String? activeUid}) => _handler.syncSourceOffsetsByUid(
@@ -1494,6 +1674,9 @@ class MobileAudioPlayerService
       !_visualizerUnavailable;
 
   @override
+  bool get supportsDualDeckCrossfade => true;
+
+  @override
   bool get playing => _player.playing;
 
   @override
@@ -1514,7 +1697,8 @@ class MobileAudioPlayerService
       _player.processingState == ja.ProcessingState.buffering;
 
   @override
-  int get currentIndex => _player.currentIndex ?? -1;
+  int get currentIndex =>
+      _gaplessEnabled ? (_player.currentIndex ?? -1) : _logicalIndex;
 
   @override
   double get volume => _userVolume;
@@ -1590,8 +1774,11 @@ class MobileAudioPlayerService
     int initialIndex = 0,
     bool play = true,
   }) async {
+    await _disposeCrossfadeStandbyUnlocked(bumpGen: true);
     if (sources.isEmpty) {
       _sources.clear();
+      _logicalIndex = -1;
+      _handler.logicalIndex = -1;
       _handler.resetIndexTracking();
       _handler.clearTrackStarredOverrides();
       _handler.syncSourceOffsetsByUid(const {}, activeUid: '');
@@ -1615,13 +1802,12 @@ class MobileAudioPlayerService
       _sources
         ..clear()
         ..addAll(sources);
+      _logicalIndex = safeIdx;
+      _handler.logicalIndex = safeIdx;
+      _handler.singleItemMode = !_gaplessEnabled;
       _syncOffsets(activeUid: sources[safeIdx].uid);
       final mediaItems = [
         for (final s in sources) _handler.toMediaItem(s),
-      ];
-      final audioSources = [
-        for (var i = 0; i < sources.length; i++)
-          _handler.toAudioSource(sources[i], item: mediaItems[i]),
       ];
       _handler.syncQueueMediaItems(
         sources,
@@ -1633,14 +1819,40 @@ class MobileAudioPlayerService
       if ((_playbackSpeed - 1.0).abs() > 0.001) {
         await _player.setSpeed(_playbackSpeed);
       }
-      await _player
-          .setAudioSources(
-            audioSources,
-            initialIndex: safeIdx,
-            initialPosition: Duration.zero,
-            preload: false,
-          )
-          .timeout(const Duration(seconds: 20));
+      if (_dspConfig.skipSilence && _isAndroid) {
+        await _applySkipSilenceToPlayer(_player, true);
+      }
+      if (_dspConfig.pitchSemitones.abs() > 0.01 && (_isAndroid || _isIos)) {
+        await _applyPitchToPlayer(_player, _dspConfig.pitchSemitones);
+      }
+      if (_gaplessEnabled) {
+        final audioSources = [
+          for (var i = 0; i < sources.length; i++)
+            _handler.toAudioSource(sources[i], item: mediaItems[i]),
+        ];
+        await _player
+            .setAudioSources(
+              audioSources,
+              initialIndex: safeIdx,
+              initialPosition: Duration.zero,
+              preload: false,
+            )
+            .timeout(const Duration(seconds: 20));
+      } else {
+        final singleSource = _handler.toAudioSource(
+          sources[safeIdx],
+          item: mediaItems[safeIdx],
+        );
+        await _player
+            .setAudioSources(
+              [singleSource],
+              initialIndex: 0,
+              initialPosition: Duration.zero,
+              preload: false,
+            )
+            .timeout(const Duration(seconds: 20));
+        _handler.emitLogicalIndexTransition(safeIdx, sources[safeIdx]);
+      }
       if (play) {
         _requestAndroidNotificationPermissionIfNeeded();
         unawaited(
@@ -1653,7 +1865,7 @@ class MobileAudioPlayerService
       }
     } finally {
       _handler.suppressOffsetSync = false;
-      _handler.resolveActiveOffsetFromPlayer(index: safeIdx);
+      _handler.resolveActiveOffsetFromPlayer(index: _gaplessEnabled ? safeIdx : 0);
       _handler.suppressStreamEvents = false;
       if (switchingOffset) {
         _handler.emitActivePositionSnapshot();
@@ -1661,12 +1873,70 @@ class MobileAudioPlayerService
     }
   }
 
+  bool _handleSingleItemCompleted() {
+    if (_gaplessEnabled || _advancingSingleItem || _sources.isEmpty) {
+      return false;
+    }
+    if (_lastSentLoopMode == ja.LoopMode.one) {
+      return false;
+    }
+    var nextIdx = _logicalIndex + 1;
+    if (nextIdx >= _sources.length) {
+      if (_lastSentLoopMode == ja.LoopMode.all) {
+        nextIdx = 0;
+      } else {
+        return false;
+      }
+    }
+    _advancingSingleItem = true;
+    unawaited(
+      _advanceSingleItemTo(nextIdx).whenComplete(() {
+        _advancingSingleItem = false;
+      }),
+    );
+    return true;
+  }
+
+  Future<void> _advanceSingleItemTo(int nextIdx) {
+    final myGen = ++_jumpGen;
+    return _runPlaylistMutation(() async {
+      if (myGen != _jumpGen || _gaplessEnabled) return;
+      if (nextIdx < 0 || nextIdx >= _sources.length) return;
+      await _disposeCrossfadeStandbyUnlocked(bumpGen: true);
+      final src = _sources[nextIdx];
+      _logicalIndex = nextIdx;
+      _handler.logicalIndex = nextIdx;
+      final item = _handler.toMediaItem(src);
+      _handler.syncQueueMediaItems(_sources, currentIndex: nextIdx);
+      _handler.setActiveMediaItem(item);
+      // Apply ReplayGain strictly BEFORE loading & starting the next track.
+      await _applyEffectiveVolume(index: nextIdx);
+      await _player
+          .setAudioSources(
+            [_handler.toAudioSource(src, item: item)],
+            initialIndex: 0,
+            initialPosition: Duration.zero,
+            preload: false,
+          )
+          .timeout(const Duration(seconds: 20));
+      _handler.emitLogicalIndexTransition(nextIdx, src);
+      _requestAndroidNotificationPermissionIfNeeded();
+      unawaited(
+        _player.play().catchError((Object e) {
+          _handler._logWarn('[mobile-audio] Single-item advance play failed: $e');
+        }),
+      );
+    });
+  }
+
   @override
   Future<void> appendSource(PlaybackTrackSource source) {
     return _runPlaylistMutation(() async {
       _sources.add(source);
       _handler.putSourceOffset(source.uid, source.startOffset);
-      await _player.addAudioSource(_handler.toAudioSource(source));
+      if (_gaplessEnabled) {
+        await _player.addAudioSource(_handler.toAudioSource(source));
+      }
       _handler.syncQueueMediaItems(_sources, currentIndex: currentIndex);
     });
   }
@@ -1679,9 +1949,13 @@ class MobileAudioPlayerService
       final audioSources = <ja.AudioSource>[];
       for (final source in sources) {
         _handler.putSourceOffset(source.uid, source.startOffset);
-        audioSources.add(_handler.toAudioSource(source));
+        if (_gaplessEnabled) {
+          audioSources.add(_handler.toAudioSource(source));
+        }
       }
-      await _player.addAudioSources(audioSources);
+      if (_gaplessEnabled) {
+        await _player.addAudioSources(audioSources);
+      }
       _handler.syncQueueMediaItems(_sources, currentIndex: currentIndex);
     });
   }
@@ -1689,6 +1963,17 @@ class MobileAudioPlayerService
   @override
   Future<void> insertSource(int index, PlaybackTrackSource source) {
     return _runPlaylistMutation(() async {
+      if (!_gaplessEnabled) {
+        final clamped = index.clamp(0, _sources.length);
+        _sources.insert(clamped, source);
+        if (_logicalIndex >= clamped) {
+          _logicalIndex++;
+          _handler.logicalIndex = _logicalIndex;
+        }
+        _handler.putSourceOffset(source.uid, source.startOffset);
+        _handler.syncQueueMediaItems(_sources, currentIndex: currentIndex);
+        return;
+      }
       final len = _player.audioSources.length;
       final clamped = index.clamp(0, len);
       _sources.insert(clamped.clamp(0, _sources.length), source);
@@ -1705,6 +1990,19 @@ class MobileAudioPlayerService
   ) {
     if (sources.isEmpty) return Future<void>.value();
     return _runPlaylistMutation(() async {
+      if (!_gaplessEnabled) {
+        final clamped = index.clamp(0, _sources.length);
+        _sources.insertAll(clamped, sources);
+        if (_logicalIndex >= clamped) {
+          _logicalIndex += sources.length;
+          _handler.logicalIndex = _logicalIndex;
+        }
+        for (final source in sources) {
+          _handler.putSourceOffset(source.uid, source.startOffset);
+        }
+        _handler.syncQueueMediaItems(_sources, currentIndex: currentIndex);
+        return;
+      }
       final len = _player.audioSources.length;
       final clamped = index.clamp(0, len);
       _sources.insertAll(clamped.clamp(0, _sources.length), sources);
@@ -1721,6 +2019,38 @@ class MobileAudioPlayerService
   @override
   Future<void> removeSourceAt(int index) {
     return _runPlaylistMutation(() async {
+      if (!_gaplessEnabled) {
+        if (index < 0 || index >= _sources.length) return;
+        final removed = _sources.removeAt(index);
+        _handler.removeSourceOffset(removed.uid);
+        if (_sources.isEmpty) {
+          _logicalIndex = -1;
+          _handler.logicalIndex = -1;
+          await _player.stop();
+          await _player.clearAudioSources();
+        } else if (index < _logicalIndex) {
+          _logicalIndex--;
+          _handler.logicalIndex = _logicalIndex;
+        } else if (index == _logicalIndex) {
+          _logicalIndex = _logicalIndex.clamp(0, _sources.length - 1);
+          _handler.logicalIndex = _logicalIndex;
+          final wasPlaying = _player.playing;
+          final nextSrc = _sources[_logicalIndex];
+          await _applyEffectiveVolume(index: _logicalIndex);
+          await _player.setAudioSources(
+            [_handler.toAudioSource(nextSrc)],
+            initialIndex: 0,
+            initialPosition: Duration.zero,
+            preload: false,
+          );
+          _handler.emitLogicalIndexTransition(_logicalIndex, nextSrc);
+          if (wasPlaying) {
+            unawaited(_player.play().catchError((Object _) {}));
+          }
+        }
+        _handler.syncQueueMediaItems(_sources, currentIndex: currentIndex);
+        return;
+      }
       if (index < 0 || index >= _player.audioSources.length) return;
       _handler.suppressOffsetSync = true;
       try {
@@ -1740,6 +2070,28 @@ class MobileAudioPlayerService
   @override
   Future<void> moveSource(int oldIndex, int targetIndex) {
     return _runPlaylistMutation(() async {
+      if (!_gaplessEnabled) {
+        if (oldIndex < 0 ||
+            oldIndex >= _sources.length ||
+            targetIndex < 0 ||
+            targetIndex >= _sources.length ||
+            oldIndex == targetIndex) {
+          return;
+        }
+        final moved = _sources.removeAt(oldIndex);
+        _sources.insert(targetIndex, moved);
+        if (_logicalIndex == oldIndex) {
+          _logicalIndex = targetIndex;
+        } else if (oldIndex < _logicalIndex && targetIndex >= _logicalIndex) {
+          _logicalIndex--;
+        } else if (oldIndex > _logicalIndex && targetIndex <= _logicalIndex) {
+          _logicalIndex++;
+        }
+        _handler.logicalIndex = _logicalIndex;
+        _handler.syncQueueMediaItems(_sources, currentIndex: currentIndex);
+        _syncOffsets();
+        return;
+      }
       final len = _player.audioSources.length;
       if (oldIndex < 0 ||
           oldIndex >= len ||
@@ -1761,6 +2113,21 @@ class MobileAudioPlayerService
   @override
   Future<void> clearAfter(int index) {
     return _runPlaylistMutation(() async {
+      if (!_gaplessEnabled) {
+        if (index + 1 < _sources.length) {
+          for (var i = index + 1; i < _sources.length; i++) {
+            _handler.removeSourceOffset(_sources[i].uid);
+          }
+          _sources.removeRange(index + 1, _sources.length);
+          if (_logicalIndex >= _sources.length) {
+            _logicalIndex = _sources.length - 1;
+            _handler.logicalIndex = _logicalIndex;
+          }
+          _handler.syncQueueMediaItems(_sources, currentIndex: currentIndex);
+          _syncOffsets();
+        }
+        return;
+      }
       final len = _player.audioSources.length;
       if (index + 1 < len) {
         if (index + 1 < _sources.length) {
@@ -1779,6 +2146,27 @@ class MobileAudioPlayerService
   @override
   Future<void> replaceSourceAt(int index, PlaybackTrackSource source) {
     return _runPlaylistMutation(() async {
+      if (!_gaplessEnabled) {
+        if (index < 0 || index >= _sources.length) return;
+        if (index == _logicalIndex && playing) return;
+        final prev = _sources[index];
+        if (prev.uid != source.uid) {
+          _handler.removeSourceOffset(prev.uid);
+        }
+        _sources[index] = source;
+        _handler.putSourceOffset(source.uid, source.startOffset);
+        if (index == _logicalIndex) {
+          await _player.setAudioSources(
+            [_handler.toAudioSource(source)],
+            initialIndex: 0,
+            initialPosition: Duration.zero,
+            preload: false,
+          );
+        }
+        _handler.syncQueueMediaItems(_sources, currentIndex: currentIndex);
+        _syncOffsets();
+        return;
+      }
       final len = _player.audioSources.length;
       if (index < 0 || index >= len) return;
       if (index == currentIndex && playing) return;
@@ -1834,6 +2222,17 @@ class MobileAudioPlayerService
         return;
       }
       final safeNextIdx = nextCurrentIndex.clamp(0, nextSources.length - 1);
+      if (!_gaplessEnabled) {
+        _sources
+          ..clear()
+          ..addAll(nextSources);
+        _logicalIndex = safeNextIdx;
+        _handler.logicalIndex = safeNextIdx;
+        _syncOffsets(activeUid: nextSources[safeNextIdx].uid);
+        _handler.syncQueueMediaItems(nextSources, currentIndex: safeNextIdx);
+        await _applyEffectiveVolume(index: safeNextIdx);
+        return;
+      }
       _handler.suppressOffsetSync = true;
       try {
         _sources
@@ -1890,9 +2289,14 @@ class MobileAudioPlayerService
       '(index=$safeIdx/${sources.length}, pos=${streamPosition.inSeconds}s)',
     );
     final standbyEq = _isAndroid ? ja.AndroidEqualizer() : null;
+    final standbyEnhancer = _isAndroid ? ja.AndroidLoudnessEnhancer() : null;
+    final standbyEffects = <ja.AndroidAudioEffect>[
+      ?standbyEq,
+      ?standbyEnhancer,
+    ];
     final standby = ja.AudioPlayer(
-      audioPipeline: standbyEq != null
-          ? ja.AudioPipeline(androidAudioEffects: [standbyEq])
+      audioPipeline: standbyEffects.isNotEmpty
+          ? ja.AudioPipeline(androidAudioEffects: standbyEffects)
           : null,
       audioLoadConfiguration: KikiteMobileAudioHandler.loadConfig,
       handleInterruptions: false,
@@ -1910,20 +2314,36 @@ class MobileAudioPlayerService
       if ((_playbackSpeed - 1.0).abs() > 0.001) {
         await standby.setSpeed(_playbackSpeed);
       }
+      if (_dspConfig.skipSilence && _isAndroid) {
+        await _applySkipSilenceToPlayer(standby, true);
+      }
+      if (_dspConfig.pitchSemitones.abs() > 0.01 && (_isAndroid || _isIos)) {
+        await _applyPitchToPlayer(standby, _dspConfig.pitchSemitones);
+      }
       final mediaItems = [
         for (final s in sources) _handler.toMediaItem(s),
       ];
-      final audioSources = [
-        for (var i = 0; i < sources.length; i++)
-          _handler.toAudioSource(sources[i], item: mediaItems[i]),
-      ];
-      await standby
-          .setAudioSources(
-            audioSources,
-            initialIndex: safeIdx,
-            initialPosition: streamPosition,
-          )
-          .timeout(const Duration(seconds: 15));
+      if (_gaplessEnabled) {
+        final audioSources = [
+          for (var i = 0; i < sources.length; i++)
+            _handler.toAudioSource(sources[i], item: mediaItems[i]),
+        ];
+        await standby
+            .setAudioSources(
+              audioSources,
+              initialIndex: safeIdx,
+              initialPosition: streamPosition,
+            )
+            .timeout(const Duration(seconds: 15));
+      } else {
+        await standby
+            .setAudioSources(
+              [_handler.toAudioSource(sources[safeIdx], item: mediaItems[safeIdx])],
+              initialIndex: 0,
+              initialPosition: streamPosition,
+            )
+            .timeout(const Duration(seconds: 15));
+      }
 
       if (standby.processingState != ja.ProcessingState.ready) {
         await standby.processingStateStream
@@ -1992,10 +2412,33 @@ class MobileAudioPlayerService
         _sources
           ..clear()
           ..addAll(sources);
+        _logicalIndex = safeIdx;
         final standbyRgScale = _currentReplayGainScale(index: safeIdx);
-        final standbyVol =
-            (_userVolume * standbyRgScale * _crossfadeMultiplier * _duckMultiplier)
-                .clamp(0.0, 1.0);
+        final double standbyVol;
+        if (_isAndroid) {
+          final plan = computeAndroidGainPlan(
+            userVolume: _userVolume,
+            replayGainScale: standbyRgScale,
+            crossfadeMultiplier: _crossfadeMultiplier,
+            duckMultiplier: _duckMultiplier,
+            eqEnabled: _equalizerConfig.enabled,
+            eqPreampDb: _equalizerConfig.preampDb,
+          );
+          standbyVol = plan.playerVolume;
+          await _applyAndroidLoudnessEnhancer(
+            standbyEnhancer,
+            enabled: plan.loudnessEnhancerEnabled,
+            gainDb: plan.loudnessEnhancerGainDb,
+            cacheOnPrimary: true,
+          );
+        } else {
+          standbyVol =
+              (_userVolume *
+                      standbyRgScale.clamp(0.0, 1.0) *
+                      _crossfadeMultiplier *
+                      _duckMultiplier)
+                  .clamp(0.0, 1.0);
+        }
         await standby.setVolume(standbyVol);
         await _handler.swapToPreparedPlayer(
           standby,
@@ -2004,6 +2447,8 @@ class MobileAudioPlayerService
           shouldPlay: activeStillPlaying,
           prebuiltItems: mediaItems,
           equalizer: standbyEq,
+          loudnessEnhancer: standbyEnhancer,
+          targetVolume: standbyVol,
         );
         if (standbyEq != null) {
           unawaited(_applyEqualizerToCurrentLocked(_equalizerGeneration));
@@ -2045,11 +2490,392 @@ class MobileAudioPlayerService
     }
   }
 
+  Future<void> _applyStandbyEffectiveVolume() async {
+    final standby = _crossfadePlayer;
+    if (standby == null) return;
+    final idx = _crossfadeIndex;
+    final rgScale = _currentReplayGainScale(
+      index: idx,
+      sourcesOverride: _crossfadeSources,
+    );
+    final double vol;
+    if (_isAndroid) {
+      final plan = computeAndroidGainPlan(
+        userVolume: _userVolume,
+        replayGainScale: rgScale,
+        crossfadeMultiplier: _crossfadeStandbyMultiplier,
+        duckMultiplier: _duckMultiplier,
+        eqEnabled: _equalizerConfig.enabled,
+        eqPreampDb: _equalizerConfig.preampDb,
+      );
+      vol = plan.playerVolume;
+      await _applyAndroidLoudnessEnhancer(
+        _crossfadeLoudnessEnhancer,
+        enabled: plan.loudnessEnhancerEnabled,
+        gainDb: plan.loudnessEnhancerGainDb,
+        cacheOnPrimary: false,
+      );
+    } else {
+      vol =
+          (_userVolume *
+                  rgScale.clamp(0.0, 1.0) *
+                  _crossfadeStandbyMultiplier *
+                  _duckMultiplier)
+              .clamp(0.0, 1.0);
+    }
+    if (_lastSentStandbyVolume != null &&
+        (vol - _lastSentStandbyVolume!).abs() < 1e-4 &&
+        !(vol == 0.0 && _lastSentStandbyVolume != 0.0) &&
+        !(vol == 1.0 && _lastSentStandbyVolume != 1.0)) {
+      return;
+    }
+    _lastSentStandbyVolume = vol;
+    await standby.setVolume(vol);
+  }
+
+  Future<void> _disposeCrossfadeStandbyUnlocked({bool bumpGen = false}) async {
+    if (bumpGen) {
+      ++_crossfadePrepareGen;
+    }
+    final standby = _crossfadePlayer;
+    _crossfadePlayer = null;
+    _crossfadeEqualizer = null;
+    _crossfadeLoudnessEnhancer = null;
+    _crossfadeSources = const [];
+    _crossfadeIndex = -1;
+    _crossfadeStandbyMultiplier = 0.0;
+    _lastSentStandbyVolume = null;
+    if (standby != null) {
+      try {
+        await standby.pause();
+      } catch (_) {}
+      try {
+        await standby.dispose();
+      } catch (_) {}
+    }
+  }
+
+  @override
+  Future<bool> prepareCrossfadeDeck(
+    List<PlaybackTrackSource> sources, {
+    required int nextIndex,
+  }) async {
+    if (sources.isEmpty || nextIndex < 0 || nextIndex >= sources.length) {
+      return false;
+    }
+    final myGen = ++_crossfadePrepareGen;
+    await _disposeCrossfadeStandbyUnlocked();
+
+    final standbyEq = (_standbyPlayerFactory == null && _isAndroid)
+        ? ja.AndroidEqualizer()
+        : null;
+    final standbyEnhancer = (_standbyPlayerFactory == null && _isAndroid)
+        ? ja.AndroidLoudnessEnhancer()
+        : null;
+    final standbyEffects = <ja.AndroidAudioEffect>[
+      ?standbyEq,
+      ?standbyEnhancer,
+    ];
+    final standby =
+        _standbyPlayerFactory?.call() ??
+        ja.AudioPlayer(
+          audioPipeline: standbyEffects.isNotEmpty
+              ? ja.AudioPipeline(androidAudioEffects: standbyEffects)
+              : null,
+          audioLoadConfiguration: KikiteMobileAudioHandler.loadConfig,
+          handleInterruptions: false,
+          androidApplyAudioAttributes: true,
+          handleAudioSessionActivation: false,
+        );
+    try {
+      await standby.setLoopMode(_lastSentLoopMode);
+      // Configure ReplayGain / LoudnessEnhancer and silent initial volume
+      // strictly BEFORE opening or starting standby playback.
+      await standby.setVolume(0.0);
+      if (standbyEq != null) {
+        unawaited(
+          standbyEq.setEnabled(_equalizerConfig.enabled).catchError((_) {}),
+        );
+      }
+      if (standbyEnhancer != null) {
+        final nextRgScale = _currentReplayGainScale(
+          index: nextIndex,
+          sourcesOverride: sources,
+        );
+        final plan = computeAndroidGainPlan(
+          userVolume: _userVolume,
+          replayGainScale: nextRgScale,
+          crossfadeMultiplier: 0.0,
+          duckMultiplier: _duckMultiplier,
+          eqEnabled: _equalizerConfig.enabled,
+          eqPreampDb: _equalizerConfig.preampDb,
+        );
+        await _applyAndroidLoudnessEnhancer(
+          standbyEnhancer,
+          enabled: plan.loudnessEnhancerEnabled,
+          gainDb: plan.loudnessEnhancerGainDb,
+          cacheOnPrimary: false,
+        );
+      }
+      if ((_playbackSpeed - 1.0).abs() > 0.001) {
+        await standby.setSpeed(_playbackSpeed);
+      }
+      if (_dspConfig.skipSilence && _isAndroid) {
+        await _applySkipSilenceToPlayer(standby, true);
+      }
+      if (_dspConfig.pitchSemitones.abs() > 0.01 && (_isAndroid || _isIos)) {
+        await _applyPitchToPlayer(standby, _dspConfig.pitchSemitones);
+      }
+
+      final mediaItems = [
+        for (final s in sources) _handler.toMediaItem(s),
+      ];
+      if (_gaplessEnabled) {
+        final audioSources = [
+          for (var i = 0; i < sources.length; i++)
+            _handler.toAudioSource(sources[i], item: mediaItems[i]),
+        ];
+        await standby
+            .setAudioSources(
+              audioSources,
+              initialIndex: nextIndex,
+              initialPosition: Duration.zero,
+              preload: true,
+            )
+            .timeout(const Duration(seconds: 15));
+      } else {
+        await standby
+            .setAudioSources(
+              [
+                _handler.toAudioSource(
+                  sources[nextIndex],
+                  item: mediaItems[nextIndex],
+                ),
+              ],
+              initialIndex: 0,
+              initialPosition: Duration.zero,
+              preload: true,
+            )
+            .timeout(const Duration(seconds: 15));
+      }
+
+      if (standby.processingState != ja.ProcessingState.ready &&
+          myGen == _crossfadePrepareGen) {
+        await standby.processingStateStream
+            .firstWhere(
+              (s) =>
+                  s == ja.ProcessingState.ready ||
+                  s == ja.ProcessingState.completed ||
+                  myGen != _crossfadePrepareGen,
+            )
+            .timeout(
+              const Duration(seconds: 10),
+              onTimeout: () => standby.processingState,
+            );
+      }
+      if (myGen != _crossfadePrepareGen) {
+        unawaited(standby.dispose().catchError((Object _) {}));
+        return false;
+      }
+      if (standbyEq != null && _equalizerConfig.enabled) {
+        unawaited(
+          standbyEq.parameters
+              .then((p) => applyEqualizerToAndroidParams(p, _equalizerConfig))
+              .catchError((Object _) {}),
+        );
+      }
+      _crossfadePlayer = standby;
+      _crossfadeEqualizer = standbyEq;
+      _crossfadeLoudnessEnhancer = standbyEnhancer;
+      _crossfadeSources = List<PlaybackTrackSource>.of(sources);
+      _crossfadeIndex = nextIndex;
+      _crossfadeStandbyMultiplier = 0.0;
+      _lastSentStandbyVolume = 0.0;
+      _handler._logInfo(
+        '[mobile-audio] Crossfade standby deck ready '
+        '(index=$nextIndex/${sources.length})',
+      );
+      return true;
+    } catch (e) {
+      _handler._logWarn('[mobile-audio] Crossfade standby prepare failed: $e');
+      unawaited(standby.dispose().catchError((Object _) {}));
+      return false;
+    }
+  }
+
+  @override
+  Future<bool> startCrossfadeOverlap({
+    double outgoingMultiplier = 1.0,
+    double incomingMultiplier = 0.0,
+  }) async {
+    final standby = _crossfadePlayer;
+    if (standby == null) return false;
+    // Apply ReplayGain + initial overlap gains BEFORE starting standby playback.
+    await setDualDeckCrossfadeMultipliers(
+      outgoingMultiplier: outgoingMultiplier,
+      incomingMultiplier: incomingMultiplier,
+    );
+    unawaited(
+      standby.play().catchError((Object e) {
+        _handler._logWarn('[mobile-audio] Crossfade standby play failed: $e');
+      }),
+    );
+    return true;
+  }
+
+  @override
+  Future<void> setDualDeckCrossfadeMultipliers({
+    required double outgoingMultiplier,
+    required double incomingMultiplier,
+  }) async {
+    _crossfadeMultiplier =
+        outgoingMultiplier.isFinite ? outgoingMultiplier.clamp(0.0, 1.0) : 1.0;
+    _crossfadeStandbyMultiplier =
+        incomingMultiplier.isFinite ? incomingMultiplier.clamp(0.0, 1.0) : 0.0;
+    await Future.wait<void>([
+      _applyEffectiveVolume(),
+      _applyStandbyEffectiveVolume(),
+    ]);
+  }
+
+  @override
+  Future<bool> commitCrossfadeSwap() async {
+    if (_crossfadePlayer == null) return false;
+    ++_jumpGen;
+    return _runPlaylistMutation(() async {
+      final standby = _crossfadePlayer;
+      if (standby == null) return false;
+      final standbyEq = _crossfadeEqualizer;
+      final standbyEnhancer = _crossfadeLoudnessEnhancer;
+      final nextSources = _crossfadeSources;
+      final nextIdx = nextSources.isEmpty
+          ? 0
+          : _crossfadeIndex.clamp(0, nextSources.length - 1);
+
+      _crossfadePlayer = null;
+      _crossfadeEqualizer = null;
+      _crossfadeLoudnessEnhancer = null;
+      _crossfadeSources = const [];
+      _crossfadeIndex = -1;
+      _crossfadeStandbyMultiplier = 0.0;
+      _lastSentStandbyVolume = null;
+
+      if (nextSources.isNotEmpty) {
+        _sources
+          ..clear()
+          ..addAll(nextSources);
+      }
+      _logicalIndex = nextIdx;
+      _crossfadeMultiplier = 1.0;
+      _lastSentVolume = null;
+      _lastSentEnhancerEnabled = null;
+      _lastSentEnhancerGainDb = null;
+
+      final nextRgScale = _currentReplayGainScale(index: nextIdx);
+      final double targetVol;
+      if (_isAndroid) {
+        final plan = computeAndroidGainPlan(
+          userVolume: _userVolume,
+          replayGainScale: nextRgScale,
+          crossfadeMultiplier: 1.0,
+          duckMultiplier: _duckMultiplier,
+          eqEnabled: _equalizerConfig.enabled,
+          eqPreampDb: _equalizerConfig.preampDb,
+        );
+        targetVol = plan.playerVolume;
+        await _applyAndroidLoudnessEnhancer(
+          standbyEnhancer,
+          enabled: plan.loudnessEnhancerEnabled,
+          gainDb: plan.loudnessEnhancerGainDb,
+          cacheOnPrimary: true,
+        );
+      } else {
+        if (_isIos) {
+          final boostDb = computePositiveReplayGainBoostDb(nextRgScale);
+          unawaited(_syncIosAudioDsp(replayGainBoostDb: boostDb));
+        }
+        targetVol =
+            (_userVolume * nextRgScale.clamp(0.0, 1.0) * _duckMultiplier)
+                .clamp(0.0, 1.0);
+      }
+
+      final mediaItems = [
+        for (final s in _sources) _handler.toMediaItem(s),
+      ];
+      await _handler.swapToPreparedPlayer(
+        standby,
+        List<PlaybackTrackSource>.unmodifiable(_sources),
+        activeIndex: nextIdx,
+        shouldPlay: true,
+        prebuiltItems: mediaItems,
+        equalizer: standbyEq,
+        loudnessEnhancer: standbyEnhancer,
+        targetVolume: targetVol,
+      );
+      _lastSentVolume = targetVol;
+      if (standbyEq != null) {
+        unawaited(_applyEqualizerToCurrentLocked(_equalizerGeneration));
+      }
+      if (!_gaplessEnabled && nextIdx >= 0 && nextIdx < _sources.length) {
+        _handler.emitLogicalIndexTransition(nextIdx, _sources[nextIdx]);
+      }
+      if (_visualizerEnabled && _isAndroid) {
+        final gen = _visualizerGeneration;
+        unawaited(
+          _enqueueVisualizerOp(
+            () => _bindAndroidSessionForVisualizerLocked(gen),
+          ),
+        );
+      }
+      _handler._logInfo(
+        '[mobile-audio] Dual-deck crossfade swap completed (index=$nextIdx)',
+      );
+      return true;
+    });
+  }
+
+  @override
+  Future<void> cancelCrossfadeDeck({double crossfadeMultiplier = 1.0}) async {
+    await _disposeCrossfadeStandbyUnlocked(bumpGen: true);
+    await setCrossfadeMultiplier(crossfadeMultiplier);
+  }
+
   @override
   Future<void> jumpToIndex(int index, {bool? play}) {
     final myGen = ++_jumpGen;
     return _runPlaylistMutation(() async {
       if (myGen != _jumpGen) return;
+      await _disposeCrossfadeStandbyUnlocked(bumpGen: true);
+      if (!_gaplessEnabled) {
+        if (index < 0 || index >= _sources.length) return;
+        final src = _sources[index];
+        _logicalIndex = index;
+        _handler.logicalIndex = index;
+        final item = _handler.toMediaItem(src);
+        _handler.syncQueueMediaItems(_sources, currentIndex: index);
+        _handler.setActiveMediaItem(item);
+        await _applyEffectiveVolume(index: index);
+        await _player
+            .setAudioSources(
+              [_handler.toAudioSource(src, item: item)],
+              initialIndex: 0,
+              initialPosition: Duration.zero,
+              preload: false,
+            )
+            .timeout(const Duration(seconds: 20));
+        _handler.emitLogicalIndexTransition(index, src);
+        if (play == true && !_player.playing) {
+          _requestAndroidNotificationPermissionIfNeeded();
+          unawaited(
+            _player.play().catchError((Object e) {
+              _handler._logWarn('[mobile-audio] Jump play failed: $e');
+            }),
+          );
+        } else if (play == false && _player.playing) {
+          await _player.pause();
+        }
+        return;
+      }
       if (index < 0 || index >= _player.audioSources.length) return;
       if (_player.processingState == ja.ProcessingState.loading) {
         try {
@@ -2120,12 +2946,16 @@ class MobileAudioPlayerService
   }
 
   @override
-  Future<void> pause() => _player.pause();
+  Future<void> pause() async {
+    await _disposeCrossfadeStandbyUnlocked(bumpGen: true);
+    await _player.pause();
+  }
 
   @override
   Future<void> stop() {
     ++_jumpGen;
     return _runPlaylistMutation(() async {
+      await _disposeCrossfadeStandbyUnlocked(bumpGen: true);
       _handler._activeStartOffset = Duration.zero;
       _handler.resetIndexTracking();
       await _player.stop();
@@ -2133,12 +2963,20 @@ class MobileAudioPlayerService
   }
 
   @override
-  Future<void> seek(Duration position) => _handler.seekLocal(position);
+  Future<void> seek(Duration position) async {
+    if (_crossfadePlayer != null) {
+      await _disposeCrossfadeStandbyUnlocked(bumpGen: true);
+    }
+    await _handler.seekLocal(position);
+  }
 
   @override
-  Future<void> setVolume(double volume01) {
+  Future<void> setVolume(double volume01) async {
     _userVolume = volume01.clamp(0.0, 1.0);
-    return _applyEffectiveVolume();
+    await _applyEffectiveVolume();
+    if (_crossfadePlayer != null) {
+      await _applyStandbyEffectiveVolume();
+    }
   }
 
   @override
@@ -2186,7 +3024,62 @@ class MobileAudioPlayerService
 
   @override
   Future<void> setGapless(bool enabled) async {
-    _gaplessEnabled = enabled;
+    if (_gaplessEnabled == enabled) return;
+    await _runPlaylistMutation(() async {
+      if (_gaplessEnabled == enabled) return;
+      final prevIdx = currentIndex;
+      _gaplessEnabled = enabled;
+      _handler.singleItemMode = !enabled;
+      if (_sources.isEmpty || prevIdx < 0 || prevIdx >= _sources.length) {
+        _handler._logInfo('[mobile-audio] Gapless -> $enabled (queue empty)');
+        return;
+      }
+      _logicalIndex = prevIdx;
+      _handler.logicalIndex = prevIdx;
+      final len = _player.audioSources.length;
+      if (len == 0) return;
+
+      _handler.suppressOffsetSync = true;
+      try {
+        if (enabled) {
+          // Single-item -> gapless: surround active item (currently at 0) with
+          // the rest of the logical queue without interrupting playback.
+          final mediaItems = [
+            for (final s in _sources) _handler.toMediaItem(s),
+          ];
+          if (prevIdx > 0) {
+            await _player.insertAudioSources(0, [
+              for (var i = 0; i < prevIdx; i++)
+                _handler.toAudioSource(_sources[i], item: mediaItems[i]),
+            ]);
+          }
+          if (prevIdx + 1 < _sources.length) {
+            await _player.addAudioSources([
+              for (var i = prevIdx + 1; i < _sources.length; i++)
+                _handler.toAudioSource(_sources[i], item: mediaItems[i]),
+            ]);
+          }
+        } else {
+          // Gapless -> single-item: trim surrounding sources while keeping the
+          // active track playing uninterrupted.
+          if (prevIdx + 1 < len) {
+            await _player.removeAudioSourceRange(prevIdx + 1, len);
+          }
+          if (prevIdx > 0) {
+            await _player.removeAudioSourceRange(0, prevIdx);
+          }
+        }
+        _handler.syncQueueMediaItems(_sources, currentIndex: prevIdx);
+        _handler._logInfo(
+          '[mobile-audio] Gapless -> $enabled (activeIndex=$prevIdx/${_sources.length})',
+        );
+      } catch (e) {
+        _handler._logWarn('[mobile-audio] Gapless mode transition failed: $e');
+      } finally {
+        _handler.suppressOffsetSync = false;
+        _syncOffsets(activeUid: _sources[prevIdx].uid);
+      }
+    });
   }
 
   Future<void> _enqueueVisualizerOp(Future<void> Function() op) {
@@ -2592,13 +3485,66 @@ class MobileAudioPlayerService
   @override
   Future<void> setEqualizer(EqualizerConfig config) async {
     _equalizerConfig = config;
+    if (_isIos) {
+      _handler._logInfo(
+        '[mobile-audio] iOS Equalizer -> enabled=${config.enabled}, '
+        'preset=${config.presetName}, preamp=${config.preampDb.toStringAsFixed(1)}dB',
+      );
+      await _syncIosAudioDsp();
+      return;
+    }
     if (!_isAndroid) return;
     final gen = ++_equalizerGeneration;
     _handler._logInfo(
       '[mobile-audio] Equalizer -> enabled=${config.enabled}, '
-      'preset=${config.presetName}',
+      'preset=${config.presetName}, preamp=${config.preampDb.toStringAsFixed(1)}dB',
     );
     await _applyEqualizerToCurrentLocked(gen);
+    await _applyEffectiveVolume();
+    final standbyEq = _crossfadeEqualizer;
+    if (standbyEq != null) {
+      unawaited(
+        standbyEq
+            .setEnabled(config.enabled)
+            .then((_) => standbyEq.parameters)
+            .then((p) => applyEqualizerToAndroidParams(p, config))
+            .catchError((Object _) {}),
+      );
+    }
+    if (_crossfadePlayer != null) {
+      await _applyStandbyEffectiveVolume();
+    }
+  }
+
+  @override
+  Future<void> setDspConfig(AudioDspConfig config) async {
+    if (_dspConfig == config) return;
+    final prev = _dspConfig;
+    _dspConfig = config;
+    _handler._logInfo(
+      '[mobile-audio] DSP -> skipSilence=${config.skipSilence}, '
+      'mono=${config.monoDownmix}, '
+      'balance=${config.stereoBalance.toStringAsFixed(2)}, '
+      'pitch=${config.pitchSemitones.toStringAsFixed(1)}st',
+    );
+    if (_isAndroid && prev.skipSilence != config.skipSilence) {
+      await _applySkipSilenceToPlayer(_player, config.skipSilence);
+      final standby = _crossfadePlayer;
+      if (standby != null) {
+        await _applySkipSilenceToPlayer(standby, config.skipSilence);
+      }
+    }
+    if ((_isAndroid || _isIos) &&
+        (prev.pitchSemitones - config.pitchSemitones).abs() > 1e-4) {
+      await _applyPitchToPlayer(_player, config.pitchSemitones);
+      final standby = _crossfadePlayer;
+      if (standby != null) {
+        await _applyPitchToPlayer(standby, config.pitchSemitones);
+      }
+    }
+    if (_isIos) {
+      await _syncIosAudioDsp();
+    }
   }
 
   @override
@@ -2614,20 +3560,26 @@ class MobileAudioPlayerService
   }
 
   @override
-  Future<void> setPlaybackSpeed(double speed) {
+  Future<void> setPlaybackSpeed(double speed) async {
     final clamped = speed.isFinite ? speed.clamp(0.5, 2.0) : 1.0;
     if ((clamped - _playbackSpeed).abs() < 1e-6) {
-      return Future<void>.value();
+      return;
     }
     _playbackSpeed = clamped;
     _handler._logInfo(
       '[mobile-audio] Playback speed -> ${clamped.toStringAsFixed(2)}x',
     );
-    return _player.setSpeed(clamped);
+    await _player.setSpeed(clamped);
+    final standby = _crossfadePlayer;
+    if (standby != null) {
+      await standby.setSpeed(clamped);
+    }
   }
 
   @override
   Future<void> dispose() async {
+    await _disposeCrossfadeStandbyUnlocked(bumpGen: true);
+    _handler.onSingleItemCompleted = null;
     await _indexSub?.cancel();
     _indexSub = null;
     await _playingSub?.cancel();

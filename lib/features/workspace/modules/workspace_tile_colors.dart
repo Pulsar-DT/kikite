@@ -7,13 +7,13 @@ import 'package:material_ui/material_ui.dart' hide RepeatMode;
 
 import '../../../app/providers.dart';
 import '../../../core/api/subsonic_models.dart';
-import '../../../core/audio/equalizer.dart';
 import '../../../core/audio/playback_controller.dart';
 import '../../../core/audio/playback_quality.dart';
 import '../../../core/audio/queue_engine.dart';
 import '../../../core/theme/haptics.dart';
 import '../../../core/theme/tokens.dart';
 import '../../player/cast_sheet.dart';
+import '../../player/equalizer_sheet.dart';
 import '../../player/expanded_player_screen.dart';
 import '../../player/lyrics_view.dart';
 import '../../player/player_widgets.dart';
@@ -656,76 +656,8 @@ Future<void> showWorkspaceLyricsSheet(
   );
 }
 
-/// Modal bottom sheet for quick 10-band equalizer toggle & preset selection.
+/// Modal bottom sheet for 10-band equalizer, preamp, custom presets, and DSP.
 Future<void> showWorkspaceEqualizerSheet(
   BuildContext context,
   WidgetRef ref,
-) async {
-  await showModalBottomSheet<void>(
-    context: context,
-    showDragHandle: true,
-    builder: (ctx) => Consumer(
-      builder: (ctx, sheetRef, _) {
-        final c = ctx.colors;
-        final eq = sheetRef.watch(settingsProvider.select((s) => s.equalizerConfig));
-        final notifier = sheetRef.read(settingsProvider.notifier);
-        return SafeArea(
-          child: Padding(
-            padding: const EdgeInsets.fromLTRB(16, 4, 16, 20),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                Row(
-                  children: [
-                    Icon(LucideIcons.slidersVertical, size: 18, color: c.accent),
-                    const SizedBox(width: 8),
-                    Expanded(
-                      child: Text(
-                        'Equalizer',
-                        style: TextStyle(
-                          fontSize: 15,
-                          fontWeight: FontWeight.w700,
-                          color: c.text,
-                        ),
-                      ),
-                    ),
-                    Switch(
-                      value: eq.enabled,
-                      onChanged: (v) => unawaited(
-                        notifier.setEqualizerConfig(eq.copyWith(enabled: v)),
-                      ),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 10),
-                Wrap(
-                  spacing: 8,
-                  runSpacing: 8,
-                  children: [
-                    for (final name in EqualizerPresets.names)
-                      ChoiceChip(
-                        label: Text(name),
-                        selected: eq.presetName == name,
-                        onSelected: (_) {
-                          AppHaptics.selection();
-                          unawaited(
-                            notifier.setEqualizerConfig(
-                              EqualizerConfig.fromPreset(
-                                name,
-                                enabled: eq.enabled,
-                              ),
-                            ),
-                          );
-                        },
-                      ),
-                  ],
-                ),
-              ],
-            ),
-          ),
-        );
-      },
-    ),
-  );
-}
+) => showEqualizerSheet(context, ref);

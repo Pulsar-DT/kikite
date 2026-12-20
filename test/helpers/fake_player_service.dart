@@ -56,6 +56,7 @@ class FakePlayerService with NoOpDualDeckCrossfadeMixin implements PlayerService
   List<AudioOutputDevice> fakeAudioDevices = const [AudioOutputDevice.auto];
   String selectedDeviceId = AudioOutputDevice.auto.id;
   EqualizerConfig equalizerConfig = const EqualizerConfig.flat();
+  AudioDspConfig dspConfig = const AudioDspConfig();
   double crossfadeMultiplier = 1.0;
   final List<double> crossfadeHistory = [];
   double playbackSpeed = 1.0;
@@ -414,6 +415,17 @@ class FakePlayerService with NoOpDualDeckCrossfadeMixin implements PlayerService
   Future<void> setEqualizer(EqualizerConfig config) async {
     equalizerConfig = config;
     opsLog.add('setEqualizer(${config.enabled}:${config.presetName})');
+  }
+
+  @override
+  Future<void> setDspConfig(AudioDspConfig config) async {
+    dspConfig = config;
+    opsLog.add(
+      'setDspConfig(excl=${config.audioExclusiveMode},'
+      'skip=${config.skipSilence},mono=${config.monoDownmix},'
+      'bal=${config.stereoBalance.toStringAsFixed(2)},'
+      'pitch=${config.pitchSemitones.toStringAsFixed(1)})',
+    );
   }
 
   @override

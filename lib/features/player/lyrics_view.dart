@@ -4,6 +4,7 @@ import 'dart:math' as math;
 import 'package:flutter/gestures.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/scheduler.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
@@ -308,6 +309,50 @@ class _LyricsOptionsDialogState extends ConsumerState<_LyricsOptionsDialog> {
   }
 }
 
+/// Formats a single lyric line (or bilingual pair) as a shareable quote:
+/// `"<line>"\n— <Title>, <Artist>`.
+String formatLyricQuote(
+  String lineText, {
+  required String title,
+  required String artist,
+}) {
+  final cleaned = lineText.trim();
+  final t = title.trim();
+  final a = artist.trim();
+  if (cleaned.isEmpty) return '';
+  if (t.isNotEmpty && a.isNotEmpty) {
+    return '"$cleaned"\n— $t, $a';
+  }
+  if (t.isNotEmpty) {
+    return '"$cleaned"\n— $t';
+  }
+  if (a.isNotEmpty) {
+    return '"$cleaned"\n— $a';
+  }
+  return '"$cleaned"';
+}
+
+/// Joins all lines of [prep] into plain text suitable for copying to clipboard.
+String formatFullLyricsText(
+  PreparedLyrics prep, {
+  bool includeSecondary = true,
+}) {
+  final out = <String>[];
+  for (final line in prep.lines) {
+    final primary = _plainTextForPreparedLine(line).trim();
+    if (primary.isNotEmpty) {
+      out.add(primary);
+    }
+    if (includeSecondary && line.hasSecondaryLines) {
+      for (final sec in line.secondaryLines) {
+        final s = sec.trim();
+        if (s.isNotEmpty) out.add(s);
+      }
+    }
+  }
+  return out.join('\n');
+}
+
 enum LyricsDisplayStyle { scrolling, spotlight, caption }
 
 class LyricsView extends ConsumerStatefulWidget {
@@ -373,6 +418,96 @@ class _LyricsViewState extends ConsumerState<LyricsView>
   int? _pendingCenterIndex;
   bool _seeking = false;
   int? _queuedSeekMs;
+  bool _showSecondaryLines = true;
+
+  Future<void> _copyToClipboard(
+    String text, {
+    required String confirmation,
+  }) async {
+    final trimmed = text.trim();
+    if (trimmed.isEmpty) return;
+    AppHaptics.selection();
+    await Clipboard.setData(ClipboardData(text: trimmed));
+    if (!mounted) return;
+    final messenger = ScaffoldMessenger.maybeOf(context);
+    messenger?.hideCurrentSnackBar();
+    messenger?.showSnackBar(SnackBar(content: Text(confirmation)));
+  }
+
+  String _copyableTextForLine(PreparedLine line) {
+    final primary = _plainTextForPreparedLine(line).trim();
+    if (!_showSecondaryLines || !line.hasSecondaryLines) return primary;
+    final parts = <String>[
+      if (primary.isNotEmpty) primary,
+      for (final s in line.secondaryLines)
+        if (s.trim().isNotEmpty) s.trim(),
+    ];
+    return parts.join('\n');
+  }
+
+  Future<void> _showLineCopyMenu(
+    BuildContext context, {
+    required PreparedLine line,
+    required Track track,
+    required Offset globalPosition,
+  }) async {
+    final lineText = _copyableTextForLine(line);
+    if (lineText.isEmpty) return;
+    AppHaptics.selection();
+    final overlay =
+        Overlay.maybeOf(context)?.context.findRenderObject() as RenderBox?;
+    final size = overlay?.size ?? MediaQuery.sizeOf(context);
+    final selected = await showMenu<String>(
+      context: context,
+      position: RelativeRect.fromRect(
+        Rect.fromLTWH(globalPosition.dx, globalPosition.dy, 1, 1),
+        Offset.zero & size,
+      ),
+      items: const [
+        PopupMenuItem<String>(
+          value: 'copy_line',
+          child: Row(
+            children: [
+              Icon(LucideIcons.copy, size: 15),
+              SizedBox(width: 10),
+              Flexible(
+                child: Text(
+                  'Copy line',
+                  overflow: TextOverflow.ellipsis,
+                ),
+              ),
+            ],
+          ),
+        ),
+        PopupMenuItem<String>(
+          value: 'copy_quote',
+          child: Row(
+            children: [
+              Icon(LucideIcons.quote, size: 15),
+              SizedBox(width: 10),
+              Flexible(
+                child: Text(
+                  'Copy shareable quote',
+                  overflow: TextOverflow.ellipsis,
+                ),
+              ),
+            ],
+          ),
+        ),
+      ],
+    );
+    if (!mounted || selected == null) return;
+    if (selected == 'copy_line') {
+      await _copyToClipboard(lineText, confirmation: 'Lyric line copied');
+    } else if (selected == 'copy_quote') {
+      final quote = formatLyricQuote(
+        lineText,
+        title: track.title,
+        artist: track.formattedArtist,
+      );
+      await _copyToClipboard(quote, confirmation: 'Lyric quote copied');
+    }
+  }
 
   @override
   void initState() {
@@ -882,7 +1017,7 @@ class _LyricsViewState extends ConsumerState<LyricsView>
                           lineState != null && lineState.cueStates.isNotEmpty
                               ? lineState.cueStates.first
                               : const <CueTickState>[];
-                      return _LyricColumnWidget(
+                      final primaryCol = _LyricColumnWidget(
                         column: col,
                         cueStates: cueStates,
                         isActiveLine: !isUnsynced,
@@ -900,6 +1035,29 @@ class _LyricsViewState extends ConsumerState<LyricsView>
                         textAlign: align,
                         fallbackStartMs: line.start,
                         onSeekMs: seekCallback,
+                      );
+                      if (!_showSecondaryLines || !line.hasSecondaryLines) {
+                        return primaryCol;
+                      }
+                      return Column(
+                        mainAxisSize: MainAxisSize.min,
+                        crossAxisAlignment: crossAxis,
+                        children: [
+                          primaryCol,
+                          const SizedBox(height: 2),
+                          Text(
+                            line.secondaryLines.first,
+                            textAlign: align,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              fontSize: (activeFontSize * 0.68).clamp(10.0, 24.0),
+                              height: 1.25,
+                              fontWeight: FontWeight.w500,
+                              color: c.text.withValues(alpha: 0.72),
+                            ),
+                          ),
+                        ],
                       );
                     },
                   );
@@ -1030,7 +1188,7 @@ class _LyricsViewState extends ConsumerState<LyricsView>
                           lineState != null && lineState.cueStates.isNotEmpty
                               ? lineState.cueStates.first
                               : const <CueTickState>[];
-                      return _LyricColumnWidget(
+                      final primaryCol = _LyricColumnWidget(
                         column: col,
                         cueStates: cueStates,
                         isActiveLine: !isUnsynced,
@@ -1048,6 +1206,29 @@ class _LyricsViewState extends ConsumerState<LyricsView>
                         textAlign: align,
                         fallbackStartMs: line.start,
                         onSeekMs: seekCallback,
+                      );
+                      if (!_showSecondaryLines || !line.hasSecondaryLines) {
+                        return primaryCol;
+                      }
+                      return Column(
+                        mainAxisSize: MainAxisSize.min,
+                        crossAxisAlignment: _crossAxisForTextAlign(align),
+                        children: [
+                          primaryCol,
+                          const SizedBox(height: 2),
+                          Text(
+                            line.secondaryLines.first,
+                            textAlign: align,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              fontSize: (activeFontSize * 0.66).clamp(10.0, 22.0),
+                              height: 1.22,
+                              fontWeight: FontWeight.w500,
+                              color: c.text.withValues(alpha: 0.72),
+                            ),
+                          ),
+                        ],
                       );
                     },
                   );
@@ -1395,31 +1576,172 @@ class _LyricsViewState extends ConsumerState<LyricsView>
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                if (syncLabel.isNotEmpty)
-                  Align(
-                    alignment: _alignmentForTextAlign(effectiveAlign),
-                    child: Padding(
-                      padding: const EdgeInsets.only(bottom: 14),
-                      child: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Icon(
-                            syncIcon,
-                            size: 12.5,
-                            color: c.text.withValues(alpha: 0.42),
-                          ),
-                          const SizedBox(width: 6),
-                          Text(
-                            syncLabel,
-                            style: TextStyle(
-                              fontSize: 12,
-                              fontWeight: FontWeight.w500,
-                              letterSpacing: 0.2,
-                              color: c.text.withValues(alpha: 0.42),
+                if (syncLabel.isNotEmpty || !widget.hideToolbar)
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 14),
+                    child: Row(
+                      mainAxisAlignment: switch (effectiveAlign) {
+                        TextAlign.center => MainAxisAlignment.center,
+                        TextAlign.right => MainAxisAlignment.end,
+                        _ => MainAxisAlignment.spaceBetween,
+                      },
+                      children: [
+                        if (syncLabel.isNotEmpty)
+                          Flexible(
+                            child: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Icon(
+                                  syncIcon,
+                                  size: 12.5,
+                                  color: c.text.withValues(alpha: 0.42),
+                                ),
+                                const SizedBox(width: 6),
+                                Flexible(
+                                  child: Text(
+                                    syncLabel,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: TextStyle(
+                                      fontSize: 12,
+                                      fontWeight: FontWeight.w500,
+                                      letterSpacing: 0.2,
+                                      color: c.text.withValues(alpha: 0.42),
+                                    ),
+                                  ),
+                                ),
+                              ],
                             ),
                           ),
+                        if (!widget.hideToolbar) ...[
+                          if (syncLabel.isNotEmpty) const SizedBox(width: 8),
+                          Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              if (prep.hasBilingualLines) ...[
+                                Tooltip(
+                                  message: _showSecondaryLines
+                                      ? 'Hide translations'
+                                      : 'Show translations',
+                                  child: InkWell(
+                                    key: const Key('lyrics-bilingual-toggle'),
+                                    borderRadius: BorderRadius.circular(999),
+                                    onTap: () {
+                                      AppHaptics.selection();
+                                      setState(
+                                        () => _showSecondaryLines =
+                                            !_showSecondaryLines,
+                                      );
+                                    },
+                                    child: AnimatedContainer(
+                                      duration: const Duration(
+                                        milliseconds: 160,
+                                      ),
+                                      padding: const EdgeInsets.symmetric(
+                                        horizontal: 8,
+                                        vertical: 4,
+                                      ),
+                                      decoration: BoxDecoration(
+                                        color: _showSecondaryLines
+                                            ? c.accent.withValues(alpha: 0.16)
+                                            : c.text.withValues(alpha: 0.06),
+                                        borderRadius:
+                                            BorderRadius.circular(999),
+                                        border: Border.all(
+                                          color: _showSecondaryLines
+                                              ? c.accent.withValues(alpha: 0.45)
+                                              : c.text.withValues(alpha: 0.12),
+                                        ),
+                                      ),
+                                      child: Row(
+                                        mainAxisSize: MainAxisSize.min,
+                                        children: [
+                                          Icon(
+                                            LucideIcons.languages,
+                                            size: 12,
+                                            color: _showSecondaryLines
+                                                ? c.accent
+                                                : c.text.withValues(
+                                                    alpha: 0.54,
+                                                  ),
+                                          ),
+                                          const SizedBox(width: 5),
+                                          Text(
+                                            'Bilingual',
+                                            style: TextStyle(
+                                              fontSize: 11.5,
+                                              fontWeight: _showSecondaryLines
+                                                  ? FontWeight.w600
+                                                  : FontWeight.w500,
+                                              color: _showSecondaryLines
+                                                  ? c.accent
+                                                  : c.text.withValues(
+                                                      alpha: 0.54,
+                                                    ),
+                                            ),
+                                          ),
+                                        ],
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                                const SizedBox(width: 6),
+                              ],
+                              Tooltip(
+                                message: 'Copy lyrics',
+                                child: InkWell(
+                                  key: const Key('lyrics-copy-all-button'),
+                                  borderRadius: BorderRadius.circular(999),
+                                  onTap: () => unawaited(
+                                    _copyToClipboard(
+                                      formatFullLyricsText(
+                                        prep,
+                                        includeSecondary: _showSecondaryLines,
+                                      ),
+                                      confirmation:
+                                          'Lyrics copied to clipboard',
+                                    ),
+                                  ),
+                                  child: Container(
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 8,
+                                      vertical: 4,
+                                    ),
+                                    decoration: BoxDecoration(
+                                      color: c.text.withValues(alpha: 0.06),
+                                      borderRadius: BorderRadius.circular(999),
+                                      border: Border.all(
+                                        color: c.text.withValues(alpha: 0.12),
+                                      ),
+                                    ),
+                                    child: Row(
+                                      mainAxisSize: MainAxisSize.min,
+                                      children: [
+                                        Icon(
+                                          LucideIcons.copy,
+                                          size: 12,
+                                          color: c.text.withValues(alpha: 0.54),
+                                        ),
+                                        const SizedBox(width: 5),
+                                        Text(
+                                          'Copy',
+                                          style: TextStyle(
+                                            fontSize: 11.5,
+                                            fontWeight: FontWeight.w500,
+                                            color: c.text.withValues(
+                                              alpha: 0.54,
+                                            ),
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
                         ],
-                      ),
+                      ],
                     ),
                   ),
                 for (var idx = 0; idx < prep.lines.length; idx++)
@@ -1438,7 +1760,18 @@ class _LyricsViewState extends ConsumerState<LyricsView>
                         textAlignOverride: widget.textAlign,
                         karaoke: widget.karaoke,
                         fontScale: widget.fontScale,
+                        showSecondaryLines: _showSecondaryLines,
                         onSeekMs: widget.onTap != null ? null : _seekToMs,
+                        onOpenLineMenu: widget.onTap != null
+                            ? null
+                            : (pos) => unawaited(
+                                _showLineCopyMenu(
+                                  context,
+                                  line: prep.lines[idx],
+                                  track: track,
+                                  globalPosition: pos,
+                                ),
+                              ),
                       ),
                     ),
                   ),
@@ -1651,7 +1984,9 @@ class _LyricLineRow extends StatelessWidget {
     this.textAlignOverride,
     this.karaoke = true,
     this.fontScale = 1.0,
+    this.showSecondaryLines = true,
     this.onSeekMs,
+    this.onOpenLineMenu,
   });
 
   final PreparedLine line;
@@ -1661,13 +1996,16 @@ class _LyricLineRow extends StatelessWidget {
   final TextAlign? textAlignOverride;
   final bool karaoke;
   final double fontScale;
+  final bool showSecondaryLines;
   final ValueChanged<int>? onSeekMs;
+  final void Function(Offset globalPosition)? onOpenLineMenu;
 
   @override
   Widget build(BuildContext context) {
     final c = context.colors;
     final phase = state?.phase ?? LinePhase.future;
     final isActive = phase == LinePhase.active;
+    final isPast = phase == LinePhase.past;
     final isInstrumental = line.type.toLowerCase() == 'instrumental';
 
     final textAlign = textAlignOverride ??
@@ -1689,8 +2027,20 @@ class _LyricLineRow extends StatelessWidget {
 
     final topPad = line.isBg ? 3.0 : 10.0;
     final bottomPad = line.isBg ? 8.0 : 10.0;
+    final primaryFontSize = _lyricFontSize(
+      context,
+      isBg: line.isBg,
+      fullscreen: fullscreen,
+      fontScale: fontScale,
+    );
+    final secondaryFontSize = (primaryFontSize * 0.72).clamp(12.0, 32.0);
+    final secondaryColor = isUnsynced
+        ? c.text.withValues(alpha: 0.64)
+        : isActive
+            ? (c.isLight ? Colors.black : Colors.white).withValues(alpha: 0.80)
+            : c.text.withValues(alpha: isPast ? 0.36 : 0.24);
 
-    return Padding(
+    final rowContent = Padding(
       padding: EdgeInsets.only(top: topPad, bottom: bottomPad),
       child: Column(
         crossAxisAlignment: crossAxis,
@@ -1725,7 +2075,7 @@ class _LyricLineRow extends StatelessWidget {
                           ? state!.cueStates[i]
                           : const [],
                       isActiveLine: isActive,
-                      isPastLine: phase == LinePhase.past,
+                      isPastLine: isPast,
                       isIdleColumn: state != null &&
                           i < state!.columnIdle.length &&
                           state!.columnIdle[i],
@@ -1753,7 +2103,7 @@ class _LyricLineRow extends StatelessWidget {
                         ? state!.cueStates.first
                         : const [],
                 isActiveLine: isActive,
-                isPastLine: phase == LinePhase.past,
+                isPastLine: isPast,
                 isIdleColumn: false,
                 isBg: line.isBg,
                 isInstrumental: isInstrumental,
@@ -1766,8 +2116,53 @@ class _LyricLineRow extends StatelessWidget {
                 onSeekMs: onSeekMs,
               ),
             ),
+          if (showSecondaryLines && line.hasSecondaryLines)
+            for (final secondary in line.secondaryLines)
+              Align(
+                alignment: align,
+                child: Padding(
+                  padding: const EdgeInsets.only(top: 3, left: 4, right: 4),
+                  child: onSeekMs != null && line.start != null
+                      ? InkWell(
+                          borderRadius: BorderRadius.circular(6),
+                          onTap: () => onSeekMs!(line.start!),
+                          child: Text(
+                            secondary,
+                            textAlign: textAlign,
+                            style: TextStyle(
+                              fontSize: secondaryFontSize,
+                              height: 1.35,
+                              fontWeight: isActive
+                                  ? FontWeight.w500
+                                  : FontWeight.w400,
+                              color: secondaryColor,
+                            ),
+                          ),
+                        )
+                      : Text(
+                          secondary,
+                          textAlign: textAlign,
+                          style: TextStyle(
+                            fontSize: secondaryFontSize,
+                            height: 1.35,
+                            fontWeight: isActive
+                                ? FontWeight.w500
+                                : FontWeight.w400,
+                            color: secondaryColor,
+                          ),
+                        ),
+                ),
+              ),
         ],
       ),
+    );
+
+    if (onOpenLineMenu == null) return rowContent;
+    return GestureDetector(
+      behavior: HitTestBehavior.translucent,
+      onLongPressStart: (details) => onOpenLineMenu!(details.globalPosition),
+      onSecondaryTapDown: (details) => onOpenLineMenu!(details.globalPosition),
+      child: rowContent,
     );
   }
 }

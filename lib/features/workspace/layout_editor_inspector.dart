@@ -6,6 +6,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../core/theme/haptics.dart';
 import '../../core/theme/tokens.dart';
 import 'workspace_layout.dart';
+import 'workspace_tile_clipboard.dart';
 
 /// Shared icon map for [WorkspaceModuleType.layoutSwitch] buttons.
 const Map<String, IconData> kLayoutButtonIcons = <String, IconData>{
@@ -54,11 +55,12 @@ Size editorBucketReferenceSize(WorkspaceAspectBucket bucket) =>
       WorkspaceAspectBucket.landscape => const Size(1280, 720),
     };
 
-/// Active tab in the desktop right-hand editor panel.
+/// Active tab in the desktop right-hand editor panel (`colors` renders the
+/// Canvas & Theme tab).
 enum LayoutEditorPanelTab { inspector, modules, colors }
 
 /// Collapsible 300px desktop side panel switching between the live Tile
-/// Inspector, the Add Module palette, and Preset Colors & Aspect Ratio.
+/// Inspector, the Add Module palette, and Canvas & Theme settings.
 class LayoutEditorSidePanel extends StatelessWidget {
   const LayoutEditorSidePanel({
     super.key,
@@ -78,6 +80,10 @@ class LayoutEditorSidePanel extends StatelessWidget {
     this.onUpdateLayer,
     required this.onUpdateConfig,
     required this.onAddModule,
+    this.onCopyTile,
+    this.onCutTile,
+    this.onPasteTile,
+    this.onPasteStyle,
     required this.onDuplicateTile,
     required this.onDeleteTile,
   });
@@ -99,6 +105,10 @@ class LayoutEditorSidePanel extends StatelessWidget {
   final void Function({bool toFront, bool toBack, int delta})? onUpdateLayer;
   final ValueChanged<Map<String, dynamic>> onUpdateConfig;
   final ValueChanged<WorkspaceModuleType> onAddModule;
+  final VoidCallback? onCopyTile;
+  final VoidCallback? onCutTile;
+  final VoidCallback? onPasteTile;
+  final VoidCallback? onPasteStyle;
   final VoidCallback onDuplicateTile;
   final VoidCallback onDeleteTile;
 
@@ -148,8 +158,8 @@ class LayoutEditorSidePanel extends StatelessWidget {
                               onSelectTab(LayoutEditorPanelTab.modules),
                         ),
                         _PanelTabPill(
-                          label: 'Colors',
-                          icon: LucideIcons.palette,
+                          label: 'Canvas',
+                          icon: LucideIcons.layoutGrid,
                           selected: activeTab == LayoutEditorPanelTab.colors,
                           onTap: () => onSelectTab(LayoutEditorPanelTab.colors),
                         ),
@@ -179,6 +189,7 @@ class LayoutEditorSidePanel extends StatelessWidget {
                     ? _EmptyInspectorPlaceholder(
                         onBrowseModules: () =>
                             onSelectTab(LayoutEditorPanelTab.modules),
+                        onPasteTile: onPasteTile,
                       )
                     : LayoutTileInspectorContent(
                         bucket: bucket,
@@ -188,6 +199,10 @@ class LayoutEditorSidePanel extends StatelessWidget {
                         onUpdateGeometry: onUpdateGeometry,
                         onUpdateLayer: onUpdateLayer,
                         onUpdateConfig: onUpdateConfig,
+                        onCopyTile: onCopyTile,
+                        onCutTile: onCutTile,
+                        onPasteTile: onPasteTile,
+                        onPasteStyle: onPasteStyle,
                         onDuplicateTile: onDuplicateTile,
                         onDeleteTile: onDeleteTile,
                       ),
@@ -270,9 +285,13 @@ class _PanelTabPill extends StatelessWidget {
 }
 
 class _EmptyInspectorPlaceholder extends StatelessWidget {
-  const _EmptyInspectorPlaceholder({required this.onBrowseModules});
+  const _EmptyInspectorPlaceholder({
+    required this.onBrowseModules,
+    this.onPasteTile,
+  });
 
   final VoidCallback onBrowseModules;
+  final VoidCallback? onPasteTile;
 
   @override
   Widget build(BuildContext context) {
@@ -310,6 +329,28 @@ class _EmptyInspectorPlaceholder extends StatelessWidget {
               icon: const Icon(LucideIcons.plus, size: 14),
               label: const Text('Add module', style: TextStyle(fontSize: 12)),
             ),
+            if (onPasteTile != null)
+              ValueListenableBuilder<WorkspaceTileClipboardEntry?>(
+                valueListenable: WorkspaceTileClipboard.instance.current,
+                builder: (ctx, clipEntry, _) {
+                  if (clipEntry == null) return const SizedBox.shrink();
+                  return Padding(
+                    padding: const EdgeInsets.only(top: 8),
+                    child: FilledButton.tonalIcon(
+                      key: const Key('empty-inspector-paste-button'),
+                      onPressed: onPasteTile,
+                      style: FilledButton.styleFrom(
+                        visualDensity: VisualDensity.compact,
+                      ),
+                      icon: const Icon(LucideIcons.clipboardPaste, size: 14),
+                      label: Text(
+                        'Paste ${clipEntry.tile.type.label}',
+                        style: const TextStyle(fontSize: 12),
+                      ),
+                    ),
+                  );
+                },
+              ),
           ],
         ),
       ),
@@ -551,6 +592,10 @@ class LayoutTileInspectorContent extends StatefulWidget {
     required this.onUpdateGeometry,
     this.onUpdateLayer,
     required this.onUpdateConfig,
+    this.onCopyTile,
+    this.onCutTile,
+    this.onPasteTile,
+    this.onPasteStyle,
     required this.onDuplicateTile,
     required this.onDeleteTile,
     this.scrollController,
@@ -564,6 +609,10 @@ class LayoutTileInspectorContent extends StatefulWidget {
   onUpdateGeometry;
   final void Function({bool toFront, bool toBack, int delta})? onUpdateLayer;
   final ValueChanged<Map<String, dynamic>> onUpdateConfig;
+  final VoidCallback? onCopyTile;
+  final VoidCallback? onCutTile;
+  final VoidCallback? onPasteTile;
+  final VoidCallback? onPasteStyle;
   final VoidCallback onDuplicateTile;
   final VoidCallback onDeleteTile;
   final ScrollController? scrollController;
@@ -3828,6 +3877,137 @@ class _LayoutTileInspectorContentState
         const SizedBox(height: 16),
         Divider(height: 1, color: c.line),
         const SizedBox(height: 12),
+        if (widget.onCopyTile != null ||
+            widget.onCutTile != null ||
+            widget.onPasteTile != null ||
+            widget.onPasteStyle != null) ...[
+          ValueListenableBuilder<WorkspaceTileClipboardEntry?>(
+            valueListenable: WorkspaceTileClipboard.instance.current,
+            builder: (ctx, clipEntry, _) {
+              final canPaste = clipEntry != null && widget.onPasteTile != null;
+              final canPasteStyle =
+                  clipEntry != null && widget.onPasteStyle != null;
+              return Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Row(
+                    children: [
+                      if (widget.onCopyTile != null)
+                        Expanded(
+                          child: Tooltip(
+                            message: 'Copy tile (Ctrl+C)',
+                            child: OutlinedButton.icon(
+                              key: const Key('tile-action-copy'),
+                              style: OutlinedButton.styleFrom(
+                                visualDensity: VisualDensity.compact,
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 6,
+                                ),
+                                side: BorderSide(color: c.line),
+                                foregroundColor: c.text,
+                              ),
+                              onPressed: widget.onCopyTile,
+                              icon: const Icon(LucideIcons.copy, size: 12),
+                              label: const Text(
+                                'Copy',
+                                style: TextStyle(fontSize: 11.5),
+                              ),
+                            ),
+                          ),
+                        ),
+                      if (widget.onCutTile != null) ...[
+                        const SizedBox(width: 6),
+                        Expanded(
+                          child: Tooltip(
+                            message: 'Cut tile (Ctrl+X)',
+                            child: OutlinedButton.icon(
+                              key: const Key('tile-action-cut'),
+                              style: OutlinedButton.styleFrom(
+                                visualDensity: VisualDensity.compact,
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 6,
+                                ),
+                                side: BorderSide(color: c.line),
+                                foregroundColor: c.text,
+                              ),
+                              onPressed: widget.onCutTile,
+                              icon: const Icon(LucideIcons.scissors, size: 12),
+                              label: const Text(
+                                'Cut',
+                                style: TextStyle(fontSize: 11.5),
+                              ),
+                            ),
+                          ),
+                        ),
+                      ],
+                      if (widget.onPasteTile != null) ...[
+                        const SizedBox(width: 6),
+                        Expanded(
+                          child: Tooltip(
+                            message: clipEntry != null
+                                ? 'Paste "${clipEntry.tile.type.label}" (Ctrl+V)'
+                                : 'Paste tile (Ctrl+V)',
+                            child: OutlinedButton.icon(
+                              key: const Key('tile-action-paste'),
+                              style: OutlinedButton.styleFrom(
+                                visualDensity: VisualDensity.compact,
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 6,
+                                ),
+                                side: BorderSide(
+                                  color: canPaste ? c.accentLine : c.line,
+                                ),
+                                foregroundColor: canPaste ? c.text : c.faint,
+                              ),
+                              onPressed: canPaste ? widget.onPasteTile : null,
+                              icon: const Icon(
+                                LucideIcons.clipboardPaste,
+                                size: 12,
+                              ),
+                              label: const Text(
+                                'Paste',
+                                style: TextStyle(fontSize: 11.5),
+                              ),
+                            ),
+                          ),
+                        ),
+                      ],
+                    ],
+                  ),
+                  if (widget.onPasteStyle != null) ...[
+                    const SizedBox(height: 6),
+                    Tooltip(
+                      message: clipEntry != null
+                          ? 'Paste style from "${clipEntry.tile.type.label}" (Ctrl+Shift+V)'
+                          : 'Copy a tile first to paste its style (Ctrl+Shift+V)',
+                      child: OutlinedButton.icon(
+                        key: const Key('tile-action-paste-style'),
+                        style: OutlinedButton.styleFrom(
+                          visualDensity: VisualDensity.compact,
+                          side: BorderSide(
+                            color: canPasteStyle ? c.accentLine : c.line,
+                          ),
+                          foregroundColor: canPasteStyle ? c.text : c.faint,
+                        ),
+                        onPressed: canPasteStyle ? widget.onPasteStyle : null,
+                        icon: const Icon(LucideIcons.paintbrush, size: 12.5),
+                        label: Text(
+                          clipEntry != null
+                              ? 'Paste Style (${clipEntry.tile.type.label})'
+                              : 'Paste Style',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(fontSize: 11.5),
+                        ),
+                      ),
+                    ),
+                  ],
+                ],
+              );
+            },
+          ),
+          const SizedBox(height: 8),
+        ],
         Row(
           children: [
             Expanded(
@@ -3838,7 +4018,7 @@ class _LayoutTileInspectorContentState
                   foregroundColor: c.text,
                 ),
                 onPressed: widget.onDuplicateTile,
-                icon: const Icon(LucideIcons.copy, size: 13),
+                icon: const Icon(LucideIcons.copyPlus, size: 13),
                 label: const Text('Duplicate', style: TextStyle(fontSize: 12)),
               ),
             ),
@@ -3874,6 +4054,10 @@ Future<void> showMobileTileInspectorSheet({
   onUpdateGeometry,
   void Function({bool toFront, bool toBack, int delta})? onUpdateLayer,
   required ValueChanged<Map<String, dynamic>> onUpdateConfig,
+  VoidCallback? onCopyTile,
+  VoidCallback? onCutTile,
+  VoidCallback? onPasteTile,
+  VoidCallback? onPasteStyle,
   required VoidCallback onDuplicateTile,
   required VoidCallback onDeleteTile,
 }) {
@@ -3928,6 +4112,15 @@ Future<void> showMobileTileInspectorSheet({
                     onUpdateGeometry: onUpdateGeometry,
                     onUpdateLayer: onUpdateLayer,
                     onUpdateConfig: onUpdateConfig,
+                    onCopyTile: onCopyTile,
+                    onCutTile: onCutTile == null
+                        ? null
+                        : () {
+                            onCutTile();
+                            Navigator.of(sheetCtx).pop();
+                          },
+                    onPasteTile: onPasteTile,
+                    onPasteStyle: onPasteStyle,
                     onDuplicateTile: onDuplicateTile,
                     onDeleteTile: () {
                       onDeleteTile();
@@ -4009,8 +4202,9 @@ Future<void> showMobileModulePaletteSheet({
   );
 }
 
-/// Live preset color, ambience, and aspect-ratio inspector used in both the
-/// desktop side panel ("Colors" tab) and mobile non-blocking bottom sheet.
+/// Live canvas settings (background, aspect ratio, grid density, overlap,
+/// spacing) and theme/colors inspector used in both the desktop side panel
+/// ("Canvas" tab) and mobile non-blocking bottom sheet.
 class LayoutStyleInspectorContent extends StatefulWidget {
   const LayoutStyleInspectorContent({
     super.key,
@@ -4194,11 +4388,11 @@ class _LayoutStyleInspectorContentState
       children: [
         Row(
           children: [
-            Icon(LucideIcons.palette, size: 15, color: c.accent),
+            Icon(LucideIcons.layoutGrid, size: 15, color: c.accent),
             const SizedBox(width: 6),
             Expanded(
               child: Text(
-                'Preset Colors',
+                'Canvas & Theme',
                 style: TextStyle(
                   fontSize: 13,
                   fontWeight: FontWeight.w600,
@@ -4336,382 +4530,14 @@ class _LayoutStyleInspectorContentState
             ),
           ),
         ],
-        const SizedBox(height: 14),
-
-        // 2. Surfaces / Panels
-        const _SectionLabel('Surfaces & Panels'),
-        const SizedBox(height: 6),
-        Wrap(
-          spacing: 6,
-          runSpacing: 6,
-          children: [
-            for (final mode in WorkspaceSurfaceMode.values)
-              ChoiceChip(
-                label: Text(mode.label, style: const TextStyle(fontSize: 11)),
-                visualDensity: VisualDensity.compact,
-                selected: style.surfaceMode == mode,
-                onSelected: (_) {
-                  AppHaptics.selection();
-                  if (mode == WorkspaceSurfaceMode.staticColor) {
-                    final hex =
-                        parseWorkspaceHexColor(_surfaceHexCtrl.text) != null
-                        ? _surfaceHexCtrl.text.trim()
-                        : _surfaceSwatches.first;
-                    widget.onUpdateStyle(
-                      style.copyWith(surfaceMode: mode, surfaceHex: hex),
-                    );
-                  } else {
-                    widget.onUpdateStyle(style.copyWith(surfaceMode: mode));
-                  }
-                },
-              ),
-          ],
-        ),
-        if (style.surfaceMode == WorkspaceSurfaceMode.staticColor) ...[
-          const SizedBox(height: 8),
-          _StyleColorPickerBlock(
-            swatches: _surfaceSwatches,
-            currentHex: style.surfaceHex,
-            controller: _surfaceHexCtrl,
-            onPickHex: (hex) => widget.onUpdateStyle(
-              style.copyWith(
-                surfaceMode: WorkspaceSurfaceMode.staticColor,
-                surfaceHex: hex,
-              ),
-            ),
-          ),
-        ],
-        const SizedBox(height: 14),
-
-        // 3. Accent & Buttons
-        const _SectionLabel('Accent & Buttons'),
-        const SizedBox(height: 6),
-        Wrap(
-          spacing: 6,
-          runSpacing: 6,
-          children: [
-            for (final mode in WorkspaceAccentMode.values)
-              ChoiceChip(
-                label: Text(mode.label, style: const TextStyle(fontSize: 11)),
-                visualDensity: VisualDensity.compact,
-                selected: style.accentMode == mode,
-                onSelected: (_) {
-                  AppHaptics.selection();
-                  if (mode == WorkspaceAccentMode.staticColor) {
-                    final hex =
-                        parseWorkspaceHexColor(_accentHexCtrl.text) != null
-                        ? _accentHexCtrl.text.trim()
-                        : _accentSwatches.first;
-                    widget.onUpdateStyle(
-                      style.copyWith(accentMode: mode, accentHex: hex),
-                    );
-                  } else {
-                    widget.onUpdateStyle(style.copyWith(accentMode: mode));
-                  }
-                },
-              ),
-          ],
-        ),
-        if (style.accentMode == WorkspaceAccentMode.staticColor) ...[
-          const SizedBox(height: 8),
-          _StyleColorPickerBlock(
-            swatches: _accentSwatches,
-            currentHex: style.accentHex,
-            controller: _accentHexCtrl,
-            onPickHex: (hex) => widget.onUpdateStyle(
-              style.copyWith(
-                accentMode: WorkspaceAccentMode.staticColor,
-                accentHex: hex,
-              ),
-            ),
-          ),
-        ],
-        const SizedBox(height: 14),
-
-        // 4. Text & Icons
-        const _SectionLabel('Text & Icons'),
-        const SizedBox(height: 6),
-        Wrap(
-          spacing: 6,
-          runSpacing: 6,
-          children: [
-            for (final mode in WorkspaceForegroundMode.values)
-              ChoiceChip(
-                label: Text(mode.label, style: const TextStyle(fontSize: 11)),
-                visualDensity: VisualDensity.compact,
-                selected: style.foregroundMode == mode,
-                onSelected: (_) {
-                  AppHaptics.selection();
-                  if (mode == WorkspaceForegroundMode.staticColor) {
-                    final hex =
-                        parseWorkspaceHexColor(_fgHexCtrl.text) != null
-                        ? _fgHexCtrl.text.trim()
-                        : _fgSwatches.first;
-                    widget.onUpdateStyle(
-                      style.copyWith(foregroundMode: mode, foregroundHex: hex),
-                    );
-                  } else {
-                    widget.onUpdateStyle(style.copyWith(foregroundMode: mode));
-                  }
-                },
-              ),
-          ],
-        ),
-        if (style.foregroundMode == WorkspaceForegroundMode.staticColor) ...[
-          const SizedBox(height: 8),
-          _StyleColorPickerBlock(
-            swatches: _fgSwatches,
-            currentHex: style.foregroundHex,
-            controller: _fgHexCtrl,
-            onPickHex: (hex) => widget.onUpdateStyle(
-              style.copyWith(
-                foregroundMode: WorkspaceForegroundMode.staticColor,
-                foregroundHex: hex,
-              ),
-            ),
-          ),
-        ],
-
-        // 5. Layout & Spacing (Overlap, Grid Density, Padding, Gap, Radius)
         const SizedBox(height: 16),
         Divider(height: 1, color: c.line),
         const SizedBox(height: 12),
-        const _SectionLabel('Layout & Spacing'),
-        const SizedBox(height: 4),
-        _CompactSwitchRow(
-          key: const Key('layout-allow-overlap-switch'),
-          label: 'Allow overlapping tiles',
-          subtitle: 'Layer tiles freely using Z-order and full bleed',
-          value: bucketLayout.allowOverlap,
-          onChanged: (v) => widget.onUpdateAllowOverlap?.call(v),
-        ),
-        const SizedBox(height: 6),
+
+        // 2. Canvas & Grid (Aspect Ratio, Overlap, Grid Density, Padding, Gap, Radius)
         Row(
           children: [
-            Text(
-              'Snap grid density',
-              style: TextStyle(fontSize: 11, color: c.dim),
-            ),
-            const Spacer(),
-            Text(
-              bucketLayout.gridBadge(bucket),
-              style: TextStyle(
-                fontSize: 10.5,
-                fontWeight: FontWeight.w600,
-                fontFeatures: const [FontFeature.tabularFigures()],
-                color: bucketLayout.clampedGridScale > 1 ? c.accent : c.text,
-              ),
-            ),
-          ],
-        ),
-        const SizedBox(height: 6),
-        SegmentedButton<int>(
-          key: const Key('layout-grid-scale-segmented'),
-          showSelectedIcon: false,
-          style: ButtonStyle(
-            visualDensity: VisualDensity.compact,
-            padding: const WidgetStatePropertyAll(
-              EdgeInsets.symmetric(horizontal: 6),
-            ),
-            textStyle: const WidgetStatePropertyAll(TextStyle(fontSize: 11)),
-          ),
-          segments: const [
-            ButtonSegment<int>(value: 1, label: Text('1×')),
-            ButtonSegment<int>(value: 2, label: Text('2×')),
-            ButtonSegment<int>(value: 3, label: Text('3×')),
-            ButtonSegment<int>(value: 4, label: Text('4×')),
-          ],
-          selected: <int>{bucketLayout.clampedGridScale},
-          onSelectionChanged: (sel) {
-            if (sel.isNotEmpty) {
-              AppHaptics.selection();
-              widget.onUpdateGridScale?.call(sel.first);
-            }
-          },
-        ),
-        const SizedBox(height: 8),
-        _CompactSliderRow(
-          sliderKey: const Key('layout-canvas-padding-slider'),
-          label: 'Canvas padding',
-          valueLabel: '${style.clampedCanvasPadding.round()} px',
-          value: style.clampedCanvasPadding.clamp(0.0, 36.0),
-          min: 0.0,
-          max: 36.0,
-          divisions: 18,
-          onChanged: (v) =>
-              widget.onUpdateStyle(style.copyWith(canvasPadding: v)),
-        ),
-        _CompactSliderRow(
-          sliderKey: const Key('layout-tile-gap-slider'),
-          label: 'Tile gap',
-          valueLabel: '${style.clampedTileGap.round()} px',
-          value: style.clampedTileGap.clamp(0.0, 24.0),
-          min: 0.0,
-          max: 24.0,
-          divisions: 12,
-          onChanged: (v) => widget.onUpdateStyle(style.copyWith(tileGap: v)),
-        ),
-        _CompactSliderRow(
-          sliderKey: const Key('layout-tile-radius-slider'),
-          label: 'Corner radius',
-          valueLabel: '${style.clampedTileRadius.round()} px',
-          value: style.clampedTileRadius.clamp(0.0, 24.0),
-          min: 0.0,
-          max: 24.0,
-          divisions: 12,
-          onChanged: (v) => widget.onUpdateStyle(style.copyWith(tileRadius: v)),
-        ),
-
-        // 5b. Player Chrome
-        const SizedBox(height: 16),
-        Divider(height: 1, color: c.line),
-        const SizedBox(height: 12),
-        const _SectionLabel('Player Chrome'),
-        const SizedBox(height: 6),
-        Text('Header Style', style: TextStyle(fontSize: 11, color: c.dim)),
-        const SizedBox(height: 5),
-        Wrap(
-          spacing: 6,
-          runSpacing: 6,
-          children: [
-            for (final mode in WorkspaceHeaderStyle.values)
-              ChoiceChip(
-                key: Key('layout-header-style-${mode.id}'),
-                label: Text(mode.label, style: const TextStyle(fontSize: 11)),
-                visualDensity: VisualDensity.compact,
-                selected: style.headerStyle == mode,
-                onSelected: (_) {
-                  AppHaptics.selection();
-                  widget.onUpdateStyle(style.copyWith(headerStyle: mode));
-                },
-              ),
-          ],
-        ),
-        const SizedBox(height: 8),
-        Text('Bottom Queue Bar', style: TextStyle(fontSize: 11, color: c.dim)),
-        const SizedBox(height: 5),
-        Wrap(
-          spacing: 6,
-          runSpacing: 6,
-          children: [
-            for (final mode in WorkspaceBottomDrawerMode.values)
-              ChoiceChip(
-                key: Key('layout-bottom-drawer-${mode.id}'),
-                label: Text(mode.label, style: const TextStyle(fontSize: 11)),
-                visualDensity: VisualDensity.compact,
-                selected: style.bottomDrawerMode == mode,
-                onSelected: (_) {
-                  AppHaptics.selection();
-                  widget.onUpdateStyle(style.copyWith(bottomDrawerMode: mode));
-                },
-              ),
-          ],
-        ),
-
-        // 5c. Pullout Drawer & Bar Styling
-        const SizedBox(height: 16),
-        Divider(height: 1, color: c.line),
-        const SizedBox(height: 12),
-        const _SectionLabel('Pullout Drawer & Bar Styling'),
-        const SizedBox(height: 6),
-        Text('Drawer Background', style: TextStyle(fontSize: 11, color: c.dim)),
-        const SizedBox(height: 5),
-        Wrap(
-          spacing: 6,
-          runSpacing: 6,
-          children: [
-            for (final mode in WorkspaceDrawerBgMode.values)
-              ChoiceChip(
-                key: Key('layout-drawer-bg-${mode.id}'),
-                label: Text(mode.label, style: const TextStyle(fontSize: 11)),
-                visualDensity: VisualDensity.compact,
-                selected: style.drawerBgMode == mode,
-                onSelected: (_) {
-                  AppHaptics.selection();
-                  if (mode == WorkspaceDrawerBgMode.staticColor) {
-                    final hex =
-                        parseWorkspaceHexColor(_drawerBgHexCtrl.text) != null
-                        ? _drawerBgHexCtrl.text.trim()
-                        : _surfaceSwatches.first;
-                    widget.onUpdateStyle(
-                      style.copyWith(drawerBgMode: mode, drawerBgHex: hex),
-                    );
-                  } else {
-                    widget.onUpdateStyle(style.copyWith(drawerBgMode: mode));
-                  }
-                },
-              ),
-          ],
-        ),
-        if (style.drawerBgMode == WorkspaceDrawerBgMode.staticColor) ...[
-          const SizedBox(height: 8),
-          _StyleColorPickerBlock(
-            swatches: _surfaceSwatches,
-            currentHex: style.drawerBgHex,
-            controller: _drawerBgHexCtrl,
-            onPickHex: (hex) => widget.onUpdateStyle(
-              style.copyWith(
-                drawerBgMode: WorkspaceDrawerBgMode.staticColor,
-                drawerBgHex: hex,
-              ),
-            ),
-          ),
-        ],
-        const SizedBox(height: 10),
-        _TileColorOverrideEditor(
-          fieldKey: const Key('layout-drawer-fg'),
-          label: 'Drawer Text Color',
-          currentHex: style.drawerFgHex,
-          swatches: _fgSwatches,
-          onChanged: (hex) => widget.onUpdateStyle(
-            hex == null
-                ? style.copyWith(clearDrawerFgHex: true)
-                : style.copyWith(drawerFgHex: hex),
-          ),
-        ),
-        const SizedBox(height: 10),
-        _TileColorOverrideEditor(
-          fieldKey: const Key('layout-drawer-accent'),
-          label: 'Drawer Accent Color',
-          currentHex: style.drawerAccentHex,
-          swatches: _accentSwatches,
-          onChanged: (hex) => widget.onUpdateStyle(
-            hex == null
-                ? style.copyWith(clearDrawerAccentHex: true)
-                : style.copyWith(drawerAccentHex: hex),
-          ),
-        ),
-        const SizedBox(height: 8),
-        _CompactSliderRow(
-          sliderKey: const Key('layout-drawer-opacity-slider'),
-          label: 'Drawer Opacity',
-          valueLabel: '${(style.clampedDrawerOpacity * 100).round()}%',
-          value: style.clampedDrawerOpacity,
-          min: WorkspaceStyleConfig.minDrawerOpacity,
-          max: WorkspaceStyleConfig.maxDrawerOpacity,
-          divisions: 16,
-          onChanged: (v) =>
-              widget.onUpdateStyle(style.copyWith(drawerOpacity: v)),
-        ),
-        _CompactSliderRow(
-          sliderKey: const Key('layout-drawer-radius-slider'),
-          label: 'Drawer Corner Radius',
-          valueLabel: '${style.clampedDrawerRadius.round()} px',
-          value: style.clampedDrawerRadius,
-          min: WorkspaceStyleConfig.minDrawerRadius,
-          max: WorkspaceStyleConfig.maxDrawerRadius,
-          divisions: 16,
-          onChanged: (v) =>
-              widget.onUpdateStyle(style.copyWith(drawerRadius: v)),
-        ),
-
-        // 6. Canvas Aspect Ratio
-        const SizedBox(height: 16),
-        Divider(height: 1, color: c.line),
-        const SizedBox(height: 12),
-        Row(
-          children: [
-            const _SectionLabel('Canvas Aspect Ratio'),
+            const _SectionLabel('Canvas & Grid'),
             const Spacer(),
             Container(
               padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
@@ -4833,6 +4659,370 @@ class _LayoutStyleInspectorContentState
             ),
           ],
         ),
+        const SizedBox(height: 10),
+        _CompactSwitchRow(
+          key: const Key('layout-allow-overlap-switch'),
+          label: 'Allow overlapping tiles',
+          subtitle: 'Layer tiles freely using Z-order and full bleed',
+          value: bucketLayout.allowOverlap,
+          onChanged: (v) => widget.onUpdateAllowOverlap?.call(v),
+        ),
+        const SizedBox(height: 6),
+        Row(
+          children: [
+            Text(
+              'Snap grid density',
+              style: TextStyle(fontSize: 11, color: c.dim),
+            ),
+            const Spacer(),
+            Text(
+              bucketLayout.gridBadge(bucket),
+              style: TextStyle(
+                fontSize: 10.5,
+                fontWeight: FontWeight.w600,
+                fontFeatures: const [FontFeature.tabularFigures()],
+                color: bucketLayout.clampedGridScale > 1 ? c.accent : c.text,
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: 6),
+        SegmentedButton<int>(
+          key: const Key('layout-grid-scale-segmented'),
+          showSelectedIcon: false,
+          style: ButtonStyle(
+            visualDensity: VisualDensity.compact,
+            padding: const WidgetStatePropertyAll(
+              EdgeInsets.symmetric(horizontal: 6),
+            ),
+            textStyle: const WidgetStatePropertyAll(TextStyle(fontSize: 11)),
+          ),
+          segments: const [
+            ButtonSegment<int>(value: 1, label: Text('1×')),
+            ButtonSegment<int>(value: 2, label: Text('2×')),
+            ButtonSegment<int>(value: 3, label: Text('3×')),
+            ButtonSegment<int>(value: 4, label: Text('4×')),
+          ],
+          selected: <int>{bucketLayout.clampedGridScale},
+          onSelectionChanged: (sel) {
+            if (sel.isNotEmpty) {
+              AppHaptics.selection();
+              widget.onUpdateGridScale?.call(sel.first);
+            }
+          },
+        ),
+        const SizedBox(height: 8),
+        _CompactSliderRow(
+          sliderKey: const Key('layout-canvas-padding-slider'),
+          label: 'Canvas padding',
+          valueLabel: '${style.clampedCanvasPadding.round()} px',
+          value: style.clampedCanvasPadding.clamp(0.0, 36.0),
+          min: 0.0,
+          max: 36.0,
+          divisions: 18,
+          onChanged: (v) =>
+              widget.onUpdateStyle(style.copyWith(canvasPadding: v)),
+        ),
+        _CompactSliderRow(
+          sliderKey: const Key('layout-tile-gap-slider'),
+          label: 'Tile gap',
+          valueLabel: '${style.clampedTileGap.round()} px',
+          value: style.clampedTileGap.clamp(0.0, 24.0),
+          min: 0.0,
+          max: 24.0,
+          divisions: 12,
+          onChanged: (v) => widget.onUpdateStyle(style.copyWith(tileGap: v)),
+        ),
+        _CompactSliderRow(
+          sliderKey: const Key('layout-tile-radius-slider'),
+          label: 'Corner radius',
+          valueLabel: '${style.clampedTileRadius.round()} px',
+          value: style.clampedTileRadius.clamp(0.0, 24.0),
+          min: 0.0,
+          max: 24.0,
+          divisions: 12,
+          onChanged: (v) => widget.onUpdateStyle(style.copyWith(tileRadius: v)),
+        ),
+
+        // 3. Appearance & Colors (Surfaces, Accent, Text & Icons)
+        const SizedBox(height: 16),
+        Divider(height: 1, color: c.line),
+        const SizedBox(height: 12),
+        const _SectionLabel('Surfaces & Panels'),
+        const SizedBox(height: 6),
+        Wrap(
+          spacing: 6,
+          runSpacing: 6,
+          children: [
+            for (final mode in WorkspaceSurfaceMode.values)
+              ChoiceChip(
+                label: Text(mode.label, style: const TextStyle(fontSize: 11)),
+                visualDensity: VisualDensity.compact,
+                selected: style.surfaceMode == mode,
+                onSelected: (_) {
+                  AppHaptics.selection();
+                  if (mode == WorkspaceSurfaceMode.staticColor) {
+                    final hex =
+                        parseWorkspaceHexColor(_surfaceHexCtrl.text) != null
+                        ? _surfaceHexCtrl.text.trim()
+                        : _surfaceSwatches.first;
+                    widget.onUpdateStyle(
+                      style.copyWith(surfaceMode: mode, surfaceHex: hex),
+                    );
+                  } else {
+                    widget.onUpdateStyle(style.copyWith(surfaceMode: mode));
+                  }
+                },
+              ),
+          ],
+        ),
+        if (style.surfaceMode == WorkspaceSurfaceMode.staticColor) ...[
+          const SizedBox(height: 8),
+          _StyleColorPickerBlock(
+            swatches: _surfaceSwatches,
+            currentHex: style.surfaceHex,
+            controller: _surfaceHexCtrl,
+            onPickHex: (hex) => widget.onUpdateStyle(
+              style.copyWith(
+                surfaceMode: WorkspaceSurfaceMode.staticColor,
+                surfaceHex: hex,
+              ),
+            ),
+          ),
+        ],
+        const SizedBox(height: 14),
+
+        // Accent & Buttons
+        const _SectionLabel('Accent & Buttons'),
+        const SizedBox(height: 6),
+        Wrap(
+          spacing: 6,
+          runSpacing: 6,
+          children: [
+            for (final mode in WorkspaceAccentMode.values)
+              ChoiceChip(
+                label: Text(mode.label, style: const TextStyle(fontSize: 11)),
+                visualDensity: VisualDensity.compact,
+                selected: style.accentMode == mode,
+                onSelected: (_) {
+                  AppHaptics.selection();
+                  if (mode == WorkspaceAccentMode.staticColor) {
+                    final hex =
+                        parseWorkspaceHexColor(_accentHexCtrl.text) != null
+                        ? _accentHexCtrl.text.trim()
+                        : _accentSwatches.first;
+                    widget.onUpdateStyle(
+                      style.copyWith(accentMode: mode, accentHex: hex),
+                    );
+                  } else {
+                    widget.onUpdateStyle(style.copyWith(accentMode: mode));
+                  }
+                },
+              ),
+          ],
+        ),
+        if (style.accentMode == WorkspaceAccentMode.staticColor) ...[
+          const SizedBox(height: 8),
+          _StyleColorPickerBlock(
+            swatches: _accentSwatches,
+            currentHex: style.accentHex,
+            controller: _accentHexCtrl,
+            onPickHex: (hex) => widget.onUpdateStyle(
+              style.copyWith(
+                accentMode: WorkspaceAccentMode.staticColor,
+                accentHex: hex,
+              ),
+            ),
+          ),
+        ],
+        const SizedBox(height: 14),
+
+        // Text & Icons
+        const _SectionLabel('Text & Icons'),
+        const SizedBox(height: 6),
+        Wrap(
+          spacing: 6,
+          runSpacing: 6,
+          children: [
+            for (final mode in WorkspaceForegroundMode.values)
+              ChoiceChip(
+                label: Text(mode.label, style: const TextStyle(fontSize: 11)),
+                visualDensity: VisualDensity.compact,
+                selected: style.foregroundMode == mode,
+                onSelected: (_) {
+                  AppHaptics.selection();
+                  if (mode == WorkspaceForegroundMode.staticColor) {
+                    final hex =
+                        parseWorkspaceHexColor(_fgHexCtrl.text) != null
+                        ? _fgHexCtrl.text.trim()
+                        : _fgSwatches.first;
+                    widget.onUpdateStyle(
+                      style.copyWith(foregroundMode: mode, foregroundHex: hex),
+                    );
+                  } else {
+                    widget.onUpdateStyle(style.copyWith(foregroundMode: mode));
+                  }
+                },
+              ),
+          ],
+        ),
+        if (style.foregroundMode == WorkspaceForegroundMode.staticColor) ...[
+          const SizedBox(height: 8),
+          _StyleColorPickerBlock(
+            swatches: _fgSwatches,
+            currentHex: style.foregroundHex,
+            controller: _fgHexCtrl,
+            onPickHex: (hex) => widget.onUpdateStyle(
+              style.copyWith(
+                foregroundMode: WorkspaceForegroundMode.staticColor,
+                foregroundHex: hex,
+              ),
+            ),
+          ),
+        ],
+
+        // 4. Player Chrome
+        const SizedBox(height: 16),
+        Divider(height: 1, color: c.line),
+        const SizedBox(height: 12),
+        const _SectionLabel('Player Chrome'),
+        const SizedBox(height: 6),
+        Text('Header Style', style: TextStyle(fontSize: 11, color: c.dim)),
+        const SizedBox(height: 5),
+        Wrap(
+          spacing: 6,
+          runSpacing: 6,
+          children: [
+            for (final mode in WorkspaceHeaderStyle.values)
+              ChoiceChip(
+                key: Key('layout-header-style-${mode.id}'),
+                label: Text(mode.label, style: const TextStyle(fontSize: 11)),
+                visualDensity: VisualDensity.compact,
+                selected: style.headerStyle == mode,
+                onSelected: (_) {
+                  AppHaptics.selection();
+                  widget.onUpdateStyle(style.copyWith(headerStyle: mode));
+                },
+              ),
+          ],
+        ),
+        const SizedBox(height: 8),
+        Text('Bottom Queue Bar', style: TextStyle(fontSize: 11, color: c.dim)),
+        const SizedBox(height: 5),
+        Wrap(
+          spacing: 6,
+          runSpacing: 6,
+          children: [
+            for (final mode in WorkspaceBottomDrawerMode.values)
+              ChoiceChip(
+                key: Key('layout-bottom-drawer-${mode.id}'),
+                label: Text(mode.label, style: const TextStyle(fontSize: 11)),
+                visualDensity: VisualDensity.compact,
+                selected: style.bottomDrawerMode == mode,
+                onSelected: (_) {
+                  AppHaptics.selection();
+                  widget.onUpdateStyle(style.copyWith(bottomDrawerMode: mode));
+                },
+              ),
+          ],
+        ),
+
+        // 5. Pullout Drawer & Bar Styling
+        const SizedBox(height: 16),
+        Divider(height: 1, color: c.line),
+        const SizedBox(height: 12),
+        const _SectionLabel('Pullout Drawer & Bar Styling'),
+        const SizedBox(height: 6),
+        Text('Drawer Background', style: TextStyle(fontSize: 11, color: c.dim)),
+        const SizedBox(height: 5),
+        Wrap(
+          spacing: 6,
+          runSpacing: 6,
+          children: [
+            for (final mode in WorkspaceDrawerBgMode.values)
+              ChoiceChip(
+                key: Key('layout-drawer-bg-${mode.id}'),
+                label: Text(mode.label, style: const TextStyle(fontSize: 11)),
+                visualDensity: VisualDensity.compact,
+                selected: style.drawerBgMode == mode,
+                onSelected: (_) {
+                  AppHaptics.selection();
+                  if (mode == WorkspaceDrawerBgMode.staticColor) {
+                    final hex =
+                        parseWorkspaceHexColor(_drawerBgHexCtrl.text) != null
+                        ? _drawerBgHexCtrl.text.trim()
+                        : _surfaceSwatches.first;
+                    widget.onUpdateStyle(
+                      style.copyWith(drawerBgMode: mode, drawerBgHex: hex),
+                    );
+                  } else {
+                    widget.onUpdateStyle(style.copyWith(drawerBgMode: mode));
+                  }
+                },
+              ),
+          ],
+        ),
+        if (style.drawerBgMode == WorkspaceDrawerBgMode.staticColor) ...[
+          const SizedBox(height: 8),
+          _StyleColorPickerBlock(
+            swatches: _surfaceSwatches,
+            currentHex: style.drawerBgHex,
+            controller: _drawerBgHexCtrl,
+            onPickHex: (hex) => widget.onUpdateStyle(
+              style.copyWith(
+                drawerBgMode: WorkspaceDrawerBgMode.staticColor,
+                drawerBgHex: hex,
+              ),
+            ),
+          ),
+        ],
+        const SizedBox(height: 10),
+        _TileColorOverrideEditor(
+          fieldKey: const Key('layout-drawer-fg'),
+          label: 'Drawer Text Color',
+          currentHex: style.drawerFgHex,
+          swatches: _fgSwatches,
+          onChanged: (hex) => widget.onUpdateStyle(
+            hex == null
+                ? style.copyWith(clearDrawerFgHex: true)
+                : style.copyWith(drawerFgHex: hex),
+          ),
+        ),
+        const SizedBox(height: 10),
+        _TileColorOverrideEditor(
+          fieldKey: const Key('layout-drawer-accent'),
+          label: 'Drawer Accent Color',
+          currentHex: style.drawerAccentHex,
+          swatches: _accentSwatches,
+          onChanged: (hex) => widget.onUpdateStyle(
+            hex == null
+                ? style.copyWith(clearDrawerAccentHex: true)
+                : style.copyWith(drawerAccentHex: hex),
+          ),
+        ),
+        const SizedBox(height: 8),
+        _CompactSliderRow(
+          sliderKey: const Key('layout-drawer-opacity-slider'),
+          label: 'Drawer Opacity',
+          valueLabel: '${(style.clampedDrawerOpacity * 100).round()}%',
+          value: style.clampedDrawerOpacity,
+          min: WorkspaceStyleConfig.minDrawerOpacity,
+          max: WorkspaceStyleConfig.maxDrawerOpacity,
+          divisions: 16,
+          onChanged: (v) =>
+              widget.onUpdateStyle(style.copyWith(drawerOpacity: v)),
+        ),
+        _CompactSliderRow(
+          sliderKey: const Key('layout-drawer-radius-slider'),
+          label: 'Drawer Corner Radius',
+          valueLabel: '${style.clampedDrawerRadius.round()} px',
+          value: style.clampedDrawerRadius,
+          min: WorkspaceStyleConfig.minDrawerRadius,
+          max: WorkspaceStyleConfig.maxDrawerRadius,
+          divisions: 16,
+          onChanged: (v) =>
+              widget.onUpdateStyle(style.copyWith(drawerRadius: v)),
+        ),
       ],
     );
   }
@@ -4916,7 +5106,7 @@ class _StyleColorPickerBlock extends StatelessWidget {
   }
 }
 
-/// Non-blocking mobile bottom sheet for editing preset colors & aspect ratio.
+/// Non-blocking mobile bottom sheet for editing canvas & theme settings.
 Future<void> showMobileStyleInspectorSheet({
   required BuildContext context,
   required WorkspaceAspectBucket bucket,

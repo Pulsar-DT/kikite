@@ -205,10 +205,28 @@ class AppDatabase extends _$AppDatabase {
     ),
   );
 
+  static const String _serverNetSettingPrefix = 'server_net::';
+
   Future<List<ServerConfig>> loadServers() async {
     final rows = await (select(servers)
           ..orderBy([(t) => OrderingTerm.asc(t.name)]))
         .get();
+    if (rows.isEmpty) return const [];
+    final netRows = await (select(kvSettings)
+          ..where((t) => t.key.like('$_serverNetSettingPrefix%')))
+        .get();
+    final netByServerId = <String, Map<String, dynamic>>{};
+    for (final nr in netRows) {
+      final serverId = nr.key.substring(_serverNetSettingPrefix.length);
+      try {
+        final decoded = jsonDecode(nr.value);
+        if (decoded is Map<String, dynamic>) {
+          netByServerId[serverId] = decoded;
+        }
+      } catch (_) {
+        // Ignore corrupt JSON networking metadata cleanly.
+      }
+    }
     final configs = <ServerConfig>[];
     for (final row in rows) {
       String resolvedCredential;
@@ -226,7 +244,13 @@ class AppDatabase extends _$AppDatabase {
       } else {
         resolvedCredential = (await _credentialStore.read(row.id)) ?? '';
       }
-      configs.add(_rowToServerConfig(row, credentialOverride: resolvedCredential));
+      configs.add(
+        _rowToServerConfig(
+          row,
+          credentialOverride: resolvedCredential,
+          networkMeta: netByServerId[row.id],
+        ),
+      );
     }
     return configs;
   }
@@ -261,6 +285,23 @@ class AppDatabase extends _$AppDatabase {
         updatedAt: Value(DateTime.now()),
       ),
     );
+    final netKey = '$_serverNetSettingPrefix${server.id}';
+    final localUrl = server.normalizedLocalUrl;
+    if (localUrl == null &&
+        server.customHeaders.isEmpty &&
+        !server.allowSelfSignedCert) {
+      await deleteSetting(netKey);
+    } else {
+      await setSetting(
+        netKey,
+        jsonEncode({
+          'localUrl': ?localUrl,
+          if (server.customHeaders.isNotEmpty)
+            'customHeaders': server.customHeaders,
+          if (server.allowSelfSignedCert) 'allowSelfSignedCert': true,
+        }),
+      );
+    }
   }
 
   Future<void> setActiveServer(String serverId) async {
@@ -285,6 +326,9 @@ class AppDatabase extends _$AppDatabase {
           ))
           .go();
       await (delete(pendingScrobbles)..where((t) => t.serverId.equals(serverId)))
+          .go();
+      await (delete(kvSettings)
+            ..where((t) => t.key.equals('$_serverNetSettingPrefix$serverId')))
           .go();
       await (delete(servers)..where((t) => t.id.equals(serverId))).go();
     });
@@ -755,7 +799,11 @@ class AppDatabase extends _$AppDatabase {
     await (delete(pendingScrobbles)..where((t) => t.id.equals(id))).go();
   }
 
-  ServerConfig _rowToServerConfig(Server row, {String? credentialOverride}) {
+  ServerConfig _rowToServerConfig(
+    Server row, {
+    String? credentialOverride,
+    Map<String, dynamic>? networkMeta,
+  }) {
     final exts = <OpenSubsonicExtension>[];
     try {
       final raw = jsonDecode(row.extensionsJson);
@@ -768,6 +816,25 @@ class AppDatabase extends _$AppDatabase {
       }
     } on FormatException {
       // Ignore corrupt persisted JSON extensions payload.
+    }
+    String? localUrl;
+    final customHeaders = <String, String>{};
+    var allowSelfSignedCert = false;
+    if (networkMeta != null) {
+      final rawLocal = networkMeta['localUrl']?.toString().trim();
+      if (rawLocal != null && rawLocal.isNotEmpty) {
+        localUrl = rawLocal;
+      }
+      final rawHeaders = networkMeta['customHeaders'];
+      if (rawHeaders is Map) {
+        for (final entry in rawHeaders.entries) {
+          final k = entry.key?.toString().trim() ?? '';
+          if (k.isNotEmpty) {
+            customHeaders[k] = entry.value?.toString() ?? '';
+          }
+        }
+      }
+      allowSelfSignedCert = networkMeta['allowSelfSignedCert'] == true;
     }
     return ServerConfig(
       id: row.id,
@@ -782,6 +849,9 @@ class AppDatabase extends _$AppDatabase {
       serverVersion: row.serverVersion,
       onzokuVersion: row.onzokuVersion,
       extensions: exts,
+      localUrl: localUrl,
+      customHeaders: Map<String, String>.unmodifiable(customHeaders),
+      allowSelfSignedCert: allowSelfSignedCert,
     );
   }
 }

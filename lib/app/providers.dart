@@ -6,7 +6,10 @@ import 'package:connectivity_plus/connectivity_plus.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/painting.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:http/http.dart' as http;
 
+import '../core/api/server_http_client.dart';
+import '../core/api/server_url_resolver.dart';
 import '../core/api/subsonic_auth.dart';
 import '../core/api/subsonic_client.dart';
 import '../core/api/subsonic_models.dart';
@@ -26,6 +29,7 @@ import '../core/cast/cast_bridge.dart';
 import '../core/cast/cast_controller.dart';
 import '../core/desktop/desktop_coordinator.dart';
 import '../core/desktop/discord_rpc_service.dart';
+import '../core/desktop/shortcut_bindings.dart';
 import '../core/desktop/update_service.dart';
 import '../core/desktop/window_controls.dart';
 import '../core/downloads/download_folder_service.dart';
@@ -244,6 +248,12 @@ class SettingsState {
     this.gaplessEnabled = true,
     this.audioDeviceId = 'auto',
     this.equalizerConfig = const EqualizerConfig.flat(),
+    this.customEqualizerPresets = const <EqualizerPreset>[],
+    this.audioExclusiveMode = false,
+    this.skipSilence = false,
+    this.monoDownmix = false,
+    this.stereoBalance = 0.0,
+    this.pitchSemitones = 0.0,
     this.crossfadeSeconds = 0,
     this.adaptiveQuality = false,
     this.networkCondition = NetworkCondition.wifi,
@@ -258,6 +268,9 @@ class SettingsState {
     this.audioCacheMaxBytes = AudioStreamCache.defaultMaxBytes,
     this.wifiOnlyDownloads = false,
     this.autoDownloadStarred = false,
+    this.offlineMode = false,
+    this.autoSyncDownloads = false,
+    this.shortcutBindings = ShortcutBindings.defaults,
     this.downloadsCustomRootUri,
     this.downloadsCustomRootLabel,
     this.keepScreenOnWhilePlaying = false,
@@ -328,7 +341,21 @@ class SettingsState {
   final bool gaplessEnabled;
   final String audioDeviceId;
   final EqualizerConfig equalizerConfig;
+  final List<EqualizerPreset> customEqualizerPresets;
+  final bool audioExclusiveMode;
+  final bool skipSilence;
+  final bool monoDownmix;
+  final double stereoBalance;
+  final double pitchSemitones;
   final int crossfadeSeconds;
+
+  AudioDspConfig get audioDspConfig => AudioDspConfig(
+    audioExclusiveMode: audioExclusiveMode,
+    skipSilence: skipSilence,
+    monoDownmix: monoDownmix,
+    stereoBalance: stereoBalance,
+    pitchSemitones: pitchSemitones,
+  );
   final bool adaptiveQuality;
   final NetworkCondition networkCondition;
   final bool autoExtendEnabled;
@@ -344,6 +371,9 @@ class SettingsState {
   final int audioCacheMaxBytes;
   final bool wifiOnlyDownloads;
   final bool autoDownloadStarred;
+  final bool offlineMode;
+  final bool autoSyncDownloads;
+  final ShortcutBindings shortcutBindings;
   final String? downloadsCustomRootUri;
   final String? downloadsCustomRootLabel;
   final bool keepScreenOnWhilePlaying;
@@ -437,6 +467,12 @@ class SettingsState {
     bool? gaplessEnabled,
     String? audioDeviceId,
     EqualizerConfig? equalizerConfig,
+    List<EqualizerPreset>? customEqualizerPresets,
+    bool? audioExclusiveMode,
+    bool? skipSilence,
+    bool? monoDownmix,
+    double? stereoBalance,
+    double? pitchSemitones,
     int? crossfadeSeconds,
     bool? adaptiveQuality,
     NetworkCondition? networkCondition,
@@ -452,6 +488,9 @@ class SettingsState {
     int? audioCacheMaxBytes,
     bool? wifiOnlyDownloads,
     bool? autoDownloadStarred,
+    bool? offlineMode,
+    bool? autoSyncDownloads,
+    ShortcutBindings? shortcutBindings,
     String? downloadsCustomRootUri,
     bool clearDownloadsCustomRoot = false,
     String? downloadsCustomRootLabel,
@@ -528,6 +567,13 @@ class SettingsState {
     gaplessEnabled: gaplessEnabled ?? this.gaplessEnabled,
     audioDeviceId: audioDeviceId ?? this.audioDeviceId,
     equalizerConfig: equalizerConfig ?? this.equalizerConfig,
+    customEqualizerPresets:
+        customEqualizerPresets ?? this.customEqualizerPresets,
+    audioExclusiveMode: audioExclusiveMode ?? this.audioExclusiveMode,
+    skipSilence: skipSilence ?? this.skipSilence,
+    monoDownmix: monoDownmix ?? this.monoDownmix,
+    stereoBalance: stereoBalance ?? this.stereoBalance,
+    pitchSemitones: pitchSemitones ?? this.pitchSemitones,
     crossfadeSeconds: crossfadeSeconds ?? this.crossfadeSeconds,
     adaptiveQuality: adaptiveQuality ?? this.adaptiveQuality,
     networkCondition: networkCondition ?? this.networkCondition,
@@ -547,6 +593,9 @@ class SettingsState {
     audioCacheMaxBytes: audioCacheMaxBytes ?? this.audioCacheMaxBytes,
     wifiOnlyDownloads: wifiOnlyDownloads ?? this.wifiOnlyDownloads,
     autoDownloadStarred: autoDownloadStarred ?? this.autoDownloadStarred,
+    offlineMode: offlineMode ?? this.offlineMode,
+    autoSyncDownloads: autoSyncDownloads ?? this.autoSyncDownloads,
+    shortcutBindings: shortcutBindings ?? this.shortcutBindings,
     downloadsCustomRootUri: clearDownloadsCustomRoot
         ? null
         : (downloadsCustomRootUri ?? this.downloadsCustomRootUri),
@@ -704,6 +753,12 @@ class SettingsNotifier extends Notifier<SettingsState> {
   static const _kGapless = 'playback.gapless';
   static const _kAudioDeviceId = 'playback.audioDeviceId';
   static const _kEqualizerConfig = 'playback.equalizerConfig';
+  static const _kCustomEqualizerPresets = 'playback.customEqualizerPresets';
+  static const _kAudioExclusiveMode = 'playback.audioExclusiveMode';
+  static const _kSkipSilence = 'playback.skipSilence';
+  static const _kMonoDownmix = 'playback.monoDownmix';
+  static const _kStereoBalance = 'playback.stereoBalance';
+  static const _kPitchSemitones = 'playback.pitchSemitones';
   static const _kCrossfadeSeconds = 'playback.crossfadeSeconds';
   static const _kAdaptiveQuality = 'playback.adaptiveQuality';
   static const _kNetworkCondition = 'playback.networkCondition';
@@ -719,6 +774,9 @@ class SettingsNotifier extends Notifier<SettingsState> {
   static const _kAudioCacheMaxBytes = 'cache.audioMaxBytes';
   static const _kWifiOnlyDownloads = 'downloads.wifiOnly';
   static const _kAutoDownloadStarred = 'downloads.autoDownloadStarred';
+  static const _kOfflineMode = 'downloads.offlineMode';
+  static const _kAutoSyncDownloads = 'downloads.autoSyncDownloads';
+  static const _kShortcutBindings = 'desktop.shortcutBindings';
   static const _kDownloadsCustomRootUri = 'downloads_custom_root_uri';
   static const _kDownloadsCustomRootLabel = 'downloads_custom_root_label';
   static const _kKeepScreenOnWhilePlaying = 'playback.keepScreenOnWhilePlaying';
@@ -978,6 +1036,13 @@ class SettingsNotifier extends Notifier<SettingsState> {
         }
       } catch (_) {}
     }
+    final parsedCustomPresets = decodeCustomEqualizerPresets(
+      userMap[_kCustomEqualizerPresets],
+    );
+    final stereoBalanceRaw =
+        double.tryParse(userMap[_kStereoBalance] ?? '') ?? 0.0;
+    final pitchSemitonesRaw =
+        double.tryParse(userMap[_kPitchSemitones] ?? '') ?? 0.0;
     final panelWidthRaw =
         double.tryParse(userMap[_kRightPanelWidth] ?? '') ?? 340.0;
     final rawExpandedLayout = (userMap[_kExpandedPlayerLayout] ?? '').trim();
@@ -1095,6 +1160,17 @@ class SettingsNotifier extends Notifier<SettingsState> {
           : 0.0,
       gaplessEnabled: userMap[_kGapless] != 'false',
       equalizerConfig: parsedEq,
+      customEqualizerPresets: parsedCustomPresets,
+      skipSilence: userMap[_kSkipSilence] == 'true',
+      monoDownmix: userMap[_kMonoDownmix] == 'true',
+      stereoBalance: stereoBalanceRaw.isFinite
+          ? stereoBalanceRaw.clamp(-1.0, 1.0).toDouble()
+          : 0.0,
+      pitchSemitones: pitchSemitonesRaw.isFinite
+          ? ((pitchSemitonesRaw * 2.0).round() / 2.0)
+              .clamp(kMinPitchSemitones, kMaxPitchSemitones)
+              .toDouble()
+          : 0.0,
       crossfadeSeconds: crossfadeRaw,
       autoExtendEnabled: userMap[_kAutoExtend] == 'true',
       showDesktopTopSearchBar: userMap[_kShowDesktopTopSearchBar] != 'false',
@@ -1182,6 +1258,7 @@ class SettingsNotifier extends Notifier<SettingsState> {
         map[_kMobileServerTranscodeProfile],
       ),
       audioDeviceId: rawAudioDeviceId.isEmpty ? 'auto' : rawAudioDeviceId,
+      audioExclusiveMode: map[_kAudioExclusiveMode] == 'true',
       adaptiveQuality: map[_kAdaptiveQuality] == 'true',
       networkCondition: _hasLiveNetworkCondition
           ? state.networkCondition
@@ -1202,6 +1279,9 @@ class SettingsNotifier extends Notifier<SettingsState> {
           : AudioStreamCache.defaultMaxBytes,
       wifiOnlyDownloads: map[_kWifiOnlyDownloads] == 'true',
       autoDownloadStarred: map[_kAutoDownloadStarred] == 'true',
+      offlineMode: map[_kOfflineMode] == 'true',
+      autoSyncDownloads: map[_kAutoSyncDownloads] == 'true',
+      shortcutBindings: ShortcutBindings.decodeJson(map[_kShortcutBindings]),
       downloadsCustomRootUri:
           rawCustomRootUri.isEmpty ? null : rawCustomRootUri,
       downloadsCustomRootLabel: rawCustomRootLabel.isEmpty
@@ -1395,6 +1475,13 @@ class SettingsNotifier extends Notifier<SettingsState> {
       _kReplayGainPreAmp: s.replayGainPreAmpDb.toStringAsFixed(1),
       _kGapless: s.gaplessEnabled ? 'true' : 'false',
       _kEqualizerConfig: jsonEncode(s.equalizerConfig.toJson()),
+      _kCustomEqualizerPresets: encodeCustomEqualizerPresets(
+        s.customEqualizerPresets,
+      ),
+      _kSkipSilence: s.skipSilence ? 'true' : 'false',
+      _kMonoDownmix: s.monoDownmix ? 'true' : 'false',
+      _kStereoBalance: s.stereoBalance.toStringAsFixed(2),
+      _kPitchSemitones: s.pitchSemitones.toStringAsFixed(1),
       _kCrossfadeSeconds: '${s.crossfadeSeconds}',
       _kAutoExtend: s.autoExtendEnabled ? 'true' : 'false',
       _kShowDesktopTopSearchBar: s.showDesktopTopSearchBar ? 'true' : 'false',
@@ -1790,6 +1877,119 @@ class SettingsNotifier extends Notifier<SettingsState> {
     await ref.read(playbackControllerProvider).setEqualizer(config);
   }
 
+  Future<void> saveCustomEqualizerPreset(
+    String name, {
+    List<double>? bandGainsDb,
+    double? preampDb,
+  }) async {
+    final trimmed = name.trim();
+    if (trimmed.isEmpty) return;
+    final gains = EqualizerConfig.normalizeGains(
+      bandGainsDb ?? state.equalizerConfig.bandGainsDb,
+    );
+    final preamp = EqualizerConfig.normalizePreampDb(
+      preampDb ?? state.equalizerConfig.preampDb,
+    );
+    final preset = EqualizerPreset(
+      name: trimmed,
+      bandGainsDb: gains,
+      preampDb: preamp,
+    );
+    final nextPresets = <EqualizerPreset>[
+      for (final existing in state.customEqualizerPresets)
+        if (existing.name.toLowerCase() != trimmed.toLowerCase()) existing,
+      preset,
+    ];
+    final nextEq = state.equalizerConfig.copyWith(
+      presetName: trimmed,
+      bandGainsDb: gains,
+      preampDb: preamp,
+    );
+    state = state.copyWith(
+      customEqualizerPresets: List<EqualizerPreset>.unmodifiable(nextPresets),
+      equalizerConfig: nextEq,
+    );
+    await _persistUserSetting(
+      _kCustomEqualizerPresets,
+      encodeCustomEqualizerPresets(nextPresets),
+    );
+    await _persistUserSetting(_kEqualizerConfig, jsonEncode(nextEq.toJson()));
+    if (!ref.mounted) return;
+    await ref.read(playbackControllerProvider).setEqualizer(nextEq);
+  }
+
+  Future<void> deleteCustomEqualizerPreset(String name) async {
+    final trimmed = name.trim();
+    if (trimmed.isEmpty) return;
+    final nextPresets = <EqualizerPreset>[
+      for (final existing in state.customEqualizerPresets)
+        if (existing.name.toLowerCase() != trimmed.toLowerCase()) existing,
+    ];
+    final wasSelected =
+        state.equalizerConfig.presetName.toLowerCase() == trimmed.toLowerCase();
+    final nextEq = wasSelected
+        ? state.equalizerConfig.copyWith(presetName: 'Custom')
+        : state.equalizerConfig;
+    state = state.copyWith(
+      customEqualizerPresets: List<EqualizerPreset>.unmodifiable(nextPresets),
+      equalizerConfig: nextEq,
+    );
+    await _persistUserSetting(
+      _kCustomEqualizerPresets,
+      encodeCustomEqualizerPresets(nextPresets),
+    );
+    if (wasSelected) {
+      await _persistUserSetting(_kEqualizerConfig, jsonEncode(nextEq.toJson()));
+    }
+  }
+
+  Future<void> setAudioExclusiveMode(bool enabled) async {
+    state = state.copyWith(audioExclusiveMode: enabled);
+    await _persistDeviceSetting(
+      _kAudioExclusiveMode,
+      enabled ? 'true' : 'false',
+    );
+    if (!ref.mounted) return;
+    await ref.read(playbackControllerProvider).setDspConfig(state.audioDspConfig);
+  }
+
+  Future<void> setSkipSilence(bool enabled) async {
+    state = state.copyWith(skipSilence: enabled);
+    await _persistUserSetting(_kSkipSilence, enabled ? 'true' : 'false');
+    if (!ref.mounted) return;
+    await ref.read(playbackControllerProvider).setDspConfig(state.audioDspConfig);
+  }
+
+  Future<void> setMonoDownmix(bool enabled) async {
+    state = state.copyWith(monoDownmix: enabled);
+    await _persistUserSetting(_kMonoDownmix, enabled ? 'true' : 'false');
+    if (!ref.mounted) return;
+    await ref.read(playbackControllerProvider).setDspConfig(state.audioDspConfig);
+  }
+
+  Future<void> setStereoBalance(double balance) async {
+    final clamped = balance.isFinite
+        ? balance.clamp(-1.0, 1.0).toDouble()
+        : 0.0;
+    final snapped = clamped.abs() < 0.02 ? 0.0 : clamped;
+    state = state.copyWith(stereoBalance: snapped);
+    await _persistUserSetting(_kStereoBalance, snapped.toStringAsFixed(2));
+    if (!ref.mounted) return;
+    await ref.read(playbackControllerProvider).setDspConfig(state.audioDspConfig);
+  }
+
+  Future<void> setPitchSemitones(double semitones) async {
+    final clamped = semitones.isFinite
+        ? ((semitones * 2.0).round() / 2.0)
+            .clamp(kMinPitchSemitones, kMaxPitchSemitones)
+            .toDouble()
+        : 0.0;
+    state = state.copyWith(pitchSemitones: clamped);
+    await _persistUserSetting(_kPitchSemitones, clamped.toStringAsFixed(1));
+    if (!ref.mounted) return;
+    await ref.read(playbackControllerProvider).setDspConfig(state.audioDspConfig);
+  }
+
   Future<void> setCrossfadeSeconds(int seconds) async {
     final clamped = seconds.clamp(0, 12);
     state = state.copyWith(crossfadeSeconds: clamped);
@@ -1937,6 +2137,56 @@ class SettingsNotifier extends Notifier<SettingsState> {
     await ref
         .read(downloadManagerProvider)
         .updatePolicy(autoDownloadStarred: enabled);
+  }
+
+  Future<void> setOfflineMode(bool enabled) async {
+    final wasOffline = state.offlineMode;
+    state = state.copyWith(offlineMode: enabled);
+    await _persistDeviceSetting(_kOfflineMode, enabled ? 'true' : 'false');
+    if (!ref.mounted) return;
+    if (wasOffline && !enabled) {
+      unawaited(ref.read(serversProvider.notifier).refreshActiveStatus());
+      unawaited(ref.read(playbackControllerProvider).flushPendingScrobbles());
+      if (state.autoSyncDownloads) {
+        unawaited(
+          ref.read(downloadManagerProvider).syncAllDownloadedCollections(),
+        );
+      }
+    }
+  }
+
+  Future<void> setAutoSyncDownloads(bool enabled) async {
+    state = state.copyWith(autoSyncDownloads: enabled);
+    await _persistDeviceSetting(_kAutoSyncDownloads, enabled ? 'true' : 'false');
+    if (!ref.mounted) return;
+    if (enabled && !state.offlineMode) {
+      unawaited(
+        ref.read(downloadManagerProvider).syncAllDownloadedCollections(),
+      );
+    }
+  }
+
+  Future<void> setShortcutBinding(
+    ShortcutAction action,
+    ShortcutKeyCombo combo,
+  ) async {
+    final next = state.shortcutBindings.withBinding(action, combo);
+    state = state.copyWith(shortcutBindings: next);
+    await _persistDeviceSetting(_kShortcutBindings, next.encodeJson());
+  }
+
+  Future<void> resetShortcutBinding(ShortcutAction action) async {
+    final next = state.shortcutBindings.resetAction(action);
+    state = state.copyWith(shortcutBindings: next);
+    await _persistDeviceSetting(_kShortcutBindings, next.encodeJson());
+  }
+
+  Future<void> resetShortcutBindings() async {
+    state = state.copyWith(shortcutBindings: ShortcutBindings.defaults);
+    await _persistDeviceSetting(
+      _kShortcutBindings,
+      ShortcutBindings.defaults.encodeJson(),
+    );
   }
 
   Future<void> setDownloadsCustomRoot({
@@ -2405,8 +2655,14 @@ class ServersNotifier extends Notifier<ServersState> {
   }
 
   SubsonicClient _clientForProbe(ServerConfig srv, AppLogger logger) {
+    final headersKey = srv.customHeaders.isEmpty
+        ? ''
+        : (srv.customHeaders.entries
+              .map((e) => '${e.key}=${e.value}')
+              .toList()
+            ..sort()).join('&');
     final key =
-        '${srv.id}|${srv.baseUrl}|${srv.authMode.id}|${srv.username}|${srv.credential}';
+        '${srv.id}|${srv.effectiveBaseUrl}|${srv.authMode.id}|${srv.username}|${srv.credential}|${srv.allowSelfSignedCert}|$headersKey';
     if (_probeClient != null && _probeClientKey == key) {
       return _probeClient!;
     }
@@ -2483,9 +2739,12 @@ class ServersNotifier extends Notifier<ServersState> {
       clearAuthError: switched || active == null,
     );
     unawaited(
-      AndroidMediaProviderBridge.setAllowedOrigins(
-        list.map((s) => s.baseUrl),
-      ),
+      AndroidMediaProviderBridge.setAllowedOrigins([
+        for (final s in list) ...[
+          s.baseUrl,
+          if (s.normalizedLocalUrl != null) s.normalizedLocalUrl!,
+        ],
+      ]),
     );
     _startReachabilityMonitor();
     if (switched) {
@@ -2612,8 +2871,20 @@ class ServersNotifier extends Notifier<ServersState> {
   }
 
   Future<void> _doRefreshActiveStatus({required bool fullProbe}) async {
-    final srv = state.activeServer;
+    var srv = state.activeServer;
     if (srv == null) return;
+    if (srv.normalizedLocalUrl != null) {
+      final resolver = ref.read(serverUrlResolverProvider);
+      final resolvedSrv = await resolver.resolveServer(
+        srv,
+        forceRefresh: fullProbe || !state.reachable,
+      );
+      if (!ref.mounted || state.activeServer?.id != srv.id) return;
+      if (resolvedSrv.resolvedBaseUrl != srv.resolvedBaseUrl) {
+        srv = resolvedSrv;
+        state = state.copyWith(activeServer: srv);
+      }
+    }
     final wasReachable = state.reachable;
     final logger = ref.read(appLoggerProvider);
     final client = _clientForProbe(srv, logger);
@@ -2742,11 +3013,23 @@ class ServersNotifier extends Notifier<ServersState> {
   }) async {
     final prevServer = state.activeServer;
     final prevId = prevServer?.id;
+    final rawLocal = draft.normalizedLocalUrl;
+    final normalizedLocal =
+        rawLocal != null ? normalizeServerUrl(rawLocal) : null;
     final normalized = draft.copyWith(
       baseUrl: normalizeServerUrl(draft.baseUrl),
+      localUrl: normalizedLocal,
+      clearLocalUrl: normalizedLocal == null || normalizedLocal.isEmpty,
+      customHeaders: sanitizeCustomHeaders(draft.customHeaders),
+      clearResolvedBaseUrl: true,
     );
+    final resolver = ref.read(serverUrlResolverProvider);
+    resolver.invalidate(normalized.id);
+    final probeTarget = normalized.normalizedLocalUrl != null
+        ? await resolver.resolveServer(normalized, forceRefresh: true)
+        : normalized;
     final logger = ref.read(appLoggerProvider);
-    final client = SubsonicClient(normalized, logger: logger);
+    final client = SubsonicClient(probeTarget, logger: logger);
     final ServerProbeResult probe;
     try {
       probe = await client.probeServer();
@@ -2794,6 +3077,8 @@ class ServersNotifier extends Notifier<ServersState> {
         prevServer != null &&
         prevServer.id == verified.id &&
         (prevServer.baseUrl != verified.baseUrl ||
+            prevServer.normalizedLocalUrl != verified.normalizedLocalUrl ||
+            prevServer.allowSelfSignedCert != verified.allowSelfSignedCert ||
             prevServer.username != verified.username ||
             prevServer.credential != verified.credential ||
             prevServer.authMode != verified.authMode);
@@ -2905,6 +3190,10 @@ class ServersNotifier extends Notifier<ServersState> {
     await load(force: true);
   }
 }
+
+final serverUrlResolverProvider = Provider<ServerUrlResolver>(
+  (_) => ServerUrlResolver(),
+);
 
 final serversProvider = NotifierProvider<ServersNotifier, ServersState>(
   ServersNotifier.new,
@@ -3098,7 +3387,15 @@ final starredProvider = AsyncNotifierProvider<StarredNotifier, SearchResult>(
 
 class HomeFeedNotifier extends StaleWhileRevalidateNotifier<HomeFeedData> {
   @override
-  String get cacheKey => 'homeFeed';
+  void watchDependencies() {
+    ref.watch(selectedMusicFolderIdProvider);
+  }
+
+  @override
+  String get cacheKey {
+    final folderId = ref.read(selectedMusicFolderIdProvider);
+    return folderId == null ? 'homeFeed' : 'homeFeed::folder::$folderId';
+  }
 
   @override
   HomeFeedData get emptyValue => const HomeFeedData();
@@ -3117,15 +3414,32 @@ class HomeFeedNotifier extends StaleWhileRevalidateNotifier<HomeFeedData> {
     ServerConfig srv,
     SubsonicClient client,
   ) async {
+    final musicFolderId = ref.read(selectedMusicFolderIdProvider);
     try {
       final results = await _withRetries(() async {
         final fHero = client
-            .getRandomSongs(size: 10)
+            .getRandomSongs(size: 10, musicFolderId: musicFolderId)
             .catchError((_) => const <Track>[]);
-        final fRecent = client.getAlbumList2(type: 'recent', size: 15);
-        final fFreq = client.getAlbumList2(type: 'frequent', size: 15);
-        final fNew = client.getAlbumList2(type: 'newest', size: 15);
-        final fRand = client.getAlbumList2(type: 'random', size: 15);
+        final fRecent = client.getAlbumList2(
+          type: 'recent',
+          size: 15,
+          musicFolderId: musicFolderId,
+        );
+        final fFreq = client.getAlbumList2(
+          type: 'frequent',
+          size: 15,
+          musicFolderId: musicFolderId,
+        );
+        final fNew = client.getAlbumList2(
+          type: 'newest',
+          size: 15,
+          musicFolderId: musicFolderId,
+        );
+        final fRand = client.getAlbumList2(
+          type: 'random',
+          size: 15,
+          musicFolderId: musicFolderId,
+        );
         final fPlaylists = client.getPlaylists();
         return (
           await fHero,
@@ -3206,7 +3520,17 @@ class LibraryOverviewData {
 class LibraryOverviewNotifier
     extends StaleWhileRevalidateNotifier<LibraryOverviewData> {
   @override
-  String get cacheKey => 'libraryOverview';
+  void watchDependencies() {
+    ref.watch(selectedMusicFolderIdProvider);
+  }
+
+  @override
+  String get cacheKey {
+    final folderId = ref.read(selectedMusicFolderIdProvider);
+    return folderId == null
+        ? 'libraryOverview'
+        : 'libraryOverview::folder::$folderId';
+  }
 
   @override
   LibraryOverviewData get emptyValue => const LibraryOverviewData();
@@ -3225,11 +3549,16 @@ class LibraryOverviewNotifier
     ServerConfig srv,
     SubsonicClient client,
   ) async {
+    final musicFolderId = ref.read(selectedMusicFolderIdProvider);
     try {
       return await _withRetries(() async {
         final (albums, artists, playlists, starred) = await (
-          client.getAlbumList2(type: 'alphabeticalByName', size: 80),
-          client.getArtists(),
+          client.getAlbumList2(
+            type: 'alphabeticalByName',
+            size: 80,
+            musicFolderId: musicFolderId,
+          ),
+          client.getArtists(musicFolderId: musicFolderId),
           client.getPlaylists(),
           client.getStarred2(),
         ).wait;
@@ -3725,14 +4054,18 @@ final searchResultsProvider = FutureProvider<SearchResult>((ref) async {
   final srv = ref.watch(activeServerProvider);
   final client = ref.watch(subsonicClientProvider);
   final query = ref.watch(searchQueryProvider).trim();
+  final musicFolderId = ref.watch(selectedMusicFolderIdProvider);
   if (srv == null || client == null || query.isEmpty) {
     return const SearchResult();
   }
   final cache = ref.read(serverCacheProvider);
-  final cacheKey = 'search3::${srv.id}::$query';
+  final folderSuffix = musicFolderId == null ? '' : '::folder::$musicFolderId';
+  final cacheKey = 'search3::${srv.id}::$query$folderSuffix';
   final cached = cache.get<SearchResult>(srv.id, cacheKey);
   if (cached != null) return cached;
-  final result = await _withRetries(() => client.search3(query));
+  final result = await _withRetries(
+    () => client.search3(query, musicFolderId: musicFolderId),
+  );
   if (!ref.mounted) return result;
   cache.set(srv.id, cacheKey, result, ttl: ServerCache.searchTtl);
   return result;
@@ -3759,11 +4092,12 @@ NetworkCondition classifyConnectivityResults(List<ConnectivityResult> results) {
   return NetworkCondition.wifi;
 }
 
-/// True when the OS reports no active network interface (`ConnectivityResult.none`).
+/// True when manual Offline Mode is enabled OR the OS reports no active
+/// network interface (`ConnectivityResult.none`).
 final isDeviceOfflineProvider = Provider<bool>(
   (ref) => ref.watch(
     settingsProvider.select(
-      (s) => s.networkCondition == NetworkCondition.offline,
+      (s) => s.offlineMode || s.networkCondition == NetworkCondition.offline,
     ),
   ),
 );
@@ -3793,8 +4127,10 @@ final networkMonitorProvider = Provider<void>((ref) {
     final next = classifyConnectivityResults(results);
     final prev = ref.read(settingsProvider).networkCondition;
     if (prev != next) {
+      ref.read(serverUrlResolverProvider).invalidateAll();
       unawaited(ref.read(settingsProvider.notifier).setNetworkCondition(next));
-      if (next != NetworkCondition.offline) {
+      if (next != NetworkCondition.offline &&
+          !ref.read(settingsProvider).offlineMode) {
         unawaited(
           ref
               .read(serversProvider.notifier)
@@ -3813,6 +4149,10 @@ final networkMonitorProvider = Provider<void>((ref) {
       final dm = ref.read(downloadManagerProvider);
       if (dm.state.waitingForWifi) {
         unawaited(dm.resumeIfNetworkAllows());
+      }
+      final s = ref.read(settingsProvider);
+      if (s.autoSyncDownloads && !s.offlineMode) {
+        unawaited(dm.syncAllDownloadedCollections());
       }
     } else if (next == NetworkCondition.cellular) {
       final dm = ref.read(downloadManagerProvider);
@@ -3970,6 +4310,10 @@ final downloadManagerProvider = Provider<DownloadManager>((ref) {
     db: ref.read(appDatabaseProvider),
     getServer: () => ref.read(activeServerProvider),
     getClient: () => ref.read(subsonicClientProvider),
+    createHttpClient: () {
+      final srv = ref.read(activeServerProvider);
+      return srv != null ? createServerHttpClient(srv) : http.Client();
+    },
     getQualityPreset: () {
       final s = ref.read(settingsProvider);
       if (s.downloadServerTranscodeProfile != null) {
@@ -3999,8 +4343,14 @@ final downloadManagerProvider = Provider<DownloadManager>((ref) {
       }
       return s.serverTranscodeProfile;
     },
-    getMobileServerTranscodeProfile: () =>
-        ref.read(settingsProvider).mobileServerTranscodeProfile,
+    getMobileServerTranscodeProfile: () {
+      final s = ref.read(settingsProvider);
+      if (s.downloadServerTranscodeProfile != null ||
+          s.downloadFormat != DownloadFormatPreset.sameAsStreaming) {
+        return null;
+      }
+      return s.mobileServerTranscodeProfile;
+    },
     getCapMb: () {
       final s = ref.read(settingsProvider);
       return s.offlineMaxStorageBytes > 0 ? 0 : s.downloadCapMb;
@@ -4248,6 +4598,7 @@ final Provider<PlaybackController> playbackControllerProvider =
     Provider<PlaybackController>((ref) {
   final player = ref.watch(playerServiceProvider);
   final cast = ref.watch(castControllerProvider);
+  AudioStreamCache? boundAudioStreamCache;
   final ctrl = PlaybackController(
     player: player,
     getServer: () => ref.read(activeServerProvider),
@@ -4317,6 +4668,12 @@ final Provider<PlaybackController> playbackControllerProvider =
               uri,
               fileExtension: fileExtension,
             ),
+    setProtectedAudioCacheKeys: (keys) {
+      if (ref.mounted) {
+        boundAudioStreamCache = ref.read(audioStreamCacheProvider);
+      }
+      boundAudioStreamCache?.setProtectedKeys(keys);
+    },
     prefetchLyrics: (track) async {
       final isTest = !kIsWeb && Platform.environment.containsKey('FLUTTER_TEST');
       if (isTest) return;
@@ -4381,6 +4738,7 @@ final Provider<PlaybackController> playbackControllerProvider =
   void onPlaybackSettingsLoaded(SettingsState s) {
     unawaited(ctrl.setAudioDevice(s.audioDeviceId));
     unawaited(ctrl.setEqualizer(s.equalizerConfig));
+    unawaited(ctrl.setDspConfig(s.audioDspConfig));
     unawaited(ctrl.setCrossfadeSeconds(s.crossfadeSeconds));
   }
 
@@ -5056,7 +5414,15 @@ final lyricsSelectionProvider =
 
 class QuickPicksNotifier extends StaleWhileRevalidateNotifier<List<QuickPick>> {
   @override
-  String get cacheKey => 'quickPicks';
+  void watchDependencies() {
+    ref.watch(selectedMusicFolderIdProvider);
+  }
+
+  @override
+  String get cacheKey {
+    final folderId = ref.read(selectedMusicFolderIdProvider);
+    return folderId == null ? 'quickPicks' : 'quickPicks::folder::$folderId';
+  }
 
   @override
   List<QuickPick> get emptyValue => const [];
@@ -5084,7 +5450,8 @@ class QuickPicksNotifier extends StaleWhileRevalidateNotifier<List<QuickPick>> {
     SubsonicClient client,
   ) async {
     final logger = ref.read(appLoggerProvider);
-    if (srv.isOnzoku) {
+    final musicFolderId = ref.read(selectedMusicFolderIdProvider);
+    if (srv.isOnzoku && musicFolderId == null) {
       try {
         final serverPicks = await client.getOnzokuQuickPicks();
         if (!ref.mounted) return const [];
@@ -5107,7 +5474,10 @@ class QuickPicksNotifier extends StaleWhileRevalidateNotifier<List<QuickPick>> {
     if (!ref.mounted) return const [];
     var pool = <Track>[];
     try {
-      pool = await client.getRandomSongs(size: 60);
+      pool = await client.getRandomSongs(
+        size: 60,
+        musicFolderId: musicFolderId,
+      );
     } on SubsonicException {
       // Offline/empty fallback handled below.
     } catch (_) {
@@ -5151,7 +5521,7 @@ final sharesProvider = FutureProvider<List<ShareInfo>>((ref) async {
   }
 });
 
-/// Music folders for target upload selection.
+/// Music folders for target upload selection and global library filtering.
 final musicFoldersProvider = FutureProvider<List<MusicFolder>>((ref) async {
   final srv = ref.watch(activeServerProvider);
   final client = ref.watch(subsonicClientProvider);
@@ -5168,6 +5538,28 @@ final musicFoldersProvider = FutureProvider<List<MusicFolder>>((ref) async {
     return const [];
   }
 });
+
+/// Active global library (`musicFolderId`) filter (`null` = All Libraries).
+/// Automatically resets to `null` whenever the active server changes.
+class SelectedMusicFolderNotifier extends Notifier<String?> {
+  @override
+  String? build() {
+    ref.watch(activeServerProvider.select((s) => s?.id));
+    return null;
+  }
+
+  void select(String? folderId) {
+    final normalized = folderId?.trim();
+    state = (normalized == null || normalized.isEmpty) ? null : normalized;
+  }
+
+  void clear() => state = null;
+}
+
+final selectedMusicFolderIdProvider =
+    NotifierProvider<SelectedMusicFolderNotifier, String?>(
+      SelectedMusicFolderNotifier.new,
+    );
 
 /// Cached per-server capability check for `upload.view`.
 final uploadSupportedProvider = FutureProvider<bool>((ref) async {
@@ -5487,13 +5879,57 @@ final enableDesktopIntegrationsProvider = Provider<bool>((ref) {
 final desktopCoordinatorProvider = Provider<DesktopIntegrationCoordinator>((ref) {
   final ctrl = ref.watch(playbackControllerProvider);
   final enabled = ref.watch(enableDesktopIntegrationsProvider);
+
+  Future<void> toggleCurrentTrackFavorite() async {
+    if (!ref.mounted) return;
+    final track = ctrl.state.currentTrack;
+    if (track == null || track.id.isEmpty) return;
+    final client = ref.read(subsonicClientProvider);
+    if (client == null) return;
+    final wasStarred = track.starred.isNotEmpty;
+    final next = !wasStarred;
+    ctrl.updateTrackStarred(track.id, next);
+    try {
+      if (wasStarred) {
+        await client.unstar(id: track.id);
+      } else {
+        await client.star(id: track.id);
+      }
+      if (!ref.mounted) return;
+      final srv = ref.read(activeServerProvider);
+      if (srv != null) {
+        final cache = ref.read(serverCacheProvider);
+        cache.invalidate(srv.id, 'starred');
+        cache.invalidate(srv.id, 'libraryOverview');
+      }
+      unawaited(ref.read(starredProvider.notifier).revalidate());
+      unawaited(ref.read(libraryOverviewProvider.notifier).revalidate());
+    } catch (e) {
+      ctrl.updateTrackStarred(track.id, wasStarred);
+      ref.read(appLoggerProvider).warn(
+        '[desktop] Failed to toggle favorite for ${track.id}: $e',
+      );
+    }
+  }
+
   late final DesktopIntegrationCoordinator coordinator;
   coordinator = DesktopIntegrationCoordinator(
     controller: ctrl,
     getActiveServer: () => ref.read(activeServerProvider),
     getSubsonicClient: () => ref.read(subsonicClientProvider),
+    getLocalCoverPath: (track) {
+      final dl = ref.read(downloadManagerProvider).state;
+      return dl.localCoverPathFor(
+            track.coverArt.isNotEmpty ? track.coverArt : track.id,
+          ) ??
+          (track.albumId.isNotEmpty
+              ? dl.localCoverPathFor('al-${track.albumId}')
+              : null) ??
+          dl.localCoverPathFor(track.id);
+    },
     onVolumeSaved: (vol) => ref.read(settingsProvider.notifier).setVolume(vol),
     onRaiseRequested: () => DesktopWindow.raise(),
+    onToggleFavoriteRequested: toggleCurrentTrackFavorite,
     onQuitRequested: () async {
       await coordinator
           .dispose()
@@ -5504,11 +5940,16 @@ final desktopCoordinatorProvider = Provider<DesktopIntegrationCoordinator>((ref)
     enabled: enabled,
   );
 
-  void syncSettings(bool wakeLockEnabled, DiscordRpcConfig discordConfig) {
+  void syncSettings(
+    bool wakeLockEnabled,
+    DiscordRpcConfig discordConfig,
+    bool minimizeToTray,
+  ) {
     unawaited(
       coordinator.applySettings(
         wakeLockEnabled: wakeLockEnabled,
         discordConfig: discordConfig,
+        minimizeToTray: minimizeToTray,
       ),
     );
   }
@@ -5522,11 +5963,17 @@ final desktopCoordinatorProvider = Provider<DesktopIntegrationCoordinator>((ref)
   }
 
   final initialSettings = ref.read(settingsProvider);
-  syncSettings(initialSettings.wakeLockEnabled, initialSettings.discordRpcConfig);
+  syncSettings(
+    initialSettings.wakeLockEnabled,
+    initialSettings.discordRpcConfig,
+    initialSettings.minimizeToTray,
+  );
   syncSession(ref.read(sharedSessionProvider));
-  ref.listen<(bool, DiscordRpcConfig)>(
-    settingsProvider.select((s) => (s.wakeLockEnabled, s.discordRpcConfig)),
-    (_, next) => syncSettings(next.$1, next.$2),
+  ref.listen<(bool, DiscordRpcConfig, bool)>(
+    settingsProvider.select(
+      (s) => (s.wakeLockEnabled, s.discordRpcConfig, s.minimizeToTray),
+    ),
+    (_, next) => syncSettings(next.$1, next.$2, next.$3),
   );
   ref.listen<SharedSessionState>(
     sharedSessionProvider,
@@ -5546,6 +5993,8 @@ final desktopCoordinatorProvider = Provider<DesktopIntegrationCoordinator>((ref)
               unawaited(ctrl.next());
             case 'previous':
               unawaited(ctrl.previous());
+            case 'toggleFavorite':
+              unawaited(toggleCurrentTrackFavorite());
             case 'quit':
               unawaited(() async {
                 await coordinator

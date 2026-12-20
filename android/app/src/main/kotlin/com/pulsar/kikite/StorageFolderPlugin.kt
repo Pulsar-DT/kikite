@@ -109,6 +109,18 @@ class StorageFolderPlugin(
                     mainHandler.post { result.success(cleared) }
                 }
             }
+            "copyUriToTemp" -> {
+                val uri = call.argument<String>("uri")
+                val fileExtension = call.argument<String>("fileExtension")
+                if (uri.isNullOrBlank()) {
+                    result.success(null)
+                    return
+                }
+                ioExecutor.execute {
+                    val path = copyUriToTemp(uri, fileExtension)
+                    mainHandler.post { result.success(path) }
+                }
+            }
             else -> result.notImplemented()
         }
     }
@@ -405,6 +417,28 @@ class StorageFolderPlugin(
             true
         } catch (_: Exception) {
             false
+        }
+    }
+
+    private fun copyUriToTemp(uriStr: String, fileExtension: String?): String? {
+        return try {
+            val parsed = Uri.parse(uriStr)
+            val input = activity.contentResolver.openInputStream(parsed) ?: return null
+            val relayDir = File(activity.cacheDir, "cast_saf_relay").apply { mkdirs() }
+            val safeExt = (fileExtension ?: "")
+                .trim()
+                .lowercase()
+                .replace(Regex("[^a-z0-9]"), "")
+            val suffix = if (safeExt.isNotEmpty()) ".$safeExt" else ".bin"
+            val outFile = File.createTempFile("saf_", suffix, relayDir)
+            input.use { src ->
+                outFile.outputStream().use { dst ->
+                    src.copyTo(dst)
+                }
+            }
+            outFile.absolutePath
+        } catch (_: Exception) {
+            null
         }
     }
 }

@@ -13,6 +13,21 @@ import '../../core/theme/tokens.dart';
 import '../../core/theme/widgets.dart';
 import '../player/player_widgets.dart';
 import '../playlists/playlist_dialogs.dart';
+import 'listening_history_screen.dart';
+
+enum StatsSection {
+  overview('Overview'),
+  history('History'),
+  activity('Live Activity');
+
+  const StatsSection(this.label);
+  final String label;
+
+  static StatsSection fromId(String? raw) => values.firstWhere(
+    (s) => s.name == raw,
+    orElse: () => StatsSection.overview,
+  );
+}
 
 enum _StatsRange {
   d7('7d', '7D', 'Last 7 days'),
@@ -27,20 +42,25 @@ enum _StatsRange {
   final String description;
 }
 
-/// Listening Stats / Recap screen backed by `/rest/onzoku/stats`.
+/// Listening Stats / Recap screen backed by `/rest/onzoku/stats`,
+/// with integrated tabs for Listening History and Live Server Activity.
 class StatsScreen extends ConsumerStatefulWidget {
-  const StatsScreen({super.key});
+  const StatsScreen({super.key, this.initialSection = StatsSection.overview});
+
+  final StatsSection initialSection;
 
   @override
   ConsumerState<StatsScreen> createState() => _StatsScreenState();
 }
 
 class _StatsScreenState extends ConsumerState<StatsScreen> {
+  late StatsSection _section = widget.initialSection;
   _StatsRange _range = _StatsRange.d30;
   bool _loading = true;
   ListeningStats? _stats;
   String? _error;
   bool _unsupported = false;
+  int _sectionRefreshNonce = 0;
 
   @override
   void initState() {
@@ -179,7 +199,13 @@ class _StatsScreenState extends ConsumerState<StatsScreen> {
     final hPad = isWide ? AppTokens.spaceXl : AppTokens.spaceMd;
 
     return RefreshIndicator(
-      onRefresh: () => _load(forceRefresh: true),
+      onRefresh: () async {
+        if (_section == StatsSection.overview) {
+          await _load(forceRefresh: true);
+        } else {
+          setState(() => _sectionRefreshNonce++);
+        }
+      },
       child: ListView(
         padding: EdgeInsets.symmetric(
           horizontal: hPad,
@@ -208,7 +234,11 @@ class _StatsScreenState extends ConsumerState<StatsScreen> {
                     ),
                     const SizedBox(height: 2),
                     Text(
-                      _range.description,
+                      switch (_section) {
+                        StatsSection.overview => _range.description,
+                        StatsSection.history => 'Recent scrobbles in chronological order',
+                        StatsSection.activity => 'Currently playing across this server',
+                      },
                       style: TextStyle(color: c.dim, fontSize: 13),
                     ),
                   ],
@@ -216,7 +246,15 @@ class _StatsScreenState extends ConsumerState<StatsScreen> {
               ),
               IconButton(
                 tooltip: 'Refresh stats',
-                onPressed: _loading ? null : () => _load(forceRefresh: true),
+                onPressed: (_section == StatsSection.overview && _loading)
+                    ? null
+                    : () {
+                        if (_section == StatsSection.overview) {
+                          unawaited(_load(forceRefresh: true));
+                        } else {
+                          setState(() => _sectionRefreshNonce++);
+                        }
+                      },
                 icon: const Icon(LucideIcons.refreshCw, size: 18),
               ),
             ],
@@ -226,36 +264,74 @@ class _StatsScreenState extends ConsumerState<StatsScreen> {
             spacing: 8,
             runSpacing: 8,
             children: [
-              for (final r in _StatsRange.values)
+              for (final sec in StatsSection.values)
                 ChoiceChip(
-                  label: Text(r.pill),
-                  selected: _range == r,
-                  onSelected: (_) => _selectRange(r),
+                  avatar: Icon(
+                    switch (sec) {
+                      StatsSection.overview => LucideIcons.chartColumn,
+                      StatsSection.history => LucideIcons.history,
+                      StatsSection.activity => LucideIcons.radio,
+                    },
+                    size: 14,
+                    color: _section == sec ? c.accent : c.dim,
+                  ),
+                  label: Text(sec.label),
+                  selected: _section == sec,
+                  onSelected: (_) {
+                    if (_section != sec) {
+                      setState(() => _section = sec);
+                    }
+                  },
                 ),
             ],
           ),
-          const SizedBox(height: AppTokens.spaceLg),
-          if (_loading)
-            const Padding(
-              padding: EdgeInsets.symmetric(vertical: 64),
-              child: Center(child: CircularProgressIndicator()),
+          const SizedBox(height: AppTokens.spaceMd),
+          if (_section == StatsSection.history)
+            ListeningHistoryView(
+              key: ValueKey('embedded-history-$_sectionRefreshNonce'),
+              embedded: true,
             )
-          else if (_unsupported)
-            _UnsupportedStatsCard(onRetry: _load)
-          else if (_error != null)
-            NetworkErrorView(
-              message: _error!,
-              onRetry: _load,
-              onBrowseDownloads: () => context.go('/downloads'),
+          else if (_section == StatsSection.activity)
+            LiveActivityView(
+              key: ValueKey('embedded-activity-$_sectionRefreshNonce'),
+              embedded: true,
             )
-          else if (_stats == null ||
-              (_stats!.totalPlays == 0 &&
-                  _stats!.topArtists.isEmpty &&
-                  _stats!.topAlbums.isEmpty &&
-                  _stats!.topTracks.isEmpty))
-            _EmptyStatsCard(rangeLabel: _range.description)
-          else
-            _buildStatsBody(context, _stats!, isWide),
+          else ...[
+            Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              children: [
+                for (final r in _StatsRange.values)
+                  ChoiceChip(
+                    label: Text(r.pill),
+                    selected: _range == r,
+                    onSelected: (_) => _selectRange(r),
+                  ),
+              ],
+            ),
+            const SizedBox(height: AppTokens.spaceLg),
+            if (_loading)
+              const Padding(
+                padding: EdgeInsets.symmetric(vertical: 64),
+                child: Center(child: CircularProgressIndicator()),
+              )
+            else if (_unsupported)
+              _UnsupportedStatsCard(onRetry: _load)
+            else if (_error != null)
+              NetworkErrorView(
+                message: _error!,
+                onRetry: _load,
+                onBrowseDownloads: () => context.go('/downloads'),
+              )
+            else if (_stats == null ||
+                (_stats!.totalPlays == 0 &&
+                    _stats!.topArtists.isEmpty &&
+                    _stats!.topAlbums.isEmpty &&
+                    _stats!.topTracks.isEmpty))
+              _EmptyStatsCard(rangeLabel: _range.description)
+            else
+              _buildStatsBody(context, _stats!, isWide),
+          ],
         ],
       ),
     );

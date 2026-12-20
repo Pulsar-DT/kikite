@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:material_ui/material_ui.dart';
@@ -85,66 +86,272 @@ class _DiscordClientIdDialogState extends State<DiscordClientIdDialog> {
   }
 }
 
-/// Shows the desktop keyboard shortcuts reference dialog.
+/// Shows the interactive desktop keyboard shortcuts viewer & keybinding editor.
 Future<void> showKeyboardShortcutsDialog(BuildContext context) async {
-  final c = context.colors;
   await showDialog<void>(
     context: context,
-    builder: (dlgCtx) => AlertDialog(
-      backgroundColor: c.elevated,
-      title: const Text('Keyboard shortcuts'),
-      content: SizedBox(
-        width: 380,
-        child: SingleChildScrollView(
+    builder: (dlgCtx) => const _KeyboardShortcutsEditorDialog(),
+  );
+}
+
+class _KeyboardShortcutsEditorDialog extends ConsumerStatefulWidget {
+  const _KeyboardShortcutsEditorDialog();
+
+  @override
+  ConsumerState<_KeyboardShortcutsEditorDialog> createState() =>
+      _KeyboardShortcutsEditorDialogState();
+}
+
+class _KeyboardShortcutsEditorDialogState
+    extends ConsumerState<_KeyboardShortcutsEditorDialog> {
+  final FocusNode _captureFocusNode = FocusNode();
+  ShortcutAction? _recordingAction;
+  String? _statusMessage;
+
+  @override
+  void dispose() {
+    _captureFocusNode.dispose();
+    super.dispose();
+  }
+
+  void _startRecording(ShortcutAction action) {
+    setState(() {
+      _recordingAction = action;
+      _statusMessage = 'Press any key combo for "${action.label}" (Esc to cancel)…';
+    });
+    _captureFocusNode.requestFocus();
+  }
+
+  void _cancelRecording() {
+    if (_recordingAction == null) return;
+    setState(() {
+      _recordingAction = null;
+      _statusMessage = null;
+    });
+  }
+
+  KeyEventResult _handleKeyEvent(FocusNode node, KeyEvent event) {
+    final target = _recordingAction;
+    if (target == null) return KeyEventResult.ignored;
+    if (event is! KeyDownEvent) return KeyEventResult.handled;
+
+    final key = event.logicalKey;
+    if (key == LogicalKeyboardKey.escape) {
+      _cancelRecording();
+      return KeyEventResult.handled;
+    }
+    if (ShortcutKeyCombo.isModifierKey(key)) {
+      return KeyEventResult.handled;
+    }
+
+    final hw = HardwareKeyboard.instance;
+    final combo = ShortcutKeyCombo.fromLogicalKey(
+      key,
+      ctrlOrMeta: hw.isControlPressed || hw.isMetaPressed,
+      shift: hw.isShiftPressed,
+      alt: hw.isAltPressed,
+    );
+    if (combo == null) {
+      setState(() {
+        _statusMessage = 'Unsupported key — try a letter, number, arrow, or Space.';
+      });
+      return KeyEventResult.handled;
+    }
+
+    final currentBindings = ref.read(settingsProvider).shortcutBindings;
+    ShortcutAction? conflict;
+    for (final a in ShortcutAction.values) {
+      if (a != target && currentBindings.comboFor(a) == combo) {
+        conflict = a;
+        break;
+      }
+    }
+
+    unawaited(
+      ref.read(settingsProvider.notifier).setShortcutBinding(target, combo),
+    );
+    setState(() {
+      _recordingAction = null;
+      _statusMessage = conflict != null
+          ? 'Bound "${target.label}" to ${combo.displayLabel} (also used by "${conflict.label}").'
+          : 'Bound "${target.label}" to ${combo.displayLabel}.';
+    });
+    return KeyEventResult.handled;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.colors;
+    final bindings = ref.watch(
+      settingsProvider.select((s) => s.shortcutBindings),
+    );
+    final notifier = ref.read(settingsProvider.notifier);
+
+    return Focus(
+      focusNode: _captureFocusNode,
+      onKeyEvent: _handleKeyEvent,
+      child: AlertDialog(
+        backgroundColor: c.elevated,
+        title: Row(
+          children: [
+            Icon(LucideIcons.keyboard, size: 18, color: c.accent),
+            const SizedBox(width: 8),
+            const Expanded(child: Text('Keyboard shortcuts')),
+            if (bindings.hasCustomizations)
+              TextButton.icon(
+                key: const Key('shortcuts-reset-all-btn'),
+                onPressed: () {
+                  _cancelRecording();
+                  unawaited(notifier.resetShortcutBindings());
+                  setState(() {
+                    _statusMessage = 'Restored all shortcuts to defaults.';
+                  });
+                },
+                icon: const Icon(LucideIcons.rotateCcw, size: 14),
+                label: const Text('Reset all'),
+              ),
+          ],
+        ),
+        content: SizedBox(
+          width: 480,
           child: Column(
             mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              for (final item in desktopShortcutReference)
-                Padding(
-                  padding: const EdgeInsets.symmetric(vertical: 6),
-                  child: Row(
+              Text(
+                _statusMessage ??
+                    'Click any shortcut badge to remap it. Press Esc while recording to cancel.',
+                style: TextStyle(
+                  color: _recordingAction != null ? c.accent : c.dim,
+                  fontSize: 12,
+                ),
+              ),
+              const SizedBox(height: AppTokens.spaceSm),
+              Flexible(
+                child: SingleChildScrollView(
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
                     children: [
-                      Container(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 8,
-                          vertical: 3,
+                      for (final action in ShortcutAction.values) ...[
+                        _ShortcutEditorRow(
+                          action: action,
+                          combo: bindings.comboFor(action),
+                          isCustomized: bindings.isCustomized(action),
+                          isRecording: _recordingAction == action,
+                          onRecord: () => _startRecording(action),
+                          onReset: () {
+                            _cancelRecording();
+                            unawaited(notifier.resetShortcutBinding(action));
+                            setState(() {
+                              _statusMessage =
+                                  'Reset "${action.label}" to default.';
+                            });
+                          },
                         ),
-                        decoration: BoxDecoration(
-                          color: c.bg,
-                          borderRadius: BorderRadius.circular(6),
-                          border: Border.all(color: c.line),
-                        ),
-                        child: Text(
-                          item.keys,
-                          style: TextStyle(
-                            fontSize: 12,
-                            fontWeight: FontWeight.w600,
-                            color: c.text,
-                          ),
-                        ),
-                      ),
-                      const SizedBox(width: 12),
-                      Expanded(
-                        child: Text(
-                          item.action,
-                          style: TextStyle(color: c.dim, fontSize: 13),
-                        ),
-                      ),
+                      ],
                     ],
                   ),
                 ),
+              ),
             ],
           ),
         ),
+        actions: [
+          if (_recordingAction != null)
+            TextButton(
+              onPressed: _cancelRecording,
+              child: const Text('Cancel capture'),
+            ),
+          TextButton(
+            onPressed: () => Navigator.of(context).pop(),
+            child: const Text('Close'),
+          ),
+        ],
       ),
-      actions: [
-        TextButton(
-          onPressed: () => Navigator.of(dlgCtx).pop(),
-          child: const Text('Close'),
-        ),
-      ],
-    ),
-  );
+    );
+  }
+}
+
+class _ShortcutEditorRow extends StatelessWidget {
+  const _ShortcutEditorRow({
+    required this.action,
+    required this.combo,
+    required this.isCustomized,
+    required this.isRecording,
+    required this.onRecord,
+    required this.onReset,
+  });
+
+  final ShortcutAction action;
+  final ShortcutKeyCombo combo;
+  final bool isCustomized;
+  final bool isRecording;
+  final VoidCallback onRecord;
+  final VoidCallback onReset;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.colors;
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 5),
+      child: Row(
+        children: [
+          Expanded(
+            child: Text(
+              action.label,
+              style: TextStyle(color: c.text, fontSize: 13),
+            ),
+          ),
+          const SizedBox(width: 8),
+          InkWell(
+            key: Key('shortcut-bind-${action.id}'),
+            borderRadius: BorderRadius.circular(6),
+            onTap: onRecord,
+            child: Container(
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+              decoration: BoxDecoration(
+                color: isRecording
+                    ? c.accent.withValues(alpha: 0.18)
+                    : (isCustomized
+                          ? c.accent.withValues(alpha: 0.1)
+                          : c.bg),
+                borderRadius: BorderRadius.circular(6),
+                border: Border.all(
+                  color: isRecording
+                      ? c.accent
+                      : (isCustomized
+                            ? c.accent.withValues(alpha: 0.5)
+                            : c.line),
+                ),
+              ),
+              child: Text(
+                isRecording
+                    ? 'Press key…'
+                    : (action == ShortcutAction.playPause && !isCustomized
+                          ? 'Space / K'
+                          : combo.displayLabel),
+                style: TextStyle(
+                  fontSize: 12,
+                  fontWeight: FontWeight.w600,
+                  color: isRecording || isCustomized ? c.accent : c.text,
+                ),
+              ),
+            ),
+          ),
+          if (isCustomized)
+            IconButton(
+              key: Key('shortcut-reset-${action.id}'),
+              tooltip: 'Reset to default',
+              icon: Icon(LucideIcons.rotateCcw, size: 14, color: c.dim),
+              visualDensity: VisualDensity.compact,
+              onPressed: onReset,
+            )
+          else
+            const SizedBox(width: 36),
+        ],
+      ),
+    );
+  }
 }
 
 class DesktopSettingsSection extends ConsumerWidget {
@@ -313,8 +520,9 @@ class DesktopSettingsSection extends ConsumerWidget {
             SettingsActionRow(
               icon: LucideIcons.keyboard,
               title: 'Keyboard shortcuts',
-              subtitle:
-                  'Space/K play-pause, arrows seek & volume, Shift+arrows skip',
+              subtitle: settings.shortcutBindings.hasCustomizations
+                  ? '${settings.shortcutBindings.overrides.length} customized · View & remap global shortcuts'
+                  : 'View & remap shortcuts (Space, H, Y, I, Ctrl/Cmd+F, …)',
               onTap: () => unawaited(showKeyboardShortcutsDialog(context)),
             ),
             DesktopUpdaterTile(updateState: updateState),

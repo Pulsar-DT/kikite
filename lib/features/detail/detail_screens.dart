@@ -7,6 +7,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../app/providers.dart';
 import '../../app/shell.dart';
+import '../../core/api/onzoku_models.dart';
 import '../../core/api/subsonic_auth.dart';
 import '../../core/api/subsonic_models.dart';
 import '../../core/downloads/download_storage.dart';
@@ -16,6 +17,7 @@ import '../../core/theme/tokens.dart';
 import '../../core/theme/widgets.dart';
 import '../../core/utils/formatters.dart';
 import '../../shared/bulk_track_selection.dart';
+import '../../shared/widgets/star_rating.dart';
 import '../library/tag_editor_dialog.dart';
 import '../player/player_widgets.dart';
 import '../playlists/playlist_dialogs.dart';
@@ -23,6 +25,67 @@ import '../shares/shares_sheet.dart';
 
 String formatTotalDuration(int seconds) =>
     seconds <= 0 ? '' : formatDurationSeconds(seconds);
+
+/// Represents a row inside an album track list: either a disc section header or a track entry.
+sealed class AlbumTrackListItem {
+  const AlbumTrackListItem();
+}
+
+/// Disc header row for multi-disc albums.
+final class AlbumDiscHeaderItem extends AlbumTrackListItem {
+  const AlbumDiscHeaderItem({required this.discNumber, this.title = ''});
+
+  final int discNumber;
+  final String title;
+
+  String get label {
+    final trimmed = title.trim();
+    return trimmed.isNotEmpty ? 'Disc $discNumber — $trimmed' : 'Disc $discNumber';
+  }
+}
+
+/// Track row pointing to [songIndex] in `album.songs`.
+final class AlbumTrackEntryItem extends AlbumTrackListItem {
+  const AlbumTrackEntryItem({required this.songIndex});
+
+  final int songIndex;
+}
+
+/// Builds the flat display list for an album's tracks, inserting disc headers
+/// whenever the album spans multiple discs or contains any track with `discNumber > 1`.
+List<AlbumTrackListItem> buildAlbumTrackListItems(
+  List<Track> allSongs,
+  List<int> visibleIndexes,
+  Map<int, String> discTitles,
+) {
+  if (visibleIndexes.isEmpty) return const [];
+  final distinctDiscs = <int>{};
+  for (final song in allSongs) {
+    distinctDiscs.add(song.discNumber > 0 ? song.discNumber : 1);
+  }
+  final isMultiDisc =
+      distinctDiscs.length > 1 || distinctDiscs.any((d) => d > 1);
+  if (!isMultiDisc) {
+    return [for (final idx in visibleIndexes) AlbumTrackEntryItem(songIndex: idx)];
+  }
+  final items = <AlbumTrackListItem>[];
+  int? currentDisc;
+  for (final idx in visibleIndexes) {
+    final raw = allSongs[idx].discNumber;
+    final disc = raw > 0 ? raw : 1;
+    if (disc != currentDisc) {
+      currentDisc = disc;
+      items.add(
+        AlbumDiscHeaderItem(
+          discNumber: disc,
+          title: discTitles[disc] ?? '',
+        ),
+      );
+    }
+    items.add(AlbumTrackEntryItem(songIndex: idx));
+  }
+  return items;
+}
 
 int _detailAmbienceRequestToken = 0;
 
@@ -288,6 +351,8 @@ class ActionPills extends StatelessWidget {
     this.centered = false,
     this.onPlay,
     this.onShuffle,
+    this.isStarred = false,
+    this.onToggleStar,
     this.onDownload,
     this.isDownloaded = false,
     this.onRadio,
@@ -297,12 +362,17 @@ class ActionPills extends StatelessWidget {
     this.onExportM3U8,
     this.onEdit,
     this.onEditTags,
+    this.onRemoveDuplicates,
+    this.onSortOrder,
+    this.onClone,
     this.onDelete,
   });
 
   final bool centered;
   final VoidCallback? onPlay;
   final VoidCallback? onShuffle;
+  final bool isStarred;
+  final VoidCallback? onToggleStar;
   final VoidCallback? onDownload;
   final bool isDownloaded;
   final VoidCallback? onRadio;
@@ -312,6 +382,9 @@ class ActionPills extends StatelessWidget {
   final VoidCallback? onExportM3U8;
   final VoidCallback? onEdit;
   final VoidCallback? onEditTags;
+  final VoidCallback? onRemoveDuplicates;
+  final VoidCallback? onSortOrder;
+  final VoidCallback? onClone;
   final VoidCallback? onDelete;
 
   ButtonStyle _secondaryStyle(
@@ -376,6 +449,23 @@ class ActionPills extends StatelessWidget {
             ),
           ),
         ),
+        if (onToggleStar != null)
+          SizedBox(
+            width: 48,
+            height: 42,
+            child: Tooltip(
+              message: isStarred ? 'Remove from favorites' : 'Add to favorites',
+              child: OutlinedButton(
+                onPressed: _haptic(onToggleStar),
+                style: secondaryIconStyle,
+                child: Icon(
+                  isStarred ? Icons.favorite_rounded : LucideIcons.heart,
+                  size: isStarred ? 18 : 17,
+                  color: isStarred ? context.colors.accent : null,
+                ),
+              ),
+            ),
+          ),
         if (onDownload != null)
           SizedBox(
             width: 48,
@@ -486,6 +576,84 @@ class ActionPills extends StatelessWidget {
               ),
             ),
           ),
+        if (onRemoveDuplicates != null ||
+            onSortOrder != null ||
+            onClone != null)
+          SizedBox(
+            width: 48,
+            height: 42,
+            child: DecoratedBox(
+              decoration: BoxDecoration(
+                color: context.colors.elevated.withValues(alpha: 0.72),
+                borderRadius: BorderRadius.circular(999),
+                border: Border.all(
+                  color: context.colors.text.withValues(alpha: 0.16),
+                ),
+              ),
+              child: PopupMenuButton<String>(
+                tooltip: 'Playlist tools',
+                padding: EdgeInsets.zero,
+                color: context.colors.elevated,
+                icon: Icon(
+                  LucideIcons.ellipsisVertical,
+                  size: 17,
+                  color: context.colors.text,
+                ),
+                onSelected: (value) {
+                  AppHaptics.light();
+                  switch (value) {
+                    case 'dedup':
+                      onRemoveDuplicates?.call();
+                    case 'sort':
+                      onSortOrder?.call();
+                    case 'clone':
+                      onClone?.call();
+                  }
+                },
+                itemBuilder: (ctx) {
+                  final c = ctx.colors;
+                  return [
+                    if (onRemoveDuplicates != null)
+                      PopupMenuItem<String>(
+                        value: 'dedup',
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          spacing: 10,
+                          children: [
+                            Icon(LucideIcons.listFilter, size: 16, color: c.dim),
+                            const Text('Remove Duplicates'),
+                          ],
+                        ),
+                      ),
+                    if (onSortOrder != null)
+                      PopupMenuItem<String>(
+                        value: 'sort',
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          spacing: 10,
+                          children: [
+                            Icon(LucideIcons.arrowUpDown, size: 16, color: c.dim),
+                            const Text('Sort & Save Order…'),
+                          ],
+                        ),
+                      ),
+                    if (onClone != null)
+                      PopupMenuItem<String>(
+                        value: 'clone',
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          spacing: 10,
+                          children: [
+                            Icon(LucideIcons.copy, size: 16, color: c.dim),
+                            const Text('Clone Playlist…'),
+                          ],
+                        ),
+                      ),
+                  ];
+                },
+              ),
+            ),
+          ),
         if (onDelete != null)
           SizedBox(
             width: 48,
@@ -554,6 +722,7 @@ class _DetailHeroBanner extends StatelessWidget {
   const _DetailHeroBanner({
     required this.artwork,
     required this.title,
+    this.titleTrailing,
     this.subtitle,
     this.metaPills = const [],
     this.footer,
@@ -562,6 +731,7 @@ class _DetailHeroBanner extends StatelessWidget {
 
   final Widget artwork;
   final String title;
+  final Widget? titleTrailing;
   final Widget? subtitle;
   final List<Widget> metaPills;
   final Widget? footer;
@@ -600,13 +770,24 @@ class _DetailHeroBanner extends StatelessWidget {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Text(
-                      title,
-                      maxLines: 3,
-                      overflow: TextOverflow.ellipsis,
-                      style: Theme.of(context).textTheme.titleLarge?.copyWith(
-                        fontWeight: FontWeight.w700,
-                      ),
+                    Row(
+                      crossAxisAlignment: CrossAxisAlignment.center,
+                      children: [
+                        Flexible(
+                          child: Text(
+                            title,
+                            maxLines: 3,
+                            overflow: TextOverflow.ellipsis,
+                            style: Theme.of(context).textTheme.titleLarge?.copyWith(
+                              fontWeight: FontWeight.w700,
+                            ),
+                          ),
+                        ),
+                        if (titleTrailing != null) ...[
+                          const SizedBox(width: 6),
+                          titleTrailing!,
+                        ],
+                      ],
                     ),
                     if (subtitle != null) ...[
                       const SizedBox(height: 4),
@@ -652,6 +833,8 @@ class _AlbumDetailScreenState extends ConsumerState<AlbumDetailScreen> {
   final TextEditingController _filterCtrl = TextEditingController();
   String _filterQuery = '';
   final TrackSelectionController _selectionCtrl = TrackSelectionController();
+  bool? _starredOverride;
+  int? _ratingOverride;
 
   @override
   void didUpdateWidget(covariant AlbumDetailScreen oldWidget) {
@@ -660,6 +843,8 @@ class _AlbumDetailScreenState extends ConsumerState<AlbumDetailScreen> {
       _filterCtrl.clear();
       _filterQuery = '';
       _selectionCtrl.clear();
+      _starredOverride = null;
+      _ratingOverride = null;
     }
   }
 
@@ -779,6 +964,50 @@ class _AlbumDetailScreenState extends ConsumerState<AlbumDetailScreen> {
                   initialName: alb.name,
                 )
             : null;
+        final isStarredInCache = ref.watch(
+          starredProvider.select(
+            (s) => s.asData?.value.albums.any((a) => a.id == alb.id) ?? false,
+          ),
+        );
+        final albumStarred = _starredOverride ?? (alb.isStarred || isStarredInCache);
+        final albumRating = _ratingOverride ?? alb.userRating;
+        Future<void> onToggleAlbumStar() async {
+          final next = !albumStarred;
+          setState(() => _starredOverride = next);
+          final res = await toggleAlbumStar(
+            context,
+            ref,
+            alb,
+            currentStarred: albumStarred,
+          );
+          if (!mounted) return;
+          if (res == null) {
+            setState(() => _starredOverride = null);
+          } else {
+            setState(() => _starredOverride = res);
+          }
+        }
+        Future<void> onRateAlbum(int nextRating) async {
+          final prev = _ratingOverride;
+          setState(() => _ratingOverride = nextRating);
+          final ok = await submitItemRating(
+            context,
+            ref,
+            itemId: alb.id,
+            rating: nextRating,
+            albumId: alb.id,
+            artistId: alb.artistId.isNotEmpty ? alb.artistId : null,
+          );
+          if (!mounted) return;
+          if (!ok) {
+            setState(() => _ratingOverride = prev);
+          }
+        }
+        final trackListItems = buildAlbumTrackListItems(
+          alb.songs,
+          visibleIndexes,
+          alb.discTitles,
+        );
 
         Widget buildTrackHeader() => Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -819,7 +1048,37 @@ class _AlbumDetailScreenState extends ConsumerState<AlbumDetailScreen> {
         );
 
         Widget buildAlbumTrackRow(BuildContext context, int idx) {
-          final i = visibleIndexes[idx];
+          final item = trackListItems[idx];
+          if (item is AlbumDiscHeaderItem) {
+            return Padding(
+              padding: EdgeInsets.fromLTRB(
+                4,
+                idx == 0 ? AppTokens.spaceXs : AppTokens.spaceMd,
+                4,
+                AppTokens.spaceXs,
+              ),
+              child: Row(
+                children: [
+                  Icon(LucideIcons.disc3, size: 14, color: c.accent),
+                  const SizedBox(width: 6),
+                  Expanded(
+                    child: Text(
+                      item.label,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        color: c.text,
+                        fontSize: 12.5,
+                        fontWeight: FontWeight.w700,
+                        letterSpacing: 0.2,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            );
+          }
+          final i = (item as AlbumTrackEntryItem).songIndex;
           return SelectableTrackRow(
             controller: _selectionCtrl,
             track: alb.songs[i],
@@ -883,11 +1142,23 @@ class _AlbumDetailScreenState extends ConsumerState<AlbumDetailScreen> {
                                     radius: AppTokens.radiusLg,
                                   ),
                                   const SizedBox(height: AppTokens.spaceMd),
-                                  Text(
-                                    alb.name,
-                                    textAlign: TextAlign.center,
-                                    style:
-                                        Theme.of(context).textTheme.titleLarge,
+                                  Row(
+                                    mainAxisAlignment: MainAxisAlignment.center,
+                                    children: [
+                                      Flexible(
+                                        child: Text(
+                                          alb.name,
+                                          textAlign: TextAlign.center,
+                                          style: Theme.of(
+                                            context,
+                                          ).textTheme.titleLarge,
+                                        ),
+                                      ),
+                                      if (alb.isExplicit) ...[
+                                        const SizedBox(width: 6),
+                                        const ExplicitBadge(),
+                                      ],
+                                    ],
                                   ),
                                   const SizedBox(height: 5),
                                   InkWell(
@@ -930,11 +1201,20 @@ class _AlbumDetailScreenState extends ConsumerState<AlbumDetailScreen> {
                                       ),
                                     ),
                                   ],
+                                  const SizedBox(height: AppTokens.spaceSm),
+                                  StarRatingBar(
+                                    rating: albumRating,
+                                    size: 19,
+                                    onChanged: (r) => unawaited(onRateAlbum(r)),
+                                  ),
                                   const SizedBox(height: AppTokens.spaceMd),
                                   ActionPills(
                                     centered: true,
                                     onPlay: onPlayAlbum,
                                     onShuffle: onShuffleAlbum,
+                                    isStarred: albumStarred,
+                                    onToggleStar: () =>
+                                        unawaited(onToggleAlbumStar()),
                                     onDownload: onDownloadAlbum,
                                     isDownloaded: isAlbumSaved,
                                     onRadio: onRadioAlbum,
@@ -995,7 +1275,7 @@ class _AlbumDetailScreenState extends ConsumerState<AlbumDetailScreen> {
                                           padding: const EdgeInsets.only(
                                             bottom: 84,
                                           ),
-                                          itemCount: visibleIndexes.length,
+                                          itemCount: trackListItems.length,
                                           itemBuilder: buildAlbumTrackRow,
                                         ),
                                 ),
@@ -1048,6 +1328,9 @@ class _AlbumDetailScreenState extends ConsumerState<AlbumDetailScreen> {
                             radius: AppTokens.radiusLg,
                           ),
                           title: alb.name,
+                          titleTrailing: alb.isExplicit
+                              ? const ExplicitBadge()
+                              : null,
                           subtitle: InkWell(
                             onTap: alb.navigableArtists
                                     .any((a) => a.id.isNotEmpty)
@@ -1066,53 +1349,55 @@ class _AlbumDetailScreenState extends ConsumerState<AlbumDetailScreen> {
                             ),
                           ),
                           metaPills: heroMetaPills,
-                          footer: (alb.recordLabels.isNotEmpty ||
-                                  alb.moods.isNotEmpty ||
-                                  bundle.info.notes.isNotEmpty)
-                              ? Column(
-                                  crossAxisAlignment: CrossAxisAlignment.start,
+                          footer: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              StarRatingBar(
+                                rating: albumRating,
+                                size: 19,
+                                onChanged: (r) => unawaited(onRateAlbum(r)),
+                              ),
+                              if (alb.recordLabels.isNotEmpty) ...[
+                                const SizedBox(height: 6),
+                                Text(
+                                  alb.recordLabels.join(', '),
+                                  style: TextStyle(
+                                    color: c.faint,
+                                    fontSize: 12,
+                                  ),
+                                ),
+                              ],
+                              if (alb.moods.isNotEmpty) ...[
+                                const SizedBox(height: 6),
+                                Wrap(
+                                  spacing: 6,
+                                  runSpacing: 6,
                                   children: [
-                                    if (alb.recordLabels.isNotEmpty)
-                                      Text(
-                                        alb.recordLabels.join(', '),
-                                        style: TextStyle(
-                                          color: c.faint,
-                                          fontSize: 12,
-                                        ),
-                                      ),
-                                    if (alb.moods.isNotEmpty) ...[
-                                      if (alb.recordLabels.isNotEmpty)
-                                        const SizedBox(height: 6),
-                                      Wrap(
-                                        spacing: 6,
-                                        runSpacing: 6,
-                                        children: [
-                                          for (final mood in alb.moods)
-                                            _MetaPill(label: mood),
-                                        ],
-                                      ),
-                                    ],
-                                    if (bundle.info.notes.isNotEmpty) ...[
-                                      if (alb.recordLabels.isNotEmpty ||
-                                          alb.moods.isNotEmpty)
-                                        const SizedBox(height: 8),
-                                      Text(
-                                        bundle.info.notes,
-                                        maxLines: 4,
-                                        overflow: TextOverflow.ellipsis,
-                                        style: TextStyle(
-                                          color: c.dim,
-                                          fontSize: 12,
-                                          height: 1.45,
-                                        ),
-                                      ),
-                                    ],
+                                    for (final mood in alb.moods)
+                                      _MetaPill(label: mood),
                                   ],
-                                )
-                              : null,
+                                ),
+                              ],
+                              if (bundle.info.notes.isNotEmpty) ...[
+                                const SizedBox(height: 8),
+                                Text(
+                                  bundle.info.notes,
+                                  maxLines: 4,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(
+                                    color: c.dim,
+                                    fontSize: 12,
+                                    height: 1.45,
+                                  ),
+                                ),
+                              ],
+                            ],
+                          ),
                           actions: ActionPills(
                             onPlay: onPlayAlbum,
                             onShuffle: onShuffleAlbum,
+                            isStarred: albumStarred,
+                            onToggleStar: () => unawaited(onToggleAlbumStar()),
                             onDownload: onDownloadAlbum,
                             isDownloaded: isAlbumSaved,
                             onRadio: onRadioAlbum,
@@ -1136,7 +1421,7 @@ class _AlbumDetailScreenState extends ConsumerState<AlbumDetailScreen> {
                   sliver: visibleIndexes.isEmpty && q.isNotEmpty
                       ? SliverToBoxAdapter(child: noMatchPlaceholder)
                       : SliverList.builder(
-                          itemCount: visibleIndexes.length,
+                          itemCount: trackListItems.length,
                           itemBuilder: buildAlbumTrackRow,
                         ),
                 ),
@@ -1170,12 +1455,16 @@ class _ArtistDetailScreenState extends ConsumerState<ArtistDetailScreen> {
 
   String _lastCoverKey = '';
   bool _showAllTopSongs = false;
+  bool? _starredOverride;
+  int? _ratingOverride;
 
   @override
   void didUpdateWidget(covariant ArtistDetailScreen oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.artistId != widget.artistId) {
       _showAllTopSongs = false;
+      _starredOverride = null;
+      _ratingOverride = null;
     }
   }
 
@@ -1201,6 +1490,51 @@ class _ArtistDetailScreenState extends ConsumerState<ArtistDetailScreen> {
     await ref
         .read(playbackControllerProvider)
         .startRadio(tracks.first, fallbackPool: tracks);
+  }
+
+  Future<void> _downloadArtist(ArtistDetailBundle bundle) async {
+    final dm = ref.read(downloadManagerProvider);
+    final client = ref.read(subsonicClientProvider);
+    var totalTracks = 0;
+    final seenIds = <String>{};
+    if (client != null && bundle.artist.albums.isNotEmpty) {
+      for (final album in bundle.artist.albums) {
+        try {
+          final full = await client.getAlbum(album.id);
+          if (full.songs.isNotEmpty) {
+            await dm.enqueueAlbum(full, full.songs);
+            for (final t in full.songs) {
+              if (seenIds.add(t.id)) totalTracks++;
+            }
+          }
+        } catch (_) {}
+      }
+    }
+    final remainingTop = [
+      for (final t in bundle.topSongs)
+        if (seenIds.add(t.id)) t,
+    ];
+    if (remainingTop.isNotEmpty) {
+      await dm.enqueueTracks(remainingTop);
+      totalTracks += remainingTop.length;
+    }
+    if (totalTracks == 0) {
+      final fallbackTracks = await resolveArtistAllTracks(ref, bundle);
+      if (fallbackTracks.isNotEmpty) {
+        await dm.enqueueTracks(fallbackTracks);
+        totalTracks = fallbackTracks.length;
+      }
+    }
+    if (!mounted) return;
+    ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+      SnackBar(
+        content: Text(
+          totalTracks > 0
+              ? 'Queued $totalTracks ${totalTracks == 1 ? 'track' : 'tracks'} by "${bundle.artist.name}" for offline download'
+              : 'No downloadable tracks found for "${bundle.artist.name}"',
+        ),
+      ),
+    );
   }
 
   @override
@@ -1239,12 +1573,56 @@ class _ArtistDetailScreenState extends ConsumerState<ArtistDetailScreen> {
         final visibleTopSongs = (_showAllTopSongs || !hasMoreTopSongs)
             ? bundle.topSongs
             : bundle.topSongs.sublist(0, _initialTopSongsCount);
+        final isStarredInCache = ref.watch(
+          starredProvider.select(
+            (s) => s.asData?.value.artists.any((a) => a.id == art.id) ?? false,
+          ),
+        );
+        final artistStarred =
+            _starredOverride ?? (art.isStarred || isStarredInCache);
+        final artistRating = _ratingOverride ?? (art.userRating ?? 0);
+        Future<void> onToggleArtistStar() async {
+          final next = !artistStarred;
+          setState(() => _starredOverride = next);
+          final res = await toggleArtistStar(
+            context,
+            ref,
+            art,
+            currentStarred: artistStarred,
+          );
+          if (!mounted) return;
+          if (res == null) {
+            setState(() => _starredOverride = null);
+          } else {
+            setState(() => _starredOverride = res);
+          }
+        }
+        Future<void> onRateArtist(int nextRating) async {
+          final prev = _ratingOverride;
+          setState(() => _ratingOverride = nextRating);
+          final ok = await submitItemRating(
+            context,
+            ref,
+            itemId: art.id,
+            rating: nextRating,
+            artistId: art.id,
+          );
+          if (!mounted) return;
+          if (!ok) {
+            setState(() => _ratingOverride = prev);
+          }
+        }
         final artistActions = ActionPills(
           onPlay: hasPlayable
               ? () => unawaited(_playAllArtistTracks(bundle, shuffle: false))
               : null,
           onShuffle: hasPlayable
               ? () => unawaited(_playAllArtistTracks(bundle, shuffle: true))
+              : null,
+          isStarred: artistStarred,
+          onToggleStar: () => unawaited(onToggleArtistStar()),
+          onDownload: (hasPlayable && DownloadStorage.isSupported)
+              ? () => unawaited(_downloadArtist(bundle))
               : null,
           onRadio: hasPlayable
               ? () => unawaited(_startArtistRadio(bundle))
@@ -1302,6 +1680,12 @@ class _ArtistDetailScreenState extends ConsumerState<ArtistDetailScreen> {
                               ].join(' · '),
                               style: TextStyle(color: c.dim, fontSize: 12),
                             ),
+                            const SizedBox(height: 6),
+                            StarRatingBar(
+                              rating: artistRating,
+                              size: 19,
+                              onChanged: (r) => unawaited(onRateArtist(r)),
+                            ),
                             if (bundle.info.biography.isNotEmpty) ...[
                               const SizedBox(height: 8),
                               ConstrainedBox(
@@ -1357,8 +1741,17 @@ class _ArtistDetailScreenState extends ConsumerState<ArtistDetailScreen> {
                           icon: LucideIcons.music,
                         ),
                     ],
-                    footer: bundle.info.biography.isNotEmpty
-                        ? Text(
+                    footer: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        StarRatingBar(
+                          rating: artistRating,
+                          size: 19,
+                          onChanged: (r) => unawaited(onRateArtist(r)),
+                        ),
+                        if (bundle.info.biography.isNotEmpty) ...[
+                          const SizedBox(height: 8),
+                          Text(
                             bundle.info.biography,
                             maxLines: 4,
                             overflow: TextOverflow.ellipsis,
@@ -1367,8 +1760,10 @@ class _ArtistDetailScreenState extends ConsumerState<ArtistDetailScreen> {
                               fontSize: 12,
                               height: 1.45,
                             ),
-                          )
-                        : null,
+                          ),
+                        ],
+                      ],
+                    ),
                     actions: artistActions,
                   ),
                 if (bundle.topSongs.isNotEmpty) ...[
@@ -1551,6 +1946,8 @@ class _PlaylistDetailScreenState extends ConsumerState<PlaylistDetailScreen> {
   List<Track>? _optimisticEntries;
   bool _removing = false;
   bool _reordering = false;
+  String? _loadedSmartPlaylistId;
+  SmartPlaylist? _smartPlaylistMeta;
   final TrackSelectionController _selectionCtrl = TrackSelectionController(
     keyBuilder: (track, index) => '${track.id}#$index',
   );
@@ -1564,8 +1961,34 @@ class _PlaylistDetailScreenState extends ConsumerState<PlaylistDetailScreen> {
       _optimisticEntries = null;
       _removing = false;
       _reordering = false;
+      _loadedSmartPlaylistId = null;
+      _smartPlaylistMeta = null;
       _selectionCtrl.clear();
     }
+  }
+
+  Future<void> _ensureSmartPlaylistMetaLoaded(String playlistId) async {
+    if (_loadedSmartPlaylistId == playlistId) return;
+    _loadedSmartPlaylistId = playlistId;
+    final client = ref.read(subsonicClientProvider);
+    if (client == null) return;
+    try {
+      final list = await client.getSmartPlaylists();
+      if (!mounted || widget.playlistId != playlistId) return;
+      final rawId = playlistId.startsWith('smart:')
+          ? playlistId.substring('smart:'.length)
+          : playlistId;
+      SmartPlaylist? matched;
+      for (final sp in list) {
+        if (sp.id == rawId || 'smart:${sp.id}' == playlistId) {
+          matched = sp;
+          break;
+        }
+      }
+      if (matched != null) {
+        setState(() => _smartPlaylistMeta = matched);
+      }
+    } catch (_) {}
   }
 
   @override
@@ -1879,6 +2302,14 @@ class _PlaylistDetailScreenState extends ConsumerState<PlaylistDetailScreen> {
               i,
         ];
         final isSmartPlaylist = pl.id.startsWith('smart:');
+        if (isSmartPlaylist && _loadedSmartPlaylistId != pl.id) {
+          WidgetsBinding.instance.addPostFrameCallback((_) {
+            if (mounted) unawaited(_ensureSmartPlaylistMetaLoaded(pl.id));
+          });
+        }
+        final smartRuleSummary = isSmartPlaylist && _smartPlaylistMeta != null
+            ? summarizeSmartPlaylistRules(_smartPlaylistMeta!.rules)
+            : '';
         final canReorder =
             !isSmartPlaylist &&
             _filterQuery.trim().isEmpty &&
@@ -1932,6 +2363,21 @@ class _PlaylistDetailScreenState extends ConsumerState<PlaylistDetailScreen> {
               ? () => unawaited(exportPlaylistM3U8Action(context, ref, pl))
               : null,
           onEdit: () => editPlaylistOrSmart(context, ref, pl),
+          onRemoveDuplicates: (!isSmartPlaylist && entries.length >= 2)
+              ? () => unawaited(
+                  removePlaylistDuplicatesAction(context, ref, pl, entries),
+                )
+              : null,
+          onSortOrder: (!isSmartPlaylist && entries.length >= 2)
+              ? () => unawaited(
+                  showSortPlaylistDialog(context, ref, pl, entries),
+                )
+              : null,
+          onClone: !isSmartPlaylist
+              ? () => unawaited(
+                  showClonePlaylistDialog(context, ref, pl, entries),
+                )
+              : null,
           onDelete: () async {
             final deleted = await deletePlaylistOrSmart(
               context,
@@ -2233,6 +2679,30 @@ class _PlaylistDetailScreenState extends ConsumerState<PlaylistDetailScreen> {
                                     ),
                                   ],
                                   const SizedBox(height: 6),
+                                  Wrap(
+                                    spacing: 6,
+                                    runSpacing: 6,
+                                    alignment: WrapAlignment.center,
+                                    children: [
+                                      if (pl.owner.isNotEmpty)
+                                        _MetaPill(
+                                          label: 'by ${pl.owner}',
+                                          icon: LucideIcons.user,
+                                        ),
+                                      _MetaPill(
+                                        label: pl.public ? 'Public' : 'Private',
+                                        icon: pl.public
+                                            ? LucideIcons.globe
+                                            : LucideIcons.lock,
+                                      ),
+                                      if (isSmartPlaylist)
+                                        const _MetaPill(
+                                          label: 'Smart',
+                                          icon: LucideIcons.sparkles,
+                                        ),
+                                    ],
+                                  ),
+                                  const SizedBox(height: 6),
                                   Text(
                                     [
                                       '$count ${count == 1 ? 'track' : 'tracks'}',
@@ -2244,6 +2714,33 @@ class _PlaylistDetailScreenState extends ConsumerState<PlaylistDetailScreen> {
                                       fontSize: 12,
                                     ),
                                   ),
+                                  if (smartRuleSummary.isNotEmpty) ...[
+                                    const SizedBox(height: 8),
+                                    Container(
+                                      padding: const EdgeInsets.symmetric(
+                                        horizontal: 10,
+                                        vertical: 7,
+                                      ),
+                                      decoration: BoxDecoration(
+                                        color: c.elevated.withValues(alpha: 0.7),
+                                        borderRadius: BorderRadius.circular(
+                                          AppTokens.radiusMd,
+                                        ),
+                                        border: Border.all(color: c.line),
+                                      ),
+                                      child: Text(
+                                        smartRuleSummary,
+                                        maxLines: 4,
+                                        overflow: TextOverflow.ellipsis,
+                                        textAlign: TextAlign.center,
+                                        style: TextStyle(
+                                          color: c.dim,
+                                          fontSize: 11.5,
+                                          height: 1.35,
+                                        ),
+                                      ),
+                                    ),
+                                  ],
                                   const SizedBox(height: AppTokens.spaceMd),
                                   buildActionPills(centered: true),
                                 ],
@@ -2315,6 +2812,14 @@ class _PlaylistDetailScreenState extends ConsumerState<PlaylistDetailScreen> {
             final compactPad =
                 width < 380 ? AppTokens.spaceMd : AppTokens.spaceLg;
             final heroMetaPills = <Widget>[
+              if (pl.owner.isNotEmpty)
+                _MetaPill(label: 'by ${pl.owner}', icon: LucideIcons.user),
+              _MetaPill(
+                label: pl.public ? 'Public' : 'Private',
+                icon: pl.public ? LucideIcons.globe : LucideIcons.lock,
+              ),
+              if (isSmartPlaylist)
+                const _MetaPill(label: 'Smart', icon: LucideIcons.sparkles),
               _MetaPill(
                 label: '$count ${count == 1 ? 'track' : 'tracks'}',
                 icon: LucideIcons.music,
@@ -2354,6 +2859,50 @@ class _PlaylistDetailScreenState extends ConsumerState<PlaylistDetailScreen> {
                                 )
                               : null,
                           metaPills: heroMetaPills,
+                          footer: smartRuleSummary.isNotEmpty
+                              ? Container(
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 10,
+                                    vertical: 7,
+                                  ),
+                                  decoration: BoxDecoration(
+                                    color: c.bg.withValues(alpha: 0.42),
+                                    borderRadius: BorderRadius.circular(
+                                      AppTokens.radiusMd,
+                                    ),
+                                    border: Border.all(
+                                      color: c.line.withValues(alpha: 0.8),
+                                    ),
+                                  ),
+                                  child: Row(
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.start,
+                                    children: [
+                                      Padding(
+                                        padding: const EdgeInsets.only(top: 1),
+                                        child: Icon(
+                                          LucideIcons.sparkles,
+                                          size: 13,
+                                          color: c.accent,
+                                        ),
+                                      ),
+                                      const SizedBox(width: 6),
+                                      Expanded(
+                                        child: Text(
+                                          smartRuleSummary,
+                                          maxLines: 3,
+                                          overflow: TextOverflow.ellipsis,
+                                          style: TextStyle(
+                                            color: c.dim,
+                                            fontSize: 11.5,
+                                            height: 1.35,
+                                          ),
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                )
+                              : null,
                           actions: buildActionPills(),
                         ),
                         const SizedBox(height: AppTokens.spaceLg),
@@ -2572,15 +3121,27 @@ class _CompactPlaylistTrackRow extends ConsumerWidget {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   mainAxisSize: MainAxisSize.min,
                   children: [
-                    Text(
-                      track.title,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        color: isActive ? c.accent : c.text,
-                        fontSize: 14,
-                        fontWeight: isActive ? FontWeight.w600 : FontWeight.w500,
-                      ),
+                    Row(
+                      children: [
+                        Flexible(
+                          child: Text(
+                            track.title,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              color: isActive ? c.accent : c.text,
+                              fontSize: 14,
+                              fontWeight: isActive
+                                  ? FontWeight.w600
+                                  : FontWeight.w500,
+                            ),
+                          ),
+                        ),
+                        if (track.isExplicit) ...[
+                          const SizedBox(width: 5),
+                          const ExplicitBadge(compact: true),
+                        ],
+                      ],
                     ),
                     const SizedBox(height: 2),
                     Text(

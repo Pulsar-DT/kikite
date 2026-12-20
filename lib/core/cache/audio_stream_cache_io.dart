@@ -51,6 +51,9 @@ class _DisabledAudioStreamCache implements AudioStreamCache {
   }
 
   @override
+  void setProtectedKeys(Set<String> keys) {}
+
+  @override
   Future<void> warmUp() async {}
 
   @override
@@ -130,6 +133,7 @@ class _IoAudioStreamCache implements AudioStreamCache {
   final Map<String, _AudioCacheEntry> _entries = {};
   final Map<String, String> _cachedPathByKey = {};
   final Map<String, Future<String?>> _inFlight = {};
+  Set<String> _protectedKeys = const <String>{};
   int _totalBytes = 0;
 
   @override
@@ -149,6 +153,17 @@ class _IoAudioStreamCache implements AudioStreamCache {
     if (_maxBytes == clamped) return;
     _maxBytes = clamped;
     if (!_disposed && _totalBytes > _maxBytes) {
+      unawaited(_evictIfNeeded());
+    }
+  }
+
+  @override
+  void setProtectedKeys(Set<String> keys) {
+    final next = keys.where((k) => k.isNotEmpty).toSet();
+    if (setEquals(_protectedKeys, next)) return;
+    final removedAny = _protectedKeys.any((k) => !next.contains(k));
+    _protectedKeys = next;
+    if (removedAny && !_disposed && _totalBytes > _maxBytes) {
       unawaited(_evictIfNeeded());
     }
   }
@@ -489,6 +504,9 @@ class _IoAudioStreamCache implements AudioStreamCache {
           ..sort((a, b) => a.mtime.compareTo(b.mtime));
         for (final entry in candidates) {
           if (_totalBytes <= _maxBytes) break;
+          if (_protectedKeys.contains(entry.key)) {
+            continue;
+          }
           if (_maxBytes > 0 &&
               protectKey != null &&
               entry.key == protectKey &&

@@ -114,6 +114,19 @@ bool _isValidInviteToken(String raw) {
   return true;
 }
 
+bool _isValidPairCode(String raw) {
+  if (raw.isEmpty ||
+      raw == '.' ||
+      raw == '..' ||
+      raw.contains('..') ||
+      raw.contains('/') ||
+      raw.contains(r'\') ||
+      raw.contains(RegExp(r'\s'))) {
+    return false;
+  }
+  return RegExp(r'^[A-Z0-9][A-Z0-9\-]{2,31}$').hasMatch(raw);
+}
+
 String? _validHttpServerUrl(String? raw) {
   final trimmed = raw?.trim();
   if (trimmed == null || trimmed.isEmpty) return null;
@@ -219,6 +232,22 @@ DeepLinkAction? parseDeepLinkUri(Uri uri, {int depth = 0}) {
       final validServer =
           _validHttpServerUrl(uri.queryParameters['server']) ?? serverOrigin;
       return AcceptInviteDeepLink(token: rawToken, server: validServer);
+    }
+    if (segments.length >= 2 &&
+        segments.first == 'pair' &&
+        uri.host.isNotEmpty &&
+        uri.userInfo.isEmpty) {
+      final rawCode = segments[1].trim().toUpperCase();
+      if (!_isValidPairCode(rawCode)) {
+        return null;
+      }
+      final qp = uri.queryParameters;
+      return NavigateRouteDeepLink(
+        Uri(
+          path: '/pair/${Uri.encodeComponent(rawCode)}',
+          queryParameters: qp.isEmpty ? null : qp,
+        ).toString(),
+      );
     }
     return null;
   }
@@ -396,6 +425,26 @@ DeepLinkAction? parseDeepLinkUri(Uri uri, {int depth = 0}) {
       }
       final validServer = _validHttpServerUrl(uri.queryParameters['server']);
       return AcceptInviteDeepLink(token: rawToken, server: validServer);
+    case 'pair':
+      if (uri.path.contains('..') || segments.length > 1) {
+        return null;
+      }
+      final rawCode =
+          (segments.isNotEmpty
+                  ? segments.first
+                  : (uri.queryParameters['code'] ?? ''))
+              .trim()
+              .toUpperCase();
+      if (!_isValidPairCode(rawCode)) {
+        return null;
+      }
+      final qp = Map<String, String>.from(uri.queryParameters)..remove('code');
+      return NavigateRouteDeepLink(
+        Uri(
+          path: '/pair/${Uri.encodeComponent(rawCode)}',
+          queryParameters: qp.isEmpty ? null : qp,
+        ).toString(),
+      );
     default:
       return null;
   }

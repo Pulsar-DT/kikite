@@ -220,6 +220,33 @@ class MainFlutterWindow: NSWindow, NSWindowDelegate {
           self.makeKeyAndOrderFront(nil)
         }
         result(true)
+      case "setNativeTrayIconSuppressed":
+        result(true)
+      case "toggleVisibility":
+        if self.isVisible {
+          self.orderOut(nil)
+          result(false)
+        } else {
+          NSApp.activate(ignoringOtherApps: true)
+          self.makeKeyAndOrderFront(nil)
+          result(true)
+        }
+      case "isVisible":
+        result(self.isVisible)
+      case "updateTrayState":
+        if let args = call.arguments as? [String: Any] {
+          let nowPlaying = (args["nowPlaying"] as? String) ?? "Not Playing"
+          let hasTrack = (args["hasTrack"] as? Bool) ?? false
+          let playing = (args["playing"] as? Bool) ?? false
+          let isStarred = (args["isStarred"] as? Bool) ?? false
+          (NSApp.delegate as? AppDelegate)?.updateTrayState(
+            nowPlaying: nowPlaying,
+            hasTrack: hasTrack,
+            playing: playing,
+            isStarred: isStarred
+          )
+        }
+        result(true)
       default:
         result(FlutterMethodNotImplemented)
       }

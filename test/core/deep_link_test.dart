@@ -234,5 +234,50 @@ void main() {
       expect(parseDeepLinkString('kikite://invite/..'), isNull);
       expect(parseDeepLinkString('https://music.example.com/invite/..'), isNull);
     });
+
+    test('parses /pair/<code> from HTTPS universal links and custom schemes', () {
+      final httpsPair = parseDeepLinkUri(
+        Uri.parse('https://music.example.com/pair/abcd-1234'),
+      );
+      expect(httpsPair, isA<NavigateRouteDeepLink>());
+      expect((httpsPair! as NavigateRouteDeepLink).route, '/pair/ABCD-1234');
+
+      final httpsPairQuery = parseDeepLinkUri(
+        Uri.parse(
+          'https://music.example.com:8443/pair/wxyz-9876?source=qr',
+        ),
+      );
+      expect(httpsPairQuery, isA<NavigateRouteDeepLink>());
+      final httpsUri = Uri.parse(
+        (httpsPairQuery! as NavigateRouteDeepLink).route,
+      );
+      expect(httpsUri.path, '/pair/WXYZ-9876');
+      expect(httpsUri.queryParameters['source'], 'qr');
+
+      final kikitePair = parseDeepLinkUri(
+        Uri.parse('kikite://pair/abcd-1234'),
+      );
+      expect(kikitePair, isA<NavigateRouteDeepLink>());
+      expect((kikitePair! as NavigateRouteDeepLink).route, '/pair/ABCD-1234');
+
+      final onzokuQueryPair = parseDeepLinkUri(
+        Uri.parse('onzoku://pair?code=ab12-cd34&from=tv'),
+      );
+      expect(onzokuQueryPair, isA<NavigateRouteDeepLink>());
+      final onzokuUri = Uri.parse(
+        (onzokuQueryPair! as NavigateRouteDeepLink).route,
+      );
+      expect(onzokuUri.path, '/pair/AB12-CD34');
+      expect(onzokuUri.queryParameters['from'], 'tv');
+      expect(onzokuUri.queryParameters.containsKey('code'), isFalse);
+
+      // Invalid / path-traversal codes rejected
+      expect(parseDeepLinkString('kikite://pair'), isNull);
+      expect(parseDeepLinkString('kikite://pair/'), isNull);
+      expect(parseDeepLinkString('kikite://pair/..'), isNull);
+      expect(parseDeepLinkString('kikite://pair/a/b'), isNull);
+      expect(parseDeepLinkString('https://music.example.com/pair/..'), isNull);
+      expect(parseDeepLinkString('https://music.example.com/pair/x'), isNull);
+    });
   });
 }

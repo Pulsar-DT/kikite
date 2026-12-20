@@ -138,6 +138,7 @@ class MediaKitPlayerService implements PlayerService {
   double _crossfadeMultiplier = 1.0;
   double _playbackSpeed = 1.0;
   EqualizerConfig _equalizerConfig = const EqualizerConfig.flat();
+  AudioDspConfig _dspConfig = const AudioDspConfig();
   String _selectedAudioDeviceId = AudioOutputDevice.auto.id;
   bool _gaplessEnabled = true;
   bool _suppressStreamEvents = false;
@@ -403,6 +404,7 @@ class MediaKitPlayerService implements PlayerService {
   static const String debugAstatsOnlyFilter = _astatsOnlyFilter;
   String? _activeVisualizerFilter = _multiBand16Filter;
   bool _equalizerFilterSupported = true;
+  bool _dspFilterSupported = true;
   DateTime? _lastAudioFilterFallbackAt;
   int _emptyVisualizerPolls = 0;
 
@@ -456,6 +458,15 @@ class MediaKitPlayerService implements PlayerService {
           _visualizerController.add(_zeroVisualizerBands);
         }
       }
+      return;
+    }
+    if (_dspFilterSupported && _dspConfig.hasActiveFilters) {
+      _lastAudioFilterFallbackAt = now;
+      _dspFilterSupported = false;
+      _logWarn(
+        '[media_kit] DSP lavfi filter failed ($reason); bypassing DSP filters so playback can proceed',
+      );
+      unawaited(_applyAudioFilters(target));
       return;
     }
     if (_equalizerFilterSupported && _equalizerConfig.enabled) {
@@ -1167,7 +1178,7 @@ class MediaKitPlayerService implements PlayerService {
 
   @override
   bool get supportsDualDeckCrossfade =>
-      !kIsWeb && (!_injectedPlayer || _standbyPlayerFactory != null);
+      !_injectedPlayer || _standbyPlayerFactory != null;
 
   @override
   bool get playing => _player.state.playing;
@@ -1823,6 +1834,9 @@ class MediaKitPlayerService implements PlayerService {
         sources.map(_toMedia).toList(growable: false),
         index: nextIndex,
       );
+      if (kIsWeb) {
+        await _prepareWebMediaElements(standby);
+      }
       await standby
           .open(playlist, play: false)
           .timeout(const Duration(seconds: 15));
@@ -1858,15 +1872,18 @@ class MediaKitPlayerService implements PlayerService {
     required List<PlaybackTrackSource> sources,
     required int nextIndex,
   }) async {
-    final props = buildNetworkProperties(
-      gaplessEnabled: _gaplessEnabled,
-      isLinux: !kIsWeb && Platform.isLinux,
-    );
-    await Future.wait<void>([
-      for (final entry in props.entries)
-        _setPlayerProperty(standby, entry.key, entry.value),
-    ]);
-    await _applyStandbyEqualizerFilter(standby);
+    if (!kIsWeb) {
+      final props = buildNetworkProperties(
+        gaplessEnabled: _gaplessEnabled,
+        isLinux: Platform.isLinux,
+        audioExclusiveMode: _dspConfig.audioExclusiveMode,
+      );
+      await Future.wait<void>([
+        for (final entry in props.entries)
+          _setPlayerProperty(standby, entry.key, entry.value),
+      ]);
+      await _applyStandbyEqualizerFilter(standby);
+    }
     await standby.setVolume(0.0);
     await standby.setPlaylistMode(_toPlaylistMode(_repeatMode));
     if ((_playbackSpeed - 1.0).abs() > 0.001) {
@@ -1877,7 +1894,7 @@ class MediaKitPlayerService implements PlayerService {
       index: nextIndex,
       sourcesOverride: sources,
     );
-    if (_selectedAudioDeviceId != AudioOutputDevice.auto.id) {
+    if (!kIsWeb && _selectedAudioDeviceId != AudioOutputDevice.auto.id) {
       final device = _findAudioDevice(_selectedAudioDeviceId, standby);
       await standby.setAudioDevice(device);
     }
@@ -1889,6 +1906,10 @@ class MediaKitPlayerService implements PlayerService {
           ? _equalizerConfig
           : const EqualizerConfig.flat(),
       visualizerFilter: null,
+      skipSilence: _dspFilterSupported && _dspConfig.skipSilence,
+      monoDownmix: _dspFilterSupported && _dspConfig.monoDownmix,
+      stereoBalance: _dspFilterSupported ? _dspConfig.stereoBalance : 0.0,
+      pitchSemitones: _dspFilterSupported ? _dspConfig.pitchSemitones : 0.0,
     );
     return _setPlayerProperty(standby, 'af', chain);
   }
@@ -1899,7 +1920,29 @@ class MediaKitPlayerService implements PlayerService {
     final clamped =
         incomingMultiplier.isFinite ? incomingMultiplier.clamp(0.0, 1.0) : 0.0;
     _crossfadeStandbyMultiplier = clamped;
-    final vol = desktopVolumeForCrossfade(_userVolume, clamped);
+    final double vol;
+    if (!kIsWeb) {
+      vol = desktopVolumeForCrossfade(_userVolume, clamped);
+    } else {
+      final idx = _crossfadeStandbyIndex;
+      final track = (idx >= 0 && idx < _crossfadeStandbySources.length)
+          ? _crossfadeStandbySources[idx].track
+          : null;
+      final rgScale =
+          (_replayGainMode != ReplayGainMode.off &&
+                  track != null &&
+                  track.replayGain.hasAny)
+              ? computeReplayGainScale(
+                  track.replayGain,
+                  _replayGainMode,
+                  preferAlbum: _preferAlbumReplayGain,
+                  preAmpDb: _replayGainPreAmpDb,
+                  maxScale: kMaxPositiveReplayGainScale,
+                )
+              : 1.0;
+      vol = (_userVolume * clamped * 100.0 * rgScale.clamp(0.0, 1.0))
+          .clamp(0.0, 100.0);
+    }
     if (_lastSentStandbyVolume != null &&
         (vol - _lastSentStandbyVolume!).abs() < 0.01 &&
         !(vol == 0.0 && _lastSentStandbyVolume != 0.0) &&
@@ -1993,7 +2036,10 @@ class MediaKitPlayerService implements PlayerService {
       _lastSentVolume = null;
       _player = standby;
       _bindPlayer(standby);
-      if (!kIsWeb) {
+      if (kIsWeb) {
+        _webVisualizer.detach(closeContext: false);
+        _webVisualizer.setPlaying(standby.state.playing);
+      } else {
         await _applyAudioFilters(standby);
       }
       await _applyReplayGainAndVolume(
@@ -2170,6 +2216,7 @@ class MediaKitPlayerService implements PlayerService {
   static Map<String, String> buildNetworkProperties({
     required bool gaplessEnabled,
     required bool isLinux,
+    bool audioExclusiveMode = false,
   }) => <String, String>{
     'volume-max': '200',
     'network-timeout': '15',
@@ -2187,6 +2234,7 @@ class MediaKitPlayerService implements PlayerService {
       gaplessEnabled: gaplessEnabled,
       isLinux: isLinux,
     ),
+    if (audioExclusiveMode) 'audio-exclusive': 'yes',
     if (isLinux) 'curl-enabled': 'no',
     'stream-lavf-o':
         'multiple_requests=0,icy=0,reconnect=1,reconnect_streamed=1,reconnect_on_network_error=1,reconnect_delay_max=3,reconnect_max_retries=3,rw_timeout=10000000',
@@ -2197,6 +2245,7 @@ class MediaKitPlayerService implements PlayerService {
     final props = buildNetworkProperties(
       gaplessEnabled: _gaplessEnabled,
       isLinux: isLinux,
+      audioExclusiveMode: _dspConfig.audioExclusiveMode,
     );
     await Future.wait<void>([
       for (final entry in props.entries)
@@ -2268,6 +2317,10 @@ class MediaKitPlayerService implements PlayerService {
           ? _equalizerConfig
           : const EqualizerConfig.flat(),
       visualizerFilter: !kIsWeb ? _activeVisualizerFilter : null,
+      skipSilence: _dspFilterSupported && _dspConfig.skipSilence,
+      monoDownmix: _dspFilterSupported && _dspConfig.monoDownmix,
+      stereoBalance: _dspFilterSupported ? _dspConfig.stereoBalance : 0.0,
+      pitchSemitones: _dspFilterSupported ? _dspConfig.pitchSemitones : 0.0,
     );
     return _setPlayerProperty(target, 'af', chain);
   }
@@ -2295,11 +2348,44 @@ class MediaKitPlayerService implements PlayerService {
   Future<void> setEqualizer(EqualizerConfig config) async {
     if (_equalizerConfig == config) return;
     _equalizerConfig = config;
-    if (kIsWeb) return;
+    if (kIsWeb) {
+      _webVisualizer.setEqualizer(config);
+      return;
+    }
     _logInfo(
       '[media_kit] Equalizer -> enabled=${config.enabled}, '
-      'preset=${config.presetName}',
+      'preset=${config.presetName}, preamp=${config.preampDb.toStringAsFixed(1)}dB',
     );
+    await _applyAudioFilters(_player);
+    final standby = _crossfadeStandbyPlayer;
+    if (standby != null) {
+      await _applyStandbyEqualizerFilter(standby);
+    }
+  }
+
+  @override
+  Future<void> setDspConfig(AudioDspConfig config) async {
+    if (_dspConfig == config) return;
+    final prevExclusive = _dspConfig.audioExclusiveMode;
+    _dspConfig = config;
+    if (kIsWeb) {
+      _webVisualizer.setDspConfig(config);
+      return;
+    }
+    _logInfo(
+      '[media_kit] DSP -> exclusive=${config.audioExclusiveMode}, '
+      'skipSilence=${config.skipSilence}, mono=${config.monoDownmix}, '
+      'balance=${config.stereoBalance.toStringAsFixed(2)}, '
+      'pitch=${config.pitchSemitones.toStringAsFixed(1)}st',
+    );
+    if (prevExclusive != config.audioExclusiveMode) {
+      final exclusiveVal = config.audioExclusiveMode ? 'yes' : 'no';
+      await _setPlayerProperty(_player, 'audio-exclusive', exclusiveVal);
+      final standby = _crossfadeStandbyPlayer;
+      if (standby != null) {
+        await _setPlayerProperty(standby, 'audio-exclusive', exclusiveVal);
+      }
+    }
     await _applyAudioFilters(_player);
     final standby = _crossfadeStandbyPlayer;
     if (standby != null) {
@@ -2884,11 +2970,22 @@ class MediaKitPlayerService implements PlayerService {
                   _replayGainMode,
                   preferAlbum: _preferAlbumReplayGain,
                   preAmpDb: _replayGainPreAmpDb,
-                  maxScale: 2.0,
+                  maxScale: kMaxPositiveReplayGainScale,
                 )
               : 1.0;
-      vol = (_userVolume * _crossfadeMultiplier * 100.0 * rgScale)
-          .clamp(0.0, 100.0);
+      if (isActive && _webVisualizer.isAvailable) {
+        final boostDb = computePositiveReplayGainBoostDb(rgScale);
+        _webVisualizer.setReplayGainBoostDb(boostDb);
+        final cappedScale = rgScale.clamp(0.0, 1.0);
+        vol = (_userVolume * _crossfadeMultiplier * 100.0 * cappedScale)
+            .clamp(0.0, 100.0);
+      } else {
+        if (isActive) {
+          _webVisualizer.setReplayGainBoostDb(0.0);
+        }
+        vol = (_userVolume * _crossfadeMultiplier * 100.0 * rgScale)
+            .clamp(0.0, 100.0);
+      }
     }
     if (isActive &&
         _lastSentVolume != null &&

@@ -207,6 +207,16 @@ class SmartPlaylistCondition {
   final String op;
   final Object? value;
 
+  SmartPlaylistCondition copyWith({
+    String? field,
+    String? op,
+    Object? value,
+  }) => SmartPlaylistCondition(
+    field: field ?? this.field,
+    op: op ?? this.op,
+    value: value ?? this.value,
+  );
+
   factory SmartPlaylistCondition.fromJson(Map<String, dynamic> json) =>
       SmartPlaylistCondition(
         field: _asStr(json['field']),
@@ -221,18 +231,34 @@ class SmartPlaylistCondition {
   };
 }
 
+/// Alias for recursive nested rule groups inside [SmartPlaylistRules].
+typedef SmartPlaylistRuleGroup = SmartPlaylistRules;
+
 @immutable
 class SmartPlaylistRules {
   const SmartPlaylistRules({
     this.match = 'all',
     this.conditions = const [],
+    this.groups = const [],
   });
 
   final String match;
   final List<SmartPlaylistCondition> conditions;
+  final List<SmartPlaylistRules> groups;
+
+  SmartPlaylistRules copyWith({
+    String? match,
+    List<SmartPlaylistCondition>? conditions,
+    List<SmartPlaylistRules>? groups,
+  }) => SmartPlaylistRules(
+    match: match ?? this.match,
+    conditions: conditions ?? this.conditions,
+    groups: groups ?? this.groups,
+  );
 
   factory SmartPlaylistRules.fromJson(Map<String, dynamic> json) {
     final raw = json['conditions'] as List<dynamic>? ?? const [];
+    final rawGroups = json['groups'] as List<dynamic>? ?? const [];
     final m = _asStr(json['match']);
     return SmartPlaylistRules(
       match: m == 'any' ? 'any' : 'all',
@@ -240,13 +266,64 @@ class SmartPlaylistRules {
           .whereType<Map<String, dynamic>>()
           .map(SmartPlaylistCondition.fromJson)
           .toList(growable: false),
+      groups: rawGroups
+          .whereType<Map<String, dynamic>>()
+          .map(SmartPlaylistRules.fromJson)
+          .toList(growable: false),
     );
   }
 
   Map<String, dynamic> toJson() => {
     'match': match,
     'conditions': [for (final c in conditions) c.toJson()],
+    if (groups.isNotEmpty) 'groups': [for (final g in groups) g.toJson()],
   };
+}
+
+/// Renders a concise human-readable summary of a [SmartPlaylistRules] tree.
+String summarizeSmartPlaylistRules(SmartPlaylistRules rules) {
+  final joiner = rules.match == 'any' ? ' OR ' : ' AND ';
+  final parts = <String>[
+    for (final c in rules.conditions) _formatSmartCondition(c),
+    for (final g in rules.groups)
+      if (g.conditions.isNotEmpty || g.groups.isNotEmpty)
+        '(${summarizeSmartPlaylistRules(g)})',
+  ];
+  if (parts.isEmpty) return 'All tracks';
+  return parts.join(joiner);
+}
+
+String _formatSmartCondition(SmartPlaylistCondition c) {
+  final fieldLabel = switch (c.field) {
+    'playCount' => 'plays',
+    'neverPlayed' => 'never played',
+    'addedWithinDays' => 'added within (days)',
+    'playedWithinDays' => 'played within (days)',
+    'sampleRate' => 'sample rate',
+    'bitDepth' => 'bit depth',
+    'hasLyrics' => 'has lyrics',
+    'explicitStatus' => 'explicit',
+    'inPlaylist' => 'in playlist',
+    'notInPlaylist' => 'not in playlist',
+    'libraryId' => 'library',
+    _ => c.field,
+  };
+  final opLabel = switch (c.op) {
+    'contains' => 'contains',
+    'notContains' => 'not contains',
+    'is' || 'eq' => '=',
+    'isNot' || 'neq' => '!=',
+    'startsWith' => 'starts with',
+    'endsWith' => 'ends with',
+    'gte' => '>=',
+    'gt' => '>',
+    'lte' => '<=',
+    'lt' => '<',
+    _ => c.op,
+  };
+  final valStr = c.value == null ? '' : c.value.toString();
+  if (valStr.isEmpty) return '$fieldLabel $opLabel';
+  return '$fieldLabel $opLabel $valStr';
 }
 
 @immutable
@@ -649,6 +726,42 @@ class TaggerTrackTags {
         mbReleaseId: _asStr(json['mbReleaseId']),
       );
 
+  TaggerTrackTags copyWith({
+    String? path,
+    String? filename,
+    String? title,
+    String? artist,
+    String? album,
+    String? albumArtist,
+    String? genre,
+    int? year,
+    int? track,
+    int? trackTotal,
+    int? disc,
+    int? discTotal,
+    int? duration,
+    String? format,
+    String? mbRecordingId,
+    String? mbReleaseId,
+  }) => TaggerTrackTags(
+    path: path ?? this.path,
+    filename: filename ?? this.filename,
+    title: title ?? this.title,
+    artist: artist ?? this.artist,
+    album: album ?? this.album,
+    albumArtist: albumArtist ?? this.albumArtist,
+    genre: genre ?? this.genre,
+    year: year ?? this.year,
+    track: track ?? this.track,
+    trackTotal: trackTotal ?? this.trackTotal,
+    disc: disc ?? this.disc,
+    discTotal: discTotal ?? this.discTotal,
+    duration: duration ?? this.duration,
+    format: format ?? this.format,
+    mbRecordingId: mbRecordingId ?? this.mbRecordingId,
+    mbReleaseId: mbReleaseId ?? this.mbReleaseId,
+  );
+
   Map<String, dynamic> toJson() => {
     if (path.isNotEmpty) 'path': path,
     if (filename.isNotEmpty) 'filename': filename,
@@ -697,6 +810,14 @@ class TaggerTrackMatch {
         destPath: _asStr(json['destPath']),
         distance: _asDouble(json['distance']),
       );
+
+  Map<String, dynamic> toJson() => {
+    'sourcePath': sourcePath,
+    'before': before.toJson(),
+    'after': after.toJson(),
+    if (destPath.isNotEmpty) 'destPath': destPath,
+    'distance': distance,
+  };
 }
 
 @immutable
@@ -731,7 +852,17 @@ class TaggerCandidate {
   final String coverUrl;
   final List<TaggerTrackMatch> tracks;
 
-  int get confidencePercent => (confidence * 100).round().clamp(0, 100);
+  /// Normalized 0..100 match confidence percentage.
+  ///
+  /// Onzoku reports `confidence` on a `0..100` scale (e.g. `21.21` or `99.99`),
+  /// whereas legacy callers or fixtures may pass a `0..1` fraction (e.g. `0.95`
+  /// with `distance: 0.05` or `0.0`).
+  int get confidencePercent {
+    if (confidence <= 0) return 0;
+    if (confidence > 1.0) return confidence.round().clamp(0, 100);
+    if (distance >= 0.99) return confidence.round().clamp(0, 100);
+    return (confidence * 100).round().clamp(0, 100);
+  }
 
   factory TaggerCandidate.fromJson(Map<String, dynamic> json) {
     final rawTracks = json['tracks'] as List<dynamic>? ?? const [];
@@ -754,6 +885,66 @@ class TaggerCandidate {
           .toList(growable: false),
     );
   }
+
+  Map<String, dynamic> toJson() => {
+    'id': id,
+    if (dataSource.isNotEmpty) 'dataSource': dataSource,
+    'album': album,
+    'artist': artist,
+    'year': year,
+    if (country.isNotEmpty) 'country': country,
+    if (media.isNotEmpty) 'media': media,
+    if (label.isNotEmpty) 'label': label,
+    'trackCount': trackCount,
+    'confidence': confidence,
+    'distance': distance,
+    if (coverUrl.isNotEmpty) 'coverUrl': coverUrl,
+    if (tracks.isNotEmpty) 'tracks': [for (final t in tracks) t.toJson()],
+  };
+}
+
+final RegExp _mbUuidPattern = RegExp(
+  r'^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$',
+);
+
+/// Parses a bare MusicBrainz UUID or a pasted MusicBrainz release/recording URL
+/// (`https://musicbrainz.org/release/<uuid>` or
+/// `https://musicbrainz.org/recording/<uuid>`, with optional trailing paths,
+/// query parameters, or fragments) into `({String? kind, String id})`.
+///
+/// Returns `null` if [input] is empty or not a recognized UUID / MusicBrainz URL.
+({String? kind, String id})? extractMusicBrainzId(String input) {
+  final trimmed = input.trim();
+  if (trimmed.isEmpty) return null;
+
+  if (_mbUuidPattern.hasMatch(trimmed)) {
+    return (kind: null, id: trimmed.toLowerCase());
+  }
+
+  final lower = trimmed.toLowerCase();
+  final hasScheme =
+      lower.startsWith('http://') || lower.startsWith('https://');
+  final uri = Uri.tryParse(hasScheme ? trimmed : 'https://$trimmed');
+  if (uri == null || uri.host.isEmpty) return null;
+
+  final host = uri.host.toLowerCase();
+  if (host != 'musicbrainz.org' && !host.endsWith('.musicbrainz.org')) {
+    return null;
+  }
+
+  final segments = [
+    for (final s in uri.pathSegments)
+      if (s.isNotEmpty) s,
+  ];
+  if (segments.length < 2) return null;
+
+  final kind = segments[0].toLowerCase();
+  if (kind != 'release' && kind != 'recording') return null;
+
+  final id = segments[1];
+  if (!_mbUuidPattern.hasMatch(id)) return null;
+
+  return (kind: kind, id: id.toLowerCase());
 }
 
 @immutable

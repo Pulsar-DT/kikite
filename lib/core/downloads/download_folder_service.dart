@@ -73,4 +73,14 @@ abstract final class DownloadFolderService {
 
   /// Deletes all children inside a SAF `content://` tree URI.
   static Future<bool> clearTree(String treeUri) => impl.clearTree(treeUri);
+
+  /// Stages a SAF `content://` URI into a temporary local file readable by
+  /// `dart:io` (used e.g. for local HTTP Cast relay of SAF-downloaded tracks).
+  static Future<String?> copyUriToTemp(
+    String uri, {
+    String? fileExtension,
+  }) => impl.copyUriToTemp(uri, fileExtension: fileExtension);
+
+  /// Deletes a temporary file previously created by [copyUriToTemp].
+  static Future<void> deleteTempFile(String path) => impl.deleteTempFile(path);
 }

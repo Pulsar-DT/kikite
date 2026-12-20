@@ -14,21 +14,26 @@ import '../../core/audio/queue_engine.dart';
 import '../../core/desktop/window_controls.dart';
 import '../../core/downloads/download_manager.dart';
 import '../../core/lyrics/lyrics_engine.dart';
+import '../../core/mobile/android_output_switcher.dart';
 import '../../core/theme/ambience.dart';
 import '../../core/theme/display_topology.dart';
 import '../../core/theme/haptics.dart';
 import '../../core/theme/tokens.dart';
 import '../../core/theme/widgets.dart';
 import '../../shared/desktop_window_chrome.dart';
+import '../../shared/widgets/star_rating.dart';
+import '../media/bookmarks_screen.dart';
 import '../sessions/sessions_sheet.dart';
 import '../shares/shares_sheet.dart';
 import '../workspace/modular_workspace_screen.dart';
 import '../workspace/workspace_layout.dart';
 import 'ambient_visualizer.dart';
 import 'cast_sheet.dart';
+import 'equalizer_sheet.dart';
 import 'lyrics_view.dart';
 import 'player_widgets.dart';
 import 'shared_queue_list.dart';
+import 'track_info_sheet.dart';
 
 class ExpandedPlayerOverlay extends ConsumerStatefulWidget {
   const ExpandedPlayerOverlay({super.key});
@@ -873,6 +878,32 @@ class _MinimalModularHeader extends ConsumerWidget {
                       ),
                     ),
                   ),
+                Builder(
+                  builder: (context) {
+                    final abStart = ref.watch(
+                      playbackProvider.select((s) => s.abLoopStart),
+                    );
+                    final abEnd = ref.watch(
+                      playbackProvider.select((s) => s.abLoopEnd),
+                    );
+                    if (abStart == null) return const SizedBox.shrink();
+                    return Padding(
+                      padding: const EdgeInsets.only(right: 4),
+                      child: _AbLoopPillButton(
+                        start: abStart,
+                        end: abEnd,
+                        accentColor: dynamicAccent,
+                        compact: !isWide,
+                        onTap: () => ref
+                            .read(playbackControllerProvider)
+                            .toggleAbLoopPoint(),
+                        onLongPress: () => ref
+                            .read(playbackControllerProvider)
+                            .clearAbLoop(),
+                      ),
+                    );
+                  },
+                ),
                 PopupMenuButton<String>(
                   tooltip: 'More options',
                   padding: EdgeInsets.zero,
@@ -883,6 +914,25 @@ class _MinimalModularHeader extends ConsumerWidget {
                   ),
                   onSelected: (value) {
                     switch (value) {
+                      case 'equalizer_dsp':
+                        unawaited(showEqualizerSheet(context, ref));
+                      case 'ab_loop':
+                        ref
+                            .read(playbackControllerProvider)
+                            .toggleAbLoopPoint();
+                      case 'save_bookmark':
+                        final pb = ref.read(playbackProvider);
+                        final activeTrack = pb.currentTrack;
+                        if (activeTrack != null) {
+                          unawaited(
+                            showSaveBookmarkDialog(
+                              context,
+                              ref,
+                              track: activeTrack,
+                              position: pb.position,
+                            ),
+                          );
+                        }
                       case 'sleep_speed':
                         onOpenSleepTimer();
                       case 'sessions':
@@ -893,65 +943,123 @@ class _MinimalModularHeader extends ConsumerWidget {
                         onToggleFullscreen();
                     }
                   },
-                  itemBuilder: (context) => [
-                    PopupMenuItem<String>(
-                      value: 'sleep_speed',
-                      child: Row(
-                        children: [
-                          Icon(
-                            LucideIcons.timer,
-                            size: 17,
-                            color: (sleepTimerActive || playbackSpeed != 1.0)
-                                ? dynamicAccent
-                                : null,
-                          ),
-                          const SizedBox(width: 10),
-                          Text(
-                            playbackSpeed != 1.0
-                                ? 'Speed (${playbackSpeed.toStringAsFixed(2).replaceFirst(RegExp(r'\.?0+$'), '')}x) & Sleep timer'
-                                : 'Speed & Sleep timer',
-                          ),
-                        ],
-                      ),
-                    ),
-                    if (sessionsSupported)
-                      const PopupMenuItem<String>(
-                        value: 'sessions',
-                        child: Row(
-                          children: [
-                            Icon(LucideIcons.monitorSpeaker, size: 17),
-                            SizedBox(width: 10),
-                            Text('Listening Sessions'),
-                          ],
-                        ),
-                      ),
-                    const PopupMenuItem<String>(
-                      value: 'quality',
-                      child: Row(
-                        children: [
-                          Icon(LucideIcons.audioLines, size: 17),
-                          SizedBox(width: 10),
-                          Text('Streaming quality'),
-                        ],
-                      ),
-                    ),
-                    if (isWide)
+                  itemBuilder: (context) {
+                    final activeSrv = ref.read(activeServerProvider);
+                    final pb = ref.read(playbackProvider);
+                    final activeTrack = pb.currentTrack;
+                    final settings = ref.read(settingsProvider);
+                    final eqOrDspActive =
+                        settings.equalizerConfig.enabled ||
+                        settings.audioDspConfig.hasActiveFilters ||
+                        settings.audioExclusiveMode;
+                    final abLabel = pb.isAbLoopActive
+                        ? 'Clear A↔B Loop (${_formatAbTimestamp(pb.abLoopStart!)}–${_formatAbTimestamp(pb.abLoopEnd!)})'
+                        : pb.hasAbLoopStart
+                        ? 'Set Loop Point B (A: ${_formatAbTimestamp(pb.abLoopStart!)})'
+                        : 'Set A-B Loop Point A';
+                    final canBookmark =
+                        activeSrv != null &&
+                        activeTrack != null &&
+                        !activeTrack.id.startsWith('radio:');
+                    return [
                       PopupMenuItem<String>(
-                        value: 'fullscreen',
+                        value: 'equalizer_dsp',
                         child: Row(
                           children: [
                             Icon(
-                              fullscreen
-                                  ? LucideIcons.minimize2
-                                  : LucideIcons.maximize2,
+                              LucideIcons.slidersVertical,
                               size: 17,
+                              color: eqOrDspActive ? dynamicAccent : null,
                             ),
                             const SizedBox(width: 10),
-                            Text(fullscreen ? 'Exit fullscreen' : 'Fullscreen'),
+                            const Text('Equalizer & DSP'),
                           ],
                         ),
                       ),
-                  ],
+                      PopupMenuItem<String>(
+                        value: 'ab_loop',
+                        child: Row(
+                          children: [
+                            Icon(
+                              LucideIcons.repeat,
+                              size: 17,
+                              color: pb.hasAbLoopStart ? dynamicAccent : null,
+                            ),
+                            const SizedBox(width: 10),
+                            Text(abLabel),
+                          ],
+                        ),
+                      ),
+                      if (canBookmark)
+                        const PopupMenuItem<String>(
+                          value: 'save_bookmark',
+                          child: Row(
+                            children: [
+                              Icon(LucideIcons.bookmarkPlus, size: 17),
+                              SizedBox(width: 10),
+                              Text('Save Bookmark…'),
+                            ],
+                          ),
+                        ),
+                      PopupMenuItem<String>(
+                        value: 'sleep_speed',
+                        child: Row(
+                          children: [
+                            Icon(
+                              LucideIcons.timer,
+                              size: 17,
+                              color: (sleepTimerActive || playbackSpeed != 1.0)
+                                  ? dynamicAccent
+                                  : null,
+                            ),
+                            const SizedBox(width: 10),
+                            Text(
+                              playbackSpeed != 1.0
+                                  ? 'Speed (${playbackSpeed.toStringAsFixed(2).replaceFirst(RegExp(r'\.?0+$'), '')}x) & Sleep timer'
+                                  : 'Speed & Sleep timer',
+                            ),
+                          ],
+                        ),
+                      ),
+                      if (sessionsSupported)
+                        const PopupMenuItem<String>(
+                          value: 'sessions',
+                          child: Row(
+                            children: [
+                              Icon(LucideIcons.monitorSpeaker, size: 17),
+                              SizedBox(width: 10),
+                              Text('Listening Sessions'),
+                            ],
+                          ),
+                        ),
+                      const PopupMenuItem<String>(
+                        value: 'quality',
+                        child: Row(
+                          children: [
+                            Icon(LucideIcons.audioLines, size: 17),
+                            SizedBox(width: 10),
+                            Text('Streaming quality'),
+                          ],
+                        ),
+                      ),
+                      if (isWide)
+                        PopupMenuItem<String>(
+                          value: 'fullscreen',
+                          child: Row(
+                            children: [
+                              Icon(
+                                fullscreen
+                                    ? LucideIcons.minimize2
+                                    : LucideIcons.maximize2,
+                                size: 17,
+                              ),
+                              const SizedBox(width: 10),
+                              Text(fullscreen ? 'Exit fullscreen' : 'Fullscreen'),
+                            ],
+                          ),
+                        ),
+                    ];
+                  },
                 ),
                 if (customTitleBar)
                   DesktopWindowButtons(
@@ -1056,7 +1164,28 @@ class _PlayerHeader extends ConsumerWidget {
           )
         : null;
 
+    final canSaveBookmark =
+        ref.watch(activeServerProvider) != null &&
+        track.id.isNotEmpty &&
+        !track.id.startsWith('radio:');
+    final (abLoopStart, abLoopEnd) = ref.watch(
+      playbackProvider.select((s) => (s.abLoopStart, s.abLoopEnd)),
+    );
+    final eqOrDspActive = ref.watch(
+      settingsProvider.select(
+        (st) =>
+            st.equalizerConfig.enabled ||
+            st.audioDspConfig.hasActiveFilters ||
+            st.audioExclusiveMode,
+      ),
+    );
+
     Widget buildNarrowOverflowMenu({required bool includeSleepAndSessions}) {
+      final abMenuLabel = (abLoopStart != null && abLoopEnd != null)
+          ? 'Clear A↔B Loop (${_formatAbTimestamp(abLoopStart)}–${_formatAbTimestamp(abLoopEnd)})'
+          : abLoopStart != null
+          ? 'Set Loop Point B (A: ${_formatAbTimestamp(abLoopStart)})'
+          : 'Set A-B Loop Point A';
       return PopupMenuButton<String>(
         tooltip: 'Player options',
         padding: EdgeInsets.zero,
@@ -1067,6 +1196,19 @@ class _PlayerHeader extends ConsumerWidget {
         ),
         onSelected: (value) {
           switch (value) {
+            case 'equalizer_dsp':
+              unawaited(showEqualizerSheet(context, ref));
+            case 'ab_loop':
+              ref.read(playbackControllerProvider).toggleAbLoopPoint();
+            case 'save_bookmark':
+              unawaited(
+                showSaveBookmarkDialog(
+                  context,
+                  ref,
+                  track: track,
+                  position: ref.read(playbackProvider).position,
+                ),
+              );
             case 'sleep_speed':
               onOpenSleepTimer();
             case 'sessions':
@@ -1076,6 +1218,45 @@ class _PlayerHeader extends ConsumerWidget {
           }
         },
         itemBuilder: (context) => [
+          PopupMenuItem<String>(
+            value: 'equalizer_dsp',
+            child: Row(
+              children: [
+                Icon(
+                  LucideIcons.slidersVertical,
+                  size: 17,
+                  color: eqOrDspActive ? dynamicAccent : null,
+                ),
+                const SizedBox(width: 10),
+                const Text('Equalizer & DSP'),
+              ],
+            ),
+          ),
+          PopupMenuItem<String>(
+            value: 'ab_loop',
+            child: Row(
+              children: [
+                Icon(
+                  LucideIcons.repeat,
+                  size: 17,
+                  color: abLoopStart != null ? dynamicAccent : null,
+                ),
+                const SizedBox(width: 10),
+                Text(abMenuLabel),
+              ],
+            ),
+          ),
+          if (canSaveBookmark)
+            const PopupMenuItem<String>(
+              value: 'save_bookmark',
+              child: Row(
+                children: [
+                  Icon(LucideIcons.bookmarkPlus, size: 17),
+                  SizedBox(width: 10),
+                  Text('Save Bookmark…'),
+                ],
+              ),
+            ),
           if (includeSleepAndSessions)
             PopupMenuItem<String>(
               value: 'sleep_speed',
@@ -1337,6 +1518,21 @@ class _PlayerHeader extends ConsumerWidget {
                           ),
                         ),
                       if (isNarrowHeader) ...[
+                        if (abLoopStart != null) ...[
+                          _AbLoopPillButton(
+                            start: abLoopStart,
+                            end: abLoopEnd,
+                            accentColor: dynamicAccent,
+                            compact: true,
+                            onTap: () => ref
+                                .read(playbackControllerProvider)
+                                .toggleAbLoopPoint(),
+                            onLongPress: () => ref
+                                .read(playbackControllerProvider)
+                                .clearAbLoop(),
+                          ),
+                          const SizedBox(width: 4),
+                        ],
                         if (playbackSpeed != 1.0 || sleepTimerActive)
                           _SpeedPillButton(
                             speed: playbackSpeed,
@@ -1346,6 +1542,19 @@ class _PlayerHeader extends ConsumerWidget {
                           ),
                         buildNarrowOverflowMenu(includeSleepAndSessions: true),
                       ] else ...[
+                        _AbLoopPillButton(
+                          start: abLoopStart,
+                          end: abLoopEnd,
+                          accentColor: dynamicAccent,
+                          compact: !isWide,
+                          onTap: () => ref
+                              .read(playbackControllerProvider)
+                              .toggleAbLoopPoint(),
+                          onLongPress: () => ref
+                              .read(playbackControllerProvider)
+                              .clearAbLoop(),
+                        ),
+                        const SizedBox(width: 4),
                         _SpeedPillButton(
                           speed: playbackSpeed,
                           lockedBySession: isSpeedLockedBySession,
@@ -1353,6 +1562,22 @@ class _PlayerHeader extends ConsumerWidget {
                           onTap: onOpenSleepTimer,
                         ),
                         const SizedBox(width: 4),
+                        IconButton(
+                          key: const Key('player-equalizer-btn'),
+                          tooltip: 'Equalizer & DSP',
+                          constraints: compactIconConstraints,
+                          padding: compactIconPadding,
+                          style: compactIconStyle,
+                          onPressed: () =>
+                              unawaited(showEqualizerSheet(context, ref)),
+                          icon: Icon(
+                            LucideIcons.slidersVertical,
+                            size: 18 * s,
+                            color: eqOrDspActive
+                                ? dynamicAccent
+                                : c.text.withValues(alpha: 0.8),
+                          ),
+                        ),
                         _SleepTimerButton(
                           isActive: sleepTimerActive,
                           accentColor: dynamicAccent,
@@ -1375,6 +1600,26 @@ class _PlayerHeader extends ConsumerWidget {
                               color: sessionHighlightActive
                                   ? dynamicAccent
                                   : c.text.withValues(alpha: 0.8),
+                            ),
+                          ),
+                        if (canSaveBookmark)
+                          IconButton(
+                            tooltip: 'Save Bookmark…',
+                            constraints: compactIconConstraints,
+                            padding: compactIconPadding,
+                            style: compactIconStyle,
+                            onPressed: () => unawaited(
+                              showSaveBookmarkDialog(
+                                context,
+                                ref,
+                                track: track,
+                                position: ref.read(playbackProvider).position,
+                              ),
+                            ),
+                            icon: Icon(
+                              LucideIcons.bookmarkPlus,
+                              size: 18 * s,
+                              color: c.text.withValues(alpha: 0.8),
                             ),
                           ),
                         IconButton(
@@ -2093,6 +2338,23 @@ class _TabletopSplitBody extends ConsumerWidget {
                                     : c.text.withValues(alpha: 0.8),
                               ),
                             ),
+                          if (AndroidOutputSwitcher.isSupported)
+                            IconButton(
+                              key: const Key('expanded-player-output-switcher-btn'),
+                              tooltip: 'Output',
+                              onPressed: () {
+                                AppHaptics.light();
+                                unawaited(
+                                  AndroidOutputSwitcher
+                                      .showSystemOutputSwitcher(),
+                                );
+                              },
+                              icon: Icon(
+                                LucideIcons.speaker,
+                                size: 21,
+                                color: c.text.withValues(alpha: 0.8),
+                              ),
+                            ),
                           if (castSupported)
                             IconButton(
                               tooltip: 'Cast',
@@ -2281,6 +2543,21 @@ class _CompactCoverBody extends ConsumerWidget {
                             : c.text.withValues(alpha: 0.8),
                       ),
                     ),
+                  if (AndroidOutputSwitcher.isSupported)
+                    IconButton(
+                      tooltip: 'Output',
+                      onPressed: () {
+                        AppHaptics.light();
+                        unawaited(
+                          AndroidOutputSwitcher.showSystemOutputSwitcher(),
+                        );
+                      },
+                      icon: Icon(
+                        LucideIcons.speaker,
+                        size: 21,
+                        color: c.text.withValues(alpha: 0.8),
+                      ),
+                    ),
                   if (ref.watch(castProvider.select((s) => s.isSupported)))
                     IconButton(
                       tooltip: 'Cast',
@@ -2355,8 +2632,8 @@ class _TrackMetaAndControls extends ConsumerWidget {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  MarqueeText(
-                    track.title,
+                  _TrackTitleWithExplicit(
+                    track: track,
                     style: (isWide
                             ? Theme.of(context).textTheme.headlineMedium
                             : Theme.of(context).textTheme.titleLarge)
@@ -2378,6 +2655,25 @@ class _TrackMetaAndControls extends ConsumerWidget {
               const SizedBox(width: 6),
               _TrackStarButton(track: track, accentColor: dynAccent),
             ],
+            IconButton(
+              tooltip: 'Track Info & Credits',
+              visualDensity: VisualDensity.compact,
+              onPressed: () => unawaited(
+                showTrackInfoSheet(
+                  context,
+                  ref,
+                  track,
+                  onNavigateAway: () => ref
+                      .read(playerSurfaceProvider.notifier)
+                      .collapseToMini(),
+                ),
+              ),
+              icon: Icon(
+                LucideIcons.info,
+                size: 18,
+                color: c.text.withValues(alpha: 0.78),
+              ),
+            ),
             Builder(
               builder: (btnCtx) => IconButton(
                 tooltip: 'More track options',
@@ -2412,6 +2708,10 @@ class _TrackMetaAndControls extends ConsumerWidget {
             ),
           ],
         ),
+        if (hasAccount) ...[
+          const SizedBox(height: 6),
+          _TrackInlineRatingRow(track: track, accentColor: dynAccent),
+        ],
         if (showAudioSpecs) ...[
           const SizedBox(height: 8),
           _AudioSpecsBar(
@@ -2867,6 +3167,88 @@ class _TrackStarButtonState extends ConsumerState<_TrackStarButton> {
         isStarred ? Icons.favorite_rounded : Icons.favorite_border_rounded,
         size: 20,
         color: isStarred ? widget.accentColor : c.text.withValues(alpha: 0.8),
+      ),
+    );
+  }
+}
+
+class _TrackTitleWithExplicit extends StatelessWidget {
+  const _TrackTitleWithExplicit({required this.track, this.style});
+
+  final Track track;
+  final TextStyle? style;
+
+  @override
+  Widget build(BuildContext context) {
+    if (!track.isExplicit) {
+      return MarqueeText(track.title, style: style);
+    }
+    return Row(
+      children: [
+        Expanded(child: MarqueeText(track.title, style: style)),
+        const SizedBox(width: 6),
+        const ExplicitBadge(),
+      ],
+    );
+  }
+}
+
+class _TrackInlineRatingRow extends ConsumerStatefulWidget {
+  const _TrackInlineRatingRow({
+    required this.track,
+    required this.accentColor,
+    this.compact = false,
+  });
+
+  final Track track;
+  final Color accentColor;
+  final bool compact;
+
+  @override
+  ConsumerState<_TrackInlineRatingRow> createState() =>
+      _TrackInlineRatingRowState();
+}
+
+class _TrackInlineRatingRowState extends ConsumerState<_TrackInlineRatingRow> {
+  int? _override;
+
+  @override
+  void didUpdateWidget(covariant _TrackInlineRatingRow oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.track.id != widget.track.id ||
+        oldWidget.track.userRating != widget.track.userRating) {
+      _override = null;
+    }
+  }
+
+  Future<void> _setRating(int next) async {
+    final prev = _override ?? widget.track.userRating ?? 0;
+    setState(() => _override = next);
+    final ok = await submitItemRating(
+      context,
+      ref,
+      itemId: widget.track.id,
+      rating: next,
+      isTrack: true,
+      albumId: widget.track.albumId.isNotEmpty ? widget.track.albumId : null,
+      artistId: widget.track.artistId.isNotEmpty ? widget.track.artistId : null,
+      showToast: false,
+    );
+    if (!ok && mounted) {
+      setState(() => _override = prev);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final current = _override ?? widget.track.userRating ?? 0;
+    return Align(
+      alignment: Alignment.centerLeft,
+      child: StarRatingBar(
+        rating: current,
+        size: widget.compact ? 16 : 18,
+        activeColor: widget.accentColor,
+        onChanged: (v) => unawaited(_setRating(v)),
       ),
     );
   }
@@ -4161,8 +4543,8 @@ class _WideDockedSpecsBody extends ConsumerWidget {
                               child: Column(
                                 crossAxisAlignment: CrossAxisAlignment.start,
                                 children: [
-                                  MarqueeText(
-                                    track.title,
+                                  _TrackTitleWithExplicit(
+                                    track: track,
                                     style: Theme.of(context)
                                         .textTheme
                                         .headlineMedium
@@ -4187,6 +4569,25 @@ class _WideDockedSpecsBody extends ConsumerWidget {
                                 accentColor: dynamicAccent,
                               ),
                             ],
+                            IconButton(
+                              tooltip: 'Track Info & Credits',
+                              visualDensity: VisualDensity.compact,
+                              onPressed: () => unawaited(
+                                showTrackInfoSheet(
+                                  context,
+                                  ref,
+                                  track,
+                                  onNavigateAway: () => ref
+                                      .read(playerSurfaceProvider.notifier)
+                                      .collapseToMini(),
+                                ),
+                              ),
+                              icon: Icon(
+                                LucideIcons.info,
+                                size: 18,
+                                color: c.text.withValues(alpha: 0.78),
+                              ),
+                            ),
                             Builder(
                               builder: (btnCtx) => IconButton(
                                 tooltip: 'More track options',
@@ -4226,6 +4627,13 @@ class _WideDockedSpecsBody extends ConsumerWidget {
                             ),
                           ],
                         ),
+                        if (hasAccount) ...[
+                          const SizedBox(height: 8),
+                          _TrackInlineRatingRow(
+                            track: track,
+                            accentColor: dynamicAccent,
+                          ),
+                        ],
                         if (showAudioSpecs) ...[
                           const SizedBox(height: 12),
                           _AudioSpecsBar(
@@ -4410,8 +4818,8 @@ class _CompactDockedSpecsBody extends ConsumerWidget {
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        MarqueeText(
-                          track.title,
+                        _TrackTitleWithExplicit(
+                          track: track,
                           style: Theme.of(context)
                               .textTheme
                               .titleLarge
@@ -4431,6 +4839,25 @@ class _CompactDockedSpecsBody extends ConsumerWidget {
                   ),
                   if (hasAccount)
                     _TrackStarButton(track: track, accentColor: dynamicAccent),
+                  IconButton(
+                    tooltip: 'Track Info & Credits',
+                    visualDensity: VisualDensity.compact,
+                    onPressed: () => unawaited(
+                      showTrackInfoSheet(
+                        context,
+                        ref,
+                        track,
+                        onNavigateAway: () => ref
+                            .read(playerSurfaceProvider.notifier)
+                            .collapseToMini(),
+                      ),
+                    ),
+                    icon: Icon(
+                      LucideIcons.info,
+                      size: 17,
+                      color: c.text.withValues(alpha: 0.78),
+                    ),
+                  ),
                   Builder(
                     builder: (btnCtx) => IconButton(
                       tooltip: 'More track options',
@@ -4465,6 +4892,14 @@ class _CompactDockedSpecsBody extends ConsumerWidget {
                   ),
                 ],
               ),
+              if (hasAccount) ...[
+                const SizedBox(height: 6),
+                _TrackInlineRatingRow(
+                  track: track,
+                  accentColor: dynamicAccent,
+                  compact: true,
+                ),
+              ],
               if (showAudioSpecs) ...[
                 const SizedBox(height: 8),
                 _AudioSpecsBar(
@@ -4765,6 +5200,25 @@ class _DockedBottomTransportBar extends ConsumerWidget {
                             ),
                             const SizedBox(width: 4),
                           ],
+                          if (AndroidOutputSwitcher.isSupported) ...[
+                            IconButton(
+                              tooltip: 'Output',
+                              visualDensity: iconDensity,
+                              onPressed: () {
+                                AppHaptics.light();
+                                unawaited(
+                                  AndroidOutputSwitcher
+                                      .showSystemOutputSwitcher(),
+                                );
+                              },
+                              icon: Icon(
+                                LucideIcons.speaker,
+                                size: 18 * s,
+                                color: c.text.withValues(alpha: 0.76),
+                              ),
+                            ),
+                            const SizedBox(width: 4),
+                          ],
                           if (castInfo.supported) ...[
                             IconButton(
                               tooltip: 'Cast',
@@ -4827,23 +5281,47 @@ class _DockedBottomTransportBar extends ConsumerWidget {
                     alignment: Alignment.center,
                     children: [
                       transportButtons,
-                      if (castInfo.supported)
+                      if (castInfo.supported ||
+                          AndroidOutputSwitcher.isSupported)
                         Align(
                           alignment: Alignment.centerRight,
-                          child: IconButton(
-                            tooltip: 'Cast',
-                            visualDensity: iconDensity,
-                            onPressed: () {
-                              AppHaptics.light();
-                              unawaited(showCastSheet(context, ref));
-                            },
-                            icon: Icon(
-                              LucideIcons.cast,
-                              size: 19 * s,
-                              color: castInfo.active
-                                  ? dynamicAccent
-                                  : c.text.withValues(alpha: 0.76),
-                            ),
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              if (AndroidOutputSwitcher.isSupported)
+                                IconButton(
+                                  tooltip: 'Output',
+                                  visualDensity: iconDensity,
+                                  onPressed: () {
+                                    AppHaptics.light();
+                                    unawaited(
+                                      AndroidOutputSwitcher
+                                          .showSystemOutputSwitcher(),
+                                    );
+                                  },
+                                  icon: Icon(
+                                    LucideIcons.speaker,
+                                    size: 19 * s,
+                                    color: c.text.withValues(alpha: 0.76),
+                                  ),
+                                ),
+                              if (castInfo.supported)
+                                IconButton(
+                                  tooltip: 'Cast',
+                                  visualDensity: iconDensity,
+                                  onPressed: () {
+                                    AppHaptics.light();
+                                    unawaited(showCastSheet(context, ref));
+                                  },
+                                  icon: Icon(
+                                    LucideIcons.cast,
+                                    size: 19 * s,
+                                    color: castInfo.active
+                                        ? dynamicAccent
+                                        : c.text.withValues(alpha: 0.76),
+                                  ),
+                                ),
+                            ],
                           ),
                         ),
                     ],
@@ -4875,6 +5353,102 @@ String formatPlaybackSpeed(double speed) {
     return '${speed.toStringAsFixed(1)}x';
   }
   return '${speed.toStringAsFixed(2)}x';
+}
+
+String _formatAbTimestamp(Duration d) {
+  final totalSecs = d.isNegative ? 0 : d.inSeconds;
+  final mins = totalSecs ~/ 60;
+  final secs = (totalSecs % 60).toString().padLeft(2, '0');
+  return '$mins:$secs';
+}
+
+class _AbLoopPillButton extends StatelessWidget {
+  const _AbLoopPillButton({
+    required this.start,
+    required this.end,
+    required this.accentColor,
+    required this.onTap,
+    required this.onLongPress,
+    this.compact = false,
+  });
+
+  final Duration? start;
+  final Duration? end;
+  final Color accentColor;
+  final VoidCallback onTap;
+  final VoidCallback onLongPress;
+  final bool compact;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.colors;
+    final s = AppScale.of(context);
+    final hasStart = start != null;
+    final isActive = start != null && end != null && end! > start!;
+
+    final String label;
+    final String tooltip;
+    if (isActive) {
+      final range =
+          '${_formatAbTimestamp(start!)}–${_formatAbTimestamp(end!)}';
+      label = compact ? 'A↔B' : 'A↔B $range';
+      tooltip = 'A-B Loop active ($range) · Tap to clear';
+    } else if (hasStart) {
+      final aStr = _formatAbTimestamp(start!);
+      label = compact ? 'A…' : 'A $aStr…';
+      tooltip = 'Point A set at $aStr · Tap to set B, long-press to clear';
+    } else {
+      label = 'A-B';
+      tooltip = 'A-B Loop · Tap to set point A';
+    }
+
+    return Tooltip(
+      message: tooltip,
+      child: Material(
+        key: const Key('player-ab-loop-pill'),
+        color: hasStart
+            ? accentColor.withValues(alpha: isActive ? 0.22 : 0.14)
+            : c.text.withValues(alpha: 0.08),
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(999),
+          side: BorderSide(
+            color: hasStart
+                ? accentColor.withValues(alpha: isActive ? 0.65 : 0.45)
+                : c.text.withValues(alpha: 0.16),
+          ),
+        ),
+        clipBehavior: Clip.antiAlias,
+        child: InkWell(
+          onTap: () {
+            AppHaptics.selection();
+            onTap();
+          },
+          onLongPress: hasStart
+              ? () {
+                  AppHaptics.selection();
+                  onLongPress();
+                }
+              : null,
+          child: Padding(
+            padding: EdgeInsets.symmetric(horizontal: 8 * s, vertical: 4 * s),
+            child: Text(
+              label,
+              maxLines: 1,
+              softWrap: false,
+              style: TextStyle(
+                fontSize: 11 * s,
+                fontWeight: FontWeight.w700,
+                color: hasStart
+                    ? accentColor
+                    : c.text.withValues(alpha: 0.8),
+                fontFeatures: const [FontFeature.tabularFigures()],
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
 }
 
 class _SpeedPillButton extends StatelessWidget {

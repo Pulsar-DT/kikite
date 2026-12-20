@@ -94,6 +94,7 @@ class _FakeBackendClient extends SubsonicClient {
     int artistCount = 10,
     int albumCount = 15,
     int songCount = 30,
+    String? musicFolderId,
   }) async => SearchResult(
     artists: const [Artist(id: 'ar-1', name: 'Solaris', albumCount: 2)],
     albums: const [
@@ -123,6 +124,7 @@ class _FakeBackendClient extends SubsonicClient {
     int albumOffset = 0,
     int songCount = 30,
     int songOffset = 0,
+    String? musicFolderId,
   }) async {
     if (songOffset > 0 || artistOffset > 0 || albumOffset > 0) {
       pagedSearchCalled = true;

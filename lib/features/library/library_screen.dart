@@ -20,6 +20,7 @@ import '../../core/theme/tokens.dart';
 import '../../core/theme/widgets.dart';
 import '../../core/utils/formatters.dart';
 import '../../shared/bulk_track_selection.dart';
+import '../../shared/widgets/music_folder_filter_pill.dart';
 import '../player/player_widgets.dart';
 import '../playlists/playlist_dialogs.dart';
 import '../playlists/smart_playlist_dialog.dart';
@@ -50,6 +51,7 @@ enum AlbumSortMode {
   nameAsc('Name (A–Z)'),
   nameDesc('Name (Z–A)'),
   newest('Newest'),
+  highest('Highest rated'),
   yearDesc('Year (newest)'),
   yearAsc('Year (oldest)'),
   artistAsc('Artist (A–Z)'),
@@ -419,6 +421,7 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
     });
 
     try {
+      final musicFolderId = ref.read(selectedMusicFolderIdProvider);
       List<Album> page;
       var exhausted = false;
       if (query.isNotEmpty) {
@@ -428,6 +431,7 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
           albumCount: _albumPageSize,
           songCount: 0,
           albumOffset: offset,
+          musicFolderId: musicFolderId,
         );
         page = res.albums;
         exhausted = page.length < _albumPageSize;
@@ -440,6 +444,7 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
             type: 'alphabeticalByName',
             size: 500,
             offset: 0,
+            musicFolderId: musicFolderId,
           );
           exhausted = true;
         }
@@ -448,6 +453,7 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
           AlbumSortMode.nameAsc => ('alphabeticalByName', null, null),
           AlbumSortMode.nameDesc => ('alphabeticalByName', null, null),
           AlbumSortMode.newest => ('newest', null, null),
+          AlbumSortMode.highest => ('highest', null, null),
           AlbumSortMode.yearDesc => ('byYear', 3000, 1),
           AlbumSortMode.yearAsc => ('byYear', 1, 3000),
           AlbumSortMode.artistAsc => ('alphabeticalByArtist', null, null),
@@ -461,6 +467,7 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
           offset: offset,
           fromYear: fromYear,
           toYear: toYear,
+          musicFolderId: musicFolderId,
         );
         exhausted = page.length < _albumPageSize;
       }
@@ -526,12 +533,14 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
     });
 
     try {
+      final musicFolderId = ref.read(selectedMusicFolderIdProvider);
       final res = await client.search3Paged(
         query,
         artistCount: 0,
         albumCount: 0,
         songCount: _trackPageSize,
         songOffset: offset,
+        musicFolderId: musicFolderId,
       );
       if (!mounted || epoch != _trackSearchEpoch) return;
       final page = res.songs;
@@ -586,6 +595,7 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
       _tracksError = null;
     });
     try {
+      final musicFolderId = ref.read(selectedMusicFolderIdProvider);
       List<Track> page;
       var usingRandom = _tracksUsingRandomFallback;
       if (!usingRandom) {
@@ -597,16 +607,24 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
             'albumCount': '0',
             'songCount': '$_trackPageSize',
             'songOffset': '$_tracksOffset',
+            if (musicFolderId != null && musicFolderId.isNotEmpty)
+              'musicFolderId': musicFolderId,
           },
         );
         final box = env['searchResult3'] as Map<String, dynamic>? ?? const {};
         page = SearchResult.fromJson(box).songs;
         if (page.isEmpty && _tracksOffset == 0) {
           usingRandom = true;
-          page = await client.getRandomSongs(size: _trackPageSize);
+          page = await client.getRandomSongs(
+            size: _trackPageSize,
+            musicFolderId: musicFolderId,
+          );
         }
       } else {
-        page = await client.getRandomSongs(size: _trackPageSize);
+        page = await client.getRandomSongs(
+          size: _trackPageSize,
+          musicFolderId: musicFolderId,
+        );
       }
       if (!mounted || epoch != _trackPaginationEpoch) return;
       var added = 0;
@@ -655,6 +673,7 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
         type: 'alphabeticalByName',
         size: _albumPageSize,
         offset: offset,
+        musicFolderId: ref.read(selectedMusicFolderIdProvider),
       );
       if (!mounted || epoch != _albumPaginationEpoch) return;
       setState(() {
@@ -694,6 +713,29 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
           if (_tab == LibraryTab.albums &&
               next != null &&
               _serverAlbumQueryActive) {
+            WidgetsBinding.instance.addPostFrameCallback((_) {
+              if (mounted) unawaited(_loadServerAlbums(initial: true));
+            });
+          }
+        }
+      },
+    );
+    ref.listen<String?>(
+      selectedMusicFolderIdProvider,
+      (prev, next) {
+        if (prev != next) {
+          setState(() {
+            _resetAlbumPagination();
+            _resetServerAlbumQuery();
+            _resetTrackPagination();
+            _resetTrackSearch();
+          });
+          if (_tab == LibraryTab.tracks) {
+            WidgetsBinding.instance.addPostFrameCallback((_) {
+              if (mounted) unawaited(_loadMoreTracks(initial: true));
+            });
+          }
+          if (_tab == LibraryTab.albums && _serverAlbumQueryActive) {
             WidgetsBinding.instance.addPostFrameCallback((_) {
               if (mounted) unawaited(_loadServerAlbums(initial: true));
             });
@@ -833,6 +875,9 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
               );
 
               final actionButtons = <Widget>[
+                const MusicFolderFilterPill(
+                  padding: EdgeInsets.only(right: 4),
+                ),
                 if (supportsUpload)
                   IconButton(
                     tooltip: 'Upload music',
@@ -926,6 +971,44 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
                 ],
               );
             },
+          ),
+        ),
+        Padding(
+          padding: const EdgeInsets.fromLTRB(
+            AppTokens.spaceLg,
+            0,
+            AppTokens.spaceLg,
+            AppTokens.spaceSm,
+          ),
+          child: SingleChildScrollView(
+            scrollDirection: Axis.horizontal,
+            child: Row(
+              children: [
+                _LibraryQuickLinkChip(
+                  icon: LucideIcons.bookmark,
+                  label: 'Bookmarks',
+                  onTap: () => unawaited(context.push('/bookmarks')),
+                ),
+                const SizedBox(width: 8),
+                _LibraryQuickLinkChip(
+                  icon: LucideIcons.radio,
+                  label: 'Internet Radio',
+                  onTap: () => unawaited(context.push('/radio')),
+                ),
+                const SizedBox(width: 8),
+                _LibraryQuickLinkChip(
+                  icon: LucideIcons.podcast,
+                  label: 'Podcasts',
+                  onTap: () => unawaited(context.push('/podcasts')),
+                ),
+                const SizedBox(width: 8),
+                _LibraryQuickLinkChip(
+                  icon: LucideIcons.history,
+                  label: 'History',
+                  onTap: () => unawaited(context.push('/history')),
+                ),
+              ],
+            ),
           ),
         ),
         Expanded(
@@ -1519,6 +1602,10 @@ class _AlbumGridState extends ConsumerState<_AlbumGrid> {
       AlbumSortMode.newest ||
       AlbumSortMode.recent ||
       AlbumSortMode.random => a.name.compareTo(b.name),
+      AlbumSortMode.highest =>
+        b.item.userRating != a.item.userRating
+            ? b.item.userRating.compareTo(a.item.userRating)
+            : a.name.compareTo(b.name),
       AlbumSortMode.nameDesc => b.name.compareTo(a.name),
       AlbumSortMode.yearDesc =>
         b.item.year != a.item.year
@@ -3588,6 +3675,50 @@ class _PlaylistTableRowState extends State<_PlaylistTableRow> {
       onEnter: (_) => setState(() => _hovered = true),
       onExit: (_) => setState(() => _hovered = false),
       child: row,
+    );
+  }
+}
+
+class _LibraryQuickLinkChip extends StatelessWidget {
+  const _LibraryQuickLinkChip({
+    required this.icon,
+    required this.label,
+    required this.onTap,
+  });
+
+  final IconData icon;
+  final String label;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.colors;
+    return InkWell(
+      borderRadius: BorderRadius.circular(999),
+      onTap: onTap,
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+        decoration: BoxDecoration(
+          color: c.elevated,
+          borderRadius: BorderRadius.circular(999),
+          border: Border.all(color: c.line),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(icon, size: 13, color: c.accent),
+            const SizedBox(width: 6),
+            Text(
+              label,
+              style: TextStyle(
+                color: c.text,
+                fontSize: 12,
+                fontWeight: FontWeight.w500,
+              ),
+            ),
+          ],
+        ),
+      ),
     );
   }
 }

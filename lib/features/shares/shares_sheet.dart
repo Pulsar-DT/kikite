@@ -241,6 +241,8 @@ class _CreateShareDialog extends ConsumerStatefulWidget {
 
 class _CreateShareDialogState extends ConsumerState<_CreateShareDialog> {
   late final TextEditingController _descCtrl;
+  final TextEditingController _passwordCtrl = TextEditingController();
+  bool _obscurePassword = true;
   int? _expiresDays = 7;
   bool _saving = false;
 
@@ -255,6 +257,7 @@ class _CreateShareDialogState extends ConsumerState<_CreateShareDialog> {
   @override
   void dispose() {
     _descCtrl.dispose();
+    _passwordCtrl.dispose();
     super.dispose();
   }
 
@@ -292,6 +295,26 @@ class _CreateShareDialogState extends ConsumerState<_CreateShareDialog> {
                   ? null
                   : (v) => setState(() => _expiresDays = v),
             ),
+            const SizedBox(height: AppTokens.spaceMd),
+            TextField(
+              controller: _passwordCtrl,
+              enabled: !_saving,
+              obscureText: _obscurePassword,
+              decoration: InputDecoration(
+                labelText: 'Password (optional)',
+                hintText: 'Leave blank for open link',
+                suffixIcon: IconButton(
+                  tooltip:
+                      _obscurePassword ? 'Show password' : 'Hide password',
+                  onPressed: () =>
+                      setState(() => _obscurePassword = !_obscurePassword),
+                  icon: Icon(
+                    _obscurePassword ? LucideIcons.eye : LucideIcons.eyeOff,
+                    size: 16,
+                  ),
+                ),
+              ),
+            ),
           ],
         ),
       ),
@@ -313,12 +336,14 @@ class _CreateShareDialogState extends ConsumerState<_CreateShareDialog> {
                       : DateTime.now()
                             .add(Duration(days: _expiresDays!))
                             .millisecondsSinceEpoch;
+                  final pw = _passwordCtrl.text.trim();
                   setState(() => _saving = true);
                   try {
                     final sh = await client.createShare(
                       ids: widget.itemIds,
                       description: _descCtrl.text,
                       expiresMs: expiresMs,
+                      password: pw.isNotEmpty ? pw : null,
                     );
                     if (!mounted) return;
                     final shareUrl = resolvePublicShareUrl(
@@ -430,10 +455,29 @@ class _SharesManagerDialog extends ConsumerWidget {
                         final sh = shares[idx];
                         return ListTile(
                           dense: true,
-                          title: Text(
-                            sh.description.isNotEmpty ? sh.description : sh.id,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
+                          title: Row(
+                            children: [
+                              Expanded(
+                                child: Text(
+                                  sh.description.isNotEmpty
+                                      ? sh.description
+                                      : sh.id,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                ),
+                              ),
+                              if (sh.hasPassword) ...[
+                                const SizedBox(width: 6),
+                                Tooltip(
+                                  message: 'Password protected',
+                                  child: Icon(
+                                    LucideIcons.lock,
+                                    size: 13,
+                                    color: c.accent,
+                                  ),
+                                ),
+                              ],
+                            ],
                           ),
                           subtitle: Text(
                             '${sh.entries.length} items · ${sh.visitCount} visits${sh.expires.isNotEmpty ? ' · exp ${sh.expires.split('T').first}' : ''}',
@@ -672,6 +716,9 @@ class _EditShareDialog extends ConsumerStatefulWidget {
 
 class _EditShareDialogState extends ConsumerState<_EditShareDialog> {
   late final TextEditingController _descCtrl;
+  final TextEditingController _passwordCtrl = TextEditingController();
+  bool _obscurePassword = true;
+  bool _clearPassword = false;
   String _expiryChoice = 'keep';
   bool _saving = false;
 
@@ -684,6 +731,7 @@ class _EditShareDialogState extends ConsumerState<_EditShareDialog> {
   @override
   void dispose() {
     _descCtrl.dispose();
+    _passwordCtrl.dispose();
     super.dispose();
   }
 
@@ -743,6 +791,51 @@ class _EditShareDialogState extends ConsumerState<_EditShareDialog> {
                       if (v != null) setState(() => _expiryChoice = v);
                     },
             ),
+            const SizedBox(height: AppTokens.spaceMd),
+            TextField(
+              controller: _passwordCtrl,
+              enabled: !_saving && !_clearPassword,
+              obscureText: _obscurePassword,
+              decoration: InputDecoration(
+                labelText: widget.share.hasPassword
+                    ? 'New password (leave blank to keep)'
+                    : 'Password (optional)',
+                hintText: widget.share.hasPassword
+                    ? 'Enter new password to replace'
+                    : 'Protect share with a password',
+                suffixIcon: IconButton(
+                  tooltip:
+                      _obscurePassword ? 'Show password' : 'Hide password',
+                  onPressed: () =>
+                      setState(() => _obscurePassword = !_obscurePassword),
+                  icon: Icon(
+                    _obscurePassword ? LucideIcons.eye : LucideIcons.eyeOff,
+                    size: 16,
+                  ),
+                ),
+              ),
+            ),
+            if (widget.share.hasPassword) ...[
+              const SizedBox(height: 6),
+              CheckboxListTile(
+                contentPadding: EdgeInsets.zero,
+                dense: true,
+                controlAffinity: ListTileControlAffinity.leading,
+                title: const Text(
+                  'Remove password protection',
+                  style: TextStyle(fontSize: 13),
+                ),
+                value: _clearPassword,
+                onChanged: _saving
+                    ? null
+                    : (v) {
+                        setState(() {
+                          _clearPassword = v == true;
+                          if (_clearPassword) _passwordCtrl.clear();
+                        });
+                      },
+              ),
+            ],
           ],
         ),
       ),
@@ -771,12 +864,17 @@ class _EditShareDialogState extends ConsumerState<_EditShareDialog> {
                     'never' => 0,
                     _ => null,
                   };
+                  final trimmedPw = _passwordCtrl.text.trim();
+                  final String? passwordParam = _clearPassword
+                      ? ''
+                      : (trimmedPw.isNotEmpty ? trimmedPw : null);
                   setState(() => _saving = true);
                   try {
                     await client.updateShare(
                       id: widget.share.id,
                       description: _descCtrl.text,
                       expires: expires,
+                      password: passwordParam,
                     );
                     if (!mounted) return;
                     ref.invalidate(sharesProvider);

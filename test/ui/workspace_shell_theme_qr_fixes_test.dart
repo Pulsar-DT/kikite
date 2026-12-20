@@ -135,8 +135,8 @@ void main() {
             .savedPresetById('saved:preset_console')!;
         expect(origPreset.layoutFor(WorkspaceAspectBucket.landscape).allowOverlap, isFalse);
 
-        // Switch desktop side panel to Colors tab and toggle Allow Overlapping Tiles.
-        await tester.tap(find.text('Colors'));
+        // Switch desktop side panel to Canvas tab and toggle Allow Overlapping Tiles.
+        await tester.tap(find.text('Canvas'));
         await tester.pumpAndSettle();
 
         final overlapSwitch = find.byKey(const Key('layout-allow-overlap-switch'));

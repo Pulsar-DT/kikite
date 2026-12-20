@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:file_selector/file_selector.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -11,12 +12,17 @@ import '../../app/providers.dart';
 import '../../app/router.dart';
 import '../../app/shell.dart';
 import '../../core/api/subsonic_models.dart';
+import '../../core/audio/playback_controller.dart';
+import '../../core/desktop/shortcut_bindings.dart';
 import '../../core/theme/tokens.dart';
 import '../../core/theme/widgets.dart';
+import '../media/bookmarks_screen.dart';
 import '../player/expanded_player_screen.dart';
 import '../player/player_widgets.dart';
 import '../player/sonic_path_dialog.dart';
 import '../sessions/sessions_sheet.dart';
+import '../settings/desktop_settings_section.dart'
+    as desktop_shortcuts_settings;
 import '../workspace/modules/workspace_tile_colors.dart'
     show showWorkspaceEqualizerSheet;
 import '../workspace/workspace_layout.dart'
@@ -350,11 +356,13 @@ class _CommandPaletteDialogState extends ConsumerState<CommandPaletteDialog> {
         return;
       }
       try {
+        final musicFolderId = ref.read(selectedMusicFolderIdProvider);
         final res = await client.search3(
           q,
           artistCount: 5,
           albumCount: 5,
           songCount: 6,
+          musicFolderId: musicFolderId,
         );
         if (!mounted || seq != _requestSeq) return;
         setState(() {
@@ -424,6 +432,7 @@ class _CommandPaletteDialogState extends ConsumerState<CommandPaletteDialog> {
           lightThemeMode: s.lightThemeMode,
           darkThemeMode: s.darkThemeMode,
           expandedPlayerLayout: s.expandedPlayerLayout,
+          offlineMode: s.offlineMode,
         ),
       ),
     );
@@ -591,11 +600,113 @@ class _CommandPaletteDialogState extends ConsumerState<CommandPaletteDialog> {
         onTap: () => _runAndClose(() => router.go('/downloads')),
       ),
       _PaletteAction(
+        icon: settings.offlineMode ? LucideIcons.cloud : LucideIcons.cloudOff,
+        title: settings.offlineMode
+            ? 'Disable Offline Mode'
+            : 'Enable Offline Mode',
+        subtitle: settings.offlineMode
+            ? 'Resume server sync, online browsing, and scrobble uploads'
+            : 'Use local downloads & cache only; queue scrobbles offline',
+        keywords: 'offline mode toggle airplane disconnect local cache',
+        onTap: () => _runAndClose(() {
+          unawaited(settingsNotifier.setOfflineMode(!settings.offlineMode));
+        }),
+      ),
+      if (!kIsWeb)
+        _PaletteAction(
+          icon: LucideIcons.fileAudio,
+          title: 'Open Local Audio File…',
+          subtitle: 'Play local MP3, FLAC, Opus, or M4A files directly from disk',
+          keywords: 'open local file audio disk play mp3 flac opus wav',
+          onTap: () => _runAndClose(() {
+            unawaited(() async {
+              final files = await openFiles(
+                acceptedTypeGroups: [
+                  XTypeGroup(
+                    label: 'Audio files',
+                    extensions: PlaybackController
+                        .supportedLocalAudioExtensions
+                        .toList(),
+                  ),
+                ],
+              );
+              final paths = [
+                for (final f in files)
+                  if (f.path.trim().isNotEmpty) f.path.trim(),
+              ];
+              if (paths.isNotEmpty) {
+                await ref
+                    .read(playbackControllerProvider)
+                    .playLocalFiles(paths);
+              }
+            }());
+          }),
+        ),
+      _PaletteAction(
         icon: LucideIcons.chartColumn,
         title: 'Listening Stats',
         subtitle: 'View top artists, albums, tracks, and listening recap',
         keywords: 'stats analytics recap wrapped history plays',
         onTap: () => _runAndClose(() => unawaited(router.push('/stats'))),
+      ),
+      _PaletteAction(
+        icon: LucideIcons.history,
+        title: 'Play History',
+        subtitle: 'Chronological log of recently scrobbled tracks',
+        keywords: 'history scrobbles played recent timeline log',
+        onTap: () => _runAndClose(() => unawaited(router.push('/history'))),
+      ),
+      _PaletteAction(
+        icon: LucideIcons.activity,
+        title: 'Live Server Activity',
+        subtitle: 'See what listeners are currently playing on the server',
+        keywords: 'live activity now playing listeners server stream',
+        onTap: () => _runAndClose(() => unawaited(router.push('/activity'))),
+      ),
+      _PaletteAction(
+        icon: LucideIcons.bookmark,
+        title: 'Bookmarks',
+        subtitle: 'Resume tracks from saved playback positions',
+        keywords: 'bookmarks saved positions resume timestamps',
+        onTap: () => _runAndClose(() => unawaited(router.push('/bookmarks'))),
+      ),
+      if (srv != null &&
+          pb.currentTrack != null &&
+          !pb.currentTrack!.id.startsWith('radio:'))
+        _PaletteAction(
+          icon: LucideIcons.bookmarkPlus,
+          title: 'Save Bookmark…',
+          subtitle: 'Bookmark the current position in "${pb.currentTrack!.title}"',
+          keywords: 'save bookmark position timestamp note',
+          onTap: () => _runAndClose(() {
+            final navCtx = rootNavigatorKey.currentContext;
+            final current = ref.read(playbackProvider);
+            final activeTrack = current.currentTrack;
+            if (navCtx != null && navCtx.mounted && activeTrack != null) {
+              unawaited(
+                showSaveBookmarkDialog(
+                  navCtx,
+                  ref,
+                  track: activeTrack,
+                  position: current.position,
+                ),
+              );
+            }
+          }),
+        ),
+      _PaletteAction(
+        icon: LucideIcons.radio,
+        title: 'Internet Radio',
+        subtitle: 'Stream live internet radio stations from your server',
+        keywords: 'radio stations live streams broadcast',
+        onTap: () => _runAndClose(() => unawaited(router.push('/radio'))),
+      ),
+      _PaletteAction(
+        icon: LucideIcons.podcast,
+        title: 'Podcasts',
+        subtitle: 'Browse subscribed podcast channels and episodes',
+        keywords: 'podcasts episodes rss channels feeds',
+        onTap: () => _runAndClose(() => unawaited(router.push('/podcasts'))),
       ),
       if (srv?.isOnzoku == true)
         _PaletteAction(
@@ -1552,17 +1663,18 @@ class _ShortcutRowData {
 }
 
 /// Modal overlay listing all Kikite desktop keyboard shortcuts (`?`).
-class KeyboardShortcutsDialog extends StatefulWidget {
+class KeyboardShortcutsDialog extends ConsumerStatefulWidget {
   const KeyboardShortcutsDialog({super.key, required this.onClose});
 
   final VoidCallback onClose;
 
   @override
-  State<KeyboardShortcutsDialog> createState() =>
+  ConsumerState<KeyboardShortcutsDialog> createState() =>
       _KeyboardShortcutsDialogState();
 }
 
-class _KeyboardShortcutsDialogState extends State<KeyboardShortcutsDialog> {
+class _KeyboardShortcutsDialogState
+    extends ConsumerState<KeyboardShortcutsDialog> {
   final FocusNode _focusNode = FocusNode();
 
   @override
@@ -1588,26 +1700,61 @@ class _KeyboardShortcutsDialogState extends State<KeyboardShortcutsDialog> {
   @override
   Widget build(BuildContext context) {
     final c = context.colors;
-    final cmdKey = defaultTargetPlatform == TargetPlatform.macOS
-        ? '⌘K'
-        : 'Ctrl + K';
+    final bindings = ref.watch(
+      settingsProvider.select((s) => s.shortcutBindings),
+    );
+    String label(ShortcutAction a) => bindings.comboFor(a).displayLabel;
 
-    final playbackShortcuts = const <_ShortcutRowData>[
-      _ShortcutRowData('Space / K', 'Play / Pause'),
-      _ShortcutRowData('← / →', 'Seek -5s / +5s'),
-      _ShortcutRowData('J / L', 'Seek -10s / +10s'),
-      _ShortcutRowData('Shift + ← / →', 'Previous / Next track'),
-      _ShortcutRowData('↑ / ↓', 'Volume +5% / -5%'),
-      _ShortcutRowData('M', 'Mute / Unmute'),
-      _ShortcutRowData('S', 'Toggle shuffle'),
-      _ShortcutRowData('R', 'Cycle repeat mode'),
+    final playbackShortcuts = <_ShortcutRowData>[
+      _ShortcutRowData(label(ShortcutAction.playPause), 'Play / Pause'),
+      _ShortcutRowData(
+        '${label(ShortcutAction.seekBackward)} / ${label(ShortcutAction.seekForward)}',
+        'Seek -5s / +5s',
+      ),
+      _ShortcutRowData(
+        '${label(ShortcutAction.seekBackwardLong)} / ${label(ShortcutAction.seekForwardLong)}',
+        'Seek -10s / +10s',
+      ),
+      _ShortcutRowData(
+        '${label(ShortcutAction.previousTrack)} / ${label(ShortcutAction.nextTrack)}',
+        'Previous / Next track',
+      ),
+      _ShortcutRowData(
+        '${label(ShortcutAction.volumeUp)} / ${label(ShortcutAction.volumeDown)}',
+        'Volume +5% / -5%',
+      ),
+      _ShortcutRowData(label(ShortcutAction.toggleMute), 'Mute / Unmute'),
+      _ShortcutRowData(label(ShortcutAction.toggleShuffle), 'Toggle shuffle'),
+      _ShortcutRowData(label(ShortcutAction.cycleRepeat), 'Cycle repeat mode'),
+      _ShortcutRowData(
+        label(ShortcutAction.toggleStar),
+        'Star / Favorite current track',
+      ),
+      _ShortcutRowData(label(ShortcutAction.toggleLyrics), 'Toggle lyrics'),
+      _ShortcutRowData(
+        label(ShortcutAction.openTrackInfo),
+        'Track info & credits',
+      ),
     ];
 
     final navigationShortcuts = <_ShortcutRowData>[
-      _ShortcutRowData(cmdKey, 'Open Command Palette'),
+      _ShortcutRowData(
+        label(ShortcutAction.commandPalette),
+        'Open Command Palette',
+      ),
+      _ShortcutRowData(
+        label(ShortcutAction.focusSearch),
+        'Focus search / filter',
+      ),
       const _ShortcutRowData('/', 'Go to Search'),
-      const _ShortcutRowData('Q', 'Toggle Queue & Lyrics panel'),
-      const _ShortcutRowData('F', 'Toggle Expanded / Fullscreen player'),
+      _ShortcutRowData(
+        label(ShortcutAction.toggleQueue),
+        'Toggle Queue & Lyrics panel',
+      ),
+      _ShortcutRowData(
+        label(ShortcutAction.toggleExpandedPlayer),
+        'Toggle Expanded / Fullscreen player',
+      ),
       const _ShortcutRowData('Alt + ← / →', 'Navigate back / forward'),
       const _ShortcutRowData('Esc', 'Close overlay / collapse player'),
       const _ShortcutRowData('?', 'Show keyboard shortcuts'),
@@ -1649,6 +1796,21 @@ class _KeyboardShortcutsDialogState extends State<KeyboardShortcutsDialog> {
                             ),
                           ),
                         ),
+                        TextButton.icon(
+                          onPressed: () {
+                            widget.onClose();
+                            final navCtx = rootNavigatorKey.currentContext;
+                            if (navCtx != null && navCtx.mounted) {
+                              unawaited(
+                                desktop_shortcuts_settings
+                                    .showKeyboardShortcutsDialog(navCtx),
+                              );
+                            }
+                          },
+                          icon: const Icon(LucideIcons.slidersHorizontal, size: 14),
+                          label: const Text('Customize'),
+                        ),
+                        const SizedBox(width: 6),
                         _KeycapBadge(
                           label: 'ESC',
                           tooltip: 'Close (Esc)',

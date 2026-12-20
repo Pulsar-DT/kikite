@@ -10,7 +10,27 @@ import '../../app/providers.dart';
 import '../../app/router.dart';
 import '../../app/shell.dart';
 import '../../features/player/player_widgets.dart';
+import '../../features/player/track_info_sheet.dart';
+import '../../shared/widgets/star_rating.dart';
+import '../audio/playback_controller.dart';
 import '../theme/tokens.dart';
+import 'shortcut_bindings.dart';
+
+export 'shortcut_bindings.dart';
+
+class _SearchFocusRequestNotifier extends Notifier<int> {
+  @override
+  int build() => 0;
+
+  void requestFocus() => state = state + 1;
+}
+
+/// Bumped whenever the user presses the global "Focus search / filter"
+/// shortcut (`Ctrl/Cmd+F`) so active search/filter inputs can grab focus.
+final searchFocusRequestProvider =
+    NotifierProvider<_SearchFocusRequestNotifier, int>(
+      _SearchFocusRequestNotifier.new,
+    );
 
 /// Descriptor shown in Settings -> Desktop -> Keyboard Shortcuts.
 @immutable
@@ -21,7 +41,7 @@ class DesktopShortcutDescriptor {
   final String action;
 }
 
-/// Complete list of global desktop shortcuts.
+/// Complete list of default global desktop shortcuts.
 const List<DesktopShortcutDescriptor> desktopShortcutReference = [
   DesktopShortcutDescriptor('Space / K', 'Play / Pause'),
   DesktopShortcutDescriptor('Left / Right', 'Seek -5s / +5s'),
@@ -31,8 +51,12 @@ const List<DesktopShortcutDescriptor> desktopShortcutReference = [
   DesktopShortcutDescriptor('M', 'Mute / Unmute'),
   DesktopShortcutDescriptor('S', 'Toggle shuffle'),
   DesktopShortcutDescriptor('R', 'Cycle repeat mode'),
+  DesktopShortcutDescriptor('H', 'Star / Favorite current track'),
+  DesktopShortcutDescriptor('Y', 'Toggle lyrics'),
+  DesktopShortcutDescriptor('I', 'Track info & credits'),
   DesktopShortcutDescriptor('Q', 'Toggle queue panel'),
   DesktopShortcutDescriptor('F', 'Toggle expanded / fullscreen player'),
+  DesktopShortcutDescriptor('Ctrl/Cmd + F', 'Focus search / filter'),
   DesktopShortcutDescriptor('Ctrl/Cmd + K or /', 'Command Center / Search'),
   DesktopShortcutDescriptor('Alt + Left / Right', 'Navigate back / forward'),
   DesktopShortcutDescriptor('Esc', 'Step back player view'),
@@ -132,12 +156,31 @@ KeyEventResult handleDesktopKeyEvent({
   final ctrlOrMeta = hw.isControlPressed || hw.isMetaPressed;
   final alt = hw.isAltPressed;
   final shift = hw.isShiftPressed;
+  final bindings = ref.read(settingsProvider).shortcutBindings;
+  final matchedAction = bindings.matchKey(
+    key: key,
+    ctrlOrMeta: ctrlOrMeta,
+    shift: shift,
+    alt: alt,
+  );
 
-  if (!isRepeat &&
-      ctrlOrMeta &&
-      !alt &&
-      !shift &&
-      key == LogicalKeyboardKey.keyK) {
+  void focusSearchOrNavigate() {
+    if (ref.read(playerSurfaceProvider) != PlayerSurfaceMode.mini) {
+      ref.read(playerSurfaceProvider.notifier).collapseToMini();
+    }
+    final router = ref.read(routerProvider);
+    final loc = router.state.uri.path;
+    if (loc == '/search' || loc == '/downloads') {
+      ref.read(searchFocusRequestProvider.notifier).requestFocus();
+    } else {
+      router.go('/search');
+      ref.read(searchFocusRequestProvider.notifier).requestFocus();
+    }
+  }
+
+  // Modifier-chord actions like Ctrl/Cmd+K and Ctrl/Cmd+F work even when a
+  // text input currently has focus.
+  if (!isRepeat && matchedAction == ShortcutAction.commandPalette) {
     if (ref.read(playerSurfaceProvider) != PlayerSurfaceMode.mini) {
       ref.read(playerSurfaceProvider.notifier).collapseToMini();
     }
@@ -152,6 +195,13 @@ KeyEventResult handleDesktopKeyEvent({
       }
     }
     ref.read(routerProvider).go('/search');
+    return KeyEventResult.handled;
+  }
+
+  if (!isRepeat &&
+      matchedAction == ShortcutAction.focusSearch &&
+      (ctrlOrMeta || alt || !isTextInputFocused())) {
+    focusSearchOrNavigate();
     return KeyEventResult.handled;
   }
 
@@ -181,10 +231,6 @@ KeyEventResult handleDesktopKeyEvent({
     if (onNavigateForward != null && onNavigateForward()) {
       return KeyEventResult.handled;
     }
-    return KeyEventResult.ignored;
-  }
-
-  if (ctrlOrMeta || alt) {
     return KeyEventResult.ignored;
   }
 
@@ -220,112 +266,190 @@ KeyEventResult handleDesktopKeyEvent({
     unawaited(ref.read(settingsProvider.notifier).setVolume(target));
   }
 
-  if (key == LogicalKeyboardKey.arrowLeft && shift) {
-    if (isRepeat || !hasTrack) return KeyEventResult.handled;
-    unawaited(ref.read(playbackControllerProvider).previous());
-    return KeyEventResult.handled;
+  void toggleLyricsPanel() {
+    final width = MediaQuery.sizeOf(context).width;
+    final settings = ref.read(settingsProvider);
+    final surface = ref.read(playerSurfaceProvider);
+    if (surface != PlayerSurfaceMode.mini) {
+      final isLyrics = settings.expandedDefaultPanelTab == 'lyrics';
+      final showSide = settings.expandedShowSidePanel;
+      if (showSide && isLyrics) {
+        unawaited(
+          ref.read(settingsProvider.notifier).setExpandedShowSidePanel(false),
+        );
+      } else {
+        unawaited(
+          ref
+              .read(settingsProvider.notifier)
+              .setExpandedDefaultPanelTab('lyrics'),
+        );
+        if (!showSide) {
+          unawaited(
+            ref.read(settingsProvider.notifier).setExpandedShowSidePanel(true),
+          );
+        }
+      }
+      return;
+    }
+    if (AppLayoutClass.fromWidth(width).isDesktopShell) {
+      final rightOpen = settings.rightPanelOpen;
+      final rightTab = ref.read(desktopRightPanelTabProvider);
+      if (rightOpen && rightTab == DesktopRightPanelTab.lyrics) {
+        unawaited(
+          ref.read(settingsProvider.notifier).setRightPanelOpen(false),
+        );
+      } else {
+        ref
+            .read(desktopRightPanelTabProvider.notifier)
+            .select(DesktopRightPanelTab.lyrics);
+        unawaited(
+          ref.read(settingsProvider.notifier).setRightPanelOpen(true),
+        );
+      }
+      return;
+    }
+    if (hasTrack) {
+      unawaited(
+        ref
+            .read(settingsProvider.notifier)
+            .setExpandedDefaultPanelTab('lyrics'),
+      );
+      unawaited(
+        ref.read(settingsProvider.notifier).setExpandedShowSidePanel(true),
+      );
+      ref.read(playerSurfaceProvider.notifier).openExpanded();
+    }
   }
-  if (key == LogicalKeyboardKey.arrowRight && shift) {
-    if (isRepeat || !hasTrack) return KeyEventResult.handled;
-    unawaited(ref.read(playbackControllerProvider).next());
-    return KeyEventResult.handled;
-  }
-  if (shift) return KeyEventResult.ignored;
 
   final isArrowKey =
       key == LogicalKeyboardKey.arrowLeft ||
       key == LogicalKeyboardKey.arrowRight ||
       key == LogicalKeyboardKey.arrowUp ||
       key == LogicalKeyboardKey.arrowDown;
-  if (isArrowKey && _isInteractiveControlFocused()) {
+  if (!shift && !ctrlOrMeta && !alt && isArrowKey && _isInteractiveControlFocused()) {
     return KeyEventResult.ignored;
   }
 
-  if (key == LogicalKeyboardKey.arrowLeft) {
-    seekBy(const Duration(seconds: -5));
-    return KeyEventResult.handled;
-  }
-  if (key == LogicalKeyboardKey.arrowRight) {
-    seekBy(const Duration(seconds: 5));
-    return KeyEventResult.handled;
-  }
-  if (key == LogicalKeyboardKey.keyJ) {
-    seekBy(const Duration(seconds: -10));
-    return KeyEventResult.handled;
-  }
-  if (key == LogicalKeyboardKey.keyL) {
-    seekBy(const Duration(seconds: 10));
-    return KeyEventResult.handled;
-  }
-  if (key == LogicalKeyboardKey.arrowUp) {
-    adjustVolume(0.05);
-    return KeyEventResult.handled;
-  }
-  if (key == LogicalKeyboardKey.arrowDown) {
-    adjustVolume(-0.05);
-    return KeyEventResult.handled;
+  if (matchedAction != null) {
+    switch (matchedAction) {
+      case ShortcutAction.seekBackward:
+        seekBy(const Duration(seconds: -5));
+        return KeyEventResult.handled;
+      case ShortcutAction.seekForward:
+        seekBy(const Duration(seconds: 5));
+        return KeyEventResult.handled;
+      case ShortcutAction.seekBackwardLong:
+        seekBy(const Duration(seconds: -10));
+        return KeyEventResult.handled;
+      case ShortcutAction.seekForwardLong:
+        seekBy(const Duration(seconds: 10));
+        return KeyEventResult.handled;
+      case ShortcutAction.volumeUp:
+        adjustVolume(0.05);
+        return KeyEventResult.handled;
+      case ShortcutAction.volumeDown:
+        adjustVolume(-0.05);
+        return KeyEventResult.handled;
+      case ShortcutAction.previousTrack:
+        if (isRepeat || !hasTrack) return KeyEventResult.handled;
+        unawaited(ref.read(playbackControllerProvider).previous());
+        return KeyEventResult.handled;
+      case ShortcutAction.nextTrack:
+        if (isRepeat || !hasTrack) return KeyEventResult.handled;
+        unawaited(ref.read(playbackControllerProvider).next());
+        return KeyEventResult.handled;
+      case ShortcutAction.playPause:
+        if (isRepeat) return KeyEventResult.ignored;
+        if (key == LogicalKeyboardKey.space && _isInteractiveControlFocused()) {
+          return KeyEventResult.ignored;
+        }
+        if (!hasTrack) return KeyEventResult.ignored;
+        unawaited(ref.read(playbackControllerProvider).togglePlayPause());
+        return KeyEventResult.handled;
+      case ShortcutAction.toggleExpandedPlayer:
+        if (isRepeat) return KeyEventResult.ignored;
+        final width = MediaQuery.sizeOf(context).width;
+        if (width < AppLayoutClass.compactMax) return KeyEventResult.ignored;
+        ref
+            .read(playerSurfaceProvider.notifier)
+            .cycleDesktopMode(hasTrack: hasTrack);
+        return KeyEventResult.handled;
+      case ShortcutAction.toggleMute:
+        if (isRepeat) return KeyEventResult.ignored;
+        toggleMute();
+        return KeyEventResult.handled;
+      case ShortcutAction.toggleShuffle:
+        if (isRepeat || !hasTrack) return KeyEventResult.ignored;
+        unawaited(ref.read(playbackControllerProvider).toggleShuffle());
+        return KeyEventResult.handled;
+      case ShortcutAction.cycleRepeat:
+        if (isRepeat || !hasTrack) return KeyEventResult.ignored;
+        unawaited(ref.read(playbackControllerProvider).cycleRepeatMode());
+        return KeyEventResult.handled;
+      case ShortcutAction.toggleStar:
+        if (isRepeat || !hasTrack) return KeyEventResult.ignored;
+        final track = ref.read(playbackProvider).currentTrack;
+        if (track == null ||
+            track.id.startsWith('radio:') ||
+            PlaybackController.isLocalFileTrackId(track.id)) {
+          return KeyEventResult.ignored;
+        }
+        final navCtx = rootNavigatorKey.currentContext ?? context;
+        if (navCtx.mounted) {
+          unawaited(toggleTrackStar(navCtx, ref, track));
+        }
+        return KeyEventResult.handled;
+      case ShortcutAction.toggleLyrics:
+        if (isRepeat) return KeyEventResult.ignored;
+        toggleLyricsPanel();
+        return KeyEventResult.handled;
+      case ShortcutAction.openTrackInfo:
+        if (isRepeat || !hasTrack) return KeyEventResult.ignored;
+        final track = ref.read(playbackProvider).currentTrack;
+        final navCtx = rootNavigatorKey.currentContext ?? context;
+        if (track != null && navCtx.mounted) {
+          unawaited(showTrackInfoSheet(navCtx, ref, track));
+          return KeyEventResult.handled;
+        }
+        return KeyEventResult.ignored;
+      case ShortcutAction.toggleQueue:
+        if (isRepeat) return KeyEventResult.ignored;
+        final width = MediaQuery.sizeOf(context).width;
+        if (width < AppLayoutClass.compactMax) return KeyEventResult.ignored;
+        final surface = ref.read(playerSurfaceProvider);
+        if (surface == PlayerSurfaceMode.mini) {
+          if (AppLayoutClass.fromWidth(width).isDesktopShell) {
+            final open = ref.read(settingsProvider).rightPanelOpen;
+            unawaited(
+              ref.read(settingsProvider.notifier).setRightPanelOpen(!open),
+            );
+            return KeyEventResult.handled;
+          }
+          final navCtx = rootNavigatorKey.currentContext;
+          if (navCtx != null && navCtx.mounted) {
+            unawaited(showDesktopQueuePopover(navCtx));
+            return KeyEventResult.handled;
+          }
+        }
+        return KeyEventResult.ignored;
+      case ShortcutAction.focusSearch:
+      case ShortcutAction.commandPalette:
+        return KeyEventResult.ignored;
+    }
   }
 
-  if (isRepeat) return KeyEventResult.ignored;
-
-  if (key == LogicalKeyboardKey.space) {
-    if (_isInteractiveControlFocused()) return KeyEventResult.ignored;
-    if (!hasTrack) return KeyEventResult.ignored;
-    unawaited(ref.read(playbackControllerProvider).togglePlayPause());
-    return KeyEventResult.handled;
+  if (ctrlOrMeta || alt || shift || isRepeat) {
+    return KeyEventResult.ignored;
   }
+
+  // Secondary built-in aliases when not overridden by a custom binding:
   if (key == LogicalKeyboardKey.keyK) {
     if (!hasTrack) return KeyEventResult.ignored;
     unawaited(ref.read(playbackControllerProvider).togglePlayPause());
     return KeyEventResult.handled;
   }
-  if (key == LogicalKeyboardKey.keyF) {
-    final width = MediaQuery.sizeOf(context).width;
-    if (width < AppLayoutClass.compactMax) return KeyEventResult.ignored;
-    ref
-        .read(playerSurfaceProvider.notifier)
-        .cycleDesktopMode(hasTrack: hasTrack);
-    return KeyEventResult.handled;
-  }
-  if (key == LogicalKeyboardKey.keyM) {
-    toggleMute();
-    return KeyEventResult.handled;
-  }
-  if (key == LogicalKeyboardKey.keyS) {
-    if (!hasTrack) return KeyEventResult.ignored;
-    unawaited(ref.read(playbackControllerProvider).toggleShuffle());
-    return KeyEventResult.handled;
-  }
-  if (key == LogicalKeyboardKey.keyR) {
-    if (!hasTrack) return KeyEventResult.ignored;
-    unawaited(ref.read(playbackControllerProvider).cycleRepeatMode());
-    return KeyEventResult.handled;
-  }
-  if (key == LogicalKeyboardKey.keyQ) {
-    final width = MediaQuery.sizeOf(context).width;
-    if (width < AppLayoutClass.compactMax) return KeyEventResult.ignored;
-    final surface = ref.read(playerSurfaceProvider);
-    if (surface == PlayerSurfaceMode.mini) {
-      if (AppLayoutClass.fromWidth(width).isDesktopShell) {
-        final open = ref.read(settingsProvider).rightPanelOpen;
-        unawaited(
-          ref.read(settingsProvider.notifier).setRightPanelOpen(!open),
-        );
-        return KeyEventResult.handled;
-      }
-      final navCtx = rootNavigatorKey.currentContext;
-      if (navCtx != null && navCtx.mounted) {
-        unawaited(showDesktopQueuePopover(navCtx));
-        return KeyEventResult.handled;
-      }
-    }
-    return KeyEventResult.ignored;
-  }
   if (key == LogicalKeyboardKey.slash) {
-    if (ref.read(playerSurfaceProvider) != PlayerSurfaceMode.mini) {
-      ref.read(playerSurfaceProvider.notifier).collapseToMini();
-    }
-    ref.read(routerProvider).go('/search');
+    focusSearchOrNavigate();
     return KeyEventResult.handled;
   }
   if (key == LogicalKeyboardKey.escape) {

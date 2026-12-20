@@ -33,6 +33,9 @@ class _WebNoopAudioStreamCache implements AudioStreamCache {
   }
 
   @override
+  void setProtectedKeys(Set<String> keys) {}
+
+  @override
   Future<void> warmUp() async {}
 
   @override

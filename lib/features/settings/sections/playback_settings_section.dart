@@ -1,6 +1,5 @@
 import 'dart:async';
 import 'dart:io';
-import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -9,7 +8,6 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../../app/providers.dart';
 import '../../../core/api/subsonic_models.dart';
-import '../../../core/audio/equalizer.dart';
 import '../../../core/audio/playback_controller.dart';
 import '../../../core/audio/playback_quality.dart';
 import '../../../core/audio/player_service.dart';
@@ -18,6 +16,7 @@ import '../../../core/mobile/battery_optimization_service.dart';
 import '../../../core/sessions/shared_session_controller.dart';
 import '../../../core/theme/tokens.dart';
 import '../../../core/theme/widgets.dart';
+import '../../player/equalizer_sheet.dart';
 import '../../shares/shares_sheet.dart';
 import '../settings_widgets.dart';
 
@@ -316,20 +315,58 @@ class PlaybackSettingsSection extends ConsumerWidget {
             ],
           ),
         ),
-        if (isDesktopOS) ...[
+        if (isDesktopOS)
           _AudioOutputDeviceTile(
             selectedDeviceId: settings.audioDeviceId,
             onSelected: (id) => unawaited(
               ref.read(settingsProvider.notifier).setAudioDeviceId(id),
             ),
           ),
-          _DesktopEqualizerPanel(
+        Padding(
+          padding: const EdgeInsets.symmetric(vertical: AppTokens.spaceSm),
+          child: EqualizerEditorPanel(
             config: settings.equalizerConfig,
+            customPresets: settings.customEqualizerPresets,
             onChanged: (cfg) => unawaited(
               ref.read(settingsProvider.notifier).setEqualizerConfig(cfg),
             ),
+            onSaveCustomPreset: (name) => unawaited(
+              ref.read(settingsProvider.notifier).saveCustomEqualizerPreset(
+                name,
+                bandGainsDb: settings.equalizerConfig.bandGainsDb,
+                preampDb: settings.equalizerConfig.preampDb,
+              ),
+            ),
+            onDeleteCustomPreset: (name) => unawaited(
+              ref.read(settingsProvider.notifier).deleteCustomEqualizerPreset(
+                name,
+              ),
+            ),
+            horizontalPadding: hPad,
           ),
-        ],
+        ),
+        Padding(
+          padding: const EdgeInsets.symmetric(vertical: AppTokens.spaceSm),
+          child: AudioDspControlsPanel(
+            dspConfig: settings.audioDspConfig,
+            onExclusiveModeChanged: (v) => unawaited(
+              ref.read(settingsProvider.notifier).setAudioExclusiveMode(v),
+            ),
+            onSkipSilenceChanged: (v) => unawaited(
+              ref.read(settingsProvider.notifier).setSkipSilence(v),
+            ),
+            onMonoDownmixChanged: (v) => unawaited(
+              ref.read(settingsProvider.notifier).setMonoDownmix(v),
+            ),
+            onStereoBalanceChanged: (v) => unawaited(
+              ref.read(settingsProvider.notifier).setStereoBalance(v),
+            ),
+            onPitchSemitonesChanged: (v) => unawaited(
+              ref.read(settingsProvider.notifier).setPitchSemitones(v),
+            ),
+            horizontalPadding: hPad,
+          ),
+        ),
         SettingsToggleRow(
           icon: LucideIcons.listPlus,
           title: 'Auto-extend queue',
@@ -603,198 +640,6 @@ class _AudioOutputDeviceTile extends ConsumerWidget {
         );
       },
     );
-  }
-}
-
-class _DesktopEqualizerPanel extends StatelessWidget {
-  const _DesktopEqualizerPanel({
-    required this.config,
-    required this.onChanged,
-  });
-
-  final EqualizerConfig config;
-  final ValueChanged<EqualizerConfig> onChanged;
-
-  @override
-  Widget build(BuildContext context) {
-    final c = context.colors;
-    final hPad = SettingsLayoutScope.rowHorizontalPadding(context);
-    final presetOptions = <String>[
-      ...EqualizerPresets.names,
-      EqualizerPresets.custom,
-    ];
-    final currentPreset = presetOptions.contains(config.presetName)
-        ? config.presetName
-        : EqualizerPresets.custom;
-
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        SettingsToggleRow(
-          icon: LucideIcons.slidersVertical,
-          iconColor: config.enabled ? c.accent : c.dim,
-          title: '10-band equalizer',
-          subtitle: config.enabled
-              ? 'Active · $currentPreset'
-              : 'Off · Adjust frequency bands for desktop playback',
-          value: config.enabled,
-          onChanged: (enabled) => onChanged(config.copyWith(enabled: enabled)),
-        ),
-        Padding(
-          padding: EdgeInsets.fromLTRB(hPad, 0, hPad, AppTokens.spaceMd),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Row(
-                children: [
-                  Expanded(
-                    child: DropdownButtonFormField<String>(
-                      key: ValueKey('eq-preset-$currentPreset'),
-                      initialValue: currentPreset,
-                      decoration: const InputDecoration(
-                        labelText: 'Preset',
-                        isDense: true,
-                        contentPadding: EdgeInsets.symmetric(
-                          horizontal: 12,
-                          vertical: 10,
-                        ),
-                      ),
-                      items: [
-                        for (final name in presetOptions)
-                          DropdownMenuItem<String>(
-                            value: name,
-                            child: Text(name),
-                          ),
-                      ],
-                      onChanged: (preset) {
-                        if (preset == null) return;
-                        if (preset == EqualizerPresets.custom) {
-                          onChanged(
-                            config.copyWith(presetName: EqualizerPresets.custom),
-                          );
-                        } else {
-                          onChanged(
-                            EqualizerConfig.fromPreset(
-                              preset,
-                              enabled: config.enabled,
-                            ),
-                          );
-                        }
-                      },
-                    ),
-                  ),
-                  const SizedBox(width: AppTokens.spaceSm),
-                  OutlinedButton.icon(
-                    onPressed: () =>
-                        onChanged(EqualizerConfig.flat(enabled: config.enabled)),
-                    icon: const Icon(LucideIcons.rotateCcw, size: 14),
-                    label: const Text('Reset'),
-                  ),
-                ],
-              ),
-              const SizedBox(height: AppTokens.spaceMd),
-              Opacity(
-                opacity: config.enabled ? 1.0 : 0.45,
-                child: SizedBox(
-                  height: 152,
-                  child: LayoutBuilder(
-                    builder: (context, constraints) => SingleChildScrollView(
-                      scrollDirection: Axis.horizontal,
-                      child: SizedBox(
-                        width: math.max(constraints.maxWidth, 440),
-                        height: 152,
-                        child: Row(
-                          crossAxisAlignment: CrossAxisAlignment.stretch,
-                          children: [
-                            for (var i = 0; i < kEqualizerBandCount; i++)
-                              Expanded(
-                                child: Column(
-                                  children: [
-                                    Text(
-                                      _formatGainDb(config.bandGainsDb[i]),
-                                      maxLines: 1,
-                                      softWrap: false,
-                                      style: TextStyle(
-                                        color:
-                                            config.bandGainsDb[i].abs() >= 0.05
-                                            ? c.accent
-                                            : c.dim,
-                                        fontSize: 10,
-                                        fontWeight: FontWeight.w600,
-                                        fontFeatures: const [
-                                          FontFeature.tabularFigures(),
-                                        ],
-                                      ),
-                                    ),
-                                    Expanded(
-                                      child: RotatedBox(
-                                        quarterTurns: 3,
-                                        child: SliderTheme(
-                                          data: SliderTheme.of(context)
-                                              .copyWith(
-                                                trackHeight: 3,
-                                                thumbShape:
-                                                    const RoundSliderThumbShape(
-                                                      enabledThumbRadius: 6,
-                                                    ),
-                                                overlayShape:
-                                                    const RoundSliderOverlayShape(
-                                                      overlayRadius: 12,
-                                                    ),
-                                              ),
-                                          child: Slider(
-                                            value: config.bandGainsDb[i].clamp(
-                                              kEqualizerMinGainDb,
-                                              kEqualizerMaxGainDb,
-                                            ),
-                                            min: kEqualizerMinGainDb,
-                                            max: kEqualizerMaxGainDb,
-                                            divisions: 48,
-                                            onChanged: config.enabled
-                                                ? (v) => onChanged(
-                                                    config.withBandGain(i, v),
-                                                  )
-                                                : null,
-                                          ),
-                                        ),
-                                      ),
-                                    ),
-                                    Text(
-                                      kEqualizerBandLabels[i],
-                                      maxLines: 1,
-                                      softWrap: false,
-                                      style: TextStyle(
-                                        color: c.dim,
-                                        fontSize: 10.5,
-                                        fontFeatures: const [
-                                          FontFeature.tabularFigures(),
-                                        ],
-                                      ),
-                                    ),
-                                  ],
-                                ),
-                              ),
-                          ],
-                        ),
-                      ),
-                    ),
-                  ),
-                ),
-              ),
-            ],
-          ),
-        ),
-      ],
-    );
-  }
-
-  static String _formatGainDb(double db) {
-    if (db.abs() < 0.05) return '0';
-    final rounded = (db * 2).round() / 2;
-    final text = rounded == rounded.roundToDouble()
-        ? rounded.round().toString()
-        : rounded.toStringAsFixed(1);
-    return rounded > 0 ? '+$text' : text;
   }
 }
 

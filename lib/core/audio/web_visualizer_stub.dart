@@ -1,3 +1,5 @@
+import 'equalizer.dart';
+
 /// Non-web stub for [WebAudioVisualizer].
 class WebAudioVisualizer {
   WebAudioVisualizer({
@@ -8,6 +10,7 @@ class WebAudioVisualizer {
 
   bool get isAttached => false;
   bool get isAvailable => false;
+  bool get isDspAttached => false;
 
   bool canAttachForCurrentOrigin() => false;
 
@@ -18,6 +21,12 @@ class WebAudioVisualizer {
   void setEnabled(bool enabled, {required bool playing}) {}
 
   void setPlaying(bool playing) {}
+
+  void setEqualizer(EqualizerConfig config) {}
+
+  void setDspConfig(AudioDspConfig config) {}
+
+  void setReplayGainBoostDb(double boostDb) {}
 
   void dispose() {}
 }

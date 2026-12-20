@@ -185,3 +185,37 @@ Future<bool> clearTree(String treeUri) async {
     return false;
   }
 }
+
+Future<String?> copyUriToTemp(
+  String uri, {
+  String? fileExtension,
+}) async {
+  if (uri.isEmpty || !Platform.isAndroid) return null;
+  try {
+    final res = await DownloadFolderService.channel.invokeMethod<String>(
+      'copyUriToTemp',
+      <String, Object?>{
+        'uri': uri,
+        if (fileExtension != null && fileExtension.isNotEmpty)
+          'fileExtension': fileExtension,
+      },
+    );
+    if (res == null || res.trim().isEmpty) return null;
+    return res.trim();
+  } on MissingPluginException {
+    return null;
+  } on PlatformException catch (e) {
+    _logFolderDebug('copyUriToTemp failed for $uri: ${e.code} ${e.message}');
+    return null;
+  }
+}
+
+Future<void> deleteTempFile(String path) async {
+  if (path.isEmpty) return;
+  try {
+    final file = File(path);
+    if (await file.exists()) {
+      await file.delete();
+    }
+  } catch (_) {}
+}

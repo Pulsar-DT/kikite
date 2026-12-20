@@ -217,6 +217,19 @@ class DownloadsSettingsSection extends ConsumerWidget {
               ),
             ),
             SettingsToggleRow(
+              key: const Key('settings-offline-mode-toggle'),
+              icon: LucideIcons.cloudOff,
+              title: 'Offline mode',
+              subtitle: settings.offlineMode
+                  ? 'Active — network refreshes paused; scrobbles queue offline'
+                  : 'Use local downloads & cache without background server requests',
+              subtitleColor: settings.offlineMode ? c.warn : c.dim,
+              value: settings.offlineMode,
+              onChanged: (v) => unawaited(
+                ref.read(settingsProvider.notifier).setOfflineMode(v),
+              ),
+            ),
+            SettingsToggleRow(
               icon: LucideIcons.wifi,
               title: 'Wi-Fi only downloads',
               subtitle: dl.waitingForWifi
@@ -226,6 +239,17 @@ class DownloadsSettingsSection extends ConsumerWidget {
               value: settings.wifiOnlyDownloads,
               onChanged: (v) => unawaited(
                 ref.read(settingsProvider.notifier).setWifiOnlyDownloads(v),
+              ),
+            ),
+            SettingsToggleRow(
+              key: const Key('settings-auto-sync-downloads-toggle'),
+              icon: LucideIcons.refreshCw,
+              title: 'Auto-sync downloaded collections',
+              subtitle:
+                  'Automatically fetch new tracks added to downloaded playlists and albums on Wi-Fi',
+              value: settings.autoSyncDownloads,
+              onChanged: (v) => unawaited(
+                ref.read(settingsProvider.notifier).setAutoSyncDownloads(v),
               ),
             ),
             SettingsToggleRow(

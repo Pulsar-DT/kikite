@@ -35,6 +35,28 @@ import 'modules/track_info_module.dart';
 import 'modules/volume_slider_module.dart';
 import 'modules/workspace_tile_colors.dart';
 import 'workspace_layout.dart';
+import 'workspace_tile_clipboard.dart';
+
+/// Wraps a [SingleActivator] with a live guard predicate so `CallbackShortcuts`
+/// returns `KeyEventResult.ignored` whenever the shortcut is disallowed (for
+/// example while a `TextField` has focus), preventing printable keys (`P`,
+/// `[`, `]`, `Tab`, etc.) from being swallowed during text entry.
+class _GuardedShortcutActivator extends ShortcutActivator {
+  const _GuardedShortcutActivator(this.inner, this.isAllowed);
+
+  final SingleActivator inner;
+  final bool Function() isAllowed;
+
+  @override
+  bool accepts(KeyEvent event, HardwareKeyboard state) =>
+      isAllowed() && inner.accepts(event, state);
+
+  @override
+  Iterable<LogicalKeyboardKey>? get triggers => inner.triggers;
+
+  @override
+  String debugDescribeKeys() => inner.debugDescribeKeys();
+}
 
 class _WorkspaceDraftSnapshot {
   const _WorkspaceDraftSnapshot({
@@ -139,6 +161,9 @@ class _ModularWorkspaceScreenState
   bool _isDirty = false;
 
   // Selection & inspector panel state.
+  final FocusNode _editorFocusNode = FocusNode(
+    debugLabel: 'layoutEditorCanvas',
+  );
   String? _selectedTileId;
   final ValueNotifier<WorkspaceTile?> _selectedTileNotifier =
       ValueNotifier<WorkspaceTile?>(null);
@@ -176,10 +201,18 @@ class _ModularWorkspaceScreenState
   @override
   void dispose() {
     _pointerIdleTimer?.cancel();
+    _editorFocusNode.dispose();
     _selectedTileNotifier.dispose();
     _styleNotifier.dispose();
     _bucketLayoutNotifier.dispose();
     super.dispose();
+  }
+
+  void _reclaimEditorFocus({bool forcePrimary = false}) {
+    if (!mounted || !_editMode) return;
+    if (forcePrimary || (!_isTextInputFocused() && !_editorFocusNode.hasFocus)) {
+      _editorFocusNode.requestFocus();
+    }
   }
 
   bool _pointerIdleFor(int delaySec) => _pointerIdleSec >= delaySec;
@@ -495,6 +528,291 @@ class _ModularWorkspaceScreenState
     );
   }
 
+  void _showEditorToast(BuildContext context, String message) {
+    if (!context.mounted) return;
+    final messenger = ScaffoldMessenger.maybeOf(context);
+    if (messenger == null) return;
+    messenger.clearSnackBars();
+    messenger.showSnackBar(
+      SnackBar(
+        content: Text(message),
+        duration: const Duration(milliseconds: 1600),
+      ),
+    );
+  }
+
+  void _copyTile(
+    BuildContext context,
+    WorkspaceAspectBucket bucket,
+    WorkspaceTile tile,
+  ) {
+    AppHaptics.selection();
+    final currentLayout = _draftLayoutFor(bucket);
+    WorkspaceTileClipboard.instance.copy(
+      tile,
+      sourceBucket: bucket,
+      sourcePresetId: _editingPresetId,
+      sourceGridScale: currentLayout.clampedGridScale,
+    );
+    _reclaimEditorFocus(forcePrimary: true);
+    _showEditorToast(context, 'Copied "${tile.type.label}"');
+  }
+
+  void _cutTile(
+    BuildContext context,
+    WorkspaceAspectBucket bucket,
+    WorkspaceTile tile,
+  ) {
+    final currentLayout = _draftLayoutFor(bucket);
+    WorkspaceTileClipboard.instance.copy(
+      tile,
+      sourceBucket: bucket,
+      sourcePresetId: _editingPresetId,
+      sourceGridScale: currentLayout.clampedGridScale,
+    );
+    _deleteTile(bucket, tile.id);
+    _reclaimEditorFocus(forcePrimary: true);
+    _showEditorToast(context, 'Cut "${tile.type.label}"');
+  }
+
+  void _pasteTile(BuildContext context, WorkspaceAspectBucket bucket) {
+    final inApp = WorkspaceTileClipboard.instance.entry;
+    if (inApp != null) {
+      _applyPasteTileEntry(context, bucket, inApp);
+      return;
+    }
+    unawaited(_pasteTileFromSystemClipboard(context, bucket));
+  }
+
+  Future<void> _pasteTileFromSystemClipboard(
+    BuildContext context,
+    WorkspaceAspectBucket bucket,
+  ) async {
+    final resolved = await WorkspaceTileClipboard.instance.resolveForPaste();
+    if (resolved == null || !mounted || !context.mounted) return;
+    _applyPasteTileEntry(context, bucket, resolved);
+  }
+
+  void _applyPasteTileEntry(
+    BuildContext context,
+    WorkspaceAspectBucket bucket,
+    WorkspaceTileClipboardEntry entry,
+  ) {
+    final currentLayout = _draftLayoutFor(bucket);
+    final result = pasteWorkspaceTileIntoLayout(
+      entry: entry,
+      targetLayout: currentLayout,
+      targetBucket: bucket,
+      targetPresetId: _editingPresetId,
+    );
+    if (result == null) {
+      _showEditorToast(context, 'No room to paste tile on this grid.');
+      return;
+    }
+    AppHaptics.light();
+    _commitDraftTiles(
+      bucket,
+      result.tiles,
+      selectTileId: result.pastedTileId,
+    );
+    _reclaimEditorFocus(forcePrimary: true);
+    _showEditorToast(context, 'Pasted "${entry.tile.type.label}"');
+  }
+
+  void _pasteStyleOntoTile(
+    BuildContext context,
+    WorkspaceAspectBucket bucket,
+    WorkspaceTile targetTile,
+  ) {
+    final inApp = WorkspaceTileClipboard.instance.entry;
+    if (inApp != null) {
+      _applyPasteStyleEntry(context, bucket, targetTile, inApp);
+      return;
+    }
+    unawaited(_pasteStyleFromSystemClipboard(context, bucket, targetTile));
+  }
+
+  Future<void> _pasteStyleFromSystemClipboard(
+    BuildContext context,
+    WorkspaceAspectBucket bucket,
+    WorkspaceTile targetTile,
+  ) async {
+    final resolved = await WorkspaceTileClipboard.instance.resolveForPaste();
+    if (resolved == null || !mounted || !context.mounted) return;
+    _applyPasteStyleEntry(context, bucket, targetTile, resolved);
+  }
+
+  void _applyPasteStyleEntry(
+    BuildContext context,
+    WorkspaceAspectBucket bucket,
+    WorkspaceTile targetTile,
+    WorkspaceTileClipboardEntry entry,
+  ) {
+    AppHaptics.selection();
+    final mergedConfig = mergePastedStyleConfig(targetTile, entry.tile);
+    _updateTileConfig(bucket, targetTile.id, mergedConfig);
+    _reclaimEditorFocus(forcePrimary: true);
+    _showEditorToast(
+      context,
+      'Pasted style onto "${targetTile.type.label}"',
+    );
+  }
+
+  void _cycleTileSelection(
+    WorkspaceAspectBucket bucket, {
+    required bool reverse,
+  }) {
+    final tiles = _draftLayoutFor(bucket).tiles;
+    if (tiles.isEmpty) return;
+    AppHaptics.selection();
+    final String nextId;
+    if (_selectedTileId == null) {
+      nextId = reverse ? tiles.last.id : tiles.first.id;
+    } else {
+      final idx = tiles.indexWhere((t) => t.id == _selectedTileId);
+      if (idx < 0) {
+        nextId = reverse ? tiles.last.id : tiles.first.id;
+      } else {
+        final nextIdx = reverse
+            ? (idx - 1 + tiles.length) % tiles.length
+            : (idx + 1) % tiles.length;
+        nextId = tiles[nextIdx].id;
+      }
+    }
+    _selectTile(bucket, nextId);
+    _reclaimEditorFocus(forcePrimary: true);
+  }
+
+  void _toggleLivePreview() {
+    AppHaptics.selection();
+    setState(() {
+      _livePreview = !_livePreview;
+      _clearInteraction();
+    });
+    _reclaimEditorFocus(forcePrimary: true);
+  }
+
+  Future<void> _showKeyboardShortcutsDialog(BuildContext context) async {
+    await showDialog<void>(
+      context: context,
+      builder: (ctx) {
+        final c = ctx.colors;
+        Widget section(String title, List<(String, String)> rows) {
+          return Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                title.toUpperCase(),
+                style: TextStyle(
+                  fontSize: 10,
+                  fontWeight: FontWeight.w700,
+                  letterSpacing: 0.6,
+                  color: c.dim,
+                ),
+              ),
+              const SizedBox(height: 6),
+              for (final row in rows)
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 5),
+                  child: Row(
+                    children: [
+                      Expanded(
+                        child: Text(
+                          row.$2,
+                          style: TextStyle(fontSize: 12, color: c.text),
+                        ),
+                      ),
+                      const SizedBox(width: 12),
+                      Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 6,
+                          vertical: 2,
+                        ),
+                        decoration: BoxDecoration(
+                          color: c.bg,
+                          borderRadius: BorderRadius.circular(5),
+                          border: Border.all(color: c.line),
+                        ),
+                        child: Text(
+                          row.$1,
+                          style: TextStyle(
+                            fontSize: 10.5,
+                            fontFamily: 'monospace',
+                            fontWeight: FontWeight.w600,
+                            color: c.accent,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+            ],
+          );
+        }
+
+        return AlertDialog(
+          backgroundColor: c.elevated,
+          title: Row(
+            children: [
+              Icon(LucideIcons.keyboard, size: 17, color: c.accent),
+              const SizedBox(width: 8),
+              const Text(
+                'Layout Editor Shortcuts',
+                style: TextStyle(fontSize: 15, fontWeight: FontWeight.w600),
+              ),
+            ],
+          ),
+          content: SizedBox(
+            width: 380,
+            child: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  section('Clipboard & Editing', const [
+                    ('Ctrl/Cmd + C', 'Copy selected tile'),
+                    ('Ctrl/Cmd + X', 'Cut selected tile'),
+                    ('Ctrl/Cmd + V', 'Paste tile (works across layouts)'),
+                    ('Ctrl/Cmd + Shift + V', 'Paste style onto selected tile'),
+                    ('Ctrl/Cmd + D', 'Duplicate selected tile'),
+                    ('Delete / Backspace', 'Delete selected tile'),
+                  ]),
+                  const SizedBox(height: 10),
+                  section('Position, Size & Layers', const [
+                    ('Arrow Keys', 'Nudge selected tile'),
+                    ('Shift + Arrows', 'Resize selected tile'),
+                    (']  /  [', 'Bring forward / Send backward'),
+                    ('Ctrl/Cmd + ] / [', 'Bring to front / Send to back'),
+                    ('Tab / Shift + Tab', 'Cycle selected tile'),
+                  ]),
+                  const SizedBox(height: 10),
+                  section('Editor & History', const [
+                    ('Ctrl/Cmd + Z', 'Undo'),
+                    ('Ctrl/Cmd + Shift + Z', 'Redo'),
+                    ('Ctrl/Cmd + S', 'Save layout'),
+                    ('P', 'Toggle live preview'),
+                    ('Esc', 'Exit preview / Deselect tile'),
+                  ]),
+                ],
+              ),
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(ctx).pop(),
+              child: const Text('Close'),
+            ),
+          ],
+        );
+      },
+    );
+    if (mounted) {
+      WidgetsBinding.instance.addPostFrameCallback(
+        (_) => _reclaimEditorFocus(forcePrimary: true),
+      );
+    }
+  }
+
   void _updateTileGeometry(
     WorkspaceAspectBucket bucket,
     String tileId, {
@@ -798,6 +1116,9 @@ class _ModularWorkspaceScreenState
     });
     _styleNotifier.value = _draftStyle;
     _selectedTileNotifier.value = null;
+    WidgetsBinding.instance.addPostFrameCallback(
+      (_) => _reclaimEditorFocus(forcePrimary: true),
+    );
   }
 
   /// Returns `true` to save first, `false` to discard, `null` to cancel.
@@ -1276,19 +1597,28 @@ class _ModularWorkspaceScreenState
                     _selectedTileId = null;
                   });
                   _selectedTileNotifier.value = null;
+                  WidgetsBinding.instance.addPostFrameCallback(
+                    (_) => _reclaimEditorFocus(forcePrimary: true),
+                  );
                 },
-                onUndo: () => _undo(bucket),
-                onRedo: () => _redo(bucket),
-                onTogglePreview: () {
-                  AppHaptics.selection();
-                  setState(() {
-                    _livePreview = !_livePreview;
-                    _clearInteraction();
-                  });
+                onUndo: () {
+                  _undo(bucket);
+                  _reclaimEditorFocus(forcePrimary: true);
                 },
+                onRedo: () {
+                  _redo(bucket);
+                  _reclaimEditorFocus(forcePrimary: true);
+                },
+                onPasteTile: () => _pasteTile(context, bucket),
+                onShowShortcuts: () =>
+                    unawaited(_showKeyboardShortcutsDialog(context)),
+                onTogglePreview: _toggleLivePreview,
                 onEnterEditMode: () {
                   AppHaptics.selection();
                   setState(() => _editMode = true);
+                  WidgetsBinding.instance.addPostFrameCallback(
+                    (_) => _reclaimEditorFocus(forcePrimary: true),
+                  );
                 },
                 onSave: () => unawaited(_saveInPlace(context)),
                 onSaveAs: () => unawaited(_showSaveAsDialog(context)),
@@ -1358,6 +1688,26 @@ class _ModularWorkspaceScreenState
                           },
                           onAddModule: (type) =>
                               _addModule(context, bucket, type),
+                          onCopyTile: () {
+                            if (selectedTile != null) {
+                              _copyTile(context, bucket, selectedTile);
+                            }
+                          },
+                          onCutTile: () {
+                            if (selectedTile != null) {
+                              _cutTile(context, bucket, selectedTile);
+                            }
+                          },
+                          onPasteTile: () => _pasteTile(context, bucket),
+                          onPasteStyle: () {
+                            if (selectedTile != null) {
+                              _pasteStyleOntoTile(
+                                context,
+                                bucket,
+                                selectedTile,
+                              );
+                            }
+                          },
                           onDuplicateTile: () {
                             if (selectedTile != null) {
                               _duplicateTile(context, bucket, selectedTile);
@@ -1402,10 +1752,7 @@ class _ModularWorkspaceScreenState
                               borderRadius: BorderRadius.circular(20),
                               child: InkWell(
                                 borderRadius: BorderRadius.circular(20),
-                                onTap: () {
-                                  AppHaptics.selection();
-                                  setState(() => _livePreview = false);
-                                },
+                                onTap: _toggleLivePreview,
                                 child: Container(
                                   padding: const EdgeInsets.symmetric(
                                     horizontal: 12,
@@ -1484,6 +1831,7 @@ class _ModularWorkspaceScreenState
                     ),
                   );
                 },
+                onPasteTile: () => _pasteTile(context, bucket),
                 onInspectSelected: selectedTile == null
                     ? null
                     : () => unawaited(
@@ -1501,146 +1849,226 @@ class _ModularWorkspaceScreenState
           ],
         );
 
+        bool canRunEditShortcut() => !_isTextInputFocused() && _editMode;
+        bool canRunCanvasShortcut() =>
+            !_isTextInputFocused() && isEditingCanvas;
+        bool canRunTileShortcut() =>
+            !_isTextInputFocused() && isEditingCanvas && selectedTile != null;
+
+        ShortcutActivator guard(
+          SingleActivator inner,
+          bool Function() allowed,
+        ) => _GuardedShortcutActivator(inner, allowed);
+
         return CallbackShortcuts(
           bindings: <ShortcutActivator, VoidCallback>{
-            const SingleActivator(LogicalKeyboardKey.keyZ, control: true): () {
-              if (!_isTextInputFocused()) _undo(bucket);
-            },
-            const SingleActivator(LogicalKeyboardKey.keyZ, meta: true): () {
-              if (!_isTextInputFocused()) _undo(bucket);
-            },
-            const SingleActivator(
-              LogicalKeyboardKey.keyZ,
-              control: true,
-              shift: true,
+            // History & Save
+            guard(
+              const SingleActivator(LogicalKeyboardKey.keyZ, control: true),
+              canRunEditShortcut,
+            ): () => _undo(bucket),
+            guard(
+              const SingleActivator(LogicalKeyboardKey.keyZ, meta: true),
+              canRunEditShortcut,
+            ): () => _undo(bucket),
+            guard(
+              const SingleActivator(
+                LogicalKeyboardKey.keyZ,
+                control: true,
+                shift: true,
+              ),
+              canRunEditShortcut,
+            ): () => _redo(bucket),
+            guard(
+              const SingleActivator(
+                LogicalKeyboardKey.keyZ,
+                meta: true,
+                shift: true,
+              ),
+              canRunEditShortcut,
+            ): () => _redo(bucket),
+            guard(
+              const SingleActivator(LogicalKeyboardKey.keyY, control: true),
+              canRunEditShortcut,
+            ): () => _redo(bucket),
+            guard(
+              const SingleActivator(LogicalKeyboardKey.keyS, control: true),
+              canRunEditShortcut,
+            ): () => unawaited(_saveInPlace(context)),
+            guard(
+              const SingleActivator(LogicalKeyboardKey.keyS, meta: true),
+              canRunEditShortcut,
+            ): () => unawaited(_saveInPlace(context)),
+
+            // Cross-layout Clipboard: Copy, Cut, Paste, Paste Style
+            guard(
+              const SingleActivator(LogicalKeyboardKey.keyC, control: true),
+              canRunTileShortcut,
+            ): () => _copyTile(context, bucket, selectedTile!),
+            guard(
+              const SingleActivator(LogicalKeyboardKey.keyC, meta: true),
+              canRunTileShortcut,
+            ): () => _copyTile(context, bucket, selectedTile!),
+            guard(
+              const SingleActivator(LogicalKeyboardKey.keyX, control: true),
+              canRunTileShortcut,
+            ): () => _cutTile(context, bucket, selectedTile!),
+            guard(
+              const SingleActivator(LogicalKeyboardKey.keyX, meta: true),
+              canRunTileShortcut,
+            ): () => _cutTile(context, bucket, selectedTile!),
+            guard(
+              const SingleActivator(LogicalKeyboardKey.keyV, control: true),
+              canRunCanvasShortcut,
+            ): () => _pasteTile(context, bucket),
+            guard(
+              const SingleActivator(LogicalKeyboardKey.keyV, meta: true),
+              canRunCanvasShortcut,
+            ): () => _pasteTile(context, bucket),
+            guard(
+              const SingleActivator(
+                LogicalKeyboardKey.keyV,
+                control: true,
+                shift: true,
+              ),
+              canRunTileShortcut,
+            ): () => _pasteStyleOntoTile(context, bucket, selectedTile!),
+            guard(
+              const SingleActivator(
+                LogicalKeyboardKey.keyV,
+                meta: true,
+                shift: true,
+              ),
+              canRunTileShortcut,
+            ): () => _pasteStyleOntoTile(context, bucket, selectedTile!),
+
+            // Duplicate
+            guard(
+              const SingleActivator(LogicalKeyboardKey.keyD, control: true),
+              canRunTileShortcut,
+            ): () => _duplicateTile(context, bucket, selectedTile!),
+            guard(
+              const SingleActivator(LogicalKeyboardKey.keyD, meta: true),
+              canRunTileShortcut,
+            ): () => _duplicateTile(context, bucket, selectedTile!),
+
+            // Layer ordering: ] / [ (step), Ctrl/Cmd+] / [ (front / back)
+            guard(
+              const SingleActivator(LogicalKeyboardKey.bracketRight),
+              canRunTileShortcut,
+            ): () => _updateTileLayer(bucket, selectedTile!.id, delta: 1),
+            guard(
+              const SingleActivator(LogicalKeyboardKey.bracketLeft),
+              canRunTileShortcut,
+            ): () => _updateTileLayer(bucket, selectedTile!.id, delta: -1),
+            guard(
+              const SingleActivator(
+                LogicalKeyboardKey.bracketRight,
+                control: true,
+              ),
+              canRunTileShortcut,
+            ): () => _updateTileLayer(bucket, selectedTile!.id, toFront: true),
+            guard(
+              const SingleActivator(
+                LogicalKeyboardKey.bracketRight,
+                meta: true,
+              ),
+              canRunTileShortcut,
+            ): () => _updateTileLayer(bucket, selectedTile!.id, toFront: true),
+            guard(
+              const SingleActivator(
+                LogicalKeyboardKey.bracketLeft,
+                control: true,
+              ),
+              canRunTileShortcut,
+            ): () => _updateTileLayer(bucket, selectedTile!.id, toBack: true),
+            guard(
+              const SingleActivator(
+                LogicalKeyboardKey.bracketLeft,
+                meta: true,
+              ),
+              canRunTileShortcut,
+            ): () => _updateTileLayer(bucket, selectedTile!.id, toBack: true),
+
+            // Selection cycling: Tab / Shift+Tab
+            guard(
+              const SingleActivator(LogicalKeyboardKey.tab),
+              canRunCanvasShortcut,
+            ): () => _cycleTileSelection(bucket, reverse: false),
+            guard(
+              const SingleActivator(LogicalKeyboardKey.tab, shift: true),
+              canRunCanvasShortcut,
+            ): () => _cycleTileSelection(bucket, reverse: true),
+
+            // Live Preview toggle: P
+            guard(
+              const SingleActivator(LogicalKeyboardKey.keyP),
+              canRunEditShortcut,
+            ): _toggleLivePreview,
+
+            // Nudge & Resize
+            guard(
+              const SingleActivator(LogicalKeyboardKey.arrowLeft),
+              canRunTileShortcut,
+            ): () => _nudgeSelectedTile(bucket, selectedTile!, -1, 0),
+            guard(
+              const SingleActivator(LogicalKeyboardKey.arrowRight),
+              canRunTileShortcut,
+            ): () => _nudgeSelectedTile(bucket, selectedTile!, 1, 0),
+            guard(
+              const SingleActivator(LogicalKeyboardKey.arrowUp),
+              canRunTileShortcut,
+            ): () => _nudgeSelectedTile(bucket, selectedTile!, 0, -1),
+            guard(
+              const SingleActivator(LogicalKeyboardKey.arrowDown),
+              canRunTileShortcut,
+            ): () => _nudgeSelectedTile(bucket, selectedTile!, 0, 1),
+            guard(
+              const SingleActivator(LogicalKeyboardKey.arrowLeft, shift: true),
+              canRunTileShortcut,
+            ): () => _resizeSelectedTile(bucket, selectedTile!, -1, 0),
+            guard(
+              const SingleActivator(LogicalKeyboardKey.arrowRight, shift: true),
+              canRunTileShortcut,
+            ): () => _resizeSelectedTile(bucket, selectedTile!, 1, 0),
+            guard(
+              const SingleActivator(LogicalKeyboardKey.arrowUp, shift: true),
+              canRunTileShortcut,
+            ): () => _resizeSelectedTile(bucket, selectedTile!, 0, -1),
+            guard(
+              const SingleActivator(LogicalKeyboardKey.arrowDown, shift: true),
+              canRunTileShortcut,
+            ): () => _resizeSelectedTile(bucket, selectedTile!, 0, 1),
+
+            // Delete
+            guard(
+              const SingleActivator(LogicalKeyboardKey.delete),
+              canRunTileShortcut,
+            ): () => _deleteTile(bucket, selectedTile!.id),
+            guard(
+              const SingleActivator(LogicalKeyboardKey.backspace),
+              canRunTileShortcut,
+            ): () => _deleteTile(bucket, selectedTile!.id),
+
+            // Escape
+            guard(
+              const SingleActivator(LogicalKeyboardKey.escape),
+              () => !_isTextInputFocused(),
             ): () {
-              if (!_isTextInputFocused()) _redo(bucket);
-            },
-            const SingleActivator(
-              LogicalKeyboardKey.keyZ,
-              meta: true,
-              shift: true,
-            ): () {
-              if (!_isTextInputFocused()) _redo(bucket);
-            },
-            const SingleActivator(LogicalKeyboardKey.keyY, control: true): () {
-              if (!_isTextInputFocused()) _redo(bucket);
-            },
-            const SingleActivator(LogicalKeyboardKey.keyS, control: true): () {
-              if (!_isTextInputFocused() && _editMode) {
-                unawaited(_saveInPlace(context));
-              }
-            },
-            const SingleActivator(LogicalKeyboardKey.keyS, meta: true): () {
-              if (!_isTextInputFocused() && _editMode) {
-                unawaited(_saveInPlace(context));
-              }
-            },
-            const SingleActivator(LogicalKeyboardKey.keyD, control: true): () {
-              if (!_isTextInputFocused() &&
-                  isEditingCanvas &&
-                  selectedTile != null) {
-                _duplicateTile(context, bucket, selectedTile);
-              }
-            },
-            const SingleActivator(LogicalKeyboardKey.keyD, meta: true): () {
-              if (!_isTextInputFocused() &&
-                  isEditingCanvas &&
-                  selectedTile != null) {
-                _duplicateTile(context, bucket, selectedTile);
-              }
-            },
-            const SingleActivator(LogicalKeyboardKey.arrowLeft): () {
-              if (!_isTextInputFocused() &&
-                  isEditingCanvas &&
-                  selectedTile != null) {
-                _nudgeSelectedTile(bucket, selectedTile, -1, 0);
-              }
-            },
-            const SingleActivator(LogicalKeyboardKey.arrowRight): () {
-              if (!_isTextInputFocused() &&
-                  isEditingCanvas &&
-                  selectedTile != null) {
-                _nudgeSelectedTile(bucket, selectedTile, 1, 0);
-              }
-            },
-            const SingleActivator(LogicalKeyboardKey.arrowUp): () {
-              if (!_isTextInputFocused() &&
-                  isEditingCanvas &&
-                  selectedTile != null) {
-                _nudgeSelectedTile(bucket, selectedTile, 0, -1);
-              }
-            },
-            const SingleActivator(LogicalKeyboardKey.arrowDown): () {
-              if (!_isTextInputFocused() &&
-                  isEditingCanvas &&
-                  selectedTile != null) {
-                _nudgeSelectedTile(bucket, selectedTile, 0, 1);
-              }
-            },
-            const SingleActivator(
-              LogicalKeyboardKey.arrowLeft,
-              shift: true,
-            ): () {
-              if (!_isTextInputFocused() &&
-                  isEditingCanvas &&
-                  selectedTile != null) {
-                _resizeSelectedTile(bucket, selectedTile, -1, 0);
-              }
-            },
-            const SingleActivator(
-              LogicalKeyboardKey.arrowRight,
-              shift: true,
-            ): () {
-              if (!_isTextInputFocused() &&
-                  isEditingCanvas &&
-                  selectedTile != null) {
-                _resizeSelectedTile(bucket, selectedTile, 1, 0);
-              }
-            },
-            const SingleActivator(
-              LogicalKeyboardKey.arrowUp,
-              shift: true,
-            ): () {
-              if (!_isTextInputFocused() &&
-                  isEditingCanvas &&
-                  selectedTile != null) {
-                _resizeSelectedTile(bucket, selectedTile, 0, -1);
-              }
-            },
-            const SingleActivator(
-              LogicalKeyboardKey.arrowDown,
-              shift: true,
-            ): () {
-              if (!_isTextInputFocused() &&
-                  isEditingCanvas &&
-                  selectedTile != null) {
-                _resizeSelectedTile(bucket, selectedTile, 0, 1);
-              }
-            },
-            const SingleActivator(LogicalKeyboardKey.delete): () {
-              if (!_isTextInputFocused() &&
-                  isEditingCanvas &&
-                  _selectedTileId != null) {
-                _deleteTile(bucket, _selectedTileId!);
-              }
-            },
-            const SingleActivator(LogicalKeyboardKey.backspace): () {
-              if (!_isTextInputFocused() &&
-                  isEditingCanvas &&
-                  _selectedTileId != null) {
-                _deleteTile(bucket, _selectedTileId!);
-              }
-            },
-            const SingleActivator(LogicalKeyboardKey.escape): () {
               if (_livePreview) {
                 setState(() => _livePreview = false);
+                _reclaimEditorFocus(forcePrimary: true);
               } else if (_selectedTileId != null) {
                 _selectTile(bucket, null);
+                _reclaimEditorFocus(forcePrimary: true);
               }
             },
           },
-          child: Focus(autofocus: true, child: mainWorkspace),
+          child: Focus(
+            focusNode: _editorFocusNode,
+            autofocus: true,
+            child: mainWorkspace,
+          ),
         );
       },
     );
@@ -1701,6 +2129,19 @@ class _ModularWorkspaceScreenState
       onUpdateConfig: (cfg) {
         final id = _selectedTileId;
         if (id != null) _updateTileConfig(bucket, id, cfg);
+      },
+      onCopyTile: () {
+        final tile = _selectedTileNotifier.value;
+        if (tile != null) _copyTile(context, bucket, tile);
+      },
+      onCutTile: () {
+        final tile = _selectedTileNotifier.value;
+        if (tile != null) _cutTile(context, bucket, tile);
+      },
+      onPasteTile: () => _pasteTile(context, bucket),
+      onPasteStyle: () {
+        final tile = _selectedTileNotifier.value;
+        if (tile != null) _pasteStyleOntoTile(context, bucket, tile);
       },
       onDuplicateTile: () {
         final tile = _selectedTileNotifier.value;
@@ -1985,7 +2426,12 @@ class _ModularWorkspaceScreenState
 
     Widget canvas = GestureDetector(
       behavior: HitTestBehavior.translucent,
-      onTap: isEditingCanvas ? () => _selectTile(bucket, null) : null,
+      onTap: isEditingCanvas
+          ? () {
+              _selectTile(bucket, null);
+              _reclaimEditorFocus(forcePrimary: true);
+            }
+          : null,
       child: ClipRect(
         child: Stack(
           fit: StackFit.expand,
@@ -2667,9 +3113,11 @@ class _ModularWorkspaceScreenState
         onTap: () {
           AppHaptics.selection();
           _selectTile(bucket, tile.id);
+          _reclaimEditorFocus(forcePrimary: true);
         },
         onPanStart: (_) {
           AppHaptics.selection();
+          _reclaimEditorFocus(forcePrimary: true);
           final origin = layout.tiles
               .where((t) => t.id == tile.id)
               .firstOrNull;
@@ -3084,6 +3532,8 @@ class _EditorTopBar extends StatelessWidget {
     required this.onSelectBucket,
     required this.onUndo,
     required this.onRedo,
+    this.onPasteTile,
+    this.onShowShortcuts,
     required this.onTogglePreview,
     required this.onEnterEditMode,
     required this.onSave,
@@ -3109,6 +3559,8 @@ class _EditorTopBar extends StatelessWidget {
   final ValueChanged<WorkspaceAspectBucket> onSelectBucket;
   final VoidCallback onUndo;
   final VoidCallback onRedo;
+  final VoidCallback? onPasteTile;
+  final VoidCallback? onShowShortcuts;
   final VoidCallback onTogglePreview;
   final VoidCallback onEnterEditMode;
   final VoidCallback onSave;
@@ -3295,6 +3747,74 @@ class _EditorTopBar extends StatelessWidget {
                 color: canRedo ? c.text : c.faint,
               ),
             ),
+            if (onPasteTile != null)
+              ValueListenableBuilder<WorkspaceTileClipboardEntry?>(
+                valueListenable: WorkspaceTileClipboard.instance.current,
+                builder: (ctx, clipEntry, _) {
+                  if (clipEntry == null) return const SizedBox.shrink();
+                  final tip =
+                      'Paste "${clipEntry.tile.type.label}" (Ctrl+V)';
+                  if (isDesktop) {
+                    return Padding(
+                      padding: const EdgeInsets.only(left: 4),
+                      child: Tooltip(
+                        message: tip,
+                        child: OutlinedButton.icon(
+                          key: const Key('editor-toolbar-paste-button'),
+                          style: OutlinedButton.styleFrom(
+                            visualDensity: VisualDensity.compact,
+                            padding: const EdgeInsets.symmetric(horizontal: 8),
+                            side: BorderSide(color: c.accentLine),
+                            foregroundColor: c.text,
+                          ),
+                          onPressed: onPasteTile,
+                          icon: Icon(
+                            LucideIcons.clipboardPaste,
+                            size: 13,
+                            color: c.accent,
+                          ),
+                          label: const Text(
+                            'Paste',
+                            style: TextStyle(fontSize: 12),
+                          ),
+                        ),
+                      ),
+                    );
+                  }
+                  return IconButton(
+                    key: const Key('editor-toolbar-paste-button'),
+                    tooltip: tip,
+                    visualDensity: VisualDensity.compact,
+                    style: IconButton.styleFrom(
+                      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                    ),
+                    constraints: const BoxConstraints(
+                      minWidth: 28,
+                      minHeight: 28,
+                    ),
+                    padding: EdgeInsets.zero,
+                    onPressed: onPasteTile,
+                    icon: Icon(
+                      LucideIcons.clipboardPaste,
+                      size: 15,
+                      color: c.accent,
+                    ),
+                  );
+                },
+              ),
+            if (isDesktop && onShowShortcuts != null)
+              IconButton(
+                key: const Key('editor-toolbar-shortcuts-button'),
+                tooltip: 'Keyboard shortcuts',
+                visualDensity: VisualDensity.compact,
+                style: IconButton.styleFrom(
+                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                ),
+                constraints: const BoxConstraints(minWidth: 28, minHeight: 28),
+                padding: EdgeInsets.zero,
+                onPressed: onShowShortcuts,
+                icon: Icon(LucideIcons.circleHelp, size: 15, color: c.dim),
+              ),
             if (isDesktop) ...[
               const SizedBox(width: 4),
               OutlinedButton.icon(
@@ -3362,10 +3882,12 @@ class _EditorTopBar extends StatelessWidget {
                     onSaveAs();
                   case 'import_export':
                     onImportExport();
+                  case 'shortcuts':
+                    onShowShortcuts?.call();
                 }
               },
-              itemBuilder: (_) => const [
-                PopupMenuItem<String>(
+              itemBuilder: (_) => [
+                const PopupMenuItem<String>(
                   value: 'save_as',
                   child: Row(
                     children: [
@@ -3375,7 +3897,7 @@ class _EditorTopBar extends StatelessWidget {
                     ],
                   ),
                 ),
-                PopupMenuItem<String>(
+                const PopupMenuItem<String>(
                   value: 'import_export',
                   child: Row(
                     children: [
@@ -3385,6 +3907,20 @@ class _EditorTopBar extends StatelessWidget {
                     ],
                   ),
                 ),
+                if (onShowShortcuts != null)
+                  const PopupMenuItem<String>(
+                    value: 'shortcuts',
+                    child: Row(
+                      children: [
+                        Icon(LucideIcons.keyboard, size: 14),
+                        SizedBox(width: 8),
+                        Text(
+                          'Keyboard shortcuts',
+                          style: TextStyle(fontSize: 12),
+                        ),
+                      ],
+                    ),
+                  ),
               ],
               child: Padding(
                 padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 6),
@@ -3569,6 +4105,7 @@ class _MobileEditorBottomBar extends StatelessWidget {
     required this.selectedTile,
     required this.onAddModule,
     required this.onOpenColors,
+    this.onPasteTile,
     required this.onInspectSelected,
     required this.onDeleteSelected,
   });
@@ -3576,6 +4113,7 @@ class _MobileEditorBottomBar extends StatelessWidget {
   final WorkspaceTile? selectedTile;
   final VoidCallback onAddModule;
   final VoidCallback onOpenColors;
+  final VoidCallback? onPasteTile;
   final VoidCallback? onInspectSelected;
   final VoidCallback? onDeleteSelected;
 
@@ -3609,9 +4147,35 @@ class _MobileEditorBottomBar extends StatelessWidget {
               foregroundColor: c.text,
             ),
             onPressed: onOpenColors,
-            icon: Icon(LucideIcons.palette, size: 14, color: c.accent),
-            label: const Text('Colors', style: TextStyle(fontSize: 12)),
+            icon: Icon(LucideIcons.layoutGrid, size: 14, color: c.accent),
+            label: const Text('Canvas', style: TextStyle(fontSize: 12)),
           ),
+          if (onPasteTile != null)
+            ValueListenableBuilder<WorkspaceTileClipboardEntry?>(
+              valueListenable: WorkspaceTileClipboard.instance.current,
+              builder: (ctx, clipEntry, _) {
+                if (clipEntry == null) return const SizedBox.shrink();
+                return Padding(
+                  padding: const EdgeInsets.only(left: 4),
+                  child: IconButton(
+                    key: const Key('mobile-editor-paste-button'),
+                    tooltip: 'Paste "${clipEntry.tile.type.label}"',
+                    visualDensity: VisualDensity.compact,
+                    constraints: const BoxConstraints(
+                      minWidth: 32,
+                      minHeight: 32,
+                    ),
+                    padding: EdgeInsets.zero,
+                    onPressed: onPasteTile,
+                    icon: Icon(
+                      LucideIcons.clipboardPaste,
+                      size: 16,
+                      color: c.accent,
+                    ),
+                  ),
+                );
+              },
+            ),
           const SizedBox(width: 6),
           Expanded(
             child: OutlinedButton.icon(

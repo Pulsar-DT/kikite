@@ -1,11 +1,13 @@
 import 'dart:math';
 
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../../app/providers.dart';
+import '../../core/api/server_http_client.dart';
 import '../../core/api/subsonic_client.dart';
 import '../../core/api/subsonic_models.dart';
 import '../../core/routing/deep_link.dart';
@@ -573,13 +575,31 @@ class _ServerConnectForm extends ConsumerStatefulWidget {
   ConsumerState<_ServerConnectForm> createState() => _ServerConnectFormState();
 }
 
+class _HeaderFieldPair {
+  _HeaderFieldPair({String key = '', String value = ''})
+    : keyCtrl = TextEditingController(text: key),
+      valueCtrl = TextEditingController(text: value);
+
+  final TextEditingController keyCtrl;
+  final TextEditingController valueCtrl;
+
+  void dispose() {
+    keyCtrl.dispose();
+    valueCtrl.dispose();
+  }
+}
+
 class _ServerConnectFormState extends ConsumerState<_ServerConnectForm> {
   late final TextEditingController _nameCtrl;
   late final TextEditingController _urlCtrl;
+  late final TextEditingController _localUrlCtrl;
   late final TextEditingController _userCtrl;
   late final TextEditingController _credCtrl;
+  final List<_HeaderFieldPair> _headerPairs = [];
   late bool _useApiToken;
   late bool _legacyPlaintext;
+  late bool _allowSelfSignedCert;
+  bool _showAdvancedNetworking = false;
   bool _submitting = false;
   String? _errorText;
 
@@ -600,6 +620,7 @@ class _ServerConnectFormState extends ConsumerState<_ServerConnectForm> {
           ? webCfg.effectiveServerUrl
           : (ex?.baseUrl ?? ''),
     );
+    _localUrlCtrl = TextEditingController(text: ex?.normalizedLocalUrl ?? '');
     _userCtrl = TextEditingController(
       text: ex?.username ?? (webCfg.serverLock ? webCfg.username : ''),
     );
@@ -615,20 +636,45 @@ class _ServerConnectFormState extends ConsumerState<_ServerConnectForm> {
             : AuthMode.token);
     _useApiToken = mode == AuthMode.apiKey;
     _legacyPlaintext = mode == AuthMode.legacy;
+    _allowSelfSignedCert = ex?.allowSelfSignedCert ?? false;
+    if (ex != null && ex.customHeaders.isNotEmpty) {
+      for (final entry in ex.customHeaders.entries) {
+        _headerPairs.add(_HeaderFieldPair(key: entry.key, value: entry.value));
+      }
+    }
+    _showAdvancedNetworking =
+        (ex?.normalizedLocalUrl != null) ||
+        (ex?.customHeaders.isNotEmpty == true) ||
+        _allowSelfSignedCert;
   }
 
   @override
   void dispose() {
     _nameCtrl.dispose();
     _urlCtrl.dispose();
+    _localUrlCtrl.dispose();
     _userCtrl.dispose();
     _credCtrl.dispose();
+    for (final pair in _headerPairs) {
+      pair.dispose();
+    }
     super.dispose();
+  }
+
+  Map<String, String> _collectCustomHeaders() {
+    final map = <String, String>{};
+    for (final pair in _headerPairs) {
+      final k = pair.keyCtrl.text.trim();
+      if (k.isEmpty) continue;
+      map[k] = pair.valueCtrl.text.trim();
+    }
+    return sanitizeCustomHeaders(map);
   }
 
   Future<void> _connect() async {
     final name = _nameCtrl.text.trim();
     final url = _urlCtrl.text.trim();
+    final localUrl = _localUrlCtrl.text.trim();
     final username = _userCtrl.text.trim();
     final cred = _credCtrl.text;
     final authMode = _effectiveAuthMode;
@@ -658,6 +704,9 @@ class _ServerConnectFormState extends ConsumerState<_ServerConnectForm> {
       authMode: authMode,
       username: username,
       credential: cred,
+      localUrl: localUrl.isEmpty ? null : localUrl,
+      customHeaders: _collectCustomHeaders(),
+      allowSelfSignedCert: !kIsWeb && _allowSelfSignedCert,
     );
 
     try {
@@ -872,6 +921,174 @@ class _ServerConnectFormState extends ConsumerState<_ServerConnectForm> {
                 )
               : const Text('Connect'),
         ),
+        if (!serverLocked) ...[
+          SizedBox(height: compact ? 6 : AppTokens.spaceSm),
+          InkWell(
+            key: const Key('server-advanced-networking-toggle'),
+            borderRadius: BorderRadius.circular(AppTokens.radiusSm),
+            onTap: () => setState(
+              () => _showAdvancedNetworking = !_showAdvancedNetworking,
+            ),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(vertical: 6),
+              child: Row(
+                children: [
+                  Icon(
+                    _showAdvancedNetworking
+                        ? LucideIcons.chevronDown
+                        : LucideIcons.chevronRight,
+                    size: 15,
+                    color: c.accent,
+                  ),
+                  const SizedBox(width: 6),
+                  Text(
+                    'Advanced networking',
+                    style: TextStyle(
+                      color: c.accent,
+                      fontSize: 12.5,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      'LAN failover, custom headers, self-signed TLS',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(color: c.faint, fontSize: 11),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+          if (_showAdvancedNetworking) ...[
+            SizedBox(height: compact ? 6 : AppTokens.spaceSm),
+            Container(
+              padding: const EdgeInsets.all(AppTokens.spaceMd),
+              decoration: BoxDecoration(
+                color: c.card,
+                borderRadius: BorderRadius.circular(AppTokens.radiusMd),
+                border: Border.all(color: c.line),
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Text(
+                    'LOCAL LAN URL (OPTIONAL)',
+                    style: Theme.of(context).textTheme.labelSmall,
+                  ),
+                  SizedBox(height: labelGap),
+                  TextField(
+                    key: const Key('server-local-url-field'),
+                    controller: _localUrlCtrl,
+                    keyboardType: TextInputType.url,
+                    decoration: fieldDecoration('http://192.168.1.50:4100'),
+                  ),
+                  const SizedBox(height: 4),
+                  Text(
+                    'Used automatically when reachable on your local network; fails back to the primary URL otherwise.',
+                    style: TextStyle(color: c.faint, fontSize: 11),
+                  ),
+                  SizedBox(height: fieldGap),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: Text(
+                          'CUSTOM HTTP HEADERS',
+                          style: Theme.of(context).textTheme.labelSmall,
+                        ),
+                      ),
+                      TextButton.icon(
+                        key: const Key('server-add-header-btn'),
+                        style: TextButton.styleFrom(
+                          visualDensity: VisualDensity.compact,
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 8,
+                            vertical: 4,
+                          ),
+                        ),
+                        onPressed: () => setState(
+                          () => _headerPairs.add(_HeaderFieldPair()),
+                        ),
+                        icon: const Icon(LucideIcons.plus, size: 13),
+                        label: const Text(
+                          'Add header',
+                          style: TextStyle(fontSize: 12),
+                        ),
+                      ),
+                    ],
+                  ),
+                  if (_headerPairs.isEmpty)
+                    Text(
+                      'Optional proxy auth headers such as CF-Access-Client-Id and CF-Access-Client-Secret.',
+                      style: TextStyle(color: c.faint, fontSize: 11),
+                    )
+                  else
+                    for (var i = 0; i < _headerPairs.length; i++) ...[
+                      if (i > 0) const SizedBox(height: 6),
+                      Row(
+                        children: [
+                          Expanded(
+                            flex: 5,
+                            child: TextField(
+                              key: Key('server-header-key-$i'),
+                              controller: _headerPairs[i].keyCtrl,
+                              decoration: fieldDecoration('Header name'),
+                            ),
+                          ),
+                          const SizedBox(width: 6),
+                          Expanded(
+                            flex: 6,
+                            child: TextField(
+                              key: Key('server-header-val-$i'),
+                              controller: _headerPairs[i].valueCtrl,
+                              decoration: fieldDecoration('Value'),
+                            ),
+                          ),
+                          IconButton(
+                            tooltip: 'Remove header',
+                            visualDensity: VisualDensity.compact,
+                            onPressed: () {
+                              setState(() {
+                                final removed = _headerPairs.removeAt(i);
+                                removed.dispose();
+                              });
+                            },
+                            icon: Icon(
+                              LucideIcons.x,
+                              size: 15,
+                              color: c.dim,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ],
+                  if (!kIsWeb) ...[
+                    SizedBox(height: fieldGap),
+                    SwitchListTile.adaptive(
+                      key: const Key('server-self-signed-toggle'),
+                      contentPadding: EdgeInsets.zero,
+                      dense: true,
+                      visualDensity: compact ? VisualDensity.compact : null,
+                      title: Text(
+                        'Trust self-signed TLS certificate',
+                        style: TextStyle(color: c.text, fontSize: 12.5),
+                      ),
+                      subtitle: Text(
+                        'Security note: Only bypasses CA verification for this server\'s configured hostname(s). Enable only for trusted self-hosted servers.',
+                        style: TextStyle(color: c.warn, fontSize: 11),
+                      ),
+                      value: _allowSelfSignedCert,
+                      onChanged: (v) =>
+                          setState(() => _allowSelfSignedCert = v),
+                    ),
+                  ],
+                ],
+              ),
+            ),
+          ],
+        ],
       ],
     );
   }

@@ -6,6 +6,7 @@ import '../api/subsonic_auth.dart';
 import '../api/subsonic_models.dart';
 import '../audio/player_service.dart';
 import '../audio/queue_engine.dart';
+import '../downloads/download_folder_service.dart';
 import '../logging/app_logger.dart';
 import 'cast_bridge.dart';
 import 'local_cast_server.dart';
@@ -84,20 +85,59 @@ class CastController {
   CastController({
     CastBridge? bridge,
     LocalCastServer? relayServer,
+    Future<String?> Function(String contentUri, {String? fileExtension})?
+    stageContentUri,
+    Future<void> Function(String tempPath)? deleteStagedTempFile,
     this._logger,
     this.onStateChanged,
     this.connectTimeout = const Duration(seconds: 15),
   }) : _bridge = bridge ?? createPlatformCastBridge(),
-       _relayServer = relayServer ?? LocalCastServer() {
+       _relayServer = relayServer ?? LocalCastServer(),
+       _stageContentUri =
+           stageContentUri ?? DownloadFolderService.copyUriToTemp,
+       _deleteStagedTempFile =
+           deleteStagedTempFile ?? DownloadFolderService.deleteTempFile {
     _state = CastState(isSupported: _bridge.isSupported);
     _bindStreams();
   }
 
   final CastBridge _bridge;
   final LocalCastServer _relayServer;
+  final Future<String?> Function(String contentUri, {String? fileExtension})
+  _stageContentUri;
+  final Future<void> Function(String tempPath) _deleteStagedTempFile;
   final AppLogger? _logger;
   final void Function(CastState state)? onStateChanged;
   final Duration connectTimeout;
+  final Set<String> _stagedTempFiles = <String>{};
+
+  Future<void> _cleanupStagedTempFiles() async {
+    if (_stagedTempFiles.isEmpty) return;
+    final paths = List<String>.of(_stagedTempFiles);
+    _stagedTempFiles.clear();
+    for (final path in paths) {
+      try {
+        await _deleteStagedTempFile(path);
+      } catch (_) {}
+    }
+  }
+
+  Future<String?> _resolveRelayFilePath(
+    String? rawPath, {
+    String? fileExtension,
+  }) async {
+    if (rawPath == null || rawPath.isEmpty) return null;
+    if (!rawPath.startsWith('content://')) return rawPath;
+    final staged = await _stageContentUri(
+      rawPath,
+      fileExtension: fileExtension,
+    );
+    if (staged != null && staged.isNotEmpty) {
+      _stagedTempFiles.add(staged);
+      return staged;
+    }
+    return null;
+  }
 
   static const Set<String> _unsupportedCastFormats = {
     'alac',
@@ -253,21 +293,19 @@ class CastController {
   }
 
   /// Prepares queue entries for Cast playback, starting the local HTTP relay
-  /// whenever any queued item uses a local file or local cached artwork.
+  /// whenever any queued item uses a local file (including Android SAF
+  /// `content://` downloads) or local cached artwork.
   Future<List<CastQueueEntry>> buildQueueEntries({
     required List<PlaybackTrackSource> sources,
     required ServerConfig? server,
     String? localRelayBindHost,
   }) async {
     _relayServer.clearRegistry();
+    await _cleanupStagedTempFiles();
     final needsRelay = sources.any(
       (s) =>
-          (s.localPath != null &&
-              s.localPath!.isNotEmpty &&
-              !s.localPath!.startsWith('content://')) ||
-          (s.localCoverPath != null &&
-              s.localCoverPath!.isNotEmpty &&
-              !s.localCoverPath!.startsWith('content://')),
+          (s.localPath != null && s.localPath!.isNotEmpty) ||
+          (s.localCoverPath != null && s.localCoverPath!.isNotEmpty),
     );
     Uri? relayBase;
     if (needsRelay && _relayServer.isSupported) {
@@ -300,9 +338,13 @@ class CastController {
             : src.track.suffix,
       );
 
-      final hasLocalFile = src.localPath != null &&
-          src.localPath!.isNotEmpty &&
-          !src.localPath!.startsWith('content://');
+      final relayAudioPath = relayBase != null
+          ? await _resolveRelayFilePath(
+              src.localPath,
+              fileExtension: normFormat.isNotEmpty ? normFormat : src.track.suffix,
+            )
+          : null;
+      final hasLocalFile = relayAudioPath != null && relayAudioPath.isNotEmpty;
       if (transcodeFormat != null) {
         final transcodedUrl = _applyCastSafeFormatToUrl(
           src.uri,
@@ -315,11 +357,11 @@ class CastController {
           effectiveContentType = mimeTypeForAudioFormat(transcodeFormat);
         } else if (hasLocalFile && relayBase != null) {
           final relayed = _relayServer.registerFile(
-            src.localPath!,
+            relayAudioPath,
             contentType: mimeTypeForAudioFormat(
               src.quality.effectiveFormat.isNotEmpty
                   ? src.quality.effectiveFormat
-                  : src.localPath,
+                  : relayAudioPath,
             ),
           );
           if (relayed != null) {
@@ -328,11 +370,11 @@ class CastController {
         }
       } else if (hasLocalFile && relayBase != null) {
         final relayed = _relayServer.registerFile(
-          src.localPath!,
+          relayAudioPath,
           contentType: mimeTypeForAudioFormat(
             src.quality.effectiveFormat.isNotEmpty
                 ? src.quality.effectiveFormat
-                : src.localPath,
+                : relayAudioPath,
           ),
         );
         if (relayed != null) {
@@ -355,14 +397,19 @@ class CastController {
       String? artworkUrl;
       if (src.localCoverPath != null &&
           src.localCoverPath!.isNotEmpty &&
-          !src.localCoverPath!.startsWith('content://') &&
           relayBase != null) {
-        final relayedCover = _relayServer.registerFile(
-          src.localCoverPath!,
-          contentType: mimeTypeForImagePath(src.localCoverPath),
+        final relayCoverPath = await _resolveRelayFilePath(
+          src.localCoverPath,
+          fileExtension: 'jpg',
         );
-        if (relayedCover != null) {
-          artworkUrl = relayedCover.toString();
+        if (relayCoverPath != null && relayCoverPath.isNotEmpty) {
+          final relayedCover = _relayServer.registerFile(
+            relayCoverPath,
+            contentType: mimeTypeForImagePath(relayCoverPath),
+          );
+          if (relayedCover != null) {
+            artworkUrl = relayedCover.toString();
+          }
         }
       }
       final coverKey = src.track.coverArt.isNotEmpty
@@ -622,6 +669,7 @@ class CastController {
       await s.cancel();
     }
     _subs.clear();
+    await _cleanupStagedTempFiles();
     await _relayServer.stop();
     await _bridge.dispose();
     await _stateCtrl.close();

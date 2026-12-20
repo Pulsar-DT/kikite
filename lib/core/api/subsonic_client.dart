@@ -11,6 +11,7 @@ import '../mix/mix_engine.dart';
 import '../sessions/session_sse_client.dart';
 import '../sessions/shared_session_models.dart';
 import 'onzoku_models.dart';
+import 'server_http_client.dart';
 import 'subsonic_auth.dart';
 import 'subsonic_models.dart';
 
@@ -47,7 +48,9 @@ class SubsonicClient {
     this.preferFormPost = false,
     this.logger,
     this.onApiSuccess,
-  }) : _http = httpClient ?? http.Client(),
+  }) : _http = httpClient != null
+           ? wrapInjectedHttpClient(httpClient, server)
+           : createServerHttpClient(server),
        _ownsHttpClient = httpClient == null;
 
   final ServerConfig server;
@@ -136,7 +139,7 @@ class SubsonicClient {
     Map<String, List<String>> multiParams = const {},
     bool logApiErrors = true,
   }) async {
-    final baseUri = _parseBaseUri(server.baseUrl);
+    final baseUri = _parseBaseUri(server.effectiveBaseUrl);
     final cleanEndpoint = endpoint.endsWith('.view')
         ? endpoint
         : '$endpoint.view';
@@ -754,8 +757,14 @@ class SubsonicClient {
     return AlbumInfo.fromJson(obj);
   }
 
-  Future<List<Artist>> getArtists() async {
-    final env = await call('getArtists');
+  Future<List<Artist>> getArtists({String? musicFolderId}) async {
+    final env = await call(
+      'getArtists',
+      params: {
+        if (musicFolderId != null && musicFolderId.isNotEmpty)
+          'musicFolderId': musicFolderId,
+      },
+    );
     final artistsBox = env['artists'] as Map<String, dynamic>? ?? const {};
     final indexes = artistsBox['index'] as List<dynamic>? ?? const [];
     final out = <Artist>[];
@@ -890,11 +899,202 @@ class SubsonicClient {
     );
   }
 
+  /// Sets the user rating (0..5, where 0 removes the rating) for a track, album, or artist (`setRating`).
+  Future<void> setRating(String id, int rating) async {
+    final clamped = rating.clamp(0, 5);
+    await call(
+      'setRating',
+      params: {
+        'id': id,
+        'rating': clamped.toString(),
+      },
+    );
+  }
+
+  /// Fetches recent scrobbles (`getScrobbles.view`).
+  Future<List<ScrobbleEntry>> getScrobbles({
+    int? count,
+    int? offset,
+    DateTime? from,
+    DateTime? to,
+    String? id,
+  }) async {
+    final params = <String, String>{};
+    if (count != null && count > 0) params['limit'] = count.toString();
+    if (offset != null && offset > 0) params['offset'] = offset.toString();
+    if (from != null) params['from'] = from.toUtc().toIso8601String();
+    if (to != null) params['to'] = to.toUtc().toIso8601String();
+    if (id != null && id.isNotEmpty) params['id'] = id;
+    final env = await call('getScrobbles', params: params);
+    final box = env['scrobbles'] as Map<String, dynamic>? ?? const {};
+    final raw = box['scrobble'] as List<dynamic>? ?? const [];
+    return raw
+        .whereType<Map<String, dynamic>>()
+        .map(ScrobbleEntry.fromJson)
+        .toList(growable: false);
+  }
+
+  /// Fetches currently playing entries across the server (`getNowPlaying.view`).
+  Future<List<NowPlayingEntry>> getNowPlaying() async {
+    final env = await call('getNowPlaying');
+    final box = env['nowPlaying'] as Map<String, dynamic>? ?? const {};
+    final raw = box['entry'] as List<dynamic>? ?? const [];
+    return raw
+        .whereType<Map<String, dynamic>>()
+        .map(NowPlayingEntry.fromJson)
+        .toList(growable: false);
+  }
+
+  /// Lists all bookmarks for the current user (`getBookmarks.view`).
+  Future<List<Bookmark>> getBookmarks() async {
+    final env = await call('getBookmarks');
+    final box = env['bookmarks'] as Map<String, dynamic>? ?? const {};
+    final raw = box['bookmark'] as List<dynamic>? ?? const [];
+    return raw
+        .whereType<Map<String, dynamic>>()
+        .map(Bookmark.fromJson)
+        .toList(growable: false);
+  }
+
+  /// Creates or updates a bookmark at [positionMs] for track [id] (`createBookmark.view`).
+  Future<void> createBookmark(
+    String id,
+    int positionMs, {
+    String? comment,
+  }) async {
+    await call(
+      'createBookmark',
+      params: {
+        'id': id,
+        'position': (positionMs < 0 ? 0 : positionMs).toString(),
+        if (comment != null && comment.trim().isNotEmpty)
+          'comment': comment.trim(),
+      },
+    );
+  }
+
+  /// Deletes the bookmark for track [id] (`deleteBookmark.view`).
+  Future<void> deleteBookmark(String id) async {
+    await call('deleteBookmark', params: {'id': id});
+  }
+
+  /// Lists all internet radio stations (`getInternetRadioStations.view`).
+  Future<List<InternetRadioStation>> getInternetRadioStations() async {
+    final env = await call('getInternetRadioStations');
+    final box =
+        env['internetRadioStations'] as Map<String, dynamic>? ?? const {};
+    final raw = box['internetRadioStation'] as List<dynamic>? ?? const [];
+    return raw
+        .whereType<Map<String, dynamic>>()
+        .map(InternetRadioStation.fromJson)
+        .toList(growable: false);
+  }
+
+  /// Creates an internet radio station (`createInternetRadioStation.view`).
+  Future<void> createInternetRadioStation({
+    required String streamUrl,
+    required String name,
+    String? homepageUrl,
+  }) async {
+    await call(
+      'createInternetRadioStation',
+      params: {
+        'streamUrl': streamUrl.trim(),
+        'name': name.trim(),
+        if (homepageUrl != null && homepageUrl.trim().isNotEmpty)
+          'homepageUrl': homepageUrl.trim(),
+      },
+    );
+  }
+
+  /// Updates an existing internet radio station (`updateInternetRadioStation.view`).
+  Future<void> updateInternetRadioStation({
+    required String id,
+    required String streamUrl,
+    required String name,
+    String? homepageUrl,
+  }) async {
+    await call(
+      'updateInternetRadioStation',
+      params: {
+        'id': id,
+        'streamUrl': streamUrl.trim(),
+        'name': name.trim(),
+        if (homepageUrl != null) 'homepageUrl': homepageUrl.trim(),
+      },
+    );
+  }
+
+  /// Deletes an internet radio station (`deleteInternetRadioStation.view`).
+  Future<void> deleteInternetRadioStation(String id) async {
+    await call('deleteInternetRadioStation', params: {'id': id});
+  }
+
+  /// Lists podcast channels (optionally with episodes or filtered by [id]) (`getPodcasts.view`).
+  Future<List<PodcastChannel>> getPodcasts({
+    bool includeEpisodes = true,
+    String? id,
+  }) async {
+    final env = await call(
+      'getPodcasts',
+      params: {
+        'includeEpisodes': includeEpisodes ? 'true' : 'false',
+        if (id != null && id.isNotEmpty) 'id': id,
+      },
+    );
+    final box = env['podcasts'] as Map<String, dynamic>? ?? const {};
+    final raw = box['channel'] as List<dynamic>? ?? const [];
+    return raw
+        .whereType<Map<String, dynamic>>()
+        .map(PodcastChannel.fromJson)
+        .toList(growable: false);
+  }
+
+  /// Fetches the newest podcast episodes (`getNewestPodcasts.view`).
+  Future<List<PodcastEpisode>> getNewestPodcasts({int count = 20}) async {
+    final env = await call(
+      'getNewestPodcasts',
+      params: {'count': count.toString()},
+    );
+    final box = env['newestPodcasts'] as Map<String, dynamic>? ?? const {};
+    final raw = box['episode'] as List<dynamic>? ?? const [];
+    return raw
+        .whereType<Map<String, dynamic>>()
+        .map(PodcastEpisode.fromJson)
+        .toList(growable: false);
+  }
+
+  /// Triggers a server-side refresh of all podcast channels (`refreshPodcasts.view`).
+  Future<void> refreshPodcasts() async {
+    await call('refreshPodcasts');
+  }
+
+  /// Subscribes to a new podcast RSS feed [url] (`createPodcastChannel.view`).
+  Future<void> createPodcastChannel(String url) async {
+    await call('createPodcastChannel', params: {'url': url.trim()});
+  }
+
+  /// Deletes a podcast channel and its episodes (`deletePodcastChannel.view`).
+  Future<void> deletePodcastChannel(String id) async {
+    await call('deletePodcastChannel', params: {'id': id});
+  }
+
+  /// Requests the server to download podcast episode [id] (`downloadPodcastEpisode.view`).
+  Future<void> downloadPodcastEpisode(String id) async {
+    await call('downloadPodcastEpisode', params: {'id': id});
+  }
+
+  /// Deletes a downloaded podcast episode (`deletePodcastEpisode.view`).
+  Future<void> deletePodcastEpisode(String id) async {
+    await call('deletePodcastEpisode', params: {'id': id});
+  }
+
   Future<SearchResult> search3(
     String query, {
     int artistCount = 20,
     int albumCount = 20,
     int songCount = 30,
+    String? musicFolderId,
   }) async {
     final env = await call(
       'search3',
@@ -903,6 +1103,8 @@ class SubsonicClient {
         'artistCount': artistCount.toString(),
         'albumCount': albumCount.toString(),
         'songCount': songCount.toString(),
+        if (musicFolderId != null && musicFolderId.isNotEmpty)
+          'musicFolderId': musicFolderId,
       },
     );
     final box = env['searchResult3'] as Map<String, dynamic>? ?? const {};
@@ -918,6 +1120,7 @@ class SubsonicClient {
     int albumOffset = 0,
     int songCount = 30,
     int songOffset = 0,
+    String? musicFolderId,
   }) async {
     if (artistOffset == 0 && albumOffset == 0 && songOffset == 0) {
       return search3(
@@ -925,6 +1128,7 @@ class SubsonicClient {
         artistCount: artistCount,
         albumCount: albumCount,
         songCount: songCount,
+        musicFolderId: musicFolderId,
       );
     }
     final env = await call(
@@ -937,6 +1141,8 @@ class SubsonicClient {
         'albumOffset': albumOffset.toString(),
         'songCount': songCount.toString(),
         'songOffset': songOffset.toString(),
+        if (musicFolderId != null && musicFolderId.isNotEmpty)
+          'musicFolderId': musicFolderId,
       },
     );
     final box = env['searchResult3'] as Map<String, dynamic>? ?? const {};
@@ -1206,12 +1412,18 @@ class SubsonicClient {
     return raw.whereType<Map<String, dynamic>>().map(Track.fromJson).toList();
   }
 
-  Future<List<Track>> getRandomSongs({int size = 40, String? genre}) async {
+  Future<List<Track>> getRandomSongs({
+    int size = 40,
+    String? genre,
+    String? musicFolderId,
+  }) async {
     final env = await call(
       'getRandomSongs',
       params: {
         'size': size.toString(),
         if (genre != null && genre.isNotEmpty) 'genre': genre,
+        if (musicFolderId != null && musicFolderId.isNotEmpty)
+          'musicFolderId': musicFolderId,
       },
     );
     final box = env['randomSongs'] as Map<String, dynamic>? ?? const {};
@@ -1219,10 +1431,21 @@ class SubsonicClient {
     return raw.whereType<Map<String, dynamic>>().map(Track.fromJson).toList();
   }
 
-  Future<List<Track>> getSongsByGenre(String genre, {int count = 30}) async {
+  Future<List<Track>> getSongsByGenre(
+    String genre, {
+    int count = 30,
+    int offset = 0,
+    String? musicFolderId,
+  }) async {
     final env = await call(
       'getSongsByGenre',
-      params: {'genre': genre, 'count': count.toString()},
+      params: {
+        'genre': genre,
+        'count': count.toString(),
+        if (offset > 0) 'offset': offset.toString(),
+        if (musicFolderId != null && musicFolderId.isNotEmpty)
+          'musicFolderId': musicFolderId,
+      },
     );
     final box = env['songsByGenre'] as Map<String, dynamic>? ?? const {};
     final raw = box['song'] as List<dynamic>? ?? const [];
@@ -1243,6 +1466,7 @@ class SubsonicClient {
     required List<String> ids,
     String? description,
     int? expiresMs,
+    String? password,
   }) async {
     final params = <String, String>{};
     if (description != null && description.trim().isNotEmpty) {
@@ -1250,6 +1474,9 @@ class SubsonicClient {
     }
     if (expiresMs != null && expiresMs > 0) {
       params['expires'] = expiresMs.toString();
+    }
+    if (password != null && password.isNotEmpty) {
+      params['password'] = password;
     }
     final env = await call(
       'createShare',
@@ -1270,6 +1497,7 @@ class SubsonicClient {
     required String id,
     String? description,
     int? expires,
+    String? password,
   }) async {
     final params = <String, String>{'id': id};
     if (description != null) {
@@ -1277,6 +1505,9 @@ class SubsonicClient {
     }
     if (expires != null) {
       params['expires'] = expires.toString();
+    }
+    if (password != null) {
+      params['password'] = password;
     }
     await call('updateShare', params: params);
   }
@@ -1345,7 +1576,7 @@ class SubsonicClient {
       );
     }
 
-    final baseUri = _parseBaseUri(server.baseUrl);
+    final baseUri = _parseBaseUri(server.effectiveBaseUrl);
     final params = buildAuthParams(
       server,
       extra: {
@@ -1523,7 +1754,7 @@ class SubsonicClient {
     String? folderId,
     Duration requestTimeout = const Duration(seconds: 30),
   }) async {
-    final baseUri = _parseBaseUri(server.baseUrl);
+    final baseUri = _parseBaseUri(server.effectiveBaseUrl);
     final params = buildAuthParams(
       server,
       extra: {
@@ -2270,7 +2501,7 @@ class SubsonicClient {
     Map<String, String> params = const {},
     required String label,
   }) async {
-    final baseUri = _parseBaseUri(server.baseUrl);
+    final baseUri = _parseBaseUri(server.effectiveBaseUrl);
     final cleanEndpoint = endpoint.startsWith('/') ? endpoint.substring(1) : endpoint;
     final uri = baseUri.replace(
       path: '${baseUri.path}/rest/$cleanEndpoint',
@@ -2366,11 +2597,13 @@ class SubsonicClient {
     String endpoint, {
     Map<String, String> params = const {},
     Object? jsonBody,
+    bool rawApiPath = false,
   }) async {
-    final baseUri = _parseBaseUri(server.baseUrl);
+    final baseUri = _parseBaseUri(server.effectiveBaseUrl);
     final cleanEndpoint = endpoint.startsWith('/') ? endpoint.substring(1) : endpoint;
+    final pathPrefix = rawApiPath ? '' : '/rest';
     final uri = baseUri.replace(
-      path: '${baseUri.path}/rest/$cleanEndpoint',
+      path: '${baseUri.path}$pathPrefix/$cleanEndpoint',
       queryParameters: buildAuthParams(server, extra: params),
     );
     final sw = Stopwatch()..start();
@@ -2828,6 +3061,115 @@ class SubsonicClient {
     );
   }
 
+  /// Re-runs Beets identification on an existing queue item
+  /// (`POST /api/tagger/queue/reidentify`). When [splitSingles] is `true`,
+  /// splits a multi-file queue item into individual singleton queue items.
+  Future<List<TaggerQueueItem>> reidentifyTaggerQueueItem(
+    String queueId, {
+    bool splitSingles = false,
+  }) async {
+    final data = await _callOnzokuJson(
+      'POST',
+      'api/tagger/queue/reidentify',
+      rawApiPath: true,
+      jsonBody: {'queueId': queueId, 'splitSingles': splitSingles},
+    );
+    final rawItems = data['items'] as List<dynamic>?;
+    if (rawItems != null) {
+      return rawItems
+          .whereType<Map<String, dynamic>>()
+          .map(TaggerQueueItem.fromJson)
+          .toList(growable: false);
+    }
+    final single = data['item'];
+    if (single is Map<String, dynamic>) {
+      return [TaggerQueueItem.fromJson(single)];
+    }
+    return const [];
+  }
+
+  /// Searches MusicBrainz / Beets candidates interactively for a queue item
+  /// (`POST /api/tagger/queue/search`).
+  Future<List<TaggerCandidate>> searchTaggerCandidates({
+    required String queueId,
+    String? artist,
+    String? album,
+    String? title,
+    String? query,
+    String? releaseId,
+    String? recordingId,
+    int limit = 15,
+  }) async {
+    final trimmedArtist = artist?.trim();
+    final trimmedAlbum = album?.trim();
+    final trimmedTitle = title?.trim();
+    final trimmedQuery = query?.trim();
+    final trimmedReleaseId = releaseId?.trim();
+    final trimmedRecordingId = recordingId?.trim();
+
+    final data = await _callOnzokuJson(
+      'POST',
+      'api/tagger/queue/search',
+      rawApiPath: true,
+      jsonBody: {
+        'queueId': queueId,
+        if (trimmedArtist != null && trimmedArtist.isNotEmpty)
+          'artist': trimmedArtist,
+        if (trimmedAlbum != null && trimmedAlbum.isNotEmpty)
+          'album': trimmedAlbum,
+        if (trimmedTitle != null && trimmedTitle.isNotEmpty)
+          'title': trimmedTitle,
+        if (trimmedQuery != null && trimmedQuery.isNotEmpty)
+          'query': trimmedQuery,
+        if (trimmedReleaseId != null && trimmedReleaseId.isNotEmpty)
+          'releaseId': trimmedReleaseId,
+        if (trimmedRecordingId != null && trimmedRecordingId.isNotEmpty)
+          'recordingId': trimmedRecordingId,
+        'limit': limit,
+      },
+    );
+    final raw = data['candidates'] as List<dynamic>? ?? const [];
+    return raw
+        .whereType<Map<String, dynamic>>()
+        .map(TaggerCandidate.fromJson)
+        .toList(growable: false);
+  }
+
+  /// Attaches a selected MusicBrainz candidate (or Release / Recording MBID)
+  /// to an existing tagger queue item (`POST /api/tagger/queue/attach`).
+  Future<({TaggerQueueItem item, TaggerCandidate? candidate})>
+  attachTaggerCandidate({
+    required String queueId,
+    String? releaseId,
+    String? recordingId,
+    TaggerCandidate? candidate,
+  }) async {
+    final trimmedReleaseId = releaseId?.trim();
+    final trimmedRecordingId = recordingId?.trim();
+
+    final data = await _callOnzokuJson(
+      'POST',
+      'api/tagger/queue/attach',
+      rawApiPath: true,
+      jsonBody: {
+        'queueId': queueId,
+        if (trimmedReleaseId != null && trimmedReleaseId.isNotEmpty)
+          'releaseId': trimmedReleaseId,
+        if (trimmedRecordingId != null && trimmedRecordingId.isNotEmpty)
+          'recordingId': trimmedRecordingId,
+        if (candidate != null) 'candidate': candidate.toJson(),
+      },
+    );
+    final rawItem = data['item'] as Map<String, dynamic>? ?? data;
+    final rawCandidate = data['candidate'];
+    return (
+      item: TaggerQueueItem.fromJson(rawItem),
+      candidate: rawCandidate is Map<String, dynamic>
+          ? TaggerCandidate.fromJson(rawCandidate)
+          : null,
+    );
+  }
+
   /// Enqueues existing library items (songs, an album, or an artist) into the
   /// Beets tagger review queue (`POST /rest/onzoku/tagger/enqueue-library`).
   Future<TaggerEnqueueResult> enqueueLibraryForTagger({
@@ -3241,7 +3583,7 @@ class SubsonicClient {
 
   /// Builds the authenticated SSE stream URI for `/rest/onzoku/sessions/events`.
   Uri buildSharedSessionEventsUri(String sessionId, {String? deviceId}) {
-    final baseUri = _parseBaseUri(server.baseUrl);
+    final baseUri = _parseBaseUri(server.effectiveBaseUrl);
     return baseUri.replace(
       path: '${baseUri.path}/rest/onzoku/sessions/events',
       queryParameters: buildAuthParams(

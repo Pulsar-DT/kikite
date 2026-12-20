@@ -242,12 +242,57 @@ class _EditableCondition {
     this.boolValue = true,
   }) : controller = TextEditingController(text: initialText);
 
+  factory _EditableCondition.fromModel(SmartPlaylistCondition cond) {
+    final key = _specForField(cond.field).key;
+    return _EditableCondition(
+      field: key,
+      op: _normalizeOp(key, cond.op),
+      initialText: cond.value == null ? '' : cond.value.toString(),
+      boolValue: cond.value == true ||
+          cond.value?.toString().toLowerCase() == 'true',
+    );
+  }
+
   String field;
   String op;
   bool boolValue;
   final TextEditingController controller;
 
   void dispose() => controller.dispose();
+}
+
+class _EditableRuleGroup {
+  _EditableRuleGroup({
+    this.match = 'all',
+    List<_EditableCondition>? rows,
+    List<_EditableRuleGroup>? groups,
+  }) : rows = rows ?? [],
+       groups = groups ?? [];
+
+  factory _EditableRuleGroup.fromModel(SmartPlaylistRules model) =>
+      _EditableRuleGroup(
+        match: model.match == 'any' ? 'any' : 'all',
+        rows: [
+          for (final cond in model.conditions)
+            _EditableCondition.fromModel(cond),
+        ],
+        groups: [
+          for (final g in model.groups) _EditableRuleGroup.fromModel(g),
+        ],
+      );
+
+  String match;
+  final List<_EditableCondition> rows;
+  final List<_EditableRuleGroup> groups;
+
+  void dispose() {
+    for (final r in rows) {
+      r.dispose();
+    }
+    for (final g in groups) {
+      g.dispose();
+    }
+  }
 }
 
 /// Opens the Smart Playlist rule builder dialog and persists via `/rest/onzoku/smartPlaylist`.
@@ -308,13 +353,14 @@ class _SmartPlaylistDialog extends ConsumerStatefulWidget {
 }
 
 class _SmartPlaylistDialogState extends ConsumerState<_SmartPlaylistDialog> {
+  static const int _maxUiGroupDepth = 4;
+
   late final TextEditingController _nameCtrl;
   late final TextEditingController _commentCtrl;
   late final TextEditingController _maxItemsCtrl;
-  late String _match;
   late String _sortBy;
   late bool _isPublic;
-  late final List<_EditableCondition> _rows;
+  late _EditableRuleGroup _rootGroup;
   String? _validationError;
 
   Timer? _previewDebounce;
@@ -332,28 +378,22 @@ class _SmartPlaylistDialogState extends ConsumerState<_SmartPlaylistDialog> {
     _maxItemsCtrl = TextEditingController(
       text: (ex?.maxItems ?? 50).toString(),
     );
-    _match = ex?.rules.match == 'any' ? 'any' : 'all';
     _sortBy = _normalizeSortBy(ex?.sortBy);
     _isPublic = ex?.public ?? false;
 
-    if (ex != null && ex.rules.conditions.isNotEmpty) {
-      _rows = [
-        for (final cond in ex.rules.conditions)
-          _EditableCondition(
-            field: _specForField(cond.field).key,
-            op: _normalizeOp(_specForField(cond.field).key, cond.op),
-            initialText: cond.value == null ? '' : cond.value.toString(),
-            boolValue: cond.value == true ||
-                cond.value?.toString().toLowerCase() == 'true',
-          ),
-      ];
+    if (ex != null &&
+        (ex.rules.conditions.isNotEmpty || ex.rules.groups.isNotEmpty)) {
+      _rootGroup = _EditableRuleGroup.fromModel(ex.rules);
     } else {
-      _rows = [
-        _EditableCondition(
-          field: 'genre',
-          op: 'contains',
-        ),
-      ];
+      _rootGroup = _EditableRuleGroup(
+        match: ex?.rules.match == 'any' ? 'any' : 'all',
+        rows: [
+          _EditableCondition(
+            field: 'genre',
+            op: 'contains',
+          ),
+        ],
+      );
     }
 
     _schedulePreview(immediate: ex != null);
@@ -365,15 +405,16 @@ class _SmartPlaylistDialogState extends ConsumerState<_SmartPlaylistDialog> {
     _nameCtrl.dispose();
     _commentCtrl.dispose();
     _maxItemsCtrl.dispose();
-    for (final row in _rows) {
-      row.dispose();
-    }
+    _rootGroup.dispose();
     super.dispose();
   }
 
-  SmartPlaylistRules? _buildValidRulesOrNull({bool setErrors = false}) {
+  SmartPlaylistRules? _buildGroupRulesOrNull(
+    _EditableRuleGroup group, {
+    bool setErrors = false,
+  }) {
     final conditions = <SmartPlaylistCondition>[];
-    for (final row in _rows) {
+    for (final row in group.rows) {
       final spec = _specForField(row.field);
       if (spec.kind == _RuleFieldKind.boolean) {
         conditions.add(
@@ -421,8 +462,23 @@ class _SmartPlaylistDialogState extends ConsumerState<_SmartPlaylistDialog> {
         );
       }
     }
-    return SmartPlaylistRules(match: _match, conditions: conditions);
+    final nestedGroups = <SmartPlaylistRules>[];
+    for (final child in group.groups) {
+      final builtChild = _buildGroupRulesOrNull(child, setErrors: setErrors);
+      if (builtChild == null) return null;
+      if (builtChild.conditions.isNotEmpty || builtChild.groups.isNotEmpty) {
+        nestedGroups.add(builtChild);
+      }
+    }
+    return SmartPlaylistRules(
+      match: group.match,
+      conditions: conditions,
+      groups: nestedGroups,
+    );
   }
+
+  SmartPlaylistRules? _buildValidRulesOrNull({bool setErrors = false}) =>
+      _buildGroupRulesOrNull(_rootGroup, setErrors: setErrors);
 
   void _schedulePreview({bool immediate = false}) {
     _previewDebounce?.cancel();
@@ -476,49 +532,65 @@ class _SmartPlaylistDialogState extends ConsumerState<_SmartPlaylistDialog> {
   }
 
   void _applyTemplate(_StarterTemplate tpl) {
-    final oldRows = List<_EditableCondition>.from(_rows);
+    final oldRoot = _rootGroup;
     setState(() {
       if (_nameCtrl.text.trim().isEmpty ||
           _kStarterTemplates.any((t) => t.name == _nameCtrl.text.trim())) {
         _nameCtrl.text = tpl.name;
       }
-      _match = tpl.match;
       _sortBy = tpl.sortBy;
       _maxItemsCtrl.text = tpl.maxItems.toString();
       _validationError = null;
-      _rows
-        ..clear()
-        ..addAll([
+      _rootGroup = _EditableRuleGroup(
+        match: tpl.match,
+        rows: [
           for (final cond in tpl.conditions)
-            _EditableCondition(
-              field: cond.field,
-              op: _normalizeOp(cond.field, cond.op),
-              initialText: cond.value == null ? '' : cond.value.toString(),
-              boolValue: cond.value == true ||
-                  cond.value?.toString().toLowerCase() == 'true',
-            ),
-        ]);
+            _EditableCondition.fromModel(cond),
+        ],
+      );
     });
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      for (final r in oldRows) {
-        r.dispose();
-      }
+      oldRoot.dispose();
     });
     _schedulePreview(immediate: true);
   }
 
-  void _addRow() {
+  void _addRow(_EditableRuleGroup group) {
     setState(() {
-      _rows.add(_EditableCondition(field: 'genre', op: 'contains'));
+      group.rows.add(_EditableCondition(field: 'genre', op: 'contains'));
     });
     _schedulePreview();
   }
 
-  void _removeRow(int index) {
-    if (_rows.length <= 1) return;
-    final removed = _rows[index];
+  void _removeRow(_EditableRuleGroup group, int index) {
+    final isRoot = identical(group, _rootGroup);
+    if (isRoot && group.rows.length <= 1 && group.groups.isEmpty) return;
+    final removed = group.rows[index];
     setState(() {
-      _rows.removeAt(index);
+      group.rows.removeAt(index);
+    });
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      removed.dispose();
+    });
+    _schedulePreview();
+  }
+
+  void _addNestedGroup(_EditableRuleGroup parent) {
+    setState(() {
+      parent.groups.add(
+        _EditableRuleGroup(
+          match: parent.match == 'all' ? 'any' : 'all',
+          rows: [_EditableCondition(field: 'genre', op: 'contains')],
+        ),
+      );
+    });
+    _schedulePreview();
+  }
+
+  void _removeNestedGroup(_EditableRuleGroup parent, int index) {
+    final removed = parent.groups[index];
+    setState(() {
+      parent.groups.removeAt(index);
     });
     WidgetsBinding.instance.addPostFrameCallback((_) {
       removed.dispose();
@@ -638,49 +710,11 @@ class _SmartPlaylistDialogState extends ConsumerState<_SmartPlaylistDialog> {
                 ),
               ),
               const SizedBox(height: AppTokens.spaceMd),
-              Wrap(
-                spacing: 8,
-                runSpacing: 6,
-                crossAxisAlignment: WrapCrossAlignment.center,
-                children: [
-                  Text(
-                    'Match',
-                    style: TextStyle(
-                      color: c.text,
-                      fontSize: 13.5,
-                      fontWeight: FontWeight.w600,
-                    ),
-                  ),
-                  ChoiceChip(
-                    label: const Text('All rules'),
-                    selected: _match == 'all',
-                    onSelected: (_) {
-                      setState(() => _match = 'all');
-                      _schedulePreview();
-                    },
-                  ),
-                  ChoiceChip(
-                    label: const Text('Any rule'),
-                    selected: _match == 'any',
-                    onSelected: (_) {
-                      setState(() => _match = 'any');
-                      _schedulePreview();
-                    },
-                  ),
-                ],
-              ),
-              const SizedBox(height: AppTokens.spaceMd),
-              for (var i = 0; i < _rows.length; i++) ...[
-                _buildRuleRow(context, i, regularPlaylists),
-                const SizedBox(height: AppTokens.spaceSm),
-              ],
-              Align(
-                alignment: Alignment.centerLeft,
-                child: TextButton.icon(
-                  onPressed: _addRow,
-                  icon: const Icon(LucideIcons.plus, size: 15),
-                  label: const Text('Add rule'),
-                ),
+              _buildRuleGroupSection(
+                context,
+                _rootGroup,
+                regularPlaylists,
+                depth: 0,
               ),
               const SizedBox(height: AppTokens.spaceMd),
               LayoutBuilder(
@@ -835,13 +869,132 @@ class _SmartPlaylistDialogState extends ConsumerState<_SmartPlaylistDialog> {
     );
   }
 
+  Widget _buildRuleGroupSection(
+    BuildContext context,
+    _EditableRuleGroup group,
+    List<Playlist> regularPlaylists, {
+    required int depth,
+    VoidCallback? onRemoveGroup,
+  }) {
+    final c = context.colors;
+    final isRoot = depth == 0;
+    final canRemoveRow =
+        !isRoot || group.rows.length > 1 || group.groups.isNotEmpty;
+
+    final body = Column(
+      key: ObjectKey(group),
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Row(
+          children: [
+            Expanded(
+              child: Wrap(
+                spacing: 8,
+                runSpacing: 6,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                children: [
+                  Text(
+                    isRoot ? 'Match' : 'Nested group — match',
+                    style: TextStyle(
+                      color: isRoot ? c.text : c.accent,
+                      fontSize: isRoot ? 13.5 : 12.5,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                  ChoiceChip(
+                    label: const Text('All (AND)'),
+                    visualDensity: VisualDensity.compact,
+                    selected: group.match == 'all',
+                    onSelected: (_) {
+                      setState(() => group.match = 'all');
+                      _schedulePreview();
+                    },
+                  ),
+                  ChoiceChip(
+                    label: const Text('Any (OR)'),
+                    visualDensity: VisualDensity.compact,
+                    selected: group.match == 'any',
+                    onSelected: (_) {
+                      setState(() => group.match = 'any');
+                      _schedulePreview();
+                    },
+                  ),
+                ],
+              ),
+            ),
+            if (onRemoveGroup != null)
+              IconButton(
+                tooltip: 'Remove group',
+                visualDensity: VisualDensity.compact,
+                onPressed: onRemoveGroup,
+                icon: Icon(LucideIcons.trash2, size: 15, color: c.err),
+              ),
+          ],
+        ),
+        const SizedBox(height: AppTokens.spaceSm),
+        for (var i = 0; i < group.rows.length; i++) ...[
+          _buildRuleRow(
+            context,
+            group,
+            i,
+            regularPlaylists,
+            canRemove: canRemoveRow,
+          ),
+          const SizedBox(height: AppTokens.spaceSm),
+        ],
+        for (var gIdx = 0; gIdx < group.groups.length; gIdx++) ...[
+          _buildRuleGroupSection(
+            context,
+            group.groups[gIdx],
+            regularPlaylists,
+            depth: depth + 1,
+            onRemoveGroup: () => _removeNestedGroup(group, gIdx),
+          ),
+          const SizedBox(height: AppTokens.spaceSm),
+        ],
+        Wrap(
+          spacing: 8,
+          runSpacing: 4,
+          children: [
+            TextButton.icon(
+              onPressed: () => _addRow(group),
+              icon: const Icon(LucideIcons.plus, size: 15),
+              label: const Text('Add rule'),
+            ),
+            if (depth < _maxUiGroupDepth)
+              TextButton.icon(
+                onPressed: () => _addNestedGroup(group),
+                icon: const Icon(LucideIcons.folderPlus, size: 15),
+                label: const Text('Add rule group'),
+              ),
+          ],
+        ),
+      ],
+    );
+
+    if (isRoot) return body;
+
+    return Container(
+      margin: const EdgeInsets.only(left: 10),
+      padding: const EdgeInsets.all(AppTokens.spaceSm),
+      decoration: BoxDecoration(
+        color: c.card.withValues(alpha: 0.72),
+        borderRadius: BorderRadius.circular(AppTokens.radiusMd),
+        border: Border.all(color: c.accent.withValues(alpha: 0.35)),
+      ),
+      child: body,
+    );
+  }
+
   Widget _buildRuleRow(
     BuildContext context,
+    _EditableRuleGroup group,
     int index,
-    List<Playlist> regularPlaylists,
-  ) {
+    List<Playlist> regularPlaylists, {
+    required bool canRemove,
+  }) {
     final c = context.colors;
-    final row = _rows[index];
+    final row = group.rows[index];
     final spec = _specForField(row.field);
     final ops = _opsForField(row.field);
     if (!ops.containsKey(row.op)) {
@@ -1050,11 +1203,11 @@ class _SmartPlaylistDialogState extends ConsumerState<_SmartPlaylistDialog> {
               valueWidget,
               IconButton(
                 tooltip: 'Remove rule',
-                onPressed: _rows.length > 1 ? () => _removeRow(index) : null,
+                onPressed: canRemove ? () => _removeRow(group, index) : null,
                 icon: Icon(
                   LucideIcons.trash2,
                   size: 16,
-                  color: _rows.length > 1 ? c.dim : c.faint,
+                  color: canRemove ? c.dim : c.faint,
                 ),
               ),
             ],

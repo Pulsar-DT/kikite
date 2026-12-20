@@ -55,7 +55,8 @@ class FlutterWindow : public Win32Window {
   // Always-on-top, mini-player mode, and system tray state.
   void CreateTrayIcon();
   void DestroyTrayIcon();
-  void ToggleWindowVisibility();
+  void UpdateTrayTooltip();
+  bool ToggleWindowVisibility();
 
   bool always_on_top_ = false;
   bool mini_player_mode_ = false;
@@ -65,6 +66,10 @@ class FlutterWindow : public Win32Window {
   bool minimize_to_tray_ = false;
   bool tray_icon_created_ = false;
   bool quitting_ = false;
+  std::wstring tray_now_playing_ = L"Not Playing";
+  bool tray_has_track_ = false;
+  bool tray_playing_ = false;
+  bool tray_is_starred_ = false;
   UINT taskbar_created_msg_ = 0;
 };
 

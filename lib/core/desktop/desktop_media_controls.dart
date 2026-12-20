@@ -5,6 +5,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:kikite/core/logging/app_logger.dart';
 
+import '../audio/queue_engine.dart';
 import 'mpris_service.dart';
 
 void _logMediaControlsDebug(String message) {
@@ -87,6 +88,26 @@ class ChannelDesktopMediaControls implements DesktopMediaControls {
             return true;
           }
           return false;
+        case 'setShuffle':
+          if (call.arguments is bool) {
+            await handlers.onSetShuffle(call.arguments as bool);
+            return true;
+          }
+          return false;
+        case 'setRepeatMode':
+          if (call.arguments is String) {
+            final mode = switch (call.arguments as String) {
+              'Track' => RepeatMode.one,
+              'Playlist' => RepeatMode.all,
+              _ => RepeatMode.off,
+            };
+            await handlers.onSetLoopStatus(mode);
+            return true;
+          }
+          return false;
+        case 'toggleFavorite':
+          await handlers.onToggleFavorite?.call();
+          return true;
         default:
           return null;
       }
@@ -125,6 +146,9 @@ class ChannelDesktopMediaControls implements DesktopMediaControls {
         'playing': snapshot.playing,
         'playbackStatus': snapshot.playbackStatus,
         'playbackSpeed': snapshot.playbackSpeed,
+        'shuffled': snapshot.shuffled,
+        'repeatMode': snapshot.loopStatus,
+        'isStarred': track != null && track.starred.isNotEmpty,
         'artUrl': snapshot.artUrl,
       });
     } on MissingPluginException {

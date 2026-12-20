@@ -9,7 +9,16 @@ class AppDelegate: FlutterAppDelegate {
   private var dartReady = false
   private(set) var minimizeToTray = false
   private var statusItem: NSStatusItem?
+  private var nowPlayingMenuItem: NSMenuItem?
+  private var playPauseMenuItem: NSMenuItem?
+  private var previousMenuItem: NSMenuItem?
+  private var nextMenuItem: NSMenuItem?
+  private var favoriteMenuItem: NSMenuItem?
   private var showHideMenuItem: NSMenuItem?
+  private var trayNowPlaying = "Not Playing"
+  private var trayHasTrack = false
+  private var trayPlaying = false
+  private var trayIsStarred = false
 
   private var activeObserver: NSObjectProtocol?
 
@@ -43,8 +52,40 @@ class AppDelegate: FlutterAppDelegate {
     } else if let item = statusItem {
       NSStatusBar.system.removeStatusItem(item)
       statusItem = nil
+      nowPlayingMenuItem = nil
+      playPauseMenuItem = nil
+      previousMenuItem = nil
+      nextMenuItem = nil
+      favoriteMenuItem = nil
       showHideMenuItem = nil
     }
+  }
+
+  func updateTrayState(
+    nowPlaying: String,
+    hasTrack: Bool,
+    playing: Bool,
+    isStarred: Bool
+  ) {
+    trayNowPlaying = nowPlaying.isEmpty ? "Not Playing" : nowPlaying
+    trayHasTrack = hasTrack
+    trayPlaying = playing
+    trayIsStarred = isStarred
+    applyTrayMenuState()
+  }
+
+  private func applyTrayMenuState() {
+    nowPlayingMenuItem?.title = trayNowPlaying
+    nowPlayingMenuItem?.isEnabled = false
+    playPauseMenuItem?.title =
+      trayHasTrack ? (trayPlaying ? "Pause" : "Play") : "Play / Pause"
+    playPauseMenuItem?.isEnabled = trayHasTrack
+    previousMenuItem?.isEnabled = trayHasTrack
+    nextMenuItem?.isEnabled = trayHasTrack
+    favoriteMenuItem?.title =
+      trayIsStarred ? "Remove from Favorites" : "Add to Favorites"
+    favoriteMenuItem?.isEnabled = trayHasTrack
+    statusItem?.button?.toolTip = trayHasTrack ? trayNowPlaying : "Kikite"
   }
 
   private func ensureStatusItem() {
@@ -61,10 +102,65 @@ class AppDelegate: FlutterAppDelegate {
       } else {
         button.title = "K"
       }
-      button.toolTip = "Kikite"
+      button.toolTip = trayHasTrack ? trayNowPlaying : "Kikite"
     }
 
     let menu = NSMenu()
+    menu.autoenablesItems = false
+
+    let nowPlayingItem = NSMenuItem(
+      title: trayNowPlaying,
+      action: nil,
+      keyEquivalent: ""
+    )
+    nowPlayingItem.isEnabled = false
+    menu.addItem(nowPlayingItem)
+    self.nowPlayingMenuItem = nowPlayingItem
+
+    menu.addItem(NSMenuItem.separator())
+
+    let playPauseItem = NSMenuItem(
+      title: trayHasTrack ? (trayPlaying ? "Pause" : "Play") : "Play / Pause",
+      action: #selector(trayPlayPause),
+      keyEquivalent: ""
+    )
+    playPauseItem.target = self
+    playPauseItem.isEnabled = trayHasTrack
+    menu.addItem(playPauseItem)
+    self.playPauseMenuItem = playPauseItem
+
+    let previousItem = NSMenuItem(
+      title: "Previous Track",
+      action: #selector(trayPrevious),
+      keyEquivalent: ""
+    )
+    previousItem.target = self
+    previousItem.isEnabled = trayHasTrack
+    menu.addItem(previousItem)
+    self.previousMenuItem = previousItem
+
+    let nextItem = NSMenuItem(
+      title: "Next Track",
+      action: #selector(trayNext),
+      keyEquivalent: ""
+    )
+    nextItem.target = self
+    nextItem.isEnabled = trayHasTrack
+    menu.addItem(nextItem)
+    self.nextMenuItem = nextItem
+
+    let favoriteItem = NSMenuItem(
+      title: trayIsStarred ? "Remove from Favorites" : "Add to Favorites",
+      action: #selector(trayToggleFavorite),
+      keyEquivalent: ""
+    )
+    favoriteItem.target = self
+    favoriteItem.isEnabled = trayHasTrack
+    menu.addItem(favoriteItem)
+    self.favoriteMenuItem = favoriteItem
+
+    menu.addItem(NSMenuItem.separator())
+
     let toggleItem = NSMenuItem(
       title: "Show / Hide Kikite",
       action: #selector(toggleMainWindow),
@@ -73,24 +169,6 @@ class AppDelegate: FlutterAppDelegate {
     toggleItem.target = self
     menu.addItem(toggleItem)
     self.showHideMenuItem = toggleItem
-
-    menu.addItem(NSMenuItem.separator())
-
-    let playPauseItem = NSMenuItem(
-      title: "Play / Pause",
-      action: #selector(trayPlayPause),
-      keyEquivalent: ""
-    )
-    playPauseItem.target = self
-    menu.addItem(playPauseItem)
-
-    let nextItem = NSMenuItem(
-      title: "Next Track",
-      action: #selector(trayNext),
-      keyEquivalent: ""
-    )
-    nextItem.target = self
-    menu.addItem(nextItem)
 
     menu.addItem(NSMenuItem.separator())
 
@@ -124,8 +202,16 @@ class AppDelegate: FlutterAppDelegate {
     windowChannel?.invokeMethod("onTrayCommand", arguments: "playPause")
   }
 
+  @objc private func trayPrevious() {
+    windowChannel?.invokeMethod("onTrayCommand", arguments: "previous")
+  }
+
   @objc private func trayNext() {
     windowChannel?.invokeMethod("onTrayCommand", arguments: "next")
+  }
+
+  @objc private func trayToggleFavorite() {
+    windowChannel?.invokeMethod("onTrayCommand", arguments: "toggleFavorite")
   }
 
   @objc private func trayQuit() {

@@ -18,12 +18,16 @@ import '../features/home/home_screen.dart';
 import '../features/library/library_screen.dart';
 import '../features/logs/app_logs_screen.dart';
 import '../features/lyrics/lyrics_editor_screen.dart';
+import '../features/media/bookmarks_screen.dart';
+import '../features/media/internet_radio_screen.dart';
+import '../features/media/podcasts_screen.dart';
 import '../features/onzoku/onzoku_manager_screen.dart';
 import '../features/search/search_screen.dart';
 import '../features/sessions/guest_join_dialog.dart';
 import '../features/settings/player_layouts_settings_screen.dart';
 import '../features/settings/settings_screen.dart';
 import '../features/shares/public_share_screen.dart';
+import '../features/stats/listening_history_screen.dart';
 import '../features/stats/stats_screen.dart';
 import '../features/tv/tv_pair_screen.dart';
 import '../features/workspace/modular_workspace_screen.dart';
@@ -374,7 +378,31 @@ final routerProvider = Provider<GoRouter>((ref) {
           ),
           GoRoute(
             path: '/stats',
-            builder: (_, _) => const StatsScreen(),
+            builder: (_, state) => StatsScreen(
+              initialSection: StatsSection.fromId(
+                state.uri.queryParameters['tab'],
+              ),
+            ),
+          ),
+          GoRoute(
+            path: '/history',
+            builder: (_, _) => const ListeningHistoryScreen(),
+          ),
+          GoRoute(
+            path: '/activity',
+            builder: (_, _) => const LiveActivityScreen(),
+          ),
+          GoRoute(
+            path: '/bookmarks',
+            builder: (_, _) => const BookmarksScreen(),
+          ),
+          GoRoute(
+            path: '/radio',
+            builder: (_, _) => const InternetRadioScreen(),
+          ),
+          GoRoute(
+            path: '/podcasts',
+            builder: (_, _) => const PodcastsScreen(),
           ),
           GoRoute(
             path: '/share/:id',

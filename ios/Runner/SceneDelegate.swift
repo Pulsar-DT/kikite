@@ -28,6 +28,10 @@ class SceneDelegate: FlutterSceneDelegate {
 
     if let url = connectionOptions.urlContexts.first?.url {
       AppDelegate.shared?.handleIncomingDeepLink(url.absoluteString, isInitial: true)
+    } else if let userActivity = connectionOptions.userActivities.first(where: {
+      $0.activityType == NSUserActivityTypeBrowsingWeb && $0.webpageURL != nil
+    }), let url = userActivity.webpageURL {
+      AppDelegate.shared?.handleIncomingDeepLink(url.absoluteString, isInitial: true)
     }
   }
 
@@ -46,6 +50,18 @@ class SceneDelegate: FlutterSceneDelegate {
     super.scene(scene, openURLContexts: URLContexts)
 
     if let url = URLContexts.first?.url {
+      AppDelegate.shared?.handleIncomingDeepLink(url.absoluteString, isInitial: false)
+    }
+  }
+
+  override func scene(
+    _ scene: UIScene,
+    continue userActivity: NSUserActivity
+  ) {
+    super.scene(scene, continue: userActivity)
+
+    if userActivity.activityType == NSUserActivityTypeBrowsingWeb,
+       let url = userActivity.webpageURL {
       AppDelegate.shared?.handleIncomingDeepLink(url.absoluteString, isInitial: false)
     }
   }

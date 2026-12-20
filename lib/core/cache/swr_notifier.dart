@@ -53,6 +53,11 @@ abstract class StaleWhileRevalidateNotifier<T> extends AsyncNotifier<T> {
   /// Optional hook invoked after a fresh remote fetch succeeds.
   void onFreshData(ServerConfig srv, T value) {}
 
+  /// Optional hook called in [build] to watch additional providers (such as
+  /// global library folder filters) that should invalidate and reload this
+  /// resource when changed.
+  void watchDependencies() {}
+
   String _scopeKeyFor(ServerConfig srv) {
     final user = srv.username.trim();
     return user.isNotEmpty ? '${srv.id}::$user' : srv.id;
@@ -62,6 +67,7 @@ abstract class StaleWhileRevalidateNotifier<T> extends AsyncNotifier<T> {
   Future<T> build() async {
     final srv = ref.watch(activeServerProvider);
     final client = ref.watch(subsonicClientProvider);
+    watchDependencies();
     final epoch = ++_epoch;
     _lastJson = null;
 

@@ -15,6 +15,7 @@ import 'app/shell.dart';
 import 'app/splash.dart';
 import 'core/audio/media_kit_player_service.dart';
 import 'core/audio/mobile_audio_player_service.dart';
+import 'core/audio/playback_controller.dart';
 import 'core/desktop/desktop_shortcuts.dart';
 import 'core/desktop/window_controls.dart';
 import 'core/logging/global_error_hooks.dart';
@@ -155,9 +156,11 @@ class _KikiteAppState extends ConsumerState<KikiteApp>
     _lifecycle = AppLifecycleListener(
       onResume: () {
         if (!mounted) return;
-        if (ref.read(settingsProvider).effectiveThemeMode.isMaterialYou) {
+        final currentSettings = ref.read(settingsProvider);
+        if (currentSettings.effectiveThemeMode.isMaterialYou) {
           unawaited(ref.read(systemMaterialThemeProvider.notifier).refresh());
         }
+        if (currentSettings.offlineMode) return;
         unawaited(
           ref
               .read(serversProvider.notifier)
@@ -228,14 +231,37 @@ class _KikiteAppState extends ConsumerState<KikiteApp>
       return;
     }
 
+    final localAudioPaths = <String>[];
+    var handledDeepLink = false;
     for (final raw in widget.initialLinks) {
-      final action = parseDeepLinkString(raw);
-      if (action != null) {
-        WidgetsBinding.instance.addPostFrameCallback((_) {
-          _applyDeepLinkAction(action);
-        });
-        break;
+      if (!handledDeepLink) {
+        final action = parseDeepLinkString(raw);
+        if (action != null) {
+          handledDeepLink = true;
+          WidgetsBinding.instance.addPostFrameCallback((_) {
+            _applyDeepLinkAction(action);
+          });
+          continue;
+        }
       }
+      final trimmed = raw.trim();
+      if (trimmed.isEmpty || trimmed.startsWith('-')) continue;
+      if (PlaybackController.isSupportedLocalAudioPath(trimmed)) {
+        final path = PlaybackController.normalizeLocalFilePath(trimmed);
+        try {
+          if (File(path).existsSync()) {
+            localAudioPaths.add(path);
+          }
+        } catch (_) {}
+      }
+    }
+    if (localAudioPaths.isNotEmpty) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) return;
+        unawaited(
+          ref.read(playbackControllerProvider).playLocalFiles(localAudioPaths),
+        );
+      });
     }
 
     _deepLinkChannel.setMethodCallHandler((call) async {
@@ -301,8 +327,21 @@ class _KikiteAppState extends ConsumerState<KikiteApp>
 
   void _handleDeepLinkString(String raw) {
     final action = parseDeepLinkString(raw);
-    if (action == null || !mounted) return;
-    _applyDeepLinkAction(action);
+    if (action != null) {
+      if (!mounted) return;
+      _applyDeepLinkAction(action);
+      return;
+    }
+    if (!kIsWeb && mounted && PlaybackController.isSupportedLocalAudioPath(raw)) {
+      final path = PlaybackController.normalizeLocalFilePath(raw);
+      try {
+        if (File(path).existsSync()) {
+          unawaited(
+            ref.read(playbackControllerProvider).playLocalFiles([path]),
+          );
+        }
+      } catch (_) {}
+    }
   }
 
   void _applyDeepLinkAction(DeepLinkAction action) {

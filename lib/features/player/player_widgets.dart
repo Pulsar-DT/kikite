@@ -18,13 +18,16 @@ import '../../core/theme/haptics.dart';
 import '../../core/theme/tokens.dart';
 import '../../core/theme/widgets.dart';
 import '../../core/web/web_platform.dart';
+import '../../shared/widgets/star_rating.dart';
 import '../library/tag_editor_dialog.dart';
+import '../media/bookmarks_screen.dart';
 import '../playlists/playlist_dialogs.dart';
 import '../playlists/smart_playlist_dialog.dart';
 import '../sessions/sessions_sheet.dart';
 import '../shares/shares_sheet.dart';
 import 'expanded_player_screen.dart';
 import 'sonic_path_dialog.dart';
+import 'track_info_sheet.dart';
 
 /// Native window fullscreen bridge for desktop and web targets.
 abstract final class WindowFullscreen {
@@ -1725,6 +1728,12 @@ Future<void> showTrackContextMenuAt({
   final dlState = ref.read(downloadsProvider);
   final isTrackOffline = dlState.isTrackQueuedOrDone(track.id);
   final canPlayFromList = includePlay && trackList.isNotEmpty;
+  final starred = hasAccount && isTrackStarred(ref, track);
+  final pbSnapshot = ref.read(playbackProvider);
+  final canBookmark =
+      hasAccount &&
+      !track.id.startsWith('radio:') &&
+      pbSnapshot.currentTrack?.id == track.id;
   final selected = await _showAdaptiveActionMenu(
     context: context,
     globalPos: globalPos,
@@ -1749,6 +1758,20 @@ Future<void> showTrackContextMenuAt({
         label: 'Add to queue',
         icon: LucideIcons.listPlus,
       ),
+      if (hasAccount) ...[
+        _AdaptiveMenuAction(
+          value: 'star',
+          label: starred ? 'Remove Star' : 'Star',
+          icon: starred ? Icons.favorite_rounded : Icons.favorite_border_rounded,
+        ),
+        _AdaptiveMenuAction(
+          value: 'rate',
+          label: track.userRating != null && track.userRating! > 0
+              ? 'Rate (${track.userRating}★)…'
+              : 'Rate…',
+          icon: Icons.star_outline_rounded,
+        ),
+      ],
       if (hasAccount && DownloadStorage.isSupported)
         _AdaptiveMenuAction(
           value: 'download',
@@ -1762,6 +1785,12 @@ Future<void> showTrackContextMenuAt({
           label: 'Add to playlist…',
           icon: LucideIcons.listMusic,
         ),
+        if (canBookmark)
+          const _AdaptiveMenuAction(
+            value: 'bookmark',
+            label: 'Save Bookmark…',
+            icon: LucideIcons.bookmarkPlus,
+          ),
         const _AdaptiveMenuAction(
           value: 'radio',
           label: 'Start radio',
@@ -1779,6 +1808,11 @@ Future<void> showTrackContextMenuAt({
           icon: LucideIcons.share2,
         ),
       ],
+      const _AdaptiveMenuAction(
+        value: 'info',
+        label: 'Track Info & Credits',
+        icon: LucideIcons.info,
+      ),
       if (canEditTags)
         const _AdaptiveMenuAction(
           value: 'edit_tags',
@@ -1808,6 +1842,33 @@ Future<void> showTrackContextMenuAt({
       await ctrl.playNext([track]);
     case 'queue':
       await ctrl.addToQueue([track]);
+    case 'star':
+      if (context.mounted) {
+        await toggleTrackStar(context, ref, track, currentStarred: starred);
+      }
+    case 'rate':
+      if (context.mounted) {
+        await showRatingDialog(
+          context,
+          ref,
+          itemId: track.id,
+          title: track.title,
+          subtitle: track.formattedArtist,
+          initialRating: track.userRating ?? 0,
+          isTrack: true,
+          albumId: track.albumId.isNotEmpty ? track.albumId : null,
+          artistId: track.artistId.isNotEmpty ? track.artistId : null,
+        );
+      }
+    case 'info':
+      if (context.mounted) {
+        await showTrackInfoSheet(
+          context,
+          ref,
+          track,
+          onNavigateAway: onNavigateAway,
+        );
+      }
     case 'download':
       if (isTrackOffline) {
         await dm.removeTrackDownload(track.id);
@@ -1821,6 +1882,15 @@ Future<void> showTrackContextMenuAt({
           ref,
           songIds: [track.id],
           itemLabel: track.title,
+        );
+      }
+    case 'bookmark':
+      if (context.mounted) {
+        await showSaveBookmarkDialog(
+          context,
+          ref,
+          track: track,
+          position: ref.read(playbackProvider).position,
         );
       }
     case 'radio':
@@ -1970,6 +2040,7 @@ Future<void> showAlbumContextMenu(
       .read(downloadsProvider)
       .albums
       .any((a) => a.id == album.id);
+  final starred = isAlbumStarred(ref, album);
   final selected = await _showAdaptiveActionMenu(
     context: context,
     globalPos: globalPos,
@@ -1993,6 +2064,18 @@ Future<void> showAlbumContextMenu(
         value: 'queue',
         label: 'Add to queue',
         icon: LucideIcons.listPlus,
+      ),
+      _AdaptiveMenuAction(
+        value: 'star',
+        label: starred ? 'Remove Star' : 'Star',
+        icon: starred ? Icons.favorite_rounded : Icons.favorite_border_rounded,
+      ),
+      _AdaptiveMenuAction(
+        value: 'rate',
+        label: album.userRating > 0
+            ? 'Rate (${album.userRating}★)…'
+            : 'Rate…',
+        icon: Icons.star_outline_rounded,
       ),
       if (DownloadStorage.isSupported)
         _AdaptiveMenuAction(
@@ -2030,6 +2113,27 @@ Future<void> showAlbumContextMenu(
     ],
   );
   if (selected == null) return;
+  if (selected == 'star') {
+    if (context.mounted) {
+      await toggleAlbumStar(context, ref, album, currentStarred: starred);
+    }
+    return;
+  }
+  if (selected == 'rate') {
+    if (context.mounted) {
+      await showRatingDialog(
+        context,
+        ref,
+        itemId: album.id,
+        title: album.name,
+        subtitle: album.formattedArtist,
+        initialRating: album.userRating,
+        albumId: album.id,
+        artistId: album.artistId.isNotEmpty ? album.artistId : null,
+      );
+    }
+    return;
+  }
   if (selected == 'edit_tags') {
     if (context.mounted) {
       await showAlbumTagEditorDialog(
@@ -2327,6 +2431,7 @@ Future<void> showArtistContextMenu(
   final activeSrv = ref.read(activeServerProvider);
   final canEditTags =
       activeSrv?.isOnzoku == true && !artist.id.startsWith('fed:');
+  final starred = isArtistStarred(ref, artist);
   final selected = await _showAdaptiveActionMenu(
     context: context,
     globalPos: globalPos,
@@ -2356,6 +2461,24 @@ Future<void> showArtistContextMenu(
         label: 'Start artist radio',
         icon: LucideIcons.radio,
       ),
+      if (DownloadStorage.isSupported)
+        const _AdaptiveMenuAction(
+          value: 'download',
+          label: 'Download Artist',
+          icon: LucideIcons.download,
+        ),
+      _AdaptiveMenuAction(
+        value: 'star',
+        label: starred ? 'Remove Star' : 'Star',
+        icon: starred ? Icons.favorite_rounded : Icons.favorite_border_rounded,
+      ),
+      _AdaptiveMenuAction(
+        value: 'rate',
+        label: artist.userRating != null && artist.userRating! > 0
+            ? 'Rate (${artist.userRating}★)…'
+            : 'Rate…',
+        icon: Icons.star_outline_rounded,
+      ),
       if (canEditTags)
         const _AdaptiveMenuAction(
           value: 'edit_tags',
@@ -2370,6 +2493,25 @@ Future<void> showArtistContextMenu(
     ],
   );
   if (selected == null) return;
+  if (selected == 'star') {
+    if (context.mounted) {
+      await toggleArtistStar(context, ref, artist, currentStarred: starred);
+    }
+    return;
+  }
+  if (selected == 'rate') {
+    if (context.mounted) {
+      await showRatingDialog(
+        context,
+        ref,
+        itemId: artist.id,
+        title: artist.name,
+        initialRating: artist.userRating ?? 0,
+        artistId: artist.id,
+      );
+    }
+    return;
+  }
   if (selected == 'edit_tags') {
     if (context.mounted) {
       await showArtistTagEditorDialog(
@@ -2391,6 +2533,52 @@ Future<void> showArtistContextMenu(
   if (!context.mounted) return;
   final bundle = await ref.read(artistDetailProvider(artist.id).future);
   if (!context.mounted) return;
+  if (selected == 'download') {
+    final dm = ref.read(downloadManagerProvider);
+    final client = ref.read(subsonicClientProvider);
+    var totalTracks = 0;
+    final seenIds = <String>{};
+    if (client != null && bundle.artist.albums.isNotEmpty) {
+      for (final album in bundle.artist.albums) {
+        try {
+          final full = await client.getAlbum(album.id);
+          if (full.songs.isNotEmpty) {
+            await dm.enqueueAlbum(full, full.songs);
+            for (final t in full.songs) {
+              if (seenIds.add(t.id)) totalTracks++;
+            }
+          }
+        } catch (_) {}
+      }
+    }
+    final remainingTop = [
+      for (final t in bundle.topSongs)
+        if (seenIds.add(t.id)) t,
+    ];
+    if (remainingTop.isNotEmpty) {
+      await dm.enqueueTracks(remainingTop);
+      totalTracks += remainingTop.length;
+    }
+    if (totalTracks == 0) {
+      final fallback = await resolveArtistAllTracks(ref, bundle);
+      if (fallback.isNotEmpty) {
+        await dm.enqueueTracks(fallback);
+        totalTracks = fallback.length;
+      }
+    }
+    if (context.mounted) {
+      ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+        SnackBar(
+          content: Text(
+            totalTracks > 0
+                ? 'Queued $totalTracks ${totalTracks == 1 ? 'track' : 'tracks'} by "${artist.name}" for offline download'
+                : 'No downloadable tracks found for "${artist.name}"',
+          ),
+        ),
+      );
+    }
+    return;
+  }
   final tracks = await resolveArtistAllTracks(ref, bundle);
   if (!context.mounted || tracks.isEmpty) return;
   switch (selected) {
@@ -2420,6 +2608,12 @@ Future<void> showQueueItemContextMenu(
   final hasAccount =
       activeSrv != null && !usesPublicShareFor(activeSrv, publicShare, track.id);
   final canMoveUp = index > 0 && index > currentIndex + 1;
+  final starred = hasAccount && isTrackStarred(ref, track);
+  final pbSnapshot = ref.read(playbackProvider);
+  final canBookmark =
+      hasAccount &&
+      !track.id.startsWith('radio:') &&
+      pbSnapshot.currentTrack?.id == track.id;
   final selected = await _showAdaptiveActionMenu(
     context: context,
     globalPos: globalPos,
@@ -2445,11 +2639,29 @@ Future<void> showQueueItemContextMenu(
           icon: LucideIcons.arrowUp,
         ),
       if (hasAccount) ...[
+        _AdaptiveMenuAction(
+          value: 'star',
+          label: starred ? 'Remove Star' : 'Star',
+          icon: starred ? Icons.favorite_rounded : Icons.favorite_border_rounded,
+        ),
+        _AdaptiveMenuAction(
+          value: 'rate',
+          label: track.userRating != null && track.userRating! > 0
+              ? 'Rate (${track.userRating}★)…'
+              : 'Rate…',
+          icon: Icons.star_outline_rounded,
+        ),
         const _AdaptiveMenuAction(
           value: 'playlist',
           label: 'Add to playlist…',
           icon: LucideIcons.listMusic,
         ),
+        if (canBookmark)
+          const _AdaptiveMenuAction(
+            value: 'bookmark',
+            label: 'Save Bookmark…',
+            icon: LucideIcons.bookmarkPlus,
+          ),
         const _AdaptiveMenuAction(
           value: 'radio',
           label: 'Start radio',
@@ -2467,6 +2679,11 @@ Future<void> showQueueItemContextMenu(
           icon: LucideIcons.share2,
         ),
       ],
+      const _AdaptiveMenuAction(
+        value: 'info',
+        label: 'Track Info & Credits',
+        icon: LucideIcons.info,
+      ),
       if (hasAccount && track.albumId.isNotEmpty)
         const _AdaptiveMenuAction(
           value: 'album',
@@ -2496,8 +2713,42 @@ Future<void> showQueueItemContextMenu(
       await ctrl.playNext([track]);
     case 'move_next':
       await ctrl.reorderQueue(index, currentIndex + 1);
+    case 'star':
+      if (context.mounted) {
+        await toggleTrackStar(context, ref, track, currentStarred: starred);
+      }
+    case 'rate':
+      if (context.mounted) {
+        await showRatingDialog(
+          context,
+          ref,
+          itemId: track.id,
+          title: track.title,
+          subtitle: track.formattedArtist,
+          initialRating: track.userRating ?? 0,
+          isTrack: true,
+          albumId: track.albumId.isNotEmpty ? track.albumId : null,
+          artistId: track.artistId.isNotEmpty ? track.artistId : null,
+        );
+      }
+    case 'info':
+      if (context.mounted) {
+        await showTrackInfoSheet(
+          context,
+          ref,
+          track,
+          onNavigateAway: () {
+            onBeforeNavigate?.call();
+            ref.read(playerSurfaceProvider.notifier).collapseToMini();
+          },
+        );
+      }
     case 'radio':
       await ctrl.startRadio(track);
+    case 'sonic_path':
+      if (context.mounted) {
+        await showSonicPathDialog(context, ref, startTrack: track);
+      }
     case 'playlist':
       if (context.mounted) {
         await showAddToPlaylistDialog(

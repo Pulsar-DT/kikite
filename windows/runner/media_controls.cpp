@@ -163,6 +163,8 @@ struct AsyncBridge {
   HWND hwnd = nullptr;
   std::atomic<bool> disposed{false};
   std::atomic<int64_t> pending_seek_ms{-1};
+  std::atomic<int> pending_shuffle{-1};
+  std::atomic<int> pending_repeat{-1};
   uint64_t art_gen = 0;
   uint64_t pending_thumb_gen = 0;
   Microsoft::WRL::ComPtr<
@@ -183,8 +185,12 @@ struct WindowsMediaControls::Impl {
       smtc;
   EventRegistrationToken button_token{};
   EventRegistrationToken seek_token{};
+  EventRegistrationToken shuffle_token{};
+  EventRegistrationToken repeat_token{};
   bool has_button_token = false;
   bool has_seek_token = false;
+  bool has_shuffle_token = false;
+  bool has_repeat_token = false;
   std::shared_ptr<AsyncBridge> bridge = std::make_shared<AsyncBridge>();
   std::string last_art_url;
 #endif
@@ -346,6 +352,85 @@ struct WindowsMediaControls::Impl {
       if (SUCCEEDED(smtc2->add_PlaybackPositionChangeRequested(
               seek_handler.Get(), &seek_token))) {
         has_seek_token = true;
+      }
+
+      auto shuffle_handler = Microsoft::WRL::Callback<
+          ABI::Windows::Foundation::ITypedEventHandler<
+              ABI::Windows::Media::SystemMediaTransportControls*,
+              ABI::Windows::Media::ShuffleEnabledChangeRequestedEventArgs*>>(
+          [weak_bridge](
+              ABI::Windows::Media::ISystemMediaTransportControls*,
+              ABI::Windows::Media::IShuffleEnabledChangeRequestedEventArgs*
+                  args) -> HRESULT {
+            if (args == nullptr) return S_OK;
+            boolean requested = FALSE;
+            if (FAILED(args->get_RequestedShuffleEnabled(&requested))) {
+              return S_OK;
+            }
+            auto locked_bridge = weak_bridge.lock();
+            if (!locked_bridge || locked_bridge->disposed.load()) {
+              return S_OK;
+            }
+            HWND post_hwnd = nullptr;
+            {
+              std::lock_guard<std::mutex> lock(locked_bridge->mutex);
+              if (locked_bridge->disposed.load() ||
+                  locked_bridge->hwnd == nullptr) {
+                return S_OK;
+              }
+              locked_bridge->pending_shuffle.store(requested ? 1 : 0);
+              post_hwnd = locked_bridge->hwnd;
+            }
+            PostMessage(post_hwnd, kMediaControlShuffleMessage, 0, 0);
+            return S_OK;
+          });
+      if (SUCCEEDED(smtc2->add_ShuffleEnabledChangeRequested(
+              shuffle_handler.Get(), &shuffle_token))) {
+        has_shuffle_token = true;
+      }
+
+      auto repeat_handler = Microsoft::WRL::Callback<
+          ABI::Windows::Foundation::ITypedEventHandler<
+              ABI::Windows::Media::SystemMediaTransportControls*,
+              ABI::Windows::Media::AutoRepeatModeChangeRequestedEventArgs*>>(
+          [weak_bridge](
+              ABI::Windows::Media::ISystemMediaTransportControls*,
+              ABI::Windows::Media::IAutoRepeatModeChangeRequestedEventArgs*
+                  args) -> HRESULT {
+            if (args == nullptr) return S_OK;
+            ABI::Windows::Media::MediaPlaybackAutoRepeatMode requested =
+                ABI::Windows::Media::MediaPlaybackAutoRepeatMode_None;
+            if (FAILED(args->get_RequestedAutoRepeatMode(&requested))) {
+              return S_OK;
+            }
+            int mapped = 0;
+            if (requested ==
+                ABI::Windows::Media::MediaPlaybackAutoRepeatMode_Track) {
+              mapped = 1;
+            } else if (requested ==
+                       ABI::Windows::Media::MediaPlaybackAutoRepeatMode_List) {
+              mapped = 2;
+            }
+            auto locked_bridge = weak_bridge.lock();
+            if (!locked_bridge || locked_bridge->disposed.load()) {
+              return S_OK;
+            }
+            HWND post_hwnd = nullptr;
+            {
+              std::lock_guard<std::mutex> lock(locked_bridge->mutex);
+              if (locked_bridge->disposed.load() ||
+                  locked_bridge->hwnd == nullptr) {
+                return S_OK;
+              }
+              locked_bridge->pending_repeat.store(mapped);
+              post_hwnd = locked_bridge->hwnd;
+            }
+            PostMessage(post_hwnd, kMediaControlRepeatMessage, 0, 0);
+            return S_OK;
+          });
+      if (SUCCEEDED(smtc2->add_AutoRepeatModeChangeRequested(
+              repeat_handler.Get(), &repeat_token))) {
+        has_repeat_token = true;
       }
     }
   }
@@ -559,6 +644,22 @@ struct WindowsMediaControls::Impl {
     const int64_t position_ms = GetInt64Arg(args, "positionMs");
     UpdateTimeline(duration_ms, position_ms);
 
+    Microsoft::WRL::ComPtr<ABI::Windows::Media::ISystemMediaTransportControls2>
+        smtc2;
+    if (SUCCEEDED(smtc.As(&smtc2)) && smtc2) {
+      const bool shuffled = GetBoolArg(args, "shuffled");
+      smtc2->put_ShuffleEnabled(shuffled ? TRUE : FALSE);
+      const std::string repeat_mode = GetStringArg(args, "repeatMode");
+      ABI::Windows::Media::MediaPlaybackAutoRepeatMode win_repeat =
+          ABI::Windows::Media::MediaPlaybackAutoRepeatMode_None;
+      if (repeat_mode == "Track") {
+        win_repeat = ABI::Windows::Media::MediaPlaybackAutoRepeatMode_Track;
+      } else if (repeat_mode == "Playlist") {
+        win_repeat = ABI::Windows::Media::MediaPlaybackAutoRepeatMode_List;
+      }
+      smtc2->put_AutoRepeatMode(win_repeat);
+    }
+
     Microsoft::WRL::ComPtr<
         ABI::Windows::Media::ISystemMediaTransportControlsDisplayUpdater>
         updater;
@@ -612,6 +713,13 @@ struct WindowsMediaControls::Impl {
       bridge->pending_thumb_gen = 0;
     }
     UpdateTimeline(0, 0);
+    Microsoft::WRL::ComPtr<ABI::Windows::Media::ISystemMediaTransportControls2>
+        smtc2;
+    if (SUCCEEDED(smtc.As(&smtc2)) && smtc2) {
+      smtc2->put_ShuffleEnabled(FALSE);
+      smtc2->put_AutoRepeatMode(
+          ABI::Windows::Media::MediaPlaybackAutoRepeatMode_None);
+    }
     smtc->put_PlaybackStatus(
         ABI::Windows::Media::MediaPlaybackStatus_Stopped);
     Microsoft::WRL::ComPtr<
@@ -686,6 +794,32 @@ struct WindowsMediaControls::Impl {
 #endif
   }
 
+  void HandlePostedShuffle() {
+#if defined(KIKITE_HAS_WINRT_SMTC)
+    if (disposed || !channel || !bridge) return;
+    const int val = bridge->pending_shuffle.exchange(-1);
+    if (val < 0) return;
+    channel->InvokeMethod("setShuffle",
+                          std::make_unique<flutter::EncodableValue>(val != 0));
+#endif
+  }
+
+  void HandlePostedRepeat() {
+#if defined(KIKITE_HAS_WINRT_SMTC)
+    if (disposed || !channel || !bridge) return;
+    const int val = bridge->pending_repeat.exchange(-1);
+    if (val < 0) return;
+    const char* mode = "None";
+    if (val == 1) {
+      mode = "Track";
+    } else if (val == 2) {
+      mode = "Playlist";
+    }
+    channel->InvokeMethod("setRepeatMode",
+                          std::make_unique<flutter::EncodableValue>(mode));
+#endif
+  }
+
   void Dispose() {
     if (disposed) return;
     disposed = true;
@@ -701,14 +835,24 @@ struct WindowsMediaControls::Impl {
       bridge->pending_thumb.Reset();
     }
     if (smtc) {
-      if (has_seek_token) {
+      if (has_seek_token || has_shuffle_token || has_repeat_token) {
         Microsoft::WRL::ComPtr<
             ABI::Windows::Media::ISystemMediaTransportControls2>
             smtc2;
         if (SUCCEEDED(smtc.As(&smtc2)) && smtc2) {
-          smtc2->remove_PlaybackPositionChangeRequested(seek_token);
+          if (has_seek_token) {
+            smtc2->remove_PlaybackPositionChangeRequested(seek_token);
+          }
+          if (has_shuffle_token) {
+            smtc2->remove_ShuffleEnabledChangeRequested(shuffle_token);
+          }
+          if (has_repeat_token) {
+            smtc2->remove_AutoRepeatModeChangeRequested(repeat_token);
+          }
         }
         has_seek_token = false;
+        has_shuffle_token = false;
+        has_repeat_token = false;
       }
       if (has_button_token) {
         smtc->remove_ButtonPressed(button_token);
@@ -748,6 +892,18 @@ void WindowsMediaControls::HandlePostedSeek() {
 void WindowsMediaControls::HandlePostedArtwork(WPARAM wparam) {
   if (impl_) {
     impl_->HandlePostedArtwork(wparam);
+  }
+}
+
+void WindowsMediaControls::HandlePostedShuffle() {
+  if (impl_) {
+    impl_->HandlePostedShuffle();
+  }
+}
+
+void WindowsMediaControls::HandlePostedRepeat() {
+  if (impl_) {
+    impl_->HandlePostedRepeat();
   }
 }
 

@@ -641,8 +641,8 @@ void main() {
       expect(find.text('Import'), findsOneWidget);
       expect(find.text('Library'), findsOneWidget);
       expect(find.text('Night Drive (Library Album)'), findsOneWidget);
-      // Only the import item has a Delete button; library item does not.
-      expect(find.text('Delete'), findsOneWidget);
+      // Both import and library items have a Remove button to clear them from the queue.
+      expect(find.text('Remove'), findsNWidgets(2));
       // Admin-only section is hidden for non-admin user.
       expect(find.text('Beets setup & path templates'), findsNothing);
 
