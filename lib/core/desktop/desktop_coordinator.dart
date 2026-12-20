@@ -7,6 +7,7 @@ import '../api/subsonic_auth.dart';
 import '../api/subsonic_client.dart';
 import '../api/subsonic_models.dart';
 import '../audio/playback_controller.dart';
+import '../audio/queue_engine.dart';
 import '../cache/cover_disk_cache.dart';
 import '../routing/deep_link.dart';
 import '../sessions/shared_session_controller.dart';
@@ -26,6 +27,7 @@ class DesktopIntegrationCoordinator {
     required this.getActiveServer,
     this.getSubsonicClient,
     this.getLocalCoverPath,
+    this.getTrackLyrics,
     this.onRaiseRequested,
     this.onToggleWindowRequested,
     this.onToggleFavoriteRequested,
@@ -36,14 +38,17 @@ class DesktopIntegrationCoordinator {
     DesktopMediaControls? mediaControls,
     LinuxMprisService? mpris,
     LinuxSniTrayService? linuxSniTray,
+    KikiteIpcServer? ipcServer,
     DesktopWakeLockService? wakeLock,
     DiscordRpcService? discordRpc,
     DiscordCoverResolver? coverResolver,
     bool enabled = true,
+    this.enableIpcServer = true,
   }) : _wakeLock = wakeLock ?? DesktopWakeLockService(),
        _discordRpc = discordRpc ?? DiscordRpcService(),
        _coverResolver = coverResolver ?? DiscordCoverResolver(),
        _linuxSniTrayOverride = linuxSniTray,
+       _ipcServerOverride = ipcServer,
        _enabled = enabled && !kIsWeb && _isDesktopPlatform {
     _mediaControls =
         mediaControls ?? mpris ?? _createDefaultMediaControls(_buildMprisHandlers());
@@ -62,6 +67,7 @@ class DesktopIntegrationCoordinator {
   final ServerConfig? Function() getActiveServer;
   final SubsonicClient? Function()? getSubsonicClient;
   final String? Function(Track track)? getLocalCoverPath;
+  final Future<List<StructuredLyrics>> Function(String trackId)? getTrackLyrics;
   final Future<void> Function()? onRaiseRequested;
   final Future<void> Function()? onToggleWindowRequested;
   final Future<void> Function()? onToggleFavoriteRequested;
@@ -73,7 +79,9 @@ class DesktopIntegrationCoordinator {
   late final DesktopMediaControls _mediaControls;
   final LinuxSniTrayService? _linuxSniTrayOverride;
   LinuxSniTrayService? _linuxSniTray;
+  final KikiteIpcServer? _ipcServerOverride;
   KikiteIpcServer? _ipcServer;
+  final bool enableIpcServer;
   final DesktopWakeLockService _wakeLock;
   final DiscordRpcService _discordRpc;
   final DiscordCoverResolver _coverResolver;
@@ -89,6 +97,7 @@ class DesktopIntegrationCoordinator {
   DiscordRpcConfig _discordConfig = const DiscordRpcConfig();
   DiscordSessionInfo? _discordSession;
   Duration _lastPosition = Duration.zero;
+  int _lastPositionUpdatedAtMs = DateTime.now().millisecondsSinceEpoch;
   String? _lastTrackId;
   bool _lastPlaying = false;
   bool _lastStarred = false;
@@ -111,6 +120,9 @@ class DesktopIntegrationCoordinator {
   bool _disposed = false;
   DateTime _lastDiscordTick = DateTime.fromMillisecondsSinceEpoch(0);
 
+  /// Bound TCP port of the desktop IPC server, or `null` if not running.
+  int? get ipcBoundPort => _ipcServer?.boundPort;
+
   static bool get _isDesktopPlatform {
     if (kIsWeb) return false;
     return Platform.isLinux || Platform.isWindows || Platform.isMacOS;
@@ -129,11 +141,28 @@ class DesktopIntegrationCoordinator {
     }
     _playbackSub = controller.stream.listen(_onPlaybackState);
     _onPlaybackState(controller.state, forceDiscord: true);
-    if (!kIsWeb && Platform.isLinux) {
-      _ipcServer = KikiteIpcServer(
-        stateProvider: _ipcState,
-        controller: _IpcController(controller),
-      );
+    if (enableIpcServer && !kIsWeb && _isDesktopPlatform) {
+      _ipcServer =
+          _ipcServerOverride ??
+          KikiteIpcServer(
+            stateProvider: _ipcState,
+            controller: _IpcController(
+              controller,
+              onVolumeSaved: onVolumeSaved,
+              onToggleFavoriteRequested: onToggleFavoriteRequested,
+              onRaiseRequested: onRaiseRequested,
+              onToggleWindowRequested: () async {
+                if (onToggleWindowRequested != null) {
+                  await onToggleWindowRequested!();
+                } else {
+                  _windowVisible = await DesktopWindow.toggleVisibility();
+                  await _syncTrayState(controller.state, force: true);
+                }
+              },
+            ),
+            lyricsResolver: _resolveLyricsForIpc,
+            coverResolver: _resolveCoverForIpc,
+          );
       await _ipcServer!.start();
     }
     if (_minimizeToTray) {
@@ -306,6 +335,7 @@ class DesktopIntegrationCoordinator {
     if (_discordSession == session) return;
     _discordSession = session;
     if (!_enabled || _disposed) return;
+    _ipcServer?.broadcastState(_ipcState());
     await _syncDiscord(controller.state, force: true);
   }
 
@@ -402,8 +432,13 @@ class DesktopIntegrationCoordinator {
     final shuffleChanged = state.queue.shuffled != _lastShuffled;
     final repeatChanged = state.queue.repeatMode != _lastRepeatMode;
     final durationChanged = state.duration != _lastDuration;
+    final positionChanged = state.position != _lastPosition;
     final jumped = (state.position - _lastPosition).abs() >
         const Duration(seconds: 2);
+
+    if (forceDiscord || positionChanged || playingChanged || trackChanged) {
+      _lastPositionUpdatedAtMs = DateTime.now().millisecondsSinceEpoch;
+    }
 
     _lastTrackId = track?.id;
     _lastPlaying = state.playing;
@@ -428,6 +463,7 @@ class DesktopIntegrationCoordinator {
         durationChanged ||
         jumped;
     if (mprisChanged) {
+      _ipcServer?.broadcastState(_ipcState());
       unawaited(
         _mediaControls.updateSnapshot(
           MprisPlayerSnapshot(
@@ -690,6 +726,7 @@ class DesktopIntegrationCoordinator {
     _cachedArtServerId = serverId;
     _cachedArtTrackId = track.id;
     _cachedArtUrl = fileUrl;
+    _ipcServer?.broadcastState(_ipcState());
 
     await _mediaControls.updateSnapshot(
       MprisPlayerSnapshot(
@@ -724,39 +761,221 @@ class DesktopIntegrationCoordinator {
     _coverResolver.dispose();
   }
 
+  String? _ipcCoverPath(Track? track) {
+    if (track == null) return null;
+    final dlPath = getLocalCoverPath?.call(track);
+    if (dlPath != null && dlPath.isNotEmpty) {
+      try {
+        if (File(dlPath).existsSync()) return dlPath;
+      } catch (_) {}
+    }
+    final cached = _cachedArtUrl;
+    if (_cachedArtTrackId == track.id &&
+        cached != null &&
+        cached.startsWith('file://')) {
+      try {
+        final path = Uri.parse(cached).toFilePath();
+        if (File(path).existsSync()) return path;
+      } catch (_) {}
+    }
+    return null;
+  }
+
+  Future<List<Map<String, dynamic>>> _resolveLyricsForIpc(
+    String trackId,
+  ) async {
+    try {
+      List<StructuredLyrics> items;
+      if (getTrackLyrics != null) {
+        items = await getTrackLyrics!(trackId);
+      } else {
+        final client = getSubsonicClient?.call();
+        if (client == null) return const [];
+        items = await client.getLyricsBySongId(trackId);
+      }
+      return [for (final item in items) item.toJson()];
+    } catch (_) {
+      return const [];
+    }
+  }
+
+  Future<KikiteIpcCover?> _resolveCoverForIpc(String? requestedTrackId) async {
+    final state = controller.state;
+    Track? track;
+    if (requestedTrackId == null ||
+        requestedTrackId.isEmpty ||
+        requestedTrackId == state.currentTrack?.id) {
+      track = state.currentTrack;
+    } else {
+      for (final item in state.queue.items) {
+        if (item.track.id == requestedTrackId) {
+          track = item.track;
+          break;
+        }
+      }
+    }
+    if (track == null) return null;
+
+    var localPath = _ipcCoverPath(track);
+    if (localPath == null && track.coverArt.isNotEmpty) {
+      final srv = getActiveServer();
+      final cache = coverDiskCache;
+      if (srv != null && cache != null) {
+        final uri = buildCoverArtUri(
+          srv,
+          track.coverArt,
+          size: mprisCoverSizeBucket,
+        );
+        if (uri != null) {
+          localPath = cache.getCachedPathSync(
+            uri.toString(),
+            mprisCoverSizeBucket,
+          );
+          if (localPath == null && cache.isSupported) {
+            try {
+              localPath = await cache.getOrFetch(uri, mprisCoverSizeBucket);
+            } catch (_) {
+              localPath = null;
+            }
+          }
+        }
+      }
+    }
+    if (localPath == null || localPath.isEmpty) return null;
+
+    try {
+      final file = File(localPath);
+      if (!await file.exists()) return null;
+      final bytes = await file.readAsBytes();
+      if (bytes.isEmpty) return null;
+      return KikiteIpcCover(
+        bytes: bytes,
+        contentType: _sniffImageMimeType(bytes, localPath),
+      );
+    } catch (_) {
+      return null;
+    }
+  }
+
+  static String _sniffImageMimeType(List<int> bytes, String path) {
+    if (bytes.length >= 8 &&
+        bytes[0] == 0x89 &&
+        bytes[1] == 0x50 &&
+        bytes[2] == 0x4E &&
+        bytes[3] == 0x47) {
+      return 'image/png';
+    }
+    if (bytes.length >= 3 &&
+        bytes[0] == 0xFF &&
+        bytes[1] == 0xD8 &&
+        bytes[2] == 0xFF) {
+      return 'image/jpeg';
+    }
+    if (bytes.length >= 12 &&
+        bytes[0] == 0x52 &&
+        bytes[1] == 0x49 &&
+        bytes[2] == 0x46 &&
+        bytes[3] == 0x46 &&
+        bytes[8] == 0x57 &&
+        bytes[9] == 0x45 &&
+        bytes[10] == 0x42 &&
+        bytes[11] == 0x50) {
+      return 'image/webp';
+    }
+    if (bytes.length >= 6 &&
+        bytes[0] == 0x47 &&
+        bytes[1] == 0x49 &&
+        bytes[2] == 0x46) {
+      return 'image/gif';
+    }
+    final lower = path.toLowerCase();
+    if (lower.endsWith('.png')) return 'image/png';
+    if (lower.endsWith('.webp')) return 'image/webp';
+    if (lower.endsWith('.gif')) return 'image/gif';
+    return 'image/jpeg';
+  }
+
   Map<String, dynamic> _ipcState() {
     final state = controller.state;
     final track = state.currentTrack;
+    final starred = track != null && track.starred.isNotEmpty;
+    final coverPath = _ipcCoverPath(track);
     return {
+      'protocolVersion': KikiteIpcServer.protocolVersion,
       'playing': state.playing,
       'positionMs': state.position.inMilliseconds,
+      'positionUpdatedAtMs': _lastPositionUpdatedAtMs,
       'durationMs': state.duration.inMilliseconds,
       'volume': state.volume,
       'speed': state.playbackSpeed,
       'shuffled': state.queue.shuffled,
       'repeatMode': state.queue.repeatMode.name,
+      'starred': starred,
       if (track != null)
         'track': {
           'id': track.id,
           'title': track.title,
-          'artist': track.artist,
+          'artist': track.formattedArtist,
+          'artists': [for (final a in track.artists) a.name],
           'album': track.album,
+          if (track.albumId.isNotEmpty) 'albumId': track.albumId,
+          'durationMs': track.duration > 0
+              ? track.duration * 1000
+              : state.duration.inMilliseconds,
           'coverArt': track.coverArt,
+          'coverPath': ?coverPath,
+          'hasCover': coverPath != null || track.coverArt.isNotEmpty,
+          'starred': starred,
+        },
+      if (_discordSession != null)
+        'session': {
+          'id': _discordSession!.sessionId,
+          'listeners': _discordSession!.listenerCount,
+          'federated': _discordSession!.isFederated,
         },
     };
   }
 }
 
 class _IpcController implements KikiteIpcController {
-  _IpcController(this._controller);
+  _IpcController(
+    this._controller, {
+    this.onVolumeSaved,
+    this.onToggleFavoriteRequested,
+    this.onRaiseRequested,
+    this.onToggleWindowRequested,
+  });
 
   final PlaybackController _controller;
+  final Future<void> Function(double volume01)? onVolumeSaved;
+  final Future<void> Function()? onToggleFavoriteRequested;
+  final Future<void> Function()? onRaiseRequested;
+  final Future<void> Function()? onToggleWindowRequested;
 
   @override
   bool apply(Map<String, dynamic> command) {
     switch (command['action']) {
+      case 'play':
+        if (!_controller.state.playing &&
+            _controller.state.currentTrack != null) {
+          unawaited(_controller.togglePlayPause());
+        }
+        return true;
+      case 'pause':
+        if (_controller.state.playing) {
+          unawaited(_controller.pause());
+        }
+        return true;
       case 'togglePlayPause':
         unawaited(_controller.togglePlayPause());
+        return true;
+      case 'stop':
+        unawaited(() async {
+          if (_controller.state.playing) {
+            await _controller.pause();
+          }
+          await _controller.seek(Duration.zero);
+        }());
         return true;
       case 'next':
         unawaited(_controller.next());
@@ -766,31 +985,86 @@ class _IpcController implements KikiteIpcController {
         return true;
       case 'seek':
         final ms = command['value'];
-        if (ms is num && ms >= 0) {
+        if (ms is num && ms.isFinite && ms >= 0) {
           unawaited(_controller.seek(Duration(milliseconds: ms.round())));
+          return true;
+        }
+        return false;
+      case 'seekRelative':
+        final deltaMs = command['value'];
+        if (deltaMs is num && deltaMs.isFinite) {
+          final target =
+              _controller.state.position +
+              Duration(milliseconds: deltaMs.round());
+          final dur = _controller.state.duration;
+          final clamped = target < Duration.zero
+              ? Duration.zero
+              : (dur > Duration.zero && target > dur ? dur : target);
+          unawaited(_controller.seek(clamped));
           return true;
         }
         return false;
       case 'volume':
         final vol = command['value'];
-        if (vol is num && vol >= 0 && vol <= 1) {
-          unawaited(_controller.setVolume(vol.toDouble()));
+        if (vol is num && vol.isFinite && vol >= 0 && vol <= 1) {
+          final v = vol.toDouble();
+          unawaited(() async {
+            await _controller.setVolume(v);
+            await onVolumeSaved?.call(v);
+          }());
           return true;
         }
         return false;
       case 'shuffle':
-        unawaited(_controller.toggleShuffle());
-        return true;
+        final value = command['value'];
+        if (value == null) {
+          unawaited(_controller.toggleShuffle());
+          return true;
+        }
+        if (value is bool) {
+          if (_controller.state.queue.shuffled != value) {
+            unawaited(_controller.toggleShuffle());
+          }
+          return true;
+        }
+        return false;
       case 'repeat':
-        unawaited(_controller.cycleRepeatMode());
-        return true;
+        final value = command['value'];
+        if (value == null) {
+          unawaited(_controller.cycleRepeatMode());
+          return true;
+        }
+        if (value is String) {
+          final mode = switch (value.trim().toLowerCase()) {
+            'off' => RepeatMode.off,
+            'all' => RepeatMode.all,
+            'one' => RepeatMode.one,
+            _ => null,
+          };
+          if (mode == null) return false;
+          unawaited(_controller.setRepeatMode(mode));
+          return true;
+        }
+        return false;
       case 'speed':
         final speed = command['value'];
-        if (speed is num && speed > 0) {
+        if (speed is num && speed.isFinite && speed >= 0.5 && speed <= 2.0) {
           unawaited(_controller.setPlaybackSpeed(speed.toDouble()));
           return true;
         }
         return false;
+      case 'toggleStar':
+        if (onToggleFavoriteRequested == null) return false;
+        unawaited(onToggleFavoriteRequested!());
+        return true;
+      case 'raiseWindow':
+        if (onRaiseRequested == null) return false;
+        unawaited(onRaiseRequested!());
+        return true;
+      case 'toggleWindow':
+        if (onToggleWindowRequested == null) return false;
+        unawaited(onToggleWindowRequested!());
+        return true;
       default:
         return false;
     }

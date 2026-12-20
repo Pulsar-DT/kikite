@@ -5927,6 +5927,7 @@ final desktopCoordinatorProvider = Provider<DesktopIntegrationCoordinator>((ref)
               : null) ??
           dl.localCoverPathFor(track.id);
     },
+    getTrackLyrics: (trackId) => ref.read(trackLyricsProvider(trackId).future),
     onVolumeSaved: (vol) => ref.read(settingsProvider.notifier).setVolume(vol),
     onRaiseRequested: () => DesktopWindow.raise(),
     onToggleFavoriteRequested: toggleCurrentTrackFavorite,
