@@ -1,17 +1,27 @@
 import 'dart:async';
+import 'dart:convert';
 
+import 'package:desktop_drop/desktop_drop.dart';
+import 'package:file_selector/file_selector.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/scheduler.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:path_provider/path_provider.dart';
+import 'package:share_plus/share_plus.dart';
 
 import '../../app/providers.dart';
 import '../../core/api/subsonic_models.dart';
 import '../../core/audio/playback_controller.dart';
+import '../../core/sessions/shared_session_controller.dart';
 import '../../core/theme/tokens.dart';
+import '../sessions/sessions_sheet.dart';
 import 'lrc_editor_model.dart';
+import 'lyrics_export.dart';
+import 'lyrics_file_importer.dart';
 
 enum LyricsEditorMode {
   raw('Plain / Raw', LucideIcons.fileText),
@@ -50,6 +60,7 @@ class _LyricsEditorScreenState extends ConsumerState<LyricsEditorScreen>
   int _liveClockMs = 0;
 
   OnzokuRawLyrics? _rawLyrics;
+  Track? _trackMeta;
   LrcDocument _doc = const LrcDocument();
   String _initialLrc = '';
   String _initialLyricsfile = '';
@@ -63,8 +74,13 @@ class _LyricsEditorScreenState extends ConsumerState<LyricsEditorScreen>
   bool _saving = false;
   bool _refetching = false;
   bool _loadingTrack = false;
+  bool _publishingExternal = false;
+  bool _isDraggingFile = false;
   bool _dirty = false;
+  double? _draggingSliderMs;
   String? _error;
+
+  static const int _maxImportFileBytes = 5 * 1024 * 1024;
 
   final Map<int, GlobalKey> _rowKeys = {};
 
@@ -126,6 +142,13 @@ class _LyricsEditorScreenState extends ConsumerState<LyricsEditorScreen>
   int _currentPlaybackMs() {
     final pb = ref.read(playbackProvider);
     if (pb.currentTrack?.id != widget.trackId) return 0;
+    final sessionState = ref.read(sharedSessionProvider);
+    if (sessionState.isRemoteControlling && sessionState.session != null) {
+      final liveMs = sessionState.livePosition().inMilliseconds;
+      final durMs = pb.duration.inMilliseconds;
+      if (durMs > 0) return liveMs.clamp(0, durMs);
+      return liveMs < 0 ? 0 : liveMs;
+    }
     if (!pb.playing) return pb.position.inMilliseconds;
     final deltaMs = (_clockSw.elapsedMicroseconds - _lastSyncUs) / 1000.0;
     final clampedDelta = deltaMs.clamp(0.0, 400.0);
@@ -133,7 +156,35 @@ class _LyricsEditorScreenState extends ConsumerState<LyricsEditorScreen>
         .round();
   }
 
+  void _seedTrackMetaFromPlayback() {
+    final pb = ref.read(playbackProvider);
+    if (pb.currentTrack?.id == widget.trackId) {
+      _trackMeta = pb.currentTrack;
+      return;
+    }
+    for (final item in pb.queue.items) {
+      if (item.track.id == widget.trackId) {
+        _trackMeta = item.track;
+        return;
+      }
+    }
+  }
+
+  Future<void> _fetchTrackMetaInBackground() async {
+    if (_trackMeta != null) return;
+    final client = ref.read(subsonicClientProvider);
+    if (client == null) return;
+    try {
+      final song = await client.getSong(widget.trackId);
+      if (!mounted) return;
+      _trackMeta = song;
+    } catch (_) {
+      // Best-effort metadata for export tags.
+    }
+  }
+
   Future<void> _loadRawLyrics() async {
+    _seedTrackMetaFromPlayback();
     final client = ref.read(subsonicClientProvider);
     if (client == null) {
       setState(() {
@@ -146,6 +197,7 @@ class _LyricsEditorScreenState extends ConsumerState<LyricsEditorScreen>
       _loading = true;
       _error = null;
     });
+    unawaited(_fetchTrackMetaInBackground());
     try {
       final raw = await client.getOnzokuRawLyrics(widget.trackId);
       if (!mounted) return;
@@ -629,9 +681,15 @@ class _LyricsEditorScreenState extends ConsumerState<LyricsEditorScreen>
   }
 
   Future<void> _seekToMs(int ms, {bool startPlaying = false}) async {
+    final sessionState = ref.read(sharedSessionProvider);
+    if (!sessionState.canControlPlayback) {
+      _showSnack('Playback controls are disabled in listen-only sessions.');
+      return;
+    }
     final pb = ref.read(playbackProvider);
     if (pb.currentTrack?.id != widget.trackId) {
-      await _playThisTrack();
+      final started = await _playThisTrack();
+      if (!started || !mounted) return;
     }
     final ctrl = ref.read(playbackControllerProvider);
     final clamped = ms < 0 ? 0 : ms;
@@ -654,19 +712,301 @@ class _LyricsEditorScreenState extends ConsumerState<LyricsEditorScreen>
     await _seekToMs(next);
   }
 
-  Future<void> _playThisTrack() async {
-    if (_loadingTrack) return;
+  Future<bool> _playThisTrack() async {
+    if (_loadingTrack) return false;
+    final pb = ref.read(playbackProvider);
+    final sessionState = ref.read(sharedSessionProvider);
+    final ctrl = ref.read(playbackControllerProvider);
+
+    // If this track is already in the active queue, jump to it instead of
+    // wiping the whole queue (especially important during shared sessions).
+    final existingIdx = pb.queue.items.indexWhere(
+      (item) => item.track.id == widget.trackId,
+    );
+    if (existingIdx >= 0) {
+      if (!sessionState.canControlPlayback) {
+        _showSnack('Playback controls are disabled in listen-only sessions.');
+        return false;
+      }
+      await ctrl.jumpToQueueIndex(existingIdx);
+      return true;
+    }
+
+    if (!sessionState.canEditQueue) {
+      _showSnack(
+        'Cannot replace queue in this session. Leave the session to play solo.',
+      );
+      return false;
+    }
+
+    if (sessionState.isMultiDevice || sessionState.isRemoteControlling) {
+      final choice = await showDialog<String>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: const Text('Active listening session'),
+          content: Text(
+            sessionState.isRemoteControlling
+                ? 'This track is not in the active session queue. Playing it here will replace the queue on ${sessionState.primaryRemoteOutputDevice?.name ?? 'the remote device'}.'
+                : 'This track is not in the active listening session queue (${sessionState.session?.totalListenerCount ?? 2} devices). Replace the shared queue, or leave the session to sync solo?',
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(ctx).pop('cancel'),
+              child: const Text('Cancel'),
+            ),
+            OutlinedButton(
+              onPressed: () => Navigator.of(ctx).pop('leave'),
+              child: const Text('Leave & play solo'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.of(ctx).pop('replace'),
+              child: const Text('Replace session queue'),
+            ),
+          ],
+        ),
+      );
+      if (!mounted || choice == null || choice == 'cancel') return false;
+      if (choice == 'leave') {
+        await ref.read(sharedSessionControllerProvider).leaveSession();
+        if (!mounted) return false;
+      }
+    }
+
     final client = ref.read(subsonicClientProvider);
-    if (client == null) return;
+    if (client == null) return false;
     setState(() => _loadingTrack = true);
     try {
-      final track = await client.getSong(widget.trackId);
-      if (!mounted) return;
-      await ref.read(playbackControllerProvider).playTrack(track);
+      final track = _trackMeta ?? await client.getSong(widget.trackId);
+      _trackMeta = track;
+      if (!mounted) return false;
+      await ctrl.playTrack(track);
+      return true;
     } catch (e) {
       if (mounted) _showSnack('Could not start track: $e');
+      return false;
     } finally {
       if (mounted) setState(() => _loadingTrack = false);
+    }
+  }
+
+  static bool _isDesktopDropSupported() =>
+      !kIsWeb &&
+      (defaultTargetPlatform == TargetPlatform.linux ||
+          defaultTargetPlatform == TargetPlatform.macOS ||
+          defaultTargetPlatform == TargetPlatform.windows);
+
+  Future<void> _pickAndImportFile() async {
+    try {
+      const group = XTypeGroup(
+        label: 'Lyrics files',
+        extensions: supportedLyricsImportExtensions,
+      );
+      final file = await openFile(acceptedTypeGroups: const [group]);
+      if (file == null || !mounted) return;
+      final bytes = await file.readAsBytes();
+      if (!mounted) return;
+      if (bytes.length > _maxImportFileBytes) {
+        _showSnack('File is too large to import (max 5 MB).');
+        return;
+      }
+      _applyImportedBytes(bytes, fileName: file.name);
+    } catch (e) {
+      if (mounted) _showSnack('Import failed: $e');
+    }
+  }
+
+  Future<void> _handleDroppedFiles(List<XFile> files) async {
+    if (files.isEmpty) return;
+    XFile? selected;
+    for (final f in files) {
+      if (isSupportedLyricsFileName(f.name)) {
+        selected = f;
+        break;
+      }
+    }
+    selected ??= files.first;
+    try {
+      final bytes = await selected.readAsBytes();
+      if (!mounted) return;
+      if (bytes.length > _maxImportFileBytes) {
+        _showSnack('Dropped file is too large (max 5 MB).');
+        return;
+      }
+      _applyImportedBytes(bytes, fileName: selected.name);
+    } catch (e) {
+      if (mounted) _showSnack('Could not read dropped file: $e');
+    }
+  }
+
+  void _applyImportedBytes(Uint8List bytes, {String? fileName}) {
+    _commitInlineEdit();
+    final imported = importLyricsFromBytes(bytes, fileName: fileName);
+    if (imported.document.lines.isEmpty) {
+      _showSnack(
+        'No lyric lines found in ${fileName ?? 'file'}.',
+      );
+      return;
+    }
+    final nextMode = imported.hasWordTimestamps
+        ? LyricsEditorMode.wordSync
+        : (imported.hasLineTimestamps
+              ? LyricsEditorMode.lineSync
+              : LyricsEditorMode.raw);
+    final nextDoc = nextMode == LyricsEditorMode.wordSync
+        ? imported.document.ensureWordsTokenized()
+        : imported.document;
+    _doc = nextDoc;
+    _rawCtrl.text = serializeLrcDocument(nextDoc);
+    _activeLineIndex = 0;
+    _activeWordIndex = 0;
+    _editingLineId = null;
+    setState(() {
+      _mode = nextMode;
+      _dirty = true;
+    });
+    final nameNote = (fileName != null && fileName.isNotEmpty)
+        ? ' from $fileName'
+        : '';
+    final wordNote = imported.hasWordTimestamps ? ', word-synced' : '';
+    _showSnack(
+      'Imported ${imported.lineCount} lines$nameNote (${imported.format.label}$wordNote). Click Save to apply.',
+    );
+  }
+
+  LyricsExportPayload _buildCurrentExportPayload() {
+    _commitInlineEdit();
+    final LrcDocument currentDoc = _mode == LyricsEditorMode.raw
+        ? _parseRawPreservingWords(_rawCtrl.text)
+        : _doc;
+    final pb = ref.read(playbackProvider);
+    final metaTrack =
+        (pb.currentTrack?.id == widget.trackId ? pb.currentTrack : null) ??
+        _trackMeta;
+    final title = (_rawLyrics?.title.isNotEmpty ?? false)
+        ? _rawLyrics!.title
+        : (metaTrack?.title ?? '');
+    final artist = (_rawLyrics?.artist.isNotEmpty ?? false)
+        ? _rawLyrics!.artist
+        : (metaTrack?.formattedArtist ?? '');
+    final album = metaTrack?.album ?? '';
+    final durationSec = (pb.currentTrack?.id == widget.trackId &&
+            pb.duration.inSeconds > 0)
+        ? pb.duration.inSeconds
+        : (metaTrack?.duration ?? 0);
+    return buildLyricsExportPayload(
+      doc: currentDoc,
+      trackId: widget.trackId,
+      trackTitle: title,
+      artistName: artist,
+      albumName: album,
+      durationSeconds: durationSec,
+    );
+  }
+
+  Future<void> _exportLyricsFile({required bool yaml}) async {
+    final payload = _buildCurrentExportPayload();
+    final content = yaml ? payload.lyricsfileYaml : payload.taggedLrc;
+    if (content.trim().isEmpty) {
+      _showSnack(
+        yaml ? 'No word-synced lyrics to export.' : 'No lyrics to export.',
+      );
+      return;
+    }
+    final ext = yaml ? 'lyricsfile.yaml' : 'lrc';
+    final filename = suggestedLyricsFileName(
+      artistName: payload.artistName,
+      trackTitle: payload.trackTitle,
+      extension: ext,
+    );
+    final bytes = Uint8List.fromList(utf8.encode(content));
+    final mime = yaml ? 'text/yaml' : 'text/plain';
+
+    final isDesktop =
+        !kIsWeb &&
+        (defaultTargetPlatform == TargetPlatform.linux ||
+            defaultTargetPlatform == TargetPlatform.windows ||
+            defaultTargetPlatform == TargetPlatform.macOS);
+    final isMobile =
+        !kIsWeb &&
+        (defaultTargetPlatform == TargetPlatform.android ||
+            defaultTargetPlatform == TargetPlatform.iOS);
+
+    try {
+      if (isDesktop) {
+        final loc = await getSaveLocation(
+          suggestedName: filename,
+          acceptedTypeGroups: [
+            XTypeGroup(
+              label: yaml ? 'Lyrics YAML' : 'LRC Lyrics',
+              extensions: yaml ? const ['yaml', 'yml'] : const ['lrc'],
+            ),
+          ],
+        );
+        if (loc == null) return;
+        await XFile.fromData(bytes, name: filename, mimeType: mime)
+            .saveTo(loc.path);
+        if (mounted) _showSnack('Exported "$filename" to ${loc.path}');
+        return;
+      }
+      if (isMobile) {
+        final tempDir = await getTemporaryDirectory();
+        final savePath = '${tempDir.path}/$filename';
+        await XFile.fromData(bytes, name: filename, mimeType: mime)
+            .saveTo(savePath);
+        if (!mounted) return;
+        Rect? shareOrigin;
+        final box = context.findRenderObject() as RenderBox?;
+        if (box != null && box.hasSize) {
+          shareOrigin = box.localToGlobal(Offset.zero) & box.size;
+        }
+        await SharePlus.instance.share(
+          ShareParams(
+            files: [XFile(savePath, mimeType: mime)],
+            subject: filename,
+            sharePositionOrigin: shareOrigin,
+          ),
+        );
+        return;
+      }
+      await Clipboard.setData(ClipboardData(text: content));
+      if (mounted) _showSnack('Copied "$filename" contents to clipboard.');
+    } catch (e) {
+      if (mounted) _showSnack('Export failed: $e');
+    }
+  }
+
+  Future<void> _copyLyricsToClipboard({required bool synced}) async {
+    final payload = _buildCurrentExportPayload();
+    final text = synced ? payload.taggedLrc : payload.plainLyrics;
+    if (text.trim().isEmpty) {
+      _showSnack('No lyrics to copy.');
+      return;
+    }
+    await Clipboard.setData(ClipboardData(text: text));
+    if (mounted) {
+      _showSnack(
+        synced
+            ? 'Copied tagged .lrc lyrics to clipboard.'
+            : 'Copied plain lyrics to clipboard.',
+      );
+    }
+  }
+
+  Future<void> _runExternalPublisher(
+    ExternalLyricsPublisherConfig publisher,
+  ) async {
+    if (_publishingExternal) return;
+    final payload = _buildCurrentExportPayload();
+    setState(() => _publishingExternal = true);
+    try {
+      final msg = await publisher.publish(payload);
+      if (mounted) {
+        _showSnack(msg?.trim().isNotEmpty == true ? msg! : '${publisher.label} complete.');
+      }
+    } catch (e) {
+      if (mounted) _showSnack('${publisher.label} failed: $e');
+    } finally {
+      if (mounted) setState(() => _publishingExternal = false);
     }
   }
 
@@ -781,7 +1121,12 @@ class _LyricsEditorScreenState extends ConsumerState<LyricsEditorScreen>
     final shiftPressed = HardwareKeyboard.instance.isShiftPressed;
 
     if (key == LogicalKeyboardKey.space && shiftPressed) {
-      unawaited(ref.read(playbackControllerProvider).togglePlayPause());
+      final pb = ref.read(playbackProvider);
+      final sessionState = ref.read(sharedSessionProvider);
+      if (pb.currentTrack?.id == widget.trackId &&
+          sessionState.canControlPlayback) {
+        unawaited(ref.read(playbackControllerProvider).togglePlayPause());
+      }
       return KeyEventResult.handled;
     }
 
@@ -883,17 +1228,26 @@ class _LyricsEditorScreenState extends ConsumerState<LyricsEditorScreen>
   Widget build(BuildContext context) {
     final c = context.colors;
     final pb = ref.watch(playbackProvider);
+    final sessionState = ref.watch(sharedSessionProvider);
+    final externalPublisher = ref.watch(externalLyricsPublisherProvider);
     final isThisTrack = pb.currentTrack?.id == widget.trackId;
     final writable = _rawLyrics?.writable ?? false;
     final canRefetch = ref.watch(activeServerProvider)?.isOnzoku == true;
+    final showSessionBanner =
+        sessionState.isInSession &&
+        (sessionState.isMultiDevice ||
+            sessionState.isRemoteControlling ||
+            sessionState.isGuestSession ||
+            !sessionState.canControlPlayback);
 
-    ref.listen<Duration>(
-      playbackProvider.select((s) => s.position),
-      (_, nextPos) {
-        if (ref.read(playbackProvider).currentTrack?.id == widget.trackId) {
+    ref.listen<(Duration, bool, String?)>(
+      playbackProvider.select((s) => (s.position, s.playing, s.currentTrack?.id)),
+      (_, next) {
+        final (nextPos, nextPlaying, nextTrackId) = next;
+        if (nextTrackId == widget.trackId) {
           _lastSyncUs = _clockSw.elapsedMicroseconds;
           _lastSyncPos = nextPos;
-          if (!ref.read(playbackProvider).playing && mounted) {
+          if (!nextPlaying && mounted) {
             setState(() => _liveClockMs = nextPos.inMilliseconds);
           }
         }
@@ -909,6 +1263,62 @@ class _LyricsEditorScreenState extends ConsumerState<LyricsEditorScreen>
         : (isThisTrack ? pb.currentTrack!.artist : '');
 
     final isCompact = MediaQuery.sizeOf(context).width < 720;
+
+    final editorBody = Focus(
+      focusNode: _editorFocus,
+      onKeyEvent: _handleKeyEvent,
+      child: _loading
+          ? const Center(child: CircularProgressIndicator())
+          : _error != null
+          ? _buildErrorState(c)
+          : Stack(
+              children: [
+                Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    if (!writable)
+                      Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 16,
+                          vertical: 8,
+                        ),
+                        decoration: BoxDecoration(
+                          color: c.card,
+                          border: Border(bottom: BorderSide(color: c.line)),
+                        ),
+                        child: Row(
+                          children: [
+                            Icon(LucideIcons.lock, size: 14, color: c.warn),
+                            const SizedBox(width: 8),
+                            Expanded(
+                              child: Text(
+                                'Read-only mode: this track or account cannot write sidecar lyrics on the server.',
+                                style: TextStyle(fontSize: 12.5, color: c.dim),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    if (showSessionBanner)
+                      _buildSessionBanner(c, sessionState),
+                    _buildTransportBar(c, pb, isThisTrack, sessionState),
+                    _buildGlobalOffsetBar(c),
+                    _buildModeBar(c),
+                    Expanded(
+                      child: switch (_mode) {
+                        LyricsEditorMode.raw => _buildRawEditor(c),
+                        LyricsEditorMode.lineSync =>
+                          _buildLineSyncList(c, sessionState.canControlPlayback),
+                        LyricsEditorMode.wordSync =>
+                          _buildWordSyncList(c, sessionState.canControlPlayback),
+                      },
+                    ),
+                  ],
+                ),
+                if (_isDraggingFile) _buildDropOverlay(c),
+              ],
+            ),
+    );
 
     return Scaffold(
       backgroundColor: c.bg,
@@ -986,6 +1396,172 @@ class _LyricsEditorScreenState extends ConsumerState<LyricsEditorScreen>
         ),
         actions: [
           if (!_loading) ...[
+            if (sessionState.supported || sessionState.isInSession)
+              IconButton(
+                tooltip: sessionState.isRemoteControlling &&
+                        sessionState.primaryRemoteOutputDevice != null
+                    ? 'Controlling ${sessionState.primaryRemoteOutputDevice!.name}'
+                    : 'Listening session',
+                onPressed: () => unawaited(showSessionsSheet(context, ref)),
+                icon: Icon(
+                  LucideIcons.radio,
+                  size: 16,
+                  color: sessionState.isHighlightActive ? c.accent : c.dim,
+                ),
+              ),
+            if (isCompact)
+              IconButton(
+                tooltip: 'Import lyrics file',
+                onPressed: _saving ? null : () => unawaited(_pickAndImportFile()),
+                icon: const Icon(LucideIcons.upload, size: 16),
+              )
+            else
+              OutlinedButton.icon(
+                onPressed: _saving ? null : () => unawaited(_pickAndImportFile()),
+                icon: const Icon(LucideIcons.upload, size: 14),
+                label: const Text('Import'),
+              ),
+            const SizedBox(width: 6),
+            PopupMenuButton<String>(
+              tooltip: 'Export / Copy lyrics',
+              enabled: !_saving && !_publishingExternal,
+              onSelected: (value) {
+                switch (value) {
+                  case 'export_lrc':
+                    unawaited(_exportLyricsFile(yaml: false));
+                  case 'export_yaml':
+                    unawaited(_exportLyricsFile(yaml: true));
+                  case 'copy_lrc':
+                    unawaited(_copyLyricsToClipboard(synced: true));
+                  case 'copy_plain':
+                    unawaited(_copyLyricsToClipboard(synced: false));
+                  case 'external_publish':
+                    if (externalPublisher != null) {
+                      unawaited(_runExternalPublisher(externalPublisher));
+                    }
+                }
+              },
+              itemBuilder: (ctx) => [
+                const PopupMenuItem(
+                  value: 'export_lrc',
+                  child: Row(
+                    children: [
+                      Icon(LucideIcons.download, size: 15),
+                      SizedBox(width: 8),
+                      Expanded(
+                        child: Text(
+                          'Export .lrc file',
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                if (_doc.hasWordTimestamps)
+                  const PopupMenuItem(
+                    value: 'export_yaml',
+                    child: Row(
+                      children: [
+                        Icon(LucideIcons.sparkles, size: 15),
+                        SizedBox(width: 8),
+                        Expanded(
+                          child: Text(
+                            'Export .lyricsfile.yaml',
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                const PopupMenuDivider(),
+                const PopupMenuItem(
+                  value: 'copy_lrc',
+                  child: Row(
+                    children: [
+                      Icon(LucideIcons.copy, size: 15),
+                      SizedBox(width: 8),
+                      Expanded(
+                        child: Text(
+                          'Copy tagged .lrc',
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                const PopupMenuItem(
+                  value: 'copy_plain',
+                  child: Row(
+                    children: [
+                      Icon(LucideIcons.fileText, size: 15),
+                      SizedBox(width: 8),
+                      Expanded(
+                        child: Text(
+                          'Copy plain lyrics',
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                if (externalPublisher != null) ...[
+                  const PopupMenuDivider(),
+                  PopupMenuItem(
+                    value: 'external_publish',
+                    child: Row(
+                      children: [
+                        const Icon(LucideIcons.send, size: 15),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Text(
+                                externalPublisher.label,
+                                overflow: TextOverflow.ellipsis,
+                              ),
+                              if (externalPublisher.subtitle != null &&
+                                  externalPublisher.subtitle!.isNotEmpty)
+                                Text(
+                                  externalPublisher.subtitle!,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(fontSize: 11, color: c.dim),
+                                ),
+                            ],
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+              ],
+              child: isCompact
+                  ? Padding(
+                      padding: const EdgeInsets.all(8),
+                      child: _publishingExternal
+                          ? const SizedBox(
+                              width: 16,
+                              height: 16,
+                              child: CircularProgressIndicator(strokeWidth: 2),
+                            )
+                          : const Icon(LucideIcons.share2, size: 16),
+                    )
+                  : IgnorePointer(
+                      child: OutlinedButton.icon(
+                        onPressed: () {},
+                        icon: _publishingExternal
+                            ? const SizedBox(
+                                width: 13,
+                                height: 13,
+                                child: CircularProgressIndicator(strokeWidth: 2),
+                              )
+                            : const Icon(LucideIcons.share2, size: 14),
+                        label: const Text('Export'),
+                      ),
+                    ),
+            ),
+            const SizedBox(width: 6),
             if (canRefetch) ...[
               if (isCompact)
                 IconButton(
@@ -1035,51 +1611,141 @@ class _LyricsEditorScreenState extends ConsumerState<LyricsEditorScreen>
           ],
         ],
       ),
-      body: Focus(
-        focusNode: _editorFocus,
-        onKeyEvent: _handleKeyEvent,
-        child: _loading
-            ? const Center(child: CircularProgressIndicator())
-            : _error != null
-            ? _buildErrorState(c)
-            : Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  if (!writable)
-                    Container(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 16,
-                        vertical: 8,
-                      ),
-                      decoration: BoxDecoration(
-                        color: c.card,
-                        border: Border(bottom: BorderSide(color: c.line)),
-                      ),
-                      child: Row(
-                        children: [
-                          Icon(LucideIcons.lock, size: 14, color: c.warn),
-                          const SizedBox(width: 8),
-                          Expanded(
-                            child: Text(
-                              'Read-only mode: this track or account cannot write sidecar lyrics on the server.',
-                              style: TextStyle(fontSize: 12.5, color: c.dim),
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                  _buildTransportBar(c, pb, isThisTrack),
-                  _buildGlobalOffsetBar(c),
-                  _buildModeBar(c),
-                  Expanded(
-                    child: switch (_mode) {
-                      LyricsEditorMode.raw => _buildRawEditor(c),
-                      LyricsEditorMode.lineSync => _buildLineSyncList(c),
-                      LyricsEditorMode.wordSync => _buildWordSyncList(c),
-                    },
+      body: _isDesktopDropSupported()
+          ? DropTarget(
+              enable: !_loading && !_saving,
+              onDragEntered: (_) {
+                if (mounted && !_isDraggingFile) {
+                  setState(() => _isDraggingFile = true);
+                }
+              },
+              onDragExited: (_) {
+                if (mounted && _isDraggingFile) {
+                  setState(() => _isDraggingFile = false);
+                }
+              },
+              onDragDone: (details) {
+                if (mounted && _isDraggingFile) {
+                  setState(() => _isDraggingFile = false);
+                }
+                unawaited(_handleDroppedFiles(details.files));
+              },
+              child: editorBody,
+            )
+          : editorBody,
+    );
+  }
+
+  Widget _buildDropOverlay(AppColors c) {
+    return Positioned.fill(
+      child: IgnorePointer(
+        child: Container(
+          color: c.bg.withValues(alpha: 0.86),
+          alignment: Alignment.center,
+          child: Container(
+            constraints: const BoxConstraints(maxWidth: 440),
+            padding: const EdgeInsets.symmetric(horizontal: 28, vertical: 24),
+            decoration: BoxDecoration(
+              color: c.elevated,
+              borderRadius: BorderRadius.circular(AppTokens.radiusLg),
+              border: Border.all(color: c.accent, width: 2),
+            ),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Icon(LucideIcons.fileUp, size: 36, color: c.accent),
+                const SizedBox(height: 12),
+                Text(
+                  'Drop lyrics file to import',
+                  style: TextStyle(
+                    fontSize: 16,
+                    fontWeight: FontWeight.w700,
+                    color: c.text,
                   ),
-                ],
+                ),
+                const SizedBox(height: 6),
+                Text(
+                  'Supports .lrc, .elrc, .ttml, .srt, .vtt, .ass, .ssa, .lyricsfile.yaml, and .txt',
+                  textAlign: TextAlign.center,
+                  style: TextStyle(fontSize: 12.5, color: c.dim),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildSessionBanner(AppColors c, SharedSessionState sessionState) {
+    final listeners = sessionState.session?.totalListenerCount ?? 1;
+    final remoteName = sessionState.primaryRemoteOutputDevice?.name;
+    final String summary;
+    if (!sessionState.canControlPlayback) {
+      summary =
+          'Listen-only session: playback transport is controlled by the host. Leave session to scrub and sync locally.';
+    } else if (sessionState.isRemoteControlling) {
+      summary =
+          'Remote-controlling ${remoteName ?? 'another device'}: seeking and playback affect the shared session.';
+    } else if (sessionState.isMultiDevice) {
+      summary =
+          'In listening session ($listeners devices): seeking affects all listeners and speed is locked to 1.0×.';
+    } else {
+      summary = 'Connected to a listening session.';
+    }
+
+    final canSwitchHere =
+        sessionState.isRemoteControlling &&
+        sessionState.deviceId.isNotEmpty &&
+        sessionState.canSwitchOutputFor(sessionState.deviceId);
+
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+      decoration: BoxDecoration(
+        color: c.accentDim.withValues(alpha: 0.45),
+        border: Border(bottom: BorderSide(color: c.accentLine)),
+      ),
+      child: Wrap(
+        spacing: 8,
+        runSpacing: 6,
+        crossAxisAlignment: WrapCrossAlignment.center,
+        children: [
+          Icon(LucideIcons.radio, size: 14, color: c.accent),
+          Text(
+            summary,
+            style: TextStyle(fontSize: 12.5, color: c.text),
+          ),
+          if (canSwitchHere)
+            OutlinedButton.icon(
+              style: OutlinedButton.styleFrom(
+                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                minimumSize: const Size(0, 30),
+                visualDensity: VisualDensity.compact,
               ),
+              onPressed: () => unawaited(
+                ref
+                    .read(sharedSessionControllerProvider)
+                    .selectOutputDevice(sessionState.deviceId),
+              ),
+              icon: const Icon(LucideIcons.headphones, size: 13),
+              label: const Text('Play here', style: TextStyle(fontSize: 12)),
+            ),
+          OutlinedButton.icon(
+            style: OutlinedButton.styleFrom(
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+              minimumSize: const Size(0, 30),
+              visualDensity: VisualDensity.compact,
+            ),
+            onPressed: () => unawaited(
+              ref.read(sharedSessionControllerProvider).leaveSession(),
+            ),
+            icon: const Icon(LucideIcons.logOut, size: 13),
+            label: const Text(
+              'Leave session (sync solo)',
+              style: TextStyle(fontSize: 12),
+            ),
+          ),
+        ],
       ),
     );
   }
@@ -1110,11 +1776,20 @@ class _LyricsEditorScreenState extends ConsumerState<LyricsEditorScreen>
     );
   }
 
-  Widget _buildTransportBar(AppColors c, PlaybackState pb, bool isThisTrack) {
-    final posMs = isThisTrack ? _liveClockMs : 0;
+  Widget _buildTransportBar(
+    AppColors c,
+    PlaybackState pb,
+    bool isThisTrack,
+    SharedSessionState sessionState,
+  ) {
+    final canControl = sessionState.canControlPlayback;
+    final speedLocked = pb.isPlaybackSpeedLockedBySession;
     final durMs = isThisTrack ? pb.duration.inMilliseconds : 0;
     final sliderMax = durMs > 0 ? durMs.toDouble() : 1.0;
-    final sliderVal = posMs.toDouble().clamp(0.0, sliderMax).toDouble();
+    final displayedPosMs = isThisTrack
+        ? (_draggingSliderMs?.round() ?? _liveClockMs)
+        : 0;
+    final sliderVal = displayedPosMs.toDouble().clamp(0.0, sliderMax).toDouble();
     final speed = pb.playbackSpeed;
 
     return Container(
@@ -1138,7 +1813,7 @@ class _LyricsEditorScreenState extends ConsumerState<LyricsEditorScreen>
                   ),
                 ),
                 FilledButton.tonalIcon(
-                  onPressed: _loadingTrack
+                  onPressed: (_loadingTrack || !canControl)
                       ? null
                       : () => unawaited(_playThisTrack()),
                   icon: _loadingTrack
@@ -1160,11 +1835,15 @@ class _LyricsEditorScreenState extends ConsumerState<LyricsEditorScreen>
               children: [
                 _MiniButton(
                   label: '-5s',
-                  onPressed: () => unawaited(_nudgePlayback(-5000)),
+                  onPressed: canControl
+                      ? () => unawaited(_nudgePlayback(-5000))
+                      : null,
                 ),
                 _MiniButton(
                   label: '-1s',
-                  onPressed: () => unawaited(_nudgePlayback(-1000)),
+                  onPressed: canControl
+                      ? () => unawaited(_nudgePlayback(-1000))
+                      : null,
                 ),
                 FilledButton.icon(
                   style: FilledButton.styleFrom(
@@ -1174,9 +1853,11 @@ class _LyricsEditorScreenState extends ConsumerState<LyricsEditorScreen>
                     ),
                     minimumSize: const Size(0, 34),
                   ),
-                  onPressed: () => unawaited(
-                    ref.read(playbackControllerProvider).togglePlayPause(),
-                  ),
+                  onPressed: canControl
+                      ? () => unawaited(
+                          ref.read(playbackControllerProvider).togglePlayPause(),
+                        )
+                      : null,
                   icon: Icon(
                     pb.playing ? LucideIcons.pause : LucideIcons.play,
                     size: 14,
@@ -1185,11 +1866,15 @@ class _LyricsEditorScreenState extends ConsumerState<LyricsEditorScreen>
                 ),
                 _MiniButton(
                   label: '+1s',
-                  onPressed: () => unawaited(_nudgePlayback(1000)),
+                  onPressed: canControl
+                      ? () => unawaited(_nudgePlayback(1000))
+                      : null,
                 ),
                 _MiniButton(
                   label: '+5s',
-                  onPressed: () => unawaited(_nudgePlayback(5000)),
+                  onPressed: canControl
+                      ? () => unawaited(_nudgePlayback(5000))
+                      : null,
                 ),
                 const SizedBox(width: 8),
                 Container(
@@ -1203,7 +1888,7 @@ class _LyricsEditorScreenState extends ConsumerState<LyricsEditorScreen>
                     border: Border.all(color: c.line),
                   ),
                   child: Text(
-                    '${formatShortTimestamp(posMs)} / ${formatShortTimestamp(durMs)}',
+                    '${formatShortTimestamp(displayedPosMs)} / ${formatShortTimestamp(durMs)}',
                     style: TextStyle(
                       fontSize: 12.5,
                       fontWeight: FontWeight.w700,
@@ -1214,17 +1899,24 @@ class _LyricsEditorScreenState extends ConsumerState<LyricsEditorScreen>
                 ),
                 const SizedBox(width: 8),
                 for (final rate in const [0.5, 0.75, 1.0])
-                  ChoiceChip(
-                    label: Text(
-                      '${rate == 1.0 ? '1.0' : rate}×',
-                      style: const TextStyle(fontSize: 11.5),
-                    ),
-                    selected: (speed - rate).abs() < 0.02,
-                    visualDensity: VisualDensity.compact,
-                    onSelected: (_) => unawaited(
-                      ref
-                          .read(playbackControllerProvider)
-                          .setPlaybackSpeed(rate),
+                  Tooltip(
+                    message: (speedLocked && rate != 1.0)
+                        ? 'Locked to 1.0× while in a multi-device session. Leave session to slow down.'
+                        : 'Playback speed ${rate == 1.0 ? '1.0' : rate}×',
+                    child: ChoiceChip(
+                      label: Text(
+                        '${rate == 1.0 ? '1.0' : rate}×',
+                        style: const TextStyle(fontSize: 11.5),
+                      ),
+                      selected: (speed - rate).abs() < 0.02,
+                      visualDensity: VisualDensity.compact,
+                      onSelected: (speedLocked && rate != 1.0)
+                          ? null
+                          : (_) => unawaited(
+                              ref
+                                  .read(playbackControllerProvider)
+                                  .setPlaybackSpeed(rate),
+                            ),
                     ),
                   ),
               ],
@@ -1244,8 +1936,14 @@ class _LyricsEditorScreenState extends ConsumerState<LyricsEditorScreen>
                 value: sliderVal,
                 min: 0,
                 max: sliderMax,
-                onChanged: durMs > 0
-                    ? (v) => unawaited(_seekToMs(v.round()))
+                onChanged: (durMs > 0 && canControl)
+                    ? (v) => setState(() => _draggingSliderMs = v)
+                    : null,
+                onChangeEnd: (durMs > 0 && canControl)
+                    ? (v) {
+                        setState(() => _draggingSliderMs = null);
+                        unawaited(_seekToMs(v.round()));
+                      }
                     : null,
               ),
             ),
@@ -1491,7 +2189,7 @@ class _LyricsEditorScreenState extends ConsumerState<LyricsEditorScreen>
     );
   }
 
-  Widget _buildLineSyncList(AppColors c) {
+  Widget _buildLineSyncList(AppColors c, bool canControlPlayback) {
     if (_doc.lines.isEmpty) {
       return Center(
         child: Column(
@@ -1509,14 +2207,27 @@ class _LyricsEditorScreenState extends ConsumerState<LyricsEditorScreen>
             ),
             const SizedBox(height: 4),
             Text(
-              'Paste lyrics in Plain / Raw mode or add a line below.',
+              'Paste lyrics in Plain / Raw mode, drop a lyrics file (.lrc, .ttml, .srt, .vtt, .ass), or add a line below.',
+              textAlign: TextAlign.center,
               style: TextStyle(fontSize: 12.5, color: c.dim),
             ),
             const SizedBox(height: 14),
-            FilledButton.tonalIcon(
-              onPressed: () => _insertLineBelow(-1),
-              icon: const Icon(LucideIcons.plus, size: 15),
-              label: const Text('Add first line'),
+            Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              alignment: WrapAlignment.center,
+              children: [
+                FilledButton.tonalIcon(
+                  onPressed: () => _insertLineBelow(-1),
+                  icon: const Icon(LucideIcons.plus, size: 15),
+                  label: const Text('Add first line'),
+                ),
+                OutlinedButton.icon(
+                  onPressed: () => unawaited(_pickAndImportFile()),
+                  icon: const Icon(LucideIcons.upload, size: 14),
+                  label: const Text('Import file'),
+                ),
+              ],
             ),
           ],
         ),
@@ -1584,9 +2295,11 @@ class _LyricsEditorScreenState extends ConsumerState<LyricsEditorScreen>
               ),
             );
             final playBtn = IconButton(
-              tooltip: 'Play from here',
+              tooltip: canControlPlayback
+                  ? 'Play from here'
+                  : 'Disabled in listen-only session',
               visualDensity: VisualDensity.compact,
-              onPressed: line.timeMs == null
+              onPressed: (line.timeMs == null || !canControlPlayback)
                   ? null
                   : () => unawaited(
                       _seekToMs(line.timeMs!, startPlaying: true),
@@ -1594,7 +2307,9 @@ class _LyricsEditorScreenState extends ConsumerState<LyricsEditorScreen>
               icon: Icon(
                 LucideIcons.play,
                 size: 14,
-                color: line.timeMs != null ? c.text : c.faint,
+                color: (line.timeMs != null && canControlPlayback)
+                    ? c.text
+                    : c.faint,
               ),
             );
             final nudgeMinus = _MiniButton(
@@ -1757,7 +2472,7 @@ class _LyricsEditorScreenState extends ConsumerState<LyricsEditorScreen>
     );
   }
 
-  Widget _buildWordSyncList(AppColors c) {
+  Widget _buildWordSyncList(AppColors c, bool canControlPlayback) {
     if (_doc.lines.isEmpty) {
       return Center(
         child: Text(
@@ -1826,9 +2541,11 @@ class _LyricsEditorScreenState extends ConsumerState<LyricsEditorScreen>
                 ),
               ),
               IconButton(
-                tooltip: 'Play line',
+                tooltip: canControlPlayback
+                    ? 'Play line'
+                    : 'Disabled in listen-only session',
                 visualDensity: VisualDensity.compact,
-                onPressed: line.timeMs == null
+                onPressed: (line.timeMs == null || !canControlPlayback)
                     ? null
                     : () => unawaited(
                         _seekToMs(line.timeMs!, startPlaying: true),
@@ -1836,7 +2553,9 @@ class _LyricsEditorScreenState extends ConsumerState<LyricsEditorScreen>
                 icon: Icon(
                   LucideIcons.play,
                   size: 13,
-                  color: line.timeMs != null ? c.text : c.faint,
+                  color: (line.timeMs != null && canControlPlayback)
+                      ? c.text
+                      : c.faint,
                 ),
               ),
               const SizedBox(width: 6),
@@ -1862,7 +2581,8 @@ class _LyricsEditorScreenState extends ConsumerState<LyricsEditorScreen>
                                 });
                                 _editorFocus.requestFocus();
                               },
-                              onDoubleTap: line.words[wIdx].startMs == null
+                              onDoubleTap: (line.words[wIdx].startMs == null ||
+                                      !canControlPlayback)
                                   ? null
                                   : () => unawaited(
                                       _seekToMs(

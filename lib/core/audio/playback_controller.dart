@@ -1986,10 +1986,37 @@ class PlaybackController {
     }
   }
 
+  bool _isAtOrPastTrackEnd(Duration pos, Duration dur) {
+    if (dur <= const Duration(seconds: 1)) return false;
+    return pos >= dur - const Duration(milliseconds: 500);
+  }
+
   Future<void> togglePlayPause() async {
     if (!_state.hasTrack) return;
     if (!_canControlSharedPlayback) return;
+    final dur = _state.duration;
+    final serverPosMs = _inSharedSession
+        ? (_sharedSession?.state.session?.positionMs ?? 0)
+        : 0;
+    final restartFromBeginning =
+        !_state.playing &&
+        (_isAtOrPastTrackEnd(_state.position, dur) ||
+            (!_isRemoteSessionControlling &&
+                !_isCasting &&
+                _localPlayerHasQueue &&
+                _isAtOrPastTrackEnd(_player.position, dur)) ||
+            (_inSharedSession &&
+                dur > const Duration(seconds: 1) &&
+                serverPosMs >= dur.inMilliseconds - 500));
     if (_isRemoteSessionControlling && !_applyingSharedSession) {
+      if (restartFromBeginning) {
+        _emit(_state.copyWith(position: Duration.zero));
+        await _sharedSession!.sendCommand(
+          'seek',
+          positionMs: 0,
+          applyResponse: false,
+        );
+      }
       await _sharedSession!.sendCommand(
         _state.playing ? 'pause' : 'play',
         applyResponse: true,
@@ -2004,6 +2031,10 @@ class PlaybackController {
       if (_state.playing) {
         await _cast!.pause();
       } else {
+        if (restartFromBeginning) {
+          _emit(_state.copyWith(position: Duration.zero));
+          await _cast!.seek(Duration.zero);
+        }
         await _cast!.play();
       }
       return;
@@ -2035,18 +2066,33 @@ class PlaybackController {
         _lastSentSessionPlaying = true;
       }
       if (!_localPlayerHasQueue && _state.queue.items.isNotEmpty) {
-        await _ensureLocalPlayerLoadedFromState(play: true);
+        await _ensureLocalPlayerLoadedFromState(
+          play: true,
+          overridePosition: restartFromBeginning ? Duration.zero : null,
+        );
       } else {
         await _ensureCurrentTrackReplayGainBeforePlay();
+        if (restartFromBeginning) {
+          _lastObservedPosition = Duration.zero;
+          _emit(_state.copyWith(position: Duration.zero));
+          if (_usesTranscodeOffsetSeeking) {
+            await _handleSeekBeforeOffset(Duration.zero, playOverride: false);
+          } else {
+            await _player.seek(Duration.zero);
+          }
+        }
         await _player.play();
       }
       if (_inSharedSession && !_applyingSharedSession) {
+        if (restartFromBeginning) {
+          unawaited(_sharedSession!.sendCommand('seek', positionMs: 0));
+        }
         unawaited(_sharedSession!.sendCommand('play'));
       } else if (!_applyingSharedSession) {
         _syncLocalPlayStartToSession(
           _state.queue,
           playing: true,
-          position: _state.position,
+          position: restartFromBeginning ? Duration.zero : _state.position,
         );
       }
     }
@@ -7007,14 +7053,20 @@ class PlaybackController {
       final usesTranscodeOffset = _usesTranscodeOffsetSeeking;
 
       if (session.playing && !_player.playing) {
-        final drift = (_player.position - clampedPos).abs();
+        final effectiveStartPos = _isAtOrPastTrackEnd(clampedPos, dur)
+            ? Duration.zero
+            : clampedPos;
+        final drift = (_player.position - effectiveStartPos).abs();
         if (usesTranscodeOffset) {
           if (drift >= const Duration(milliseconds: 3000)) {
-            await _handleSeekBeforeOffset(clampedPos, playOverride: false);
+            await _handleSeekBeforeOffset(
+              effectiveStartPos,
+              playOverride: false,
+            );
           }
         } else if (drift > const Duration(milliseconds: 120)) {
-          await _player.seek(clampedPos);
-          _emit(_state.copyWith(position: clampedPos));
+          await _player.seek(effectiveStartPos);
+          _emit(_state.copyWith(position: effectiveStartPos));
         }
         await _player.play();
       } else if (!session.playing && _player.playing) {

@@ -26,6 +26,7 @@ import 'core/theme/app_theme.dart';
 import 'core/theme/system_material_theme_provider.dart';
 import 'core/theme/tokens.dart';
 import 'features/auth/auth_screens.dart';
+import 'features/lyrics/lrclib_publisher.dart';
 import 'features/sessions/guest_join_dialog.dart';
 import 'features/player/expanded_player_screen.dart';
 import 'features/player/player_widgets.dart';
@@ -101,6 +102,7 @@ Future<void> main(List<String> args) async {
   }
   final container = ProviderContainer(
     overrides: [
+      externalLyricsPublisherOverride,
       if (preloadedDb != null) ...[
         appDatabaseProvider.overrideWith((ref) {
           ref.onDispose(preloadedDb!.close);
@@ -167,9 +169,15 @@ class _KikiteAppState extends ConsumerState<KikiteApp>
               .refreshActiveStatus()
               .then((_) {
                 if (!mounted) return;
+                // Only force-reconnect SSE on mobile resume (where OS Doze/suspend
+                // can leave TCP sockets silently half-open). On desktop, window
+                // focus/blur triggers onResume repeatedly; keep healthy SSE alive
+                // and only reconnect if actually disconnected.
+                final isMobile =
+                    !kIsWeb && (Platform.isAndroid || Platform.isIOS);
                 ref
                     .read(sharedSessionControllerProvider)
-                    .ensureConnected(forceReconnect: true);
+                    .ensureConnected(forceReconnect: isMobile);
                 if (ref.read(settingsProvider).prioritizeServerQueue) {
                   unawaited(
                     ref
