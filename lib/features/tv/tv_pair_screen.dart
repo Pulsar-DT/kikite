@@ -379,290 +379,369 @@ class _TvPairScreenState extends ConsumerState<TvPairScreen> {
     return Scaffold(
       backgroundColor: c.bg,
       body: SafeArea(
-        child: Center(
-          child: ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 960),
-            child: SingleChildScrollView(
-              padding: const EdgeInsets.all(AppTokens.space2xl),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  Row(
+        child: LayoutBuilder(
+          builder: (context, constraints) {
+            final compact = constraints.maxHeight < 620;
+            final outerPadH = compact ? AppTokens.spaceXl : AppTokens.space2xl;
+            final outerPadV = compact ? 14.0 : AppTokens.space2xl;
+            final sectionGap = compact ? 12.0 : AppTokens.spaceXl;
+            final qrSize = compact ? 156.0 : 220.0;
+            final qrCardPad = compact ? 18.0 : AppTokens.space2xl;
+
+            return Center(
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 960),
+                child: SingleChildScrollView(
+                  padding: EdgeInsets.symmetric(
+                    horizontal: outerPadH,
+                    vertical: outerPadV,
+                  ),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
-                      if (widget.onCancel != null) ...[
-                        TvFocusableButton(
-                          icon: LucideIcons.arrowLeft,
-                          label: 'Back',
-                          onPressed: widget.onCancel,
-                        ),
-                        const SizedBox(width: AppTokens.spaceLg),
-                      ],
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(
-                              'Pair TV with Onzoku',
-                              style: TextStyle(
-                                fontSize: 30,
-                                fontWeight: FontWeight.w800,
-                                letterSpacing: -0.5,
-                                color: c.text,
-                              ),
+                      Row(
+                        children: [
+                          if (widget.onCancel != null) ...[
+                            TvFocusableButton(
+                              icon: LucideIcons.arrowLeft,
+                              label: 'Back',
+                              onPressed: widget.onCancel,
                             ),
-                            const SizedBox(height: 4),
-                            Text(
-                              'Scan the QR code on your phone or enter the code in your browser — no TV typing required.',
-                              style: TextStyle(fontSize: 15, color: c.dim),
-                            ),
+                            const SizedBox(width: AppTokens.spaceLg),
                           ],
-                        ),
-                      ),
-                      if (widget.onManualLogin != null)
-                        TvFocusableButton(
-                          icon: LucideIcons.keyboard,
-                          label: 'Manual Login',
-                          onPressed: widget.onManualLogin,
-                        ),
-                    ],
-                  ),
-                  const SizedBox(height: AppTokens.spaceXl),
-                  // Server URL input + Connect button
-                  Container(
-                    padding: const EdgeInsets.all(AppTokens.spaceLg),
-                    decoration: BoxDecoration(
-                      color: c.card,
-                      borderRadius: BorderRadius.circular(AppTokens.radiusXl),
-                      border: Border.all(color: c.line),
-                    ),
-                    child: Row(
-                      children: [
-                        Icon(LucideIcons.server, size: 22, color: c.accent),
-                        const SizedBox(width: AppTokens.spaceMd),
-                        Expanded(
-                          child: TextField(
-                            controller: _urlCtrl,
-                            keyboardType: TextInputType.url,
-                            textInputAction: TextInputAction.done,
-                            style: TextStyle(fontSize: 17, color: c.text),
-                            decoration: InputDecoration(
-                              labelText: 'Onzoku Server URL',
-                              hintText: 'https://music.example.com',
-                              border: InputBorder.none,
-                              labelStyle: TextStyle(color: c.dim),
-                              hintStyle: TextStyle(color: c.faint),
-                            ),
-                            onSubmitted: (_) => unawaited(_startPairing()),
-                          ),
-                        ),
-                        const SizedBox(width: AppTokens.spaceMd),
-                        TvFocusableButton(
-                          autofocus: _pairingCode.isEmpty,
-                          isPrimary: true,
-                          icon: LucideIcons.qrCode,
-                          label: _starting ? 'Generating...' : 'Generate Code',
-                          onPressed: _starting
-                              ? null
-                              : () => unawaited(_startPairing()),
-                        ),
-                      ],
-                    ),
-                  ),
-                  if (_error != null) ...[
-                    const SizedBox(height: AppTokens.spaceLg),
-                    Container(
-                      padding: const EdgeInsets.all(AppTokens.spaceMd),
-                      decoration: BoxDecoration(
-                        color: c.err.withValues(alpha: 0.14),
-                        borderRadius: BorderRadius.circular(AppTokens.radiusLg),
-                        border: Border.all(color: c.err.withValues(alpha: 0.45)),
-                      ),
-                      child: Row(
-                        children: [
-                          Icon(LucideIcons.circleAlert, size: 20, color: c.err),
-                          const SizedBox(width: 10),
-                          Expanded(
-                            child: Text(
-                              _error!,
-                              style: TextStyle(fontSize: 14.5, color: c.text),
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                  ],
-                  const SizedBox(height: AppTokens.spaceXl),
-                  if (_starting)
-                    Padding(
-                      padding: const EdgeInsets.symmetric(vertical: 48),
-                      child: Column(
-                        children: [
-                          CircularProgressIndicator(color: c.accent),
-                          const SizedBox(height: AppTokens.spaceMd),
-                          Text(
-                            'Requesting pairing code...',
-                            style: TextStyle(fontSize: 16, color: c.dim),
-                          ),
-                        ],
-                      ),
-                    )
-                  else if (_savingServer || _approved)
-                    Container(
-                      padding: const EdgeInsets.all(AppTokens.space2xl),
-                      decoration: BoxDecoration(
-                        color: c.ok.withValues(alpha: 0.12),
-                        borderRadius: BorderRadius.circular(AppTokens.radiusXl),
-                        border: Border.all(color: c.ok.withValues(alpha: 0.45)),
-                      ),
-                      child: Row(
-                        mainAxisAlignment: MainAxisAlignment.center,
-                        children: [
-                          Icon(LucideIcons.circleCheck, size: 32, color: c.ok),
-                          const SizedBox(width: AppTokens.spaceMd),
-                          Text(
-                            'Pairing approved! Connecting TV...',
-                            style: TextStyle(
-                              fontSize: 22,
-                              fontWeight: FontWeight.w700,
-                              color: c.text,
-                            ),
-                          ),
-                        ],
-                      ),
-                    )
-                  else if (_pairingCode.isNotEmpty)
-                    Container(
-                      padding: const EdgeInsets.all(AppTokens.space2xl),
-                      decoration: BoxDecoration(
-                        color: c.elevated,
-                        borderRadius: BorderRadius.circular(AppTokens.radiusXl),
-                        border: Border.all(color: c.line),
-                      ),
-                      child: Row(
-                        crossAxisAlignment: CrossAxisAlignment.center,
-                        children: [
-                          // Large QR code
-                          Container(
-                            padding: const EdgeInsets.all(14),
-                            decoration: BoxDecoration(
-                              color: Colors.white,
-                              borderRadius: BorderRadius.circular(
-                                AppTokens.radiusLg,
-                              ),
-                              boxShadow: [
-                                BoxShadow(
-                                  color: Colors.black.withValues(alpha: 0.25),
-                                  blurRadius: 20,
-                                ),
-                              ],
-                            ),
-                            child: QrCodeWidget(
-                              data: _approveUrl,
-                              size: 220,
-                            ),
-                          ),
-                          const SizedBox(width: AppTokens.space2xl),
-                          // Giant pairing code + countdown + refresh
                           Expanded(
                             child: Column(
                               crossAxisAlignment: CrossAxisAlignment.start,
                               children: [
                                 Text(
-                                  _expired
-                                      ? 'CODE EXPIRED'
-                                      : 'ENTER THIS CODE TO APPROVE',
-                                  style: TextStyle(
-                                    fontSize: 13,
-                                    fontWeight: FontWeight.w700,
-                                    letterSpacing: 1.6,
-                                    color: _expired ? c.err : c.accent,
-                                  ),
-                                ),
-                                const SizedBox(height: AppTokens.spaceSm),
-                                Text(
-                                  _formatPairingCode(_pairingCode),
-                                  style: TextStyle(
-                                    fontSize: 56,
-                                    fontWeight: FontWeight.w800,
-                                    letterSpacing: 6,
-                                    fontFamily: 'monospace',
-                                    color: _expired ? c.faint : c.text,
-                                  ),
-                                ),
-                                const SizedBox(height: AppTokens.spaceMd),
-                                Text(
-                                  _approveUrl,
-                                  maxLines: 2,
+                                  'Pair TV with Onzoku',
+                                  maxLines: 1,
                                   overflow: TextOverflow.ellipsis,
-                                  style: TextStyle(fontSize: 14, color: c.dim),
+                                  style: TextStyle(
+                                    fontSize: compact ? 24 : 30,
+                                    fontWeight: FontWeight.w800,
+                                    letterSpacing: -0.5,
+                                    color: c.text,
+                                  ),
                                 ),
-                                const SizedBox(height: AppTokens.spaceLg),
-                                Wrap(
-                                  spacing: AppTokens.spaceMd,
-                                  runSpacing: AppTokens.spaceSm,
-                                  crossAxisAlignment: WrapCrossAlignment.center,
-                                  children: [
-                                    Container(
-                                      padding: const EdgeInsets.symmetric(
-                                        horizontal: 14,
-                                        vertical: 8,
-                                      ),
-                                      decoration: BoxDecoration(
-                                        color: c.card,
-                                        borderRadius: BorderRadius.circular(
-                                          999,
-                                        ),
-                                        border: Border.all(
-                                          color: _expired
-                                              ? c.err.withValues(alpha: 0.5)
-                                              : c.line,
-                                        ),
-                                      ),
-                                      child: Row(
-                                        mainAxisSize: MainAxisSize.min,
-                                        children: [
-                                          Icon(
-                                            LucideIcons.clock,
-                                            size: 16,
-                                            color: _expired ? c.err : c.accent,
-                                          ),
-                                          const SizedBox(width: 8),
-                                          Text(
-                                            _expired
-                                                ? 'Expired'
-                                                : 'Expires in ${_formatCountdown(_remainingSeconds)}',
-                                            style: TextStyle(
-                                              fontSize: 14.5,
-                                              fontWeight: FontWeight.w600,
-                                              fontFeatures: const [
-                                                FontFeature.tabularFigures(),
-                                              ],
-                                              color: _expired ? c.err : c.text,
-                                            ),
-                                          ),
-                                        ],
-                                      ),
-                                    ),
-                                    TvFocusableButton(
-                                      autofocus: true,
-                                      icon: LucideIcons.refreshCw,
-                                      label: 'Generate New Code',
-                                      isPrimary: _expired,
-                                      onPressed: () =>
-                                          unawaited(_startPairing()),
-                                    ),
-                                  ],
+                                const SizedBox(height: 2),
+                                Text(
+                                  'Scan the QR code on your phone or enter the code in your browser — no TV typing required.',
+                                  maxLines: compact ? 1 : 2,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(
+                                    fontSize: compact ? 13.5 : 15,
+                                    color: c.dim,
+                                  ),
                                 ),
                               ],
                             ),
                           ),
+                          if (widget.onManualLogin != null) ...[
+                            const SizedBox(width: AppTokens.spaceMd),
+                            TvFocusableButton(
+                              icon: LucideIcons.keyboard,
+                              label: 'Manual Login',
+                              onPressed: widget.onManualLogin,
+                            ),
+                          ],
                         ],
                       ),
-                    ),
-                ],
+                      SizedBox(height: sectionGap),
+                      // Server URL input + Connect button
+                      Container(
+                        padding: compact
+                            ? const EdgeInsets.symmetric(
+                                horizontal: AppTokens.spaceLg,
+                                vertical: 8,
+                              )
+                            : const EdgeInsets.all(AppTokens.spaceLg),
+                        decoration: BoxDecoration(
+                          color: c.card,
+                          borderRadius: BorderRadius.circular(
+                            AppTokens.radiusXl,
+                          ),
+                          border: Border.all(color: c.line),
+                        ),
+                        child: Row(
+                          children: [
+                            Icon(LucideIcons.server, size: 22, color: c.accent),
+                            const SizedBox(width: AppTokens.spaceMd),
+                            Expanded(
+                              child: TextField(
+                                controller: _urlCtrl,
+                                keyboardType: TextInputType.url,
+                                textInputAction: TextInputAction.done,
+                                style: TextStyle(
+                                  fontSize: compact ? 15.5 : 17,
+                                  color: c.text,
+                                ),
+                                decoration: InputDecoration(
+                                  isDense: compact,
+                                  labelText: 'Onzoku Server URL',
+                                  hintText: 'https://music.example.com',
+                                  border: InputBorder.none,
+                                  labelStyle: TextStyle(color: c.dim),
+                                  hintStyle: TextStyle(color: c.faint),
+                                ),
+                                onSubmitted: (_) => unawaited(_startPairing()),
+                              ),
+                            ),
+                            const SizedBox(width: AppTokens.spaceMd),
+                            TvFocusableButton(
+                              autofocus: _pairingCode.isEmpty,
+                              isPrimary: true,
+                              icon: LucideIcons.qrCode,
+                              label: _starting
+                                  ? 'Generating...'
+                                  : 'Generate Code',
+                              onPressed: _starting
+                                  ? null
+                                  : () => unawaited(_startPairing()),
+                            ),
+                          ],
+                        ),
+                      ),
+                      if (_error != null) ...[
+                        SizedBox(height: compact ? 10 : AppTokens.spaceLg),
+                        Container(
+                          padding: const EdgeInsets.all(AppTokens.spaceMd),
+                          decoration: BoxDecoration(
+                            color: c.err.withValues(alpha: 0.14),
+                            borderRadius: BorderRadius.circular(
+                              AppTokens.radiusLg,
+                            ),
+                            border: Border.all(
+                              color: c.err.withValues(alpha: 0.45),
+                            ),
+                          ),
+                          child: Row(
+                            children: [
+                              Icon(
+                                LucideIcons.circleAlert,
+                                size: 20,
+                                color: c.err,
+                              ),
+                              const SizedBox(width: 10),
+                              Expanded(
+                                child: Text(
+                                  _error!,
+                                  style: TextStyle(
+                                    fontSize: 14.5,
+                                    color: c.text,
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ],
+                      SizedBox(height: sectionGap),
+                      if (_starting)
+                        Padding(
+                          padding: EdgeInsets.symmetric(
+                            vertical: compact ? 28 : 48,
+                          ),
+                          child: Column(
+                            children: [
+                              CircularProgressIndicator(color: c.accent),
+                              const SizedBox(height: AppTokens.spaceMd),
+                              Text(
+                                'Requesting pairing code...',
+                                style: TextStyle(fontSize: 16, color: c.dim),
+                              ),
+                            ],
+                          ),
+                        )
+                      else if (_savingServer || _approved)
+                        Container(
+                          padding: EdgeInsets.all(qrCardPad),
+                          decoration: BoxDecoration(
+                            color: c.ok.withValues(alpha: 0.12),
+                            borderRadius: BorderRadius.circular(
+                              AppTokens.radiusXl,
+                            ),
+                            border: Border.all(
+                              color: c.ok.withValues(alpha: 0.45),
+                            ),
+                          ),
+                          child: Row(
+                            mainAxisAlignment: MainAxisAlignment.center,
+                            children: [
+                              Icon(
+                                LucideIcons.circleCheck,
+                                size: 32,
+                                color: c.ok,
+                              ),
+                              const SizedBox(width: AppTokens.spaceMd),
+                              Text(
+                                'Pairing approved! Connecting TV...',
+                                style: TextStyle(
+                                  fontSize: compact ? 19 : 22,
+                                  fontWeight: FontWeight.w700,
+                                  color: c.text,
+                                ),
+                              ),
+                            ],
+                          ),
+                        )
+                      else if (_pairingCode.isNotEmpty)
+                        Container(
+                          padding: EdgeInsets.all(qrCardPad),
+                          decoration: BoxDecoration(
+                            color: c.elevated,
+                            borderRadius: BorderRadius.circular(
+                              AppTokens.radiusXl,
+                            ),
+                            border: Border.all(color: c.line),
+                          ),
+                          child: Row(
+                            crossAxisAlignment: CrossAxisAlignment.center,
+                            children: [
+                              // Large QR code
+                              Container(
+                                padding: EdgeInsets.all(compact ? 10 : 14),
+                                decoration: BoxDecoration(
+                                  color: Colors.white,
+                                  borderRadius: BorderRadius.circular(
+                                    AppTokens.radiusLg,
+                                  ),
+                                  boxShadow: [
+                                    BoxShadow(
+                                      color: Colors.black.withValues(
+                                        alpha: 0.25,
+                                      ),
+                                      blurRadius: 20,
+                                    ),
+                                  ],
+                                ),
+                                child: QrCodeWidget(
+                                  data: _approveUrl,
+                                  size: qrSize,
+                                ),
+                              ),
+                              SizedBox(
+                                width: compact
+                                    ? AppTokens.spaceXl
+                                    : AppTokens.space2xl,
+                              ),
+                              // Giant pairing code + countdown + refresh
+                              Expanded(
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Text(
+                                      _expired
+                                          ? 'CODE EXPIRED'
+                                          : 'ENTER THIS CODE TO APPROVE',
+                                      style: TextStyle(
+                                        fontSize: compact ? 12 : 13,
+                                        fontWeight: FontWeight.w700,
+                                        letterSpacing: 1.6,
+                                        color: _expired ? c.err : c.accent,
+                                      ),
+                                    ),
+                                    SizedBox(
+                                      height: compact ? 4 : AppTokens.spaceSm,
+                                    ),
+                                    Text(
+                                      _formatPairingCode(_pairingCode),
+                                      style: TextStyle(
+                                        fontSize: compact ? 42 : 56,
+                                        fontWeight: FontWeight.w800,
+                                        letterSpacing: compact ? 4 : 6,
+                                        fontFamily: 'monospace',
+                                        color: _expired ? c.faint : c.text,
+                                      ),
+                                    ),
+                                    SizedBox(
+                                      height: compact ? 6 : AppTokens.spaceMd,
+                                    ),
+                                    Text(
+                                      _approveUrl,
+                                      maxLines: compact ? 1 : 2,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: TextStyle(
+                                        fontSize: compact ? 13 : 14,
+                                        color: c.dim,
+                                      ),
+                                    ),
+                                    SizedBox(
+                                      height: compact ? 12 : AppTokens.spaceLg,
+                                    ),
+                                    Wrap(
+                                      spacing: AppTokens.spaceMd,
+                                      runSpacing: AppTokens.spaceSm,
+                                      crossAxisAlignment:
+                                          WrapCrossAlignment.center,
+                                      children: [
+                                        Container(
+                                          padding: const EdgeInsets.symmetric(
+                                            horizontal: 14,
+                                            vertical: 8,
+                                          ),
+                                          decoration: BoxDecoration(
+                                            color: c.card,
+                                            borderRadius: BorderRadius.circular(
+                                              999,
+                                            ),
+                                            border: Border.all(
+                                              color: _expired
+                                                  ? c.err.withValues(alpha: 0.5)
+                                                  : c.line,
+                                            ),
+                                          ),
+                                          child: Row(
+                                            mainAxisSize: MainAxisSize.min,
+                                            children: [
+                                              Icon(
+                                                LucideIcons.clock,
+                                                size: 16,
+                                                color: _expired
+                                                    ? c.err
+                                                    : c.accent,
+                                              ),
+                                              const SizedBox(width: 8),
+                                              Text(
+                                                _expired
+                                                    ? 'Expired'
+                                                    : 'Expires in ${_formatCountdown(_remainingSeconds)}',
+                                                style: TextStyle(
+                                                  fontSize: 14.5,
+                                                  fontWeight: FontWeight.w600,
+                                                  fontFeatures: const [
+                                                    FontFeature.tabularFigures(),
+                                                  ],
+                                                  color: _expired
+                                                      ? c.err
+                                                      : c.text,
+                                                ),
+                                              ),
+                                            ],
+                                          ),
+                                        ),
+                                        TvFocusableButton(
+                                          autofocus: true,
+                                          icon: LucideIcons.refreshCw,
+                                          label: 'Generate New Code',
+                                          isPrimary: _expired,
+                                          onPressed: () =>
+                                              unawaited(_startPairing()),
+                                        ),
+                                      ],
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                    ],
+                  ),
+                ),
               ),
-            ),
-          ),
+            );
+          },
         ),
       ),
     );

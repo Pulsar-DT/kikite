@@ -1,11 +1,14 @@
 import 'dart:async';
 
 import 'package:flutter/gestures.dart' show kPrimaryMouseButton;
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../app/providers.dart';
 import '../core/desktop/window_controls.dart';
 import '../core/theme/tokens.dart';
+import '../core/theme/widgets.dart';
 
 /// Wraps [child] with a desktop window drag and double-tap-to-maximize region
 /// when [enabled] is true.
@@ -331,6 +334,175 @@ class _WindowControlButtonState extends State<_WindowControlButton> {
             child: Icon(widget.icon, size: widget.iconSize, color: fgColor),
           ),
         ),
+      ),
+    );
+  }
+}
+
+/// Returns whether the custom frameless desktop title bar is active for the
+/// current platform and live window state.
+bool isDesktopCustomTitleBarActive(WidgetRef ref) =>
+    DesktopWindow.isSupported &&
+    ref.watch(
+      settingsProvider.select((s) => s.effectiveDesktopCustomTitleBar),
+    );
+
+/// Unified frameless top bar for standalone desktop routes (Settings, Onzoku
+/// Manager, Server Admin, Player Layouts, Logs, Auth, etc.) that render outside
+/// [AppShell]. Provides window drag, double-click maximize/restore, optional
+/// back navigation, title/subtitle, and native-style window control buttons.
+class DesktopStandaloneTitleBar extends StatelessWidget {
+  const DesktopStandaloneTitleBar({
+    super.key,
+    required this.title,
+    this.subtitle,
+    this.leading,
+    this.onBack,
+    this.backTooltip = 'Back',
+    this.actions = const [],
+    this.height = 44,
+    this.showAppLogoWhenNoLeading = true,
+  });
+
+  final String title;
+  final String? subtitle;
+  final Widget? leading;
+  final VoidCallback? onBack;
+  final String backTooltip;
+  final List<Widget> actions;
+  final double height;
+  final bool showAppLogoWhenNoLeading;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.colors;
+    final cleanSubtitle = subtitle?.trim() ?? '';
+
+    return Material(
+      color: c.shellSurface,
+      child: Container(
+        key: const ValueKey('desktop_standalone_title_bar'),
+        height: height,
+        decoration: BoxDecoration(
+          border: Border(bottom: BorderSide(color: c.line)),
+        ),
+        child: DesktopWindowDragArea(
+          enabled: true,
+          child: Padding(
+            padding: EdgeInsets.only(left: onBack != null ? 6 : 12),
+            child: Row(
+              children: [
+                if (onBack != null) ...[
+                  IconButton(
+                    tooltip: backTooltip,
+                    visualDensity: VisualDensity.compact,
+                    onPressed: onBack,
+                    icon: const Icon(LucideIcons.chevronLeft, size: 18),
+                  ),
+                  const SizedBox(width: 2),
+                ],
+                if (leading != null) ...[
+                  leading!,
+                  const SizedBox(width: 8),
+                ] else if (showAppLogoWhenNoLeading) ...[
+                  const KikiteLogo(size: 18),
+                  const SizedBox(width: 8),
+                ],
+                Flexible(
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Flexible(
+                        child: Text(
+                          title,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            fontWeight: FontWeight.w700,
+                            fontSize: height >= 42 ? 14 : 13,
+                            color: c.text,
+                            letterSpacing: -0.2,
+                          ),
+                        ),
+                      ),
+                      if (cleanSubtitle.isNotEmpty) ...[
+                        const SizedBox(width: 8),
+                        Flexible(
+                          child: Text(
+                            cleanSubtitle,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              fontSize: 12,
+                              color: c.dim,
+                              fontWeight: FontWeight.w500,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ],
+                  ),
+                ),
+                const Spacer(),
+                if (actions.isNotEmpty) ...actions,
+                DesktopWindowButtons(
+                  showLeadingDivider: actions.isNotEmpty,
+                  fallbackHeight: height,
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Wraps a standalone root screen with [DesktopStandaloneTitleBar] when custom
+/// frameless desktop window chrome is enabled. Renders [child] directly on
+/// mobile, web, and native-frame desktop windows.
+class DesktopStandaloneWindowFrame extends ConsumerWidget {
+  const DesktopStandaloneWindowFrame({
+    super.key,
+    required this.title,
+    required this.child,
+    this.subtitle,
+    this.leading,
+    this.onBack,
+    this.backTooltip = 'Back',
+    this.actions = const [],
+    this.height = 38,
+  });
+
+  final String title;
+  final Widget child;
+  final String? subtitle;
+  final Widget? leading;
+  final VoidCallback? onBack;
+  final String backTooltip;
+  final List<Widget> actions;
+  final double height;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    if (!isDesktopCustomTitleBarActive(ref)) {
+      return child;
+    }
+    return Material(
+      color: context.colors.bg,
+      child: Column(
+        children: [
+          DesktopStandaloneTitleBar(
+            title: title,
+            subtitle: subtitle,
+            leading: leading,
+            onBack: onBack,
+            backTooltip: backTooltip,
+            actions: actions,
+            height: height,
+          ),
+          Expanded(child: child),
+        ],
       ),
     );
   }

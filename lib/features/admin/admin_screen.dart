@@ -11,6 +11,7 @@ import '../../core/api/subsonic_models.dart';
 import '../../core/theme/display_topology.dart';
 import '../../core/theme/tokens.dart';
 import '../../core/theme/widgets.dart';
+import '../../shared/desktop_window_chrome.dart';
 import 'admin_integrations_transcode_views.dart';
 import 'admin_logs_view.dart';
 import 'admin_overview_scan_views.dart';
@@ -334,6 +335,7 @@ class _ServerAdminScreenState extends ConsumerState<ServerAdminScreen> {
     final c = context.colors;
     final srv = ref.watch(activeServerProvider);
     final client = ref.watch(subsonicClientProvider);
+    final customTitleBar = isDesktopCustomTitleBarActive(ref);
     final topology = DisplayTopology.of(context);
     final wide = topology.screenSize.width >= 720 || topology.isBookMode;
     final versionLabel = _serverInfo?.version.isNotEmpty == true
@@ -343,78 +345,98 @@ class _ServerAdminScreenState extends ConsumerState<ServerAdminScreen> {
               : (srv?.serverVersion ?? ''));
 
     if (!wide) {
+      final narrowBody = Column(
+        children: [
+          SizedBox(
+            height: 46,
+            child: ListView.separated(
+              padding: const EdgeInsets.symmetric(
+                horizontal: AppTokens.spaceMd,
+              ),
+              scrollDirection: Axis.horizontal,
+              itemCount: AdminArea.values.length,
+              separatorBuilder: (_, _) => const SizedBox(width: 6),
+              itemBuilder: (_, idx) {
+                final area = AdminArea.values[idx];
+                final selected = _area == area;
+                return ChoiceChip(
+                  avatar: Icon(
+                    area.icon,
+                    size: 15,
+                    color: selected ? c.accent : c.dim,
+                  ),
+                  showCheckmark: false,
+                  label: Text(area.label),
+                  selected: selected,
+                  onSelected: (_) => _setArea(area),
+                );
+              },
+            ),
+          ),
+          Divider(color: c.line, height: 1),
+          Expanded(child: _buildActiveArea(client, srv)),
+        ],
+      );
       return Scaffold(
         backgroundColor: c.bg,
-        appBar: AppBar(
-          backgroundColor: c.bg,
-          surfaceTintColor: Colors.transparent,
-          leading: IconButton(
-            tooltip: 'Exit admin',
-            onPressed: _exitAdmin,
-            icon: const Icon(LucideIcons.chevronLeft, size: 22),
-          ),
-          title: Row(
-            children: [
-              OnzokuBrandMark(
-                size: 20,
-                color: c.text,
-                dotColor: c.accent,
-              ),
-              const SizedBox(width: 8),
-              const Flexible(
-                child: Text(
-                  'Onzoku Admin',
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
+        appBar: customTitleBar
+            ? null
+            : AppBar(
+                backgroundColor: c.bg,
+                surfaceTintColor: Colors.transparent,
+                leading: IconButton(
+                  tooltip: 'Exit admin',
+                  onPressed: _exitAdmin,
+                  icon: const Icon(LucideIcons.chevronLeft, size: 22),
                 ),
-              ),
-              if (versionLabel.isNotEmpty) ...[
-                const SizedBox(width: 8),
-                Flexible(
-                  flex: 0,
-                  child: Text(
-                    versionLabel,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(fontSize: 12, color: c.dim),
-                  ),
-                ),
-              ],
-            ],
-          ),
-        ),
-        body: Column(
-          children: [
-            SizedBox(
-              height: 46,
-              child: ListView.separated(
-                padding: const EdgeInsets.symmetric(
-                  horizontal: AppTokens.spaceMd,
-                ),
-                scrollDirection: Axis.horizontal,
-                itemCount: AdminArea.values.length,
-                separatorBuilder: (_, _) => const SizedBox(width: 6),
-                itemBuilder: (_, idx) {
-                  final area = AdminArea.values[idx];
-                  final selected = _area == area;
-                  return ChoiceChip(
-                    avatar: Icon(
-                      area.icon,
-                      size: 15,
-                      color: selected ? c.accent : c.dim,
+                title: Row(
+                  children: [
+                    OnzokuBrandMark(
+                      size: 20,
+                      color: c.text,
+                      dotColor: c.accent,
                     ),
-                    showCheckmark: false,
-                    label: Text(area.label),
-                    selected: selected,
-                    onSelected: (_) => _setArea(area),
-                  );
-                },
+                    const SizedBox(width: 8),
+                    const Flexible(
+                      child: Text(
+                        'Onzoku Admin',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ),
+                    if (versionLabel.isNotEmpty) ...[
+                      const SizedBox(width: 8),
+                      Flexible(
+                        flex: 0,
+                        child: Text(
+                          versionLabel,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(fontSize: 12, color: c.dim),
+                        ),
+                      ),
+                    ],
+                  ],
+                ),
               ),
-            ),
-            Divider(color: c.line, height: 1),
-            Expanded(child: _buildActiveArea(client, srv)),
-          ],
-        ),
+        body: customTitleBar
+            ? Column(
+                children: [
+                  DesktopStandaloneTitleBar(
+                    leading: OnzokuBrandMark(
+                      size: 18,
+                      color: c.text,
+                      dotColor: c.accent,
+                    ),
+                    title: 'Onzoku Admin',
+                    subtitle: versionLabel.isNotEmpty ? versionLabel : null,
+                    onBack: _exitAdmin,
+                    backTooltip: 'Exit admin',
+                  ),
+                  Expanded(child: narrowBody),
+                ],
+              )
+            : narrowBody,
       );
     }
 
@@ -436,121 +458,142 @@ class _ServerAdminScreenState extends ConsumerState<ServerAdminScreen> {
       );
     }
 
+    final wideBody = Row(
+      children: [
+        Container(
+          width: navWidth,
+          decoration: BoxDecoration(
+            color: c.shellSurface,
+            border: Border(right: BorderSide(color: c.line)),
+          ),
+          padding: const EdgeInsets.all(AppTokens.spaceMd),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              if (!customTitleBar) ...[
+                Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+                  child: Row(
+                    children: [
+                      OnzokuBrandMark(
+                        size: 20,
+                        color: c.text,
+                        dotColor: c.accent,
+                      ),
+                      const SizedBox(width: 8),
+                      Flexible(
+                        child: Text(
+                          'Onzoku',
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            color: c.text,
+                            fontSize: 15,
+                            fontWeight: FontWeight.w700,
+                            letterSpacing: -0.3,
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 6),
+                      Text(
+                        'admin',
+                        style: TextStyle(
+                          color: c.dim,
+                          fontSize: 12,
+                          fontWeight: FontWeight.w500,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(height: 6),
+                InkWell(
+                  borderRadius: BorderRadius.circular(8),
+                  onTap: _exitAdmin,
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 10,
+                      vertical: 8,
+                    ),
+                    child: Row(
+                      children: [
+                        Icon(LucideIcons.chevronLeft, size: 16, color: c.accent),
+                        const SizedBox(width: 6),
+                        Text(
+                          'Exit admin',
+                          style: TextStyle(
+                            color: c.accent,
+                            fontWeight: FontWeight.w600,
+                            fontSize: 13.5,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+                Divider(color: c.line, height: 18),
+              ],
+              Expanded(
+                child: ListView(
+                  padding: EdgeInsets.zero,
+                  children: [
+                    for (final area in AdminArea.values) ...[
+                      _AdminNavItem(
+                        area: area,
+                        selected: _area == area,
+                        onTap: () => _setArea(area),
+                      ),
+                      const SizedBox(height: 3),
+                    ],
+                  ],
+                ),
+              ),
+              if (srv != null) ...[
+                const SizedBox(height: 8),
+                Padding(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 10,
+                    vertical: 4,
+                  ),
+                  child: Text(
+                    versionLabel.isNotEmpty
+                        ? '${srv.name} · $versionLabel'
+                        : srv.name,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(fontSize: 11.5, color: c.faint),
+                  ),
+                ),
+              ],
+            ],
+          ),
+        ),
+        if (topology.isBookMode && topology.verticalHingeWidth > 0)
+          SizedBox(width: topology.verticalHingeWidth),
+        Expanded(child: detailContent),
+      ],
+    );
+
     return Scaffold(
       backgroundColor: c.bg,
       body: SafeArea(
-        child: Row(
-          children: [
-            Container(
-              width: navWidth,
-              decoration: BoxDecoration(
-                color: c.shellSurface,
-                border: Border(right: BorderSide(color: c.line)),
-              ),
-              padding: const EdgeInsets.all(AppTokens.spaceMd),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
+        child: customTitleBar
+            ? Column(
                 children: [
-                  Padding(
-                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
-                    child: Row(
-                      children: [
-                        OnzokuBrandMark(
-                          size: 20,
-                          color: c.text,
-                          dotColor: c.accent,
-                        ),
-                        const SizedBox(width: 8),
-                        Flexible(
-                          child: Text(
-                            'Onzoku',
-                            overflow: TextOverflow.ellipsis,
-                            style: TextStyle(
-                              color: c.text,
-                              fontSize: 15,
-                              fontWeight: FontWeight.w700,
-                              letterSpacing: -0.3,
-                            ),
-                          ),
-                        ),
-                        const SizedBox(width: 6),
-                        Text(
-                          'admin',
-                          style: TextStyle(
-                            color: c.dim,
-                            fontSize: 12,
-                            fontWeight: FontWeight.w500,
-                          ),
-                        ),
-                      ],
+                  DesktopStandaloneTitleBar(
+                    leading: OnzokuBrandMark(
+                      size: 18,
+                      color: c.text,
+                      dotColor: c.accent,
                     ),
+                    title: 'Onzoku Admin',
+                    subtitle: versionLabel.isNotEmpty ? versionLabel : srv?.name,
+                    onBack: _exitAdmin,
+                    backTooltip: 'Exit admin',
                   ),
-                  const SizedBox(height: 6),
-                  InkWell(
-                    borderRadius: BorderRadius.circular(8),
-                    onTap: _exitAdmin,
-                    child: Padding(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 10,
-                        vertical: 8,
-                      ),
-                      child: Row(
-                        children: [
-                          Icon(LucideIcons.chevronLeft, size: 16, color: c.accent),
-                          const SizedBox(width: 6),
-                          Text(
-                            'Exit admin',
-                            style: TextStyle(
-                              color: c.accent,
-                              fontWeight: FontWeight.w600,
-                              fontSize: 13.5,
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                  ),
-                  Divider(color: c.line, height: 18),
-                  Expanded(
-                    child: ListView(
-                      padding: EdgeInsets.zero,
-                      children: [
-                        for (final area in AdminArea.values) ...[
-                          _AdminNavItem(
-                            area: area,
-                            selected: _area == area,
-                            onTap: () => _setArea(area),
-                          ),
-                          const SizedBox(height: 3),
-                        ],
-                      ],
-                    ),
-                  ),
-                  if (srv != null) ...[
-                    const SizedBox(height: 8),
-                    Padding(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 10,
-                        vertical: 4,
-                      ),
-                      child: Text(
-                        versionLabel.isNotEmpty
-                            ? '${srv.name} · $versionLabel'
-                            : srv.name,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(fontSize: 11.5, color: c.faint),
-                      ),
-                    ),
-                  ],
+                  Expanded(child: wideBody),
                 ],
-              ),
-            ),
-            if (topology.isBookMode && topology.verticalHingeWidth > 0)
-              SizedBox(width: topology.verticalHingeWidth),
-            Expanded(child: detailContent),
-          ],
-        ),
+              )
+            : wideBody,
       ),
     );
   }

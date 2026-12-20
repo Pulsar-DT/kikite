@@ -1,5 +1,7 @@
 import 'dart:async';
+import 'dart:math' as math;
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
@@ -110,10 +112,24 @@ class _TvShellState extends ConsumerState<TvShell> {
   late bool _oledBurnInShift;
   late bool _alwaysReadyTarget;
   bool _targetSessionAdvertiseInFlight = false;
+  final GlobalKey<TvNowPlayingScreenState> _nowPlayingKey =
+      GlobalKey<TvNowPlayingScreenState>();
+  final FocusNode _railActiveFocus = FocusNode(
+    debugLabel: 'tv-nav-rail-active',
+  );
+
+  @override
+  void dispose() {
+    FocusManager.instance.highlightStrategy = FocusHighlightStrategy.automatic;
+    _railActiveFocus.dispose();
+    super.dispose();
+  }
 
   @override
   void initState() {
     super.initState();
+    FocusManager.instance.highlightStrategy =
+        FocusHighlightStrategy.alwaysTraditional;
     _activeTab = widget.initialTab;
     if (_activeTab != TvTab.nowPlaying) {
       _previousNonNowPlayingTab = _activeTab;
@@ -194,6 +210,30 @@ class _TvShellState extends ConsumerState<TvShell> {
     }
   }
 
+  bool _handleBackAction() {
+    if (_activeTab == TvTab.nowPlaying) {
+      final npState = _nowPlayingKey.currentState;
+      if (npState != null) {
+        npState.handleBack();
+      } else {
+        _exitNowPlaying();
+      }
+      return true;
+    }
+    if (_popDrill()) {
+      return true;
+    }
+    if (_activeTab != TvTab.home) {
+      _selectTab(TvTab.home);
+      return true;
+    }
+    if (!_railFocused && _railActiveFocus.canRequestFocus) {
+      _railActiveFocus.requestFocus();
+      return true;
+    }
+    return false;
+  }
+
   @override
   Widget build(BuildContext context) {
     final c = context.colors;
@@ -215,18 +255,20 @@ class _TvShellState extends ConsumerState<TvShell> {
     });
 
     final canHandleBackInternally =
-        _activeTab == TvTab.nowPlaying || _drillStack.isNotEmpty;
+        _activeTab == TvTab.nowPlaying ||
+        _drillStack.isNotEmpty ||
+        _activeTab != TvTab.home ||
+        !_railFocused;
 
-    return TvMediaKeyShortcuts(
+    final hasRouterDispatcher =
+        Router.maybeOf(context)?.backButtonDispatcher != null;
+
+    Widget content = TvMediaKeyShortcuts(
       child: PopScope(
         canPop: !canHandleBackInternally,
         onPopInvokedWithResult: (didPop, _) {
           if (didPop) return;
-          if (_activeTab == TvTab.nowPlaying) {
-            _exitNowPlaying();
-            return;
-          }
-          _popDrill();
+          _handleBackAction();
         },
         child: Focus(
           canRequestFocus: false,
@@ -234,11 +276,12 @@ class _TvShellState extends ConsumerState<TvShell> {
           onKeyEvent: (_, event) {
             if (event is! KeyDownEvent) return KeyEventResult.ignored;
             if (event.logicalKey == LogicalKeyboardKey.escape ||
-                event.logicalKey == LogicalKeyboardKey.goBack) {
+                (defaultTargetPlatform != TargetPlatform.android &&
+                    event.logicalKey == LogicalKeyboardKey.goBack)) {
               if (_activeTab == TvTab.nowPlaying) {
                 return KeyEventResult.ignored; // Handled by TvNowPlayingScreen.
               }
-              if (_popDrill()) {
+              if (_handleBackAction()) {
                 return KeyEventResult.handled;
               }
             }
@@ -248,8 +291,10 @@ class _TvShellState extends ConsumerState<TvShell> {
             backgroundColor: c.bg,
             body: _activeTab == TvTab.nowPlaying
                 ? TvNowPlayingScreen(
+                    key: _nowPlayingKey,
                     screensaverSeconds: _screensaverSeconds,
                     oledBurnInShift: _oledBurnInShift,
+                    handlePopScope: false,
                     onBack: _exitNowPlaying,
                   )
                 : SafeArea(
@@ -258,6 +303,7 @@ class _TvShellState extends ConsumerState<TvShell> {
                       child: Row(
                         children: [
                           _TvNavRail(
+                            activeItemFocusNode: _railActiveFocus,
                             activeTab: _activeTab,
                             expanded: _railFocused,
                             currentTrack: pb.currentTrack,
@@ -284,6 +330,15 @@ class _TvShellState extends ConsumerState<TvShell> {
         ),
       ),
     );
+
+    if (hasRouterDispatcher) {
+      content = BackButtonListener(
+        onBackButtonPressed: () async => _handleBackAction(),
+        child: content,
+      );
+    }
+
+    return content;
   }
 
   Widget _buildDrillView(_TvDrillTarget target) {
@@ -375,6 +430,7 @@ class _TvShellState extends ConsumerState<TvShell> {
 
 class _TvNavRail extends StatelessWidget {
   const _TvNavRail({
+    required this.activeItemFocusNode,
     required this.activeTab,
     required this.expanded,
     required this.currentTrack,
@@ -384,6 +440,7 @@ class _TvNavRail extends StatelessWidget {
     required this.onSelectTab,
   });
 
+  final FocusNode activeItemFocusNode;
   final TvTab activeTab;
   final bool expanded;
   final Track? currentTrack;
@@ -470,9 +527,12 @@ class _TvNavRail extends StatelessWidget {
                 const SizedBox(height: AppTokens.spaceLg),
                 Expanded(
                   child: ListView(
+                    clipBehavior: Clip.none,
+                    padding: const EdgeInsets.symmetric(horizontal: 4),
                     children: [
                       for (final tab in TvTab.values) ...[
                         TvFocusableButton(
+                          focusNode: activeTab == tab ? activeItemFocusNode : null,
                           icon: tab.icon,
                           label: showExpanded ? tab.label : null,
                           tooltip: showExpanded ? null : tab.label,
@@ -1431,7 +1491,7 @@ class _TvMediaCardShell extends StatelessWidget {
   const _TvMediaCardShell({
     required this.title,
     required this.subtitle,
-    required this.artwork,
+    required this.artworkBuilder,
     required this.onTap,
     this.autofocus = false,
     this.fillGrid = false,
@@ -1439,7 +1499,7 @@ class _TvMediaCardShell extends StatelessWidget {
 
   final String title;
   final String subtitle;
-  final Widget artwork;
+  final Widget Function(double artSize) artworkBuilder;
   final VoidCallback onTap;
   final bool autofocus;
   final bool fillGrid;
@@ -1451,29 +1511,44 @@ class _TvMediaCardShell extends StatelessWidget {
       autofocus: autofocus,
       width: fillGrid ? null : 204,
       onTap: onTap,
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Center(child: artwork),
-          const SizedBox(height: AppTokens.spaceMd),
-          Text(
-            title,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: TextStyle(
-              fontSize: 15.5,
-              fontWeight: FontWeight.w700,
-              color: c.text,
-            ),
-          ),
-          const SizedBox(height: 2),
-          Text(
-            subtitle,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: TextStyle(fontSize: 13.5, color: c.dim),
-          ),
-        ],
+      child: LayoutBuilder(
+        builder: (context, constraints) {
+          final double artSize;
+          if (fillGrid && constraints.hasBoundedWidth) {
+            final maxH = constraints.hasBoundedHeight
+                ? math.max(72.0, constraints.maxHeight - 58.0)
+                : constraints.maxWidth;
+            artSize = math
+                .min(constraints.maxWidth, maxH)
+                .clamp(72.0, 174.0);
+          } else {
+            artSize = 174.0;
+          }
+          return Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Center(child: artworkBuilder(artSize)),
+              const SizedBox(height: AppTokens.spaceMd),
+              Text(
+                title,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  fontSize: 15.5,
+                  fontWeight: FontWeight.w700,
+                  color: c.text,
+                ),
+              ),
+              const SizedBox(height: 2),
+              Text(
+                subtitle,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(fontSize: 13.5, color: c.dim),
+              ),
+            ],
+          );
+        },
       ),
     );
   }
@@ -1504,9 +1579,9 @@ class _TvAlbumCard extends StatelessWidget {
       autofocus: autofocus,
       fillGrid: fillGrid,
       onTap: onTap,
-      artwork: CoverArtView(
+      artworkBuilder: (size) => CoverArtView(
         coverIdOrUrl: cover,
-        size: 174,
+        size: size,
         radius: AppTokens.radiusLg,
       ),
     );
@@ -1534,9 +1609,9 @@ class _TvPlaylistCard extends StatelessWidget {
       subtitle: '$count ${count == 1 ? 'track' : 'tracks'}',
       fillGrid: fillGrid,
       onTap: onTap,
-      artwork: PlaylistCoverArt(
+      artworkBuilder: (size) => PlaylistCoverArt(
         playlist: playlist,
-        size: 174,
+        size: size,
         borderRadius: AppTokens.radiusLg,
       ),
     );
@@ -1563,9 +1638,9 @@ class _TvArtistCard extends StatelessWidget {
           : 'Artist',
       fillGrid: fillGrid,
       onTap: onTap,
-      artwork: CoverArtView(
+      artworkBuilder: (size) => CoverArtView(
         coverIdOrUrl: artist.preferredCoverId,
-        size: 174,
+        size: size,
         isCircular: true,
         fallbackIcon: LucideIcons.micVocal,
       ),
@@ -1590,9 +1665,9 @@ class _TvTrackCard extends StatelessWidget {
           ? track.formattedArtist
           : track.album,
       onTap: onTap,
-      artwork: CoverArtView(
+      artworkBuilder: (size) => CoverArtView(
         coverIdOrUrl: trackCoverId(track),
-        size: 174,
+        size: size,
         radius: AppTokens.radiusLg,
       ),
     );
@@ -1652,7 +1727,7 @@ class _TvTrackTile extends StatelessWidget {
   }
 }
 
-class _TvCollectionHeader extends StatelessWidget {
+class _TvCollectionHeader extends StatefulWidget {
   const _TvCollectionHeader({
     required this.title,
     required this.subtitle,
@@ -1672,25 +1747,72 @@ class _TvCollectionHeader extends StatelessWidget {
   final Widget? extraAction;
 
   @override
+  State<_TvCollectionHeader> createState() => _TvCollectionHeaderState();
+}
+
+class _TvCollectionHeaderState extends State<_TvCollectionHeader> {
+  final FocusNode _playAllFocus = FocusNode(debugLabel: 'tv-collection-play');
+  final FocusNode _backFocus = FocusNode(debugLabel: 'tv-collection-back');
+  bool _autoFocusedPlayAll = false;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      if (widget.onPlayAll != null && _playAllFocus.canRequestFocus) {
+        _autoFocusedPlayAll = true;
+        _playAllFocus.requestFocus();
+      } else if (_backFocus.canRequestFocus) {
+        _backFocus.requestFocus();
+      }
+    });
+  }
+
+  @override
+  void didUpdateWidget(covariant _TvCollectionHeader oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (!_autoFocusedPlayAll &&
+        oldWidget.onPlayAll == null &&
+        widget.onPlayAll != null) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) return;
+        if (_playAllFocus.canRequestFocus) {
+          _autoFocusedPlayAll = true;
+          _playAllFocus.requestFocus();
+        }
+      });
+    }
+  }
+
+  @override
+  void dispose() {
+    _playAllFocus.dispose();
+    _backFocus.dispose();
+    super.dispose();
+  }
+
+  @override
   Widget build(BuildContext context) {
     final c = context.colors;
     return Row(
       crossAxisAlignment: CrossAxisAlignment.end,
       children: [
-        artwork,
+        widget.artwork,
         const SizedBox(width: AppTokens.spaceXl),
         Expanded(
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               TvFocusableButton(
+                focusNode: _backFocus,
                 icon: LucideIcons.arrowLeft,
                 label: 'Back',
-                onPressed: onBack,
+                onPressed: widget.onBack,
               ),
               const SizedBox(height: AppTokens.spaceMd),
               Text(
-                title,
+                widget.title,
                 maxLines: 2,
                 overflow: TextOverflow.ellipsis,
                 style: TextStyle(
@@ -1702,7 +1824,7 @@ class _TvCollectionHeader extends StatelessWidget {
               ),
               const SizedBox(height: 6),
               Text(
-                subtitle,
+                widget.subtitle,
                 maxLines: 2,
                 overflow: TextOverflow.ellipsis,
                 style: TextStyle(fontSize: 16, color: c.dim),
@@ -1712,21 +1834,22 @@ class _TvCollectionHeader extends StatelessWidget {
                 spacing: AppTokens.spaceMd,
                 runSpacing: AppTokens.spaceSm,
                 children: [
-                  if (onPlayAll != null)
+                  if (widget.onPlayAll != null)
                     TvFocusableButton(
+                      focusNode: _playAllFocus,
                       autofocus: true,
                       isPrimary: true,
                       icon: LucideIcons.play,
                       label: 'Play All',
-                      onPressed: onPlayAll,
+                      onPressed: widget.onPlayAll,
                     ),
-                  if (onShuffleAll != null)
+                  if (widget.onShuffleAll != null)
                     TvFocusableButton(
                       icon: LucideIcons.shuffle,
                       label: 'Shuffle',
-                      onPressed: onShuffleAll,
+                      onPressed: widget.onShuffleAll,
                     ),
-                  ?extraAction,
+                  if (widget.extraAction != null) widget.extraAction!,
                 ],
               ),
             ],

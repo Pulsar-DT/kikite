@@ -32,6 +32,7 @@ import '../features/stats/stats_screen.dart';
 import '../features/tv/tv_pair_screen.dart';
 import '../features/workspace/modular_workspace_screen.dart';
 import '../features/workspace/workspace_layout.dart';
+import '../shared/desktop_window_chrome.dart';
 import 'providers.dart';
 import 'shell.dart';
 
@@ -447,9 +448,12 @@ final routerProvider = Provider<GoRouter>((ref) {
       GoRoute(
         parentNavigatorKey: rootNavigatorKey,
         path: '/invite/:token',
-        builder: (_, state) => InviteAcceptScreen(
-          token: state.pathParameters['token']!,
-          serverUrl: state.uri.queryParameters['server'],
+        builder: (_, state) => DesktopStandaloneWindowFrame(
+          title: 'Accept Invite',
+          child: InviteAcceptScreen(
+            token: state.pathParameters['token']!,
+            serverUrl: state.uri.queryParameters['server'],
+          ),
         ),
       ),
       GoRoute(
@@ -465,39 +469,55 @@ final routerProvider = Provider<GoRouter>((ref) {
                 ),
               );
             }
-            return const OnboardingScreen();
+            return const DesktopStandaloneWindowFrame(
+              title: 'Kikite',
+              child: OnboardingScreen(),
+            );
           },
         ),
       ),
       GoRoute(
         parentNavigatorKey: rootNavigatorKey,
         path: '/tv/pair',
-        builder: (_, _) => Scaffold(
-          body: TvPairScreen(
-            onPaired: () => router.go('/'),
-            onManualLogin: () => router.push('/auth/add'),
+        builder: (_, _) => DesktopStandaloneWindowFrame(
+          title: 'Pair TV',
+          child: Scaffold(
+            body: TvPairScreen(
+              onPaired: () => router.go('/'),
+              onManualLogin: () => router.push('/auth/add'),
+            ),
           ),
         ),
       ),
       GoRoute(
         parentNavigatorKey: rootNavigatorKey,
         path: '/pair/:code',
-        builder: (_, state) => _PairApproveScreen(
-          code: state.pathParameters['code'] ?? '',
-          onDone: () => router.go('/'),
+        builder: (_, state) => DesktopStandaloneWindowFrame(
+          title: 'Approve TV Pairing',
+          child: _PairApproveScreen(
+            code: state.pathParameters['code'] ?? '',
+            onDone: () => router.go('/'),
+          ),
         ),
       ),
       GoRoute(
         parentNavigatorKey: rootNavigatorKey,
         path: '/auth',
-        builder: (_, _) => const ServerListScreen(),
+        builder: (_, _) => const DesktopStandaloneWindowFrame(
+          title: 'Servers',
+          child: ServerListScreen(),
+        ),
       ),
       GoRoute(
         parentNavigatorKey: rootNavigatorKey,
         path: '/auth/add',
-        builder: (_, state) => AddServerScreen(
-          existing:
-              state.extra is ServerConfig ? state.extra as ServerConfig : null,
+        builder: (_, state) => DesktopStandaloneWindowFrame(
+          title: 'Connect Server',
+          child: AddServerScreen(
+            existing: state.extra is ServerConfig
+                ? state.extra as ServerConfig
+                : null,
+          ),
         ),
       ),
       GoRoute(
@@ -524,7 +544,10 @@ final routerProvider = Provider<GoRouter>((ref) {
       GoRoute(
         parentNavigatorKey: rootNavigatorKey,
         path: '/logs',
-        builder: (_, _) => const AppLogsScreen(),
+        builder: (_, _) => const DesktopStandaloneWindowFrame(
+          title: 'App Logs',
+          child: AppLogsScreen(),
+        ),
       ),
       GoRoute(
         parentNavigatorKey: rootNavigatorKey,
@@ -546,8 +569,11 @@ final routerProvider = Provider<GoRouter>((ref) {
       GoRoute(
         parentNavigatorKey: rootNavigatorKey,
         path: '/lyrics-editor/:trackId',
-        builder: (_, state) => LyricsEditorScreen(
-          trackId: state.pathParameters['trackId']!,
+        builder: (_, state) => DesktopStandaloneWindowFrame(
+          title: 'Lyrics Editor',
+          child: LyricsEditorScreen(
+            trackId: state.pathParameters['trackId']!,
+          ),
         ),
       ),
     ],

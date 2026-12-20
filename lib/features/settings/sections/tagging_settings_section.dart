@@ -9,6 +9,10 @@ import 'package:material_ui/material_ui.dart';
 import '../../../app/providers.dart';
 import '../../../core/api/subsonic_client.dart';
 import '../../../core/api/subsonic_models.dart';
+import '../../../core/desktop/update_service.dart';
+import '../../../core/desktop/window_controls.dart';
+import '../../../core/tagger/musicbrainz_seeding.dart';
+import '../../../core/tagger/musicbrainz_tagger_listener.dart';
 import '../../../core/theme/tokens.dart';
 import '../../library/tag_editor_dialog.dart';
 import '../../upload/upload_sheet.dart';
@@ -29,7 +33,21 @@ enum _LibraryTagFilter {
 /// - Existing Library Tagging (search songs, albums, or artists to edit or auto-tag)
 /// - Server Tagger Settings shortcut for admins
 class TaggingSettingsSection extends ConsumerStatefulWidget {
-  const TaggingSettingsSection({super.key});
+  const TaggingSettingsSection({
+    super.key,
+    this.listenerFactory,
+    this.urlLauncher,
+    this.browserIntegrationSupportedOverride,
+  });
+
+  /// Optional test hook to supply a custom [MusicBrainzTaggerListener].
+  final MusicBrainzTaggerListener Function()? listenerFactory;
+
+  /// Optional test hook to intercept external browser URL launches.
+  final Future<bool> Function(Uri uri)? urlLauncher;
+
+  /// Optional test hook overriding [MusicBrainzTaggerListener.isSupported].
+  final bool? browserIntegrationSupportedOverride;
 
   @override
   ConsumerState<TaggingSettingsSection> createState() =>
@@ -39,6 +57,9 @@ class TaggingSettingsSection extends ConsumerStatefulWidget {
 class _TaggingSettingsSectionState
     extends ConsumerState<TaggingSettingsSection> {
   final TextEditingController _searchCtrl = TextEditingController();
+  final TextEditingController _mbPortCtrl = TextEditingController(
+    text: '${MusicBrainzTaggerListener.defaultPort}',
+  );
   Timer? _searchDebounce;
 
   TaggerStatus? _status;
@@ -53,12 +74,27 @@ class _TaggingSettingsSectionState
   final Set<String> _showUnchangedTagItems = <String>{};
   bool _clearingFinished = false;
 
+  MusicBrainzTaggerListener? _mbListener;
+  StreamSubscription<MusicBrainzTaggerEvent>? _mbListenerSub;
+  bool _mbListenerStarting = false;
+  bool _mbListenerActive = false;
+  int _mbListenerPort = MusicBrainzTaggerListener.defaultPort;
+  String? _mbListenerError;
+  String? _mbLastReceivedSummary;
+  String? _targetQueueItemId;
+
   _LibraryTagFilter _filter = _LibraryTagFilter.songs;
   String _searchQuery = '';
   bool _searching = false;
   String? _searchError;
   SearchResult? _searchResult;
   final Set<String> _enqueuingKeys = <String>{};
+
+  bool get _browserIntegrationSupported =>
+      widget.browserIntegrationSupportedOverride ??
+      MusicBrainzTaggerListener.isSupported;
+
+  int? get _activeTaggerPort => _mbListenerActive ? _mbListenerPort : null;
 
   @override
   void initState() {
@@ -72,6 +108,9 @@ class _TaggingSettingsSectionState
   void dispose() {
     _searchDebounce?.cancel();
     _searchCtrl.dispose();
+    _mbPortCtrl.dispose();
+    unawaited(_mbListenerSub?.cancel());
+    unawaited(_mbListener?.dispose());
     super.dispose();
   }
 
@@ -263,17 +302,97 @@ class _TaggingSettingsSectionState
     }
   }
 
-  Future<void> _openManualSearchDialog(TaggerQueueItem item) async {
-    final result =
-        await showDialog<({TaggerQueueItem item, TaggerCandidate? candidate})>(
-          context: context,
-          builder: (_) => _TaggerManualSearchDialog(item: item),
-        );
-    if (result == null || !mounted) return;
+  TaggerQueueItem? _effectiveTargetQueueItem() {
+    final reviewable = _queue
+        .where((q) => _canManualReview(q.status))
+        .toList(growable: false);
+    if (reviewable.isEmpty) return null;
+    if (_targetQueueItemId != null) {
+      for (final item in reviewable) {
+        if (item.id == _targetQueueItemId) return item;
+      }
+    }
+    return reviewable.first;
+  }
 
-    final updatedItem = result.item;
+  Future<bool> _launchExternalUri(Uri uri) async {
+    final customLauncher = widget.urlLauncher;
+    if (customLauncher != null) {
+      return customLauncher(uri);
+    }
+    return DesktopUpdateService.openExternalUrl(uri.toString());
+  }
+
+  Future<void> _toggleMusicBrainzListener(bool enable) async {
+    if (_mbListenerStarting) return;
+    if (!enable) {
+      await _mbListenerSub?.cancel();
+      _mbListenerSub = null;
+      await _mbListener?.stop();
+      if (!mounted) return;
+      setState(() {
+        _mbListenerActive = false;
+        _mbListenerError = null;
+      });
+      return;
+    }
+
+    final parsedPort = int.tryParse(_mbPortCtrl.text.trim());
+    if (parsedPort == null || parsedPort < 1024 || parsedPort > 65535) {
+      setState(() {
+        _mbListenerError = 'Enter a valid port between 1024 and 65535.';
+      });
+      return;
+    }
+
+    setState(() {
+      _mbListenerStarting = true;
+      _mbListenerError = null;
+    });
+
+    try {
+      final listener =
+          _mbListener ??
+          (widget.listenerFactory ?? createMusicBrainzTaggerListener)();
+      _mbListener = listener;
+      final bound = await listener.start(port: parsedPort);
+      await _mbListenerSub?.cancel();
+      _mbListenerSub = listener.events.listen(
+        (event) => unawaited(_handleMusicBrainzTaggerEvent(event)),
+      );
+      if (!mounted) return;
+      setState(() {
+        _mbListenerStarting = false;
+        _mbListenerActive = true;
+        _mbListenerPort = bound;
+        _mbPortCtrl.text = '$bound';
+        _mbListenerError = null;
+      });
+    } catch (e) {
+      if (!mounted) return;
+      final raw = '$e';
+      final portBusy =
+          raw.contains('Address already in use') ||
+          raw.contains('errno = 98') ||
+          raw.contains('errno = 48') ||
+          raw.contains('errno = 10048');
+      setState(() {
+        _mbListenerStarting = false;
+        _mbListenerActive = false;
+        _mbListenerError = portBusy
+            ? 'Port $parsedPort is already in use (is Picard running?) — try another port like ${parsedPort < 65535 ? parsedPort + 1 : 8001}.'
+            : 'Could not start listener on 127.0.0.1:$parsedPort: $e';
+      });
+    }
+  }
+
+  void _applyAttachedQueueResult(
+    TaggerQueueItem updatedItem,
+    TaggerCandidate? candidate, {
+    required String sourceLabel,
+  }) {
     final selectedId =
-        result.candidate?.id ??
+        candidate?.id ??
         (updatedItem.selectedCandidateId.isNotEmpty
             ? updatedItem.selectedCandidateId
             : updatedItem.bestCandidate?.id ?? '');
@@ -294,16 +413,211 @@ class _TaggingSettingsSectionState
       _actionError = null;
     });
 
-    final chosen = result.candidate ?? updatedItem.bestCandidate;
+    final chosen = candidate ?? updatedItem.bestCandidate;
     final label = _candidateDisplayTitle(chosen);
     ScaffoldMessenger.maybeOf(context)?.showSnackBar(
       SnackBar(
         content: Text(
           label.isNotEmpty
-              ? 'Attached "$label" — review tag diff and click Apply'
-              : 'Candidate attached — review tag diff and click Apply',
+              ? '$sourceLabel "$label" — review tag diff and click Apply'
+              : '$sourceLabel candidate — review tag diff and click Apply',
         ),
       ),
+    );
+  }
+
+  Future<void> _handleMusicBrainzTaggerEvent(
+    MusicBrainzTaggerEvent event,
+  ) async {
+    if (!mounted) return;
+    unawaited(DesktopWindow.raise());
+
+    final target = _effectiveTargetQueueItem();
+    final client = ref.read(subsonicClientProvider);
+    if (client == null) return;
+
+    if (target == null) {
+      setState(() {
+        _mbLastReceivedSummary =
+            'Received ${event.kindLabel} ${event.id} (no reviewable queue item)';
+      });
+      ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+        SnackBar(
+          content: Text(
+            'Received MusicBrainz ${event.kindLabel} (${event.id}), but there is no reviewable item in the queue.',
+          ),
+        ),
+      );
+      return;
+    }
+
+    if (_busyQueueItems.contains(target.id)) return;
+    setState(() {
+      _busyQueueItems.add(target.id);
+      _actionError = null;
+      _mbLastReceivedSummary =
+          'Loading ${event.kindLabel} ${event.id} into "${_queueItemTitle(target)}"…';
+    });
+
+    try {
+      final attached = await client.attachTaggerCandidate(
+        queueId: target.id,
+        releaseId: event.kind == MusicBrainzTaggerEventKind.release
+            ? event.id
+            : null,
+        recordingId: event.kind == MusicBrainzTaggerEventKind.recording
+            ? event.id
+            : null,
+      );
+      if (!mounted) return;
+      final chosen = attached.candidate ?? attached.item.bestCandidate;
+      final chosenLabel = _candidateDisplayTitle(chosen);
+      setState(() {
+        _mbLastReceivedSummary =
+            'Attached ${chosenLabel.isNotEmpty ? '"$chosenLabel"' : event.id} to "${_queueItemTitle(target)}"';
+      });
+      _applyAttachedQueueResult(
+        attached.item,
+        attached.candidate,
+        sourceLabel: 'Received from MusicBrainz:',
+      );
+    } on SubsonicException catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _actionError = e.message;
+        _mbLastReceivedSummary = 'Failed to load ${event.id}: ${e.message}';
+      });
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _actionError = '$e';
+        _mbLastReceivedSummary = 'Failed to load ${event.id}: $e';
+      });
+    } finally {
+      if (mounted) setState(() => _busyQueueItems.remove(target.id));
+    }
+  }
+
+  Future<void> _openAddToMusicBrainz(
+    TaggerQueueItem item, {
+    TaggerCandidate? activeCandidate,
+    String? overrideAlbum,
+    String? overrideArtist,
+    int? overrideYear,
+  }) async {
+    if (_mbListenerActive) {
+      setState(() => _targetQueueItemId = item.id);
+    }
+    final fields = buildMusicBrainzReleaseSeedFields(
+      item,
+      activeCandidate: activeCandidate,
+      overrideAlbum: overrideAlbum,
+      overrideArtist: overrideArtist,
+      overrideYear: overrideYear,
+      taggerPort: _activeTaggerPort,
+    );
+    var uri = Uri.https('musicbrainz.org', '/release/add', fields);
+    if (uri.toString().length > kMusicBrainzSafeGetUrlLength &&
+        _mbListenerActive) {
+      final localSeedUri = _mbListener?.registerOneShotSeedPost(fields);
+      if (localSeedUri != null) {
+        uri = localSeedUri;
+      }
+    }
+
+    final opened = await _launchExternalUri(uri);
+    if (!mounted) return;
+    if (opened) {
+      ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+        SnackBar(
+          content: Text(
+            _mbListenerActive
+                ? 'Opened MusicBrainz Release Editor for "${_queueItemTitle(item)}" (click [Tagger] after submitting to pull it straight back)'
+                : 'Opened MusicBrainz Release Editor for "${_queueItemTitle(item)}"',
+          ),
+        ),
+      );
+    } else {
+      setState(
+        () => _actionError = 'Could not open MusicBrainz Release Editor URL.',
+      );
+    }
+  }
+
+  Future<void> _openMusicBrainzSearchInBrowser({
+    TaggerQueueItem? item,
+    String? artist,
+    String? album,
+    String? title,
+    String? query,
+  }) async {
+    if (item != null && _mbListenerActive) {
+      setState(() => _targetQueueItemId = item.id);
+    }
+    var effectiveArtist = artist;
+    var effectiveAlbum = album;
+    var effectiveTitle = title;
+    if (item != null &&
+        (effectiveArtist == null || effectiveArtist.isEmpty) &&
+        (effectiveAlbum == null || effectiveAlbum.isEmpty) &&
+        (effectiveTitle == null || effectiveTitle.isEmpty) &&
+        (query == null || query.isEmpty)) {
+      final hints = _extractSearchHints(item);
+      effectiveArtist = hints.artist;
+      effectiveAlbum = hints.album;
+      effectiveTitle = hints.title;
+    }
+    final uri = buildMusicBrainzSearchUri(
+      artist: effectiveArtist,
+      album: effectiveAlbum,
+      title: effectiveTitle,
+      query: query,
+      taggerPort: _activeTaggerPort,
+    );
+    final opened = await _launchExternalUri(uri);
+    if (!mounted) return;
+    if (!opened) {
+      setState(
+        () => _actionError = 'Could not open MusicBrainz search in browser.',
+      );
+    }
+  }
+
+  Future<void> _openManualSearchDialog(TaggerQueueItem item) async {
+    final result =
+        await showDialog<({TaggerQueueItem item, TaggerCandidate? candidate})>(
+          context: context,
+          builder: (_) => _TaggerManualSearchDialog(
+            item: item,
+            activeTaggerPort: _activeTaggerPort,
+            onAddToMusicBrainz:
+                ({String? overrideAlbum, String? overrideArtist}) =>
+                    _openAddToMusicBrainz(
+                      item,
+                      overrideAlbum: overrideAlbum,
+                      overrideArtist: overrideArtist,
+                    ),
+            onOpenInBrowser:
+                ({
+                  String? artist,
+                  String? album,
+                  String? title,
+                  String? query,
+                }) => _openMusicBrainzSearchInBrowser(
+                  item: item,
+                  artist: artist,
+                  album: album,
+                  title: title,
+                  query: query,
+                ),
+          ),
+        );
+    if (result == null || !mounted) return;
+
+    _applyAttachedQueueResult(
+      result.item,
+      result.candidate,
+      sourceLabel: 'Attached',
     );
   }
 
@@ -602,6 +916,13 @@ class _TaggingSettingsSectionState
       'error' => c.err,
       _ => c.dim,
     };
+    final effectiveTarget = _mbListenerActive
+        ? _effectiveTargetQueueItem()
+        : null;
+    final isBrowserTaggerTarget =
+        _mbListenerActive &&
+        effectiveTarget != null &&
+        effectiveTarget.id == item.id;
 
     return Container(
       key: Key('tagging-queue-item-${item.id}'),
@@ -609,7 +930,10 @@ class _TaggingSettingsSectionState
       decoration: BoxDecoration(
         color: c.bg,
         borderRadius: BorderRadius.circular(AppTokens.radiusMd),
-        border: Border.all(color: c.line),
+        border: Border.all(
+          color: isBrowserTaggerTarget ? c.accent : c.line,
+          width: isBrowserTaggerTarget ? 1.5 : 1,
+        ),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -638,6 +962,20 @@ class _TaggingSettingsSectionState
                           label: item.isLibraryItem ? 'Library' : 'Import',
                           color: item.isLibraryItem ? c.accent : c.ok,
                         ),
+                        if (_mbListenerActive && _canManualReview(item.status))
+                          InkWell(
+                            key: Key('tagger-target-${item.id}'),
+                            borderRadius: BorderRadius.circular(999),
+                            onTap: () =>
+                                setState(() => _targetQueueItemId = item.id),
+                            child: _buildPill(
+                              label: isBrowserTaggerTarget
+                                  ? 'Tagger target'
+                                  : 'Set as target',
+                              color: isBrowserTaggerTarget ? c.accent : c.dim,
+                              showDot: isBrowserTaggerTarget,
+                            ),
+                          ),
                       ],
                     ),
                     const SizedBox(height: 4),
@@ -715,6 +1053,39 @@ class _TaggingSettingsSectionState
                       : () => unawaited(_openManualSearchDialog(item)),
                   icon: const Icon(LucideIcons.search, size: 14),
                   label: const Text('Search / MBID…'),
+                ),
+              if (_canManualReview(item.status))
+                Tooltip(
+                  message:
+                      'Open MusicBrainz Release Editor pre-filled with this item\'s metadata (like Picard)',
+                  child: OutlinedButton.icon(
+                    key: Key('tagger-add-to-mb-${item.id}'),
+                    onPressed: busy
+                        ? null
+                        : () => unawaited(
+                              _openAddToMusicBrainz(
+                                item,
+                                activeCandidate: activeCandidate,
+                              ),
+                            ),
+                    icon: const Icon(LucideIcons.filePlus2, size: 14),
+                    label: const Text('Add to MusicBrainz…'),
+                  ),
+                ),
+              if (_mbListenerActive && _canManualReview(item.status))
+                Tooltip(
+                  message:
+                      'Search on musicbrainz.org with the green [Tagger] button enabled',
+                  child: OutlinedButton.icon(
+                    key: Key('tagger-browse-mb-${item.id}'),
+                    onPressed: busy
+                        ? null
+                        : () => unawaited(
+                              _openMusicBrainzSearchInBrowser(item: item),
+                            ),
+                    icon: const Icon(LucideIcons.globe, size: 14),
+                    label: const Text('Browse MB'),
+                  ),
                 ),
               if (_canManualReview(item.status))
                 OutlinedButton.icon(
@@ -1787,6 +2158,10 @@ class _TaggingSettingsSectionState
                       ),
                     ),
                   ],
+                  if (_browserIntegrationSupported) ...[
+                    const SizedBox(height: 10),
+                    _buildMusicBrainzBrowserIntegrationBar(context),
+                  ],
                   const SizedBox(height: 12),
                   if (_loadingTagger && _queue.isEmpty)
                     const Padding(
@@ -1905,6 +2280,159 @@ class _TaggingSettingsSectionState
       _LibraryTagFilter.artists => res.artists.length,
     };
     return '${f.label} ($count)';
+  }
+
+  Widget _buildMusicBrainzBrowserIntegrationBar(BuildContext context) {
+    final c = context.colors;
+    final target = _mbListenerActive ? _effectiveTargetQueueItem() : null;
+
+    return Container(
+      key: const Key('tagger-mb-browser-integration'),
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+      decoration: BoxDecoration(
+        color: _mbListenerActive
+            ? c.accent.withValues(alpha: 0.08)
+            : c.elevated.withValues(alpha: 0.45),
+        borderRadius: BorderRadius.circular(AppTokens.radiusMd),
+        border: Border.all(
+          color: _mbListenerActive
+              ? c.accent.withValues(alpha: 0.35)
+              : c.line.withValues(alpha: 0.75),
+        ),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            children: [
+              Icon(
+                LucideIcons.radio,
+                size: 15,
+                color: _mbListenerActive ? c.accent : c.dim,
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Wrap(
+                  spacing: 8,
+                  runSpacing: 4,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  children: [
+                    Text(
+                      'MusicBrainz Browser Integration',
+                      style: TextStyle(
+                        color: c.text,
+                        fontSize: 12.5,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                    _buildPill(
+                      key: const Key('tagger-mb-listener-status'),
+                      label: _mbListenerStarting
+                          ? 'Starting…'
+                          : (_mbListenerActive
+                                ? 'Listening :$_mbListenerPort'
+                                : 'Off'),
+                      color: _mbListenerActive ? c.ok : c.dim,
+                      showDot: _mbListenerActive,
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(width: 8),
+              SizedBox(
+                width: 78,
+                child: TextField(
+                  key: const Key('tagger-mb-port-field'),
+                  controller: _mbPortCtrl,
+                  enabled: !_mbListenerActive && !_mbListenerStarting,
+                  keyboardType: TextInputType.number,
+                  inputFormatters: [
+                    FilteringTextInputFormatter.digitsOnly,
+                    LengthLimitingTextInputFormatter(5),
+                  ],
+                  style: TextStyle(
+                    fontSize: 12,
+                    color: _mbListenerActive ? c.dim : c.text,
+                  ),
+                  decoration: const InputDecoration(
+                    isDense: true,
+                    labelText: 'Port',
+                    contentPadding: EdgeInsets.symmetric(
+                      horizontal: 8,
+                      vertical: 6,
+                    ),
+                  ),
+                ),
+              ),
+              const SizedBox(width: 8),
+              Switch(
+                key: const Key('tagger-mb-listener-switch'),
+                value: _mbListenerActive,
+                onChanged: _mbListenerStarting
+                    ? null
+                    : (v) => unawaited(_toggleMusicBrainzListener(v)),
+              ),
+            ],
+          ),
+          const SizedBox(height: 6),
+          Text(
+            _mbListenerActive
+                ? 'Listening on 127.0.0.1:$_mbListenerPort (Picard-compatible tport). '
+                      'Click the green [Tagger] button on musicbrainz.org to attach releases directly here.'
+                : 'Enable to receive releases directly from musicbrainz.org\'s green [Tagger] button while in this menu (stops automatically when you leave).',
+            style: TextStyle(color: c.dim, fontSize: 11.5, height: 1.35),
+          ),
+          if (_mbListenerActive) ...[
+            const SizedBox(height: 8),
+            Wrap(
+              spacing: 8,
+              runSpacing: 6,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: [
+                Text(
+                  target != null
+                      ? 'Target: ${_queueItemTitle(target)}'
+                      : 'No reviewable queue item targeted',
+                  style: TextStyle(
+                    color: target != null ? c.text : c.warn,
+                    fontSize: 11.5,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+                OutlinedButton.icon(
+                  key: const Key('tagger-mb-open-browser'),
+                  onPressed: () => unawaited(
+                    _openMusicBrainzSearchInBrowser(item: target),
+                  ),
+                  icon: const Icon(LucideIcons.externalLink, size: 13),
+                  label: const Text('Open MusicBrainz'),
+                ),
+              ],
+            ),
+          ],
+          if (_mbLastReceivedSummary != null) ...[
+            const SizedBox(height: 6),
+            Text(
+              _mbLastReceivedSummary!,
+              key: const Key('tagger-mb-last-received'),
+              style: TextStyle(
+                color: c.accent,
+                fontSize: 11.5,
+                fontWeight: FontWeight.w500,
+              ),
+            ),
+          ],
+          if (_mbListenerError != null) ...[
+            const SizedBox(height: 6),
+            Text(
+              _mbListenerError!,
+              key: const Key('tagger-mb-listener-error'),
+              style: TextStyle(color: c.err, fontSize: 11.5),
+            ),
+          ],
+        ],
+      ),
+    );
   }
 }
 
@@ -2092,9 +2620,24 @@ enum _MbidKind {
 }
 
 class _TaggerManualSearchDialog extends ConsumerStatefulWidget {
-  const _TaggerManualSearchDialog({required this.item});
+  const _TaggerManualSearchDialog({
+    required this.item,
+    this.activeTaggerPort,
+    this.onAddToMusicBrainz,
+    this.onOpenInBrowser,
+  });
 
   final TaggerQueueItem item;
+  final int? activeTaggerPort;
+  final Future<void> Function({String? overrideAlbum, String? overrideArtist})?
+  onAddToMusicBrainz;
+  final Future<void> Function({
+    String? artist,
+    String? album,
+    String? title,
+    String? query,
+  })?
+  onOpenInBrowser;
 
   @override
   ConsumerState<_TaggerManualSearchDialog> createState() =>
@@ -2821,9 +3364,58 @@ class _TaggerManualSearchDialogState
                       ),
               ),
               const SizedBox(height: 12),
-              Row(
-                mainAxisAlignment: MainAxisAlignment.end,
+              Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                alignment: WrapAlignment.spaceBetween,
+                crossAxisAlignment: WrapCrossAlignment.center,
                 children: [
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 8,
+                    children: [
+                      if (widget.onAddToMusicBrainz != null)
+                        OutlinedButton.icon(
+                          key: const Key('mb-dialog-add-release'),
+                          onPressed: _isAttaching
+                              ? null
+                              : () => unawaited(
+                                    widget.onAddToMusicBrainz!(
+                                      overrideAlbum:
+                                          _albumCtrl.text.trim().isNotEmpty
+                                          ? _albumCtrl.text.trim()
+                                          : null,
+                                      overrideArtist:
+                                          _artistCtrl.text.trim().isNotEmpty
+                                          ? _artistCtrl.text.trim()
+                                          : null,
+                                    ),
+                                  ),
+                          icon: const Icon(LucideIcons.filePlus2, size: 14),
+                          label: const Text('Add to MusicBrainz…'),
+                        ),
+                      if (widget.onOpenInBrowser != null)
+                        OutlinedButton.icon(
+                          key: const Key('mb-dialog-open-browser'),
+                          onPressed: _isAttaching
+                              ? null
+                              : () => unawaited(
+                                    widget.onOpenInBrowser!(
+                                      artist: _artistCtrl.text.trim(),
+                                      album: _albumCtrl.text.trim(),
+                                      title: _titleCtrl.text.trim(),
+                                      query: _queryCtrl.text.trim(),
+                                    ),
+                                  ),
+                          icon: const Icon(LucideIcons.globe, size: 14),
+                          label: Text(
+                            widget.activeTaggerPort != null
+                                ? 'Open in Browser (Tagger :${widget.activeTaggerPort})'
+                                : 'Open in Browser',
+                          ),
+                        ),
+                    ],
+                  ),
                   TextButton(
                     onPressed: _isAttaching
                         ? null

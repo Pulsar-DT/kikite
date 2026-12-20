@@ -9,12 +9,14 @@ import 'package:material_ui/material_ui.dart';
 import '../../app/providers.dart';
 import '../../core/api/subsonic_models.dart';
 import '../../core/desktop/desktop_shortcuts.dart';
+import '../../core/desktop/window_controls.dart';
 import '../../core/downloads/download_folder_service.dart';
 import '../../core/downloads/download_manager.dart';
 import '../../core/downloads/download_storage.dart';
 import '../../core/theme/tokens.dart';
 import '../../core/theme/widgets.dart';
 import '../../core/updates/update_checker.dart' hide compareSemver;
+import '../../shared/desktop_window_chrome.dart';
 import '../downloads/downloads_screen.dart';
 import '../onzoku/onzoku_manager_screen.dart';
 import '../workspace/workspace_layout.dart';
@@ -819,8 +821,9 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
   Widget _buildDesktopLayout(
     BuildContext context,
     double width,
-    ServersState srvState,
-  ) {
+    ServersState srvState, {
+    required bool customTitleBar,
+  }) {
     final c = context.colors;
     final srv = srvState.activeServer;
     final categories = _availableCategories(srv);
@@ -836,57 +839,55 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
     final matchedCategories = {for (final r in searchResults) r.category};
     final contentHPad = width >= 1280 ? 48.0 : 36.0;
 
-    return SettingsLayoutScope(
-      isDesktop: true,
-      child: Scaffold(
-        backgroundColor: c.bg,
-        body: SafeArea(
-          child: Row(
+    final splitBody = Row(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        // Left Category Rail — flat surface + 1px hairline border
+        Container(
+          key: const Key('settings-desktop-rail'),
+          width: 244,
+          decoration: BoxDecoration(
+            color: c.shellSurface,
+            border: Border(right: BorderSide(color: c.line)),
+          ),
+          child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              // Left Category Rail — flat surface + 1px hairline border
-              Container(
-                key: const Key('settings-desktop-rail'),
-                width: 244,
-                decoration: BoxDecoration(
-                  color: c.shellSurface,
-                  border: Border(right: BorderSide(color: c.line)),
-                ),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    Padding(
-                      padding: const EdgeInsets.fromLTRB(12, 16, 14, 10),
-                      child: Row(
-                        children: [
-                          IconButton(
-                            tooltip: 'Back',
-                            onPressed: _exitSettings,
-                            icon: const Icon(
-                              LucideIcons.chevronLeft,
-                              size: 18,
-                            ),
-                            visualDensity: VisualDensity.compact,
-                          ),
-                          const SizedBox(width: 2),
-                          Expanded(
-                            child: Text(
-                              'Settings',
-                              style: TextStyle(
-                                color: c.text,
-                                fontSize: 16,
-                                fontWeight: FontWeight.w700,
-                                letterSpacing: -0.3,
-                              ),
-                            ),
-                          ),
-                        ],
+              if (!customTitleBar)
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(12, 16, 14, 10),
+                  child: Row(
+                    children: [
+                      IconButton(
+                        tooltip: 'Back',
+                        onPressed: _exitSettings,
+                        icon: const Icon(
+                          LucideIcons.chevronLeft,
+                          size: 18,
+                        ),
+                        visualDensity: VisualDensity.compact,
                       ),
-                    ),
-                    Padding(
-                      padding: const EdgeInsets.fromLTRB(14, 0, 14, 12),
-                      child: _buildSearchField(context, compact: true),
-                    ),
+                      const SizedBox(width: 2),
+                      Expanded(
+                        child: Text(
+                          'Settings',
+                          style: TextStyle(
+                            color: c.text,
+                            fontSize: 16,
+                            fontWeight: FontWeight.w700,
+                            letterSpacing: -0.3,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                )
+              else
+                const SizedBox(height: 12),
+              Padding(
+                padding: const EdgeInsets.fromLTRB(14, 0, 14, 12),
+                child: _buildSearchField(context, compact: true),
+              ),
                     Divider(height: 1, color: c.line),
                     Expanded(
                       child: ListView(
@@ -1055,7 +1056,25 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                 ),
               ),
             ],
-          ),
+          );
+
+    return SettingsLayoutScope(
+      isDesktop: true,
+      child: Scaffold(
+        backgroundColor: c.bg,
+        body: SafeArea(
+          child: customTitleBar
+              ? Column(
+                  children: [
+                    DesktopStandaloneTitleBar(
+                      title: 'Settings',
+                      onBack: _exitSettings,
+                      backTooltip: 'Back',
+                    ),
+                    Expanded(child: splitBody),
+                  ],
+                )
+              : splitBody,
         ),
       ),
     );
@@ -1066,8 +1085,9 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
     SettingsState settings,
     ServersState srvState,
     DownloadsState dl,
-    List<SavedPlayerLayoutPreset> savedPresets,
-  ) {
+    List<SavedPlayerLayoutPreset> savedPresets, {
+    required bool customTitleBar,
+  }) {
     final c = context.colors;
     final srv = srvState.activeServer;
     final categories = _availableCategories(srv);
@@ -1078,21 +1098,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
               .toList()
         : const <_SettingSearchEntry>[];
 
-    return SettingsLayoutScope(
-      isDesktop: false,
-      child: Scaffold(
-        backgroundColor: c.bg,
-        appBar: AppBar(
-          backgroundColor: c.bg,
-          surfaceTintColor: Colors.transparent,
-          leading: IconButton(
-            tooltip: 'Back',
-            onPressed: _exitSettings,
-            icon: const Icon(LucideIcons.chevronLeft, size: 20),
-          ),
-          title: const Text('Settings'),
-        ),
-        body: ListView(
+    final listBody = ListView(
           padding: const EdgeInsets.only(bottom: AppTokens.spaceXl),
           children: [
             Padding(
@@ -1216,7 +1222,36 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
               ),
             ],
           ],
-        ),
+        );
+
+    return SettingsLayoutScope(
+      isDesktop: false,
+      child: Scaffold(
+        backgroundColor: c.bg,
+        appBar: customTitleBar
+            ? null
+            : AppBar(
+                backgroundColor: c.bg,
+                surfaceTintColor: Colors.transparent,
+                leading: IconButton(
+                  tooltip: 'Back',
+                  onPressed: _exitSettings,
+                  icon: const Icon(LucideIcons.chevronLeft, size: 20),
+                ),
+                title: const Text('Settings'),
+              ),
+        body: customTitleBar
+            ? Column(
+                children: [
+                  DesktopStandaloneTitleBar(
+                    title: 'Settings',
+                    onBack: _exitSettings,
+                    backTooltip: 'Back',
+                  ),
+                  Expanded(child: listBody),
+                ],
+              )
+            : listBody,
       ),
     );
   }
@@ -1229,11 +1264,18 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
     final savedPresets = ref.watch(
       workspaceLayoutProvider.select((s) => s.savedPresets),
     );
+    final customTitleBar =
+        DesktopWindow.isSupported && settings.effectiveDesktopCustomTitleBar;
 
     return LayoutBuilder(
       builder: (context, constraints) {
         if (constraints.maxWidth >= 840) {
-          return _buildDesktopLayout(context, constraints.maxWidth, srvState);
+          return _buildDesktopLayout(
+            context,
+            constraints.maxWidth,
+            srvState,
+            customTitleBar: customTitleBar,
+          );
         }
         return _buildMobileLayout(
           context,
@@ -1241,39 +1283,55 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
           srvState,
           dl,
           savedPresets,
+          customTitleBar: customTitleBar,
         );
       },
     );
   }
 }
 
-class _SettingsCategoryPage extends StatelessWidget {
+class _SettingsCategoryPage extends ConsumerWidget {
   const _SettingsCategoryPage({required this.category, required this.body});
 
   final _SettingsCategory category;
   final Widget body;
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
     final c = context.colors;
+    final customTitleBar = isDesktopCustomTitleBarActive(ref);
+    final content = ListView(
+      padding: const EdgeInsets.only(bottom: AppTokens.spaceXl),
+      children: [body],
+    );
     return SettingsLayoutScope(
       isDesktop: false,
       child: Scaffold(
         backgroundColor: c.bg,
-        appBar: AppBar(
-          backgroundColor: c.bg,
-          surfaceTintColor: Colors.transparent,
-          leading: IconButton(
-            tooltip: 'Back',
-            onPressed: () => Navigator.of(context).pop(),
-            icon: const Icon(LucideIcons.chevronLeft, size: 20),
-          ),
-          title: Text(category.label),
-        ),
-        body: ListView(
-          padding: const EdgeInsets.only(bottom: AppTokens.spaceXl),
-          children: [body],
-        ),
+        appBar: customTitleBar
+            ? null
+            : AppBar(
+                backgroundColor: c.bg,
+                surfaceTintColor: Colors.transparent,
+                leading: IconButton(
+                  tooltip: 'Back',
+                  onPressed: () => Navigator.of(context).pop(),
+                  icon: const Icon(LucideIcons.chevronLeft, size: 20),
+                ),
+                title: Text(category.label),
+              ),
+        body: customTitleBar
+            ? Column(
+                children: [
+                  DesktopStandaloneTitleBar(
+                    title: category.label,
+                    onBack: () => Navigator.of(context).pop(),
+                    backTooltip: 'Back',
+                  ),
+                  Expanded(child: content),
+                ],
+              )
+            : content,
       ),
     );
   }

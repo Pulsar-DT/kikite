@@ -47,8 +47,14 @@ class _TvFocusableBase extends StatefulWidget {
 }
 
 class _TvFocusableBaseState extends State<_TvFocusableBase> {
-  bool _focused = false;
+  late bool _focused;
   bool _hovered = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _focused = widget.focusNode?.hasFocus ?? false;
+  }
 
   void _handleFocusChanged(bool hasFocus) {
     if (_focused != hasFocus) {
@@ -104,7 +110,6 @@ class _TvFocusableBaseState extends State<_TvFocusableBase> {
             },
           ),
         },
-        onShowFocusHighlight: _handleFocusChanged,
         onFocusChange: _handleFocusChanged,
         onShowHoverHighlight: (hovered) {
           if (_hovered != hovered) {
@@ -388,8 +393,8 @@ class TvFocusableButton extends StatelessWidget {
           bg = focused ? accent : accent.withValues(alpha: 0.9);
           fg = AppAccent.onAccentFor(accent);
         } else if (selected) {
-          bg = focused ? accent.withValues(alpha: 0.28) : accent.withValues(alpha: 0.18);
-          fg = accent;
+          bg = focused ? accent : accent.withValues(alpha: 0.16);
+          fg = focused ? AppAccent.onAccentFor(accent) : accent;
         } else {
           bg = focused
               ? c.elevated
@@ -398,7 +403,7 @@ class TvFocusableButton extends StatelessWidget {
         }
 
         final borderColor = focused
-            ? (isPrimary ? c.text : accent)
+            ? ((isPrimary || selected) ? c.text : accent)
             : (selected ? accent.withValues(alpha: 0.65) : c.line.withValues(alpha: 0.75));
 
         final content = isPill
@@ -457,10 +462,7 @@ class TvFocusableButton extends StatelessWidget {
       },
     );
 
-    if (tooltip != null && tooltip!.isNotEmpty) {
-      return Tooltip(message: tooltip!, child: button);
-    }
-    return button;
+    return Tooltip(message: tooltip ?? '', child: button);
   }
 }
 

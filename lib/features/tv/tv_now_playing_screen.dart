@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:math' as math;
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
@@ -26,19 +27,28 @@ class TvNowPlayingScreen extends ConsumerStatefulWidget {
     this.onBack,
     this.screensaverSeconds = 20,
     this.oledBurnInShift = true,
-    this.initialShowVisualizer = true,
+    this.initialShowVisualizer,
+    this.handlePopScope = true,
   });
 
   final VoidCallback? onBack;
   final int screensaverSeconds;
   final bool oledBurnInShift;
-  final bool initialShowVisualizer;
+
+  /// Whether to show the audio visualizer initially. Defaults to `false` on
+  /// Android so opening Now Playing on Android TV never triggers a runtime
+  /// microphone (`RECORD_AUDIO`) permission prompt unexpectedly.
+  final bool? initialShowVisualizer;
+
+  /// Whether this widget registers its own [PopScope]. Set to `false` when
+  /// hosted inside [TvShell], which owns the single route-level [PopScope].
+  final bool handlePopScope;
 
   @override
-  ConsumerState<TvNowPlayingScreen> createState() => _TvNowPlayingScreenState();
+  ConsumerState<TvNowPlayingScreen> createState() => TvNowPlayingScreenState();
 }
 
-class _TvNowPlayingScreenState extends ConsumerState<TvNowPlayingScreen>
+class TvNowPlayingScreenState extends ConsumerState<TvNowPlayingScreen>
     with SingleTickerProviderStateMixin {
   bool _showQueue = false;
   late bool _showVisualizer;
@@ -51,7 +61,9 @@ class _TvNowPlayingScreenState extends ConsumerState<TvNowPlayingScreen>
   @override
   void initState() {
     super.initState();
-    _showVisualizer = widget.initialShowVisualizer;
+    _showVisualizer =
+        widget.initialShowVisualizer ??
+        (defaultTargetPlatform != TargetPlatform.android);
     _driftController = AnimationController(
       vsync: this,
       duration: const Duration(seconds: 75),
@@ -150,7 +162,7 @@ class _TvNowPlayingScreenState extends ConsumerState<TvNowPlayingScreen>
       key == LogicalKeyboardKey.mediaTrackPrevious ||
       key == LogicalKeyboardKey.mediaStop;
 
-  void _handleBack() {
+  void handleBack() {
     if (_screensaverActive) {
       _registerActivity(wakeOnly: true);
       return;
@@ -192,111 +204,116 @@ class _TvNowPlayingScreenState extends ConsumerState<TvNowPlayingScreen>
     final track = pb.currentTrack;
     final chromeVisible = !_screensaverActive;
 
-    return PopScope(
-      canPop: false,
-      onPopInvokedWithResult: (didPop, _) {
-        if (!didPop) _handleBack();
-      },
-      child: Focus(
-        focusNode: _screensaverFocus,
-        canRequestFocus: _screensaverActive,
-        skipTraversal: true,
-        onKeyEvent: (_, event) {
-          if (event is! KeyDownEvent) return KeyEventResult.ignored;
-          if (_isMediaKey(event.logicalKey)) {
-            _registerActivity();
-            return KeyEventResult.ignored;
-          }
-          if (event.logicalKey == LogicalKeyboardKey.escape ||
-              event.logicalKey == LogicalKeyboardKey.goBack) {
-            _handleBack();
-            return KeyEventResult.handled;
-          }
-          if (_screensaverActive) {
-            _registerActivity(wakeOnly: true);
-            return KeyEventResult.handled;
-          }
+    final body = Focus(
+      focusNode: _screensaverFocus,
+      canRequestFocus: _screensaverActive,
+      skipTraversal: true,
+      onKeyEvent: (_, event) {
+        if (event is! KeyDownEvent) return KeyEventResult.ignored;
+        if (_isMediaKey(event.logicalKey)) {
           _registerActivity();
           return KeyEventResult.ignored;
-        },
-        child: Listener(
-          behavior: HitTestBehavior.translucent,
-          onPointerDown: (_) => _registerActivity(),
-          onPointerHover: (_) => _registerActivity(),
-          child: MouseRegion(
-            cursor: _screensaverActive
-                ? SystemMouseCursors.none
-                : SystemMouseCursors.basic,
-            child: Material(
-              color: Colors.black,
-              child: AmbienceBackdrop(
-                style: ambienceStyle == AmbienceStyle.none
-                    ? AmbienceStyle.blur
-                    : ambienceStyle,
-                palette: palette,
-                coverImageProvider: coverImageProvider,
-                isDesktop: true,
-                fullBleed: true,
-                child: Stack(
-                  fit: StackFit.expand,
-                  children: [
-                    // Subtle dark vignette for crisp 10-foot legibility.
-                    DecoratedBox(
-                      decoration: BoxDecoration(
-                        gradient: RadialGradient(
-                          center: Alignment.center,
-                          radius: 1.15,
-                          colors: [
-                            Colors.black.withValues(alpha: 0.34),
-                            Colors.black.withValues(alpha: 0.74),
-                          ],
-                        ),
+        }
+        if (event.logicalKey == LogicalKeyboardKey.escape ||
+            (defaultTargetPlatform != TargetPlatform.android &&
+                event.logicalKey == LogicalKeyboardKey.goBack)) {
+          handleBack();
+          return KeyEventResult.handled;
+        }
+        if (_screensaverActive) {
+          _registerActivity(wakeOnly: true);
+          return KeyEventResult.handled;
+        }
+        _registerActivity();
+        return KeyEventResult.ignored;
+      },
+      child: Listener(
+        behavior: HitTestBehavior.translucent,
+        onPointerDown: (_) => _registerActivity(),
+        onPointerHover: (_) => _registerActivity(),
+        child: MouseRegion(
+          cursor: _screensaverActive
+              ? SystemMouseCursors.none
+              : SystemMouseCursors.basic,
+          child: Material(
+            color: Colors.black,
+            child: AmbienceBackdrop(
+              style: ambienceStyle == AmbienceStyle.none
+                  ? AmbienceStyle.blur
+                  : ambienceStyle,
+              palette: palette,
+              coverImageProvider: coverImageProvider,
+              isDesktop: true,
+              fullBleed: true,
+              child: Stack(
+                fit: StackFit.expand,
+                children: [
+                  // Subtle dark vignette for crisp 10-foot legibility.
+                  DecoratedBox(
+                    decoration: BoxDecoration(
+                      gradient: RadialGradient(
+                        center: Alignment.center,
+                        radius: 1.15,
+                        colors: [
+                          Colors.black.withValues(alpha: 0.34),
+                          Colors.black.withValues(alpha: 0.74),
+                        ],
                       ),
                     ),
-                    SafeArea(
-                      child: AnimatedBuilder(
-                        animation: _driftController,
-                        builder: (context, child) {
-                          final Offset drift;
-                          if (_screensaverActive && widget.oledBurnInShift) {
-                            final theta = _driftController.value * math.pi * 2;
-                            drift = Offset(
-                              math.sin(theta) * 12.0,
-                              math.cos(theta * 0.75) * 10.0,
-                            );
-                          } else {
-                            drift = Offset.zero;
-                          }
-                          return TweenAnimationBuilder<Offset>(
-                            tween: Tween<Offset>(end: drift),
-                            duration: const Duration(milliseconds: 900),
-                            curve: Curves.easeOutCubic,
-                            builder: (_, offset, inner) => Transform.translate(
-                              offset: offset,
-                              child: inner,
-                            ),
-                            child: child,
+                  ),
+                  SafeArea(
+                    child: AnimatedBuilder(
+                      animation: _driftController,
+                      builder: (context, child) {
+                        final Offset drift;
+                        if (_screensaverActive && widget.oledBurnInShift) {
+                          final theta = _driftController.value * math.pi * 2;
+                          drift = Offset(
+                            math.sin(theta) * 12.0,
+                            math.cos(theta * 0.75) * 10.0,
                           );
-                        },
-                        child: track == null
-                            ? _TvEmptyNowPlaying(onBack: _handleBack)
-                            : _buildContent(
-                                context,
-                                pb: pb,
-                                ctrl: ctrl,
-                                track: track,
-                                dynamicAccent: dynamicAccent,
-                                chromeVisible: chromeVisible,
-                              ),
-                      ),
+                        } else {
+                          drift = Offset.zero;
+                        }
+                        return TweenAnimationBuilder<Offset>(
+                          tween: Tween<Offset>(end: drift),
+                          duration: const Duration(milliseconds: 900),
+                          curve: Curves.easeOutCubic,
+                          builder: (_, offset, inner) => Transform.translate(
+                            offset: offset,
+                            child: inner,
+                          ),
+                          child: child,
+                        );
+                      },
+                      child: track == null
+                          ? _TvEmptyNowPlaying(onBack: handleBack)
+                          : _buildContent(
+                              context,
+                              pb: pb,
+                              ctrl: ctrl,
+                              track: track,
+                              dynamicAccent: dynamicAccent,
+                              chromeVisible: chromeVisible,
+                            ),
                     ),
-                  ],
-                ),
+                  ),
+                ],
               ),
             ),
           ),
         ),
       ),
+    );
+
+    if (!widget.handlePopScope) return body;
+
+    return PopScope(
+      canPop: false,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop) handleBack();
+      },
+      child: body,
     );
   }
 
@@ -312,12 +329,14 @@ class _TvNowPlayingScreenState extends ConsumerState<TvNowPlayingScreen>
       builder: (context, constraints) {
         final w = constraints.maxWidth;
         final h = constraints.maxHeight;
-        final artSize = (math.min(w * 0.30, h * 0.50)).clamp(200.0, 400.0);
+        final compact = h < 640;
 
         return Padding(
           padding: EdgeInsets.symmetric(
-            horizontal: (w * 0.045).clamp(24.0, 64.0),
-            vertical: (h * 0.035).clamp(16.0, 36.0),
+            horizontal: (w * 0.04).clamp(20.0, 64.0),
+            vertical: compact
+                ? (h * 0.025).clamp(10.0, 18.0)
+                : (h * 0.035).clamp(16.0, 36.0),
           ),
           child: Column(
             children: [
@@ -330,83 +349,120 @@ class _TvNowPlayingScreenState extends ConsumerState<TvNowPlayingScreen>
                     Expanded(
                       flex: 5,
                       child: Padding(
-                        padding: const EdgeInsets.only(right: AppTokens.space2xl),
-                        child: Column(
-                          mainAxisAlignment: MainAxisAlignment.center,
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Container(
-                              decoration: BoxDecoration(
-                                borderRadius: BorderRadius.circular(
-                                  AppTokens.radiusXl + 4,
+                        padding: EdgeInsets.only(
+                          right: compact ? AppTokens.spaceXl : AppTokens.space2xl,
+                        ),
+                        child: LayoutBuilder(
+                          builder: (context, leftBox) {
+                            final lh = leftBox.maxHeight;
+                            final lw = leftBox.maxWidth;
+                            final hasAlbum = track.album.isNotEmpty;
+                            // Reserve space for title, artist, optional album,
+                            // audio badge, progress bar, and vertical gaps so
+                            // artwork never causes a bottom overflow on 1080p TVs
+                            // (960x540 logical dp) or 720p displays.
+                            final reservedTextH = compact
+                                ? (hasAlbum ? 174.0 : 154.0)
+                                : (hasAlbum ? 232.0 : 206.0);
+                            final maxArtByHeight = math.max(
+                              88.0,
+                              lh - reservedTextH,
+                            );
+                            final artSize = math
+                                .min(
+                                  math.min(lw * 0.78, w * 0.30),
+                                  maxArtByHeight,
+                                )
+                                .clamp(88.0, compact ? 240.0 : 400.0);
+
+                            return Column(
+                              mainAxisAlignment: MainAxisAlignment.center,
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Container(
+                                  decoration: BoxDecoration(
+                                    borderRadius: BorderRadius.circular(
+                                      AppTokens.radiusXl + 4,
+                                    ),
+                                    boxShadow: [
+                                      BoxShadow(
+                                        color: Colors.black.withValues(
+                                          alpha: 0.55,
+                                        ),
+                                        blurRadius: compact ? 24 : 36,
+                                        offset: Offset(0, compact ? 12 : 18),
+                                      ),
+                                    ],
+                                  ),
+                                  child: CoverArtView(
+                                    coverIdOrUrl: trackCoverId(track),
+                                    size: artSize,
+                                    radius: AppTokens.radiusXl,
+                                  ),
                                 ),
-                                boxShadow: [
-                                  BoxShadow(
-                                    color: Colors.black.withValues(alpha: 0.55),
-                                    blurRadius: 36,
-                                    offset: const Offset(0, 18),
+                                SizedBox(
+                                  height: compact ? 12 : AppTokens.spaceXl,
+                                ),
+                                Text(
+                                  track.title,
+                                  maxLines: compact ? 1 : 2,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(
+                                    fontSize: compact ? 23 : 32,
+                                    fontWeight: FontWeight.w800,
+                                    letterSpacing: -0.5,
+                                    height: 1.15,
+                                    color: Colors.white,
+                                  ),
+                                ),
+                                SizedBox(height: compact ? 4 : 8),
+                                Text(
+                                  track.formattedArtist.isNotEmpty
+                                      ? track.formattedArtist
+                                      : 'Unknown Artist',
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(
+                                    fontSize: compact ? 16 : 21,
+                                    fontWeight: FontWeight.w600,
+                                    color: Colors.white.withValues(alpha: 0.85),
+                                  ),
+                                ),
+                                if (hasAlbum) ...[
+                                  SizedBox(height: compact ? 2 : 4),
+                                  Text(
+                                    track.year > 0
+                                        ? '${track.album} · ${track.year}'
+                                        : track.album,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: TextStyle(
+                                      fontSize: compact ? 13.5 : 16,
+                                      color: Colors.white.withValues(
+                                        alpha: 0.62,
+                                      ),
+                                    ),
                                   ),
                                 ],
-                              ),
-                              child: CoverArtView(
-                                coverIdOrUrl: trackCoverId(track),
-                                size: artSize,
-                                radius: AppTokens.radiusXl,
-                              ),
-                            ),
-                            const SizedBox(height: AppTokens.spaceXl),
-                            Text(
-                              track.title,
-                              maxLines: 2,
-                              overflow: TextOverflow.ellipsis,
-                              style: const TextStyle(
-                                fontSize: 32,
-                                fontWeight: FontWeight.w800,
-                                letterSpacing: -0.5,
-                                height: 1.15,
-                                color: Colors.white,
-                              ),
-                            ),
-                            const SizedBox(height: 8),
-                            Text(
-                              track.formattedArtist.isNotEmpty
-                                  ? track.formattedArtist
-                                  : 'Unknown Artist',
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: TextStyle(
-                                fontSize: 21,
-                                fontWeight: FontWeight.w600,
-                                color: Colors.white.withValues(alpha: 0.85),
-                              ),
-                            ),
-                            if (track.album.isNotEmpty) ...[
-                              const SizedBox(height: 4),
-                              Text(
-                                track.year > 0
-                                    ? '${track.album} · ${track.year}'
-                                    : track.album,
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: TextStyle(
-                                  fontSize: 16,
-                                  color: Colors.white.withValues(alpha: 0.62),
+                                SizedBox(
+                                  height: compact ? 8 : AppTokens.spaceMd,
                                 ),
-                              ),
-                            ],
-                            const SizedBox(height: AppTokens.spaceMd),
-                            _TvAudioSpecsBadge(
-                              pb: pb,
-                              track: track,
-                              accentColor: dynamicAccent,
-                            ),
-                            const SizedBox(height: AppTokens.spaceLg),
-                            _TvProgressBar(
-                              position: pb.position,
-                              duration: pb.duration,
-                              accentColor: dynamicAccent,
-                            ),
-                          ],
+                                _TvAudioSpecsBadge(
+                                  pb: pb,
+                                  track: track,
+                                  accentColor: dynamicAccent,
+                                ),
+                                SizedBox(
+                                  height: compact ? 10 : AppTokens.spaceLg,
+                                ),
+                                _TvProgressBar(
+                                  position: pb.position,
+                                  duration: pb.duration,
+                                  accentColor: dynamicAccent,
+                                ),
+                              ],
+                            );
+                          },
                         ),
                       ),
                     ),
@@ -428,12 +484,13 @@ class _TvNowPlayingScreenState extends ConsumerState<TvNowPlayingScreen>
                                   horizontal: AppTokens.spaceMd,
                                   vertical: AppTokens.spaceSm,
                                 ),
-                                child: const LyricsView(
+                                child: LyricsView(
                                   hideToolbar: true,
                                   fullscreen: true,
+                                  readOnly: true,
                                   displayStyle: LyricsDisplayStyle.scrolling,
                                   karaoke: true,
-                                  fontScale: 1.45,
+                                  fontScale: compact ? 1.25 : 1.45,
                                   edgeFade: true,
                                 ),
                               ),
@@ -444,13 +501,13 @@ class _TvNowPlayingScreenState extends ConsumerState<TvNowPlayingScreen>
               ),
               // Live 64-band audio visualizer along the bottom
               if (_showVisualizer) ...[
-                const SizedBox(height: AppTokens.spaceMd),
+                SizedBox(height: compact ? 8 : AppTokens.spaceMd),
                 RepaintBoundary(
                   child: AmbientVisualizerBar(
                     accentColor: dynamicAccent,
                     secondaryColor: Colors.white.withValues(alpha: 0.5),
                     baselineColor: Colors.white.withValues(alpha: 0.14),
-                    height: 48,
+                    height: compact ? 36 : 48,
                     barCountOverride: 64,
                   ),
                 ),
@@ -466,8 +523,8 @@ class _TvNowPlayingScreenState extends ConsumerState<TvNowPlayingScreen>
                     ignoring: !chromeVisible,
                     child: chromeVisible
                         ? Padding(
-                            padding: const EdgeInsets.only(
-                              top: AppTokens.spaceLg,
+                            padding: EdgeInsets.only(
+                              top: compact ? 10 : AppTokens.spaceLg,
                             ),
                             child: _TvTransportBar(
                               pb: pb,
@@ -476,6 +533,7 @@ class _TvNowPlayingScreenState extends ConsumerState<TvNowPlayingScreen>
                               playPauseFocus: _playPauseFocus,
                               showQueue: _showQueue,
                               showVisualizer: _showVisualizer,
+                              compact: compact,
                               onToggleQueue: () {
                                 _registerActivity();
                                 setState(() => _showQueue = !_showQueue);
@@ -486,7 +544,7 @@ class _TvNowPlayingScreenState extends ConsumerState<TvNowPlayingScreen>
                                   () => _showVisualizer = !_showVisualizer,
                                 );
                               },
-                              onBack: _handleBack,
+                              onBack: handleBack,
                             ),
                           )
                         : const SizedBox(width: double.infinity, height: 0),
@@ -724,6 +782,7 @@ class _TvTransportBar extends StatelessWidget {
     required this.playPauseFocus,
     required this.showQueue,
     required this.showVisualizer,
+    required this.compact,
     required this.onToggleQueue,
     required this.onToggleVisualizer,
     required this.onBack,
@@ -735,6 +794,7 @@ class _TvTransportBar extends StatelessWidget {
   final FocusNode playPauseFocus;
   final bool showQueue;
   final bool showVisualizer;
+  final bool compact;
   final VoidCallback onToggleQueue;
   final VoidCallback onToggleVisualizer;
   final VoidCallback onBack;
@@ -745,6 +805,13 @@ class _TvTransportBar extends StatelessWidget {
     final repeatIcon = repeatMode == RepeatMode.one
         ? LucideIcons.repeat1
         : LucideIcons.repeat;
+    final gap = compact ? AppTokens.spaceSm : AppTokens.spaceMd;
+    final primarySize = compact ? 54.0 : 66.0;
+    final skipSize = compact ? 46.0 : 56.0;
+    final smallSize = compact ? 44.0 : 52.0;
+    final pillPadding = compact
+        ? const EdgeInsets.symmetric(horizontal: 14, vertical: 10)
+        : null;
 
     return Row(
       mainAxisAlignment: MainAxisAlignment.center,
@@ -753,6 +820,7 @@ class _TvTransportBar extends StatelessWidget {
           icon: LucideIcons.arrowLeft,
           label: 'Back',
           accentColor: accentColor,
+          padding: pillPadding,
           onPressed: onBack,
         ),
         const Spacer(),
@@ -762,19 +830,21 @@ class _TvTransportBar extends StatelessWidget {
           selected: pb.queue.shuffled,
           accentColor: accentColor,
           circular: true,
+          size: smallSize,
+          iconSize: compact ? 19 : 22,
           onPressed: () => unawaited(ctrl.toggleShuffle()),
         ),
-        const SizedBox(width: AppTokens.spaceMd),
+        SizedBox(width: gap),
         TvFocusableButton(
           icon: LucideIcons.skipBack,
           tooltip: 'Previous track',
           accentColor: accentColor,
           circular: true,
-          size: 56,
-          iconSize: 24,
+          size: skipSize,
+          iconSize: compact ? 20 : 24,
           onPressed: () => unawaited(ctrl.previous()),
         ),
-        const SizedBox(width: AppTokens.spaceMd),
+        SizedBox(width: gap),
         TvFocusableButton(
           focusNode: playPauseFocus,
           autofocus: true,
@@ -782,28 +852,30 @@ class _TvTransportBar extends StatelessWidget {
           tooltip: pb.playing ? 'Pause' : 'Play',
           isPrimary: true,
           circular: true,
-          size: 66,
-          iconSize: 28,
+          size: primarySize,
+          iconSize: compact ? 24 : 28,
           accentColor: accentColor,
           onPressed: () => unawaited(ctrl.togglePlayPause()),
         ),
-        const SizedBox(width: AppTokens.spaceMd),
+        SizedBox(width: gap),
         TvFocusableButton(
           icon: LucideIcons.skipForward,
           tooltip: 'Next track',
           accentColor: accentColor,
           circular: true,
-          size: 56,
-          iconSize: 24,
+          size: skipSize,
+          iconSize: compact ? 20 : 24,
           onPressed: () => unawaited(ctrl.next()),
         ),
-        const SizedBox(width: AppTokens.spaceMd),
+        SizedBox(width: gap),
         TvFocusableButton(
           icon: repeatIcon,
           tooltip: repeatMode.label,
           selected: repeatMode != RepeatMode.off,
           accentColor: accentColor,
           circular: true,
+          size: smallSize,
+          iconSize: compact ? 19 : 22,
           onPressed: () => unawaited(ctrl.cycleRepeatMode()),
         ),
         const Spacer(),
@@ -812,14 +884,16 @@ class _TvTransportBar extends StatelessWidget {
           label: showQueue ? 'Lyrics' : 'Queue',
           selected: showQueue,
           accentColor: accentColor,
+          padding: pillPadding,
           onPressed: onToggleQueue,
         ),
-        const SizedBox(width: AppTokens.spaceMd),
+        SizedBox(width: gap),
         TvFocusableButton(
           icon: LucideIcons.audioLines,
           label: 'Visualizer',
           selected: showVisualizer,
           accentColor: accentColor,
+          padding: pillPadding,
           onPressed: onToggleVisualizer,
         ),
       ],

@@ -365,6 +365,7 @@ class LyricsView extends ConsumerStatefulWidget {
     this.karaoke = true,
     this.fontScale = 1.0,
     this.edgeFade = false,
+    this.readOnly = false,
     this.onTap,
     @visibleForTesting this.clockUs,
   });
@@ -376,6 +377,7 @@ class LyricsView extends ConsumerStatefulWidget {
   final bool karaoke;
   final double fontScale;
   final bool edgeFade;
+  final bool readOnly;
   final VoidCallback? onTap;
   final int Function()? clockUs;
 
@@ -1401,9 +1403,13 @@ class _LyricsViewState extends ConsumerState<LyricsView>
       data: (entries) {
         final activeSrv = ref.watch(activeServerProvider);
         final canManageOnzokuLyrics =
-            activeSrv?.isOnzoku == true && !track.id.startsWith('fed:');
+            !widget.readOnly &&
+            activeSrv?.isOnzoku == true &&
+            !track.id.startsWith('fed:');
         final canRefetchOnzokuLyrics =
-            activeSrv?.isOnzoku == true && !track.id.startsWith('fed:');
+            !widget.readOnly &&
+            activeSrv?.isOnzoku == true &&
+            !track.id.startsWith('fed:');
         final onRefetch = canRefetchOnzokuLyrics && !_refetchingLyrics
             ? () => unawaited(_onTapInlineRefetch(track.id))
             : null;

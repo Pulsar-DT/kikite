@@ -9,6 +9,7 @@ import '../../app/providers.dart';
 import '../../core/api/subsonic_models.dart';
 import '../../core/theme/tokens.dart';
 import '../../core/theme/widgets.dart';
+import '../../shared/desktop_window_chrome.dart';
 import '../settings/sections/discord_settings_section.dart';
 import '../settings/sections/integrations_settings_section.dart';
 import '../settings/sections/lyrics_settings_section.dart';
@@ -185,126 +186,142 @@ class _OnzokuManagerScreenState extends ConsumerState<OnzokuManagerScreen> {
     };
   }
 
-  Widget _buildNotOnzokuGuard(BuildContext context) {
+  Widget _buildNotOnzokuGuard(
+    BuildContext context, {
+    required bool customTitleBar,
+  }) {
     final c = context.colors;
+    final guardBody = Center(
+      child: Padding(
+        padding: const EdgeInsets.all(AppTokens.spaceLg),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(LucideIcons.serverOff, size: 36, color: c.dim),
+            const SizedBox(height: 12),
+            Text(
+              'Not connected to an Onzoku server',
+              style: TextStyle(
+                color: c.text,
+                fontSize: 16,
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+            const SizedBox(height: 6),
+            Text(
+              'Connect to an Onzoku server to access tagging, uploads, Sonic analysis, and server tools.',
+              textAlign: TextAlign.center,
+              style: TextStyle(color: c.dim, fontSize: 13),
+            ),
+            const SizedBox(height: 16),
+            FilledButton(
+              onPressed: _exitManager,
+              child: const Text('Return to Kikite'),
+            ),
+          ],
+        ),
+      ),
+    );
     return Scaffold(
       backgroundColor: c.bg,
-      appBar: AppBar(
-        backgroundColor: c.bg,
-        surfaceTintColor: Colors.transparent,
-        leading: IconButton(
-          tooltip: 'Back',
-          onPressed: _exitManager,
-          icon: const Icon(LucideIcons.chevronLeft, size: 20),
-        ),
-        title: const Text('Onzoku Manager'),
-      ),
-      body: Center(
-        child: Padding(
-          padding: const EdgeInsets.all(AppTokens.spaceLg),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Icon(LucideIcons.serverOff, size: 36, color: c.dim),
-              const SizedBox(height: 12),
-              Text(
-                'Not connected to an Onzoku server',
-                style: TextStyle(
-                  color: c.text,
-                  fontSize: 16,
-                  fontWeight: FontWeight.w600,
-                ),
-              ),
-              const SizedBox(height: 6),
-              Text(
-                'Connect to an Onzoku server to access tagging, uploads, Sonic analysis, and server tools.',
-                textAlign: TextAlign.center,
-                style: TextStyle(color: c.dim, fontSize: 13),
-              ),
-              const SizedBox(height: 16),
-              FilledButton(
+      appBar: customTitleBar
+          ? null
+          : AppBar(
+              backgroundColor: c.bg,
+              surfaceTintColor: Colors.transparent,
+              leading: IconButton(
+                tooltip: 'Back',
                 onPressed: _exitManager,
-                child: const Text('Return to Kikite'),
+                icon: const Icon(LucideIcons.chevronLeft, size: 20),
               ),
-            ],
-          ),
-        ),
-      ),
+              title: const Text('Onzoku Manager'),
+            ),
+      body: customTitleBar
+          ? Column(
+              children: [
+                DesktopStandaloneTitleBar(
+                  leading: const ServerBrandIcon(isOnzoku: true, size: 18),
+                  title: 'Onzoku Manager',
+                  onBack: _exitManager,
+                  backTooltip: 'Back',
+                ),
+                Expanded(child: guardBody),
+              ],
+            )
+          : guardBody,
     );
   }
 
   Widget _buildDesktopLayout(
     BuildContext context,
     double width,
-    ServerConfig srv,
-  ) {
+    ServerConfig srv, {
+    required bool customTitleBar,
+  }) {
     final c = context.colors;
     final contentHPad = width >= 1280 ? 48.0 : 36.0;
 
-    return SettingsLayoutScope(
-      isDesktop: true,
-      child: Scaffold(
-        backgroundColor: c.bg,
-        body: SafeArea(
-          child: Row(
+    final splitBody = Row(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        // Left Onzoku Manager Rail
+        Container(
+          key: const Key('onzoku-manager-desktop-rail'),
+          width: 260,
+          decoration: BoxDecoration(
+            color: c.shellSurface,
+            border: Border(right: BorderSide(color: c.line)),
+          ),
+          child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              // Left Onzoku Manager Rail
-              Container(
-                key: const Key('onzoku-manager-desktop-rail'),
-                width: 260,
-                decoration: BoxDecoration(
-                  color: c.shellSurface,
-                  border: Border(right: BorderSide(color: c.line)),
-                ),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    Padding(
-                      padding: const EdgeInsets.fromLTRB(12, 16, 14, 10),
-                      child: Row(
-                        children: [
-                          IconButton(
-                            tooltip: 'Back to Kikite',
-                            onPressed: _exitManager,
-                            icon: const Icon(
-                              LucideIcons.chevronLeft,
-                              size: 18,
-                            ),
-                            visualDensity: VisualDensity.compact,
-                          ),
-                          const SizedBox(width: 4),
-                          ServerBrandIcon(isOnzoku: true, size: 18),
-                          const SizedBox(width: 8),
-                          Expanded(
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                Text(
-                                  'Onzoku Manager',
-                                  style: TextStyle(
-                                    color: c.text,
-                                    fontSize: 15,
-                                    fontWeight: FontWeight.w700,
-                                    letterSpacing: -0.3,
-                                  ),
-                                ),
-                                Text(
-                                  srv.name,
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: TextStyle(
-                                    color: c.dim,
-                                    fontSize: 11,
-                                  ),
-                                ),
-                              ],
-                            ),
-                          ),
-                        ],
+              if (!customTitleBar) ...[
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(12, 16, 14, 10),
+                  child: Row(
+                    children: [
+                      IconButton(
+                        tooltip: 'Back to Kikite',
+                        onPressed: _exitManager,
+                        icon: const Icon(
+                          LucideIcons.chevronLeft,
+                          size: 18,
+                        ),
+                        visualDensity: VisualDensity.compact,
                       ),
-                    ),
-                    Divider(height: 1, color: c.line),
+                      const SizedBox(width: 4),
+                      ServerBrandIcon(isOnzoku: true, size: 18),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              'Onzoku Manager',
+                              style: TextStyle(
+                                color: c.text,
+                                fontSize: 15,
+                                fontWeight: FontWeight.w700,
+                                letterSpacing: -0.3,
+                              ),
+                            ),
+                            Text(
+                              srv.name,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                color: c.dim,
+                                fontSize: 11,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                Divider(height: 1, color: c.line),
+              ],
                     Expanded(
                       child: ListView(
                         padding: const EdgeInsets.symmetric(vertical: 8),
@@ -362,73 +379,113 @@ class _OnzokuManagerScreenState extends ConsumerState<OnzokuManagerScreen> {
                 ),
               ),
             ],
-          ),
+          );
+
+    return SettingsLayoutScope(
+      isDesktop: true,
+      child: Scaffold(
+        backgroundColor: c.bg,
+        body: SafeArea(
+          child: customTitleBar
+              ? Column(
+                  children: [
+                    DesktopStandaloneTitleBar(
+                      leading: const ServerBrandIcon(isOnzoku: true, size: 18),
+                      title: 'Onzoku Manager',
+                      subtitle: srv.name,
+                      onBack: _exitManager,
+                      backTooltip: 'Back to Kikite',
+                    ),
+                    Expanded(child: splitBody),
+                  ],
+                )
+              : splitBody,
         ),
       ),
     );
   }
 
-  Widget _buildMobileLayout(BuildContext context, ServerConfig srv) {
+  Widget _buildMobileLayout(
+    BuildContext context,
+    ServerConfig srv, {
+    required bool customTitleBar,
+  }) {
     final c = context.colors;
+    final listBody = ListView(
+      key: const Key('onzoku-manager-mobile-hub'),
+      padding: const EdgeInsets.only(bottom: AppTokens.spaceXl),
+      children: [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(
+            AppTokens.spaceMd,
+            AppTokens.spaceSm,
+            AppTokens.spaceMd,
+            AppTokens.spaceSm,
+          ),
+          child: Text(
+            '${srv.name}${srv.onzokuVersion.isNotEmpty ? ' · Onzoku ${srv.onzokuVersion}' : ''}',
+            style: TextStyle(
+              color: c.dim,
+              fontSize: 12.5,
+              fontWeight: FontWeight.w500,
+            ),
+          ),
+        ),
+        SettingsEditorialList(
+          children: [
+            for (final area in OnzokuManagerArea.values)
+              SettingsActionRow(
+                key: Key('onzoku-hub-area-${area.id}'),
+                icon: area.icon,
+                title: area.label,
+                subtitle: area.subtitle,
+                onTap: () => _openMobileArea(area),
+              ),
+          ],
+        ),
+      ],
+    );
     return SettingsLayoutScope(
       isDesktop: false,
       child: Scaffold(
         backgroundColor: c.bg,
-        appBar: AppBar(
-          backgroundColor: c.bg,
-          surfaceTintColor: Colors.transparent,
-          leading: IconButton(
-            tooltip: 'Back to Kikite',
-            onPressed: _exitManager,
-            icon: const Icon(LucideIcons.chevronLeft, size: 20),
-          ),
-          title: Row(
-            children: [
-              ServerBrandIcon(isOnzoku: true, size: 18),
-              const SizedBox(width: 8),
-              Expanded(
-                child: Text(
-                  'Onzoku Manager',
-                  overflow: TextOverflow.ellipsis,
+        appBar: customTitleBar
+            ? null
+            : AppBar(
+                backgroundColor: c.bg,
+                surfaceTintColor: Colors.transparent,
+                leading: IconButton(
+                  tooltip: 'Back to Kikite',
+                  onPressed: _exitManager,
+                  icon: const Icon(LucideIcons.chevronLeft, size: 20),
+                ),
+                title: Row(
+                  children: [
+                    ServerBrandIcon(isOnzoku: true, size: 18),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Text(
+                        'Onzoku Manager',
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ),
+                  ],
                 ),
               ),
-            ],
-          ),
-        ),
-        body: ListView(
-          key: const Key('onzoku-manager-mobile-hub'),
-          padding: const EdgeInsets.only(bottom: AppTokens.spaceXl),
-          children: [
-            Padding(
-              padding: const EdgeInsets.fromLTRB(
-                AppTokens.spaceMd,
-                AppTokens.spaceSm,
-                AppTokens.spaceMd,
-                AppTokens.spaceSm,
-              ),
-              child: Text(
-                '${srv.name}${srv.onzokuVersion.isNotEmpty ? ' · Onzoku ${srv.onzokuVersion}' : ''}',
-                style: TextStyle(
-                  color: c.dim,
-                  fontSize: 12.5,
-                  fontWeight: FontWeight.w500,
-                ),
-              ),
-            ),
-            SettingsEditorialList(
-              children: [
-                for (final area in OnzokuManagerArea.values)
-                  SettingsActionRow(
-                    key: Key('onzoku-hub-area-${area.id}'),
-                    icon: area.icon,
-                    title: area.label,
-                    subtitle: area.subtitle,
-                    onTap: () => _openMobileArea(area),
+        body: customTitleBar
+            ? Column(
+                children: [
+                  DesktopStandaloneTitleBar(
+                    leading: const ServerBrandIcon(isOnzoku: true, size: 18),
+                    title: 'Onzoku Manager',
+                    subtitle: srv.name,
+                    onBack: _exitManager,
+                    backTooltip: 'Back to Kikite',
                   ),
-              ],
-            ),
-          ],
-        ),
+                  Expanded(child: listBody),
+                ],
+              )
+            : listBody,
       ),
     );
   }
@@ -436,15 +493,25 @@ class _OnzokuManagerScreenState extends ConsumerState<OnzokuManagerScreen> {
   @override
   Widget build(BuildContext context) {
     final srv = ref.watch(activeServerProvider);
+    final customTitleBar = isDesktopCustomTitleBarActive(ref);
     if (srv == null || !srv.isOnzoku) {
-      return _buildNotOnzokuGuard(context);
+      return _buildNotOnzokuGuard(context, customTitleBar: customTitleBar);
     }
     return LayoutBuilder(
       builder: (context, constraints) {
         if (constraints.maxWidth >= 840) {
-          return _buildDesktopLayout(context, constraints.maxWidth, srv);
+          return _buildDesktopLayout(
+            context,
+            constraints.maxWidth,
+            srv,
+            customTitleBar: customTitleBar,
+          );
         }
-        return _buildMobileLayout(context, srv);
+        return _buildMobileLayout(
+          context,
+          srv,
+          customTitleBar: customTitleBar,
+        );
       },
     );
   }
@@ -508,33 +575,49 @@ class _OnzokuApiKeysView extends ConsumerWidget {
   }
 }
 
-class _OnzokuManagerSubPage extends StatelessWidget {
+class _OnzokuManagerSubPage extends ConsumerWidget {
   const _OnzokuManagerSubPage({required this.area, required this.body});
 
   final OnzokuManagerArea area;
   final Widget body;
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
     final c = context.colors;
+    final customTitleBar = isDesktopCustomTitleBarActive(ref);
+    final content = ListView(
+      padding: const EdgeInsets.only(bottom: AppTokens.spaceXl),
+      children: [body],
+    );
     return SettingsLayoutScope(
       isDesktop: false,
       child: Scaffold(
         backgroundColor: c.bg,
-        appBar: AppBar(
-          backgroundColor: c.bg,
-          surfaceTintColor: Colors.transparent,
-          leading: IconButton(
-            tooltip: 'Back',
-            onPressed: () => Navigator.of(context).pop(),
-            icon: const Icon(LucideIcons.chevronLeft, size: 20),
-          ),
-          title: Text(area.label),
-        ),
-        body: ListView(
-          padding: const EdgeInsets.only(bottom: AppTokens.spaceXl),
-          children: [body],
-        ),
+        appBar: customTitleBar
+            ? null
+            : AppBar(
+                backgroundColor: c.bg,
+                surfaceTintColor: Colors.transparent,
+                leading: IconButton(
+                  tooltip: 'Back',
+                  onPressed: () => Navigator.of(context).pop(),
+                  icon: const Icon(LucideIcons.chevronLeft, size: 20),
+                ),
+                title: Text(area.label),
+              ),
+        body: customTitleBar
+            ? Column(
+                children: [
+                  DesktopStandaloneTitleBar(
+                    leading: const ServerBrandIcon(isOnzoku: true, size: 18),
+                    title: area.label,
+                    onBack: () => Navigator.of(context).pop(),
+                    backTooltip: 'Back',
+                  ),
+                  Expanded(child: content),
+                ],
+              )
+            : content,
       ),
     );
   }

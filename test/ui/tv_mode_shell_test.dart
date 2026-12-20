@@ -546,4 +546,287 @@ void main() {
       },
     );
   });
+
+  group('Android TV 1080p (960x540 logical dp) regressions', () {
+    testWidgets(
+      'TvNowPlayingScreen renders at 960x540 with zero overflow both with and without visualizer',
+      (tester) async {
+        final db = await _seedServerDb();
+        addTearDown(db.close);
+        final fakePlayer = FakePlayerService();
+        addTearDown(fakePlayer.dispose);
+
+        tester.view.physicalSize = const Size(1920, 1080);
+        tester.view.devicePixelRatio = 2.0;
+        addTearDown(() {
+          tester.view.resetPhysicalSize();
+          tester.view.resetDevicePixelRatio();
+        });
+
+        final container = ProviderContainer(
+          overrides: [
+            appDatabaseProvider.overrideWithValue(db),
+            playerServiceProvider.overrideWithValue(fakePlayer),
+            playerAmbiencePaletteProvider.overrideWith((_) async => null),
+            playerCoverImageProvider.overrideWith((_) async => null),
+            nextTrackAmbiencePreloaderProvider.overrideWith((_) async => null),
+            trackLyricsProvider.overrideWith((_, _) async => const []),
+          ],
+        );
+        addTearDown(container.dispose);
+
+        await tester.pumpWidget(
+          UncontrolledProviderScope(
+            container: container,
+            child: MaterialApp(
+              theme: buildAppTheme(AppThemeMode.dark, AppAccent.teal),
+              home: const TvNowPlayingScreen(
+                screensaverSeconds: 0,
+                initialShowVisualizer: true,
+              ),
+            ),
+          ),
+        );
+        await container
+            .read(playbackControllerProvider)
+            .playTracks(_sampleAlbum.songs, startIndex: 0);
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 100));
+
+        expect(tester.takeException(), isNull);
+        expect(find.text('Static Bloom'), findsOneWidget);
+        expect(find.text('Back'), findsOneWidget);
+        expect(find.text('Add / Edit lyrics'), findsNothing);
+
+        // Toggle visualizer off and verify zero layout exceptions.
+        await tester.tap(find.text('Visualizer'));
+        await tester.pump();
+        expect(tester.takeException(), isNull);
+      },
+    );
+
+    testWidgets(
+      'TvPairScreen fits at 960x540 without clipping the top header',
+      (tester) async {
+        final db = AppDatabase(NativeDatabase.memory());
+        addTearDown(db.close);
+        final fakePlayer = FakePlayerService();
+        addTearDown(fakePlayer.dispose);
+
+        tester.view.physicalSize = const Size(1920, 1080);
+        tester.view.devicePixelRatio = 2.0;
+        addTearDown(() {
+          tester.view.resetPhysicalSize();
+          tester.view.resetDevicePixelRatio();
+        });
+
+        await tester.pumpWidget(
+          ProviderScope(
+            overrides: [
+              appDatabaseProvider.overrideWithValue(db),
+              playerServiceProvider.overrideWithValue(fakePlayer),
+            ],
+            child: MaterialApp(
+              theme: buildAppTheme(AppThemeMode.dark, AppAccent.teal),
+              home: TvPairScreen(
+                initialServerUrl: 'http://127.0.0.1:14533',
+                startPair: (_, _) async => {
+                  'code': 'J6UNL7',
+                  'pollToken': 'tok-540',
+                  'approveUrl': 'http://127.0.0.1:14533/pair/J6UNL7',
+                  'expiresIn': 300,
+                },
+                pollPair: (_, _) async => {'status': 'pending'},
+              ),
+            ),
+          ),
+        );
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 250));
+
+        expect(tester.takeException(), isNull);
+        final titleTop = tester.getTopLeft(find.text('Pair TV with Onzoku')).dy;
+        expect(titleTop, greaterThanOrEqualTo(0));
+        expect(find.text('J6U-NL7'), findsOneWidget);
+        expect(find.byType(QrCodeWidget), findsOneWidget);
+      },
+    );
+
+    testWidgets(
+      'TvShell Back navigation steps cleanly: Now Playing -> Album Detail -> Home -> Rail',
+      (tester) async {
+        final db = await _seedServerDb();
+        addTearDown(db.close);
+        final fakePlayer = FakePlayerService();
+        addTearDown(fakePlayer.dispose);
+
+        tester.view.physicalSize = const Size(1920, 1080);
+        tester.view.devicePixelRatio = 2.0;
+        addTearDown(() {
+          tester.view.resetPhysicalSize();
+          tester.view.resetDevicePixelRatio();
+        });
+
+        await tester.pumpWidget(
+          ProviderScope(
+            overrides: [
+              appDatabaseProvider.overrideWithValue(db),
+              playerServiceProvider.overrideWithValue(fakePlayer),
+              homeFeedProvider.overrideWithBuild(
+                (_, _) => const HomeFeedData(newest: [_sampleAlbum]),
+              ),
+              libraryOverviewProvider.overrideWithBuild(
+                (_, _) => const LibraryOverviewData(albums: [_sampleAlbum]),
+              ),
+              albumDetailProvider.overrideWith(
+                (_, _) async => const AlbumDetailBundle(
+                  album: _sampleAlbum,
+                  info: AlbumInfo(),
+                ),
+              ),
+              playerAmbiencePaletteProvider.overrideWith((_) async => null),
+              playerCoverImageProvider.overrideWith((_) async => null),
+              nextTrackAmbiencePreloaderProvider.overrideWith((_) async => null),
+              trackLyricsProvider.overrideWith((_, _) async => const []),
+            ],
+            child: MaterialApp(
+              theme: buildAppTheme(AppThemeMode.dark, AppAccent.teal),
+              home: const TvShell(initialScreensaverSeconds: 0),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        // Drill into album detail from Home shelf.
+        await tester.tap(find.text('Night Roads'));
+        await tester.pumpAndSettle();
+        expect(find.text('Play All'), findsOneWidget);
+
+        // Start playback -> enters TvNowPlayingScreen.
+        await tester.tap(find.text('Play All'));
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 150));
+        expect(find.byType(TvNowPlayingScreen), findsOneWidget);
+        expect(tester.takeException(), isNull);
+
+        // System Back #1 -> exits Now Playing back to Album Detail (NOT Home!).
+        final navState = tester.state<NavigatorState>(find.byType(Navigator));
+        await navState.maybePop();
+        await tester.pumpAndSettle();
+        expect(find.byType(TvNowPlayingScreen), findsNothing);
+        expect(find.text('Play All'), findsOneWidget);
+
+        // System Back #2 -> pops Album Detail back to Home shelves.
+        await navState.maybePop();
+        await tester.pumpAndSettle();
+        expect(find.text('Play All'), findsNothing);
+        expect(find.text('Recently Added'), findsOneWidget);
+
+        // Switch to Library at 960x540 (checks responsive grid card sizing)
+        // and verify System Back returns to Home.
+        await tester.tap(_findRailTab(TvTab.library));
+        await tester.pumpAndSettle();
+        expect(tester.takeException(), isNull);
+        expect(find.text('Albums'), findsOneWidget);
+
+        await navState.maybePop();
+        await tester.pumpAndSettle();
+        expect(find.text('Recently Added'), findsOneWidget);
+      },
+    );
+
+    testWidgets(
+      'TvShell inside GoRouter intercepts hardware Back via BackButtonListener without exiting app',
+      (tester) async {
+        final db = await _seedServerDb();
+        addTearDown(db.close);
+        final fakePlayer = FakePlayerService();
+        addTearDown(fakePlayer.dispose);
+
+        tester.view.physicalSize = const Size(1920, 1080);
+        tester.view.devicePixelRatio = 2.0;
+        addTearDown(() {
+          tester.view.resetPhysicalSize();
+          tester.view.resetDevicePixelRatio();
+        });
+
+        final router = GoRouter(
+          initialLocation: '/',
+          routes: [
+            ShellRoute(
+              builder: (_, state, child) =>
+                  AppShell(location: state.uri.toString(), child: child),
+              routes: [
+                GoRoute(
+                  path: '/',
+                  builder: (_, _) => const SizedBox.shrink(),
+                ),
+              ],
+            ),
+          ],
+        );
+        addTearDown(router.dispose);
+
+        await tester.pumpWidget(
+          ProviderScope(
+            overrides: [
+              appDatabaseProvider.overrideWithValue(db),
+              playerServiceProvider.overrideWithValue(fakePlayer),
+              isTvModeProvider.overrideWithValue(true),
+              homeFeedProvider.overrideWithBuild(
+                (_, _) => const HomeFeedData(newest: [_sampleAlbum]),
+              ),
+              libraryOverviewProvider.overrideWithBuild(
+                (_, _) => const LibraryOverviewData(albums: [_sampleAlbum]),
+              ),
+              albumDetailProvider.overrideWith(
+                (_, _) async => const AlbumDetailBundle(
+                  album: _sampleAlbum,
+                  info: AlbumInfo(),
+                ),
+              ),
+              playerAmbiencePaletteProvider.overrideWith((_) async => null),
+              playerCoverImageProvider.overrideWith((_) async => null),
+              nextTrackAmbiencePreloaderProvider.overrideWith((_) async => null),
+              trackLyricsProvider.overrideWith((_, _) async => const []),
+            ],
+            child: MaterialApp.router(
+              theme: buildAppTheme(AppThemeMode.dark, AppAccent.teal),
+              routerConfig: router,
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        // Drill into album and play -> opens TvNowPlayingScreen.
+        await tester.tap(find.text('Night Roads'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Play All'));
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 150));
+        expect(find.byType(TvNowPlayingScreen), findsOneWidget);
+
+        final dispatcher = Router.of(
+          tester.element(find.byType(TvShell)),
+        ).backButtonDispatcher!;
+
+        // Hardware Back #1: handled -> returns to Album Detail.
+        expect(await dispatcher.invokeCallback(Future<bool>.value(false)), isTrue);
+        await tester.pumpAndSettle();
+        expect(find.byType(TvNowPlayingScreen), findsNothing);
+        expect(find.text('Play All'), findsOneWidget);
+
+        // Hardware Back #2: handled -> returns to Home shelves.
+        expect(await dispatcher.invokeCallback(Future<bool>.value(false)), isTrue);
+        await tester.pumpAndSettle();
+        expect(find.text('Play All'), findsNothing);
+        expect(find.text('Recently Added'), findsOneWidget);
+
+        // Hardware Back #3: handled -> focuses left rail.
+        expect(await dispatcher.invokeCallback(Future<bool>.value(false)), isTrue);
+        await tester.pumpAndSettle();
+        expect(find.text('Kikite TV'), findsOneWidget);
+      },
+    );
+  });
 }
