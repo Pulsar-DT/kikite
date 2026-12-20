@@ -13,6 +13,7 @@ import '../sessions/shared_session_controller.dart';
 import 'desktop_media_controls.dart';
 import 'discord_cover_resolver.dart';
 import 'discord_rpc_service.dart';
+import 'kikite_ipc_server.dart';
 import 'linux_sni_tray.dart';
 import 'mpris_service.dart';
 import 'wake_lock_service.dart';
@@ -72,6 +73,7 @@ class DesktopIntegrationCoordinator {
   late final DesktopMediaControls _mediaControls;
   final LinuxSniTrayService? _linuxSniTrayOverride;
   LinuxSniTrayService? _linuxSniTray;
+  KikiteIpcServer? _ipcServer;
   final DesktopWakeLockService _wakeLock;
   final DiscordRpcService _discordRpc;
   final DiscordCoverResolver _coverResolver;
@@ -127,6 +129,13 @@ class DesktopIntegrationCoordinator {
     }
     _playbackSub = controller.stream.listen(_onPlaybackState);
     _onPlaybackState(controller.state, forceDiscord: true);
+    if (!kIsWeb && Platform.isLinux) {
+      _ipcServer = KikiteIpcServer(
+        stateProvider: _ipcState,
+        controller: _IpcController(controller),
+      );
+      await _ipcServer!.start();
+    }
     if (_minimizeToTray) {
       await _syncLinuxSniTray();
     }
@@ -707,9 +716,83 @@ class DesktopIntegrationCoordinator {
     _visibilitySub = null;
     await _linuxSniTray?.dispose();
     _linuxSniTray = null;
+    await _ipcServer?.dispose();
+    _ipcServer = null;
     await _mediaControls.dispose();
     await _wakeLock.dispose();
     await _discordRpc.dispose();
     _coverResolver.dispose();
+  }
+
+  Map<String, dynamic> _ipcState() {
+    final state = controller.state;
+    final track = state.currentTrack;
+    return {
+      'playing': state.playing,
+      'positionMs': state.position.inMilliseconds,
+      'durationMs': state.duration.inMilliseconds,
+      'volume': state.volume,
+      'speed': state.playbackSpeed,
+      'shuffled': state.queue.shuffled,
+      'repeatMode': state.queue.repeatMode.name,
+      if (track != null)
+        'track': {
+          'id': track.id,
+          'title': track.title,
+          'artist': track.artist,
+          'album': track.album,
+          'coverArt': track.coverArt,
+        },
+    };
+  }
+}
+
+class _IpcController implements KikiteIpcController {
+  _IpcController(this._controller);
+
+  final PlaybackController _controller;
+
+  @override
+  bool apply(Map<String, dynamic> command) {
+    switch (command['action']) {
+      case 'togglePlayPause':
+        unawaited(_controller.togglePlayPause());
+        return true;
+      case 'next':
+        unawaited(_controller.next());
+        return true;
+      case 'previous':
+        unawaited(_controller.previous());
+        return true;
+      case 'seek':
+        final ms = command['value'];
+        if (ms is num && ms >= 0) {
+          unawaited(_controller.seek(Duration(milliseconds: ms.round())));
+          return true;
+        }
+        return false;
+      case 'volume':
+        final vol = command['value'];
+        if (vol is num && vol >= 0 && vol <= 1) {
+          unawaited(_controller.setVolume(vol.toDouble()));
+          return true;
+        }
+        return false;
+      case 'shuffle':
+        unawaited(_controller.toggleShuffle());
+        return true;
+      case 'repeat':
+        unawaited(_controller.cycleRepeatMode());
+        return true;
+      case 'speed':
+        final speed = command['value'];
+        if (speed is num && speed > 0) {
+          unawaited(_controller.setPlaybackSpeed(speed.toDouble()));
+          return true;
+        }
+        return false;
+      default:
+        return false;
+    }
   }
 }
