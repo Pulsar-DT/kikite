@@ -23,6 +23,7 @@ env:
   FLUTTER_VERSION: "3.50.3"
   DENIAL_ENGINE_RELEASE: "v0.7.6"
   DENIAL_ENGINE_VERSION: "0.7.6-1"
+  NFPM_VERSION: "2.49.2"
 
 jobs:
   meta:
@@ -178,12 +179,16 @@ jobs:
             runs_on: ubuntu-latest
             bundle_arch: x64
             deb_arch: amd64
+            nfpm_arch: amd64
+            nfpm_tar_arch: x86_64
             appimage_arch: x86_64
             appimagetool: appimagetool-x86_64.AppImage
           - arch: arm64
             runs_on: ubuntu-24.04-arm
             bundle_arch: arm64
             deb_arch: arm64
+            nfpm_arch: arm64
+            nfpm_tar_arch: arm64
             appimage_arch: aarch64
             appimagetool: appimagetool-aarch64.AppImage
     runs-on: ${{ matrix.runs_on }}
@@ -232,7 +237,7 @@ jobs:
             "$RUNNER_TEMP/flutter-engine/usr/lib/denial/flutter/lib/libflutter_engine.so" \
             "$RUNNER_TEMP/flutter-engine/usr/lib/denial/flutter/data/icudtl.dat"
       - run: flutter pub get
-      - name: Build zero-GTK Wayland+Vulkan+Impeller bundle & AppImage
+      - name: Build zero-GTK Wayland+Vulkan+Impeller bundle, AppImage, .deb, .rpm & .pkg.tar.zst
         run: |
           ver="${{ needs.meta.outputs.version }}"
           build_num="${{ needs.meta.outputs.build_number }}"
@@ -244,19 +249,22 @@ jobs:
           ICU_DATA_FILE="$RUNNER_TEMP/flutter-engine/usr/lib/denial/flutter/data/icudtl.dat" \
             ./linux/wayland_vulkan/build.sh
           BUNDLE="build/linux-vulkan/bundle"
-          mkdir -p dist
+          mkdir -p dist build/packaging
+          release_date="$(date -u +%Y-%m-%d)"
+          sed "s|</component>|  <releases>\n    <release version=\"${ver}\" date=\"${release_date}\" />\n  </releases>\n</component>|" \
+            linux/packaging/com.pulsar.kikite.appdata.xml > build/packaging/com.pulsar.kikite.metainfo.xml
           cp linux/packaging/kikite.desktop "$BUNDLE/kikite.desktop"
           cp linux/packaging/install-desktop.sh "$BUNDLE/install-desktop.sh"
           chmod +x "$BUNDLE/install-desktop.sh"
           cp assets/icons/kikite-github-icon.svg "$BUNDLE/kikite.svg"
           cp assets/icons/kikite.png "$BUNDLE/kikite.png"
           tar -czf "dist/kikite-linux-${{ matrix.arch }}.tar.gz" -C "$BUNDLE" .
+
+          # Build AppImage
           rm -rf Kikite.AppDir
           mkdir -p Kikite.AppDir/usr/bin Kikite.AppDir/usr/share/applications Kikite.AppDir/usr/share/metainfo
           cp -a "$BUNDLE/." Kikite.AppDir/usr/bin/
-          release_date="$(date -u +%Y-%m-%d)"
-          sed "s|</component>|  <releases>\n    <release version=\"${ver}\" date=\"${release_date}\" />\n  </releases>\n</component>|" \
-            linux/packaging/com.pulsar.kikite.appdata.xml > Kikite.AppDir/usr/share/metainfo/com.pulsar.kikite.appdata.xml
+          cp build/packaging/com.pulsar.kikite.metainfo.xml Kikite.AppDir/usr/share/metainfo/com.pulsar.kikite.appdata.xml
           cat << 'EOF' > Kikite.AppDir/AppRun
           #!/bin/sh
           HERE="$(dirname "$(readlink -f "$0")")"
@@ -272,6 +280,18 @@ jobs:
           curl -fSL -o "${{ matrix.appimagetool }}" "https://github.com/AppImage/appimagetool/releases/download/continuous/${{ matrix.appimagetool }}"
           chmod +x "${{ matrix.appimagetool }}"
           ARCH="${{ matrix.appimage_arch }}" "./${{ matrix.appimagetool }}" --appimage-extract-and-run Kikite.AppDir "dist/kikite-linux-${{ matrix.arch }}.AppImage"
+
+          # Build native .deb, .rpm, and Arch .pkg.tar.zst via nFPM
+          mkdir -p "$RUNNER_TEMP/nfpm"
+          curl -fSL "https://github.com/goreleaser/nfpm/releases/download/v${{ env.NFPM_VERSION }}/nfpm_${{ env.NFPM_VERSION }}_Linux_${{ matrix.nfpm_tar_arch }}.tar.gz" \
+            | tar -xz -C "$RUNNER_TEMP/nfpm" nfpm
+          chmod +x "$RUNNER_TEMP/nfpm/nfpm" linux/packaging/scripts/postinstall.sh linux/packaging/scripts/postremove.sh
+          export KIKITE_VERSION="$ver"
+          export KIKITE_PKG_ARCH="${{ matrix.nfpm_arch }}"
+          "$RUNNER_TEMP/nfpm/nfpm" package --config linux/packaging/nfpm.yaml --packager deb --target "dist/kikite-linux-${{ matrix.arch }}.deb"
+          "$RUNNER_TEMP/nfpm/nfpm" package --config linux/packaging/nfpm.yaml --packager rpm --target "dist/kikite-linux-${{ matrix.arch }}.rpm"
+          "$RUNNER_TEMP/nfpm/nfpm" package --config linux/packaging/nfpm.yaml --packager archlinux --target "dist/kikite-linux-${{ matrix.arch }}.pkg.tar.zst"
+          ls -lh dist/
       - uses: actions/upload-artifact@v7
         with:
           name: dist-linux-${{ matrix.arch }}

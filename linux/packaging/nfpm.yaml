@@ -1,0 +1,126 @@
+# nFPM configuration for Kikite Linux native packages (.deb, .rpm, .pkg.tar.zst).
+# Built directly from the zero-GTK Wayland+Vulkan+Impeller bundle produced by
+# linux/wayland_vulkan/build.sh.
+#
+# Expected environment variables:
+#   KIKITE_VERSION   - semantic version without leading 'v' (e.g. 0.0.91)
+#   KIKITE_PKG_ARCH  - nFPM target architecture: amd64 or arm64
+#
+# Expected paths relative to repo root:
+#   build/linux-vulkan/bundle/
+#   build/packaging/com.pulsar.kikite.metainfo.xml
+
+name: "kikite"
+arch: "${KIKITE_PKG_ARCH}"
+platform: "linux"
+version: "${KIKITE_VERSION}"
+release: "1"
+section: "sound"
+priority: "optional"
+maintainer: "Pulsar-DT <https://github.com/Pulsar-DT/kikite>"
+description: |
+  Native Wayland and Vulkan music player for OpenSubsonic, Onzoku, and local folders.
+  Features gapless libmpv playback with ReplayGain, 10-band EQ, FFT audio visualizers,
+  synced lyrics viewing and editing, offline downloads, local folder mode, and shared
+  listen-along sessions.
+vendor: "Pulsar-DT"
+homepage: "https://github.com/Pulsar-DT/kikite"
+license: "GPL-3.0-only"
+
+contents:
+  - src: build/linux-vulkan/bundle/kikite
+    dst: /usr/lib/kikite/kikite
+    file_info:
+      mode: 0755
+
+  - src: build/linux-vulkan/bundle/lib
+    dst: /usr/lib/kikite/lib
+
+  - src: build/linux-vulkan/bundle/data
+    dst: /usr/lib/kikite/data
+
+  - src: /usr/lib/kikite/kikite
+    dst: /usr/bin/kikite
+    type: symlink
+
+  - src: linux/packaging/kikite.desktop
+    dst: /usr/share/applications/com.pulsar.kikite.desktop
+    file_info:
+      mode: 0644
+
+  - src: build/packaging/com.pulsar.kikite.metainfo.xml
+    dst: /usr/share/metainfo/com.pulsar.kikite.metainfo.xml
+    file_info:
+      mode: 0644
+
+  - src: assets/icons/kikite.png
+    dst: /usr/share/icons/hicolor/256x256/apps/kikite.png
+    file_info:
+      mode: 0644
+
+  - src: assets/icons/kikite-github-icon.svg
+    dst: /usr/share/icons/hicolor/scalable/apps/kikite.svg
+    file_info:
+      mode: 0644
+
+  - src: LICENSE
+    dst: /usr/share/licenses/kikite/LICENSE
+    file_info:
+      mode: 0644
+
+overrides:
+  deb:
+    depends:
+      - libmpv2
+      - libwayland-client0
+      - libwayland-cursor0
+      - libxkbcommon0
+      - libdrm2
+      - libfontconfig1
+      - libvulkan1
+    recommends:
+      - xdg-desktop-portal
+      - xdg-utils
+    scripts:
+      postinstall: linux/packaging/scripts/postinstall.sh
+      postremove: linux/packaging/scripts/postremove.sh
+
+  rpm:
+    # Use 64-bit ELF SONAME provides so a single RPM installs cleanly on
+    # Fedora, Nobara, RHEL/Rocky/Alma, and openSUSE Tumbleweed/Leap alike.
+    depends:
+      - "libmpv.so.2()(64bit)"
+      - "libwayland-client.so.0()(64bit)"
+      - "libwayland-cursor.so.0()(64bit)"
+      - "libxkbcommon.so.0()(64bit)"
+      - "libdrm.so.2()(64bit)"
+      - "libfontconfig.so.1()(64bit)"
+      - "libvulkan.so.1()(64bit)"
+    recommends:
+      - xdg-desktop-portal
+      - xdg-utils
+    scripts:
+      postinstall: linux/packaging/scripts/postinstall.sh
+      postremove: linux/packaging/scripts/postremove.sh
+
+  archlinux:
+    depends:
+      - mpv
+      - wayland
+      - libxkbcommon
+      - libdrm
+      - fontconfig
+      - vulkan-icd-loader
+      - gcc-libs
+      - glibc
+    recommends:
+      - "vulkan-driver: GPU Vulkan driver for Impeller rendering"
+      - "xdg-desktop-portal: Native file picker and system theming"
+      - "xdg-utils: Opening external links"
+
+rpm:
+  group: Applications/Multimedia
+  compression: zstd
+
+archlinux:
+  packager: "Pulsar-DT <https://github.com/Pulsar-DT/kikite>"

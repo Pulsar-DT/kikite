@@ -1,0 +1,99 @@
+app-id: com.pulsar.kikite
+runtime: org.freedesktop.Platform
+runtime-version: '24.08'
+sdk: org.freedesktop.Sdk
+command: kikite
+
+finish-args:
+  - --socket=wayland
+  - --device=dri
+  - --socket=pulseaudio
+  - --share=network
+  # MPRIS media controls, tray icon, and desktop notifications
+  - --own-name=org.mpris.MediaPlayer2.kikite
+  - --talk-name=org.kde.StatusNotifierWatcher
+  - --talk-name=org.freedesktop.Notifications
+  # Default read-only access to the user's Music directory (additional folders
+  # can be added anytime via the XDG FileChooser portal).
+  - --filesystem=xdg-music:ro
+
+modules:
+  # Minimal libplacebo required by libmpv (audio-only; video outputs disabled).
+  - name: libplacebo
+    buildsystem: meson
+    config-opts:
+      - -Dvulkan=disabled
+      - -Dopengl=disabled
+      - -Dd3d11=disabled
+      - -Dshaderc=disabled
+      - -Dglslang=disabled
+      - -Dlcms=disabled
+      - -Ddemos=false
+      - -Dtests=false
+    cleanup:
+      - /include
+      - /lib/pkgconfig
+    sources:
+      - type: archive
+        url: https://code.videolan.org/videolan/libplacebo/-/archive/v7.351.0/libplacebo-v7.351.0.tar.bz2
+        sha256: 0000000000000000000000000000000000000000000000000000000000000000
+
+  # Audio-only libmpv.so.2 for gapless playback, ReplayGain, and EQ.
+  - name: libmpv
+    buildsystem: meson
+    config-opts:
+      - -Dlibmpv=true
+      - -Dcplayer=false
+      - -Dlua=disabled
+      - -Djavascript=disabled
+      - -Dgl=disabled
+      - -Dvulkan=disabled
+      - -Dwayland=disabled
+      - -Dx11=disabled
+      - -Degl=disabled
+      - -Dmanpage-build=disabled
+      - -Dhtml-build=disabled
+      - -Dpdf-build=disabled
+    cleanup:
+      - /include
+      - /lib/pkgconfig
+    sources:
+      - type: archive
+        url: https://github.com/mpv-player/mpv/archive/refs/tags/v0.40.0.tar.gz
+        sha256: 0000000000000000000000000000000000000000000000000000000000000000
+
+  - name: kikite
+    buildsystem: simple
+    build-options:
+      no-debuginfo: true
+      strip: false
+    build-commands:
+      - install -dm755 /app/lib/kikite /app/bin
+      - install -Dm755 kikite /app/lib/kikite/kikite
+      - cp -a lib data /app/lib/kikite/
+      - ln -sf /app/lib/kikite/kikite /app/bin/kikite
+      - sed 's/^Icon=kikite$/Icon=com.pulsar.kikite/' kikite.desktop > /app/share/applications/com.pulsar.kikite.desktop || (install -dm755 /app/share/applications && sed 's/^Icon=kikite$/Icon=com.pulsar.kikite/' kikite.desktop > /app/share/applications/com.pulsar.kikite.desktop)
+      - install -Dm644 kikite.png /app/share/icons/hicolor/256x256/apps/com.pulsar.kikite.png
+      - install -Dm644 kikite.svg /app/share/icons/hicolor/scalable/apps/com.pulsar.kikite.svg
+      - install -Dm644 com.pulsar.kikite.appdata.xml /app/share/metainfo/com.pulsar.kikite.metainfo.xml
+    sources:
+      - type: archive
+        only-arches: [x86_64]
+        url: https://github.com/Pulsar-DT/kikite/releases/download/v0.0.90/kikite-linux-x64.tar.gz
+        sha256: 0000000000000000000000000000000000000000000000000000000000000000
+        x-checker-data:
+          type: json
+          url: https://api.github.com/repos/Pulsar-DT/kikite/releases/latest
+          version-query: .tag_name | sub("^v"; "")
+          url-query: .assets[] | select(.name == "kikite-linux-x64.tar.gz") | .browser_download_url
+      - type: archive
+        only-arches: [aarch64]
+        url: https://github.com/Pulsar-DT/kikite/releases/download/v0.0.90/kikite-linux-arm64.tar.gz
+        sha256: 0000000000000000000000000000000000000000000000000000000000000000
+        x-checker-data:
+          type: json
+          url: https://api.github.com/repos/Pulsar-DT/kikite/releases/latest
+          version-query: .tag_name | sub("^v"; "")
+          url-query: .assets[] | select(.name == "kikite-linux-arm64.tar.gz") | .browser_download_url
+      - type: file
+        path: ../com.pulsar.kikite.appdata.xml

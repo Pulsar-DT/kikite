@@ -1,0 +1,69 @@
+# Maintainer: Pulsar-DT <https://github.com/Pulsar-DT/kikite>
+#
+# Generic Arch Linux PKGBUILD (kikite-bin) installing the official prebuilt
+# zero-GTK Wayland + Vulkan + Impeller release bundle from GitHub Releases.
+#
+# Note: Prebuilt .pkg.tar.zst packages are also attached directly to every
+# GitHub Release (`sudo pacman -U kikite-linux-x64.pkg.tar.zst`).
+
+pkgname=kikite-bin
+pkgver="${KIKITE_PKGVER:-0.0.90}"
+pkgrel="${KIKITE_PKGREL:-1}"
+pkgdesc='Native Wayland & Vulkan music player for OpenSubsonic, Onzoku, and local folders'
+arch=('x86_64' 'aarch64')
+url='https://github.com/Pulsar-DT/kikite'
+license=('GPL-3.0-only')
+
+provides=('kikite')
+conflicts=('kikite')
+
+depends=(
+  'fontconfig'
+  'gcc-libs'
+  'glibc'
+  'libdrm'
+  'libxkbcommon'
+  'mpv'
+  'vulkan-icd-loader'
+  'wayland'
+)
+optdepends=(
+  'vulkan-driver: GPU Vulkan driver for Impeller rendering'
+  'xdg-desktop-portal: Native file picker and system theming'
+  'xdg-utils: Opening external links'
+  'pipewire-pulse: PipeWire audio output for libmpv'
+)
+
+# Never strip Dart AOT ELF snapshots (libapp.so).
+options=('!strip' '!debug')
+
+source_x86_64=("${pkgname}-${pkgver}-x64.tar.gz::https://github.com/Pulsar-DT/kikite/releases/download/v${pkgver}/kikite-linux-x64.tar.gz")
+source_aarch64=("${pkgname}-${pkgver}-arm64.tar.gz::https://github.com/Pulsar-DT/kikite/releases/download/v${pkgver}/kikite-linux-arm64.tar.gz")
+source=(
+  "com.pulsar.kikite.metainfo.xml::https://raw.githubusercontent.com/Pulsar-DT/kikite/v${pkgver}/linux/packaging/com.pulsar.kikite.appdata.xml"
+  "LICENSE::https://raw.githubusercontent.com/Pulsar-DT/kikite/v${pkgver}/LICENSE"
+)
+
+sha256sums=('SKIP' 'SKIP')
+sha256sums_x86_64=('SKIP')
+sha256sums_aarch64=('SKIP')
+
+package() {
+  install -dm755 "$pkgdir/usr/lib/kikite" "$pkgdir/usr/bin"
+
+  install -Dm755 "$srcdir/kikite" "$pkgdir/usr/lib/kikite/kikite"
+  cp -a --no-preserve=ownership "$srcdir/lib" "$pkgdir/usr/lib/kikite/"
+  cp -a --no-preserve=ownership "$srcdir/data" "$pkgdir/usr/lib/kikite/"
+  ln -sf /usr/lib/kikite/kikite "$pkgdir/usr/bin/kikite"
+
+  install -Dm644 "$srcdir/kikite.desktop" \
+    "$pkgdir/usr/share/applications/com.pulsar.kikite.desktop"
+  install -Dm644 "$srcdir/com.pulsar.kikite.metainfo.xml" \
+    "$pkgdir/usr/share/metainfo/com.pulsar.kikite.metainfo.xml"
+  install -Dm644 "$srcdir/kikite.png" \
+    "$pkgdir/usr/share/icons/hicolor/256x256/apps/kikite.png"
+  install -Dm644 "$srcdir/kikite.svg" \
+    "$pkgdir/usr/share/icons/hicolor/scalable/apps/kikite.svg"
+  install -Dm644 "$srcdir/LICENSE" \
+    "$pkgdir/usr/share/licenses/${pkgname}/LICENSE"
+}

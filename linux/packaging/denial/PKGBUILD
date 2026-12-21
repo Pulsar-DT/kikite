@@ -13,7 +13,7 @@ pkgrel="${KIKITE_PKGREL:-1}"
 pkgdesc='Native Wayland & Vulkan music player for OpenSubsonic, Onzoku, and local folders'
 arch=('x86_64' 'aarch64')
 url='https://github.com/Pulsar-DT/kikite'
-license=('MIT')
+license=('GPL-3.0-only')
 
 _flutter_generation="${DENIAL_FLUTTER_GENERATION:-3.50.3.denial1}"
 _ivi_tag='v3.2.1'
