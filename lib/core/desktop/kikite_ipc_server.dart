@@ -55,6 +55,7 @@ class KikiteIpcServer {
     required this.controller,
     this.lyricsResolver,
     this.coverResolver,
+    this.searchResolver,
     this.preferredPort = defaultPort,
     this.fallbackToEphemeralPort = true,
     this.enableUnixSocket = true,
@@ -68,6 +69,7 @@ class KikiteIpcServer {
   final Future<List<Map<String, dynamic>>> Function(String trackId)?
       lyricsResolver;
   final Future<KikiteIpcCover?> Function(String? trackId)? coverResolver;
+  final Future<List<Map<String, dynamic>>> Function(String query)? searchResolver;
   final int preferredPort;
   final bool fallbackToEphemeralPort;
   final bool enableUnixSocket;
@@ -481,6 +483,20 @@ class KikiteIpcServer {
       } else {
         final lyrics = await resolver(trackId);
         response.write(jsonEncode(lyrics));
+      }
+      await response.close();
+      return;
+    }
+
+    if (method == 'GET' && path == '/search') {
+      response.headers.contentType = ContentType.json;
+      final resolver = searchResolver;
+      final query = request.uri.queryParameters['q']?.trim() ?? '';
+      if (resolver == null || query.isEmpty) {
+        response.statusCode = HttpStatus.notFound;
+        response.write('{"error":"search unavailable"}');
+      } else {
+        response.write(jsonEncode(await resolver(query)));
       }
       await response.close();
       return;

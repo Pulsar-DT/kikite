@@ -162,6 +162,7 @@ class DesktopIntegrationCoordinator {
             ),
             lyricsResolver: _resolveLyricsForIpc,
             coverResolver: _resolveCoverForIpc,
+            searchResolver: _resolveSearchForIpc,
           );
       await _ipcServer!.start();
     }
@@ -799,6 +800,26 @@ class DesktopIntegrationCoordinator {
     }
   }
 
+  Future<List<Map<String, dynamic>>> _resolveSearchForIpc(String query) async {
+    try {
+      final client = getSubsonicClient?.call();
+      if (client == null) return const [];
+      final result = await client.search3(query, songCount: 20);
+      return [
+        for (final track in result.songs.take(20))
+          {
+            'id': track.id,
+            'title': track.title,
+            'artist': track.artist,
+            'album': track.album,
+            'coverArt': track.coverArt,
+          },
+      ];
+    } catch (_) {
+      return const [];
+    }
+  }
+
   Future<KikiteIpcCover?> _resolveCoverForIpc(String? requestedTrackId) async {
     final state = controller.state;
     Track? track;
@@ -1057,6 +1078,17 @@ class _IpcController implements KikiteIpcController {
         if (onToggleFavoriteRequested == null) return false;
         unawaited(onToggleFavoriteRequested!());
         return true;
+      case 'playTrack':
+        final trackId = command['trackId'];
+        if (trackId is! String || trackId.trim().isEmpty) return false;
+        final wanted = trackId.trim();
+        for (final item in _controller.state.queue.items) {
+          if (item.track.id == wanted) {
+            unawaited(_controller.playTrack(item.track));
+            return true;
+          }
+        }
+        return false;
       case 'raiseWindow':
         if (onRaiseRequested == null) return false;
         unawaited(onRaiseRequested!());
