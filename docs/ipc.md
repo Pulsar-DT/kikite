@@ -151,6 +151,26 @@ Each item follows Kikite's structured lyrics schema (`lang`, `synced`, `offset`,
 
 ---
 
+### `GET /search?q=<query>`
+Returns a JSON array of up to 20 matching tracks from the active OpenSubsonic server (`search3`, song results only).
+
+```json
+[
+  {
+    "id": "tr-101",
+    "title": "Night Drive",
+    "artist": "Synthwave",
+    "album": "Neon",
+    "coverArt": "al-42"
+  }
+]
+```
+
+- Returns `200 []` when no tracks match.
+- Returns `404 {"error":"search unavailable"}` when `q` is empty or no server is configured.
+
+---
+
 ### `POST /control`
 Sends a playback or window control command. Requires `Content-Type: application/json`.
 
@@ -179,6 +199,7 @@ Sends a playback or window control command. Requires `Content-Type: application/
 | `repeat` | optional `"off" \| "all" \| "one"` | Sets repeat mode when provided, or cycles when omitted |
 | `speed` | number (`0.5`–`2.0`) | Sets playback speed multiplier |
 | `toggleStar` | *(none)* | Stars/unstars the currently playing track |
+| `playTrack` | `trackId` (string) | Plays a track from the current queue by id |
 | `raiseWindow` | *(none)* | Brings the Kikite window to the foreground |
 | `toggleWindow` | *(none)* | Shows or hides the Kikite window |
 
@@ -199,6 +220,9 @@ curl -s http://127.0.0.1:47823/cover -o /tmp/kikite-cover.jpg
 
 # Fetch current track synced lyrics
 curl -s http://127.0.0.1:47823/lyrics | jq
+
+# Search the library
+curl -s 'http://127.0.0.1:47823/search?q=night' | jq
 
 # Control playback
 curl -X POST http://127.0.0.1:47823/control \
