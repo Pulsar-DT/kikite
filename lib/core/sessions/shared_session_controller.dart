@@ -476,6 +476,8 @@ class SharedSessionController {
   Timer? _heartbeatTimer;
   Timer? _sseInitialWatchdogTimer;
   Timer? _fallbackPollTimer;
+  Timer? _clockCalibTimer1;
+  Timer? _clockCalibTimer2;
   bool _sseLoggedConnected = false;
   int _reconnectAttempts = 0;
   final List<({int rttMs, int offsetMs})> _httpClockSamples = [];
@@ -902,6 +904,7 @@ class SharedSessionController {
       await _applyIncomingSession(resp.session, force: true);
       _connectSse(resp.session.id);
       _startHeartbeat();
+      _scheduleQuickClockCalibration(resp.session);
       _logger?.info('[sessions] Joined session ${resp.session.id}');
       return true;
     } catch (e) {
@@ -1056,6 +1059,7 @@ class SharedSessionController {
           applyResponse: true,
         );
       }
+      _scheduleQuickClockCalibration(_state.session ?? resp.session);
 
       _logger?.info(
         '[sessions] Joined temporary guest session ${resp.session.id} on ${creds.serverHost}',
@@ -1434,13 +1438,17 @@ class SharedSessionController {
   Future<void> toggleListenHere() async {
     final me = _state.myDevice;
     if (me == null) return;
-    await sendCommand(
+    final enabling = !me.isOutputActive;
+    final updated = await sendCommand(
       'setOutput',
       targetDeviceId: me.deviceId,
       exclusive: false,
-      active: !me.isOutputActive,
+      active: enabling,
       applyResponse: true,
     );
+    if (enabling && updated != null) {
+      _scheduleQuickClockCalibration(updated);
+    }
   }
 
   /// Sets volume (`0.0`..`1.0`) on a specific device in the session.
@@ -1871,6 +1879,38 @@ class SharedSessionController {
   void _stopHeartbeat() {
     _heartbeatTimer?.cancel();
     _heartbeatTimer = null;
+    _cancelQuickClockCalibration();
+  }
+
+  void _cancelQuickClockCalibration() {
+    _clockCalibTimer1?.cancel();
+    _clockCalibTimer1 = null;
+    _clockCalibTimer2?.cancel();
+    _clockCalibTimer2 = null;
+  }
+
+  /// Fires two quick warm-connection heartbeats right after joining or enabling
+  /// Listen Here in a multi-device session so `serverClockOffsetMs` locks onto
+  /// a low-RTT sample (<15ms) instead of a cold TCP/TLS handshake spike.
+  void _scheduleQuickClockCalibration(SharedSession session) {
+    _cancelQuickClockCalibration();
+    if (_disposed) return;
+    final isMulti =
+        session.activeOutputDevices.length > 1 ||
+        session.isFederated ||
+        session.remoteDeviceCount > 0;
+    if (!isMulti) return;
+    final sessionId = session.id;
+    _clockCalibTimer1 = Timer(const Duration(milliseconds: 400), () {
+      _clockCalibTimer1 = null;
+      if (_disposed || _state.session?.id != sessionId) return;
+      unawaited(sendHeartbeat());
+    });
+    _clockCalibTimer2 = Timer(const Duration(milliseconds: 1200), () {
+      _clockCalibTimer2 = null;
+      if (_disposed || _state.session?.id != sessionId) return;
+      unawaited(sendHeartbeat());
+    });
   }
 
   void _handleSessionClosed({bool allowAutoSessionRecovery = false}) {
@@ -2047,7 +2087,11 @@ class SharedSessionController {
       return;
     }
 
-    final resolvedTracks = await _resolveTracks(session.queue);
+    final resolvedTracks = await _resolveTracks(
+      session.queue,
+      priorityIndex: session.currentIndex,
+      sessionIdForBgRefresh: session.id,
+    );
     if (_disposed || _state.session?.id != session.id) return;
 
     // If a newer revision for the same session arrived while resolving tracks,
@@ -2068,21 +2112,25 @@ class SharedSessionController {
         session.seekRevision > _lastAppliedSeekRevision!;
     if (!isExplicitSeek &&
         !sessionChanged &&
-        session.seekRevision == 0 &&
-        (_lastAppliedSeekRevision ?? 0) == 0 &&
         _lastAppliedSession != null &&
         _lastAppliedSession!.id == session.id &&
+        _lastAppliedSession!.currentIndex == session.currentIndex &&
         _lastAppliedSession!.currentTrackId == session.currentTrackId &&
         _lastAppliedSession!.playing &&
         session.playing &&
-        session.lastCommandDeviceId.isNotEmpty &&
         session.lastCommandDeviceId != _state.deviceId) {
-      // Legacy server fallback (servers without seekRevision): only treat a
-      // remote command as an explicit seek if the server's own playback
-      // timeline jumped discontinuously (> 1.5s).
       final prevServerPos = _lastAppliedSession!.livePositionMs(serverNowMs);
       final nextServerPos = session.livePositionMs(serverNowMs);
-      if ((nextServerPos - prevServerPos).abs() > 1500) {
+      final isLegacyServer =
+          session.seekRevision == 0 && (_lastAppliedSeekRevision ?? 0) == 0;
+      // Same-track restart (e.g. Repeat-One/Repeat-All loop or jump/next/prev
+      // to same index on an older server that did not bump seekRevision).
+      final jumpedBackToTrackStart =
+          nextServerPos <= 2500 && prevServerPos - nextServerPos > 3000;
+      if (jumpedBackToTrackStart ||
+          (isLegacyServer &&
+              session.lastCommandDeviceId.isNotEmpty &&
+              (nextServerPos - prevServerPos).abs() > 1500)) {
         isExplicitSeek = true;
       }
     }
@@ -2122,13 +2170,34 @@ class SharedSessionController {
     }
   }
 
-  Future<List<Track>> _resolveTracks(List<String> trackIds) async {
+  Future<List<Track>> _resolveTracks(
+    List<String> trackIds, {
+    int? priorityIndex,
+    String? sessionIdForBgRefresh,
+  }) async {
     if (trackIds.isEmpty) {
       _hasUnresolvedTracks = false;
       return const [];
     }
     final missing = <String>[];
     final seenMissing = <String>{};
+    if (priorityIndex != null &&
+        priorityIndex >= 0 &&
+        priorityIndex < trackIds.length) {
+      final curId = trackIds[priorityIndex];
+      if (!_trackCache.containsKey(curId) && seenMissing.add(curId)) {
+        missing.add(curId);
+      }
+      for (var delta = 1; delta <= 4; delta++) {
+        final nextIdx = priorityIndex + delta;
+        if (nextIdx < trackIds.length) {
+          final id = trackIds[nextIdx];
+          if (!_trackCache.containsKey(id) && seenMissing.add(id)) {
+            missing.add(id);
+          }
+        }
+      }
+    }
     for (final id in trackIds) {
       if (!_trackCache.containsKey(id) && seenMissing.add(id)) {
         missing.add(id);
@@ -2137,26 +2206,32 @@ class SharedSessionController {
 
     final guestCreds = _state.guestCredentials;
     final client = _getClient();
+    const batchSize = 6;
     if (missing.isNotEmpty && (guestCreds != null || client != null)) {
-      const batchSize = 6;
-      for (var i = 0; i < missing.length; i += batchSize) {
-        final end = min(i + batchSize, missing.length);
-        final batch = missing.sublist(i, end);
-        await Future.wait(
-          batch.map((id) async {
-            try {
-              final track = guestCreds != null
-                  ? await _guestClient.getGuestTrack(
-                      credentials: guestCreds,
-                      trackId: id,
-                    )
-                  : await client!.getSong(id);
-              _trackCache[id] = track;
-            } catch (_) {
-              // Keep placeholder fallback below.
-            }
-          }),
+      if (priorityIndex != null && missing.length > batchSize) {
+        // Fast-start: resolve the active track + immediate up-next tracks in a
+        // single batch so Join / Listen Here starts immediately, then resolve
+        // the rest of a long queue in the background.
+        final immediate = missing.sublist(0, batchSize);
+        final deferred = missing.sublist(batchSize);
+        await _fetchTrackBatch(immediate, guestCreds: guestCreds, client: client);
+        unawaited(
+          _resolveDeferredTracksInBackground(
+            deferred,
+            sessionId: sessionIdForBgRefresh,
+            guestCreds: guestCreds,
+            client: client,
+          ),
         );
+      } else {
+        for (var i = 0; i < missing.length; i += batchSize) {
+          final end = min(i + batchSize, missing.length);
+          await _fetchTrackBatch(
+            missing.sublist(i, end),
+            guestCreds: guestCreds,
+            client: client,
+          );
+        }
       }
     }
 
@@ -2173,6 +2248,59 @@ class SharedSessionController {
     ];
     _hasUnresolvedTracks = anyUnresolved;
     return out;
+  }
+
+  Future<void> _fetchTrackBatch(
+    List<String> batch, {
+    required GuestSessionCredentials? guestCreds,
+    required SubsonicClient? client,
+  }) async {
+    await Future.wait(
+      batch.map((id) async {
+        try {
+          final track = guestCreds != null
+              ? await _guestClient.getGuestTrack(
+                  credentials: guestCreds,
+                  trackId: id,
+                )
+              : await client!.getSong(id);
+          _trackCache[id] = track;
+        } catch (_) {
+          // Keep placeholder fallback below.
+        }
+      }),
+    );
+  }
+
+  Future<void> _resolveDeferredTracksInBackground(
+    List<String> deferred, {
+    required String? sessionId,
+    required GuestSessionCredentials? guestCreds,
+    required SubsonicClient? client,
+  }) async {
+    const batchSize = 6;
+    var resolvedAny = false;
+    for (var i = 0; i < deferred.length; i += batchSize) {
+      if (_disposed) return;
+      if (sessionId != null && _state.session?.id != sessionId) return;
+      final end = min(i + batchSize, deferred.length);
+      final batch = [
+        for (final id in deferred.sublist(i, end))
+          if (!_trackCache.containsKey(id)) id,
+      ];
+      if (batch.isEmpty) continue;
+      await _fetchTrackBatch(batch, guestCreds: guestCreds, client: client);
+      for (final id in batch) {
+        if (_trackCache.containsKey(id)) {
+          resolvedAny = true;
+        }
+      }
+    }
+    if (_disposed || !resolvedAny || sessionId == null) return;
+    final live = _state.session;
+    if (live != null && live.id == sessionId && _hasUnresolvedTracks) {
+      await _applyIncomingSession(live, force: true);
+    }
   }
 
   String _friendlyError(Object err) {

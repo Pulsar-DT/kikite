@@ -109,6 +109,7 @@ class _DelayedPlayingFakePlayer extends FakePlayerService {
   Future<void> openPlaylist(
     List<PlaybackTrackSource> newSources, {
     int initialIndex = 0,
+    Duration initialPosition = Duration.zero,
     bool play = true,
   }) async {
     // Keep playing=false during openPlaylist to simulate async engine state
@@ -116,6 +117,7 @@ class _DelayedPlayingFakePlayer extends FakePlayerService {
     await super.openPlaylist(
       newSources,
       initialIndex: initialIndex,
+      initialPosition: initialPosition,
       play: false,
     );
   }

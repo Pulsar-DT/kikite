@@ -170,6 +170,7 @@ class MediaKitPlayerService implements PlayerService {
   Duration _positionAnchor = Duration.zero;
   Duration? _lastEmittedPosition;
   bool _pendingSeek = false;
+  bool _hasOneShotMpvStart = false;
   int? _lastLoggedPlaylistIndex;
   String? _lastLoggedPlaylistUid;
   Future<void> Function(Duration position)? _onSeekBeforeOffset;
@@ -896,6 +897,9 @@ class MediaKitPlayerService implements PlayerService {
         } else if (trackChanged) {
           _lastLoggedPlaylistIndex = playlist.index;
           _lastLoggedPlaylistUid = uid;
+          if (_hasOneShotMpvStart) {
+            unawaited(_clearOneShotMpvStart());
+          }
           final prevPos = _lastEmittedPosition ?? _player.state.position;
           if (_activeStartOffset == Duration.zero &&
               prevPos >= const Duration(seconds: 2)) {
@@ -1008,6 +1012,9 @@ class MediaKitPlayerService implements PlayerService {
     );
     _subs.add(
       target.stream.duration.listen((dur) {
+        if (_hasOneShotMpvStart && dur > Duration.zero) {
+          unawaited(_clearOneShotMpvStart());
+        }
         if (_activeStartOffset == Duration.zero &&
             !_durationController.isClosed &&
             dur > Duration.zero) {
@@ -1184,7 +1191,10 @@ class MediaKitPlayerService implements PlayerService {
   bool get playing => _player.state.playing;
 
   @override
-  Duration get position => _player.state.position + _activeStartOffset;
+  Duration get position =>
+      (_playing && !_effectiveBuffering && _positionInterpClock.isRunning)
+          ? _currentInterpolatedPosition()
+          : _player.state.position + _activeStartOffset;
 
   @override
   Duration get duration =>
@@ -1209,10 +1219,17 @@ class MediaKitPlayerService implements PlayerService {
       _activeStartOffset == Duration.zero &&
       _player.state.duration > Duration.zero;
 
+  Future<void> _clearOneShotMpvStart() async {
+    if (!_hasOneShotMpvStart) return;
+    _hasOneShotMpvStart = false;
+    await _setPlayerProperty(_player, 'start', 'none');
+  }
+
   @override
   Future<void> openPlaylist(
     List<PlaybackTrackSource> sources, {
     int initialIndex = 0,
+    Duration initialPosition = Duration.zero,
     bool play = true,
   }) {
     ++_jumpGen;
@@ -1220,6 +1237,7 @@ class MediaKitPlayerService implements PlayerService {
       () => _openPlaylistUnlocked(
         sources,
         initialIndex: initialIndex,
+        initialPosition: initialPosition,
         play: play,
       ),
     );
@@ -1228,11 +1246,13 @@ class MediaKitPlayerService implements PlayerService {
   Future<void> _openPlaylistUnlocked(
     List<PlaybackTrackSource> sources, {
     int initialIndex = 0,
+    Duration initialPosition = Duration.zero,
     bool play = true,
   }) async {
     await _disposeCrossfadeStandbyUnlocked();
     _lastAudioFilterFallbackAt = null;
     if (sources.isEmpty) {
+      await _clearOneShotMpvStart();
       _stopPositionInterpTimer();
       _playing = false;
       _buffering = false;
@@ -1248,6 +1268,7 @@ class MediaKitPlayerService implements PlayerService {
       _sources.clear();
       _offsetByUid.clear();
       _activeStartOffset = Duration.zero;
+      await _clearOneShotMpvStart();
       await _player.stop();
       return;
     }
@@ -1258,7 +1279,17 @@ class MediaKitPlayerService implements PlayerService {
     _pendingSeek = true;
     _lastEmittedPosition = null;
     final safeIdx = initialIndex.clamp(0, sources.length - 1);
+    final safeInitialPos =
+        (sources[safeIdx].startOffset > Duration.zero ||
+            initialPosition.isNegative)
+        ? Duration.zero
+        : initialPosition;
+    final useNativeMpvStart =
+        safeInitialPos > Duration.zero &&
+        !kIsWeb &&
+        _player.platform is NativePlayer;
     if (sources[safeIdx].startOffset == Duration.zero &&
+        safeInitialPos == Duration.zero &&
         prevPos >= const Duration(seconds: 2)) {
       _awaitingTrackPosReset = true;
       _trackPosResetStartedAt = DateTime.now();
@@ -1297,6 +1328,15 @@ class MediaKitPlayerService implements PlayerService {
         await _prepareWebMediaElements(_player);
       }
       await _networkConfigFuture;
+      if (useNativeMpvStart) {
+        _hasOneShotMpvStart = true;
+        final startSeconds = (safeInitialPos.inMilliseconds / 1000.0)
+            .toStringAsFixed(3);
+        await _setPlayerProperty(_player, 'start', '+$startSeconds');
+        _anchorPosition(safeInitialPos, resetLastEmitted: true);
+      } else {
+        await _clearOneShotMpvStart();
+      }
       // Apply ReplayGain and volume BEFORE opening audio so loud tracks never
       // blare for the first fraction of a second on Desktop or Web.
       await _applyReplayGainAndVolume(index: safeIdx);
@@ -2105,6 +2145,7 @@ class MediaKitPlayerService implements PlayerService {
       }
       // Apply target track's ReplayGain BEFORE jumping so loud tracks never
       // briefly blare with the previous track's gain.
+      await _clearOneShotMpvStart();
       await _applyReplayGainAndVolume(index: index);
       await _player.jump(index);
       if (play == true && !_player.state.playing) {
@@ -2163,6 +2204,7 @@ class MediaKitPlayerService implements PlayerService {
       _sources.clear();
       _offsetByUid.clear();
       _activeStartOffset = Duration.zero;
+      await _clearOneShotMpvStart();
       await _player.stop();
     });
   }

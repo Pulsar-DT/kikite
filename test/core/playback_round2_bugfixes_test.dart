@@ -95,6 +95,7 @@ class _ThrowingRetryFakePlayer extends FakePlayerService {
   Future<void> openPlaylist(
     List<PlaybackTrackSource> newSources, {
     int initialIndex = 0,
+    Duration initialPosition = Duration.zero,
     bool play = true,
   }) async {
     if (throwOnOpen) {
@@ -105,6 +106,7 @@ class _ThrowingRetryFakePlayer extends FakePlayerService {
     await super.openPlaylist(
       newSources,
       initialIndex: initialIndex,
+      initialPosition: initialPosition,
       play: play,
     );
   }

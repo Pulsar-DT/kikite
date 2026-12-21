@@ -1757,6 +1757,7 @@ class MobileAudioPlayerService implements PlayerService {
   Future<void> openPlaylist(
     List<PlaybackTrackSource> sources, {
     int initialIndex = 0,
+    Duration initialPosition = Duration.zero,
     bool play = true,
   }) {
     ++_jumpGen;
@@ -1764,6 +1765,7 @@ class MobileAudioPlayerService implements PlayerService {
       () => _openPlaylistUnlocked(
         sources,
         initialIndex: initialIndex,
+        initialPosition: initialPosition,
         play: play,
       ),
     );
@@ -1772,6 +1774,7 @@ class MobileAudioPlayerService implements PlayerService {
   Future<void> _openPlaylistUnlocked(
     List<PlaybackTrackSource> sources, {
     int initialIndex = 0,
+    Duration initialPosition = Duration.zero,
     bool play = true,
   }) async {
     await _disposeCrossfadeStandbyUnlocked(bumpGen: true);
@@ -1825,6 +1828,10 @@ class MobileAudioPlayerService implements PlayerService {
       if (_dspConfig.pitchSemitones.abs() > 0.01 && (_isAndroid || _isIos)) {
         await _applyPitchToPlayer(_player, _dspConfig.pitchSemitones);
       }
+      final safeInitialPos =
+          (nextOffset > Duration.zero || initialPosition.isNegative)
+          ? Duration.zero
+          : initialPosition;
       if (_gaplessEnabled) {
         final audioSources = [
           for (var i = 0; i < sources.length; i++)
@@ -1834,7 +1841,7 @@ class MobileAudioPlayerService implements PlayerService {
             .setAudioSources(
               audioSources,
               initialIndex: safeIdx,
-              initialPosition: Duration.zero,
+              initialPosition: safeInitialPos,
               preload: false,
             )
             .timeout(const Duration(seconds: 20));
@@ -1847,7 +1854,7 @@ class MobileAudioPlayerService implements PlayerService {
             .setAudioSources(
               [singleSource],
               initialIndex: 0,
-              initialPosition: Duration.zero,
+              initialPosition: safeInitialPos,
               preload: false,
             )
             .timeout(const Duration(seconds: 20));

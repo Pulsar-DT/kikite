@@ -201,11 +201,12 @@ class _FakePlayerService
   Future<void> openPlaylist(
     List<PlaybackTrackSource> sources, {
     int initialIndex = 0,
+    Duration initialPosition = Duration.zero,
     bool play = true,
   }) async {
     await Future<void>.delayed(const Duration(milliseconds: 5));
     _index = initialIndex;
-    _position = Duration.zero;
+    _position = initialPosition.isNegative ? Duration.zero : initialPosition;
     _duration = const Duration(seconds: 240);
     _playing = play;
     _playingCtrl.add(_playing);

@@ -542,17 +542,27 @@ class PlaybackController {
     if (_disposed) return;
     final shouldLock = _shouldLockPlaybackSpeed;
     final targetSpeed = shouldLock ? 1.0 : _userPlaybackSpeed;
+    final needsPllReset = !shouldLock && (_pllAppliedSpeed - 1.0).abs() > 1e-4;
     final stateChanged =
         _state.isPlaybackSpeedLockedBySession != shouldLock ||
         (_state.playbackSpeed - targetSpeed).abs() >= 1e-6;
-    if (stateChanged) {
-      _emit(
-        _state.copyWith(
-          playbackSpeed: targetSpeed,
-          isPlaybackSpeedLockedBySession: shouldLock,
-        ),
-      );
+    if (stateChanged || needsPllReset) {
+      if (needsPllReset || !shouldLock) {
+        _syncDriftPllTimer?.cancel();
+        _syncDriftPllTimer = null;
+        _pllSmoothedDriftMs = null;
+        _pllAppliedSpeed = 1.0;
+      }
+      if (stateChanged) {
+        _emit(
+          _state.copyWith(
+            playbackSpeed: targetSpeed,
+            isPlaybackSpeedLockedBySession: shouldLock,
+          ),
+        );
+      }
       if (!_isCasting) {
+        _pllAppliedSpeed = shouldLock ? 1.0 : _pllAppliedSpeed;
         await _player.setPlaybackSpeed(targetSpeed);
       }
     }
@@ -645,6 +655,12 @@ class PlaybackController {
   String? _lastKnownServerDeviceVolumeSessionId;
   Timer? _remoteSessionPosTimer;
   Timer? _scheduledPlayTimer;
+  Timer? _autoAdvanceSessionFallbackTimer;
+  Timer? _syncDriftPllTimer;
+  double _pllAppliedSpeed = 1.0;
+  double? _pllSmoothedDriftMs;
+  DateTime? _lastPositionTickAt;
+  DateTime? _pllWarmupUntil;
   int _scheduledPlayRev = 0;
   int _latestAppliedSessionRev = -1;
   String? _latestAppliedSessionId;
@@ -662,6 +678,18 @@ class PlaybackController {
       (s.activeOutputDevices.length > 1 ||
           s.isFederated ||
           s.remoteDeviceCount > 0);
+
+  bool get _isInPlaceLoopMode =>
+      _state.queue.repeatMode == RepeatMode.one ||
+      (_state.queue.repeatMode == RepeatMode.all &&
+          _state.queue.items.length == 1);
+
+  bool get _shouldCoordinateMultiDeviceStart =>
+      _inSharedSession &&
+      !_applyingSharedSession &&
+      !_isRemoteSessionControlling &&
+      !_isCasting &&
+      _needsMultiDeviceSync(_sharedSession?.state.session);
 
   bool get _isCasting => _cast?.state.isConnected == true;
   bool get _isRemoteSessionControlling =>
@@ -1074,8 +1102,20 @@ class PlaybackController {
             final canApplyNow = useReanchor || _player.isStreamSeekable;
             if (canApplyNow) {
               _pendingResumePos = null;
+              final liveSession = _sharedSession?.state.session;
+              final liveTarget =
+                  (_inSharedSession &&
+                      liveSession != null &&
+                      liveSession.playing &&
+                      (_sharedSession?.state.isOutputActive ?? false))
+                  ? _freshSessionPosition(
+                      liveSession,
+                      _state.duration,
+                      _sharedSession!.currentEstimatedServerNowMs(),
+                    )
+                  : pending;
               final clamped =
-                  pending > _state.duration ? _state.duration : pending;
+                  liveTarget > _state.duration ? _state.duration : liveTarget;
               if (useReanchor) {
                 unawaited(_handleSeekBeforeOffset(clamped));
               } else {
@@ -1087,10 +1127,12 @@ class PlaybackController {
           _handleProgressTick(playing: true, position: _state.position);
           _ensurePeriodicQueueSync();
           _syncStallWatchdog();
+          _syncSharedSessionPll();
         } else {
           _stopCrossfadeRampTimer();
           _cancelPeriodicQueueSync();
           _cancelStallWatchdog();
+          _resetSharedSessionPll();
           if (_queueDirtyForServerSync) {
             unawaited(syncQueueToServer());
           }
@@ -1139,7 +1181,20 @@ class PlaybackController {
             final canApplyNow = useReanchor || _player.isStreamSeekable;
             if (canApplyNow) {
               _pendingResumePos = null;
-              final clamped = pending > effectiveDur ? effectiveDur : pending;
+              final liveSession = _sharedSession?.state.session;
+              final liveTarget =
+                  (_inSharedSession &&
+                      liveSession != null &&
+                      liveSession.playing &&
+                      (_sharedSession?.state.isOutputActive ?? false))
+                  ? _freshSessionPosition(
+                      liveSession,
+                      effectiveDur,
+                      _sharedSession!.currentEstimatedServerNowMs(),
+                    )
+                  : pending;
+              final clamped =
+                  liveTarget > effectiveDur ? effectiveDur : liveTarget;
               _emit(_state.copyWith(duration: effectiveDur, position: clamped));
               unawaited(() async {
                 try {
@@ -1238,6 +1293,7 @@ class PlaybackController {
         }
         final prevPos = _lastObservedPosition;
         _lastObservedPosition = pos;
+        _lastPositionTickAt = DateTime.now();
         if (pos != _stallLastPos) {
           _stallLastPos = pos;
           if (_stallWatchdogTimer != null) {
@@ -1245,35 +1301,26 @@ class PlaybackController {
             _syncStallWatchdog();
           }
         }
-        if (_state.queue.repeatMode == RepeatMode.one &&
+        if (_isInPlaceLoopMode &&
             _activeStartOffset > Duration.zero &&
             _state.playing &&
             _state.duration > _activeStartOffset + const Duration(seconds: 10) &&
             prevPos >= _state.duration - const Duration(seconds: 3) &&
             pos >= _activeStartOffset &&
             pos < _activeStartOffset + const Duration(seconds: 2)) {
+          _onInPlaceTrackLooped();
           unawaited(_handleSeekBeforeOffset(Duration.zero));
           return;
         }
-        if (_state.queue.repeatMode == RepeatMode.one &&
+        if (_isInPlaceLoopMode &&
             _state.playing &&
-            _state.duration > const Duration(seconds: 4) &&
+            _state.duration > const Duration(seconds: 2) &&
             _pendingSeekTarget == null &&
             !_directSeekInFlight &&
-            prevPos >= _state.duration - const Duration(seconds: 3) &&
+            prevPos >= _state.duration - const Duration(seconds: 4) &&
+            prevPos > pos + const Duration(seconds: 1) &&
             pos < const Duration(seconds: 2)) {
-          final now = DateTime.now();
-          final debounced = _lastRepeatOneWrapAt != null &&
-              now.difference(_lastRepeatOneWrapAt!) <
-                  const Duration(seconds: 2);
-          if (!debounced && _state.currentTrack != null) {
-            _lastRepeatOneWrapAt = now;
-            _applyCrossfadeMultiplier(_crossfadeEngine.onTrackAutoAdvanced());
-            _scrobbleTracker.startTrack(
-              _state.currentTrack!.id,
-              _trackDuration(_state.currentTrack!),
-            );
-          }
+          _onInPlaceTrackLooped();
         }
         _emit(_state.copyWith(position: pos));
         _maybeTriggerAbLoop(pos);
@@ -1329,20 +1376,9 @@ class PlaybackController {
           _applyCrossfadeMultiplier(0.0);
         }
         if (completed &&
-            _state.queue.repeatMode == RepeatMode.one &&
+            _isInPlaceLoopMode &&
             _state.currentTrack != null) {
-          final now = DateTime.now();
-          final debounced = _lastRepeatOneWrapAt != null &&
-              now.difference(_lastRepeatOneWrapAt!) <
-                  const Duration(seconds: 2);
-          if (!debounced) {
-            _lastRepeatOneWrapAt = now;
-            _applyCrossfadeMultiplier(_crossfadeEngine.onTrackAutoAdvanced());
-            _scrobbleTracker.startTrack(
-              _state.currentTrack!.id,
-              _trackDuration(_state.currentTrack!),
-            );
-          }
+          _onInPlaceTrackLooped();
           if (_activeStartOffset > Duration.zero && !_isCasting) {
             unawaited(_handleSeekBeforeOffset(Duration.zero));
           }
@@ -2075,9 +2111,10 @@ class PlaybackController {
         _lastLocalSessionPlayingAt = DateTime.now();
         _lastSentSessionPlaying = true;
       }
+      final coordinateStart = _shouldCoordinateMultiDeviceStart;
       if (!_localPlayerHasQueue && _state.queue.items.isNotEmpty) {
         await _ensureLocalPlayerLoadedFromState(
-          play: true,
+          play: !coordinateStart,
           overridePosition: restartFromBeginning ? Duration.zero : null,
         );
       } else {
@@ -2091,13 +2128,29 @@ class PlaybackController {
             await _player.seek(Duration.zero);
           }
         }
-        await _player.play();
+        if (!coordinateStart) {
+          await _player.play();
+        }
       }
       if (_inSharedSession && !_applyingSharedSession) {
         if (restartFromBeginning) {
-          unawaited(_sharedSession!.sendCommand('seek', positionMs: 0));
+          await _sharedSession!.sendCommand(
+            'seek',
+            positionMs: 0,
+            applyResponse: false,
+          );
         }
-        unawaited(_sharedSession!.sendCommand('play'));
+        if (coordinateStart) {
+          final updated = await _sharedSession!.sendCommand(
+            'play',
+            applyResponse: true,
+          );
+          if (updated == null && !_disposed && !_player.playing) {
+            await _player.play();
+          }
+        } else {
+          unawaited(_sharedSession!.sendCommand('play'));
+        }
       } else if (!_applyingSharedSession) {
         _syncLocalPlayStartToSession(
           _state.queue,
@@ -2251,16 +2304,29 @@ class PlaybackController {
       return;
     }
     if (res.trackChanged) {
+      final wasPlaying = _state.playing;
+      final coordinateStart = _shouldCoordinateMultiDeviceStart && wasPlaying;
       await _jumpQueueState(
         res.state,
         clearError: clearError,
         sendCastJump: false,
+        playOverride: coordinateStart ? false : null,
       );
       if (_isCasting) {
         await _cast!.next();
       }
       if (_inSharedSession && !_applyingSharedSession) {
-        unawaited(_sharedSession!.sendCommand('next'));
+        if (coordinateStart) {
+          final updated = await _sharedSession!.sendCommand(
+            'next',
+            applyResponse: true,
+          );
+          if (updated == null && !_disposed && wasPlaying && !_player.playing) {
+            await _player.play();
+          }
+        } else {
+          unawaited(_sharedSession!.sendCommand('next'));
+        }
       }
     }
   }
@@ -2277,12 +2343,28 @@ class PlaybackController {
       return;
     }
     if (res.trackChanged) {
-      await _jumpQueueState(res.state, sendCastJump: false);
+      final wasPlaying = _state.playing;
+      final coordinateStart = _shouldCoordinateMultiDeviceStart && wasPlaying;
+      await _jumpQueueState(
+        res.state,
+        sendCastJump: false,
+        playOverride: coordinateStart ? false : null,
+      );
       if (_isCasting) {
         await _cast!.previous();
       }
       if (_inSharedSession && !_applyingSharedSession) {
-        unawaited(_sharedSession!.sendCommand('previous'));
+        if (coordinateStart) {
+          final updated = await _sharedSession!.sendCommand(
+            'previous',
+            applyResponse: true,
+          );
+          if (updated == null && !_disposed && wasPlaying && !_player.playing) {
+            await _player.play();
+          }
+        } else {
+          unawaited(_sharedSession!.sendCommand('previous'));
+        }
       }
     }
   }
@@ -2315,12 +2397,31 @@ class PlaybackController {
       return;
     }
     if (res.trackChanged) {
-      await _jumpQueueState(res.state);
+      final wasPlaying = _state.playing;
+      final coordinateStart = _shouldCoordinateMultiDeviceStart && wasPlaying;
+      await _jumpQueueState(
+        res.state,
+        playOverride: coordinateStart ? false : null,
+      );
       if (!_applyingSharedSession) {
         if (_inSharedSession) {
-          unawaited(
-            _sharedSession!.sendCommand('jump', index: res.state.currentIndex),
-          );
+          if (coordinateStart) {
+            final updated = await _sharedSession!.sendCommand(
+              'jump',
+              index: res.state.currentIndex,
+              applyResponse: true,
+            );
+            if (updated == null && !_disposed && wasPlaying && !_player.playing) {
+              await _player.play();
+            }
+          } else {
+            unawaited(
+              _sharedSession!.sendCommand(
+                'jump',
+                index: res.state.currentIndex,
+              ),
+            );
+          }
         } else {
           _syncLocalPlayStartToSession(
             res.state,
@@ -3345,6 +3446,7 @@ class PlaybackController {
     QueueState nextQueue, {
     bool clearError = true,
     bool sendCastJump = true,
+    bool? playOverride,
   }) async {
     if (_pendingHydration != null) {
       await _awaitPendingHydration();
@@ -3471,7 +3573,7 @@ class PlaybackController {
     }
     await _syncReplayGain(nextQueue);
     await _runSuppressedIndexSync(
-      () => _player.jumpToIndex(nextQueue.currentIndex),
+      () => _player.jumpToIndex(nextQueue.currentIndex, play: playOverride),
     );
     if (prevUid != null && prevUid != item?.uid) {
       unawaited(
@@ -3524,9 +3626,27 @@ class PlaybackController {
     }
     final activeUid = _state.queue.currentItem?.uid;
     if (event.uid != null && event.uid == activeUid) {
+      if (_isInPlaceLoopMode &&
+          _state.playing &&
+          _state.duration > const Duration(seconds: 2) &&
+          _lastObservedPosition >=
+              _state.duration - const Duration(seconds: 4)) {
+        _lastObservedPosition = Duration.zero;
+        _onInPlaceTrackLooped();
+      }
       return;
     }
-    if (nativeIndex == _state.queue.currentIndex) return;
+    if (nativeIndex == _state.queue.currentIndex) {
+      if (_isInPlaceLoopMode &&
+          _state.playing &&
+          _state.duration > const Duration(seconds: 2) &&
+          _lastObservedPosition >=
+              _state.duration - const Duration(seconds: 4)) {
+        _lastObservedPosition = Duration.zero;
+        _onInPlaceTrackLooped();
+      }
+      return;
+    }
     if (event.uid != null && _state.queue.items[nativeIndex].uid != event.uid) {
       final resolvedIdx = _state.queue.items.indexWhere(
         (i) => i.uid == event.uid,
@@ -3588,11 +3708,10 @@ class PlaybackController {
       ),
     );
     _markQueueDirtyAndScheduleSync();
-    if (_inSharedSession &&
-        !_applyingSharedSession &&
-        !_isRemoteSessionControlling) {
-      unawaited(_sharedSession!.sendCommand('jump', index: nextIndex));
-    }
+    _reportSessionAutoLoopOrAdvance(
+      isSameTrackLoop: false,
+      targetIndex: nextIndex,
+    );
     unawaited(_syncReplayGain(nextQueue));
     if (prevUid != null && prevUid != item?.uid) {
       unawaited(
@@ -6050,11 +6169,10 @@ class PlaybackController {
       );
       _handleProgressTick(playing: _state.playing, position: swappedPos);
       _markQueueDirtyAndScheduleSync();
-      if (_inSharedSession &&
-          !_applyingSharedSession &&
-          !_isRemoteSessionControlling) {
-        unawaited(_sharedSession!.sendCommand('jump', index: target.index));
-      }
+      _reportSessionAutoLoopOrAdvance(
+        isSameTrackLoop: prevUid != null && prevUid == item?.uid,
+        targetIndex: target.index,
+      );
       unawaited(_syncReplayGain(nextQueue));
       if (prevUid != null && prevUid != item?.uid) {
         unawaited(_cleanOffsetSourceForUid(prevUid, excludeIndex: target.index));
@@ -6455,12 +6573,301 @@ class PlaybackController {
         if (sess == null || sess.state.session?.playing != true) return;
         final live = sess.state.livePosition();
         final dur = _state.duration;
-        final clamped = dur > Duration.zero && live > dur ? dur : live;
+        final Duration clamped;
+        if (dur > Duration.zero && live > dur) {
+          clamped = _isInPlaceLoopMode
+              ? Duration(milliseconds: live.inMilliseconds % dur.inMilliseconds)
+              : dur;
+        } else {
+          clamped = live;
+        }
         if ((clamped - _state.position).abs() >= const Duration(milliseconds: 200)) {
           _emit(_state.copyWith(position: clamped));
         }
       },
     );
+  }
+
+  void _cancelAutoAdvanceSessionFallback() {
+    _autoAdvanceSessionFallbackTimer?.cancel();
+    _autoAdvanceSessionFallbackTimer = null;
+  }
+
+  void _onInPlaceTrackLooped() {
+    final track = _state.currentTrack;
+    if (track == null) return;
+    final now = DateTime.now();
+    final debounced = _lastRepeatOneWrapAt != null &&
+        now.difference(_lastRepeatOneWrapAt!) < const Duration(seconds: 2);
+    if (debounced) return;
+    _lastRepeatOneWrapAt = now;
+    _pllWarmupUntil = now.add(const Duration(milliseconds: 800));
+    _pllSmoothedDriftMs = null;
+    _applyCrossfadeMultiplier(_crossfadeEngine.onTrackAutoAdvanced());
+    _scrobbleTracker.startTrack(track.id, _trackDuration(track));
+    _logger?.info(
+      '[player] In-place track loop (${_formatTrackMeta(track, isCast: _isCasting)}, '
+      'repeat=${_state.queue.repeatMode.name})',
+    );
+    _reportSessionAutoLoopOrAdvance(
+      isSameTrackLoop: true,
+      targetIndex: _state.queue.currentIndex,
+    );
+  }
+
+  bool _sessionAlreadyReflectsTransition(
+    SharedSession session, {
+    required bool isSameTrackLoop,
+    required int targetIndex,
+  }) {
+    final serverNow = _sharedSession!.currentEstimatedServerNowMs();
+    final liveMs = session.livePositionMs(serverNow);
+    if (isSameTrackLoop) {
+      return session.currentIndex == targetIndex &&
+          session.positionMs < 4000 &&
+          liveMs < 4000 &&
+          (serverNow - session.positionUpdatedAtMs).abs() < 4000;
+    }
+    return session.currentIndex == targetIndex && liveMs < 4000;
+  }
+
+  bool _isAutoAdvanceSessionLeader(SharedSession session) {
+    final myId = _sharedSession?.state.deviceId ?? '';
+    if (myId.isEmpty) return true;
+    // In a federated session hosted remotely, let the remote host lead and
+    // fall back only if the remote host does not report the transition.
+    if (session.isFederated && session.remoteDeviceCount > 0) {
+      return false;
+    }
+    final activeOutputs = session.activeOutputDevices;
+    if (activeOutputs.length <= 1) return true;
+    final ownerActive = [
+      for (final d in activeOutputs)
+        if (session.ownerUsername.isNotEmpty &&
+            d.username == session.ownerUsername &&
+            !d.isGuest)
+          d,
+    ];
+    final candidates = ownerActive.isNotEmpty ? ownerActive : activeOutputs;
+    var leaderId = candidates.first.deviceId;
+    for (final d in candidates.skip(1)) {
+      if (d.deviceId.compareTo(leaderId) < 0) {
+        leaderId = d.deviceId;
+      }
+    }
+    return leaderId == myId;
+  }
+
+  void _reportSessionAutoLoopOrAdvance({
+    required bool isSameTrackLoop,
+    required int targetIndex,
+  }) {
+    if (!_inSharedSession ||
+        _applyingSharedSession ||
+        _isRemoteSessionControlling ||
+        !_canControlSharedPlayback) {
+      return;
+    }
+    final sessCtrl = _sharedSession;
+    final session = sessCtrl?.state.session;
+    if (sessCtrl == null || session == null) return;
+    _cancelAutoAdvanceSessionFallback();
+    if (_sessionAlreadyReflectsTransition(
+      session,
+      isSameTrackLoop: isSameTrackLoop,
+      targetIndex: targetIndex,
+    )) {
+      return;
+    }
+
+    void dispatch() {
+      if (_disposed ||
+          !_inSharedSession ||
+          _applyingSharedSession ||
+          _isRemoteSessionControlling ||
+          !_canControlSharedPlayback) {
+        return;
+      }
+      final liveSession = sessCtrl.state.session;
+      if (liveSession == null || liveSession.id != session.id) return;
+      if (_sessionAlreadyReflectsTransition(
+        liveSession,
+        isSameTrackLoop: isSameTrackLoop,
+        targetIndex: targetIndex,
+      )) {
+        return;
+      }
+      if (isSameTrackLoop) {
+        unawaited(sessCtrl.sendCommand('seek', positionMs: 0));
+      } else {
+        unawaited(sessCtrl.sendCommand('jump', index: targetIndex));
+      }
+    }
+
+    if (_isAutoAdvanceSessionLeader(session)) {
+      dispatch();
+    } else {
+      // Secondary active output device: give the elected leader a short window
+      // to report the transition/loop so devices never race or double-jump.
+      final sessionId = session.id;
+      final trackId = _state.currentTrack?.id;
+      _autoAdvanceSessionFallbackTimer = Timer(
+        const Duration(milliseconds: 1200),
+        () {
+          _autoAdvanceSessionFallbackTimer = null;
+          if (_disposed ||
+              _sharedSession?.state.session?.id != sessionId ||
+              _state.currentTrack?.id != trackId ||
+              !_state.playing) {
+            return;
+          }
+          dispatch();
+        },
+      );
+    }
+  }
+
+  /// Pure PLL playback-rate calculation for interruption-free multi-device
+  /// audio synchronization. Positive [smoothedDriftMs] means the local player
+  /// is behind the session clock (speed up slightly); negative means ahead.
+  @visibleForTesting
+  static double computePllPlaybackRate({
+    required double smoothedDriftMs,
+    required double currentRate,
+  }) {
+    final absDrift = smoothedDriftMs.abs();
+    final isCurrentlyTrimming = (currentRate - 1.0).abs() >= 0.004;
+    if (!isCurrentlyTrimming && absDrift <= 35.0) {
+      return 1.0;
+    }
+    if (isCurrentlyTrimming && absDrift <= 15.0) {
+      return 1.0;
+    }
+    // If sign flipped while trimming, snap cleanly to 1.0 to avoid overshoot.
+    if (isCurrentlyTrimming &&
+        ((currentRate > 1.0 && smoothedDriftMs < 0) ||
+            (currentRate < 1.0 && smoothedDriftMs > 0))) {
+      return 1.0;
+    }
+    final delta = (absDrift / 8000.0).clamp(0.010, 0.050);
+    final rawTarget = smoothedDriftMs > 0 ? (1.0 + delta) : (1.0 - delta);
+    // Quantize to 0.005 steps so we avoid noisy micro-updates to native engines.
+    return (rawTarget * 200.0).round() / 200.0;
+  }
+
+  void _resetSharedSessionPll({bool restorePlayerRate = true}) {
+    _syncDriftPllTimer?.cancel();
+    _syncDriftPllTimer = null;
+    _pllSmoothedDriftMs = null;
+    if ((_pllAppliedSpeed - 1.0).abs() > 1e-4) {
+      _pllAppliedSpeed = 1.0;
+      if (restorePlayerRate && !_disposed && !_isCasting) {
+        final target = _shouldLockPlaybackSpeed ? 1.0 : _userPlaybackSpeed;
+        unawaited(_player.setPlaybackSpeed(target));
+      }
+    }
+  }
+
+  void _syncSharedSessionPll() {
+    final session = _sharedSession?.state.session;
+    final active =
+        !_disposed &&
+        _inSharedSession &&
+        !_isRemoteSessionControlling &&
+        !_isCasting &&
+        _needsMultiDeviceSync(session) &&
+        session!.playing &&
+        _state.playing &&
+        !_state.buffering &&
+        _scheduledPlayTimer == null;
+    if (!active) {
+      _resetSharedSessionPll();
+      return;
+    }
+    _syncDriftPllTimer ??= Timer.periodic(
+      const Duration(milliseconds: 500),
+      (_) => _onSharedSessionPllTick(),
+    );
+  }
+
+  void _onSharedSessionPllTick() {
+    if (_disposed ||
+        !_inSharedSession ||
+        _applyingSharedSession ||
+        _isRemoteSessionControlling ||
+        _isCasting ||
+        _scheduledPlayTimer != null) {
+      _resetSharedSessionPll();
+      return;
+    }
+    final sessCtrl = _sharedSession;
+    final session = sessCtrl?.state.session;
+    if (sessCtrl == null ||
+        session == null ||
+        !_needsMultiDeviceSync(session) ||
+        !session.playing ||
+        !_state.playing ||
+        !_player.playing ||
+        _state.buffering) {
+      _resetSharedSessionPll();
+      return;
+    }
+    if (session.currentTrackId != _state.currentTrack?.id) {
+      _resetSharedSessionPll();
+      return;
+    }
+    final now = DateTime.now();
+    // Require fresh live position ticks so paused/mocked players never drift-nudge.
+    final lastTick = _lastPositionTickAt;
+    if (lastTick == null ||
+        now.difference(lastTick) > const Duration(milliseconds: 1500)) {
+      return;
+    }
+    final warmupUntil = _pllWarmupUntil;
+    if (warmupUntil != null && now.isBefore(warmupUntil)) {
+      return;
+    }
+    final durMs = _state.duration.inMilliseconds;
+    if (durMs <= 5000) return;
+
+    final serverNow = sessCtrl.currentEstimatedServerNowMs();
+    if (session.startAtMs > 0 && serverNow < session.startAtMs) {
+      return;
+    }
+    final expectedMs = session.livePositionMs(serverNow);
+    final localMs = _player.position.inMilliseconds;
+    // Stay hands-off near track end so gapless auto-advance / loops run cleanly.
+    if (expectedMs < 0 ||
+        expectedMs >= durMs - 2500 ||
+        localMs >= durMs - 2500) {
+      if ((_pllAppliedSpeed - 1.0).abs() > 1e-4) {
+        _pllSmoothedDriftMs = null;
+        _pllAppliedSpeed = 1.0;
+        unawaited(_player.setPlaybackSpeed(1.0));
+      }
+      return;
+    }
+
+    final rawDriftMs = (expectedMs - localMs).toDouble();
+    // Ignore extreme un-reconciled jumps (> 10s) so PLL never runs wild if a
+    // session snapshot is momentarily stale across a track switch.
+    if (rawDriftMs.abs() > 10000) {
+      return;
+    }
+    final prevSmoothed = _pllSmoothedDriftMs;
+    final smoothed = prevSmoothed == null
+        ? rawDriftMs
+        : prevSmoothed * 0.45 + rawDriftMs * 0.55;
+    _pllSmoothedDriftMs = smoothed;
+
+    final nextRate = computePllPlaybackRate(
+      smoothedDriftMs: smoothed,
+      currentRate: _pllAppliedSpeed,
+    );
+    if ((nextRate - _pllAppliedSpeed).abs() >= 0.004) {
+      _pllAppliedSpeed = nextRate;
+      unawaited(_player.setPlaybackSpeed(nextRate));
+    }
   }
 
   void _cancelScheduledPlay() {
@@ -6471,6 +6878,8 @@ class PlaybackController {
 
   void _cancelSharedSessionDriftTimers() {
     _cancelScheduledPlay();
+    _cancelAutoAdvanceSessionFallback();
+    _resetSharedSessionPll();
   }
 
   Duration _clampToDuration(Duration raw, Duration trackDuration) {
@@ -6546,6 +6955,9 @@ class PlaybackController {
           _latestAppliedSessionRev > session.revision) {
         return;
       }
+      _pllWarmupUntil = DateTime.now().add(const Duration(milliseconds: 600));
+      _pllSmoothedDriftMs = null;
+      _syncSharedSessionPll();
       if (kIsWeb && (_sharedSession?.state.shouldShowStatusStrip == true)) {
         _preloadNextWebTrack();
       }
@@ -6574,6 +6986,9 @@ class PlaybackController {
       _emit(_state.copyWith(position: projected));
     }
     await _player.play();
+    _pllWarmupUntil = DateTime.now().add(const Duration(milliseconds: 600));
+    _pllSmoothedDriftMs = null;
+    _syncSharedSessionPll();
     if (kIsWeb && (_sharedSession?.state.shouldShowStatusStrip == true)) {
       _preloadNextWebTrack();
     }
@@ -6591,6 +7006,7 @@ class PlaybackController {
   }) async {
     if (_disposed) return;
     _cancelScheduledPlay();
+    _cancelAutoAdvanceSessionFallback();
     _latestAppliedSessionId = session.id;
     _latestAppliedSessionRev = session.revision;
     final sessState = _sharedSession?.state;
@@ -6651,8 +7067,22 @@ class PlaybackController {
                     repeatMode: repeatMode,
                   );
         final curTrack = nextQueue.currentTrack;
+        if (curTrack != null && _needsReplayGainFetch(curTrack)) {
+          // Pre-fetch ReplayGain while remote-controlling so clicking
+          // "Listen on this device" starts immediately with 0ms ReplayGain wait.
+          unawaited(_ensureTrackReplayGain(curTrack).catchError((Object _) => curTrack));
+        }
         final dur = curTrack == null ? Duration.zero : _trackDuration(curTrack);
-        final clampedPos = dur > Duration.zero && rawPos > dur ? dur : rawPos;
+        final nextIsInPlaceLoop =
+            repeatMode == RepeatMode.one ||
+            (repeatMode == RepeatMode.all && nextQueue.items.length == 1);
+        final clampedPos = dur > Duration.zero && rawPos > dur
+            ? (nextIsInPlaceLoop
+                  ? Duration(
+                      milliseconds: rawPos.inMilliseconds % dur.inMilliseconds,
+                    )
+                  : dur)
+            : rawPos;
         _emit(
           _state.copyWith(
             queue: nextQueue,
@@ -6919,11 +7349,66 @@ class PlaybackController {
             ),
           );
           await _applyEngineSettings();
+          final openInitialPos = isAlignedTranscode
+              ? Duration.zero
+              : (isScheduledStart
+                    ? _clampToDuration(
+                        Duration(milliseconds: session.positionMs),
+                        dur,
+                      )
+                    : _freshSessionPosition(
+                        session,
+                        dur,
+                        estimatedServerNowMs,
+                      ));
+          final useFastSessionStart =
+              !isScheduledStart &&
+              session.playing &&
+              built.sources.length > 4 &&
+              activeSource != null;
+          if (useFastSessionStart) {
+            final myMutationSeq = ++_queueMutationSeq;
+            await _syncReplayGain(nextQueue);
+            await _runSuppressedIndexSync(() async {
+              await _player.openPlaylist(
+                [activeSource],
+                initialIndex: 0,
+                initialPosition: openInitialPos,
+                play: true,
+              );
+              _recordSingleOffsetSource(activeSource);
+              _localPlayerHasQueue = true;
+              await _player.setRepeatMode(repeatMode);
+              if (!isAlignedTranscode &&
+                  openInitialPos > Duration.zero &&
+                  _player.isStreamSeekable &&
+                  (_player.position - openInitialPos).abs() >
+                      const Duration(milliseconds: 250)) {
+                await _player.seek(openInitialPos);
+              }
+            });
+            _pllWarmupUntil =
+                DateTime.now().add(const Duration(milliseconds: 800));
+            _pllSmoothedDriftMs = null;
+            _syncSharedSessionPll();
+            _startBackgroundQueueHydration(
+              queue: nextQueue,
+              targetIndex: nextQueue.currentIndex,
+              mutationSeq: myMutationSeq,
+            );
+            if (kIsWeb &&
+                (_sharedSession?.state.shouldShowStatusStrip == true)) {
+              _preloadNextWebTrack();
+            }
+            return;
+          }
+          await _syncReplayGain(nextQueue);
           await _runSuppressedIndexSync(() async {
             await _player.openPlaylist(
               built.sources,
               initialIndex: nextQueue.currentIndex,
-              play: false,
+              initialPosition: openInitialPos,
+              play: !isScheduledStart && session.playing,
             );
             _recordPlaylistOffsetSources(built.sources);
             _localPlayerHasQueue = true;
@@ -6948,20 +7433,22 @@ class PlaybackController {
                   dur,
                   estimatedServerNowMs,
                 );
-                if (freshPos > Duration.zero) {
+                if (freshPos > Duration.zero &&
+                    (_player.position - freshPos).abs() >
+                        const Duration(milliseconds: 250)) {
                   await _player.seek(freshPos);
                 }
               }
-              if (session.playing) {
-                await _player.play();
-              }
             }
           });
-          await _syncReplayGain(nextQueue);
           if (isScheduledStart) {
             await _finishScheduledStart(session, dur, estimatedServerNowMs);
             return;
           }
+          _pllWarmupUntil =
+              DateTime.now().add(const Duration(milliseconds: 800));
+          _pllSmoothedDriftMs = null;
+          _syncSharedSessionPll();
           if (kIsWeb &&
               session.playing &&
               (_sharedSession?.state.shouldShowStatusStrip == true)) {
@@ -6975,7 +7462,8 @@ class PlaybackController {
       var nextQueue = _state.queue;
       if (nextQueue.shuffled != session.shuffle ||
           nextQueue.repeatMode != repeatMode) {
-        if (nextQueue.repeatMode != repeatMode) {
+        final repeatChanged = nextQueue.repeatMode != repeatMode;
+        if (repeatChanged) {
           await _player.setRepeatMode(repeatMode);
         }
         nextQueue = nextQueue.copyWith(
@@ -6983,6 +7471,9 @@ class PlaybackController {
           repeatMode: repeatMode,
         );
         _emit(_state.copyWith(queue: nextQueue));
+        if (repeatChanged) {
+          _syncDualDeckAfterQueueMutation();
+        }
       }
 
       final trackChanged =
@@ -7173,18 +7664,34 @@ class PlaybackController {
           _player.playing &&
           (isExplicitSeek || isInitialJoin)) {
         // Only reposition an actively playing client on the same track when
-        // a user explicitly moved the playhead or on initial session join.
+        // a user explicitly moved the playhead, on same-track loop restart,
+        // or on initial session join.
         final driftMs =
             (_player.position.inMilliseconds - clampedPos.inMilliseconds).abs();
         if (usesTranscodeOffset) {
           if (driftMs >= 1000) {
+            if (_isInPlaceLoopMode && clampedPos < const Duration(seconds: 2)) {
+              _lastRepeatOneWrapAt = DateTime.now();
+            }
+            _lastObservedPosition = clampedPos;
+            _pllWarmupUntil =
+                DateTime.now().add(const Duration(milliseconds: 600));
+            _pllSmoothedDriftMs = null;
             await _handleSeekBeforeOffset(clampedPos);
           }
         } else if (driftMs > 120) {
+          if (_isInPlaceLoopMode && clampedPos < const Duration(seconds: 2)) {
+            _lastRepeatOneWrapAt = DateTime.now();
+          }
+          _lastObservedPosition = clampedPos;
+          _pllWarmupUntil =
+              DateTime.now().add(const Duration(milliseconds: 600));
+          _pllSmoothedDriftMs = null;
           await _player.seek(clampedPos);
           _emit(_state.copyWith(position: clampedPos));
         }
       }
+      _syncSharedSessionPll();
       if (kIsWeb &&
           session.playing &&
           (_sharedSession?.state.shouldShowStatusStrip == true)) {

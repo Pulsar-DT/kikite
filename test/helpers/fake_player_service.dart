@@ -31,6 +31,8 @@ class FakePlayerService with NoOpDualDeckCrossfadeMixin implements PlayerService
 
   final List<PlaybackTrackSource> sources = [];
   final List<String> opsLog = [];
+  final List<Duration> openInitialPositions = [];
+  final List<Duration> seekHistory = [];
 
   int openPlaylistCount = 0;
   int seekCount = 0;
@@ -128,9 +130,11 @@ class FakePlayerService with NoOpDualDeckCrossfadeMixin implements PlayerService
   Future<void> openPlaylist(
     List<PlaybackTrackSource> newSources, {
     int initialIndex = 0,
+    Duration initialPosition = Duration.zero,
     bool play = true,
   }) async {
     openPlaylistCount += 1;
+    openInitialPositions.add(initialPosition);
     opsLog.add('openPlaylist(${newSources.length}, idx=$initialIndex)');
     sources
       ..clear()
@@ -138,7 +142,9 @@ class FakePlayerService with NoOpDualDeckCrossfadeMixin implements PlayerService
     _index = sources.isEmpty ? -1 : initialIndex.clamp(0, sources.length - 1);
     _activeStartOffset =
         _index >= 0 ? sources[_index].startOffset : Duration.zero;
-    _position = _activeStartOffset;
+    _position = _activeStartOffset > Duration.zero
+        ? _activeStartOffset
+        : (initialPosition.isNegative ? Duration.zero : initialPosition);
     if (_index >= 0) {
       _duration = Duration(seconds: sources[_index].track.duration);
       _durationCtrl.add(_duration);
@@ -350,6 +356,7 @@ class FakePlayerService with NoOpDualDeckCrossfadeMixin implements PlayerService
   @override
   Future<void> seek(Duration position) async {
     seekCount += 1;
+    seekHistory.add(position);
     if ((_activeStartOffset > Duration.zero || !isStreamSeekable) &&
         _onSeekBeforeOffset != null) {
       await _onSeekBeforeOffset!(position);

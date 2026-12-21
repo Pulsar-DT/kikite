@@ -164,10 +164,11 @@ abstract class PlayerService {
   /// restoring the active deck's crossfade multiplier to [crossfadeMultiplier].
   Future<void> cancelCrossfadeDeck({double crossfadeMultiplier = 1.0}) async {}
 
-  /// Opens a full playlist at [initialIndex].
+  /// Opens a full playlist at [initialIndex], optionally starting at [initialPosition].
   Future<void> openPlaylist(
     List<PlaybackTrackSource> sources, {
     int initialIndex = 0,
+    Duration initialPosition = Duration.zero,
     bool play = true,
   });
 

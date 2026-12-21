@@ -114,13 +114,14 @@ class _FakePlayerService
   Future<void> openPlaylist(
     List<PlaybackTrackSource> nextSources, {
     int initialIndex = 0,
+    Duration initialPosition = Duration.zero,
     bool play = true,
   }) async {
     sources
       ..clear()
       ..addAll(nextSources);
     _currentIndex = nextSources.isEmpty ? -1 : initialIndex;
-    _position = Duration.zero;
+    _position = initialPosition.isNegative ? Duration.zero : initialPosition;
     if (_currentIndex >= 0 && _currentIndex < sources.length) {
       _duration = Duration(seconds: sources[_currentIndex].track.duration);
     }
