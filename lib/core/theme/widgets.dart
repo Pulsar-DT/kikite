@@ -45,11 +45,13 @@ class CoverArtView extends ConsumerWidget {
     final dlCoverPath = ref.watch(
       downloadsProvider.select((d) => d.localCoverPathFor(coverIdOrUrl)),
     );
-    final localLibraryCoverPath = ref.watch(
-      localLibraryIndexProvider.select(
-        (idx) => idx.localCoverPathFor(coverIdOrUrl),
-      ),
-    );
+    final localLibraryCoverPath = (srv?.isLocal ?? false)
+        ? ref.watch(
+            localLibraryIndexProvider.select(
+              (idx) => idx.localCoverPathFor(coverIdOrUrl),
+            ),
+          )
+        : null;
     final localCoverPath = dlCoverPath ?? localLibraryCoverPath;
     final rawPx = (size * MediaQuery.devicePixelRatioOf(context)).round();
     final bucketPx = quantizeCoverBucketPx(rawPx);

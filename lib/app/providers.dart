@@ -3380,43 +3380,17 @@ final localLibraryScanProgressProvider =
     );
 
 class LocalLibraryIndexNotifier extends Notifier<LocalLibraryIndex> {
-  StreamSubscription<List<LocalTrack>>? _tracksSub;
-  StreamSubscription<List<LocalFolder>>? _foldersSub;
-  List<LocalTrack> _latestTracks = const <LocalTrack>[];
-  List<LocalFolder> _latestFolders = const <LocalFolder>[];
-
   @override
   LocalLibraryIndex build() {
-    final db = ref.watch(appDatabaseProvider);
-    _tracksSub?.cancel();
-    _foldersSub?.cancel();
-    _latestTracks = const <LocalTrack>[];
-    _latestFolders = const <LocalFolder>[];
-
-    _tracksSub = db.watchLocalTracks().listen(
-      (tracks) {
-        if (!ref.mounted) return;
-        _latestTracks = tracks;
-        state = LocalLibraryIndex.fromRows(_latestTracks, _latestFolders);
-      },
-      onError: (_) {},
+    final isLocal = ref.watch(
+      activeServerProvider.select((s) => s?.isLocal ?? false),
     );
-    _foldersSub = db.watchLocalFolders().listen(
-      (folders) {
-        if (!ref.mounted) return;
-        _latestFolders = folders;
-        state = LocalLibraryIndex.fromRows(_latestTracks, _latestFolders);
-      },
-      onError: (_) {},
-    );
-
-    ref.onDispose(() {
-      unawaited(_tracksSub?.cancel());
-      unawaited(_foldersSub?.cancel());
-      _tracksSub = null;
-      _foldersSub = null;
-    });
-
+    if (!isLocal) {
+      return const LocalLibraryIndex.empty();
+    }
+    // Load asynchronously without subscribing to Drift `.watch()` streams,
+    // which keep `StreamQueryStore` timers open across widget tests.
+    unawaited(Future.microtask(reload));
     return const LocalLibraryIndex.empty();
   }
 
@@ -3429,9 +3403,9 @@ class LocalLibraryIndexNotifier extends Notifier<LocalLibraryIndex> {
         db.loadLocalFolders(),
       ]);
       if (!ref.mounted) return;
-      _latestTracks = results[0] as List<LocalTrack>;
-      _latestFolders = results[1] as List<LocalFolder>;
-      state = LocalLibraryIndex.fromRows(_latestTracks, _latestFolders);
+      final tracks = results[0] as List<LocalTrack>;
+      final folders = results[1] as List<LocalFolder>;
+      state = LocalLibraryIndex.fromRows(tracks, folders);
     } catch (_) {
       // Ignore transient errors during database teardown.
     }

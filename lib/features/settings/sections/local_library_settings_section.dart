@@ -44,6 +44,15 @@ class _LocalLibrarySettingsSectionState
   bool _isDragging = false;
   bool _busyAction = false;
 
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      unawaited(ref.read(localLibraryIndexProvider.notifier).reload());
+    });
+  }
+
   bool get _isDesktop =>
       !kIsWeb && (Platform.isLinux || Platform.isMacOS || Platform.isWindows);
 
