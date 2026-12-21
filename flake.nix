@@ -7,7 +7,7 @@
 
   outputs = { self, nixpkgs }:
     let
-      version = "0.0.91";
+      version = "0.0.92";
 
       sources = {
         x86_64-linux = {

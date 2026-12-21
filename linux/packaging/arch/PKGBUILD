@@ -7,7 +7,7 @@
 # GitHub Release (`sudo pacman -U kikite-linux-x64.pkg.tar.zst`).
 
 pkgname=kikite-bin
-pkgver="${KIKITE_PKGVER:-0.0.91}"
+pkgver="${KIKITE_PKGVER:-0.0.92}"
 pkgrel="${KIKITE_PKGREL:-1}"
 pkgdesc='Native Wayland & Vulkan music player for OpenSubsonic, Onzoku, and local folders'
 arch=('x86_64' 'aarch64')

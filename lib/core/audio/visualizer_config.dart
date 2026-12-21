@@ -345,3 +345,76 @@ void resampleVisualizerBandsCosine(
     target[i] = (v * gain).clamp(0.0, 1.0);
   }
 }
+
+/// Converts Web Audio `AnalyserNode.getFloatFrequencyData` dBFS bins into
+/// [bandCount] logarithmically spaced visualizer bands (`0.0..1.0`) while
+/// compensating for `HTMLMediaElement.volume` attenuation.
+///
+/// In browsers, `AudioContext.createMediaElementSource(el)` outputs audio
+/// already scaled by `el.volume`. Adding `-20 * log10(elementVolume)` in the
+/// 32-bit float dB domain cancels out the in-app volume slider completely so
+/// Web's visualizer stays volume-invariant down to very low volumes.
+List<double> computeWebVisualizerBands(
+  List<double> freqDb, {
+  required double sampleRate,
+  double elementVolume = 1.0,
+  int bandCount = 64,
+  double minDecibels = -68.0,
+  double maxDecibels = -6.0,
+}) {
+  final bands = List<double>.filled(bandCount, 0.0);
+  if (freqDb.isEmpty || bandCount <= 0) return bands;
+
+  final clampedVol = elementVolume.isFinite
+      ? elementVolume.clamp(0.0, 1.0).toDouble()
+      : 1.0;
+  if (clampedVol <= 1e-4) {
+    return bands;
+  }
+
+  final dbSpan = maxDecibels - minDecibels;
+  if (dbSpan <= 0.0) return bands;
+
+  final volCompDb = -20.0 * math.log(clampedVol) / math.ln10;
+  final effectiveRate = (sampleRate.isFinite && sampleRate > 0)
+      ? sampleRate
+      : 44100.0;
+  final nyquist = effectiveRate * 0.5;
+  final binCount = freqDb.length;
+  const minHz = 40.0;
+  final maxHz = math.min(16000.0, nyquist * 0.95);
+  if (maxHz <= minHz) return bands;
+  final logRatio = math.log(maxHz / minHz);
+
+  for (var b = 0; b < bandCount; b++) {
+    final f0 = minHz * math.exp(logRatio * (b / bandCount));
+    final f1 = minHz * math.exp(logRatio * ((b + 1) / bandCount));
+    final lo = ((f0 / nyquist) * binCount).floor().clamp(1, binCount - 1);
+    final hi = math.max(
+      lo,
+      ((f1 / nyquist) * binCount).ceil().clamp(lo, binCount - 1),
+    );
+    var peak = 0.0;
+    var sum = 0.0;
+    var count = 0;
+    for (var k = lo; k <= hi; k++) {
+      final raw = freqDb[k];
+      final level = raw.isFinite
+          ? (((raw + volCompDb) - minDecibels) / dbSpan).clamp(0.0, 1.0)
+          : 0.0;
+      if (level > peak) peak = level;
+      sum += level;
+      count++;
+    }
+    final avg = count > 0 ? (sum / count) : 0.0;
+    final blended = peak * 0.65 + avg * 0.35;
+    if (blended <= 0.002) {
+      bands[b] = 0.0;
+    } else {
+      final tiltDb = bandCount > 1 ? (b / (bandCount - 1)) * 6.5 : 0.0;
+      final norm = (blended + (tiltDb / dbSpan)).clamp(0.0, 1.0);
+      bands[b] = math.pow(norm, 1.25).toDouble();
+    }
+  }
+  return bands;
+}

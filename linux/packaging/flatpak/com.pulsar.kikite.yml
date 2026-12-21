@@ -79,7 +79,7 @@ modules:
     sources:
       - type: archive
         only-arches: [x86_64]
-        url: https://github.com/Pulsar-DT/kikite/releases/download/v0.0.91/kikite-linux-x64.tar.gz
+        url: https://github.com/Pulsar-DT/kikite/releases/download/v0.0.92/kikite-linux-x64.tar.gz
         sha256: 0000000000000000000000000000000000000000000000000000000000000000
         x-checker-data:
           type: json
@@ -88,7 +88,7 @@ modules:
           url-query: .assets[] | select(.name == "kikite-linux-x64.tar.gz") | .browser_download_url
       - type: archive
         only-arches: [aarch64]
-        url: https://github.com/Pulsar-DT/kikite/releases/download/v0.0.91/kikite-linux-arm64.tar.gz
+        url: https://github.com/Pulsar-DT/kikite/releases/download/v0.0.92/kikite-linux-arm64.tar.gz
         sha256: 0000000000000000000000000000000000000000000000000000000000000000
         x-checker-data:
           type: json

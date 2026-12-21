@@ -4,6 +4,7 @@ import 'dart:js_interop_unsafe';
 import 'dart:math' as math;
 
 import 'equalizer.dart';
+import 'visualizer_config.dart';
 
 /// Real Web Audio API (`AudioContext` + 10-band `BiquadFilterNode` EQ +
 /// preamp/ReplayGain `GainNode` + mono downmix + `StereoPannerNode` +
@@ -50,7 +51,7 @@ class WebAudioVisualizer {
   JSObject? _analyser;
   JSObject? _attachedElement;
   JSObject? _failedElement;
-  JSUint8Array? _freqBuffer;
+  JSFloat32Array? _freqBuffer;
   JSFunction? _gestureResumeHandler;
   Timer? _timer;
   bool _enabled = false;
@@ -595,9 +596,9 @@ class WebAudioVisualizer {
   void _initFreqBuffer(JSObject analyser) {
     final binCount =
         (analyser['frequencyBinCount'] as JSNumber?)?.toDartInt ?? (_fftSize ~/ 2);
-    final uint8Ctor = globalContext['Uint8Array'] as JSFunction?;
-    if (uint8Ctor == null) return;
-    _freqBuffer = uint8Ctor.callAsConstructor<JSUint8Array>(binCount.toJS);
+    final float32Ctor = globalContext['Float32Array'] as JSFunction?;
+    if (float32Ctor == null) return;
+    _freqBuffer = float32Ctor.callAsConstructor<JSFloat32Array>(binCount.toJS);
   }
 
   void _resumeContextIfNeeded() {
@@ -694,47 +695,26 @@ class WebAudioVisualizer {
     if (analyser == null || buffer == null || ctx == null) return;
 
     try {
-      analyser.callMethod<JSAny?>('getByteFrequencyData'.toJS, buffer);
-      final bytes = buffer.toDart;
-      if (bytes.isEmpty) return;
+      analyser.callMethod<JSAny?>('getFloatFrequencyData'.toJS, buffer);
+      final floats = buffer.toDart;
+      if (floats.isEmpty) return;
 
       final sampleRate =
           (ctx['sampleRate'] as JSNumber?)?.toDartDouble ?? 44100.0;
-      final nyquist = sampleRate * 0.5;
-      final binCount = bytes.length;
-      const minHz = 40.0;
-      final maxHz = math.min(16000.0, nyquist * 0.95);
-      final logRatio = math.log(maxHz / minHz);
+      final el = _attachedElement;
+      final muted = (el?['muted'] as JSBoolean?)?.toDart ?? false;
+      final elementVolume = muted
+          ? 0.0
+          : ((el?['volume'] as JSNumber?)?.toDartDouble ?? 1.0);
 
-      final bands = List<double>.filled(_bandCount, 0.0);
-      for (var b = 0; b < _bandCount; b++) {
-        final f0 = minHz * math.exp(logRatio * (b / _bandCount));
-        final f1 = minHz * math.exp(logRatio * ((b + 1) / _bandCount));
-        final lo = ((f0 / nyquist) * binCount).floor().clamp(1, binCount - 1);
-        final hi = math.max(
-          lo,
-          ((f1 / nyquist) * binCount).ceil().clamp(lo, binCount - 1),
-        );
-        var peak = 0;
-        var sum = 0;
-        var count = 0;
-        for (var k = lo; k <= hi; k++) {
-          final v = bytes[k];
-          if (v > peak) peak = v;
-          sum += v;
-          count++;
-        }
-        final avg = count > 0 ? (sum / count) : 0.0;
-        final blended = (peak * 0.65 + avg * 0.35) / 255.0;
-        if (blended <= 0.002) {
-          bands[b] = 0.0;
-        } else {
-          const dbSpan = _maxDecibels - _minDecibels;
-          final tiltDb = (b / (_bandCount - 1)) * 6.5;
-          final norm = (blended + (tiltDb / dbSpan)).clamp(0.0, 1.0);
-          bands[b] = math.pow(norm, 1.25).toDouble();
-        }
-      }
+      final bands = computeWebVisualizerBands(
+        floats,
+        sampleRate: sampleRate,
+        elementVolume: elementVolume,
+        bandCount: _bandCount,
+        minDecibels: _minDecibels,
+        maxDecibels: _maxDecibels,
+      );
       _onBands(bands);
     } catch (_) {
       // Ignore transient Web Audio read errors.
