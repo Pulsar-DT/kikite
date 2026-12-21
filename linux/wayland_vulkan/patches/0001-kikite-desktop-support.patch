@@ -956,7 +956,7 @@ index 8d1df92..affbb58 100644
    // Assigned by App; see the constructor.
    std::string m_name;
 diff --git a/shell/wayland/display.cc b/shell/wayland/display.cc
-index 6e62a18..e0ea4e6 100644
+index 6e62a18..4efd11e 100644
 --- a/shell/wayland/display.cc
 +++ b/shell/wayland/display.cc
 @@ -93,6 +93,7 @@ Display::Display(const bool enable_cursor,
@@ -998,30 +998,82 @@ index 6e62a18..e0ea4e6 100644
             d->input_timestamps_.TryBindGlobal(registry, name, interface,
                                                version)) {
      // Claimed by whichever provider returned true; the bind happened in the
-@@ -581,6 +590,34 @@ void Display::pointer_handle_motion(void* data,
+@@ -505,6 +514,41 @@ uint32_t FlutterButtonFor(const uint32_t button) {
+   }
+ }
+ 
++// Frameless Wayland resize hit-zone: keep straight edges narrow (4 px) so the
++// right edge never steals clicks from desktop scrollbars, while keeping corner
++// grabs comfortable (10 px x 10 px). Disabled when maximized or fullscreen.
++uint32_t ComputeFramelessResizeEdges(WaylandWindow* win,
++                                     const double sx,
++                                     const double sy) {
++  if (win == nullptr || !win->IsFrameless() || !win->Resizable() ||
++      win->IsMaximized() || win->IsFullscreen()) {
++    return 0;
++  }
++  const auto [w, h] = win->GetSize();
++  if (w <= 0 || h <= 0) {
++    return 0;
++  }
++  constexpr double kEdge = 4.0;
++  constexpr double kCorner = 10.0;
++  const bool near_left = sx < kCorner;
++  const bool near_right = sx >= w - kCorner;
++  const bool near_top = sy < kCorner;
++  const bool near_bottom = sy >= h - kCorner;
++  const bool in_corner = (near_left || near_right) && (near_top || near_bottom);
++
++  const bool left = in_corner ? near_left : (sx < kEdge);
++  const bool right = in_corner ? near_right : (sx >= w - kEdge);
++  const bool top = in_corner ? near_top : (sy < kEdge);
++  const bool bottom = in_corner ? near_bottom : (sy >= h - kEdge);
++
++  uint32_t edges = 0;
++  if (top) edges |= 1;
++  if (bottom) edges |= 2;
++  if (left) edges |= 4;
++  if (right) edges |= 8;
++  return edges;
++}
++
+ }  // namespace
+ 
+ void Display::pointer_handle_enter(void* data,
+@@ -559,6 +603,11 @@ void Display::pointer_handle_leave(void* data,
+   }
+   p.buttons = 0;
+   p.down = false;
++  p.event.axes[0] = {};
++  p.event.axes[1] = {};
++  p.event.axis_source_valid = false;
++  p.event.axis_ts_us = 0;
++  s->display->m_edge_resize_cursor.clear();
+   s->pointer_surface = nullptr;
+ }
+ 
+@@ -581,6 +630,32 @@ void Display::pointer_handle_motion(void* data,
      p.event.surface_x = wl_fixed_to_double(sx);
      p.event.surface_y = wl_fixed_to_double(sy);
  
 +    // Frameless edge/corner resize cursor feedback when hovering border.
 +    if (!pointerButtonStatePressed(&p) && s->pointer_surface != nullptr) {
 +      std::string next_edge_cursor;
-+      if (auto* win = d->WindowForSurface(s->pointer_surface);
-+          win != nullptr && win->IsFrameless() && win->Resizable()) {
-+        const auto [w, h] = win->GetSize();
-+        constexpr double kBorder = 8.0;
-+        const bool left = p.event.surface_x < kBorder;
-+        const bool right = w > 0 && p.event.surface_x >= w - kBorder;
-+        const bool top = p.event.surface_y < kBorder;
-+        const bool bottom = h > 0 && p.event.surface_y >= h - kBorder;
-+        if ((top && left) || (bottom && right)) {
-+          next_edge_cursor = "resizeUpLeftDownRight";
-+        } else if ((top && right) || (bottom && left)) {
-+          next_edge_cursor = "resizeUpRightDownLeft";
-+        } else if (left || right) {
-+          next_edge_cursor = "resizeLeftRight";
-+        } else if (top || bottom) {
-+          next_edge_cursor = "resizeUpDown";
-+        }
++      const uint32_t edges = ComputeFramelessResizeEdges(
++          d->WindowForSurface(s->pointer_surface), p.event.surface_x,
++          p.event.surface_y);
++      const bool top = (edges & 1) != 0;
++      const bool bottom = (edges & 2) != 0;
++      const bool left = (edges & 4) != 0;
++      const bool right = (edges & 8) != 0;
++      if ((top && left) || (bottom && right)) {
++        next_edge_cursor = "resizeUpLeftDownRight";
++      } else if ((top && right) || (bottom && left)) {
++        next_edge_cursor = "resizeUpRightDownLeft";
++      } else if (left || right) {
++        next_edge_cursor = "resizeLeftRight";
++      } else if (top || bottom) {
++        next_edge_cursor = "resizeUpDown";
 +      }
 +      if (next_edge_cursor != d->m_edge_resize_cursor) {
 +        d->m_edge_resize_cursor = next_edge_cursor;
@@ -1033,7 +1085,7 @@ index 6e62a18..e0ea4e6 100644
      if (const auto& t = s->pointer_target; t.engine) {
        const FlutterPointerPhase phase =
            pointerButtonStatePressed(&p) ? kMove : kHover;
-@@ -608,6 +645,32 @@ void Display::pointer_handle_button(void* data,
+@@ -608,6 +683,21 @@ void Display::pointer_handle_button(void* data,
      p.event.button = button;
      p.event.state = state;
      p.serial = serial;
@@ -1043,30 +1095,123 @@ index 6e62a18..e0ea4e6 100644
 +
 +      // Capture-phase border press for frameless Wayland window resize.
 +      if (button == BTN_LEFT && s->pointer_surface != nullptr) {
-+        if (auto* win = d->WindowForSurface(s->pointer_surface);
-+            win != nullptr && win->IsFrameless() && win->Resizable()) {
-+          const auto [w, h] = win->GetSize();
-+          constexpr double kBorder = 8.0;
-+          const bool left = p.event.surface_x < kBorder;
-+          const bool right = w > 0 && p.event.surface_x >= w - kBorder;
-+          const bool top = p.event.surface_y < kBorder;
-+          const bool bottom = h > 0 && p.event.surface_y >= h - kBorder;
-+          uint32_t edges = 0;
-+          if (top) edges |= 1;
-+          if (bottom) edges |= 2;
-+          if (left) edges |= 4;
-+          if (right) edges |= 8;
-+          if (edges != 0) {
-+            win->StartResize(s->seat, serial, edges);
-+            return;
-+          }
++        auto* win = d->WindowForSurface(s->pointer_surface);
++        const uint32_t edges = ComputeFramelessResizeEdges(
++            win, p.event.surface_x, p.event.surface_y);
++        if (edges != 0) {
++          win->StartResize(s->seat, serial, edges);
++          return;
 +        }
 +      }
 +    }
  
      // The engine wants down, then moves, then up, with a change of buttons
      // while down sent as a move. A release whose press it never saw is
-@@ -780,6 +843,8 @@ void Display::SeatKeyboard::OnEnter(const uint32_t serial,
+@@ -639,6 +729,42 @@ void Display::pointer_handle_button(void* data,
+   }
+ }
+ 
++void Display::FlushPointerScroll(Seat& seat) {
++  auto& p = seat.pointer;
++  if (!p.event.axes[0].valid && !p.event.axes[1].valid) {
++    return;
++  }
++
++  // Wayland sends ~10-15 logical px per discrete wheel detent (KWin default is
++  // 15.0 * KDE scroll speed), whereas Flutter Linux GTK/desktop scrolls ~53-70
++  // logical px per wheel notch. Scale mouse wheel deltas by 4.5x while keeping
++  // continuous touchpad/finger gestures at 1:1.
++  const bool is_continuous_touchpad =
++      p.event.axis_source_valid &&
++      (p.event.axis_source == WL_POINTER_AXIS_SOURCE_FINGER ||
++       p.event.axis_source == WL_POINTER_AXIS_SOURCE_CONTINUOUS);
++  const double scale = is_continuous_touchpad ? 1.0 : 4.5;
++
++  const double dy = p.event.axes[0].valid ? p.event.axes[0].value * scale : 0.0;
++  const double dx = p.event.axes[1].valid ? p.event.axes[1].value * scale : 0.0;
++  const uint64_t ts_us = p.event.axis_ts_us;
++
++  p.event.axes[0] = {};
++  p.event.axes[1] = {};
++  p.event.axis_source_valid = false;
++  p.event.axis_ts_us = 0;
++
++  if (dx == 0.0 && dy == 0.0) {
++    return;
++  }
++  if (const auto& t = seat.pointer_target; t.engine) {
++    t.engine->CoalesceMouseEvent(kFlutterPointerSignalKindScroll,
++                                 p.down ? kMove : kHover, p.event.surface_x,
++                                 p.event.surface_y, dx, dy, p.buttons, ts_us,
++                                 t.view_id, SeatPointerDevice(seat.ordinal));
++  }
++}
++
+ void Display::pointer_handle_axis(void* data,
+                                   struct wl_pointer* pointer,
+                                   uint32_t time,
+@@ -655,24 +781,28 @@ void Display::pointer_handle_axis(void* data,
+   }
+   if (!d->m_wayland_event_mask.pointer_axis) {
+     p.event.time = time;
+-    p.event.axes[axis].value = wl_fixed_to_double(value);
+-
+-    if (const auto& t = s->pointer_target; t.engine) {
+-      t.engine->CoalesceMouseEvent(kFlutterPointerSignalKindScroll,
+-                                   p.down ? kMove : kHover, p.event.surface_x,
+-                                   p.event.surface_y, p.event.axes[1].value,
+-                                   p.event.axes[0].value, p.buttons, ts_us,
+-                                   t.view_id, SeatPointerDevice(s->ordinal));
++    p.event.axes[axis].valid = true;
++    p.event.axes[axis].value += wl_fixed_to_double(value);
++    p.event.axis_ts_us = ts_us;
++    if (s->version < 5) {
++      FlushPointerScroll(*s);
+     }
+   }
+ }
+ 
+-void Display::pointer_handle_frame(void* /* data */,
+-                                   struct wl_pointer* /* wl_pointer */) {}
++void Display::pointer_handle_frame(void* data,
++                                   struct wl_pointer* /* wl_pointer */) {
++  auto* s = static_cast<Seat*>(data);
++  FlushPointerScroll(*s);
++}
+ 
+-void Display::pointer_handle_axis_source(void* /* data */,
++void Display::pointer_handle_axis_source(void* data,
+                                          struct wl_pointer* /* wl_pointer */,
+-                                         uint32_t /* axis_source */) {}
++                                         uint32_t axis_source) {
++  auto* s = static_cast<Seat*>(data);
++  s->pointer.event.axis_source = axis_source;
++  s->pointer.event.axis_source_valid = true;
++}
+ 
+ void Display::pointer_handle_axis_stop(void* data,
+                                        struct wl_pointer* wl_pointer,
+@@ -685,10 +815,16 @@ void Display::pointer_handle_axis_stop(void* data,
+       wl_pointer);
+ }
+ 
+-void Display::pointer_handle_axis_discrete(void* /* data */,
++void Display::pointer_handle_axis_discrete(void* data,
+                                            struct wl_pointer* /* wl_pointer */,
+-                                           uint32_t /* axis */,
+-                                           int32_t /* discrete */) {}
++                                           uint32_t axis,
++                                           int32_t discrete) {
++  if (axis > WL_POINTER_AXIS_HORIZONTAL_SCROLL) {
++    return;
++  }
++  auto* s = static_cast<Seat*>(data);
++  s->pointer.event.axes[axis].discrete += discrete;
++}
+ 
+ const wl_pointer_listener Display::pointer_listener = {
+     .enter = pointer_handle_enter,
+@@ -780,6 +916,8 @@ void Display::SeatKeyboard::OnEnter(const uint32_t serial,
                                      wl_array* keys) {
    wl::KeyboardHandler<Seat>::OnEnter(serial, surface, keys);
    if (app_ != nullptr) {
@@ -1075,7 +1220,7 @@ index 6e62a18..e0ea4e6 100644
      app_->display->OnKeyboardFocus(*app_,
                                     reinterpret_cast<wl_surface*>(surface));
    }
-@@ -1135,6 +1200,18 @@ int Display::PollEvents() {
+@@ -1135,6 +1273,18 @@ int Display::PollEvents() {
    for (const auto& seat : m_all_seats) {
      seat->touch_frame.EndOfDispatch();
    }
@@ -1094,7 +1239,7 @@ index 6e62a18..e0ea4e6 100644
    return n;
  }
  
-@@ -1171,6 +1248,18 @@ void Display::ArmWaylandRead() {
+@@ -1171,6 +1321,18 @@ void Display::ArmWaylandRead() {
                         for (const auto& seat : m_all_seats) {
                           seat->touch_frame.EndOfDispatch();
                         }
@@ -1113,7 +1258,7 @@ index 6e62a18..e0ea4e6 100644
                         ArmWaylandRead();
                       });
  }
-@@ -1754,6 +1843,42 @@ void Display::OnReactor(std::function<void()> fn) const {
+@@ -1754,6 +1916,42 @@ void Display::OnReactor(std::function<void()> fn) const {
    }
  }
  
@@ -1157,7 +1302,7 @@ index 6e62a18..e0ea4e6 100644
  void Display::ForDeviceSeats(const int32_t device, Fn&& fn) const {
    const int32_t ordinal = SeatOrdinalOfDevice(device);
 diff --git a/shell/wayland/display.h b/shell/wayland/display.h
-index fc030b1..fbc61bd 100644
+index fc030b1..d6f2660 100644
 --- a/shell/wayland/display.h
 +++ b/shell/wayland/display.h
 @@ -79,6 +79,7 @@
@@ -1168,7 +1313,16 @@ index fc030b1..fbc61bd 100644
  
  class Engine;
  class WaylandWindow;
-@@ -814,10 +815,6 @@ class Display : public IDisplay,
+@@ -550,6 +551,8 @@ class Display : public IDisplay,
+       int32_t discrete;
+     } axes[2];
+     uint32_t axis_source;
++    bool axis_source_valid;
++    uint64_t axis_ts_us;
+   };
+ 
+   struct pointer {
+@@ -814,10 +817,6 @@ class Display : public IDisplay,
    /// Frees whatever [SetCustomCursor] last allocated.
    void ReleaseCustomCursor();
  
@@ -1179,7 +1333,7 @@ index fc030b1..fbc61bd 100644
    /// Hide @p seat's pointer.
    static void HideCursor(Seat& seat);
  
-@@ -919,6 +916,23 @@ class Display : public IDisplay,
+@@ -919,6 +918,23 @@ class Display : public IDisplay,
    // The registry the dma-buf feedback helper binds against.
    [[nodiscard]] wl::CRegistry& GetRegistry() { return registry_; }
  
@@ -1203,6 +1357,15 @@ index fc030b1..fbc61bd 100644
   private:
    static void wayland_event_mask_update(
        const std::string& ignore_wayland_events,
+@@ -1239,6 +1255,8 @@ class Display : public IDisplay,
+                                            uint32_t axis,
+                                            int32_t discrete);
+ 
++  static void FlushPointerScroll(Seat& seat);
++
+   static const wl_pointer_listener pointer_listener;
+ 
+   // The keyboard is no longer a raw wl_keyboard listener: wl::KeyboardHandler
 diff --git a/shell/wayland/shell/wayland_shell.h b/shell/wayland/shell/wayland_shell.h
 index 26adf70..ee94a37 100644
 --- a/shell/wayland/shell/wayland_shell.h

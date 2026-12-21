@@ -282,9 +282,22 @@ ThemeData _buildAppThemeUncached(
       behavior: SnackBarBehavior.floating,
     ),
     scrollbarTheme: ScrollbarThemeData(
-      thickness: const WidgetStatePropertyAll(5),
+      thickness: WidgetStateProperty.resolveWith(
+        (states) =>
+            states.contains(WidgetState.hovered) ||
+                states.contains(WidgetState.dragged)
+            ? 8.0
+            : 5.5,
+      ),
+      crossAxisMargin: 5,
       radius: const Radius.circular(999),
-      thumbColor: WidgetStatePropertyAll(c.dim.withValues(alpha: 0.36)),
+      thumbColor: WidgetStateProperty.resolveWith(
+        (states) =>
+            states.contains(WidgetState.hovered) ||
+                states.contains(WidgetState.dragged)
+            ? c.dim.withValues(alpha: 0.65)
+            : c.dim.withValues(alpha: 0.36),
+      ),
       trackColor: const WidgetStatePropertyAll(Colors.transparent),
       trackBorderColor: const WidgetStatePropertyAll(Colors.transparent),
     ),

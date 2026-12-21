@@ -436,7 +436,7 @@ void main() {
   );
 
   testWidgets(
-    'Mobile MiniPlayerCard: swipe down stops playback & clears queue with Undo, respects setting',
+    'Mobile MiniPlayerCard: swipe down stops playback, clears queue & hides card without toast, respects setting',
     (tester) async {
       final db = await _seedDb();
       addTearDown(db.close);
@@ -494,13 +494,12 @@ void main() {
       expect(container.read(playbackProvider).queue.items, isEmpty);
       expect(container.read(playbackProvider).playing, isFalse);
       expect(miniCard, findsNothing);
-      expect(
-        find.text('Stopped playback and cleared queue'),
-        findsOneWidget,
-      );
+      expect(find.byType(SnackBar), findsNothing);
 
-      // Undo restores the cleared queue and brings the mini player card back.
-      await tester.tap(find.text('Undo'));
+      // Starting playback again brings the mini player card back.
+      await container
+          .read(playbackControllerProvider)
+          .playTracks(_sampleAlbum.songs);
       await _pumpFrames(tester);
       expect(container.read(playbackProvider).queue.items.length, 2);
       expect(miniCard, findsOneWidget);
@@ -519,7 +518,7 @@ void main() {
   );
 
   testWidgets(
-    'Desktop MiniPlayerBar: hidden when queue is empty, hides on swipe-down dismiss, restores on Undo',
+    'Desktop MiniPlayerBar: hidden when queue is empty, hides silently on swipe-down dismiss, reappears on playback',
     (tester) async {
       final db = await _seedDb();
       addTearDown(db.close);
@@ -567,15 +566,18 @@ void main() {
       await _pumpFrames(tester);
       expect(miniBar, findsOneWidget);
 
-      // Swipe down -> stops playback, clears queue, hides bar.
+      // Swipe down -> stops playback, clears queue, hides bar with no toast.
       await tester.drag(miniBar, const Offset(0, 56));
       await _pumpFrames(tester);
       expect(container.read(playbackProvider).queue.items, isEmpty);
       expect(container.read(playbackProvider).playing, isFalse);
       expect(miniBar, findsNothing);
+      expect(find.byType(SnackBar), findsNothing);
 
-      // Undo -> restores queue and brings the bar back.
-      await tester.tap(find.text('Undo'));
+      // Starting playback again brings the bar back.
+      await container
+          .read(playbackControllerProvider)
+          .playTracks(_sampleAlbum.songs);
       await _pumpFrames(tester);
       expect(container.read(playbackProvider).queue.items.length, 2);
       expect(miniBar, findsOneWidget);

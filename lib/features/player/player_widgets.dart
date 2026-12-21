@@ -465,7 +465,7 @@ class MiniPlayerBar extends ConsumerWidget {
               ? _MiniPlayerSwipeDownDismiss(
                   key: const Key('mini-player-bar-swipe-dismiss'),
                   enabled: swipeDownToDismiss && track != null,
-                  onDismissed: () => _stopAndClearQueueWithUndo(context, ref),
+                  onDismissed: () => unawaited(ctrl.stopAndClearQueue()),
                   child: Container(
             constraints: BoxConstraints(
               minHeight: isTouchTarget
@@ -1400,7 +1400,7 @@ class MiniPlayerCard extends ConsumerWidget {
                   enabled: swipeDownToDismiss && track != null,
                   margin: const EdgeInsets.fromLTRB(10, 4, 10, 8),
                   borderRadius: BorderRadius.circular(AppTokens.radiusLg),
-                  onDismissed: () => _stopAndClearQueueWithUndo(context, ref),
+                  onDismissed: () => unawaited(ctrl.stopAndClearQueue()),
                   child: Container(
             height: AppTokens.miniCardHeight,
             decoration: BoxDecoration(
@@ -1465,37 +1465,6 @@ class MiniPlayerCard extends ConsumerWidget {
       ],
     );
   }
-}
-
-void _stopAndClearQueueWithUndo(BuildContext context, WidgetRef ref) {
-  final state = ref.read(playbackProvider);
-  final prevTracks = [for (final item in state.queue.items) item.track];
-  final prevIndex = state.queue.currentIndex;
-  final wasPlaying = state.playing;
-  final ctrl = ref.read(playbackControllerProvider);
-  final messenger = ScaffoldMessenger.maybeOf(context);
-  unawaited(ctrl.stopAndClearQueue());
-  if (prevTracks.isEmpty || messenger == null) return;
-  messenger
-    ..hideCurrentSnackBar()
-    ..showSnackBar(
-      SnackBar(
-        content: const Text('Stopped playback and cleared queue'),
-        action: SnackBarAction(
-          label: 'Undo',
-          onPressed: () {
-            final safeIndex = prevIndex.clamp(0, prevTracks.length - 1);
-            unawaited(
-              ctrl.playTracks(
-                prevTracks,
-                startIndex: safeIndex,
-                autoPlay: wasPlaying,
-              ),
-            );
-          },
-        ),
-      ),
-    );
 }
 
 /// Interactive slide-down wrapper for the mini player (Finamp-style).
