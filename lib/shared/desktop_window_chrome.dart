@@ -408,9 +408,8 @@ class DesktopStandaloneTitleBar extends StatelessWidget {
                   const KikiteLogo(size: 18),
                   const SizedBox(width: 8),
                 ],
-                Flexible(
+                Expanded(
                   child: Row(
-                    mainAxisSize: MainAxisSize.min,
                     children: [
                       Flexible(
                         child: Text(
@@ -443,7 +442,6 @@ class DesktopStandaloneTitleBar extends StatelessWidget {
                     ],
                   ),
                 ),
-                const Spacer(),
                 if (actions.isNotEmpty) ...actions,
                 DesktopWindowButtons(
                   showLeadingDivider: actions.isNotEmpty,

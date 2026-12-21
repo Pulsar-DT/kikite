@@ -434,4 +434,81 @@ void main() {
       expect(find.text('Go to album'), findsOneWidget);
     },
   );
+
+  testWidgets(
+    'Mobile MiniPlayerCard: swipe down stops playback & clears queue with Undo, respects setting',
+    (tester) async {
+      final db = await _seedDb();
+      addTearDown(db.close);
+      final fake = FakePlayerService();
+      addTearDown(fake.dispose);
+
+      tester.view.physicalSize = const Size(400, 840);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.resetPhysicalSize);
+
+      late ProviderContainer container;
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            appDatabaseProvider.overrideWithValue(db),
+            playerServiceProvider.overrideWithValue(fake),
+            homeFeedProvider.overrideWithBuild(
+              (_, _) => const HomeFeedData(recent: [_sampleAlbum]),
+            ),
+            albumDetailProvider('alb-1').overrideWith(
+              (_) async => const AlbumDetailBundle(
+                album: _sampleAlbum,
+                info: AlbumInfo(),
+              ),
+            ),
+          ],
+          child: Consumer(
+            builder: (context, ref, child) {
+              container = ProviderScope.containerOf(context);
+              return child!;
+            },
+            child: const KikiteApp(enableSplash: false),
+          ),
+        ),
+      );
+      await _pumpFrames(tester);
+
+      // Start playing two tracks.
+      await container
+          .read(playbackControllerProvider)
+          .playTracks(_sampleAlbum.songs);
+      await _pumpFrames(tester);
+      expect(container.read(playbackProvider).queue.items.length, 2);
+      expect(container.read(playbackProvider).playing, isTrue);
+
+      // Swipe down on the mobile mini player card past the dismiss threshold.
+      final miniCard = find.byKey(const Key('mini-player-card-swipe-dismiss'));
+      expect(miniCard, findsOneWidget);
+      await tester.drag(miniCard, const Offset(0, 56));
+      await _pumpFrames(tester);
+
+      expect(container.read(playbackProvider).queue.items, isEmpty);
+      expect(container.read(playbackProvider).playing, isFalse);
+      expect(
+        find.text('Stopped playback and cleared queue'),
+        findsOneWidget,
+      );
+
+      // Undo restores the cleared queue.
+      await tester.tap(find.text('Undo'));
+      await _pumpFrames(tester);
+      expect(container.read(playbackProvider).queue.items.length, 2);
+
+      // Disabling the setting prevents swipe-down from clearing the queue.
+      await container
+          .read(settingsProvider.notifier)
+          .setMiniPlayerSwipeDownToDismiss(false);
+      await _pumpFrames(tester);
+
+      await tester.drag(miniCard, const Offset(0, 56));
+      await _pumpFrames(tester);
+      expect(container.read(playbackProvider).queue.items.length, 2);
+    },
+  );
 }

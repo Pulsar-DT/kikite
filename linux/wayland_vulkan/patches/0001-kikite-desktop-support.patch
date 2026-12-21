@@ -33,6 +33,532 @@ index e33c9a2..ea534d9 100644
              # Touch-frame accumulator, split out of display.cc so the
              # multi-contact batching has a unit test (test/unit_test/
              # touch_frame-test); display.cc needs a live compositor.
+diff --git a/shell/backend/wayland_vulkan/wayland_vulkan.cc b/shell/backend/wayland_vulkan/wayland_vulkan.cc
+index 606538d..2350729 100644
+--- a/shell/backend/wayland_vulkan/wayland_vulkan.cc
++++ b/shell/backend/wayland_vulkan/wayland_vulkan.cc
+@@ -958,36 +958,57 @@ bool WaylandVulkanBackend::SurfaceQueryOk(const char* call,
+   return false;
+ }
+ 
+-bool WaylandVulkanBackend::EnsureSwapChain() {
++bool WaylandVulkanBackend::EnsureSwapChain(
++    const std::optional<VkExtent2D> requested_extent) {
+   if (surface_lost_) {
+     return false;
+   }
++  const bool need_size_change =
++      requested_extent.has_value() && requested_extent->width > 0 &&
++      requested_extent->height > 0 &&
++      (requested_extent->width != swapchain_extent_.width ||
++       requested_extent->height != swapchain_extent_.height);
+   // No swapchain without a pending resize means the last rebuild failed
+   // after the old one was destroyed; try again.
+-  if (resize_pending_ || swapchain_ == VK_NULL_HANDLE) {
+-    return InitializeSwapChain();
++  if (resize_pending_.load(std::memory_order_acquire) ||
++      swapchain_out_of_date_.load(std::memory_order_acquire) ||
++      need_size_change || swapchain_ == VK_NULL_HANDLE) {
++    return InitializeSwapChain(requested_extent);
+   }
+   return true;
+ }
+ 
+-bool WaylandVulkanBackend::InitializeSwapChain() {
+-  if (resize_pending_) {
+-    resize_pending_ = false;
+-    d().vkDestroySwapchainKHR(device_, swapchain_, nullptr);
+-    // Nothing may use the destroyed handle or its images: if the rebuild below
+-    // fails, the next frame must see no swapchain rather than a dead one
+-    // (#844).
+-    swapchain_ = VK_NULL_HANDLE;
+-    swapchain_images_.clear();
++bool WaylandVulkanBackend::InitializeSwapChain(
++    const std::optional<VkExtent2D> requested_extent) {
++  const bool was_out_of_date =
++      swapchain_out_of_date_.exchange(false, std::memory_order_acq_rel);
++  resize_pending_.store(false, std::memory_order_acq_rel);
++
++  const uint32_t desired_w =
++      (requested_extent.has_value() && requested_extent->width > 0)
++          ? requested_extent->width
++          : width_.load(std::memory_order_acquire);
++  const uint32_t desired_h =
++      (requested_extent.has_value() && requested_extent->height > 0)
++          ? requested_extent->height
++          : height_.load(std::memory_order_acquire);
++
++  if (swapchain_ != VK_NULL_HANDLE && !was_out_of_date &&
++      swapchain_extent_.width == desired_w &&
++      swapchain_extent_.height == desired_h) {
++    return true;
++  }
+ 
++  VkSwapchainKHR old_swapchain = swapchain_;
++  if (old_swapchain != VK_NULL_HANDLE) {
++    // Wait for in-flight GPU work BEFORE destroying old views, semaphores,
++    // command buffers, or retiring the old swapchain.
+     {
+       std::lock_guard<std::mutex> queue_lock(queue_mutex_);
+       CHECK_VK_RESULT(d().vkQueueWaitIdle(queue_));
+     }
+-    // Queue is idle: drop the old swapchain image views before they are
+-    // recreated for the new image set below, and the layer compositor's
+-    // framebuffers built from them (else it would reuse a framebuffer that
+-    // references a freed view).
++    swapchain_ = VK_NULL_HANDLE;
++    swapchain_images_.clear();
+     for (auto view : swapchain_image_views_) {
+       if (view != VK_NULL_HANDLE) {
+         d().vkDestroyImageView(device_, view, nullptr);
+@@ -1004,11 +1025,9 @@ bool WaylandVulkanBackend::InitializeSwapChain() {
+       hud_->DropFramebuffers();  // views it cached were just freed
+     }
+ #endif
+-    CHECK_VK_RESULT(
+-        d().vkResetCommandPool(device_, swapchain_command_pool_,
+-                               VK_COMMAND_POOL_RESET_RELEASE_RESOURCES_BIT));
+-    // The queue is idle here; tear down the old per-image present-transition
+-    // semaphores so they can be recreated for the new image count below.
++    // Reuse command pool memory instead of releasing & reallocating on every
++    // interactive resize frame.
++    CHECK_VK_RESULT(d().vkResetCommandPool(device_, swapchain_command_pool_, 0));
+     for (auto sem : present_transition_semaphores_) {
+       if (sem != nullptr) {
+         d().vkDestroySemaphore(device_, sem, nullptr);
+@@ -1017,47 +1036,52 @@ bool WaylandVulkanBackend::InitializeSwapChain() {
+     present_transition_semaphores_.clear();
+   }
+ 
++  auto destroy_old_swapchain = [&]() {
++    if (old_swapchain != VK_NULL_HANDLE) {
++      d().vkDestroySwapchainKHR(device_, old_swapchain, nullptr);
++      old_swapchain = VK_NULL_HANDLE;
++    }
++  };
++
+   // --------------------------------------------------------------------------
+   // Choose an image format that can be presented to the surface, preferring
+-  // the common BGRA+sRGB if available.
++  // the common BGRA+sRGB if available. Cached after initial creation to avoid
++  // redundant WSI queries on every interactive resize frame.
+   // --------------------------------------------------------------------------
+-
+-  uint32_t format_count;
+-  // First touch on the Wayland-backed VkSurfaceKHR. Mesa's WSI surfaces a
+-  // missing GPU-buffer-allocation protocol (zwp_linux_dmabuf_v1 / wl_drm)
+-  // as VK_ERROR_SURFACE_LOST_KHR on this call — that's the root cause when
+-  // the compositor was launched without dmabuf support. Soft-fail rather
+-  // than asserting so CreateSurface can exit cleanly with a clear message.
+-  // On a rebuild the same error means the surface went away instead (the
+-  // compositor exited), which SurfaceQueryOk reports.
+-  if (const VkResult r = d().vkGetPhysicalDeviceSurfaceFormatsKHR(
+-          physical_device_, surface_, &format_count, nullptr);
+-      r != VK_SUCCESS) {
+-    if (swapchain_built_) {
+-      return SurfaceQueryOk("vkGetPhysicalDeviceSurfaceFormatsKHR", r);
++  if (!surface_format_cached_) {
++    uint32_t format_count;
++    if (const VkResult r = d().vkGetPhysicalDeviceSurfaceFormatsKHR(
++            physical_device_, surface_, &format_count, nullptr);
++        r != VK_SUCCESS) {
++      destroy_old_swapchain();
++      if (swapchain_built_) {
++        return SurfaceQueryOk("vkGetPhysicalDeviceSurfaceFormatsKHR", r);
++      }
++      ihs::log::critical(
++          "vkGetPhysicalDeviceSurfaceFormatsKHR failed: {}. On Wayland this "
++          "usually means the compositor exposes neither zwp_linux_dmabuf_v1 "
++          "nor wl_drm — Mesa Vulkan WSI cannot back the swapchain.",
++          vk::to_string(static_cast<vk::Result>(r)));
++      return false;
+     }
+-    ihs::log::critical(
+-        "vkGetPhysicalDeviceSurfaceFormatsKHR failed: {}. On Wayland this "
+-        "usually means the compositor exposes neither zwp_linux_dmabuf_v1 "
+-        "nor wl_drm — Mesa Vulkan WSI cannot back the swapchain.",
+-        vk::to_string(static_cast<vk::Result>(r)));
+-    return false;
+-  }
+-  std::vector<VkSurfaceFormatKHR> formats(format_count);
+-  if (!SurfaceQueryOk(
+-          "vkGetPhysicalDeviceSurfaceFormatsKHR",
+-          d().vkGetPhysicalDeviceSurfaceFormatsKHR(
+-              physical_device_, surface_, &format_count, formats.data()))) {
+-    return false;
+-  }
+-
+-  surface_format_ = formats[0];
+-  for (const auto& format : formats) {
+-    if (format.format == VK_FORMAT_B8G8R8A8_UNORM &&
+-        format.colorSpace == VK_COLOR_SPACE_SRGB_NONLINEAR_KHR) {
+-      surface_format_ = format;
+-      break;
++    std::vector<VkSurfaceFormatKHR> formats(format_count);
++    if (!SurfaceQueryOk(
++            "vkGetPhysicalDeviceSurfaceFormatsKHR",
++            d().vkGetPhysicalDeviceSurfaceFormatsKHR(
++                physical_device_, surface_, &format_count, formats.data()))) {
++      destroy_old_swapchain();
++      return false;
++    }
++    assert(!formats.empty());
++    surface_format_ = formats[0];
++    for (const auto& format : formats) {
++      if (format.format == VK_FORMAT_B8G8R8A8_UNORM &&
++          format.colorSpace == VK_COLOR_SPACE_SRGB_NONLINEAR_KHR) {
++        surface_format_ = format;
++        break;
++      }
+     }
++    surface_format_cached_ = true;
+   }
+ 
+   // --------------------------------------------------------------------------
+@@ -1069,13 +1093,14 @@ bool WaylandVulkanBackend::InitializeSwapChain() {
+   if (!SurfaceQueryOk("vkGetPhysicalDeviceSurfaceCapabilitiesKHR",
+                       d().vkGetPhysicalDeviceSurfaceCapabilitiesKHR(
+                           physical_device_, surface_, &surface_capabilities))) {
++    destroy_old_swapchain();
+     return false;
+   }
+ 
+   VkPhysicalDeviceProperties device_properties{};
+   d().vkGetPhysicalDeviceProperties(physical_device_, &device_properties);
+   const VkExtent2D clientSize = wl_vulkan::SwapchainExtent(
+-      surface_capabilities, {width_, height_}, device_properties);
++      surface_capabilities, {desired_w, desired_h}, device_properties);
+ 
+   // --------------------------------------------------------------------------
+   // Desired image count
+@@ -1085,9 +1110,6 @@ bool WaylandVulkanBackend::InitializeSwapChain() {
+   const uint32_t minImageCount = surface_capabilities.minImageCount;
+   uint32_t desiredImageCount = minImageCount + 1;
+ 
+-  // According to section 30.5 of VK 1.1, maxImageCount of zero means "that
+-  // there is no limit on the number of images, though there may be limits
+-  // related to the total amount of memory used by presentable images."
+   if (maxImageCount != 0 && desiredImageCount > maxImageCount) {
+     ihs::log::error("Swap chain does not support {} images.",
+                     desiredImageCount);
+@@ -1095,75 +1117,72 @@ bool WaylandVulkanBackend::InitializeSwapChain() {
+   }
+ 
+   // --------------------------------------------------------------------------
+-  // Choose the present mode.
++  // Choose the present mode (cached after initial creation).
+   // --------------------------------------------------------------------------
+-
+-  uint32_t mode_count;
+-  if (!SurfaceQueryOk("vkGetPhysicalDeviceSurfacePresentModesKHR",
+-                      d().vkGetPhysicalDeviceSurfacePresentModesKHR(
+-                          physical_device_, surface_, &mode_count, nullptr))) {
+-    return false;
+-  }
+-  std::vector<VkPresentModeKHR> modes(mode_count);
+-  if (!SurfaceQueryOk(
+-          "vkGetPhysicalDeviceSurfacePresentModesKHR",
+-          d().vkGetPhysicalDeviceSurfacePresentModesKHR(
+-              physical_device_, surface_, &mode_count, modes.data()))) {
+-    return false;
+-  }
+-  assert(!formats.empty());  // Shouldn't be possible.
+-
+-  // Default = FIFO (strict vblank gating, the spec-mandated mode). Env
+-  // override IVI_VK_PRESENT_MODE picks an alternative IFF the compositor
+-  // advertises it; otherwise warn and fall back to FIFO. MAILBOX is the
+-  // interesting case for vsync_callback profiling: it lets the rasterizer
+-  // outpace scanout, weakening Mesa's WSI backpressure so Flutter's
+-  // own scheduling drift becomes visible at the present-interval layer.
+-  VkPresentModeKHR requested_mode = kPreferredPresentMode;
+-  if (const char* env = std::getenv("IVI_VK_PRESENT_MODE"); env != nullptr) {
+-    const std::string_view name(env);
+-    if (name == "mailbox") {
+-      requested_mode = VK_PRESENT_MODE_MAILBOX_KHR;
+-    } else if (name == "fifo_relaxed") {
+-      requested_mode = VK_PRESENT_MODE_FIFO_RELAXED_KHR;
+-    } else if (name == "immediate") {
+-      requested_mode = VK_PRESENT_MODE_IMMEDIATE_KHR;
+-    } else if (name != "fifo") {
+-      ihs::log::warn(
+-          "[WaylandVulkanBackend] IVI_VK_PRESENT_MODE='{}' unrecognized; "
+-          "valid: fifo|fifo_relaxed|mailbox|immediate. Falling back to fifo.",
+-          env);
++  if (!present_mode_cached_) {
++    uint32_t mode_count;
++    if (!SurfaceQueryOk("vkGetPhysicalDeviceSurfacePresentModesKHR",
++                        d().vkGetPhysicalDeviceSurfacePresentModesKHR(
++                            physical_device_, surface_, &mode_count,
++                            nullptr))) {
++      destroy_old_swapchain();
++      return false;
+     }
+-  }
+-  VkPresentModeKHR present_mode = modes[0];
+-  bool got_requested = false;
+-  for (const auto& mode : modes) {
+-    if (mode == requested_mode) {
+-      present_mode = mode;
+-      got_requested = true;
+-      break;
++    std::vector<VkPresentModeKHR> modes(mode_count);
++    if (!SurfaceQueryOk(
++            "vkGetPhysicalDeviceSurfacePresentModesKHR",
++            d().vkGetPhysicalDeviceSurfacePresentModesKHR(
++                physical_device_, surface_, &mode_count, modes.data()))) {
++      destroy_old_swapchain();
++      return false;
+     }
+-  }
+-  if (!got_requested && requested_mode != kPreferredPresentMode) {
+-    // Requested mode wasn't advertised — fall back to FIFO if present
+-    // (it's required by the spec for any compositor that supports a
+-    // swapchain at all), else first available.
++
++    VkPresentModeKHR requested_mode = kPreferredPresentMode;
++    if (const char* env = std::getenv("IVI_VK_PRESENT_MODE"); env != nullptr) {
++      const std::string_view name(env);
++      if (name == "mailbox") {
++        requested_mode = VK_PRESENT_MODE_MAILBOX_KHR;
++      } else if (name == "fifo_relaxed") {
++        requested_mode = VK_PRESENT_MODE_FIFO_RELAXED_KHR;
++      } else if (name == "immediate") {
++        requested_mode = VK_PRESENT_MODE_IMMEDIATE_KHR;
++      } else if (name != "fifo") {
++        ihs::log::warn(
++            "[WaylandVulkanBackend] IVI_VK_PRESENT_MODE='{}' unrecognized; "
++            "valid: fifo|fifo_relaxed|mailbox|immediate. Falling back to fifo.",
++            env);
++      }
++    }
++    VkPresentModeKHR present_mode = modes[0];
++    bool got_requested = false;
+     for (const auto& mode : modes) {
+-      if (mode == kPreferredPresentMode) {
++      if (mode == requested_mode) {
+         present_mode = mode;
++        got_requested = true;
+         break;
+       }
+     }
+-    ihs::log::warn(
+-        "[WaylandVulkanBackend] requested present mode {} not advertised "
+-        "by compositor; using {}.",
+-        static_cast<int>(requested_mode), static_cast<int>(present_mode));
++    if (!got_requested && requested_mode != kPreferredPresentMode) {
++      for (const auto& mode : modes) {
++        if (mode == kPreferredPresentMode) {
++          present_mode = mode;
++          break;
++        }
++      }
++      ihs::log::warn(
++          "[WaylandVulkanBackend] requested present mode {} not advertised "
++          "by compositor; using {}.",
++          static_cast<int>(requested_mode), static_cast<int>(present_mode));
++    }
++    ihs::log::info("[WaylandVulkanBackend] present mode: {}",
++                   static_cast<int>(present_mode));
++    cached_present_mode_ = present_mode;
++    present_mode_cached_ = true;
+   }
+-  ihs::log::info("[WaylandVulkanBackend] present mode: {}",
+-                 static_cast<int>(present_mode));
+ 
+   // --------------------------------------------------------------------------
+-  // Create the swap chain.
++  // Create the swap chain, passing oldSwapchain so the driver can retire and
++  // recycle WSI state cleanly during interactive resizes.
+   // --------------------------------------------------------------------------
+   VkSwapchainCreateInfoKHR info{};
+   info.sType = VK_STRUCTURE_TYPE_SWAPCHAIN_CREATE_INFO_KHR;
+@@ -1175,12 +1194,6 @@ bool WaylandVulkanBackend::InitializeSwapChain() {
+   swapchain_extent_ =
+       clientSize;  // the extent the images (and views) are made at
+   info.imageArrayLayers = 1;
+-  // The compositor present path (PresentLayersImpl/BlitStoreToSwapchain) blits
+-  // each backing store into the swapchain image, so it must be a transfer
+-  // destination — not just a color attachment. Request TRANSFER_DST_BIT in
+-  // addition; gate it on the surface's advertised usage so creation can't fail
+-  // on a compositor that doesn't support it (COLOR_ATTACHMENT_BIT is always
+-  // supported per spec).
+   info.imageUsage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT;
+   if (surface_capabilities.supportedUsageFlags &
+       VK_IMAGE_USAGE_TRANSFER_DST_BIT) {
+@@ -1192,14 +1205,26 @@ bool WaylandVulkanBackend::InitializeSwapChain() {
+                          VK_COMPOSITE_ALPHA_INHERIT_BIT_KHR)
+                             ? VK_COMPOSITE_ALPHA_INHERIT_BIT_KHR
+                             : VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR;
+-  info.presentMode = present_mode;
++  info.presentMode = cached_present_mode_;
+   info.clipped = VK_TRUE;
++  info.oldSwapchain = old_swapchain;
+ 
+-  auto result = d().vkCreateSwapchainKHR(device_, &info, VKALLOC, &swapchain_);
++  const bool rebuilt = old_swapchain != VK_NULL_HANDLE;
++  VkSwapchainKHR new_swapchain = VK_NULL_HANDLE;
++  auto result =
++      d().vkCreateSwapchainKHR(device_, &info, VKALLOC, &new_swapchain);
++  destroy_old_swapchain();
+   if (result != VK_SUCCESS) {
+     swapchain_ = VK_NULL_HANDLE;
+     return SurfaceQueryOk("vkCreateSwapchainKHR", result);
+   }
++  swapchain_ = new_swapchain;
++  if (rebuilt) {
++    // Do not block the freshly resized frame waiting on a stale pre-resize
++    // wl_surface.frame callback (which can stall 100 ms and drop the resize
++    // frame into scratch_image_).
++    DisarmFrameCallback();
++  }
+ 
+   // --------------------------------------------------------------------------
+   // Fetch swap chain images
+@@ -1367,9 +1392,16 @@ FlutterVulkanImage WaylandVulkanBackend::GetNextImageCallback(
+     };
+   };
+ 
++  // Match the exact extent Flutter is about to render into when provided so
++  // interactive resizes never blit/stretch a mismatched frame.
++  std::optional<VkExtent2D> frame_extent;
++  if (frame_info->size.width > 0 && frame_info->size.height > 0) {
++    frame_extent = VkExtent2D{frame_info->size.width, frame_info->size.height};
++  }
++
+   // No swapchain to acquire from: a rebuild failed (#844), and acquiring from
+   // the old handle or a null one is invalid usage.
+-  if (!b->EnsureSwapChain()) {
++  if (!b->EnsureSwapChain(frame_extent)) {
+     return scratch();
+   }
+ 
+@@ -1395,11 +1427,8 @@ FlutterVulkanImage WaylandVulkanBackend::GetNextImageCallback(
+     }
+     b->NoteAcquireFailure(acquired);
+     if (acquired == VK_ERROR_OUT_OF_DATE_KHR) {
+-      // Through the resize path, so the old swapchain is destroyed before its
+-      // replacement is created on the same surface rather than left alive
+-      // beside it.
+-      b->resize_pending_ = true;
+-      if (!b->EnsureSwapChain()) {
++      b->swapchain_out_of_date_.store(true, std::memory_order_release);
++      if (!b->EnsureSwapChain(frame_extent)) {
+         return scratch();
+       }
+     } else if (acquired != VK_TIMEOUT && acquired != VK_NOT_READY) {
+@@ -1485,7 +1514,7 @@ bool WaylandVulkanBackend::PresentCallback(
+   // before recreating them; rebuilding here would skip that teardown and leak
+   // them. Mirrors the compositor path (PresentLayersImpl).
+   if (result == VK_SUBOPTIMAL_KHR || result == VK_ERROR_OUT_OF_DATE_KHR) {
+-    b->resize_pending_ = true;
++    b->swapchain_out_of_date_.store(true, std::memory_order_release);
+   }
+   // No vkQueueWaitIdle here: CPU/GPU now pipeline across frames. Reuse of
+   // this image's command buffer and semaphore is gated by the next
+@@ -1876,6 +1905,9 @@ void WaylandVulkanBackend::ArmFrameCallback(wl_surface* surface) {
+   frame_callback_ = wl_surface_frame(surface);
+   wl_callback_add_listener(frame_callback_, &kFrameListener, this);
+   frame_ready_ = false;
++  if (wl_display_ != nullptr) {
++    wl_display_flush(wl_display_);
++  }
+ }
+ 
+ void WaylandVulkanBackend::DisarmFrameCallback() {
+@@ -1984,16 +2016,18 @@ void WaylandVulkanBackend::Resize(size_t /* index */,
+                                   Engine* engine,
+                                   const int32_t width,
+                                   const int32_t height) {
+-  if (width_ != static_cast<uint32_t>(width) ||
+-      height_ != static_cast<uint32_t>(height)) {
+-    resize_pending_ = true;
+-    width_ = static_cast<uint32_t>(width);
+-    height_ = static_cast<uint32_t>(height);
++  const auto new_w = static_cast<uint32_t>(width);
++  const auto new_h = static_cast<uint32_t>(height);
++  if (width_.load(std::memory_order_acquire) != new_w ||
++      height_.load(std::memory_order_acquire) != new_h) {
++    width_.store(new_w, std::memory_order_release);
++    height_.store(new_h, std::memory_order_release);
++    resize_pending_.store(true, std::memory_order_release);
+     if (engine) {
+-      if (engine->SetWindowSize(static_cast<size_t>(height),
+-                                static_cast<size_t>(width)) != kSuccess) {
+-        ihs::log::error("Failed to set Flutter Engine Window Size");
+-      }
++      // Non-blocking, coalescing metrics delivery so the Wayland reactor
++      // thread never stalls on RunSync during interactive window drags.
++      engine->SetWindowSizeAsync(static_cast<size_t>(height),
++                                 static_cast<size_t>(width));
+     }
+   }
+ }
+@@ -2599,7 +2633,7 @@ bool WaylandVulkanBackend::PresentLayersImpl(const FlutterLayer** layers,
+       device_, swapchain_, kAcquireTimeoutNs, slot.image_available,
+       VK_NULL_HANDLE, &image_index);
+   if (acquired == VK_SUBOPTIMAL_KHR || acquired == VK_ERROR_OUT_OF_DATE_KHR) {
+-    resize_pending_ = true;
++    swapchain_out_of_date_.store(true, std::memory_order_release);
+   }
+   if (acquired != VK_SUCCESS && acquired != VK_SUBOPTIMAL_KHR) {
+     NoteAcquireFailure(acquired);
+@@ -2862,7 +2896,7 @@ bool WaylandVulkanBackend::PresentLayersImpl(const FlutterLayer** layers,
+   }
+   FinishPresentation(feedback, presented);
+   if (result == VK_SUBOPTIMAL_KHR || result == VK_ERROR_OUT_OF_DATE_KHR) {
+-    resize_pending_ = true;
++    swapchain_out_of_date_.store(true, std::memory_order_release);
+   }
+ 
+   ProfilePresent(result == VK_SUCCESS);
+diff --git a/shell/backend/wayland_vulkan/wayland_vulkan.h b/shell/backend/wayland_vulkan/wayland_vulkan.h
+index be2ca23..15592af 100644
+--- a/shell/backend/wayland_vulkan/wayland_vulkan.h
++++ b/shell/backend/wayland_vulkan/wayland_vulkan.h
+@@ -303,7 +303,11 @@ class WaylandVulkanBackend final : public Backend {
+   VkFence image_ready_fence_{};
+   uint32_t last_image_index_{};
+ 
+-  bool resize_pending_;
++  std::atomic<bool> resize_pending_{false};
++  std::atomic<bool> swapchain_out_of_date_{false};
++  bool surface_format_cached_{false};
++  bool present_mode_cached_{false};
++  VkPresentModeKHR cached_present_mode_{kPreferredPresentMode};
+   // Rasterizer thread only, like the swapchain they describe. Once a swapchain
+   // has been built, failing to build another is a rebuild failing at runtime,
+   // which skips frames rather than ending the process. A lost surface stays
+@@ -313,8 +317,8 @@ class WaylandVulkanBackend final : public Backend {
+   bool surface_lost_{false};
+ 
+   wl_display* wl_display_;
+-  uint32_t width_;
+-  uint32_t height_;
++  std::atomic<uint32_t> width_{0};
++  std::atomic<uint32_t> height_{0};
+ 
+   /**
+    * @brief Create Vulkan instance
+@@ -356,7 +360,8 @@ class WaylandVulkanBackend final : public Backend {
+    * @relation
+    * wayland
+    */
+-  bool InitializeSwapChain();
++  bool InitializeSwapChain(
++      std::optional<VkExtent2D> requested_extent = std::nullopt);
+ 
+   /**
+    * @brief Rebuild the swapchain if a resize is pending or the last rebuild
+@@ -364,7 +369,8 @@ class WaylandVulkanBackend final : public Backend {
+    * @return false when there is no swapchain to present to; the caller skips
+    * the frame
+    */
+-  bool EnsureSwapChain();
++  bool EnsureSwapChain(
++      std::optional<VkExtent2D> requested_extent = std::nullopt);
+ 
+   /**
+    * @brief Check a surface query made while building the swapchain
 diff --git a/shell/display/idisplay.h b/shell/display/idisplay.h
 index b18b5fc..4a08d8a 100644
 --- a/shell/display/idisplay.h
@@ -48,6 +574,98 @@ index b18b5fc..4a08d8a 100644
 +
   protected:
    IDisplay() = default;
+ };
+diff --git a/shell/engine.cc b/shell/engine.cc
+index 95bb0cd..7628def 100644
+--- a/shell/engine.cc
++++ b/shell/engine.cc
+@@ -666,6 +666,63 @@ FlutterEngineResult Engine::SetWindowSize(const size_t height,
+   return kSuccess;
+ }
+ 
++void Engine::SetWindowSizeAsync(const size_t height, const size_t width) {
++  if (!m_running || !m_platform_task_runner) {
++    return;
++  }
++  bool should_post = false;
++  {
++    std::lock_guard<std::mutex> lock(m_pending_metrics_mu);
++    m_pending_metrics_width = width;
++    m_pending_metrics_height = height;
++    if (!m_pending_metrics_queued) {
++      m_pending_metrics_queued = true;
++      should_post = true;
++    }
++  }
++  if (!should_post) {
++    return;
++  }
++  m_platform_task_runner->Post([this]() {
++    size_t target_w = 0;
++    size_t target_h = 0;
++    {
++      std::lock_guard<std::mutex> lock(m_pending_metrics_mu);
++      target_w = m_pending_metrics_width;
++      target_h = m_pending_metrics_height;
++      m_pending_metrics_queued = false;
++    }
++    if (!m_running || !m_flutter_engine) {
++      return;
++    }
++    if (target_w == m_prev_width && target_h == m_prev_height) {
++      return;
++    }
++    m_prev_width = target_w;
++    m_prev_height = target_h;
++    RecordViewPixelRatio(0, m_prev_pixel_ratio);
++    const FlutterWindowMetricsEvent fwme = {
++        .struct_size = sizeof(FlutterWindowMetricsEvent),
++        .width = target_w,
++        .height = target_h,
++        .pixel_ratio = m_prev_pixel_ratio,
++        .left = 0,
++        .top = 0,
++        .physical_view_inset_top = 0,
++        .physical_view_inset_right = 0,
++        .physical_view_inset_bottom = 0,
++        .physical_view_inset_left = 0,
++        .display_id = homescreen::kPrimaryDisplayId,
++        .view_id = 0,
++        .has_constraints = false,
++        .min_width_constraint = 0,
++        .min_height_constraint = 0,
++        .max_width_constraint = 0,
++        .max_height_constraint = 0};
++    (void)LibFlutterEngine->SendWindowMetricsEvent(m_flutter_engine, &fwme);
++  });
++}
++
+ void Engine::OnAddViewComplete(const FlutterAddViewResult* result) {
+   if (result == nullptr) {
+     return;
+diff --git a/shell/engine.h b/shell/engine.h
+index 2e2d031..18a1baa 100644
+--- a/shell/engine.h
++++ b/shell/engine.h
+@@ -130,6 +130,9 @@ class Engine {
+    * flutter
+    */
+   FlutterEngineResult SetWindowSize(size_t height, size_t width);
++  // Non-blocking, coalescing variant for interactive Wayland resizes so the
++  // event reactor thread never stalls waiting on the Flutter platform thread.
++  void SetWindowSizeAsync(size_t height, size_t width);
+ 
+   /**
+    * @brief Attach an additional view to this engine, so one engine can drive
+@@ -753,4 +756,9 @@ class Engine {
+ 
+   std::vector<FlutterPointerEvent> m_pointer_events;
+   std::mutex m_pointer_mutex;
++
++  std::mutex m_pending_metrics_mu;
++  size_t m_pending_metrics_width{0};
++  size_t m_pending_metrics_height{0};
++  bool m_pending_metrics_queued{false};
  };
 diff --git a/shell/main.cc b/shell/main.cc
 index 597d1d9..0517a24 100644
@@ -204,7 +822,7 @@ index 8d1df92..affbb58 100644
    // Assigned by App; see the constructor.
    std::string m_name;
 diff --git a/shell/wayland/display.cc b/shell/wayland/display.cc
-index 6e62a18..2e53534 100644
+index 6e62a18..e0ea4e6 100644
 --- a/shell/wayland/display.cc
 +++ b/shell/wayland/display.cc
 @@ -93,6 +93,7 @@ Display::Display(const bool enable_cursor,
@@ -323,7 +941,45 @@ index 6e62a18..2e53534 100644
      app_->display->OnKeyboardFocus(*app_,
                                     reinterpret_cast<wl_surface*>(surface));
    }
-@@ -1754,6 +1819,42 @@ void Display::OnReactor(std::function<void()> fn) const {
+@@ -1135,6 +1200,18 @@ int Display::PollEvents() {
+   for (const auto& seat : m_all_seats) {
+     seat->touch_frame.EndOfDispatch();
+   }
++  {
++    std::vector<WaylandWindow*> windows;
++    {
++      std::lock_guard<std::mutex> lock(m_windows_lock);
++      windows = m_windows;
++    }
++    for (auto* w : windows) {
++      if (w != nullptr) {
++        w->FlushPendingConfigure();
++      }
++    }
++  }
+   return n;
+ }
+ 
+@@ -1171,6 +1248,18 @@ void Display::ArmWaylandRead() {
+                        for (const auto& seat : m_all_seats) {
+                          seat->touch_frame.EndOfDispatch();
+                        }
++                       {
++                         std::vector<WaylandWindow*> windows;
++                         {
++                           std::lock_guard<std::mutex> lock(m_windows_lock);
++                           windows = m_windows;
++                         }
++                         for (auto* w : windows) {
++                           if (w != nullptr) {
++                             w->FlushPendingConfigure();
++                           }
++                         }
++                       }
+                        ArmWaylandRead();
+                      });
+ }
+@@ -1754,6 +1843,42 @@ void Display::OnReactor(std::function<void()> fn) const {
    }
  }
  
@@ -454,7 +1110,7 @@ index 26adf70..ee94a37 100644
    ShellSurface() = default;
  };
 diff --git a/shell/wayland/shell/xdg_shell.cc b/shell/wayland/shell/xdg_shell.cc
-index d2445a0..e1a3cbd 100644
+index d2445a0..f08e32d 100644
 --- a/shell/wayland/shell/xdg_shell.cc
 +++ b/shell/wayland/shell/xdg_shell.cc
 @@ -25,14 +25,28 @@
@@ -532,7 +1188,7 @@ index d2445a0..e1a3cbd 100644
    void SetTitle(const std::string& title) override {
      if (xdg_toplevel_) {
        xdg_toplevel_.Get()->SetTitle(title.c_str());
-@@ -104,6 +139,54 @@ class XdgShellSurface final : public ShellSurface {
+@@ -104,16 +139,74 @@ class XdgShellSurface final : public ShellSurface {
      }
    }
  
@@ -587,19 +1243,57 @@ index d2445a0..e1a3cbd 100644
    // --- xdg CRTP handler callbacks (App contract) ---------------------------
  
    // ack_configure already sent by XdgSurfaceHandler before this fires.
-@@ -151,9 +234,11 @@ class XdgShellSurface final : public ShellSurface {
+-  void OnXdgSurfaceConfigure(uint32_t /*serial*/) {}
++  // Apply the latched xdg_toplevel.configure atomically on xdg_surface.configure
++  // per the xdg-shell specification.
++  void OnXdgSurfaceConfigure(uint32_t /*serial*/) {
++    if (!config_.on_configure) {
++      has_pending_configure_ = false;
++      return;
++    }
++    const SurfaceConfigure c =
++        has_pending_configure_ ? pending_configure_ : SurfaceConfigure{};
++    has_pending_configure_ = false;
++    config_.on_configure(c);
++  }
+ 
+   void OnToplevelConfigure(int32_t width,
+                            int32_t height,
+-                           wl_array* states) const {
+-    // Always notify (even on a 0x0 "pick your own size" configure) so the
+-    // window can clear its wait-for-configure gate and refresh its state flags.
++                           wl_array* states) {
++    // Latch configure state until xdg_surface.configure commits it.
+     SurfaceConfigure c;
+     c.width = width;
+     c.height = height;
+@@ -139,9 +232,8 @@ class XdgShellSurface final : public ShellSurface {
+         }
+       }
+     }
+-    if (config_.on_configure) {
+-      config_.on_configure(c);
+-    }
++    pending_configure_ = c;
++    has_pending_configure_ = true;
+   }
+ 
+   void OnToplevelClose() const {
+@@ -151,9 +243,13 @@ class XdgShellSurface final : public ShellSurface {
    }
  
   private:
 +  wl_surface* surface_{};
    WindowConfig config_;
++  SurfaceConfigure pending_configure_{};
++  bool has_pending_configure_{false};
    wl::WlPtr<wl::XdgSurfaceHandler<XdgShellSurface>> xdg_surface_;
    wl::WlPtr<XdgToplevelHandler> xdg_toplevel_;
 +  wl::WlPtr<XdgDecorationHandler> decoration_;
  };
  
  void XdgToplevelHandler::OnConfigure(int32_t w, int32_t h, wl_array* states) {
-@@ -170,10 +255,29 @@ void XdgToplevelHandler::OnClose() {
+@@ -170,10 +266,29 @@ void XdgToplevelHandler::OnClose() {
  
  }  // namespace
  
@@ -629,7 +1323,7 @@ index d2445a0..e1a3cbd 100644
    if (interface != xc::xdg_wm_base_traits::wl_iface().name) {
      return false;
    }
-@@ -195,7 +299,8 @@ std::unique_ptr<ShellSurface> XdgShell::CreateSurface(
+@@ -195,7 +310,8 @@ std::unique_ptr<ShellSurface> XdgShell::CreateSurface(
      ihs::log::error("[XdgShell] CreateSurface called before xdg_wm_base bound");
      return nullptr;
    }
@@ -669,32 +1363,62 @@ index 6727ba1..fcdeb19 100644
  
  }  // namespace ivi
 diff --git a/shell/wayland/window.cc b/shell/wayland/window.cc
-index 301bac9..6f6bb6b 100644
+index 301bac9..00a1cfe 100644
 --- a/shell/wayland/window.cc
 +++ b/shell/wayland/window.cc
-@@ -150,10 +150,21 @@ WaylandWindow::WaylandWindow(const size_t index,
+@@ -148,50 +148,26 @@ WaylandWindow::WaylandWindow(const size_t index,
+   cfg.height = m_geometry.height;
+   cfg.ivi_surface_id = m_ivi_surface_id;
    cfg.on_configure = [this](const ivi::SurfaceConfigure& c) {
-     // Refresh window-state flags from the compositor's configure (xdg only;
-     // ivi/simple report all-false). These gate the sizing decision below.
-+    const bool prev_maximized = m_maximized.load();
-     m_fullscreen = c.fullscreen;
-     m_maximized = c.maximized;
-     m_resize = c.resizing;
-     m_activated = c.activated;
-+    if (prev_maximized != c.maximized) {
-+      std::function<void(bool)> cb;
-+      {
-+        std::lock_guard<std::mutex> lock(m_desktop_cb_mutex);
-+        cb = m_maximized_cb;
-+      }
-+      if (cb) {
-+        cb(c.maximized);
-+      }
-+    }
-     const int32_t w = c.width;
-     const int32_t h = c.height;
-     if (w > 0 && h > 0) {
-@@ -192,6 +203,14 @@ WaylandWindow::WaylandWindow(const size_t index,
+-    // Refresh window-state flags from the compositor's configure (xdg only;
+-    // ivi/simple report all-false). These gate the sizing decision below.
+-    m_fullscreen = c.fullscreen;
+-    m_maximized = c.maximized;
+-    m_resize = c.resizing;
+-    m_activated = c.activated;
+-    const int32_t w = c.width;
+-    const int32_t h = c.height;
+-    if (w > 0 && h > 0) {
+-      if (!m_fullscreen && !m_maximized) {
+-        m_window_size.width = w;
+-        m_window_size.height = h;
+-      }
+-      m_geometry.width = w;
+-      m_geometry.height = h;
+-    } else if (!m_fullscreen && !m_maximized) {
+-      // (0,0) configure = "client picks size". Cap to the compositor's
+-      // configure_bounds hint (if known) or the output mode so we don't render
+-      // off-screen.
+-      int32_t cap_w = m_configure_bounds.width;
+-      int32_t cap_h = m_configure_bounds.height;
+-      if (cap_w <= 0 || cap_h <= 0) {
+-        const auto out = m_display->GetVideoModeSize(m_output_index);
+-        cap_w = out.first;
+-        cap_h = out.second;
+-      }
+-      int32_t target_w = m_window_size.width;
+-      int32_t target_h = m_window_size.height;
+-      if (cap_w > 0 && target_w > cap_w) {
+-        target_w = cap_w;
+-      }
+-      if (cap_h > 0 && target_h > cap_h) {
+-        target_h = cap_h;
+-      }
+-      m_geometry.width = target_w;
+-      m_geometry.height = target_h;
++    if (m_wait_for_configure) {
++      // Initial configure gates startup before the reactor loop runs.
++      ApplyConfigure(c);
++      return;
+     }
+-    m_wait_for_configure = false;
+-    // Geometry may have changed: refresh the mapping, resize in buffer px.
+-    DeclareSurfaceMapping();
+-    ResizeTarget();
++    // Coalesce bursts of interactive-resize configures within a single
++    // Wayland dispatch batch; Display flushes once after dispatch_pending.
++    m_pending_configure = c;
++    m_has_pending_configure = true;
    };
    cfg.on_close = [this]() {
      if (m_view_id == 0) {
@@ -709,7 +1433,81 @@ index 301bac9..6f6bb6b 100644
        HandleCompositorClose(m_index);
      } else {
        CloseAddedView();
-@@ -753,3 +772,92 @@ void WaylandWindow::ReleasePlaceholder() {
+@@ -622,6 +598,73 @@ void WaylandWindow::SetBasePixelRatio(const double ratio) {
+   }
+ }
+ 
++void WaylandWindow::ApplyConfigure(const ivi::SurfaceConfigure& c) {
++  const bool was_waiting = m_wait_for_configure;
++  const int32_t prev_w = m_geometry.width;
++  const int32_t prev_h = m_geometry.height;
++  const bool prev_maximized = m_maximized.load();
++  m_fullscreen = c.fullscreen;
++  m_maximized = c.maximized;
++  m_resize = c.resizing;
++  m_activated = c.activated;
++  if (prev_maximized != c.maximized) {
++    std::function<void(bool)> cb;
++    {
++      std::lock_guard<std::mutex> lock(m_desktop_cb_mutex);
++      cb = m_maximized_cb;
++    }
++    if (cb) {
++      cb(c.maximized);
++    }
++  }
++  const int32_t w = c.width;
++  const int32_t h = c.height;
++  if (w > 0 && h > 0) {
++    if (!m_fullscreen && !m_maximized) {
++      m_window_size.width = w;
++      m_window_size.height = h;
++    }
++    m_geometry.width = w;
++    m_geometry.height = h;
++  } else if (!m_fullscreen && !m_maximized) {
++    // (0,0) configure = "client picks size". Cap to the compositor's
++    // configure_bounds hint (if known) or the output mode so we don't render
++    // off-screen.
++    int32_t cap_w = m_configure_bounds.width;
++    int32_t cap_h = m_configure_bounds.height;
++    if (cap_w <= 0 || cap_h <= 0) {
++      const auto out = m_display->GetVideoModeSize(m_output_index);
++      cap_w = out.first;
++      cap_h = out.second;
++    }
++    int32_t target_w = m_window_size.width;
++    int32_t target_h = m_window_size.height;
++    if (cap_w > 0 && target_w > cap_w) {
++      target_w = cap_w;
++    }
++    if (cap_h > 0 && target_h > cap_h) {
++      target_h = cap_h;
++    }
++    m_geometry.width = target_w;
++    m_geometry.height = target_h;
++  }
++  m_wait_for_configure = false;
++  if (was_waiting || m_geometry.width != prev_w ||
++      m_geometry.height != prev_h) {
++    DeclareSurfaceMapping();
++    ResizeTarget();
++  }
++}
++
++void WaylandWindow::FlushPendingConfigure() {
++  if (!m_has_pending_configure) {
++    return;
++  }
++  const ivi::SurfaceConfigure c = m_pending_configure;
++  m_has_pending_configure = false;
++  ApplyConfigure(c);
++}
++
+ void WaylandWindow::ResizeTarget() {
+   if (m_view_id == 0) {
+     m_backend->Resize(m_index, m_flutter_engine.get(), PhysWidth(),
+@@ -753,3 +796,92 @@ void WaylandWindow::ReleasePlaceholder() {
      m_placeholder_size = 0;
    }
  }
@@ -803,7 +1601,7 @@ index 301bac9..6f6bb6b 100644
 +  m_close_interceptor = std::move(cb);
 +}
 diff --git a/shell/wayland/window.h b/shell/wayland/window.h
-index caabeb9..9e55e4e 100644
+index caabeb9..ad6be7c 100644
 --- a/shell/wayland/window.h
 +++ b/shell/wayland/window.h
 @@ -17,7 +17,9 @@
@@ -816,7 +1614,7 @@ index caabeb9..9e55e4e 100644
  #include <set>
  #include <string>
  
-@@ -200,6 +202,20 @@ class WaylandWindow {
+@@ -200,6 +202,22 @@ class WaylandWindow {
    // bound for this surface.
    void OnOutputScaleChanged(size_t output_index, int32_t new_scale);
  
@@ -833,11 +1631,30 @@ index caabeb9..9e55e4e 100644
 +  [[nodiscard]] bool IsFrameless() const { return m_frameless.load(); }
 +  void SetMaximizedCallback(std::function<void(bool)> cb);
 +  void SetCloseInterceptor(std::function<bool()> cb);
++  // Flush any configure coalesced during the current Wayland dispatch batch.
++  void FlushPendingConfigure();
 +
   private:
    size_t m_index;
    std::shared_ptr<Display> m_display;
-@@ -306,6 +322,10 @@ class WaylandWindow {
+@@ -225,6 +243,7 @@ class WaylandWindow {
+   // engine the view's metrics: SetWindowSize for view 0 (inside the backend's
+   // Resize), SetViewSize for an added view.
+   void ResizeTarget();
++  void ApplyConfigure(const ivi::SurfaceConfigure& c);
+   // An added view's window was closed by the compositor: take the view out of
+   // the engine and drop its render target, and keep the shell running.
+   void CloseAddedView();
+@@ -298,6 +317,8 @@ class WaylandWindow {
+   // same object (FlutterView owns the first) and double-free it on teardown.
+   Backend* m_backend{};
+   bool m_wait_for_configure{};
++  bool m_has_pending_configure{false};
++  ivi::SurfaceConfigure m_pending_configure{};
+ 
+   uint32_t m_ivi_surface_id;
+   // Written by configures on the event loop; read on the platform thread too
+@@ -306,6 +327,10 @@ class WaylandWindow {
    std::optional<std::pair<int32_t, int32_t>> m_size_before_app;
    std::atomic<bool> m_fullscreen{};
    std::atomic<bool> m_maximized{};

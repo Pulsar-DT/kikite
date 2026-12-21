@@ -237,6 +237,17 @@ void main() {
           findsOneWidget,
         );
 
+        // Window control buttons must sit flush against the right edge of the
+        // 1280px window, not stranded near the middle by a Flexible+Spacer split.
+        final titleBarRect = tester.getRect(
+          find.byKey(const ValueKey('desktop_standalone_title_bar')),
+        );
+        final closeBtnRect = tester.getRect(
+          find.byKey(const ValueKey('desktop_window_close')),
+        );
+        expect(titleBarRect.right, closeTo(1280.0, 0.5));
+        expect(closeBtnRect.right, closeTo(titleBarRect.right, 0.5));
+
         // Dragging the Settings title bar invokes native startDrag.
         await tester.drag(
           find.byKey(const ValueKey('desktop_window_drag_area')),

@@ -1,11 +1,47 @@
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:dbus/dbus.dart';
 import 'package:file_selector_platform_interface/file_selector_platform_interface.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:kikite/core/desktop/linux_portal_plugins.dart';
+import 'package:path/path.dart' as p;
+import 'package:xdg_directories/xdg_directories.dart' as xdg;
 
 void main() {
+  group('LinuxKikitePathProvider', () {
+    test('uses com.pulsar.kikite under XDG data/cache dirs without libgio', () async {
+      final tmp = await Directory.systemTemp.createTemp('kikite_path_test_');
+      final prevOverride = xdg.xdgEnvironmentOverride;
+      try {
+        final dataHome = p.join(tmp.path, 'data');
+        final cacheHome = p.join(tmp.path, 'cache');
+        final env = <String, String>{
+          'XDG_DATA_HOME': dataHome,
+          'XDG_CACHE_HOME': cacheHome,
+          'TMPDIR': p.join(tmp.path, 'tmp'),
+        };
+        xdg.xdgEnvironmentOverride = (key) => env[key];
+
+        final provider = LinuxKikitePathProvider(environment: env);
+        final support = await provider.getApplicationSupportPath();
+        final cache = await provider.getApplicationCachePath();
+        final temp = await provider.getTemporaryPath();
+
+        expect(support, p.join(dataHome, 'com.pulsar.kikite'));
+        expect(Directory(support!).existsSync(), isTrue);
+        expect(cache, p.join(cacheHome, 'com.pulsar.kikite'));
+        expect(Directory(cache!).existsSync(), isTrue);
+        expect(temp, p.join(tmp.path, 'tmp'));
+      } finally {
+        xdg.xdgEnvironmentOverride = prevOverride;
+        if (tmp.existsSync()) {
+          await tmp.delete(recursive: true);
+        }
+      }
+    });
+  });
+
   group('LinuxPortalFileSelector helpers', () {
     test('portalSenderSegment strips leading colon and replaces dots', () {
       expect(portalSenderSegment(':1.42'), '1_42');

@@ -432,6 +432,9 @@ class MiniPlayerBar extends ConsumerWidget {
     final rightPanelOpen = ref.watch(
       settingsProvider.select((s) => s.rightPanelOpen),
     );
+    final swipeDownToDismiss = ref.watch(
+      settingsProvider.select((s) => s.miniPlayerSwipeDownToDismiss),
+    );
     final width = MediaQuery.sizeOf(context).width;
     final s = AppScale.uiScaleForWidth(width);
     final iconDensity = s >= 1.15
@@ -450,17 +453,21 @@ class MiniPlayerBar extends ConsumerWidget {
             message: lastError,
             onDismiss: ctrl.dismissError,
           ),
-        Container(
-          constraints: BoxConstraints(
-            minHeight: isTouchTarget
-                ? 104
-                : (AppTokens.miniBarHeight * s).roundToDouble(),
-          ),
-          padding: EdgeInsets.symmetric(horizontal: (16 * s).roundToDouble()),
-          decoration: BoxDecoration(
-            color: c.shellSurface,
-            border: Border(top: BorderSide(color: c.line)),
-          ),
+        _MiniPlayerSwipeDownDismiss(
+          key: const Key('mini-player-bar-swipe-dismiss'),
+          enabled: swipeDownToDismiss && track != null,
+          onDismissed: () => _stopAndClearQueueWithUndo(context, ref),
+          child: Container(
+            constraints: BoxConstraints(
+              minHeight: isTouchTarget
+                  ? 104
+                  : (AppTokens.miniBarHeight * s).roundToDouble(),
+            ),
+            padding: EdgeInsets.symmetric(horizontal: (16 * s).roundToDouble()),
+            decoration: BoxDecoration(
+              color: c.shellSurface,
+              border: Border(top: BorderSide(color: c.line)),
+            ),
           child: Row(
             children: [
               Expanded(
@@ -825,6 +832,7 @@ class MiniPlayerBar extends ConsumerWidget {
               ),
             ],
           ),
+        ),
         ),
       ],
     );
@@ -1287,6 +1295,9 @@ class MiniPlayerCard extends ConsumerWidget {
     final retryAttempt = ref.watch(
       playbackProvider.select((s) => s.retryAttempt),
     );
+    final swipeDownToDismiss = ref.watch(
+      settingsProvider.select((s) => s.miniPlayerSwipeDownToDismiss),
+    );
     final ctrl = ref.read(playbackControllerProvider);
 
     Widget buildTrackRow(Track? rowTrack) => Row(
@@ -1364,65 +1375,260 @@ class MiniPlayerCard extends ConsumerWidget {
               onDismiss: ctrl.dismissError,
             ),
           ),
-        Container(
-          height: AppTokens.miniCardHeight,
+        _MiniPlayerSwipeDownDismiss(
+          key: const Key('mini-player-card-swipe-dismiss'),
+          enabled: swipeDownToDismiss && track != null,
           margin: const EdgeInsets.fromLTRB(10, 4, 10, 8),
-          decoration: BoxDecoration(
-            color: c.elevated,
-            borderRadius: BorderRadius.circular(AppTokens.radiusLg),
-            border: Border.all(color: c.line),
-          ),
-          clipBehavior: Clip.antiAlias,
-          child: InkWell(
-            onTap: track != null
-                ? () {
-                    AppHaptics.light();
-                    ref.read(playerSurfaceProvider.notifier).openExpanded();
-                  }
-                : null,
-            child: Column(
-              children: [
-                Expanded(
-                  child: Padding(
-                    padding: const EdgeInsets.only(left: 12, right: 6),
-                    child: Row(
-                      children: [
-                        Expanded(
-                          child: QueueTrackPager(
-                            emptyBuilder: (_) => buildTrackRow(null),
-                            itemBuilder: (_, item) => buildTrackRow(item.track),
+          borderRadius: BorderRadius.circular(AppTokens.radiusLg),
+          onDismissed: () => _stopAndClearQueueWithUndo(context, ref),
+          child: Container(
+            height: AppTokens.miniCardHeight,
+            decoration: BoxDecoration(
+              color: c.elevated,
+              borderRadius: BorderRadius.circular(AppTokens.radiusLg),
+              border: Border.all(color: c.line),
+            ),
+            clipBehavior: Clip.antiAlias,
+            child: InkWell(
+              onTap: track != null
+                  ? () {
+                      AppHaptics.light();
+                      ref.read(playerSurfaceProvider.notifier).openExpanded();
+                    }
+                  : null,
+              child: Column(
+                children: [
+                  Expanded(
+                    child: Padding(
+                      padding: const EdgeInsets.only(left: 12, right: 6),
+                      child: Row(
+                        children: [
+                          Expanded(
+                            child: QueueTrackPager(
+                              emptyBuilder: (_) => buildTrackRow(null),
+                              itemBuilder: (_, item) =>
+                                  buildTrackRow(item.track),
+                            ),
                           ),
-                        ),
-                        IconButton(
-                          tooltip: playing ? 'Pause' : 'Play',
-                          constraints: const BoxConstraints(
-                            minWidth: 48,
-                            minHeight: 48,
+                          IconButton(
+                            tooltip: playing ? 'Pause' : 'Play',
+                            constraints: const BoxConstraints(
+                              minWidth: 48,
+                              minHeight: 48,
+                            ),
+                            onPressed: track != null
+                                ? () {
+                                    AppHaptics.light();
+                                    unawaited(ctrl.togglePlayPause());
+                                  }
+                                : null,
+                            icon: Icon(
+                              playing
+                                  ? Icons.pause_rounded
+                                  : Icons.play_arrow_rounded,
+                              size: 26,
+                              color: track != null ? c.text : c.faint,
+                            ),
                           ),
-                          onPressed: track != null
-                              ? () {
-                                  AppHaptics.light();
-                                  unawaited(ctrl.togglePlayPause());
-                                }
-                              : null,
-                          icon: Icon(
-                            playing
-                                ? Icons.pause_rounded
-                                : Icons.play_arrow_rounded,
-                            size: 26,
-                            color: track != null ? c.text : c.faint,
-                          ),
-                        ),
-                      ],
+                        ],
+                      ),
                     ),
                   ),
-                ),
-                _MiniCardProgressStrip(track: track),
-              ],
+                  _MiniCardProgressStrip(track: track),
+                ],
+              ),
             ),
           ),
         ),
       ],
+    );
+  }
+}
+
+void _stopAndClearQueueWithUndo(BuildContext context, WidgetRef ref) {
+  final state = ref.read(playbackProvider);
+  final prevTracks = [for (final item in state.queue.items) item.track];
+  final prevIndex = state.queue.currentIndex;
+  final wasPlaying = state.playing;
+  final ctrl = ref.read(playbackControllerProvider);
+  final messenger = ScaffoldMessenger.maybeOf(context);
+  unawaited(ctrl.stopAndClearQueue());
+  if (prevTracks.isEmpty || messenger == null) return;
+  messenger
+    ..hideCurrentSnackBar()
+    ..showSnackBar(
+      SnackBar(
+        content: const Text('Stopped playback and cleared queue'),
+        action: SnackBarAction(
+          label: 'Undo',
+          onPressed: () {
+            final safeIndex = prevIndex.clamp(0, prevTracks.length - 1);
+            unawaited(
+              ctrl.playTracks(
+                prevTracks,
+                startIndex: safeIndex,
+                autoPlay: wasPlaying,
+              ),
+            );
+          },
+        ),
+      ),
+    );
+}
+
+/// Interactive slide-down wrapper for the mini player (Finamp-style).
+/// Dragging downward past the threshold stops playback and clears the queue.
+class _MiniPlayerSwipeDownDismiss extends StatefulWidget {
+  const _MiniPlayerSwipeDownDismiss({
+    super.key,
+    required this.enabled,
+    required this.onDismissed,
+    required this.child,
+    this.margin = EdgeInsets.zero,
+    this.borderRadius = BorderRadius.zero,
+  });
+
+  final bool enabled;
+  final VoidCallback onDismissed;
+  final Widget child;
+  final EdgeInsetsGeometry margin;
+  final BorderRadius borderRadius;
+
+  @override
+  State<_MiniPlayerSwipeDownDismiss> createState() =>
+      _MiniPlayerSwipeDownDismissState();
+}
+
+class _MiniPlayerSwipeDownDismissState
+    extends State<_MiniPlayerSwipeDownDismiss> {
+  static const double _kDismissThreshold = 32.0;
+  static const double _kMaxDragOffset = 72.0;
+  static const double _kFlingVelocity = 420.0;
+
+  double _dragOffset = 0.0;
+  bool _dragging = false;
+  bool _crossedThreshold = false;
+
+  void _handleDragStart(DragStartDetails _) {
+    setState(() {
+      _dragging = true;
+      _crossedThreshold = false;
+    });
+  }
+
+  void _handleDragUpdate(DragUpdateDetails details) {
+    final next = (_dragOffset + details.delta.dy).clamp(0.0, _kMaxDragOffset);
+    final crossed = next >= _kDismissThreshold;
+    if (crossed && !_crossedThreshold) {
+      AppHaptics.selection();
+    }
+    setState(() {
+      _dragOffset = next;
+      _crossedThreshold = crossed;
+    });
+  }
+
+  void _handleDragEnd(DragEndDetails details) {
+    final velocity = details.primaryVelocity ?? 0.0;
+    final shouldDismiss =
+        _dragOffset >= _kDismissThreshold || velocity >= _kFlingVelocity;
+    setState(() {
+      _dragging = false;
+      _dragOffset = 0.0;
+      _crossedThreshold = false;
+    });
+    if (shouldDismiss) {
+      AppHaptics.medium();
+      widget.onDismissed();
+    }
+  }
+
+  void _handleDragCancel() {
+    setState(() {
+      _dragging = false;
+      _dragOffset = 0.0;
+      _crossedThreshold = false;
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (!widget.enabled) {
+      return Padding(padding: widget.margin, child: widget.child);
+    }
+
+    final c = context.colors;
+    final progress = (_dragOffset / _kDismissThreshold).clamp(0.0, 1.0);
+    final active = _dragOffset > 1.0;
+
+    return Padding(
+      padding: widget.margin,
+      child: GestureDetector(
+        excludeFromSemantics: true,
+        behavior: HitTestBehavior.translucent,
+        onVerticalDragStart: _handleDragStart,
+        onVerticalDragUpdate: _handleDragUpdate,
+        onVerticalDragEnd: _handleDragEnd,
+        onVerticalDragCancel: _handleDragCancel,
+        child: ClipRRect(
+          borderRadius: widget.borderRadius,
+          child: Stack(
+            alignment: Alignment.center,
+            children: [
+              if (active)
+                Positioned.fill(
+                  child: DecoratedBox(
+                    decoration: BoxDecoration(
+                      color: (_crossedThreshold ? c.err : c.accent)
+                          .withValues(alpha: 0.14 * progress),
+                    ),
+                    child: Align(
+                      alignment: Alignment.topCenter,
+                      child: Padding(
+                        padding: const EdgeInsets.only(top: 6),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Icon(
+                              LucideIcons.circleStop,
+                              size: 14,
+                              color: _crossedThreshold ? c.err : c.dim,
+                            ),
+                            const SizedBox(width: 6),
+                            Text(
+                              _crossedThreshold
+                                  ? 'Release to stop & clear queue'
+                                  : 'Swipe down to stop',
+                              style: TextStyle(
+                                fontSize: 12,
+                                fontWeight: FontWeight.w600,
+                                color: _crossedThreshold ? c.err : c.dim,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              AnimatedSlide(
+                offset: Offset(0, _dragOffset / 64.0),
+                duration: _dragging
+                    ? Duration.zero
+                    : const Duration(milliseconds: 180),
+                curve: Curves.easeOutCubic,
+                child: AnimatedOpacity(
+                  opacity: (1.0 - (_dragOffset / 110.0)).clamp(0.45, 1.0),
+                  duration: _dragging
+                      ? Duration.zero
+                      : const Duration(milliseconds: 180),
+                  child: widget.child,
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
     );
   }
 }

@@ -401,5 +401,50 @@ void main() {
         client.close();
       },
     );
+
+    test(
+      'K5: playing=true during retry openPlaylist does not reset retryCount before audio advances',
+      () async {
+        final server = _onzokuServer();
+        final client = SubsonicClient(
+          server,
+          httpClient: MockClient((_) async => http.Response('{}', 200)),
+        );
+        final player = FakePlayerService();
+        final controller = PlaybackController(
+          player: player,
+          getClient: () => client,
+          getServer: () => server,
+          getQualityPreset: () => AudioQualityPreset.max,
+          getReplayGainMode: () => ReplayGainMode.off,
+          getGaplessEnabled: () => true,
+          retryBackoffs: const [
+            Duration(milliseconds: 5),
+            Duration(milliseconds: 5),
+            Duration(milliseconds: 5),
+          ],
+        );
+
+        await controller.playTracks([_track('bad'), _track('next')]);
+        expect(controller.state.currentTrack?.id, 'bad');
+        expect(player.openPlaylistCount, 1);
+
+        // Simulate mpv emitting playing=true synchronously on each openPlaylist
+        // followed by a fatal stream error at pos=0:00 (e.g. Subsonic error JSON).
+        for (var i = 0; i < 4; i++) {
+          player.simulateError('Failed to recognize file format.');
+          await Future<void>.delayed(const Duration(milliseconds: 25));
+        }
+
+        // Must exhaust retries (1 initial + 3 retries = 4 opens on 'bad', then skip to 'next').
+        expect(controller.state.currentTrack?.id, 'next');
+        expect(controller.state.lastError, contains('after 3 retries'));
+        expect(controller.state.retryAttempt, 0);
+
+        await controller.dispose();
+        await player.dispose();
+        client.close();
+      },
+    );
   });
 }

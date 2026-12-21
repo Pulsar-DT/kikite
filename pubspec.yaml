@@ -26,6 +26,8 @@ dependencies:
   crypto: ^3.0.8
   lucide_icons_flutter: ^4.0.5
   path_provider: ^2.1.6
+  path_provider_platform_interface: ^2.1.2
+  xdg_directories: ^1.1.0
   path: ^1.9.1
   drift: ^2.35.4
   drift_flutter: ^0.3.1

@@ -776,7 +776,7 @@ class PlaybackController {
   final Map<String, String> _localFilePathByTrackId = {};
 
   String? _resolveStandaloneLocalPath(Track track) {
-    if (!isLocalFileTrackId(track.id)) return null;
+    if (kIsWeb || !isLocalFileTrackId(track.id)) return null;
     final registered = _localFilePathByTrackId[track.id];
     if (registered != null && registered.isNotEmpty) return registered;
     final derived = track.id.substring(localTrackIdPrefix.length).trim();
@@ -1023,7 +1023,6 @@ class PlaybackController {
       _player.playingStream.listen((playing) {
         if (_isCasting || _isRemoteSessionControlling) return;
         final wasPlaying = _state.playing;
-        final recoveredRetries = playing ? _retryCount : 0;
         _emit(_state.copyWith(playing: playing));
         if (playing != wasPlaying) {
           _logger?.info(
@@ -1059,16 +1058,13 @@ class PlaybackController {
           }
         }
         if (playing) {
-          if (recoveredRetries > 0) {
-            _logger?.info(
-              '[player] Playback recovered after $recoveredRetries retry attempt(s)',
-            );
-          }
-          _retryCount = 0;
-          _retryTrackUid = null;
-          if (_state.retryAttempt != 0) {
-            _emit(_state.copyWith(retryAttempt: 0));
-          }
+          // Do NOT reset `_retryCount` here when `playing` transitions to true:
+          // libmpv / media_kit emits `playing=true` synchronously when
+          // `openPlaylist(..., play: true)` begins, *before* the HTTP stream
+          // headers or audio format are probed. Resetting `_retryCount` here
+          // turns fatal stream errors (e.g. HTTP 401/403 or Subsonic error JSON)
+          // into an infinite 1-second retry loop. Recovery is confirmed in
+          // `positionStream` once actual audio playback advances.
           if (_pendingResumePos != null && _state.duration > Duration.zero) {
             final pending = _pendingResumePos!;
             final useReanchor =
@@ -1178,6 +1174,20 @@ class PlaybackController {
             _reanchoringSeek ||
             _recoveringError) {
           return;
+        }
+        if (_state.playing &&
+            !_inRetryOpenPlaylist &&
+            pos > Duration.zero &&
+            _retryCount > 0) {
+          final recoveredRetries = _retryCount;
+          _retryCount = 0;
+          _retryTrackUid = null;
+          _logger?.info(
+            '[player] Playback recovered after $recoveredRetries retry attempt(s)',
+          );
+          if (_state.retryAttempt != 0) {
+            _emit(_state.copyWith(retryAttempt: 0));
+          }
         }
         if (_autoAdvanceAt != null) {
           if (DateTime.now().difference(_autoAdvanceAt!) <
@@ -2716,6 +2726,71 @@ class PlaybackController {
           currentIndex: res.state.currentIndex,
         ),
       );
+    }
+  }
+
+  /// Stops playback completely and empties the entire playback queue.
+  Future<void> stopAndClearQueue() async {
+    if (!_canEditSharedQueue || !_canControlSharedPlayback) return;
+    if (_isRemoteSessionControlling && !_applyingSharedSession) {
+      await _sharedSession!.sendCommand(
+        'setQueue',
+        trackIds: const [],
+        currentIndex: -1,
+        applyResponse: true,
+      );
+      await _sharedSession!.sendCommand('pause', applyResponse: true);
+      return;
+    }
+    await _awaitPendingHydration();
+    if (_state.queue.items.isEmpty && !_state.playing) return;
+    ++_queueMutationSeq;
+    ++_qualityHandoffGen;
+    _retryCount = 0;
+    _retryTrackUid = null;
+    _queuedReanchorTarget = null;
+    _queuedReanchorUid = null;
+    _activeStartOffset = Duration.zero;
+    _lastObservedPosition = Duration.zero;
+    _pendingResumePos = null;
+    _lastPreloadedWebUid = null;
+    _cancelStallWatchdog();
+    _resolvedQualityByUid.clear();
+    _preResolvedNextUids.clear();
+    _offsetSourceUids.clear();
+    _resetCrossfade();
+    final emptyQueue = QueueState(repeatMode: _state.queue.repeatMode);
+    _emit(
+      _state.copyWith(
+        queue: emptyQueue,
+        playing: false,
+        buffering: false,
+        position: Duration.zero,
+        buffer: Duration.zero,
+        duration: Duration.zero,
+        retryAttempt: 0,
+        clearError: true,
+        clearEffectiveQuality: true,
+      ),
+    );
+    _markQueueDirtyAndScheduleSync();
+    _logger?.info('[queue] Stopped playback and cleared queue');
+    if (_isCasting) {
+      _castQueueDirtyForLocal = true;
+      await _cast!.pause();
+      return;
+    }
+    _localPlayerHasQueue = false;
+    await _runSuppressedIndexSync(() => _player.stop());
+    if (_inSharedSession && !_applyingSharedSession) {
+      unawaited(
+        _sharedSession!.sendCommand(
+          'setQueue',
+          trackIds: const [],
+          currentIndex: -1,
+        ),
+      );
+      unawaited(_sharedSession!.sendCommand('pause'));
     }
   }
 

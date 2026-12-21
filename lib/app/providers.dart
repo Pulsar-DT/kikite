@@ -265,6 +265,7 @@ class SettingsState {
     this.networkCondition = NetworkCondition.wifi,
     this.autoExtendEnabled = false,
     this.prioritizeServerQueue = false,
+    this.miniPlayerSwipeDownToDismiss = true,
     this.volume = 1.0,
     this.downloadFormat = DownloadFormatPreset.sameAsStreaming,
     this.downloadServerTranscodeProfile,
@@ -366,6 +367,7 @@ class SettingsState {
   final NetworkCondition networkCondition;
   final bool autoExtendEnabled;
   final bool prioritizeServerQueue;
+  final bool miniPlayerSwipeDownToDismiss;
   final double volume;
   static const int defaultCoverCacheMaxBytes = 500 * 1024 * 1024;
 
@@ -484,6 +486,7 @@ class SettingsState {
     NetworkCondition? networkCondition,
     bool? autoExtendEnabled,
     bool? prioritizeServerQueue,
+    bool? miniPlayerSwipeDownToDismiss,
     double? volume,
     DownloadFormatPreset? downloadFormat,
     TranscodeProfileSelection? downloadServerTranscodeProfile,
@@ -586,6 +589,8 @@ class SettingsState {
     autoExtendEnabled: autoExtendEnabled ?? this.autoExtendEnabled,
     prioritizeServerQueue:
         prioritizeServerQueue ?? this.prioritizeServerQueue,
+    miniPlayerSwipeDownToDismiss:
+        miniPlayerSwipeDownToDismiss ?? this.miniPlayerSwipeDownToDismiss,
     volume: volume ?? this.volume,
     downloadFormat: downloadFormat ?? this.downloadFormat,
     downloadServerTranscodeProfile: clearDownloadServerTranscodeProfile
@@ -770,6 +775,8 @@ class SettingsNotifier extends Notifier<SettingsState> {
   static const _kNetworkCondition = 'playback.networkCondition';
   static const _kAutoExtend = 'playback.autoExtend';
   static const _kPrioritizeServerQueue = 'playback.prioritizeServerQueue';
+  static const _kMiniPlayerSwipeDownToDismiss =
+      'playback.miniPlayerSwipeDownToDismiss';
   static const _kVolume = 'playback.volume';
   static const _kDownloadFormat = 'downloads.format';
   static const _kDownloadServerTranscodeProfile =
@@ -846,6 +853,7 @@ class SettingsNotifier extends Notifier<SettingsState> {
     _kEqualizerConfig,
     _kCrossfadeSeconds,
     _kAutoExtend,
+    _kMiniPlayerSwipeDownToDismiss,
     _kShowDesktopTopSearchBar,
     _kLibraryTableView,
     _kRightPanelOpen,
@@ -1179,6 +1187,8 @@ class SettingsNotifier extends Notifier<SettingsState> {
           : 0.0,
       crossfadeSeconds: crossfadeRaw,
       autoExtendEnabled: userMap[_kAutoExtend] == 'true',
+      miniPlayerSwipeDownToDismiss:
+          userMap[_kMiniPlayerSwipeDownToDismiss] != 'false',
       showDesktopTopSearchBar: userMap[_kShowDesktopTopSearchBar] != 'false',
       libraryTableView: userMap[_kLibraryTableView] == 'true',
       rightPanelOpen: userMap[_kRightPanelOpen] == 'true',
@@ -1490,6 +1500,8 @@ class SettingsNotifier extends Notifier<SettingsState> {
       _kPitchSemitones: s.pitchSemitones.toStringAsFixed(1),
       _kCrossfadeSeconds: '${s.crossfadeSeconds}',
       _kAutoExtend: s.autoExtendEnabled ? 'true' : 'false',
+      _kMiniPlayerSwipeDownToDismiss:
+          s.miniPlayerSwipeDownToDismiss ? 'true' : 'false',
       _kShowDesktopTopSearchBar: s.showDesktopTopSearchBar ? 'true' : 'false',
       _kLibraryTableView: s.libraryTableView ? 'true' : 'false',
       _kRightPanelOpen: s.rightPanelOpen ? 'true' : 'false',
@@ -2037,6 +2049,14 @@ class SettingsNotifier extends Notifier<SettingsState> {
     state = state.copyWith(prioritizeServerQueue: enabled);
     await _persistDeviceSetting(
       _kPrioritizeServerQueue,
+      enabled ? 'true' : 'false',
+    );
+  }
+
+  Future<void> setMiniPlayerSwipeDownToDismiss(bool enabled) async {
+    state = state.copyWith(miniPlayerSwipeDownToDismiss: enabled);
+    await _persistUserSetting(
+      _kMiniPlayerSwipeDownToDismiss,
       enabled ? 'true' : 'false',
     );
   }

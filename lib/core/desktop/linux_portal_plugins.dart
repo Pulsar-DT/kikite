@@ -6,17 +6,74 @@ import 'dart:math';
 import 'package:dbus/dbus.dart';
 import 'package:file_selector_platform_interface/file_selector_platform_interface.dart';
 import 'package:flutter/foundation.dart';
+import 'package:path/path.dart' as p;
+import 'package:path_provider_platform_interface/path_provider_platform_interface.dart';
 import 'package:url_launcher_platform_interface/link.dart';
 import 'package:url_launcher_platform_interface/url_launcher_platform_interface.dart';
+import 'package:xdg_directories/xdg_directories.dart' as xdg;
+
+/// Canonical desktop application ID used for XDG data/cache directories on
+/// Linux so the zero-GTK Wayland + Vulkan runner reads the same vault, cache,
+/// and downloads directories as the GTK runner.
+const String kKikiteLinuxApplicationId = 'com.pulsar.kikite';
 
 /// Registers zero-GTK XDG Desktop Portal implementations of
-/// [FileSelectorPlatform] and [UrlLauncherPlatform] when running on the
-/// native Wayland + Vulkan runner (`KIKITE_RUNNER=wayland-vulkan`).
+/// [PathProviderPlatform], [FileSelectorPlatform], and [UrlLauncherPlatform]
+/// when running on the native Wayland + Vulkan runner
+/// (`KIKITE_RUNNER=wayland-vulkan`).
 void registerLinuxPortalPluginsIfNeeded() {
   if (kIsWeb || !Platform.isLinux) return;
   if (Platform.environment['KIKITE_RUNNER'] != 'wayland-vulkan') return;
+  PathProviderPlatform.instance = LinuxKikitePathProvider();
   FileSelectorPlatform.instance = LinuxPortalFileSelector();
   UrlLauncherPlatform.instance = LinuxPortalUrlLauncher();
+}
+
+/// Pure-Dart, zero-GTK [PathProviderPlatform] that pins the XDG data/cache
+/// subdirectory to [kKikiteLinuxApplicationId] (`com.pulsar.kikite`) instead
+/// of probing `libgio-2.0.so` / `g_application_get_default()`.
+class LinuxKikitePathProvider extends PathProviderPlatform {
+  LinuxKikitePathProvider({
+    this.applicationId = kKikiteLinuxApplicationId,
+    Map<String, String>? environment,
+  }) : _environment = environment ?? Platform.environment;
+
+  final String applicationId;
+  final Map<String, String> _environment;
+
+  @override
+  Future<String?> getTemporaryPath() {
+    final tmp = _environment['TMPDIR'] ?? '';
+    return Future<String?>.value(tmp.isEmpty ? '/tmp' : tmp);
+  }
+
+  @override
+  Future<String?> getApplicationSupportPath() async {
+    final directory = Directory(p.join(xdg.dataHome.path, applicationId));
+    if (!directory.existsSync()) {
+      await directory.create(recursive: true);
+    }
+    return directory.path;
+  }
+
+  @override
+  Future<String?> getApplicationCachePath() async {
+    final directory = Directory(p.join(xdg.cacheHome.path, applicationId));
+    if (!directory.existsSync()) {
+      await directory.create(recursive: true);
+    }
+    return directory.path;
+  }
+
+  @override
+  Future<String?> getApplicationDocumentsPath() {
+    return Future<String?>.value(xdg.getUserDirectory('DOCUMENTS')?.path);
+  }
+
+  @override
+  Future<String?> getDownloadsPath() {
+    return Future<String?>.value(xdg.getUserDirectory('DOWNLOAD')?.path);
+  }
 }
 
 /// Converts a D-Bus unique sender name (e.g. `:1.42`) into the request path

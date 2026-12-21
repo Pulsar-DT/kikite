@@ -385,6 +385,19 @@ class PlaybackSettingsSection extends ConsumerWidget {
             ref.read(settingsProvider.notifier).setPrioritizeServerQueue(v),
           ),
         ),
+        SettingsToggleRow(
+          key: const Key('settings-mini-player-swipe-down-switch'),
+          icon: LucideIcons.arrowDownToLine,
+          title: 'Swipe down mini player to stop',
+          subtitle:
+              'Slide the bottom mini player downward to stop playback and clear the queue',
+          value: settings.miniPlayerSwipeDownToDismiss,
+          onChanged: (v) => unawaited(
+            ref
+                .read(settingsProvider.notifier)
+                .setMiniPlayerSwipeDownToDismiss(v),
+          ),
+        ),
         SettingsActionRow(
           icon: LucideIcons.monitorSpeaker,
           title: 'Device name',
