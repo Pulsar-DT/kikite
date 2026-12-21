@@ -17,6 +17,7 @@ import 'core/audio/media_kit_player_service.dart';
 import 'core/audio/mobile_audio_player_service.dart';
 import 'core/audio/playback_controller.dart';
 import 'core/desktop/desktop_shortcuts.dart';
+import 'core/desktop/linux_portal_plugins.dart';
 import 'core/desktop/window_controls.dart';
 import 'core/logging/global_error_hooks.dart';
 import 'core/persistence/app_database.dart';
@@ -33,6 +34,7 @@ import 'features/player/player_widgets.dart';
 
 Future<void> main(List<String> args) async {
   WidgetsFlutterBinding.ensureInitialized();
+  registerLinuxPortalPluginsIfNeeded();
   if (kIsWeb) {
     unawaited(BrowserContextMenu.disableContextMenu());
   }

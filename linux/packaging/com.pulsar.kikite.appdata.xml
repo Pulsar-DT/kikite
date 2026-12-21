@@ -2,7 +2,7 @@
 <component type="desktop-application">
   <id>com.pulsar.kikite</id>
   <name>Kikite</name>
-  <summary>Unified OpenSubsonic &amp; Onzoku music player</summary>
+  <summary>Unified OpenSubsonic, Onzoku &amp; local music player</summary>
   <metadata_license>FSFAP</metadata_license>
   <project_license>MIT</project_license>
   <launchable type="desktop-id">com.pulsar.kikite.desktop</launchable>
@@ -13,15 +13,35 @@
   </developer>
   <description>
     <p>
-      Kikite is a cross-platform music player for OpenSubsonic and Onzoku servers,
-      supporting synced lyrics, gapless playback, ReplayGain, shared listening sessions,
-      customizable player layouts, and offline downloads.
+      Kikite is a native Wayland and Vulkan music player for OpenSubsonic,
+      Onzoku, and local music folders.
     </p>
+    <ul>
+      <li>Gapless libmpv playback with ReplayGain and audio visualization</li>
+      <li>Synced lyrics viewer and in-app LRC editor with drag-and-drop import</li>
+      <li>Shared listen-along sessions, offline downloads, and local folder mode</li>
+      <li>Customizable player layouts and live system Material You theming</li>
+    </ul>
   </description>
   <categories>
     <category>AudioVideo</category>
     <category>Audio</category>
+    <category>Music</category>
     <category>Player</category>
   </categories>
+  <keywords>
+    <keyword>music</keyword>
+    <keyword>audio</keyword>
+    <keyword>player</keyword>
+    <keyword>subsonic</keyword>
+    <keyword>opensubsonic</keyword>
+    <keyword>onzoku</keyword>
+    <keyword>lyrics</keyword>
+    <keyword>local</keyword>
+  </keywords>
+  <branding>
+    <color type="primary" scheme_preference="dark">#2DD4BF</color>
+    <color type="primary" scheme_preference="light">#0F766E</color>
+  </branding>
   <content_rating type="oars-1.1" />
 </component>

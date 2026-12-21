@@ -2,11 +2,11 @@
 Type=Application
 Name=Kikite
 GenericName=Music Player
-Comment=Unified OpenSubsonic & Onzoku music player
+Comment=Unified OpenSubsonic, Onzoku & local music player
 Exec=kikite %u
 Icon=kikite
-Categories=AudioVideo;Audio;Player;
-Keywords=music;audio;subsonic;opensubsonic;onzoku;player;
+Categories=AudioVideo;Audio;Music;Player;
+Keywords=music;audio;subsonic;opensubsonic;onzoku;lyrics;local;player;
 Terminal=false
 StartupNotify=true
 SingleMainWindow=true

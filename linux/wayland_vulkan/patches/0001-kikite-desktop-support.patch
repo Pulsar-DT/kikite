@@ -1,0 +1,850 @@
+diff --git a/cmake/wayland_cxx.cmake b/cmake/wayland_cxx.cmake
+index eaeebac..3f5c7da 100644
+--- a/cmake/wayland_cxx.cmake
++++ b/cmake/wayland_cxx.cmake
+@@ -359,6 +359,10 @@ function(ivi_wayland_protocols target)
+     if (ENABLE_XDG_CLIENT)
+         _ivi_wl_generate(PROTOCOL "${_xdg}" MODE client-header
+             OUTPUT wayland-protocols/xdg_shell_client.hpp TARGET ${target})
++        _ivi_wl_generate(PROTOCOL
++            "${IVI_WL_PROTOCOLS_BASE}/unstable/xdg-decoration/xdg-decoration-unstable-v1.xml"
++            MODE client-header EMIT_INTERFACE_TABLES
++            OUTPUT wayland-protocols/xdg_decoration_v1_client.hpp TARGET ${target})
+         target_compile_definitions(${target} PRIVATE ENABLE_XDG_CLIENT=1)
+     endif ()
+     if (ENABLE_AGL_SHELL_CLIENT)
+diff --git a/shell/CMakeLists.txt b/shell/CMakeLists.txt
+index e33c9a2..ea534d9 100644
+--- a/shell/CMakeLists.txt
++++ b/shell/CMakeLists.txt
+@@ -54,6 +54,7 @@ add_executable(${PROJECT_NAME}
+         timer.cc
+         view/flutter_view.cc
+         view/platform_view_scene.cc
++        kikite_desktop_handler.cc
+         watchdog/watchdog.cc
+         watchdog/stats.cc
+         task_runner.cc
+@@ -82,6 +83,7 @@ endif ()
+ if (BUILD_BACKEND_WAYLAND_EGL OR BUILD_BACKEND_WAYLAND_VULKAN)
+     target_sources(${PROJECT_NAME} PRIVATE
+             wayland/display.cc
++            wayland/wayland_data_device.cc
+             # Touch-frame accumulator, split out of display.cc so the
+             # multi-contact batching has a unit test (test/unit_test/
+             # touch_frame-test); display.cc needs a live compositor.
+diff --git a/shell/display/idisplay.h b/shell/display/idisplay.h
+index b18b5fc..4a08d8a 100644
+--- a/shell/display/idisplay.h
++++ b/shell/display/idisplay.h
+@@ -98,6 +98,11 @@ class IDisplay {
+     return nullptr;
+   }
+ 
++  // Clipboard hooks (implemented by Wayland Display via wl_data_device).
++  [[nodiscard]] virtual bool HasClipboardText() const { return false; }
++  [[nodiscard]] virtual std::string GetClipboardText() const { return {}; }
++  virtual void SetClipboardText(std::string /*text*/) {}
++
+  protected:
+   IDisplay() = default;
+ };
+diff --git a/shell/main.cc b/shell/main.cc
+index 597d1d9..0517a24 100644
+--- a/shell/main.cc
++++ b/shell/main.cc
+@@ -35,6 +35,7 @@
+ #include "backend/wayland_leased_drm/lease_client.h"
+ #endif
+ #include "configuration/configuration.h"
++#include "kikite_desktop_handler.h"
+ #if ENABLE_OSGI
+ #include "osgi/app_bundle_host.h"
+ #include "osgi/bridge_registry.h"
+@@ -174,7 +175,7 @@ void PublishIhsConfig(const std::vector<Configuration::Config>& configs) {
+  * @relation
+  * wayland, flutter
+  */
+-int main(const int argc, char** argv) {
++int main(int argc, char** argv) {
+   // Bound glibc's malloc arenas before anything spawns a thread.
+   //
+   // glibc hands a thread its own 64-128 MB heap whenever it finds every
+@@ -232,6 +233,13 @@ int main(const int argc, char** argv) {
+   }
+ #endif
+ 
++  std::vector<std::string> kikite_arg_storage;
++  std::vector<char*> kikite_arg_ptrs;
++  if (kikite::PrepareKikiteLauncherArgs(argc, argv, kikite_arg_storage,
++                                        kikite_arg_ptrs)) {
++    return 0;
++  }
++
+   const auto configs = Configuration::ParseArgcArgv(argc, argv);
+ #if ENABLE_OSGI
+   // A pure-OSGi config has no [[view]]: the bundles become the views, and they
+diff --git a/shell/platform/homescreen/platform_handler.cc b/shell/platform/homescreen/platform_handler.cc
+index 84aa556..4a06f01 100644
+--- a/shell/platform/homescreen/platform_handler.cc
++++ b/shell/platform/homescreen/platform_handler.cc
+@@ -17,7 +17,9 @@
+ 
+ #include <flutter/shell/platform/common/json_method_codec.h>
+ 
++#include "display/idisplay.h"
+ #include "engine.h"
++#include "view/flutter_view.h"
+ 
+ static constexpr char kNoWindowError[] = "Missing window error";
+ static constexpr char kUnknownClipboardFormatError[] =
+@@ -58,12 +60,32 @@ void PlatformHandler::HandleMethodCall(
+       return;
+     }
+ 
+-    const char* clipboardData = "";  // TODO
++    std::string clipboard_text;
++    if (auto* disp = view_->GetIDisplay()) {
++      clipboard_text = disp->GetClipboardText();
++    }
+     rapidjson::Document document;
+     document.SetObject();
+     rapidjson::Document::AllocatorType& allocator = document.GetAllocator();
+-    document.AddMember(rapidjson::Value("text", allocator),
+-                       rapidjson::Value(clipboardData, allocator), allocator);
++    document.AddMember(
++        rapidjson::Value("text", allocator),
++        rapidjson::Value(clipboard_text.c_str(),
++                         static_cast<rapidjson::SizeType>(clipboard_text.size()),
++                         allocator),
++        allocator);
++    result->Success(document);
++  } else if (method == "Clipboard.hasStrings") {
++    bool has_strings = false;
++    if (view_) {
++      if (auto* disp = view_->GetIDisplay()) {
++        has_strings = disp->HasClipboardText();
++      }
++    }
++    rapidjson::Document document;
++    document.SetObject();
++    rapidjson::Document::AllocatorType& allocator = document.GetAllocator();
++    document.AddMember(rapidjson::Value("value", allocator),
++                       rapidjson::Value(has_strings), allocator);
+     result->Success(document);
+   } else if (method == "Clipboard.setData") {
+     if (!view_) {
+@@ -79,6 +101,12 @@ void PlatformHandler::HandleMethodCall(
+                     "Missing text to store on clipboard.");
+       return;
+     }
++    if (itr->value.IsString()) {
++      if (auto* disp = view_->GetIDisplay()) {
++        disp->SetClipboardText(
++            std::string(itr->value.GetString(), itr->value.GetStringLength()));
++      }
++    }
+     result->Success();
+   } else {
+     result->NotImplemented();
+diff --git a/shell/view/flutter_view.cc b/shell/view/flutter_view.cc
+index bf59520..50d2ba6 100644
+--- a/shell/view/flutter_view.cc
++++ b/shell/view/flutter_view.cc
+@@ -30,6 +30,7 @@
+ #include "app.h"
+ #include "backend/backend_registry.h"
+ #include "backend/register_backends.h"
++#include "kikite_desktop_handler.h"
+ 
+ // Independent guards so several backends can be compiled into one binary
+ // (Backend::Create selects per view at runtime). Header guards make the
+@@ -358,6 +359,10 @@ FlutterView::FlutterView(Configuration::Config config,
+   m_key_event_handler = keh_owned.get();
+   m_state->keyboard_hook_handlers.push_back(std::move(keh_owned));
+ 
++  // Register Kikite native desktop channels (window controls, DnD, deeplinks).
++  m_kikite_handler = std::make_unique<kikite::KikiteDesktopHandler>(
++      internal_plugin_messenger, this);
++
+   m_display->SetViewControllerState(m_state->engine_state->view_controller);
+ 
+ #if ENABLE_PLUGINS
+@@ -375,6 +380,9 @@ FlutterView::FlutterView(Configuration::Config config,
+ }
+ 
+ FlutterView::~FlutterView() {
++  // Tear down Kikite desktop handlers (single-instance socket + Wayland
++  // callbacks) before engine/messenger/window destruction.
++  m_kikite_handler.reset();
+   // Latch shutting_down on the texture registrar BEFORE m_state destructs.
+   // Plugin streaming threads (video_player's gstreamer handoff is the
+   // canonical case) call FlutterDesktopTexture{Make,Clear}Current and
+diff --git a/shell/view/flutter_view.h b/shell/view/flutter_view.h
+index 8d1df92..affbb58 100644
+--- a/shell/view/flutter_view.h
++++ b/shell/view/flutter_view.h
+@@ -66,6 +66,10 @@ class IDisplay;
+ // (engine.cc, mouse_cursor_handler.cc) already null-check.
+ class Display;
+ class WaylandWindow;
++
++namespace kikite {
++class KikiteDesktopHandler;
++}  // namespace kikite
+ class Engine;
+ class Backend;
+ class PlatformHandler;
+@@ -615,6 +619,7 @@ class FlutterView {
+   mutable std::mutex m_app_pixel_ratio_mu;
+   std::map<int64_t, double> m_app_pixel_ratio;
+   std::shared_ptr<PlatformChannel> m_platform_channel;
++  std::unique_ptr<kikite::KikiteDesktopHandler> m_kikite_handler;
+   size_t m_index;
+   // Assigned by App; see the constructor.
+   std::string m_name;
+diff --git a/shell/wayland/display.cc b/shell/wayland/display.cc
+index 6e62a18..2e53534 100644
+--- a/shell/wayland/display.cc
++++ b/shell/wayland/display.cc
+@@ -93,6 +93,7 @@ Display::Display(const bool enable_cursor,
+                        strerror(errno));
+     exit(-1);
+   }
++  m_data_device = std::make_unique<kikite::WaylandDataDevice>(m_display);
+ 
+   // Own the registry as a wl::CRegistry so the text-input backend (which binds
+   // through it) can share it; the per-global binds below stay raw via
+@@ -185,6 +186,7 @@ Display::~Display() {
+   // Tear down the text_input/manager proxies before the seats + display go
+   // away.
+   text_inputs_.Clear();
++  m_data_device.reset();
+   // Each seat sends its wl_keyboard teardown, frees the handler's xkb
+   // objects and timerfd, and releases its pointer, touch and cursor surface,
+   // while the connection is alive.
+@@ -327,6 +329,9 @@ void Display::HandleGlobal(wl::CRegistry& reg,
+         std::make_shared<Seat>(d, name, seat_version, seat, ordinal));
+     IHS_DEBUG("Wayland: Seat [{}], ordinal {}", d->m_all_seats.size(), ordinal);
+     wl_seat_add_listener(seat, &seat_listener, d->m_all_seats.back().get());
++    if (d->m_data_device) {
++      d->m_data_device->AddSeat(seat);
++    }
+     // Seats there at startup get theirs after the roundtrip.
+     if (d->text_inputs_bound_) {
+       d->BindTextInput(seat);
+@@ -358,7 +363,11 @@ void Display::HandleGlobal(wl::CRegistry& reg,
+   // zwp_input_timestamps_manager_v1 by the input-timestamps provider (which
+   // subscribes any devices the seat has already announced). Short-circuit ||:
+   // each global is offered to at most one owner.
+-  else if (d->m_vsync.TryBindGlobal(registry, name, interface, version) ||
++  else if (d->m_data_device &&
++           d->m_data_device->TryBindGlobal(registry, name, interface,
++                                           version)) {
++    // Claimed by wl_data_device_manager (clipboard + drag-and-drop).
++  } else if (d->m_vsync.TryBindGlobal(registry, name, interface, version) ||
+            d->input_timestamps_.TryBindGlobal(registry, name, interface,
+                                               version)) {
+     // Claimed by whichever provider returned true; the bind happened in the
+@@ -581,6 +590,34 @@ void Display::pointer_handle_motion(void* data,
+     p.event.surface_x = wl_fixed_to_double(sx);
+     p.event.surface_y = wl_fixed_to_double(sy);
+ 
++    // Frameless edge/corner resize cursor feedback when hovering border.
++    if (!pointerButtonStatePressed(&p) && s->pointer_surface != nullptr) {
++      std::string next_edge_cursor;
++      if (auto* win = d->WindowForSurface(s->pointer_surface);
++          win != nullptr && win->IsFrameless() && win->Resizable()) {
++        const auto [w, h] = win->GetSize();
++        constexpr double kBorder = 8.0;
++        const bool left = p.event.surface_x < kBorder;
++        const bool right = w > 0 && p.event.surface_x >= w - kBorder;
++        const bool top = p.event.surface_y < kBorder;
++        const bool bottom = h > 0 && p.event.surface_y >= h - kBorder;
++        if ((top && left) || (bottom && right)) {
++          next_edge_cursor = "resizeUpLeftDownRight";
++        } else if ((top && right) || (bottom && left)) {
++          next_edge_cursor = "resizeUpRightDownLeft";
++        } else if (left || right) {
++          next_edge_cursor = "resizeLeftRight";
++        } else if (top || bottom) {
++          next_edge_cursor = "resizeUpDown";
++        }
++      }
++      if (next_edge_cursor != d->m_edge_resize_cursor) {
++        d->m_edge_resize_cursor = next_edge_cursor;
++        d->ShowCursor(*s, next_edge_cursor.empty() ? s->cursor_kind
++                                                   : next_edge_cursor);
++      }
++    }
++
+     if (const auto& t = s->pointer_target; t.engine) {
+       const FlutterPointerPhase phase =
+           pointerButtonStatePressed(&p) ? kMove : kHover;
+@@ -608,6 +645,32 @@ void Display::pointer_handle_button(void* data,
+     p.event.button = button;
+     p.event.state = state;
+     p.serial = serial;
++    if (state == WL_POINTER_BUTTON_STATE_PRESSED) {
++      d->m_last_input_seat = s->seat;
++      d->m_last_input_serial = serial;
++
++      // Capture-phase border press for frameless Wayland window resize.
++      if (button == BTN_LEFT && s->pointer_surface != nullptr) {
++        if (auto* win = d->WindowForSurface(s->pointer_surface);
++            win != nullptr && win->IsFrameless() && win->Resizable()) {
++          const auto [w, h] = win->GetSize();
++          constexpr double kBorder = 8.0;
++          const bool left = p.event.surface_x < kBorder;
++          const bool right = w > 0 && p.event.surface_x >= w - kBorder;
++          const bool top = p.event.surface_y < kBorder;
++          const bool bottom = h > 0 && p.event.surface_y >= h - kBorder;
++          uint32_t edges = 0;
++          if (top) edges |= 1;
++          if (bottom) edges |= 2;
++          if (left) edges |= 4;
++          if (right) edges |= 8;
++          if (edges != 0) {
++            win->StartResize(s->seat, serial, edges);
++            return;
++          }
++        }
++      }
++    }
+ 
+     // The engine wants down, then moves, then up, with a change of buttons
+     // while down sent as a move. A release whose press it never saw is
+@@ -780,6 +843,8 @@ void Display::SeatKeyboard::OnEnter(const uint32_t serial,
+                                     wl_array* keys) {
+   wl::KeyboardHandler<Seat>::OnEnter(serial, surface, keys);
+   if (app_ != nullptr) {
++    app_->display->m_last_input_seat = app_->seat;
++    app_->display->m_last_input_serial = serial;
+     app_->display->OnKeyboardFocus(*app_,
+                                    reinterpret_cast<wl_surface*>(surface));
+   }
+@@ -1754,6 +1819,42 @@ void Display::OnReactor(std::function<void()> fn) const {
+   }
+ }
+ 
++bool Display::HasClipboardText() const {
++  return m_data_device && m_data_device->HasClipboardText();
++}
++
++std::string Display::GetClipboardText() const {
++  return m_data_device ? m_data_device->GetClipboardText() : std::string{};
++}
++
++void Display::SetClipboardText(std::string text) {
++  if (!m_data_device) return;
++  OnReactor([this, text = std::move(text)]() mutable {
++    if (m_data_device) {
++      m_data_device->SetClipboardTextOnReactor(std::move(text),
++                                               m_last_input_seat,
++                                               m_last_input_serial);
++    }
++  });
++}
++
++void Display::SetDndCallback(kikite::DndCallback cb) {
++  if (m_data_device) {
++    m_data_device->SetDndCallback(std::move(cb));
++  }
++}
++
++WaylandWindow* Display::WindowForSurface(wl_surface* surface) {
++  if (surface == nullptr) return nullptr;
++  std::lock_guard<std::mutex> lock(m_windows_lock);
++  for (auto* w : m_windows) {
++    if (w != nullptr && w->GetBaseSurface() == surface) {
++      return w;
++    }
++  }
++  return nullptr;
++}
++
+ template <typename Fn>
+ void Display::ForDeviceSeats(const int32_t device, Fn&& fn) const {
+   const int32_t ordinal = SeatOrdinalOfDevice(device);
+diff --git a/shell/wayland/display.h b/shell/wayland/display.h
+index fc030b1..fbc61bd 100644
+--- a/shell/wayland/display.h
++++ b/shell/wayland/display.h
+@@ -79,6 +79,7 @@
+ #include "wayland/shell/wayland_shell.h"
+ #include "wayland/text_input_seats.h"
+ #include "wayland/touch_frame.h"
++#include "wayland/wayland_data_device.h"
+ 
+ class Engine;
+ class WaylandWindow;
+@@ -814,10 +815,6 @@ class Display : public IDisplay,
+   /// Frees whatever [SetCustomCursor] last allocated.
+   void ReleaseCustomCursor();
+ 
+-  // The cursor calls arrive on the platform thread; the seats are the
+-  // reactor's. Each runs there, or here when there is no reactor yet.
+-  void OnReactor(std::function<void()> fn) const;
+-
+   /// Hide @p seat's pointer.
+   static void HideCursor(Seat& seat);
+ 
+@@ -919,6 +916,23 @@ class Display : public IDisplay,
+   // The registry the dma-buf feedback helper binds against.
+   [[nodiscard]] wl::CRegistry& GetRegistry() { return registry_; }
+ 
++  // Kikite desktop integration: reactor dispatch, live Wayland input serials,
++  // clipboard, and drag-and-drop.
++  void OnReactor(std::function<void()> fn) const;
++  [[nodiscard]] wl_seat* LastInputSeat() const { return m_last_input_seat; }
++  [[nodiscard]] uint32_t LastInputSerial() const { return m_last_input_serial; }
++  [[nodiscard]] bool HasClipboardText() const override;
++  [[nodiscard]] std::string GetClipboardText() const override;
++  void SetClipboardText(std::string text) override;
++  void SetDndCallback(kikite::DndCallback cb);
++  [[nodiscard]] WaylandWindow* WindowForSurface(wl_surface* surface);
++
++ private:
++  std::unique_ptr<kikite::WaylandDataDevice> m_data_device;
++  wl_seat* m_last_input_seat{};
++  uint32_t m_last_input_serial{0};
++  std::string m_edge_resize_cursor;
++
+  private:
+   static void wayland_event_mask_update(
+       const std::string& ignore_wayland_events,
+diff --git a/shell/wayland/shell/wayland_shell.h b/shell/wayland/shell/wayland_shell.h
+index 26adf70..ee94a37 100644
+--- a/shell/wayland/shell/wayland_shell.h
++++ b/shell/wayland/shell/wayland_shell.h
+@@ -28,6 +28,7 @@ struct wl_registry;
+ struct wl_surface;
+ struct wl_output;
+ struct wl_display;
++struct wl_seat;
+ 
+ namespace ivi {
+ 
+@@ -110,6 +111,27 @@ class ShellSurface {
+   /// Request fullscreen on the given output (xdg_toplevel.set_fullscreen).
+   virtual void SetFullscreen(wl_output* /*output*/) {}
+ 
++  /// Leave fullscreen (xdg_toplevel.unset_fullscreen).
++  virtual void UnsetFullscreen() {}
++
++  /// Maximize or restore (xdg_toplevel.set_maximized / unset_maximized).
++  virtual void SetMaximized() {}
++  virtual void UnsetMaximized() {}
++
++  /// Minimize / iconify (xdg_toplevel.set_minimized).
++  virtual void SetMinimized() {}
++
++  /// Start interactive window move (xdg_toplevel.move).
++  virtual void Move(wl_seat* /*seat*/, uint32_t /*serial*/) {}
++
++  /// Start interactive edge/corner resize (xdg_toplevel.resize).
++  virtual void Resize(wl_seat* /*seat*/, uint32_t /*serial*/,
++                      uint32_t /*edges*/) {}
++
++  /// Request client-side (frameless) or server-side decorations via
++  /// zxdg_toplevel_decoration_v1.
++  virtual void SetDecorationMode(bool /*client_side*/) {}
++
+  protected:
+   ShellSurface() = default;
+ };
+diff --git a/shell/wayland/shell/xdg_shell.cc b/shell/wayland/shell/xdg_shell.cc
+index d2445a0..e1a3cbd 100644
+--- a/shell/wayland/shell/xdg_shell.cc
++++ b/shell/wayland/shell/xdg_shell.cc
+@@ -25,14 +25,28 @@
+ 
+ #include "logging/logging.h"
+ 
++extern "C" {
++// xdg_decoration_v1_client.hpp references xdg_toplevel_interface by C symbol
++// when generated with EMIT_INTERFACE_TABLES, while wl/xdg_shell.hpp defines
++// the table inside namespace wl::xdg.
++extern const wl_interface xdg_toplevel_interface = wl::xdg::toplevel_iface;
++}
++
+ namespace ivi {
+ 
+ namespace {
+ 
+ namespace xc = xdg_shell::client;
++namespace xd = xdg_decoration_unstable_v1::client;
+ 
+ class XdgShellSurface;
+ 
++class XdgDecorationHandler final
++    : public xd::CZxdgToplevelDecorationV1<XdgDecorationHandler> {
++ public:
++  void OnConfigure(uint32_t /*mode*/) override {}
++};
++
+ // Custom xdg_toplevel handler that forwards the configure `states` array — the
+ // shipped wl::XdgToplevelHandler drops it, so window-state flags (fullscreen /
+ // maximized / ...) would be lost. Bodies are defined after XdgShellSurface.
+@@ -60,9 +74,10 @@ class XdgToplevelHandler final : public xc::CXdgToplevel<XdgToplevelHandler> {
+ class XdgShellSurface final : public ShellSurface {
+  public:
+   XdgShellSurface(wl::XdgWmBaseHandler& wm_base,
++                  wl_proxy* decoration_manager,
+                   wl_surface* surface,
+                   WindowConfig config)
+-      : config_(std::move(config)) {
++      : surface_(surface), config_(std::move(config)) {
+     auto* surface_proxy = reinterpret_cast<wl_proxy*>(surface);
+ 
+     if (!wl::SetupHandler(
+@@ -85,6 +100,17 @@ class XdgShellSurface final : public ShellSurface {
+     }
+     xdg_toplevel_.Get()->app_ = this;
+ 
++    if (decoration_manager != nullptr) {
++      wl_proxy* dec = wl_proxy_marshal_constructor(
++          decoration_manager,
++          xd::zxdg_decoration_manager_v1_traits::Op::GetToplevelDecoration,
++          &xd::zxdg_toplevel_decoration_v1_traits::wl_iface(), nullptr,
++          xdg_toplevel_.Get()->GetProxy());
++      if (dec != nullptr) {
++        (void)wl::SetupHandler(decoration_, dec);
++      }
++    }
++
+     xdg_toplevel_.Get()->SetAppId(config_.app_id.c_str());
+     xdg_toplevel_.Get()->SetTitle(config_.app_id.c_str());
+     if (config_.fullscreen) {
+@@ -92,6 +118,15 @@ class XdgShellSurface final : public ShellSurface {
+     }
+   }
+ 
++  ~XdgShellSurface() override {
++    // Protocol requires zxdg_toplevel_decoration_v1 be destroyed before
++    // xdg_toplevel.
++    if (decoration_) {
++      decoration_.Get()->Destroy();
++      decoration_.Reset();
++    }
++  }
++
+   void SetTitle(const std::string& title) override {
+     if (xdg_toplevel_) {
+       xdg_toplevel_.Get()->SetTitle(title.c_str());
+@@ -104,6 +139,54 @@ class XdgShellSurface final : public ShellSurface {
+     }
+   }
+ 
++  void UnsetFullscreen() override {
++    if (xdg_toplevel_) {
++      xdg_toplevel_.Get()->UnsetFullscreen();
++    }
++  }
++
++  void SetMaximized() override {
++    if (xdg_toplevel_) {
++      xdg_toplevel_.Get()->SetMaximized();
++    }
++  }
++
++  void UnsetMaximized() override {
++    if (xdg_toplevel_) {
++      xdg_toplevel_.Get()->UnsetMaximized();
++    }
++  }
++
++  void SetMinimized() override {
++    if (xdg_toplevel_) {
++      xdg_toplevel_.Get()->SetMinimized();
++    }
++  }
++
++  void Move(wl_seat* seat, uint32_t serial) override {
++    if (xdg_toplevel_ && seat != nullptr) {
++      xdg_toplevel_.Get()->Move(reinterpret_cast<wl_proxy*>(seat), serial);
++    }
++  }
++
++  void Resize(wl_seat* seat, uint32_t serial, uint32_t edges) override {
++    if (xdg_toplevel_ && seat != nullptr) {
++      xdg_toplevel_.Get()->Resize(reinterpret_cast<wl_proxy*>(seat), serial,
++                                  edges);
++    }
++  }
++
++  void SetDecorationMode(bool client_side) override {
++    if (decoration_) {
++      decoration_.Get()->SetMode(static_cast<uint32_t>(
++          client_side ? xd::ZxdgToplevelDecorationV1Mode::ClientSide
++                      : xd::ZxdgToplevelDecorationV1Mode::ServerSide));
++      if (surface_ != nullptr) {
++        wl_surface_commit(surface_);
++      }
++    }
++  }
++
+   // --- xdg CRTP handler callbacks (App contract) ---------------------------
+ 
+   // ack_configure already sent by XdgSurfaceHandler before this fires.
+@@ -151,9 +234,11 @@ class XdgShellSurface final : public ShellSurface {
+   }
+ 
+  private:
++  wl_surface* surface_{};
+   WindowConfig config_;
+   wl::WlPtr<wl::XdgSurfaceHandler<XdgShellSurface>> xdg_surface_;
+   wl::WlPtr<XdgToplevelHandler> xdg_toplevel_;
++  wl::WlPtr<XdgDecorationHandler> decoration_;
+ };
+ 
+ void XdgToplevelHandler::OnConfigure(int32_t w, int32_t h, wl_array* states) {
+@@ -170,10 +255,29 @@ void XdgToplevelHandler::OnClose() {
+ 
+ }  // namespace
+ 
++XdgShell::~XdgShell() {
++  if (decoration_manager_ != nullptr) {
++    wl_proxy_marshal(decoration_manager_,
++                     xd::zxdg_decoration_manager_v1_traits::Op::Destroy);
++    wl_proxy_destroy(decoration_manager_);
++    decoration_manager_ = nullptr;
++  }
++}
++
+ bool XdgShell::TryBindGlobal(wl_registry* registry,
+                              const uint32_t name,
+                              const std::string_view interface,
+                              const uint32_t version) {
++  if (interface == xd::zxdg_decoration_manager_v1_traits::interface_name) {
++    decoration_manager_version_ =
++        std::min(version, xd::zxdg_decoration_manager_v1_traits::version);
++    decoration_manager_ = static_cast<wl_proxy*>(wl_registry_bind(
++        registry, name, &xd::zxdg_decoration_manager_v1_traits::wl_iface(),
++        decoration_manager_version_));
++    ihs::log::debug("[XdgShell] bound zxdg_decoration_manager_v1 v{}",
++                    decoration_manager_version_);
++    return true;
++  }
+   if (interface != xc::xdg_wm_base_traits::wl_iface().name) {
+     return false;
+   }
+@@ -195,7 +299,8 @@ std::unique_ptr<ShellSurface> XdgShell::CreateSurface(
+     ihs::log::error("[XdgShell] CreateSurface called before xdg_wm_base bound");
+     return nullptr;
+   }
+-  return std::make_unique<XdgShellSurface>(*xdg_wm_base_.Get(), surface,
++  return std::make_unique<XdgShellSurface>(*xdg_wm_base_.Get(),
++                                           decoration_manager_, surface,
+                                            config);
+ }
+ 
+diff --git a/shell/wayland/shell/xdg_shell.h b/shell/wayland/shell/xdg_shell.h
+index 6727ba1..fcdeb19 100644
+--- a/shell/wayland/shell/xdg_shell.h
++++ b/shell/wayland/shell/xdg_shell.h
+@@ -17,6 +17,7 @@
+ #ifndef SHELL_WAYLAND_SHELL_XDG_SHELL_H_
+ #define SHELL_WAYLAND_SHELL_XDG_SHELL_H_
+ 
++#include "xdg_decoration_v1_client.hpp"
+ #include "xdg_shell_client.hpp"  // generated proxies (xdg_shell::client)
+ 
+ #include <wl/wl_ptr.hpp>
+@@ -36,6 +37,7 @@ namespace ivi {
+ class XdgShell : public WaylandShell {
+  public:
+   XdgShell() = default;
++  ~XdgShell() override;
+ 
+   [[nodiscard]] std::string_view Name() const override { return "xdg"; }
+ 
+@@ -58,6 +60,8 @@ class XdgShell : public WaylandShell {
+ 
+  private:
+   wl::WlPtr<wl::XdgWmBaseHandler> xdg_wm_base_;
++  wl_proxy* decoration_manager_{};
++  uint32_t decoration_manager_version_{0};
+ };
+ 
+ }  // namespace ivi
+diff --git a/shell/wayland/window.cc b/shell/wayland/window.cc
+index 301bac9..6f6bb6b 100644
+--- a/shell/wayland/window.cc
++++ b/shell/wayland/window.cc
+@@ -150,10 +150,21 @@ WaylandWindow::WaylandWindow(const size_t index,
+   cfg.on_configure = [this](const ivi::SurfaceConfigure& c) {
+     // Refresh window-state flags from the compositor's configure (xdg only;
+     // ivi/simple report all-false). These gate the sizing decision below.
++    const bool prev_maximized = m_maximized.load();
+     m_fullscreen = c.fullscreen;
+     m_maximized = c.maximized;
+     m_resize = c.resizing;
+     m_activated = c.activated;
++    if (prev_maximized != c.maximized) {
++      std::function<void(bool)> cb;
++      {
++        std::lock_guard<std::mutex> lock(m_desktop_cb_mutex);
++        cb = m_maximized_cb;
++      }
++      if (cb) {
++        cb(c.maximized);
++      }
++    }
+     const int32_t w = c.width;
+     const int32_t h = c.height;
+     if (w > 0 && h > 0) {
+@@ -192,6 +203,14 @@ WaylandWindow::WaylandWindow(const size_t index,
+   };
+   cfg.on_close = [this]() {
+     if (m_view_id == 0) {
++      std::function<bool()> interceptor;
++      {
++        std::lock_guard<std::mutex> lock(m_desktop_cb_mutex);
++        interceptor = m_close_interceptor;
++      }
++      if (interceptor && interceptor()) {
++        return;
++      }
+       HandleCompositorClose(m_index);
+     } else {
+       CloseAddedView();
+@@ -753,3 +772,92 @@ void WaylandWindow::ReleasePlaceholder() {
+     m_placeholder_size = 0;
+   }
+ }
++
++void WaylandWindow::SetTitle(const std::string& title) {
++  if (m_shell_surface) {
++    m_shell_surface->SetTitle(title);
++    if (m_display && m_display->GetDisplay()) {
++      wl_display_flush(m_display->GetDisplay());
++    }
++  }
++}
++
++void WaylandWindow::SetFullscreen(const bool fullscreen) {
++  if (!m_shell_surface) {
++    return;
++  }
++  if (fullscreen) {
++    m_shell_surface->SetFullscreen(m_wl_output);
++  } else {
++    m_shell_surface->UnsetFullscreen();
++  }
++  if (m_display && m_display->GetDisplay()) {
++    wl_display_flush(m_display->GetDisplay());
++  }
++}
++
++void WaylandWindow::SetMaximized(const bool maximized) {
++  if (!m_shell_surface) {
++    return;
++  }
++  if (maximized) {
++    m_shell_surface->SetMaximized();
++  } else {
++    m_shell_surface->UnsetMaximized();
++  }
++  if (m_display && m_display->GetDisplay()) {
++    wl_display_flush(m_display->GetDisplay());
++  }
++}
++
++void WaylandWindow::SetMinimized() {
++  if (!m_shell_surface) {
++    return;
++  }
++  m_shell_surface->SetMinimized();
++  if (m_display && m_display->GetDisplay()) {
++    wl_display_flush(m_display->GetDisplay());
++  }
++}
++
++void WaylandWindow::StartMove(struct wl_seat* seat, const uint32_t serial) {
++  if (!m_shell_surface || seat == nullptr) {
++    return;
++  }
++  m_shell_surface->Move(seat, serial);
++  if (m_display && m_display->GetDisplay()) {
++    wl_display_flush(m_display->GetDisplay());
++  }
++}
++
++void WaylandWindow::StartResize(struct wl_seat* seat,
++                                const uint32_t serial,
++                                const uint32_t edges) {
++  if (!m_shell_surface || seat == nullptr) {
++    return;
++  }
++  m_shell_surface->Resize(seat, serial, edges);
++  if (m_display && m_display->GetDisplay()) {
++    wl_display_flush(m_display->GetDisplay());
++  }
++}
++
++void WaylandWindow::SetFrameless(const bool frameless) {
++  m_frameless.store(frameless);
++  if (m_shell_surface) {
++    m_shell_surface->SetDecorationMode(frameless);
++    if (m_display && m_display->GetDisplay()) {
++      wl_display_flush(m_display->GetDisplay());
++    }
++  }
++}
++
++void WaylandWindow::SetMaximizedCallback(std::function<void(bool)> cb) {
++  std::lock_guard<std::mutex> lock(m_desktop_cb_mutex);
++  m_maximized_cb = std::move(cb);
++}
++
++void WaylandWindow::SetCloseInterceptor(std::function<bool()> cb) {
++  std::lock_guard<std::mutex> lock(m_desktop_cb_mutex);
++  m_close_interceptor = std::move(cb);
++}
+diff --git a/shell/wayland/window.h b/shell/wayland/window.h
+index caabeb9..9e55e4e 100644
+--- a/shell/wayland/window.h
++++ b/shell/wayland/window.h
+@@ -17,7 +17,9 @@
+ #pragma once
+ 
+ #include <atomic>
++#include <functional>
+ #include <memory>
++#include <mutex>
+ #include <set>
+ #include <string>
+ 
+@@ -200,6 +202,20 @@ class WaylandWindow {
+   // bound for this surface.
+   void OnOutputScaleChanged(size_t output_index, int32_t new_scale);
+ 
++  // Desktop window controls (Kikite Wayland integration).
++  void SetTitle(const std::string& title);
++  void SetFullscreen(bool fullscreen);
++  [[nodiscard]] bool IsFullscreen() const { return m_fullscreen.load(); }
++  void SetMaximized(bool maximized);
++  [[nodiscard]] bool IsMaximized() const { return m_maximized.load(); }
++  void SetMinimized();
++  void StartMove(struct wl_seat* seat, uint32_t serial);
++  void StartResize(struct wl_seat* seat, uint32_t serial, uint32_t edges);
++  void SetFrameless(bool frameless);
++  [[nodiscard]] bool IsFrameless() const { return m_frameless.load(); }
++  void SetMaximizedCallback(std::function<void(bool)> cb);
++  void SetCloseInterceptor(std::function<bool()> cb);
++
+  private:
+   size_t m_index;
+   std::shared_ptr<Display> m_display;
+@@ -306,6 +322,10 @@ class WaylandWindow {
+   std::optional<std::pair<int32_t, int32_t>> m_size_before_app;
+   std::atomic<bool> m_fullscreen{};
+   std::atomic<bool> m_maximized{};
++  std::atomic<bool> m_frameless{};
++  mutable std::mutex m_desktop_cb_mutex;
++  std::function<void(bool)> m_maximized_cb;
++  std::function<bool()> m_close_interceptor;
+   bool m_resize{};
+   bool m_activated{};
+   struct {

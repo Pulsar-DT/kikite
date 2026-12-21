@@ -1,0 +1,164 @@
+# Maintainer: Pulsar-DT <https://github.com/Pulsar-DT/kikite>
+#
+# Denial OS / Arch Linux PKGBUILD for Kikite (native Wayland + Vulkan + Impeller,
+# zero GTK, zero OpenGL, zero X11).
+#
+# Reuses Denial's system `denial-flutter-engine` runtime and installs AppStream
+# swcatalog metadata + cached icons so Kikite appears cleanly in Denial's
+# Packages store under Music / Watch and listen.
+
+pkgname=kikite
+pkgver="${KIKITE_PKGVER:-0.0.85}"
+pkgrel="${KIKITE_PKGREL:-1}"
+pkgdesc='Native Wayland & Vulkan music player for OpenSubsonic, Onzoku, and local folders'
+arch=('x86_64' 'aarch64')
+url='https://github.com/Pulsar-DT/kikite'
+license=('MIT')
+
+_flutter_generation="${DENIAL_FLUTTER_GENERATION:-3.50.3.denial1}"
+_ivi_tag='v3.2.1'
+
+depends=(
+  'dbus'
+  'denial-flutter-engine'
+  "denial-flutter-engine-abi=${_flutter_generation}"
+  'gcc-libs'
+  'glibc'
+  'libdrm'
+  'libxkbcommon'
+  'mpv'
+  'vulkan-driver'
+  'vulkan-icd-loader'
+  'wayland'
+  'xdg-desktop-portal'
+  'xdg-utils'
+)
+makedepends=(
+  'cmake'
+  'ffmpeg'
+  'git'
+  'ninja'
+  'pkgconf'
+  'pugixml'
+  'vulkan-headers'
+  'wayland-protocols'
+)
+optdepends=(
+  'denial: Denial OS compositor with native portals and Material You theming'
+  'pipewire-pulse: PipeWire audio output for libmpv'
+)
+
+# Never strip Dart AOT ELF snapshots (libapp.so).
+options=('!strip' '!debug')
+
+source=(
+  'kikite-swcatalog.xml'
+)
+sha256sums=('SKIP')
+
+_resolve_repo_root() {
+  if [[ -n "${KIKITE_SOURCE_DIR:-}" && -f "${KIKITE_SOURCE_DIR}/pubspec.yaml" ]]; then
+    realpath "$KIKITE_SOURCE_DIR"
+    return
+  fi
+  local candidate
+  candidate="$(realpath "$startdir/../../.." 2>/dev/null || true)"
+  if [[ -n "$candidate" && -f "$candidate/pubspec.yaml" ]]; then
+    printf '%s\n' "$candidate"
+    return
+  fi
+  if [[ ! -d "$srcdir/kikite-src/.git" ]]; then
+    git clone --branch "v${pkgver}" --depth 1 \
+      'https://github.com/Pulsar-DT/kikite.git' "$srcdir/kikite-src"
+  fi
+  printf '%s\n' "$srcdir/kikite-src"
+}
+
+prepare() {
+  local repo_root
+  repo_root="$(_resolve_repo_root)"
+  printf '%s\n' "$repo_root" > "$srcdir/.repo_root"
+
+  if [[ -z "${IVI_HOMESCREEN_SOURCE_DIR:-}" && ! -d "$srcdir/ivi-homescreen/.git" ]]; then
+    git clone --branch "$_ivi_tag" --depth 1 \
+      --recurse-submodules --shallow-submodules \
+      'https://github.com/toyota-connected/ivi-homescreen.git' \
+      "$srcdir/ivi-homescreen"
+  fi
+}
+
+build() {
+  local repo_root
+  repo_root="$(<"$srcdir/.repo_root")"
+
+  local flutter_arch
+  case "$CARCH" in
+    x86_64)  flutter_arch='x64' ;;
+    aarch64) flutter_arch='arm64' ;;
+    *)
+      error "Unsupported architecture: $CARCH"
+      return 1
+      ;;
+  esac
+
+  local ivi_src="${IVI_HOMESCREEN_SOURCE_DIR:-$srcdir/ivi-homescreen}"
+
+  # Build native Wayland+Vulkan+Impeller bundle (zero GTK, zero OpenGL)
+  # reusing Denial's system libflutter_engine.so + icudtl.dat via symlinks.
+  IVI_HOMESCREEN_SOURCE_DIR="$ivi_src" \
+  KIKITE_VERSION="$pkgver" \
+  FLUTTER_ARCH="$flutter_arch" \
+  FLUTTER_ENGINE_LIB='/usr/lib/denial/flutter/lib/libflutter_engine.so' \
+  ICU_DATA_FILE='/usr/lib/denial/flutter/data/icudtl.dat' \
+  SYMLINK_FLUTTER_ENGINE=1 \
+  BUILD_DIR="$srcdir/kikite-vulkan-build" \
+  BUNDLE_DIR="$srcdir/kikite-vulkan-bundle" \
+    "$repo_root/linux/wayland_vulkan/build.sh"
+
+  # Pre-render AppStream cached icons (128x128, 64x64, 48x48) using ffmpeg
+  # (already present as a runtime dependency of mpv; zero GTK/ImageMagick needed).
+  local icon_src="$repo_root/assets/icons/kikite.png"
+  for sz in 128 64 48; do
+    mkdir -p "$srcdir/swcatalog-icons/${sz}x${sz}"
+    ffmpeg -y -v error -i "$icon_src" \
+      -vf "scale=${sz}:${sz}:flags=lanczos" \
+      "$srcdir/swcatalog-icons/${sz}x${sz}/kikite.png"
+  done
+}
+
+package() {
+  local repo_root
+  repo_root="$(<"$srcdir/.repo_root")"
+  local bundle="$srcdir/kikite-vulkan-bundle"
+
+  # Relocatable application bundle in /usr/lib/kikite with /usr/bin/kikite symlink
+  install -dm755 "$pkgdir/usr/lib/kikite" "$pkgdir/usr/bin"
+  cp -a --no-preserve=ownership "$bundle/." "$pkgdir/usr/lib/kikite/"
+  ln -sf /usr/lib/kikite/kikite "$pkgdir/usr/bin/kikite"
+
+  # Desktop launcher & AppStream metainfo
+  install -Dm644 "$repo_root/linux/packaging/kikite.desktop" \
+    "$pkgdir/usr/share/applications/com.pulsar.kikite.desktop"
+  install -Dm644 "$repo_root/linux/packaging/com.pulsar.kikite.appdata.xml" \
+    "$pkgdir/usr/share/metainfo/com.pulsar.kikite.metainfo.xml"
+
+  # Hicolor theme icons
+  install -Dm644 "$repo_root/assets/icons/kikite.png" \
+    "$pkgdir/usr/share/icons/hicolor/256x256/apps/kikite.png"
+  install -Dm644 "$repo_root/assets/icons/kikite-icon-dark.svg" \
+    "$pkgdir/usr/share/icons/hicolor/scalable/apps/kikite.svg"
+
+  # Denial Packages store AppStream swcatalog metadata & cached icons
+  install -Dm644 "$srcdir/kikite-swcatalog.xml" \
+    "$pkgdir/usr/share/swcatalog/xml/kikite.xml"
+  for sz in 128 64 48; do
+    install -Dm644 "$srcdir/swcatalog-icons/${sz}x${sz}/kikite.png" \
+      "$pkgdir/usr/share/swcatalog/icons/kikite/${sz}x${sz}/kikite.png"
+  done
+
+  # License
+  if [[ -f "$repo_root/LICENSE" ]]; then
+    install -Dm644 "$repo_root/LICENSE" \
+      "$pkgdir/usr/share/licenses/${pkgname}/LICENSE"
+  fi
+}
