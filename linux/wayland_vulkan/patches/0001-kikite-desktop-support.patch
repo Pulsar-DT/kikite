@@ -34,7 +34,7 @@ index e33c9a2..ea534d9 100644
              # multi-contact batching has a unit test (test/unit_test/
              # touch_frame-test); display.cc needs a live compositor.
 diff --git a/shell/backend/wayland_vulkan/wayland_vulkan.cc b/shell/backend/wayland_vulkan/wayland_vulkan.cc
-index 606538d..2350729 100644
+index 606538d..1ea7d43 100644
 --- a/shell/backend/wayland_vulkan/wayland_vulkan.cc
 +++ b/shell/backend/wayland_vulkan/wayland_vulkan.cc
 @@ -958,36 +958,57 @@ bool WaylandVulkanBackend::SurfaceQueryOk(const char* call,
@@ -201,7 +201,7 @@ index 606538d..2350729 100644
 +                physical_device_, surface_, &format_count, formats.data()))) {
 +      destroy_old_swapchain();
 +      return false;
-+    }
+     }
 +    assert(!formats.empty());
 +    surface_format_ = formats[0];
 +    for (const auto& format : formats) {
@@ -210,7 +210,7 @@ index 606538d..2350729 100644
 +        surface_format_ = format;
 +        break;
 +      }
-     }
++    }
 +    surface_format_cached_ = true;
    }
  
@@ -432,7 +432,17 @@ index 606538d..2350729 100644
      return scratch();
    }
  
-@@ -1395,11 +1427,8 @@ FlutterVulkanImage WaylandVulkanBackend::GetNextImageCallback(
+@@ -1378,7 +1410,8 @@ FlutterVulkanImage WaylandVulkanBackend::GetNextImageCallback(
+   // that ignores the acquire timeout (Adreno's) would not come back from the
+   // acquire below. The engine needs an image regardless, so this frame goes
+   // into the scratch image.
+-  b->scratch_frame_ = !b->WaitFrameReady() && b->EnsureScratchImage();
++  const bool frame_ok = b->WaitFrameReady();
++  b->scratch_frame_ = !frame_ok && b->EnsureScratchImage();
+   if (b->scratch_frame_) {
+     return scratch();
+   }
+@@ -1395,11 +1428,8 @@ FlutterVulkanImage WaylandVulkanBackend::GetNextImageCallback(
      }
      b->NoteAcquireFailure(acquired);
      if (acquired == VK_ERROR_OUT_OF_DATE_KHR) {
@@ -446,7 +456,20 @@ index 606538d..2350729 100644
          return scratch();
        }
      } else if (acquired != VK_TIMEOUT && acquired != VK_NOT_READY) {
-@@ -1485,7 +1514,7 @@ bool WaylandVulkanBackend::PresentCallback(
+@@ -1425,8 +1455,12 @@ bool WaylandVulkanBackend::PresentCallback(
+   const auto state = static_cast<FlutterDesktopEngineState*>(user_data);
+   const auto b = reinterpret_cast<WaylandVulkanBackend*>(
+       state->view_controller->view->GetBackend());
++
+   if (b->scratch_frame_) {
+     // Not a swapchain image: nothing to transition or present.
++    if (state->view_controller && state->view_controller->engine) {
++      state->view_controller->engine->OnFramePresented();
++    }
+     return true;
+   }
+ 
+@@ -1485,16 +1519,21 @@ bool WaylandVulkanBackend::PresentCallback(
    // before recreating them; rebuilding here would skip that teardown and leak
    // them. Mirrors the compositor path (PresentLayersImpl).
    if (result == VK_SUBOPTIMAL_KHR || result == VK_ERROR_OUT_OF_DATE_KHR) {
@@ -455,7 +478,23 @@ index 606538d..2350729 100644
    }
    // No vkQueueWaitIdle here: CPU/GPU now pipeline across frames. Reuse of
    // this image's command buffer and semaphore is gated by the next
-@@ -1876,6 +1905,9 @@ void WaylandVulkanBackend::ArmFrameCallback(wl_surface* surface) {
+   // vkAcquireNextImageKHR + image_ready_fence_ wait in GetNextImageCallback,
+   // and swapchain recreation (above / on resize) drains the queue itself.
+ 
+-  b->ProfilePresent(result == VK_SUCCESS);
++  const bool presented_ok =
++      (result == VK_SUCCESS || result == VK_SUBOPTIMAL_KHR);
++  b->ProfilePresent(presented_ok);
++  if (state->view_controller && state->view_controller->engine) {
++    state->view_controller->engine->OnFramePresented();
++  }
+ 
+-  return result == VK_SUCCESS;
++  return presented_ok;
+ }
+ 
+ void* WaylandVulkanBackend::GetInstanceProcAddressCallback(
+@@ -1876,6 +1915,9 @@ void WaylandVulkanBackend::ArmFrameCallback(wl_surface* surface) {
    frame_callback_ = wl_surface_frame(surface);
    wl_callback_add_listener(frame_callback_, &kFrameListener, this);
    frame_ready_ = false;
@@ -465,7 +504,7 @@ index 606538d..2350729 100644
  }
  
  void WaylandVulkanBackend::DisarmFrameCallback() {
-@@ -1984,16 +2016,18 @@ void WaylandVulkanBackend::Resize(size_t /* index */,
+@@ -1984,16 +2026,18 @@ void WaylandVulkanBackend::Resize(size_t /* index */,
                                    Engine* engine,
                                    const int32_t width,
                                    const int32_t height) {
@@ -493,7 +532,7 @@ index 606538d..2350729 100644
      }
    }
  }
-@@ -2599,7 +2633,7 @@ bool WaylandVulkanBackend::PresentLayersImpl(const FlutterLayer** layers,
+@@ -2599,7 +2643,7 @@ bool WaylandVulkanBackend::PresentLayersImpl(const FlutterLayer** layers,
        device_, swapchain_, kAcquireTimeoutNs, slot.image_available,
        VK_NULL_HANDLE, &image_index);
    if (acquired == VK_SUBOPTIMAL_KHR || acquired == VK_ERROR_OUT_OF_DATE_KHR) {
@@ -502,7 +541,7 @@ index 606538d..2350729 100644
    }
    if (acquired != VK_SUCCESS && acquired != VK_SUBOPTIMAL_KHR) {
      NoteAcquireFailure(acquired);
-@@ -2862,7 +2896,7 @@ bool WaylandVulkanBackend::PresentLayersImpl(const FlutterLayer** layers,
+@@ -2862,10 +2906,10 @@ bool WaylandVulkanBackend::PresentLayersImpl(const FlutterLayer** layers,
    }
    FinishPresentation(feedback, presented);
    if (result == VK_SUBOPTIMAL_KHR || result == VK_ERROR_OUT_OF_DATE_KHR) {
@@ -510,7 +549,11 @@ index 606538d..2350729 100644
 +    swapchain_out_of_date_.store(true, std::memory_order_release);
    }
  
-   ProfilePresent(result == VK_SUCCESS);
+-  ProfilePresent(result == VK_SUCCESS);
++  ProfilePresent(presented);
+ 
+   ++m_compositor_current_frame_;
+   return ok;
 diff --git a/shell/backend/wayland_vulkan/wayland_vulkan.h b/shell/backend/wayland_vulkan/wayland_vulkan.h
 index be2ca23..15592af 100644
 --- a/shell/backend/wayland_vulkan/wayland_vulkan.h
@@ -576,96 +619,187 @@ index b18b5fc..4a08d8a 100644
    IDisplay() = default;
  };
 diff --git a/shell/engine.cc b/shell/engine.cc
-index 95bb0cd..7628def 100644
+index 95bb0cd..b2153b7 100644
 --- a/shell/engine.cc
 +++ b/shell/engine.cc
-@@ -666,6 +666,63 @@ FlutterEngineResult Engine::SetWindowSize(const size_t height,
+@@ -15,6 +15,7 @@
+ 
+ #include <pthread.h>
+ #include <sched.h>
++#include <chrono>
+ #include <filesystem>
+ #include <string_view>
+ #include <utility>
+@@ -25,6 +26,7 @@
+ #include "profiling/pv_latency.h"
+ 
+ #include <asio/post.hpp>
++#include <asio/steady_timer.hpp>
+ 
+ #include <dlfcn.h>
+ #include <cassert>
+@@ -346,6 +348,7 @@ Engine::~Engine() {
+ }
+ 
+ void Engine::Shutdown() {
++  m_alive_token->store(false, std::memory_order_release);
+   if (!m_running) {
+     return;  // never started, or already stopped — idempotent
+   }
+@@ -624,6 +627,13 @@ FlutterEngineResult Engine::SetWindowSize(const size_t height,
+ 
+   m_prev_height = height;
+   m_prev_width = width;
++  {
++    std::lock_guard<std::mutex> lock(m_pending_metrics_mu);
++    m_dispatched_metrics_width = width;
++    m_dispatched_metrics_height = height;
++    m_has_pending_metrics = false;
++    m_metrics_in_flight = false;
++  }
+   RecordViewPixelRatio(0, m_prev_pixel_ratio);
+ 
+   // Set window size
+@@ -666,6 +676,102 @@ FlutterEngineResult Engine::SetWindowSize(const size_t height,
    return kSuccess;
  }
  
++void Engine::DispatchPendingMetricsLocked() {
++  if (!m_running || !m_platform_task_runner) {
++    m_metrics_in_flight = false;
++    return;
++  }
++  const size_t target_w = m_pending_metrics_width;
++  const size_t target_h = m_pending_metrics_height;
++  m_has_pending_metrics = false;
++  if (target_w == m_dispatched_metrics_width &&
++      target_h == m_dispatched_metrics_height) {
++    m_metrics_in_flight = false;
++    return;
++  }
++  m_dispatched_metrics_width = target_w;
++  m_dispatched_metrics_height = target_h;
++  m_metrics_in_flight = true;
++  const uint64_t gen = ++m_metrics_generation;
++  auto alive = m_alive_token;
++
++  m_platform_task_runner->Post([this, alive, target_w, target_h, gen]() {
++    if (!alive->load(std::memory_order_acquire) || !m_running ||
++        !m_flutter_engine) {
++      return;
++    }
++    if (target_w != m_prev_width || target_h != m_prev_height) {
++      m_prev_width = target_w;
++      m_prev_height = target_h;
++      RecordViewPixelRatio(0, m_prev_pixel_ratio);
++      const FlutterWindowMetricsEvent fwme = {
++          .struct_size = sizeof(FlutterWindowMetricsEvent),
++          .width = target_w,
++          .height = target_h,
++          .pixel_ratio = m_prev_pixel_ratio,
++          .left = 0,
++          .top = 0,
++          .physical_view_inset_top = 0,
++          .physical_view_inset_right = 0,
++          .physical_view_inset_bottom = 0,
++          .physical_view_inset_left = 0,
++          .display_id = homescreen::kPrimaryDisplayId,
++          .view_id = 0,
++          .has_constraints = false,
++          .min_width_constraint = 0,
++          .min_height_constraint = 0,
++          .max_width_constraint = 0,
++          .max_height_constraint = 0};
++      (void)LibFlutterEngine->SendWindowMetricsEvent(m_flutter_engine, &fwme);
++    }
++
++    // Safety net: if the window is occluded/hidden so PresentCallback does not
++    // fire within 40 ms, release the in-flight gate and flush any newer size.
++    if (auto* io = m_platform_task_runner->GetIoContext()) {
++      auto timer = std::make_shared<asio::steady_timer>(
++          *io, std::chrono::milliseconds(40));
++      timer->async_wait([this, alive, timer, gen](const std::error_code& ec) {
++        if (ec || !alive->load(std::memory_order_acquire)) {
++          return;
++        }
++        std::lock_guard<std::mutex> lock(m_pending_metrics_mu);
++        if (m_metrics_in_flight && m_metrics_generation == gen) {
++          if (m_has_pending_metrics) {
++            DispatchPendingMetricsLocked();
++          } else {
++            m_metrics_in_flight = false;
++          }
++        }
++      });
++    }
++  });
++}
++
 +void Engine::SetWindowSizeAsync(const size_t height, const size_t width) {
 +  if (!m_running || !m_platform_task_runner) {
 +    return;
 +  }
-+  bool should_post = false;
-+  {
-+    std::lock_guard<std::mutex> lock(m_pending_metrics_mu);
-+    m_pending_metrics_width = width;
-+    m_pending_metrics_height = height;
-+    if (!m_pending_metrics_queued) {
-+      m_pending_metrics_queued = true;
-+      should_post = true;
-+    }
++  std::lock_guard<std::mutex> lock(m_pending_metrics_mu);
++  m_pending_metrics_width = width;
++  m_pending_metrics_height = height;
++  m_has_pending_metrics = true;
++  if (!m_metrics_in_flight) {
++    DispatchPendingMetricsLocked();
 +  }
-+  if (!should_post) {
++}
++
++void Engine::OnFramePresented() {
++  std::lock_guard<std::mutex> lock(m_pending_metrics_mu);
++  if (!m_metrics_in_flight) {
 +    return;
 +  }
-+  m_platform_task_runner->Post([this]() {
-+    size_t target_w = 0;
-+    size_t target_h = 0;
-+    {
-+      std::lock_guard<std::mutex> lock(m_pending_metrics_mu);
-+      target_w = m_pending_metrics_width;
-+      target_h = m_pending_metrics_height;
-+      m_pending_metrics_queued = false;
-+    }
-+    if (!m_running || !m_flutter_engine) {
-+      return;
-+    }
-+    if (target_w == m_prev_width && target_h == m_prev_height) {
-+      return;
-+    }
-+    m_prev_width = target_w;
-+    m_prev_height = target_h;
-+    RecordViewPixelRatio(0, m_prev_pixel_ratio);
-+    const FlutterWindowMetricsEvent fwme = {
-+        .struct_size = sizeof(FlutterWindowMetricsEvent),
-+        .width = target_w,
-+        .height = target_h,
-+        .pixel_ratio = m_prev_pixel_ratio,
-+        .left = 0,
-+        .top = 0,
-+        .physical_view_inset_top = 0,
-+        .physical_view_inset_right = 0,
-+        .physical_view_inset_bottom = 0,
-+        .physical_view_inset_left = 0,
-+        .display_id = homescreen::kPrimaryDisplayId,
-+        .view_id = 0,
-+        .has_constraints = false,
-+        .min_width_constraint = 0,
-+        .min_height_constraint = 0,
-+        .max_width_constraint = 0,
-+        .max_height_constraint = 0};
-+    (void)LibFlutterEngine->SendWindowMetricsEvent(m_flutter_engine, &fwme);
-+  });
++  if (m_has_pending_metrics) {
++    DispatchPendingMetricsLocked();
++  } else {
++    m_metrics_in_flight = false;
++  }
 +}
 +
  void Engine::OnAddViewComplete(const FlutterAddViewResult* result) {
    if (result == nullptr) {
      return;
 diff --git a/shell/engine.h b/shell/engine.h
-index 2e2d031..18a1baa 100644
+index 2e2d031..7095bd7 100644
 --- a/shell/engine.h
 +++ b/shell/engine.h
-@@ -130,6 +130,9 @@ class Engine {
+@@ -130,6 +130,15 @@ class Engine {
     * flutter
     */
    FlutterEngineResult SetWindowSize(size_t height, size_t width);
-+  // Non-blocking, coalescing variant for interactive Wayland resizes so the
-+  // event reactor thread never stalls waiting on the Flutter platform thread.
++  // Non-blocking, frame-paced coalescing variant for interactive Wayland
++  // resizes: delivers at most one SendWindowMetricsEvent per presented frame so
++  // high-polling-rate mouse drags (500-1000 Hz) never flood Flutter's UI thread
++  // with queued metric updates.
 +  void SetWindowSizeAsync(size_t height, size_t width);
++  // Called by the rendering backend after a frame finishes presenting so any
++  // coalesced resize size that arrived mid-frame is flushed immediately for the
++  // next frame.
++  void OnFramePresented();
  
    /**
     * @brief Attach an additional view to this engine, so one engine can drive
-@@ -753,4 +756,9 @@ class Engine {
+@@ -753,4 +762,17 @@ class Engine {
  
    std::vector<FlutterPointerEvent> m_pointer_events;
    std::mutex m_pointer_mutex;
 +
++  void DispatchPendingMetricsLocked();
++
 +  std::mutex m_pending_metrics_mu;
 +  size_t m_pending_metrics_width{0};
 +  size_t m_pending_metrics_height{0};
-+  bool m_pending_metrics_queued{false};
++  size_t m_dispatched_metrics_width{0};
++  size_t m_dispatched_metrics_height{0};
++  bool m_has_pending_metrics{false};
++  bool m_metrics_in_flight{false};
++  uint64_t m_metrics_generation{0};
++  std::shared_ptr<std::atomic<bool>> m_alive_token{
++      std::make_shared<std::atomic<bool>>(true)};
  };
 diff --git a/shell/main.cc b/shell/main.cc
 index 597d1d9..0517a24 100644

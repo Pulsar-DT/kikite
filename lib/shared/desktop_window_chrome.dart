@@ -164,6 +164,7 @@ class _DesktopWindowButtonsState extends State<DesktopWindowButtons>
     with WidgetsBindingObserver {
   bool _isMaximized = false;
   StreamSubscription<bool>? _maximizedSub;
+  Timer? _metricsRefreshTimer;
 
   @override
   void initState() {
@@ -179,6 +180,7 @@ class _DesktopWindowButtonsState extends State<DesktopWindowButtons>
 
   @override
   void dispose() {
+    _metricsRefreshTimer?.cancel();
     WidgetsBinding.instance.removeObserver(this);
     unawaited(_maximizedSub?.cancel());
     super.dispose();
@@ -186,7 +188,15 @@ class _DesktopWindowButtonsState extends State<DesktopWindowButtons>
 
   @override
   void didChangeMetrics() {
-    unawaited(_refreshMaximized());
+    // Debounce platform MethodChannel queries during interactive window drags;
+    // maximize/restore transitions are pushed immediately via
+    // DesktopWindow.onMaximizedChanged.
+    _metricsRefreshTimer?.cancel();
+    _metricsRefreshTimer = Timer(const Duration(milliseconds: 150), () {
+      if (mounted) {
+        unawaited(_refreshMaximized());
+      }
+    });
   }
 
   Future<void> _refreshMaximized() async {

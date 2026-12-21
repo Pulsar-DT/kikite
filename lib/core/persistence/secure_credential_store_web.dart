@@ -6,6 +6,7 @@ import 'secure_credential_store.dart';
 
 SecureCredentialStore createDefaultSecureCredentialStore({
   Object? overrideDir,
+  List<Object>? legacyFallbackDirs,
 }) => _WebSecureCredentialStore();
 
 class _WebSecureCredentialStore implements SecureCredentialStore {

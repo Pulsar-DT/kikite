@@ -724,6 +724,15 @@ class _AppShellState extends ConsumerState<AppShell> {
                 canGoForward: navHistory.canGoForward,
                 showSearchBar: shellSettings.showDesktopTopSearchBar,
                 rightPanelOpen: showRightPanel,
+                showSessionButton: !isLocal &&
+                    (sessionInfo.supported ||
+                        sessionInfo.isGuest ||
+                        hasAccount),
+                sessionHighlight: sessionInfo.highlight,
+                sessionTooltip:
+                    sessionInfo.isRemote && sessionInfo.remoteName != null
+                        ? 'Controlling ${sessionInfo.remoteName}'
+                        : 'Listening session',
                 castSupported: castInfo.supported,
                 castConnected: castInfo.connected,
                 activeServer: srvInfo.activeServer,
@@ -751,6 +760,7 @@ class _AppShellState extends ConsumerState<AppShell> {
                 onForward: _goForward,
                 onOpenCommandCenter: () =>
                     unawaited(showCommandCenterDialog(context, ref)),
+                onOpenSessions: () => unawaited(showSessionsSheet(context, ref)),
                 onOpenCast: () => unawaited(showCastSheet(context, ref)),
                 onToggleRightPanel: () {
                   final nextOpen = !showRightPanel;
@@ -1100,6 +1110,9 @@ class _DesktopTopBar extends StatelessWidget {
     required this.canGoForward,
     required this.showSearchBar,
     required this.rightPanelOpen,
+    required this.showSessionButton,
+    required this.sessionHighlight,
+    required this.sessionTooltip,
     required this.castSupported,
     required this.castConnected,
     required this.activeServer,
@@ -1110,6 +1123,7 @@ class _DesktopTopBar extends StatelessWidget {
     required this.onBack,
     required this.onForward,
     required this.onOpenCommandCenter,
+    required this.onOpenSessions,
     required this.onOpenCast,
     required this.onToggleRightPanel,
   });
@@ -1119,6 +1133,9 @@ class _DesktopTopBar extends StatelessWidget {
   final bool canGoForward;
   final bool showSearchBar;
   final bool rightPanelOpen;
+  final bool showSessionButton;
+  final bool sessionHighlight;
+  final String sessionTooltip;
   final bool castSupported;
   final bool castConnected;
   final ServerConfig? activeServer;
@@ -1129,6 +1146,7 @@ class _DesktopTopBar extends StatelessWidget {
   final VoidCallback onBack;
   final VoidCallback onForward;
   final VoidCallback onOpenCommandCenter;
+  final VoidCallback onOpenSessions;
   final VoidCallback onOpenCast;
   final VoidCallback onToggleRightPanel;
 
@@ -1274,6 +1292,17 @@ class _DesktopTopBar extends StatelessWidget {
           Row(
             mainAxisSize: MainAxisSize.min,
             children: [
+              if (showSessionButton)
+                IconButton(
+                  tooltip: sessionTooltip,
+                  visualDensity: VisualDensity.compact,
+                  onPressed: onOpenSessions,
+                  icon: Icon(
+                    LucideIcons.monitorSpeaker,
+                    size: 16,
+                    color: sessionHighlight ? c.accent : c.dim,
+                  ),
+                ),
               if (castSupported)
                 IconButton(
                   tooltip: castConnected

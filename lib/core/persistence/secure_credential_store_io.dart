@@ -12,13 +12,14 @@ import 'secure_credential_store.dart';
 
 SecureCredentialStore createDefaultSecureCredentialStore({
   Directory? overrideDir,
-}) => _EncryptedFileCredentialStore(overrideDir: overrideDir);
+  List<Directory>? legacyFallbackDirs,
+}) => _EncryptedFileCredentialStore(overrideDir, legacyFallbackDirs);
 
 /// Encrypted, authenticated local vault storing server credentials outside
 /// SQLite using Encrypt-then-MAC (`SHA-256` CTR + `HMAC-SHA256`) with a
 /// per-installation 256-bit key protected by `0700`/`0600` file permissions.
 class _EncryptedFileCredentialStore implements SecureCredentialStore {
-  _EncryptedFileCredentialStore({this._overrideDir});
+  _EncryptedFileCredentialStore([this._overrideDir, this._legacyFallbackDirs]);
 
   static const String _dirName = 'kikite_secure';
   static const String _keyFileName = '.vault.key';
@@ -28,6 +29,7 @@ class _EncryptedFileCredentialStore implements SecureCredentialStore {
   static const int _macLength = 32;
 
   final Directory? _overrideDir;
+  final List<Directory>? _legacyFallbackDirs;
   final Random _random = Random.secure();
 
   Future<void> _opTail = Future<void>.value();
@@ -142,32 +144,118 @@ class _EncryptedFileCredentialStore implements SecureCredentialStore {
     return generated;
   }
 
+  Future<Uint8List?> _readExistingMasterKey(Directory dir) async {
+    final keyFile = File(p.join(dir.path, _keyFileName));
+    if (!await keyFile.exists()) return null;
+    try {
+      final raw = await keyFile.readAsString();
+      final decoded = base64Url.decode(raw.trim());
+      if (decoded.length == 32) {
+        return Uint8List.fromList(decoded);
+      }
+    } catch (_) {
+      // Unreadable or corrupt key file.
+    }
+    return null;
+  }
+
+  List<Directory> _resolveLegacyFallbackDirs(Directory primaryDir) {
+    final explicit = _legacyFallbackDirs;
+    if (explicit != null) {
+      return explicit
+          .where((d) => p.normalize(d.path) != p.normalize(primaryDir.path))
+          .toList();
+    }
+    if (_overrideDir != null || !Platform.isLinux) {
+      return const <Directory>[];
+    }
+    final env = Platform.environment;
+    final xdgData = env['XDG_DATA_HOME'];
+    final home = env['HOME'];
+    final dataRoot = (xdgData != null && xdgData.isNotEmpty)
+        ? xdgData
+        : (home != null && home.isNotEmpty ? p.join(home, '.local', 'share') : '');
+    if (dataRoot.isEmpty) return const <Directory>[];
+
+    // v0.0.85 wrote credentials to $XDG_DATA_HOME/kikite/kikite_secure before
+    // LinuxKikitePathProvider restored com.pulsar.kikite as the support dir.
+    final legacyDir = Directory(p.join(dataRoot, 'kikite', _dirName));
+    if (p.normalize(legacyDir.path) == p.normalize(primaryDir.path)) {
+      return const <Directory>[];
+    }
+    return <Directory>[legacyDir];
+  }
+
+  Future<(Map<String, String>, DateTime?)> _readVaultFromDir(
+    Directory dir, {
+    Uint8List? keyOverride,
+  }) async {
+    final vaultFile = File(p.join(dir.path, _vaultFileName));
+    if (!await vaultFile.exists()) {
+      return (<String, String>{}, null);
+    }
+    final key = keyOverride ?? await _readExistingMasterKey(dir);
+    if (key == null) {
+      return (<String, String>{}, null);
+    }
+    final result = <String, String>{};
+    DateTime? mtime;
+    try {
+      mtime = (await vaultFile.stat()).modified;
+      final blob = await vaultFile.readAsBytes();
+      final plain = _decrypt(blob, key);
+      if (plain != null) {
+        final decoded = jsonDecode(utf8.decode(plain));
+        if (decoded is Map<String, dynamic>) {
+          for (final entry in decoded.entries) {
+            if (entry.value is String && (entry.value as String).isNotEmpty) {
+              result[entry.key] = entry.value as String;
+            }
+          }
+        }
+      }
+    } catch (_) {
+      // Treat unreadable/tampered vault as empty rather than crashing boot.
+    }
+    return (result, mtime);
+  }
+
   Future<Map<String, String>> _loadMap() async {
     final cached = _cache;
     if (cached != null) return cached;
 
     final dir = await _ensureDir();
     final key = await _loadOrCreateMasterKey(dir);
-    final vaultFile = File(p.join(dir.path, _vaultFileName));
-    final result = <String, String>{};
-    if (await vaultFile.exists()) {
-      try {
-        final blob = await vaultFile.readAsBytes();
-        final plain = _decrypt(blob, key);
-        if (plain != null) {
-          final decoded = jsonDecode(utf8.decode(plain));
-          if (decoded is Map<String, dynamic>) {
-            for (final entry in decoded.entries) {
-              if (entry.value is String && (entry.value as String).isNotEmpty) {
-                result[entry.key] = entry.value as String;
-              }
-            }
-          }
+    final (result, primaryMtime) = await _readVaultFromDir(
+      dir,
+      keyOverride: key,
+    );
+
+    var migrated = false;
+    for (final legacyDir in _resolveLegacyFallbackDirs(dir)) {
+      if (!await legacyDir.exists()) continue;
+      final (legacyEntries, legacyMtime) = await _readVaultFromDir(legacyDir);
+      if (legacyEntries.isEmpty) continue;
+      final legacyIsNewer =
+          legacyMtime != null &&
+          (primaryMtime == null || legacyMtime.isAfter(primaryMtime));
+      for (final entry in legacyEntries.entries) {
+        final existing = result[entry.key];
+        if (existing == null || (legacyIsNewer && existing != entry.value)) {
+          result[entry.key] = entry.value;
+          migrated = true;
         }
-      } catch (_) {
-        // Treat unreadable/tampered vault as empty rather than crashing boot.
       }
     }
+
+    if (migrated) {
+      try {
+        await _persistMap(result);
+      } catch (_) {
+        // Keep migrated entries in memory even if disk write fails.
+      }
+    }
+
     _cache = result;
     return result;
   }

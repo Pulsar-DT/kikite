@@ -417,7 +417,11 @@ class MiniPlayerBar extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final c = context.colors;
     final track = ref.watch(playbackProvider.select((s) => s.currentTrack));
+    final hasQueue = ref.watch(
+      playbackProvider.select((s) => s.queue.items.isNotEmpty),
+    );
     final playing = ref.watch(playbackProvider.select((s) => s.playing));
+    final showMiniPlayer = track != null || hasQueue || playing;
     final buffering = ref.watch(playbackProvider.select((s) => s.buffering));
     final shuffled = ref.watch(playbackProvider.select((s) => s.queue.shuffled));
     final repeatMode = ref.watch(
@@ -453,11 +457,16 @@ class MiniPlayerBar extends ConsumerWidget {
             message: lastError,
             onDismiss: ctrl.dismissError,
           ),
-        _MiniPlayerSwipeDownDismiss(
-          key: const Key('mini-player-bar-swipe-dismiss'),
-          enabled: swipeDownToDismiss && track != null,
-          onDismissed: () => _stopAndClearQueueWithUndo(context, ref),
-          child: Container(
+        AnimatedSize(
+          duration: const Duration(milliseconds: 200),
+          curve: Curves.easeOutCubic,
+          alignment: Alignment.bottomCenter,
+          child: showMiniPlayer
+              ? _MiniPlayerSwipeDownDismiss(
+                  key: const Key('mini-player-bar-swipe-dismiss'),
+                  enabled: swipeDownToDismiss && track != null,
+                  onDismissed: () => _stopAndClearQueueWithUndo(context, ref),
+                  child: Container(
             constraints: BoxConstraints(
               minHeight: isTouchTarget
                   ? 104
@@ -833,6 +842,8 @@ class MiniPlayerBar extends ConsumerWidget {
             ],
           ),
         ),
+        )
+              : const SizedBox(width: double.infinity, height: 0),
         ),
       ],
     );
@@ -1290,7 +1301,11 @@ class MiniPlayerCard extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final c = context.colors;
     final track = ref.watch(playbackProvider.select((s) => s.currentTrack));
+    final hasQueue = ref.watch(
+      playbackProvider.select((s) => s.queue.items.isNotEmpty),
+    );
     final playing = ref.watch(playbackProvider.select((s) => s.playing));
+    final showMiniPlayer = track != null || hasQueue || playing;
     final lastError = ref.watch(playbackProvider.select((s) => s.lastError));
     final retryAttempt = ref.watch(
       playbackProvider.select((s) => s.retryAttempt),
@@ -1375,13 +1390,18 @@ class MiniPlayerCard extends ConsumerWidget {
               onDismiss: ctrl.dismissError,
             ),
           ),
-        _MiniPlayerSwipeDownDismiss(
-          key: const Key('mini-player-card-swipe-dismiss'),
-          enabled: swipeDownToDismiss && track != null,
-          margin: const EdgeInsets.fromLTRB(10, 4, 10, 8),
-          borderRadius: BorderRadius.circular(AppTokens.radiusLg),
-          onDismissed: () => _stopAndClearQueueWithUndo(context, ref),
-          child: Container(
+        AnimatedSize(
+          duration: const Duration(milliseconds: 200),
+          curve: Curves.easeOutCubic,
+          alignment: Alignment.bottomCenter,
+          child: showMiniPlayer
+              ? _MiniPlayerSwipeDownDismiss(
+                  key: const Key('mini-player-card-swipe-dismiss'),
+                  enabled: swipeDownToDismiss && track != null,
+                  margin: const EdgeInsets.fromLTRB(10, 4, 10, 8),
+                  borderRadius: BorderRadius.circular(AppTokens.radiusLg),
+                  onDismissed: () => _stopAndClearQueueWithUndo(context, ref),
+                  child: Container(
             height: AppTokens.miniCardHeight,
             decoration: BoxDecoration(
               color: c.elevated,
@@ -1439,6 +1459,8 @@ class MiniPlayerCard extends ConsumerWidget {
               ),
             ),
           ),
+        )
+              : const SizedBox(width: double.infinity, height: 0),
         ),
       ],
     );

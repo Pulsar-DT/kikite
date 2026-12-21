@@ -85,7 +85,8 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.byType(NavigationBar), findsOneWidget);
-    expect(find.text('Ready to play'), findsOneWidget);
+    expect(find.byKey(const Key('mini-player-card-swipe-dismiss')), findsNothing);
+    expect(find.text('Ready to play'), findsNothing);
 
     tester.view.physicalSize = const Size(700, 1000);
     await tester.pumpAndSettle();
@@ -94,7 +95,8 @@ void main() {
     tester.view.physicalSize = const Size(1280, 800);
     await tester.pumpAndSettle();
     expect(find.byType(NavigationBar), findsNothing);
-    expect(find.text('Pick any album, artist, or song'), findsWidgets);
+    expect(find.byKey(const Key('mini-player-bar-swipe-dismiss')), findsNothing);
+    expect(find.text('Pick any album, artist, or song'), findsNothing);
 
     await tester.tap(find.text('Downloads'));
     await tester.pumpAndSettle();
@@ -150,7 +152,9 @@ void main() {
     await tester.tap(find.text('Night Roads').first);
     await tester.pumpAndSettle();
 
-    expect(find.text('Pick any album, artist, or song'), findsWidgets);
+    expect(find.text('Kikite'), findsOneWidget);
+    expect(find.text('Downloads'), findsOneWidget);
+    expect(find.byKey(const Key('mini-player-bar-swipe-dismiss')), findsNothing);
     expect(find.text('TITLE'), findsOneWidget);
     expect(find.text('Static Bloom'), findsOneWidget);
   });

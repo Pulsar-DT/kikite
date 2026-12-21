@@ -238,6 +238,55 @@ void main() {
       );
     });
 
+    test('SecureCredentialStore migrates missing and newer credentials from legacy vault dir', () async {
+      final primaryDir = await Directory.systemTemp.createTemp('kikite_primary_vault_');
+      final legacyDir = await Directory.systemTemp.createTemp('kikite_legacy_vault_');
+      addTearDown(() async {
+        if (await primaryDir.exists()) await primaryDir.delete(recursive: true);
+        if (await legacyDir.exists()) await legacyDir.delete(recursive: true);
+      });
+
+      // Seed an older primary vault with srv-old + stale srv-shared.
+      final oldPrimary = createDefaultSecureCredentialStore(overrideDir: primaryDir);
+      await oldPrimary.write('srv-old', 'old-primary-secret');
+      await oldPrimary.write('srv-shared', 'stale-shared-secret');
+
+      // Ensure legacy vault has a strictly newer timestamp than primary vault.
+      final primaryVaultFile = File(p.join(primaryDir.path, 'credentials.vault'));
+      final olderTime = DateTime.now().subtract(const Duration(minutes: 10));
+      await primaryVaultFile.setLastModified(olderTime);
+
+      // Seed legacy vault (distinct .vault.key) with srv-missing + refreshed srv-shared.
+      final legacyWriter = createDefaultSecureCredentialStore(overrideDir: legacyDir);
+      await legacyWriter.write('srv-missing', 'migrated-secret');
+      await legacyWriter.write('srv-shared', 'refreshed-shared-secret');
+
+      // Opening primary with legacyFallbackDirs migrates missing & newer entries.
+      final migratedStore = createDefaultSecureCredentialStore(
+        overrideDir: primaryDir,
+        legacyFallbackDirs: [legacyDir],
+      );
+      expect(await migratedStore.read('srv-old'), 'old-primary-secret');
+      expect(await migratedStore.read('srv-missing'), 'migrated-secret');
+      expect(await migratedStore.read('srv-shared'), 'refreshed-shared-secret');
+
+      // Persisted into primary vault so a fresh store without legacyFallbackDirs reads them.
+      final primaryOnly = createDefaultSecureCredentialStore(overrideDir: primaryDir);
+      expect(await primaryOnly.read('srv-missing'), 'migrated-secret');
+      expect(await primaryOnly.read('srv-shared'), 'refreshed-shared-secret');
+
+      // When primary is newer than legacy, overlapping keys stay on primary's value.
+      await primaryOnly.write('srv-shared', 'newest-primary-secret');
+      final legacyVaultFile = File(p.join(legacyDir.path, 'credentials.vault'));
+      await legacyVaultFile.setLastModified(olderTime);
+
+      final reopen = createDefaultSecureCredentialStore(
+        overrideDir: primaryDir,
+        legacyFallbackDirs: [legacyDir],
+      );
+      expect(await reopen.read('srv-shared'), 'newest-primary-secret');
+    });
+
     test('deleteServer cascades to downloadedTracks, downloadContainers, uiCacheEntries, pendingScrobbles, and credential store', () async {
       await db.upsertServer(
         const ServerConfig(

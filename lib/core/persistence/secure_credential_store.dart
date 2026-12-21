@@ -8,8 +8,13 @@ import 'secure_credential_store_io.dart'
 /// API keys), keeping secrets out of the plaintext SQLite database.
 abstract class SecureCredentialStore {
   /// Creates the default platform-appropriate persistent credential store.
-  factory SecureCredentialStore({Directory? overrideDir}) =>
-      impl.createDefaultSecureCredentialStore(overrideDir: overrideDir);
+  factory SecureCredentialStore({
+    Directory? overrideDir,
+    List<Directory>? legacyFallbackDirs,
+  }) => impl.createDefaultSecureCredentialStore(
+    overrideDir: overrideDir,
+    legacyFallbackDirs: legacyFallbackDirs,
+  );
 
   /// Creates a volatile in-memory credential store (intended for headless tests
   /// and in-memory databases).
@@ -33,7 +38,11 @@ abstract class SecureCredentialStore {
 /// platform.
 SecureCredentialStore createDefaultSecureCredentialStore({
   Directory? overrideDir,
-}) => impl.createDefaultSecureCredentialStore(overrideDir: overrideDir);
+  List<Directory>? legacyFallbackDirs,
+}) => impl.createDefaultSecureCredentialStore(
+  overrideDir: overrideDir,
+  legacyFallbackDirs: legacyFallbackDirs,
+);
 
 /// Simple in-memory implementation of [SecureCredentialStore] for tests.
 class InMemorySecureCredentialStore implements SecureCredentialStore {
