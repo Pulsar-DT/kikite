@@ -23,6 +23,50 @@ class PickedDownloadFolder {
   int get hashCode => Object.hash(uri, label);
 }
 
+/// Metadata for a single file discovered inside an Android SAF tree.
+class SafFileEntry {
+  const SafFileEntry({
+    required this.uri,
+    required this.name,
+    required this.relativePath,
+    required this.size,
+    required this.lastModified,
+    required this.mimeType,
+  });
+
+  /// `content://` document URI for this file.
+  final String uri;
+
+  /// Display filename (e.g. `01 - Track.flac`).
+  final String name;
+
+  /// Forward-slash relative path beneath the picked tree root.
+  final String relativePath;
+
+  /// File size in bytes.
+  final int size;
+
+  /// Last modified timestamp in milliseconds since Unix epoch.
+  final int lastModified;
+
+  /// MIME type reported by the document provider.
+  final String mimeType;
+
+  @override
+  bool operator ==(Object other) =>
+      other is SafFileEntry &&
+      other.uri == uri &&
+      other.name == name &&
+      other.relativePath == relativePath &&
+      other.size == size &&
+      other.lastModified == lastModified &&
+      other.mimeType == mimeType;
+
+  @override
+  int get hashCode =>
+      Object.hash(uri, name, relativePath, size, lastModified, mimeType);
+}
+
 /// Cross-platform custom Downloads folder abstraction:
 /// - Desktop (Linux/Windows/macOS): `file_selector` `getDirectoryPath()` + `dart:io`
 /// - Android: Storage Access Framework via `MethodChannel('kikite/storage')`
@@ -83,4 +127,9 @@ abstract final class DownloadFolderService {
 
   /// Deletes a temporary file previously created by [copyUriToTemp].
   static Future<void> deleteTempFile(String path) => impl.deleteTempFile(path);
+
+  /// Recursively lists files inside an Android SAF `content://` tree URI,
+  /// skipping hidden dot-directories.
+  static Future<List<SafFileEntry>> listFilesInTree(String treeUri) =>
+      impl.listFilesInTree(treeUri);
 }

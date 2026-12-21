@@ -17,6 +17,7 @@ import '../../../core/web/web_settings.dart';
 import '../../shares/shares_sheet.dart';
 import '../../upload/upload_sheet.dart';
 import '../settings_widgets.dart';
+import 'local_library_settings_section.dart';
 
 /// Opens the Onzoku personal API keys management dialog.
 Future<void> showPersonalApiKeysDialog(BuildContext context) {
@@ -27,7 +28,9 @@ Future<void> showPersonalApiKeysDialog(BuildContext context) {
 }
 
 class ServerSettingsSection extends ConsumerStatefulWidget {
-  const ServerSettingsSection({super.key});
+  const ServerSettingsSection({super.key, this.onOpenLocalLibrary});
+
+  final VoidCallback? onOpenLocalLibrary;
 
   @override
   ConsumerState<ServerSettingsSection> createState() =>
@@ -74,11 +77,176 @@ class _ServerSettingsSectionState extends ConsumerState<ServerSettingsSection> {
     }
   }
 
+  void _openLocalLibraryManager(BuildContext context) {
+    if (widget.onOpenLocalLibrary != null) {
+      widget.onOpenLocalLibrary!();
+      return;
+    }
+    unawaited(
+      Navigator.of(context).push(
+        MaterialPageRoute<void>(
+          builder: (ctx) => Scaffold(
+            backgroundColor: ctx.colors.bg,
+            appBar: AppBar(
+              backgroundColor: ctx.colors.bg,
+              surfaceTintColor: Colors.transparent,
+              title: const Text('Local Music'),
+            ),
+            body: const SettingsLayoutScope(
+              isDesktop: false,
+              child: SingleChildScrollView(
+                padding: EdgeInsets.only(bottom: AppTokens.spaceXl),
+                child: LocalLibrarySettingsSection(),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final c = context.colors;
     final srvState = ref.watch(serversProvider);
     final srv = srvState.activeServer;
+
+    if (srv != null && srv.isLocal) {
+      final localIdx = ref.watch(localLibraryIndexProvider);
+      final scanProgress = ref.watch(localLibraryScanProgressProvider);
+      final hPad = SettingsLayoutScope.rowHorizontalPadding(context);
+      final locked = ref.watch(webSettingsProvider.select((w) => w.serverLock));
+
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Padding(
+            padding: EdgeInsets.fromLTRB(hPad, 16, hPad, 12),
+            child: Container(
+              key: const Key('settings-server-local-status-card'),
+              padding: const EdgeInsets.all(AppTokens.spaceMd),
+              decoration: BoxDecoration(
+                color: c.elevated,
+                borderRadius: BorderRadius.circular(AppTokens.radiusMd),
+                border: Border.all(color: c.accentLine),
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Row(
+                    children: [
+                      Container(
+                        width: 40,
+                        height: 40,
+                        decoration: BoxDecoration(
+                          color: c.accentDim,
+                          borderRadius: BorderRadius.circular(AppTokens.radiusSm),
+                        ),
+                        child: Icon(
+                          LucideIcons.folderOpen,
+                          size: 20,
+                          color: c.accent,
+                        ),
+                      ),
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              srv.name,
+                              style: TextStyle(
+                                color: c.text,
+                                fontSize: 15,
+                                fontWeight: FontWeight.w700,
+                              ),
+                            ),
+                            const SizedBox(height: 2),
+                            Text(
+                              scanProgress.scanning
+                                  ? (scanProgress.totalFiles > 0
+                                        ? 'Scanning… ${scanProgress.processedFiles} / ${scanProgress.totalFiles}'
+                                        : 'Scanning local folders…')
+                                  : '${localIdx.trackCount} ${localIdx.trackCount == 1 ? 'track' : 'tracks'} · '
+                                        '${localIdx.enabledFolderCount} ${localIdx.enabledFolderCount == 1 ? 'folder' : 'folders'}',
+                              style: TextStyle(color: c.dim, fontSize: 12.5),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ],
+                  ),
+                  if (scanProgress.scanning) ...[
+                    const SizedBox(height: 12),
+                    ClipRRect(
+                      borderRadius: BorderRadius.circular(999),
+                      child: LinearProgressIndicator(
+                        value: scanProgress.totalFiles > 0
+                            ? scanProgress.fraction
+                            : null,
+                        minHeight: 4,
+                      ),
+                    ),
+                  ],
+                  const SizedBox(height: 14),
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 8,
+                    children: [
+                      FilledButton.tonalIcon(
+                        onPressed:
+                            scanProgress.scanning ||
+                                localIdx.enabledFolderCount == 0
+                            ? null
+                            : () => unawaited(
+                                ref.read(localLibraryScannerProvider).scanAll(),
+                              ),
+                        icon: const Icon(LucideIcons.refreshCw, size: 15),
+                        label: Text(
+                          scanProgress.scanning ? 'Scanning…' : 'Rescan',
+                        ),
+                      ),
+                      if (!kIsWeb)
+                        OutlinedButton.icon(
+                          onPressed: () => _openLocalLibraryManager(context),
+                          icon: const Icon(LucideIcons.folderOpen, size: 15),
+                          label: const Text('Local Music Folders'),
+                        ),
+                      if (!locked)
+                        OutlinedButton.icon(
+                          onPressed: () => context.push('/auth'),
+                          icon: const Icon(LucideIcons.server, size: 15),
+                          label: const Text('Switch / Add Server'),
+                        ),
+                    ],
+                  ),
+                ],
+              ),
+            ),
+          ),
+          SettingsEditorialList(
+            children: [
+              if (!kIsWeb)
+                SettingsActionRow(
+                  icon: LucideIcons.folderOpen,
+                  title: 'Manage local music folders',
+                  subtitle:
+                      'Add, enable, rescan, or remove folders on this device',
+                  onTap: () => _openLocalLibraryManager(context),
+                ),
+              if (!locked)
+                SettingsActionRow(
+                  icon: LucideIcons.server,
+                  title: 'Connect a remote server',
+                  subtitle:
+                      'Switch servers or add Onzoku / OpenSubsonic server',
+                  onTap: () => context.push('/auth'),
+                ),
+            ],
+          ),
+        ],
+      );
+    }
 
     return SettingsEditorialList(
       children: [

@@ -103,6 +103,114 @@ class PendingScrobbles extends Table {
   IntColumn get createdAtMs => integer()();
 }
 
+class LocalFolders extends Table {
+  TextColumn get id => text()();
+  TextColumn get name => text()();
+  TextColumn get path => text()();
+  BoolColumn get enabled => boolean().withDefault(const Constant(true))();
+  DateTimeColumn get addedAt => dateTime().withDefault(currentDateAndTime)();
+  DateTimeColumn get lastScannedAt => dateTime().nullable()();
+  IntColumn get trackCount => integer().withDefault(const Constant(0))();
+
+  @override
+  Set<Column> get primaryKey => {id};
+}
+
+class LocalTracks extends Table {
+  TextColumn get id => text()();
+  TextColumn get folderId => text()();
+  TextColumn get filePath => text()();
+  TextColumn get relativePath => text().withDefault(const Constant(''))();
+  IntColumn get fileSize => integer().withDefault(const Constant(0))();
+  IntColumn get modifiedAtMs => integer().withDefault(const Constant(0))();
+  TextColumn get title => text()();
+  TextColumn get artist => text().withDefault(const Constant(''))();
+  TextColumn get albumArtist => text().withDefault(const Constant(''))();
+  TextColumn get album => text().withDefault(const Constant(''))();
+  TextColumn get artistId => text().withDefault(const Constant(''))();
+  TextColumn get albumId => text().withDefault(const Constant(''))();
+  TextColumn get genre => text().withDefault(const Constant(''))();
+  IntColumn get year => integer().withDefault(const Constant(0))();
+  IntColumn get trackNumber => integer().withDefault(const Constant(0))();
+  IntColumn get discNumber => integer().withDefault(const Constant(0))();
+  IntColumn get durationSec => integer().withDefault(const Constant(0))();
+  IntColumn get bitRate => integer().withDefault(const Constant(0))();
+  IntColumn get sampleRate => integer().nullable()();
+  IntColumn get bitDepth => integer().nullable()();
+  IntColumn get channels => integer().nullable()();
+  TextColumn get suffix => text().withDefault(const Constant(''))();
+  TextColumn get contentType => text().withDefault(const Constant(''))();
+  RealColumn get rgTrackGain => real().nullable()();
+  RealColumn get rgAlbumGain => real().nullable()();
+  RealColumn get rgTrackPeak => real().nullable()();
+  RealColumn get rgAlbumPeak => real().nullable()();
+  TextColumn get coverId => text().withDefault(const Constant(''))();
+  TextColumn get coverPath => text().nullable()();
+  TextColumn get embeddedLyrics => text().nullable()();
+  BoolColumn get starred => boolean().withDefault(const Constant(false))();
+  DateTimeColumn get starredAt => dateTime().nullable()();
+  IntColumn get userRating => integer().withDefault(const Constant(0))();
+  IntColumn get playCount => integer().withDefault(const Constant(0))();
+  DateTimeColumn get lastPlayedAt => dateTime().nullable()();
+  DateTimeColumn get addedAt => dateTime().withDefault(currentDateAndTime)();
+
+  @override
+  Set<Column> get primaryKey => {id};
+}
+
+class LocalPlaylists extends Table {
+  TextColumn get id => text()();
+  TextColumn get name => text()();
+  TextColumn get comment => text().withDefault(const Constant(''))();
+  DateTimeColumn get createdAt => dateTime().withDefault(currentDateAndTime)();
+  DateTimeColumn get updatedAt => dateTime().withDefault(currentDateAndTime)();
+
+  @override
+  Set<Column> get primaryKey => {id};
+}
+
+class LocalPlaylistEntries extends Table {
+  TextColumn get playlistId => text()();
+  IntColumn get position => integer()();
+  TextColumn get trackId => text()();
+
+  @override
+  Set<Column> get primaryKey => {playlistId, position};
+}
+
+class LocalPlayEvents extends Table {
+  IntColumn get id => integer().autoIncrement()();
+  TextColumn get trackId => text()();
+  IntColumn get playedAtMs => integer()();
+}
+
+/// Aggregate statistics snapshot for the local folder library.
+class LocalLibraryStats {
+  const LocalLibraryStats({
+    required this.trackCount,
+    required this.albumCount,
+    required this.artistCount,
+    required this.genreCount,
+    required this.playlistCount,
+    required this.totalDurationSec,
+    required this.totalFileBytes,
+    required this.totalPlayCount,
+    required this.playEventsCount,
+    required this.starredTrackCount,
+  });
+
+  final int trackCount;
+  final int albumCount;
+  final int artistCount;
+  final int genreCount;
+  final int playlistCount;
+  final int totalDurationSec;
+  final int totalFileBytes;
+  final int totalPlayCount;
+  final int playEventsCount;
+  final int starredTrackCount;
+}
+
 @DriftDatabase(
   tables: [
     Servers,
@@ -112,6 +220,11 @@ class PendingScrobbles extends Table {
     DownloadContainers,
     UiCacheEntries,
     PendingScrobbles,
+    LocalFolders,
+    LocalTracks,
+    LocalPlaylists,
+    LocalPlaylistEntries,
+    LocalPlayEvents,
   ],
 )
 class AppDatabase extends _$AppDatabase {
@@ -143,7 +256,7 @@ class AppDatabase extends _$AppDatabase {
   int _uiCacheWritesSincePrune = 0;
 
   @override
-  int get schemaVersion => 4;
+  int get schemaVersion => 5;
 
   @override
   MigrationStrategy get migration => MigrationStrategy(
@@ -161,6 +274,13 @@ class AppDatabase extends _$AppDatabase {
       }
       if (from < 4) {
         await m.createTable(pendingScrobbles);
+      }
+      if (from < 5) {
+        await m.createTable(localFolders);
+        await m.createTable(localTracks);
+        await m.createTable(localPlaylists);
+        await m.createTable(localPlaylistEntries);
+        await m.createTable(localPlayEvents);
       }
       await _ensureIndexes();
     },
@@ -194,6 +314,30 @@ class AppDatabase extends _$AppDatabase {
     await customStatement(
       'CREATE INDEX IF NOT EXISTS idx_pending_scrobbles_server_id '
       'ON pending_scrobbles (server_id, id)',
+    );
+    await customStatement(
+      'CREATE INDEX IF NOT EXISTS local_tracks_folder_id '
+      'ON local_tracks (folder_id)',
+    );
+    await customStatement(
+      'CREATE INDEX IF NOT EXISTS local_tracks_album_id '
+      'ON local_tracks (album_id)',
+    );
+    await customStatement(
+      'CREATE INDEX IF NOT EXISTS local_tracks_artist_id '
+      'ON local_tracks (artist_id)',
+    );
+    await customStatement(
+      'CREATE INDEX IF NOT EXISTS local_tracks_file_path '
+      'ON local_tracks (file_path)',
+    );
+    await customStatement(
+      'CREATE INDEX IF NOT EXISTS local_tracks_cover_id '
+      'ON local_tracks (cover_id)',
+    );
+    await customStatement(
+      'CREATE INDEX IF NOT EXISTS local_play_events_played_at '
+      'ON local_play_events (played_at_ms)',
     );
   }
 
@@ -797,6 +941,815 @@ class AppDatabase extends _$AppDatabase {
 
   Future<void> deletePendingScrobble(int id) async {
     await (delete(pendingScrobbles)..where((t) => t.id.equals(id))).go();
+  }
+
+  // ---------------------------------------------------------------------------
+  // Local Folders DAO
+  // ---------------------------------------------------------------------------
+
+  Stream<List<LocalFolder>> watchLocalFolders() {
+    return (select(localFolders)
+          ..orderBy([
+            (t) => OrderingTerm.asc(t.addedAt),
+            (t) => OrderingTerm.asc(t.name),
+          ]))
+        .watch();
+  }
+
+  Future<List<LocalFolder>> loadLocalFolders({bool enabledOnly = false}) {
+    final query = select(localFolders)
+      ..orderBy([
+        (t) => OrderingTerm.asc(t.addedAt),
+        (t) => OrderingTerm.asc(t.name),
+      ]);
+    if (enabledOnly) {
+      query.where((t) => t.enabled.equals(true));
+    }
+    return query.get();
+  }
+
+  Future<LocalFolder?> getLocalFolder(String id) {
+    return (select(localFolders)..where((t) => t.id.equals(id)))
+        .getSingleOrNull();
+  }
+
+  Future<LocalFolder?> getLocalFolderByPath(String path) {
+    return (select(localFolders)..where((t) => t.path.equals(path)))
+        .getSingleOrNull();
+  }
+
+  Future<void> upsertLocalFolder(LocalFoldersCompanion row) async {
+    await into(localFolders).insertOnConflictUpdate(row);
+  }
+
+  Future<void> setLocalFolderEnabled(String folderId, bool enabled) async {
+    await (update(localFolders)..where((t) => t.id.equals(folderId))).write(
+      LocalFoldersCompanion(enabled: Value(enabled)),
+    );
+  }
+
+  Future<void> updateLocalFolderScanMetadata(
+    String folderId, {
+    required DateTime scannedAt,
+    required int trackCount,
+  }) async {
+    await (update(localFolders)..where((t) => t.id.equals(folderId))).write(
+      LocalFoldersCompanion(
+        lastScannedAt: Value(scannedAt),
+        trackCount: Value(trackCount),
+      ),
+    );
+  }
+
+  Future<void> deleteLocalFolder(String folderId) async {
+    await transaction(() async {
+      await _deleteLocalTracksByFolderInternal(folderId);
+      await (delete(localFolders)..where((t) => t.id.equals(folderId))).go();
+    });
+  }
+
+  // ---------------------------------------------------------------------------
+  // Local Tracks DAO
+  // ---------------------------------------------------------------------------
+
+  Future<List<String>> _disabledLocalFolderIds() async {
+    final rows = await (select(localFolders)
+          ..where((t) => t.enabled.equals(false)))
+        .get();
+    return [for (final r in rows) r.id];
+  }
+
+  Future<void> _deleteOrphanedPlaylistEntries(List<String> trackIds) async {
+    if (trackIds.isEmpty) return;
+    const chunkSize = 500;
+    for (var i = 0; i < trackIds.length; i += chunkSize) {
+      final end =
+          i + chunkSize < trackIds.length ? i + chunkSize : trackIds.length;
+      final chunk = trackIds.sublist(i, end);
+      await (delete(localPlaylistEntries)
+            ..where((t) => t.trackId.isIn(chunk)))
+          .go();
+    }
+  }
+
+  Future<int> _deleteLocalTracksByFolderInternal(String folderId) async {
+    final existing = await (select(localTracks)
+          ..where((t) => t.folderId.equals(folderId)))
+        .get();
+    if (existing.isEmpty) return 0;
+    await _deleteOrphanedPlaylistEntries([for (final t in existing) t.id]);
+    return (delete(localTracks)..where((t) => t.folderId.equals(folderId)))
+        .go();
+  }
+
+  Stream<List<LocalTrack>> watchLocalTracks({String? folderId}) {
+    final query = select(localTracks)
+      ..orderBy([
+        (t) => OrderingTerm.asc(t.album),
+        (t) => OrderingTerm.asc(t.discNumber),
+        (t) => OrderingTerm.asc(t.trackNumber),
+        (t) => OrderingTerm.asc(t.title),
+      ]);
+    if (folderId != null) {
+      query.where((t) => t.folderId.equals(folderId));
+    }
+    return query.watch();
+  }
+
+  Future<List<LocalTrack>> loadLocalTracks({
+    String? folderId,
+    bool includeDisabledFolders = false,
+  }) async {
+    final query = select(localTracks)
+      ..orderBy([
+        (t) => OrderingTerm.asc(t.album),
+        (t) => OrderingTerm.asc(t.discNumber),
+        (t) => OrderingTerm.asc(t.trackNumber),
+        (t) => OrderingTerm.asc(t.title),
+      ]);
+    if (folderId != null) {
+      query.where((t) => t.folderId.equals(folderId));
+    } else if (!includeDisabledFolders) {
+      final disabled = await _disabledLocalFolderIds();
+      if (disabled.isNotEmpty) {
+        query.where((t) => t.folderId.isNotIn(disabled));
+      }
+    }
+    return query.get();
+  }
+
+  Future<LocalTrack?> getLocalTrack(String id) {
+    return (select(localTracks)..where((t) => t.id.equals(id)))
+        .getSingleOrNull();
+  }
+
+  Future<List<LocalTrack>> getLocalTracksByIds(Iterable<String> ids) async {
+    final idList = ids.toSet().toList(growable: false);
+    if (idList.isEmpty) return const [];
+    const chunkSize = 500;
+    final results = <LocalTrack>[];
+    for (var i = 0; i < idList.length; i += chunkSize) {
+      final end = i + chunkSize < idList.length ? i + chunkSize : idList.length;
+      final chunk = idList.sublist(i, end);
+      final rows = await (select(localTracks)
+            ..where((t) => t.id.isIn(chunk)))
+          .get();
+      results.addAll(rows);
+    }
+    return results;
+  }
+
+  Future<LocalTrack?> getLocalTrackByFilePath(String filePath) {
+    return (select(localTracks)
+          ..where((t) => t.filePath.equals(filePath))
+          ..limit(1))
+        .getSingleOrNull();
+  }
+
+  Future<LocalTrack?> getLocalTrackByCoverId(String coverId) {
+    return (select(localTracks)
+          ..where((t) => t.coverId.equals(coverId))
+          ..limit(1))
+        .getSingleOrNull();
+  }
+
+  Future<List<LocalTrack>> loadLocalTracksByAlbum(
+    String albumId, {
+    bool includeDisabledFolders = false,
+  }) async {
+    final query = select(localTracks)
+      ..where((t) => t.albumId.equals(albumId))
+      ..orderBy([
+        (t) => OrderingTerm.asc(t.discNumber),
+        (t) => OrderingTerm.asc(t.trackNumber),
+        (t) => OrderingTerm.asc(t.title),
+      ]);
+    if (!includeDisabledFolders) {
+      final disabled = await _disabledLocalFolderIds();
+      if (disabled.isNotEmpty) {
+        query.where((t) => t.folderId.isNotIn(disabled));
+      }
+    }
+    return query.get();
+  }
+
+  Future<List<LocalTrack>> loadLocalTracksByArtist(
+    String artistId, {
+    bool includeDisabledFolders = false,
+  }) async {
+    final query = select(localTracks)
+      ..where((t) => t.artistId.equals(artistId))
+      ..orderBy([
+        (t) => OrderingTerm.asc(t.year),
+        (t) => OrderingTerm.asc(t.album),
+        (t) => OrderingTerm.asc(t.discNumber),
+        (t) => OrderingTerm.asc(t.trackNumber),
+        (t) => OrderingTerm.asc(t.title),
+      ]);
+    if (!includeDisabledFolders) {
+      final disabled = await _disabledLocalFolderIds();
+      if (disabled.isNotEmpty) {
+        query.where((t) => t.folderId.isNotIn(disabled));
+      }
+    }
+    return query.get();
+  }
+
+  Future<List<LocalTrack>> loadLocalTracksByGenre(
+    String genre, {
+    int offset = 0,
+    int limit = 500,
+    bool includeDisabledFolders = false,
+  }) async {
+    final query = select(localTracks)
+      ..where((t) => t.genre.lower().equals(genre.trim().toLowerCase()))
+      ..orderBy([
+        (t) => OrderingTerm.asc(t.artist),
+        (t) => OrderingTerm.asc(t.album),
+        (t) => OrderingTerm.asc(t.discNumber),
+        (t) => OrderingTerm.asc(t.trackNumber),
+      ]);
+    if (!includeDisabledFolders) {
+      final disabled = await _disabledLocalFolderIds();
+      if (disabled.isNotEmpty) {
+        query.where((t) => t.folderId.isNotIn(disabled));
+      }
+    }
+    if (limit > 0) {
+      query.limit(limit, offset: offset > 0 ? offset : null);
+    }
+    return query.get();
+  }
+
+  Future<void> upsertLocalTrack(LocalTracksCompanion row) async {
+    await into(localTracks).insertOnConflictUpdate(row);
+  }
+
+  Future<void> upsertLocalTracks(List<LocalTracksCompanion> rows) async {
+    if (rows.isEmpty) return;
+    const chunkSize = 500;
+    await transaction(() async {
+      for (var i = 0; i < rows.length; i += chunkSize) {
+        final end = i + chunkSize < rows.length ? i + chunkSize : rows.length;
+        final chunk = rows.sublist(i, end);
+        await batch((b) {
+          b.insertAllOnConflictUpdate(localTracks, chunk);
+        });
+      }
+    });
+  }
+
+  Future<int> deleteLocalTrack(String id) async {
+    return transaction(() async {
+      await (delete(localPlaylistEntries)..where((t) => t.trackId.equals(id)))
+          .go();
+      return (delete(localTracks)..where((t) => t.id.equals(id))).go();
+    });
+  }
+
+  Future<int> deleteLocalTracksInFolder(String folderId) {
+    return transaction(() => _deleteLocalTracksByFolderInternal(folderId));
+  }
+
+  Future<int> deleteMissingLocalTracksInFolder(
+    String folderId,
+    Set<String> presentTrackIds,
+  ) async {
+    return transaction(() async {
+      final existing = await (select(localTracks)
+            ..where((t) => t.folderId.equals(folderId)))
+          .get();
+      final missingIds = <String>[
+        for (final track in existing)
+          if (!presentTrackIds.contains(track.id)) track.id,
+      ];
+      if (missingIds.isEmpty) return 0;
+      await _deleteOrphanedPlaylistEntries(missingIds);
+      var deleted = 0;
+      const chunkSize = 500;
+      for (var i = 0; i < missingIds.length; i += chunkSize) {
+        final end = i + chunkSize < missingIds.length
+            ? i + chunkSize
+            : missingIds.length;
+        final chunk = missingIds.sublist(i, end);
+        deleted += await (delete(localTracks)
+              ..where((t) => t.folderId.equals(folderId) & t.id.isIn(chunk)))
+            .go();
+      }
+      return deleted;
+    });
+  }
+
+  Future<int> countLocalTracksInFolder(String folderId) async {
+    final row = await customSelect(
+      'SELECT COUNT(*) AS c FROM local_tracks WHERE folder_id = ?',
+      variables: [Variable.withString(folderId)],
+    ).getSingle();
+    return row.read<int>('c');
+  }
+
+  Future<void> setLocalTrackStarred(
+    String trackId, {
+    required bool starred,
+    DateTime? starredAt,
+  }) async {
+    await (update(localTracks)..where((t) => t.id.equals(trackId))).write(
+      LocalTracksCompanion(
+        starred: Value(starred),
+        starredAt: Value(starred ? (starredAt ?? DateTime.now()) : null),
+      ),
+    );
+  }
+
+  Future<void> setLocalAlbumStarred(
+    String albumId, {
+    required bool starred,
+    DateTime? starredAt,
+  }) async {
+    await (update(localTracks)..where((t) => t.albumId.equals(albumId))).write(
+      LocalTracksCompanion(
+        starred: Value(starred),
+        starredAt: Value(starred ? (starredAt ?? DateTime.now()) : null),
+      ),
+    );
+  }
+
+  Future<void> setLocalArtistStarred(
+    String artistId, {
+    required bool starred,
+    DateTime? starredAt,
+  }) async {
+    await (update(localTracks)..where((t) => t.artistId.equals(artistId)))
+        .write(
+          LocalTracksCompanion(
+            starred: Value(starred),
+            starredAt: Value(starred ? (starredAt ?? DateTime.now()) : null),
+          ),
+        );
+  }
+
+  Future<void> setLocalTrackRating(String trackId, int rating) async {
+    final clamped = rating.clamp(0, 5);
+    await (update(localTracks)..where((t) => t.id.equals(trackId))).write(
+      LocalTracksCompanion(userRating: Value(clamped)),
+    );
+  }
+
+  Future<void> recordLocalTrackPlay(
+    String trackId, {
+    DateTime? playedAt,
+  }) async {
+    final now = playedAt ?? DateTime.now();
+    await transaction(() async {
+      await (update(localTracks)..where((t) => t.id.equals(trackId))).write(
+        LocalTracksCompanion.custom(
+          playCount: localTracks.playCount + const Constant(1),
+          lastPlayedAt: Variable<DateTime>(now),
+        ),
+      );
+      await into(localPlayEvents).insert(
+        LocalPlayEventsCompanion.insert(
+          trackId: trackId,
+          playedAtMs: now.millisecondsSinceEpoch,
+        ),
+      );
+    });
+  }
+
+  Future<List<LocalTrack>> loadRecentLocalTracks({
+    int limit = 50,
+    int offset = 0,
+    bool includeDisabledFolders = false,
+  }) async {
+    final query = select(localTracks)
+      ..where((t) => t.lastPlayedAt.isNotNull())
+      ..orderBy([(t) => OrderingTerm.desc(t.lastPlayedAt)]);
+    if (!includeDisabledFolders) {
+      final disabled = await _disabledLocalFolderIds();
+      if (disabled.isNotEmpty) {
+        query.where((t) => t.folderId.isNotIn(disabled));
+      }
+    }
+    if (limit > 0) {
+      query.limit(limit, offset: offset > 0 ? offset : null);
+    }
+    return query.get();
+  }
+
+  Future<List<LocalTrack>> loadFrequentLocalTracks({
+    int limit = 50,
+    int offset = 0,
+    bool includeDisabledFolders = false,
+  }) async {
+    final query = select(localTracks)
+      ..where((t) => t.playCount.isBiggerThanValue(0))
+      ..orderBy([
+        (t) => OrderingTerm.desc(t.playCount),
+        (t) => OrderingTerm.desc(t.lastPlayedAt),
+      ]);
+    if (!includeDisabledFolders) {
+      final disabled = await _disabledLocalFolderIds();
+      if (disabled.isNotEmpty) {
+        query.where((t) => t.folderId.isNotIn(disabled));
+      }
+    }
+    if (limit > 0) {
+      query.limit(limit, offset: offset > 0 ? offset : null);
+    }
+    return query.get();
+  }
+
+  Future<List<LocalTrack>> loadNewestLocalTracks({
+    int limit = 50,
+    int offset = 0,
+    bool includeDisabledFolders = false,
+  }) async {
+    final query = select(localTracks)
+      ..orderBy([
+        (t) => OrderingTerm.desc(t.addedAt),
+        (t) => OrderingTerm.desc(t.modifiedAtMs),
+      ]);
+    if (!includeDisabledFolders) {
+      final disabled = await _disabledLocalFolderIds();
+      if (disabled.isNotEmpty) {
+        query.where((t) => t.folderId.isNotIn(disabled));
+      }
+    }
+    if (limit > 0) {
+      query.limit(limit, offset: offset > 0 ? offset : null);
+    }
+    return query.get();
+  }
+
+  Future<List<LocalTrack>> loadRandomLocalTracks({
+    int limit = 50,
+    String? genre,
+    int? fromYear,
+    int? toYear,
+    bool includeDisabledFolders = false,
+  }) async {
+    final query = select(localTracks)
+      ..orderBy([
+        (_) => OrderingTerm(expression: const CustomExpression<Object>('RANDOM()')),
+      ]);
+    if (!includeDisabledFolders) {
+      final disabled = await _disabledLocalFolderIds();
+      if (disabled.isNotEmpty) {
+        query.where((t) => t.folderId.isNotIn(disabled));
+      }
+    }
+    final cleanGenre = genre?.trim() ?? '';
+    if (cleanGenre.isNotEmpty) {
+      query.where((t) => t.genre.lower().equals(cleanGenre.toLowerCase()));
+    }
+    if (fromYear != null && fromYear > 0) {
+      query.where((t) => t.year.isBiggerOrEqualValue(fromYear));
+    }
+    if (toYear != null && toYear > 0) {
+      query.where((t) => t.year.isSmallerOrEqualValue(toYear));
+    }
+    if (limit > 0) {
+      query.limit(limit);
+    }
+    return query.get();
+  }
+
+  Future<List<LocalTrack>> loadStarredLocalTracks({
+    bool includeDisabledFolders = false,
+  }) async {
+    final query = select(localTracks)
+      ..where((t) => t.starred.equals(true))
+      ..orderBy([
+        (t) => OrderingTerm.desc(t.starredAt),
+        (t) => OrderingTerm.asc(t.title),
+      ]);
+    if (!includeDisabledFolders) {
+      final disabled = await _disabledLocalFolderIds();
+      if (disabled.isNotEmpty) {
+        query.where((t) => t.folderId.isNotIn(disabled));
+      }
+    }
+    return query.get();
+  }
+
+  Future<List<LocalTrack>> searchLocalTracks(
+    String queryText, {
+    int limit = 50,
+    int offset = 0,
+    bool includeDisabledFolders = false,
+  }) async {
+    final needle = queryText.trim().toLowerCase();
+    if (needle.isEmpty) {
+      return loadNewestLocalTracks(
+        limit: limit,
+        offset: offset,
+        includeDisabledFolders: includeDisabledFolders,
+      );
+    }
+    final query = select(localTracks)
+      ..where(
+        (t) =>
+            t.title.lower().contains(needle) |
+            t.artist.lower().contains(needle) |
+            t.albumArtist.lower().contains(needle) |
+            t.album.lower().contains(needle) |
+            t.genre.lower().contains(needle),
+      )
+      ..orderBy([
+        (t) => OrderingTerm.asc(t.title),
+        (t) => OrderingTerm.asc(t.artist),
+      ]);
+    if (!includeDisabledFolders) {
+      final disabled = await _disabledLocalFolderIds();
+      if (disabled.isNotEmpty) {
+        query.where((t) => t.folderId.isNotIn(disabled));
+      }
+    }
+    if (limit > 0) {
+      query.limit(limit, offset: offset > 0 ? offset : null);
+    }
+    return query.get();
+  }
+
+  // ---------------------------------------------------------------------------
+  // Local Playlists & Entries DAO
+  // ---------------------------------------------------------------------------
+
+  Stream<List<LocalPlaylist>> watchLocalPlaylists() {
+    return (select(localPlaylists)
+          ..orderBy([
+            (t) => OrderingTerm.desc(t.updatedAt),
+            (t) => OrderingTerm.asc(t.name),
+          ]))
+        .watch();
+  }
+
+  Future<List<LocalPlaylist>> loadLocalPlaylists() {
+    return (select(localPlaylists)
+          ..orderBy([
+            (t) => OrderingTerm.desc(t.updatedAt),
+            (t) => OrderingTerm.asc(t.name),
+          ]))
+        .get();
+  }
+
+  Future<LocalPlaylist?> getLocalPlaylist(String id) {
+    return (select(localPlaylists)..where((t) => t.id.equals(id)))
+        .getSingleOrNull();
+  }
+
+  Future<void> upsertLocalPlaylist(LocalPlaylistsCompanion row) async {
+    await into(localPlaylists).insertOnConflictUpdate(row);
+  }
+
+  Future<void> updateLocalPlaylistMeta(
+    String id, {
+    String? name,
+    String? comment,
+  }) async {
+    await (update(localPlaylists)..where((t) => t.id.equals(id))).write(
+      LocalPlaylistsCompanion(
+        name: name != null ? Value(name) : const Value.absent(),
+        comment: comment != null ? Value(comment) : const Value.absent(),
+        updatedAt: Value(DateTime.now()),
+      ),
+    );
+  }
+
+  Future<void> deleteLocalPlaylist(String id) async {
+    await transaction(() async {
+      await (delete(localPlaylistEntries)
+            ..where((t) => t.playlistId.equals(id)))
+          .go();
+      await (delete(localPlaylists)..where((t) => t.id.equals(id))).go();
+    });
+  }
+
+  Future<List<LocalPlaylistEntry>> loadLocalPlaylistEntries(String playlistId) {
+    return (select(localPlaylistEntries)
+          ..where((t) => t.playlistId.equals(playlistId))
+          ..orderBy([(t) => OrderingTerm.asc(t.position)]))
+        .get();
+  }
+
+  Future<List<LocalTrack>> loadLocalPlaylistTracks(String playlistId) async {
+    final entries = await loadLocalPlaylistEntries(playlistId);
+    if (entries.isEmpty) return const [];
+    final tracks = await getLocalTracksByIds([for (final e in entries) e.trackId]);
+    final byId = {for (final t in tracks) t.id: t};
+    return [
+      for (final e in entries)
+        if (byId[e.trackId] != null) byId[e.trackId]!,
+    ];
+  }
+
+  Future<void> replaceLocalPlaylistEntries(
+    String playlistId,
+    List<String> trackIds,
+  ) async {
+    await transaction(() async {
+      await (delete(localPlaylistEntries)
+            ..where((t) => t.playlistId.equals(playlistId)))
+          .go();
+      if (trackIds.isNotEmpty) {
+        await batch((b) {
+          b.insertAll(localPlaylistEntries, [
+            for (var i = 0; i < trackIds.length; i++)
+              LocalPlaylistEntriesCompanion.insert(
+                playlistId: playlistId,
+                position: i,
+                trackId: trackIds[i],
+              ),
+          ]);
+        });
+      }
+      await (update(localPlaylists)..where((t) => t.id.equals(playlistId)))
+          .write(LocalPlaylistsCompanion(updatedAt: Value(DateTime.now())));
+    });
+  }
+
+  Future<void> appendLocalPlaylistTracks(
+    String playlistId,
+    List<String> trackIds,
+  ) async {
+    if (trackIds.isEmpty) return;
+    await transaction(() async {
+      final existing = await loadLocalPlaylistEntries(playlistId);
+      final startPos =
+          existing.isEmpty ? 0 : existing.last.position + 1;
+      await batch((b) {
+        b.insertAll(localPlaylistEntries, [
+          for (var i = 0; i < trackIds.length; i++)
+            LocalPlaylistEntriesCompanion.insert(
+              playlistId: playlistId,
+              position: startPos + i,
+              trackId: trackIds[i],
+            ),
+        ]);
+      });
+      await (update(localPlaylists)..where((t) => t.id.equals(playlistId)))
+          .write(LocalPlaylistsCompanion(updatedAt: Value(DateTime.now())));
+    });
+  }
+
+  Future<void> removeLocalPlaylistEntryPositions(
+    String playlistId,
+    Iterable<int> positions,
+  ) async {
+    final toRemove = positions.toSet();
+    if (toRemove.isEmpty) return;
+    await transaction(() async {
+      final existing = await loadLocalPlaylistEntries(playlistId);
+      final remaining = <String>[
+        for (var i = 0; i < existing.length; i++)
+          if (!toRemove.contains(i) && !toRemove.contains(existing[i].position))
+            existing[i].trackId,
+      ];
+      await (delete(localPlaylistEntries)
+            ..where((t) => t.playlistId.equals(playlistId)))
+          .go();
+      if (remaining.isNotEmpty) {
+        await batch((b) {
+          b.insertAll(localPlaylistEntries, [
+            for (var i = 0; i < remaining.length; i++)
+              LocalPlaylistEntriesCompanion.insert(
+                playlistId: playlistId,
+                position: i,
+                trackId: remaining[i],
+              ),
+          ]);
+        });
+      }
+      await (update(localPlaylists)..where((t) => t.id.equals(playlistId)))
+          .write(LocalPlaylistsCompanion(updatedAt: Value(DateTime.now())));
+    });
+  }
+
+  Future<Map<String, ({int songCount, int durationSec, String coverId})>>
+  loadLocalPlaylistSummaries() async {
+    final rows = await customSelect(
+      'SELECT '
+      '  p.id AS playlist_id, '
+      '  COUNT(t.id) AS song_count, '
+      '  COALESCE(SUM(t.duration_sec), 0) AS duration_sec, '
+      '  COALESCE(('
+      '    SELECT t2.cover_id '
+      '    FROM local_playlist_entries e2 '
+      '    INNER JOIN local_tracks t2 ON t2.id = e2.track_id '
+      '    WHERE e2.playlist_id = p.id AND t2.cover_id != \'\' '
+      '    ORDER BY e2.position ASC '
+      '    LIMIT 1'
+      '  ), \'\') AS cover_id '
+      'FROM local_playlists p '
+      'LEFT JOIN local_playlist_entries e ON e.playlist_id = p.id '
+      'LEFT JOIN local_tracks t ON t.id = e.track_id '
+      'GROUP BY p.id',
+    ).get();
+    return {
+      for (final row in rows)
+        row.read<String>('playlist_id'): (
+          songCount: row.read<int>('song_count'),
+          durationSec: row.read<int>('duration_sec'),
+          coverId: row.read<String>('cover_id'),
+        ),
+    };
+  }
+
+  // ---------------------------------------------------------------------------
+  // Local Play Events & Stats DAO
+  // ---------------------------------------------------------------------------
+
+  Future<int> insertLocalPlayEvent({
+    required String trackId,
+    int? playedAtMs,
+  }) {
+    return into(localPlayEvents).insert(
+      LocalPlayEventsCompanion.insert(
+        trackId: trackId,
+        playedAtMs: playedAtMs ?? DateTime.now().millisecondsSinceEpoch,
+      ),
+    );
+  }
+
+  Future<List<LocalPlayEvent>> loadLocalPlayEvents({
+    int? sinceMs,
+    int? untilMs,
+    int? limit,
+  }) {
+    final query = select(localPlayEvents)
+      ..orderBy([(t) => OrderingTerm.desc(t.playedAtMs)]);
+    if (sinceMs != null) {
+      query.where((t) => t.playedAtMs.isBiggerOrEqualValue(sinceMs));
+    }
+    if (untilMs != null) {
+      query.where((t) => t.playedAtMs.isSmallerOrEqualValue(untilMs));
+    }
+    if (limit != null && limit > 0) {
+      query.limit(limit);
+    }
+    return query.get();
+  }
+
+  Future<void> clearLocalPlayEvents() async {
+    await delete(localPlayEvents).go();
+  }
+
+  Future<LocalLibraryStats> loadLocalLibraryStats({
+    int? sinceMs,
+    bool includeDisabledFolders = false,
+  }) async {
+    final folderFilter = includeDisabledFolders
+        ? ''
+        : 'WHERE folder_id NOT IN (SELECT id FROM local_folders WHERE enabled = 0)';
+    final trackRow = await customSelect(
+      'SELECT '
+      '  COUNT(*) AS track_count, '
+      '  COUNT(DISTINCT CASE WHEN album_id != \'\' THEN album_id END) AS album_count, '
+      '  COUNT(DISTINCT CASE WHEN artist_id != \'\' THEN artist_id END) AS artist_count, '
+      '  COUNT(DISTINCT CASE WHEN genre != \'\' THEN genre END) AS genre_count, '
+      '  COALESCE(SUM(duration_sec), 0) AS total_duration_sec, '
+      '  COALESCE(SUM(file_size), 0) AS total_file_bytes, '
+      '  COALESCE(SUM(play_count), 0) AS total_play_count, '
+      '  COALESCE(SUM(CASE WHEN starred = 1 THEN 1 ELSE 0 END), 0) AS starred_track_count '
+      'FROM local_tracks '
+      '$folderFilter',
+    ).getSingle();
+
+    final playlistRow = await customSelect(
+      'SELECT COUNT(*) AS c FROM local_playlists',
+    ).getSingle();
+
+    final eventRow = sinceMs == null
+        ? await customSelect(
+            'SELECT COUNT(*) AS c FROM local_play_events',
+          ).getSingle()
+        : await customSelect(
+            'SELECT COUNT(*) AS c FROM local_play_events WHERE played_at_ms >= ?',
+            variables: [Variable.withInt(sinceMs)],
+          ).getSingle();
+
+    return LocalLibraryStats(
+      trackCount: trackRow.read<int>('track_count'),
+      albumCount: trackRow.read<int>('album_count'),
+      artistCount: trackRow.read<int>('artist_count'),
+      genreCount: trackRow.read<int>('genre_count'),
+      playlistCount: playlistRow.read<int>('c'),
+      totalDurationSec: trackRow.read<int>('total_duration_sec'),
+      totalFileBytes: trackRow.read<int>('total_file_bytes'),
+      totalPlayCount: trackRow.read<int>('total_play_count'),
+      playEventsCount: eventRow.read<int>('c'),
+      starredTrackCount: trackRow.read<int>('starred_track_count'),
+    );
+  }
+
+  Future<void> clearLocalLibrary() async {
+    await transaction(() async {
+      await delete(localPlaylistEntries).go();
+      await delete(localPlaylists).go();
+      await delete(localPlayEvents).go();
+      await delete(localTracks).go();
+      await delete(localFolders).go();
+    });
   }
 
   ServerConfig _rowToServerConfig(

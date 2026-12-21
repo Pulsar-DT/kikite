@@ -560,6 +560,12 @@ class _AppShellState extends ConsumerState<AppShell> {
       desktopUpdateProvider.select((s) => s.downloading),
     );
 
+    final isLocal = srvInfo.activeServer?.isLocal == true;
+    final hasDownloadedTracks = ref.watch(
+      downloadsProvider.select((d) => d.tracks.isNotEmpty),
+    );
+    final showDownloadsNav = !isLocal || hasDownloadedTracks;
+
     final useAmbience = _path == '/' || _path == '/home' || _isDetailRoute;
     final mobileTopPad =
         !layout.isDesktopShell && useAmbience
@@ -572,8 +578,9 @@ class _AppShellState extends ConsumerState<AppShell> {
         removeTop: mobileTopPad > 0,
         child: Column(
         children: [
-          if (isDeviceOffline ||
-              (srvInfo.activeServer != null && !srvInfo.reachable))
+          if (!isLocal &&
+              (isDeviceOffline ||
+                  (srvInfo.activeServer != null && !srvInfo.reachable)))
             _OfflineBanner(
               isDeviceOffline: isDeviceOffline,
               isManualOffline: isManualOffline,
@@ -776,6 +783,7 @@ class _AppShellState extends ConsumerState<AppShell> {
                         currentPath: _path,
                         currentQuery: _uri.queryParameters,
                         showSearchItem: !shellSettings.showDesktopTopSearchBar,
+                        showDownloadsItem: showDownloadsNav,
                         activeServer: srvInfo.activeServer,
                         reachable: srvInfo.reachable,
                         serverLocked: serverLocked,
@@ -865,7 +873,8 @@ class _AppShellState extends ConsumerState<AppShell> {
                 label: const Text('Sign in'),
               ),
             if (isNarrowMobile) ...[
-              if ((sessionInfo.supported || sessionInfo.isGuest) &&
+              if (!isLocal &&
+                  (sessionInfo.supported || sessionInfo.isGuest) &&
                   sessionInfo.highlight)
                 IconButton(
                   tooltip:
@@ -912,16 +921,22 @@ class _AppShellState extends ConsumerState<AppShell> {
                       value: 'server',
                       child: Row(
                         children: [
-                          ServerBrandIcon(
-                            isOnzoku: srvInfo.activeServer?.isOnzoku == true,
-                            size: 18,
-                          ),
+                          if (isLocal)
+                            const Icon(LucideIcons.folderOpen, size: 18)
+                          else
+                            ServerBrandIcon(
+                              isOnzoku: srvInfo.activeServer?.isOnzoku == true,
+                              size: 18,
+                            ),
                           const SizedBox(width: 10),
                           const Text('Switch server'),
                         ],
                       ),
                     ),
-                  if (sessionInfo.supported || sessionInfo.isGuest || hasAccount)
+                  if (!isLocal &&
+                      (sessionInfo.supported ||
+                          sessionInfo.isGuest ||
+                          hasAccount))
                     PopupMenuItem<String>(
                       value: 'session',
                       child: Row(
@@ -958,12 +973,15 @@ class _AppShellState extends ConsumerState<AppShell> {
                 IconButton(
                   tooltip: 'Switch server',
                   onPressed: () => context.push('/auth'),
-                  icon: ServerBrandIcon(
-                    isOnzoku: srvInfo.activeServer?.isOnzoku == true,
-                    size: 19,
-                  ),
+                  icon: isLocal
+                      ? const Icon(LucideIcons.folderOpen, size: 19)
+                      : ServerBrandIcon(
+                          isOnzoku: srvInfo.activeServer?.isOnzoku == true,
+                          size: 19,
+                        ),
                 ),
-              if (sessionInfo.supported || sessionInfo.isGuest || hasAccount)
+              if (!isLocal &&
+                  (sessionInfo.supported || sessionInfo.isGuest || hasAccount))
                 IconButton(
                   tooltip:
                       sessionInfo.isRemote && sessionInfo.remoteName != null
@@ -1012,20 +1030,32 @@ class _AppShellState extends ConsumerState<AppShell> {
         ),
         bottomNavigationBar: keyboardOpen
             ? null
-            : NavigationBar(
-                height: 66,
-                backgroundColor: c.shellSurface,
-                indicatorColor: c.accentDim,
-                selectedIndex: dest.index,
-                onDestinationSelected: _selectDest,
-                destinations: [
-                  for (final d in NavDest.values)
-                    NavigationDestination(
-                      icon: Icon(d.icon, size: 19, color: c.faint),
-                      selectedIcon: Icon(d.icon, size: 19, color: c.accent),
-                      label: d.label,
-                    ),
-                ],
+            : Builder(
+                builder: (context) {
+                  final mobileDests = [
+                    for (final d in NavDest.values)
+                      if (d != NavDest.downloads || showDownloadsNav) d,
+                  ];
+                  final selectedIdx = mobileDests.indexOf(dest);
+                  return NavigationBar(
+                    height: 66,
+                    backgroundColor: c.shellSurface,
+                    indicatorColor: c.accentDim,
+                    selectedIndex: selectedIdx >= 0 ? selectedIdx : 0,
+                    onDestinationSelected: (i) {
+                      AppHaptics.selection();
+                      context.go(mobileDests[i].path);
+                    },
+                    destinations: [
+                      for (final d in mobileDests)
+                        NavigationDestination(
+                          icon: Icon(d.icon, size: 19, color: c.faint),
+                          selectedIcon: Icon(d.icon, size: 19, color: c.accent),
+                          label: d.label,
+                        ),
+                    ],
+                  );
+                },
               ),
       );
 
@@ -1757,6 +1787,7 @@ class _DesktopSidebar extends ConsumerWidget {
     required this.currentPath,
     required this.currentQuery,
     required this.showSearchItem,
+    this.showDownloadsItem = true,
     required this.activeServer,
     required this.reachable,
     this.serverLocked = false,
@@ -1768,6 +1799,7 @@ class _DesktopSidebar extends ConsumerWidget {
   final String currentPath;
   final Map<String, String> currentQuery;
   final bool showSearchItem;
+  final bool showDownloadsItem;
   final ServerConfig? activeServer;
   final bool reachable;
   final bool serverLocked;
@@ -1820,12 +1852,13 @@ class _DesktopSidebar extends ConsumerWidget {
       route: '/library?tab=playlists',
       isSelected: (p, q) => p == '/library' && q['tab'] == 'playlists',
     ),
-    _DesktopNavItem(
-      label: 'Downloads',
-      icon: LucideIcons.download,
-      route: '/downloads',
-      isSelected: (p, _) => p.startsWith('/downloads'),
-    ),
+    if (showDownloadsItem)
+      _DesktopNavItem(
+        label: 'Downloads',
+        icon: LucideIcons.download,
+        route: '/downloads',
+        isSelected: (p, _) => p.startsWith('/downloads'),
+      ),
   ];
 
   @override
@@ -2069,9 +2102,45 @@ class _DesktopSidebar extends ConsumerWidget {
                         ),
                       ),
                     );
-                    final statusColor = !reachable
+                    final localTrackCount = srv.isLocal
+                        ? ref.watch(
+                            localLibraryIndexProvider.select(
+                              (idx) => idx.trackCount,
+                            ),
+                          )
+                        : 0;
+                    final localScan = srv.isLocal
+                        ? ref.watch(
+                            localLibraryScanProgressProvider.select(
+                              (p) => (
+                                scanning: p.scanning,
+                                processed: p.processedFiles,
+                                total: p.totalFiles,
+                              ),
+                            ),
+                          )
+                        : (scanning: false, processed: 0, total: 0);
+                    final effectiveScanning = srv.isLocal
+                        ? localScan.scanning
+                        : scanInfo.scanning;
+                    final statusColor = (!srv.isLocal && !reachable)
                         ? c.err
-                        : (scanInfo.scanning ? c.warn : c.ok);
+                        : (effectiveScanning ? c.warn : c.ok);
+                    final subtitleText = srv.isLocal
+                        ? (localScan.scanning
+                              ? (localScan.total > 0
+                                    ? 'Scanning (${localScan.processed}/${localScan.total})'
+                                    : 'Scanning folders…')
+                              : (localTrackCount > 0
+                                    ? 'Local folders · $localTrackCount ${localTrackCount == 1 ? 'track' : 'tracks'}'
+                                    : 'Local folders'))
+                        : (scanInfo.scanning
+                              ? 'Scanning (${scanInfo.scanCount})'
+                              : (srv.serverType.isNotEmpty
+                                    ? '${srv.serverType} ${srv.serverVersion}'
+                                          .trim()
+                                    : Uri.tryParse(srv.baseUrl)?.host ??
+                                          'Connected'));
                     return Material(
                       color: c.elevated,
                       shape: RoundedRectangleBorder(
@@ -2091,12 +2160,20 @@ class _DesktopSidebar extends ConsumerWidget {
                               Stack(
                                 clipBehavior: Clip.none,
                                 children: [
-                                  ServerBrandIcon(
-                                    isOnzoku: srv.isOnzoku,
-                                    size: 16,
-                                    color: c.dim,
-                                  ),
-                                  if (!reachable || scanInfo.scanning)
+                                  if (srv.isLocal)
+                                    Icon(
+                                      LucideIcons.folderOpen,
+                                      size: 16,
+                                      color: c.accent,
+                                    )
+                                  else
+                                    ServerBrandIcon(
+                                      isOnzoku: srv.isOnzoku,
+                                      size: 16,
+                                      color: c.dim,
+                                    ),
+                                  if ((!srv.isLocal && !reachable) ||
+                                      effectiveScanning)
                                     Positioned(
                                       right: -2,
                                       bottom: -2,
@@ -2132,14 +2209,7 @@ class _DesktopSidebar extends ConsumerWidget {
                                       ),
                                     ),
                                     Text(
-                                      scanInfo.scanning
-                                          ? 'Scanning (${scanInfo.scanCount})'
-                                          : (srv.serverType.isNotEmpty
-                                                ? '${srv.serverType} ${srv.serverVersion}'
-                                                      .trim()
-                                                : Uri.tryParse(srv.baseUrl)
-                                                          ?.host ??
-                                                      'Connected'),
+                                      subtitleText,
                                       maxLines: 1,
                                       overflow: TextOverflow.ellipsis,
                                       style: TextStyle(

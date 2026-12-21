@@ -27,6 +27,9 @@ String normalizeServerUrl(String raw) {
   var url = raw.trim();
   if (url.isEmpty) return '';
   final lower = url.toLowerCase();
+  if (lower.startsWith('local://')) {
+    return url;
+  }
   if (lower.startsWith('http://')) {
     url = 'http://${url.substring(7)}';
   } else if (lower.startsWith('https://')) {
@@ -59,6 +62,8 @@ Map<String, String> buildAuthParams(
     ...extra,
   };
   switch (server.authMode) {
+    case AuthMode.local:
+      return <String, String>{};
     case AuthMode.apiKey:
       params['apiKey'] = server.credential;
     case AuthMode.token:
@@ -105,7 +110,7 @@ Uri? buildCoverArtUri(
     }
     return parsed;
   }
-  if (server == null) return null;
+  if (server == null || server.isLocal) return null;
   final base = normalizeServerUrl(server.effectiveBaseUrl);
   if (base.isEmpty) return null;
   final baseUri = Uri.tryParse(base);
@@ -134,7 +139,7 @@ Uri? buildStreamUri(
   bool estimateContentLength = false,
   String? saltOverride,
 }) {
-  if (trackId.isEmpty || server == null) return null;
+  if (trackId.isEmpty || server == null || server.isLocal) return null;
   final base = normalizeServerUrl(server.effectiveBaseUrl);
   if (base.isEmpty) return null;
   final baseUri = Uri.tryParse(base);
@@ -366,7 +371,7 @@ Uri? buildGuestSessionLyricsUri(
 }
 
 bool _canAppendCoverSize(ServerConfig? server, Uri parsed) {
-  if (server != null) {
+  if (server != null && !server.isLocal) {
     for (final candidate in [server.effectiveBaseUrl, server.baseUrl, server.localUrl]) {
       final base = normalizeServerUrl(candidate ?? '');
       if (base.isEmpty) continue;

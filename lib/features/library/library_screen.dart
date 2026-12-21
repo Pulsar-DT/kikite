@@ -15,6 +15,7 @@ import '../../core/api/subsonic_client.dart';
 import '../../core/api/subsonic_models.dart';
 import '../../core/audio/playback_helpers.dart';
 import '../../core/desktop/desktop_shortcuts.dart';
+import '../../core/local_library/local_library_client.dart';
 import '../../core/theme/haptics.dart';
 import '../../core/theme/tokens.dart';
 import '../../core/theme/widgets.dart';
@@ -887,14 +888,15 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
                     onPressed: () => unawaited(_openUploadDialog()),
                     icon: Icon(LucideIcons.upload, size: 17, color: c.dim),
                   ),
-                IconButton(
-                  tooltip: 'Manage shares',
-                  constraints: topActionConstraints,
-                  padding: topActionPadding,
-                  visualDensity: topActionDensity,
-                  onPressed: () => showSharesManagerDialog(context, ref),
-                  icon: Icon(LucideIcons.share2, size: 17, color: c.dim),
-                ),
+                if (!srv.isLocal)
+                  IconButton(
+                    tooltip: 'Manage shares',
+                    constraints: topActionConstraints,
+                    padding: topActionPadding,
+                    visualDensity: topActionDensity,
+                    onPressed: () => showSharesManagerDialog(context, ref),
+                    icon: Icon(LucideIcons.share2, size: 17, color: c.dim),
+                  ),
                 if (srv.isAdmin)
                   IconButton(
                     tooltip: scanStatus?.scanning == true
@@ -984,29 +986,39 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
             scrollDirection: Axis.horizontal,
             child: Row(
               children: [
-                _LibraryQuickLinkChip(
-                  icon: LucideIcons.bookmark,
-                  label: 'Bookmarks',
-                  onTap: () => unawaited(context.push('/bookmarks')),
-                ),
-                const SizedBox(width: 8),
-                _LibraryQuickLinkChip(
-                  icon: LucideIcons.radio,
-                  label: 'Internet Radio',
-                  onTap: () => unawaited(context.push('/radio')),
-                ),
-                const SizedBox(width: 8),
-                _LibraryQuickLinkChip(
-                  icon: LucideIcons.podcast,
-                  label: 'Podcasts',
-                  onTap: () => unawaited(context.push('/podcasts')),
-                ),
-                const SizedBox(width: 8),
+                if (!srv.isLocal) ...[
+                  _LibraryQuickLinkChip(
+                    icon: LucideIcons.bookmark,
+                    label: 'Bookmarks',
+                    onTap: () => unawaited(context.push('/bookmarks')),
+                  ),
+                  const SizedBox(width: 8),
+                  _LibraryQuickLinkChip(
+                    icon: LucideIcons.radio,
+                    label: 'Internet Radio',
+                    onTap: () => unawaited(context.push('/radio')),
+                  ),
+                  const SizedBox(width: 8),
+                  _LibraryQuickLinkChip(
+                    icon: LucideIcons.podcast,
+                    label: 'Podcasts',
+                    onTap: () => unawaited(context.push('/podcasts')),
+                  ),
+                  const SizedBox(width: 8),
+                ],
                 _LibraryQuickLinkChip(
                   icon: LucideIcons.history,
                   label: 'History',
                   onTap: () => unawaited(context.push('/history')),
                 ),
+                if (srv.isLocal) ...[
+                  const SizedBox(width: 8),
+                  _LibraryQuickLinkChip(
+                    icon: LucideIcons.chartColumn,
+                    label: 'Stats',
+                    onTap: () => unawaited(context.push('/stats')),
+                  ),
+                ],
               ],
             ),
           ),
@@ -2708,11 +2720,43 @@ class _PlaylistsViewState extends ConsumerState<_PlaylistsView> {
     return copy;
   }
 
+  Future<void> _importLocalM3u() async {
+    final client = ref.read(subsonicClientProvider);
+    if (client is! LocalLibraryClient) return;
+    try {
+      final file = await openFile(
+        acceptedTypeGroups: const [
+          XTypeGroup(label: 'M3U Playlists', extensions: ['m3u', 'm3u8']),
+        ],
+      );
+      if (file == null || file.path.trim().isEmpty || !mounted) return;
+      final playlist = await client.importM3uFile(file.path);
+      if (!mounted) return;
+      invalidatePlaylistCaches(ref, playlistId: playlist.id);
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            'Imported "${playlist.name}" (${playlist.songCount} ${playlist.songCount == 1 ? 'track' : 'tracks'})',
+          ),
+        ),
+      );
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Failed to import M3U: $e')),
+        );
+      }
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final c = context.colors;
     final isOnzoku = ref.watch(
       activeServerProvider.select((s) => s?.isOnzoku ?? false),
+    );
+    final isLocal = ref.watch(
+      activeServerProvider.select((s) => s?.isLocal ?? false),
     );
     final sorted = _filteredAndSorted();
     final isFiltering = widget.filterQuery.trim().isNotEmpty;
@@ -2735,6 +2779,15 @@ class _PlaylistsViewState extends ConsumerState<_PlaylistsView> {
           trailing: Row(
             mainAxisSize: MainAxisSize.min,
             children: [
+              if (isLocal) ...[
+                OutlinedButton.icon(
+                  key: const Key('library-playlists-import-m3u-button'),
+                  onPressed: () => unawaited(_importLocalM3u()),
+                  icon: const Icon(LucideIcons.upload, size: 15),
+                  label: const Text('Import M3U'),
+                ),
+                const SizedBox(width: 8),
+              ],
               if (isOnzoku) ...[
                 OutlinedButton.icon(
                   onPressed: () => showImportM3U8Dialog(context, ref),
@@ -2759,6 +2812,19 @@ class _PlaylistsViewState extends ConsumerState<_PlaylistsView> {
           compactTrailing: Row(
             mainAxisSize: MainAxisSize.min,
             children: [
+              if (isLocal) ...[
+                IconButton.outlined(
+                  tooltip: 'Import M3U',
+                  visualDensity: VisualDensity.compact,
+                  style: IconButton.styleFrom(
+                    minimumSize: const Size(34, 34),
+                    padding: EdgeInsets.zero,
+                  ),
+                  onPressed: () => unawaited(_importLocalM3u()),
+                  icon: const Icon(LucideIcons.upload, size: 15),
+                ),
+                const SizedBox(width: 6),
+              ],
               if (isOnzoku) ...[
                 IconButton.outlined(
                   tooltip: 'Import M3U8',
@@ -2823,6 +2889,16 @@ class _PlaylistsViewState extends ConsumerState<_PlaylistsView> {
                                   icon: const Icon(LucideIcons.plus, size: 16),
                                   label: const Text('Create playlist'),
                                 ),
+                                if (isLocal)
+                                  OutlinedButton.icon(
+                                    onPressed: () =>
+                                        unawaited(_importLocalM3u()),
+                                    icon: const Icon(
+                                      LucideIcons.upload,
+                                      size: 15,
+                                    ),
+                                    label: const Text('Import M3U'),
+                                  ),
                                 if (isOnzoku) ...[
                                   OutlinedButton.icon(
                                     onPressed: () =>

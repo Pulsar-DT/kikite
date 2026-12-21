@@ -33,3 +33,5 @@ Future<String?> copyUriToTemp(
 }) async => null;
 
 Future<void> deleteTempFile(String path) async {}
+
+Future<List<SafFileEntry>> listFilesInTree(String treeUri) async => const [];

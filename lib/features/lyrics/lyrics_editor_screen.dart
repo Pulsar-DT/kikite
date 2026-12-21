@@ -10,12 +10,15 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 import 'package:share_plus/share_plus.dart';
 
 import '../../app/providers.dart';
 import '../../core/api/subsonic_models.dart';
 import '../../core/audio/playback_controller.dart';
+import '../../core/local_library/local_library_index.dart';
+import '../../core/local_library/local_lyrics.dart';
 import '../../core/sessions/shared_session_controller.dart';
 import '../../core/theme/tokens.dart';
 import '../sessions/sessions_sheet.dart';
@@ -61,6 +64,9 @@ class _LyricsEditorScreenState extends ConsumerState<LyricsEditorScreen>
 
   OnzokuRawLyrics? _rawLyrics;
   Track? _trackMeta;
+  bool _isLocalMode = false;
+  String? _localAudioPath;
+  String? _localSidecarPath;
   LrcDocument _doc = const LrcDocument();
   String _initialLrc = '';
   String _initialLyricsfile = '';
@@ -185,8 +191,10 @@ class _LyricsEditorScreenState extends ConsumerState<LyricsEditorScreen>
 
   Future<void> _loadRawLyrics() async {
     _seedTrackMetaFromPlayback();
+    final srv = ref.read(activeServerProvider);
+    final isLocal = srv?.isLocal == true;
     final client = ref.read(subsonicClientProvider);
-    if (client == null) {
+    if (!isLocal && client == null) {
       setState(() {
         _loading = false;
         _error = 'No active server connected.';
@@ -196,10 +204,70 @@ class _LyricsEditorScreenState extends ConsumerState<LyricsEditorScreen>
     setState(() {
       _loading = true;
       _error = null;
+      _isLocalMode = isLocal;
+      _localAudioPath = null;
+      _localSidecarPath = null;
     });
+
+    if (isLocal) {
+      if (kIsWeb) {
+        setState(() {
+          _loading = false;
+          _error = 'Local folder lyrics editing is not supported on web.';
+        });
+        return;
+      }
+      try {
+        final db = ref.read(appDatabaseProvider);
+        var localTrack = await db.getLocalTrack(widget.trackId);
+        localTrack ??=
+            ref.read(localLibraryIndexProvider).tracksById[widget.trackId];
+        if (!mounted) return;
+        if (localTrack == null) {
+          setState(() {
+            _loading = false;
+            _error = 'Local track not found in library.';
+          });
+          return;
+        }
+        final trackMeta = localTrackToTrack(localTrack);
+        _trackMeta ??= trackMeta;
+        final localRaw = await readLocalRawLyricsForEditor(
+          localTrack.filePath,
+          embeddedLyrics: localTrack.embeddedLyrics,
+        );
+        if (!mounted) return;
+        _localAudioPath = localTrack.filePath;
+        _localSidecarPath = localRaw.sidecarPath.isNotEmpty
+            ? localRaw.sidecarPath
+            : null;
+        final raw = OnzokuRawLyrics(
+          trackId: widget.trackId,
+          title: trackMeta.title,
+          artist: trackMeta.artist,
+          source: localRaw.source,
+          path: localRaw.sidecarPath.isNotEmpty
+              ? localRaw.sidecarPath
+              : localTrack.filePath,
+          lrc: localRaw.lrc,
+          lyricsfile: localRaw.lyricsfileYaml,
+          hasWordSync: localRaw.hasWordSync,
+          writable: localRaw.writable,
+        );
+        _applyLoadedPayload(raw, chooseInitialMode: true);
+      } catch (e) {
+        if (!mounted) return;
+        setState(() {
+          _loading = false;
+          _error = 'Could not load local lyrics: $e';
+        });
+      }
+      return;
+    }
+
     unawaited(_fetchTrackMetaInBackground());
     try {
-      final raw = await client.getOnzokuRawLyrics(widget.trackId);
+      final raw = await client!.getOnzokuRawLyrics(widget.trackId);
       if (!mounted) return;
       _applyLoadedPayload(raw, chooseInitialMode: true);
     } catch (e) {
@@ -1012,9 +1080,10 @@ class _LyricsEditorScreenState extends ConsumerState<LyricsEditorScreen>
 
   Future<void> _save() async {
     if (_saving || !(_rawLyrics?.writable ?? false)) return;
-    final client = ref.read(subsonicClientProvider);
     final srv = ref.read(activeServerProvider);
-    if (client == null) return;
+    final isLocal = srv?.isLocal == true || _isLocalMode;
+    final client = ref.read(subsonicClientProvider);
+    if (!isLocal && client == null) return;
     _commitInlineEdit();
 
     final LrcDocument docToSave;
@@ -1027,8 +1096,8 @@ class _LyricsEditorScreenState extends ConsumerState<LyricsEditorScreen>
       lrcPayload = serializeLrcDocument(docToSave);
     }
 
-    // Send `.lyricsfile.yaml` whenever word timestamps exist; otherwise send
-    // empty string so Onzoku clears any stale `.lyricsfile.yaml`.
+    // Write `.lyricsfile.yaml` whenever word timestamps exist; otherwise send
+    // empty string so stale `.lyricsfile.yaml` sidecars are removed.
     final String lyricsfilePayload =
         (_mode == LyricsEditorMode.wordSync || docToSave.hasWordTimestamps) &&
             docToSave.hasWordTimestamps
@@ -1036,10 +1105,41 @@ class _LyricsEditorScreenState extends ConsumerState<LyricsEditorScreen>
         : '';
 
     final cache = ref.read(serverCacheProvider);
-    final dm = ref.read(downloadManagerProvider);
     setState(() => _saving = true);
     try {
-      final saved = await client.saveOnzokuLyrics(
+      if (isLocal) {
+        final audioPath = _localAudioPath;
+        if (audioPath == null || audioPath.isEmpty) {
+          throw StateError('Missing local audio file path.');
+        }
+        final savedLrcPath = await saveLocalSidecarLyrics(
+          audioPath,
+          lrc: lrcPayload,
+          lyricsfileYaml: lyricsfilePayload,
+        );
+        _localSidecarPath = savedLrcPath;
+        final serverId = srv?.id ?? ServerConfig.localServerId;
+        cache.invalidatePrefix(serverId, 'lyrics::${widget.trackId}::');
+        if (!mounted) return;
+        ref.invalidate(trackLyricsProvider(widget.trackId));
+        final saved = OnzokuRawLyrics(
+          trackId: widget.trackId,
+          title: _rawLyrics?.title ?? _trackMeta?.title ?? '',
+          artist: _rawLyrics?.artist ?? _trackMeta?.artist ?? '',
+          source: lyricsfilePayload.isNotEmpty ? 'sidecar-yaml' : 'sidecar-lrc',
+          path: savedLrcPath,
+          lrc: lrcPayload,
+          lyricsfile: lyricsfilePayload,
+          hasWordSync: lyricsfilePayload.isNotEmpty,
+          writable: true,
+        );
+        _applyLoadedPayload(saved);
+        _showSnack('Saved lyrics to ${p.basename(savedLrcPath)}');
+        return;
+      }
+
+      final dm = ref.read(downloadManagerProvider);
+      final saved = await client!.saveOnzokuLyrics(
         trackId: widget.trackId,
         lrc: lrcPayload,
         lyricsfile: lyricsfilePayload,
@@ -1209,6 +1309,7 @@ class _LyricsEditorScreenState extends ConsumerState<LyricsEditorScreen>
     final s = raw.trim();
     if (s.isEmpty || s == 'none') return 'Empty';
     if (s == 'sidecar' ||
+        s.startsWith('sidecar-') ||
         s == 'stored:sidecar' ||
         s.startsWith('stored:sidecar:')) {
       return 'Saved lyrics file';
@@ -1292,7 +1393,9 @@ class _LyricsEditorScreenState extends ConsumerState<LyricsEditorScreen>
                             const SizedBox(width: 8),
                             Expanded(
                               child: Text(
-                                'Read-only mode: this track or account cannot write sidecar lyrics on the server.',
+                                _isLocalMode
+                                    ? 'Read-only mode: cannot write sidecar lyrics for this local file location.'
+                                    : 'Read-only mode: this track or account cannot write sidecar lyrics on the server.',
                                 style: TextStyle(fontSize: 12.5, color: c.dim),
                               ),
                             ),
@@ -1370,11 +1473,21 @@ class _LyricsEditorScreenState extends ConsumerState<LyricsEditorScreen>
             ),
             if (!_loading && _rawLyrics != null && !isCompact) ...[
               const SizedBox(width: 12),
-              _SourcePill(
-                label: _prettySource(_rawLyrics!.source),
-                color: c.dim,
-                borderColor: c.line,
-              ),
+              if (_isLocalMode && (_localSidecarPath?.isNotEmpty ?? false))
+                Tooltip(
+                  message: _localSidecarPath!,
+                  child: _SourcePill(
+                    label: _prettySource(_rawLyrics!.source),
+                    color: c.dim,
+                    borderColor: c.line,
+                  ),
+                )
+              else
+                _SourcePill(
+                  label: _prettySource(_rawLyrics!.source),
+                  color: c.dim,
+                  borderColor: c.line,
+                ),
               if (_doc.hasWordTimestamps) ...[
                 const SizedBox(width: 6),
                 _SourcePill(

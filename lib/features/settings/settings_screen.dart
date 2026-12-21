@@ -25,6 +25,7 @@ import 'sections/advanced_settings_section.dart';
 import 'sections/appearance_settings_section.dart';
 import 'sections/discord_settings_section.dart';
 import 'sections/downloads_settings_section.dart';
+import 'sections/local_library_settings_section.dart';
 import 'sections/playback_settings_section.dart';
 import 'sections/player_layouts_settings_section.dart';
 import 'sections/server_settings_section.dart';
@@ -36,6 +37,12 @@ enum _SettingsCategory {
     description:
         'Manage connected servers, account, library scans, and shares.',
     icon: LucideIcons.server,
+  ),
+  localLibrary(
+    label: 'Local Music',
+    description:
+        'Manage local music folders, scanning, and M3U playlists on this device.',
+    icon: LucideIcons.folderOpen,
   ),
   appearance(
     label: 'Appearance',
@@ -147,6 +154,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
 
   List<_SettingsCategory> _availableCategories(ServerConfig? srv) => [
     _SettingsCategory.server,
+    if (!kIsWeb) _SettingsCategory.localLibrary,
     _SettingsCategory.appearance,
     _SettingsCategory.playerLayouts,
     _SettingsCategory.playback,
@@ -178,15 +186,23 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
     ServersState srvState,
     DownloadsState dl,
     List<SavedPlayerLayoutPreset> savedPresets,
+    LocalLibraryIndex localIdx,
   ) {
     final srv = srvState.activeServer;
     return switch (cat) {
       _SettingsCategory.server =>
         srv == null
             ? 'No server connected'
+            : srv.isLocal
+            ? '${srv.name} · Local folders'
             : (srv.username.isNotEmpty
                   ? '${srv.name} · ${srv.username}'
                   : srv.name),
+      _SettingsCategory.localLibrary =>
+        localIdx.folderCount == 0
+            ? 'No folders added'
+            : '${localIdx.trackCount} ${localIdx.trackCount == 1 ? 'track' : 'tracks'} · '
+                  '${localIdx.enabledFolderCount} ${localIdx.enabledFolderCount == 1 ? 'folder' : 'folders'}',
       _SettingsCategory.appearance =>
         settings.followSystemTheme
             ? 'Auto (${settings.lightThemeMode.label} / ${settings.darkThemeMode.label}) · ${settings.accent.label}'
@@ -209,9 +225,23 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
     };
   }
 
-  Widget _buildCategoryContent(_SettingsCategory cat) {
+  Widget _buildCategoryContent(
+    _SettingsCategory cat, {
+    required bool isDesktop,
+  }) {
     return switch (cat) {
-      _SettingsCategory.server => const ServerSettingsSection(),
+      _SettingsCategory.server => ServerSettingsSection(
+        onOpenLocalLibrary: !kIsWeb
+            ? () {
+                if (isDesktop) {
+                  _selectCategory(_SettingsCategory.localLibrary);
+                } else {
+                  _openMobileCategory(_SettingsCategory.localLibrary);
+                }
+              }
+            : null,
+      ),
+      _SettingsCategory.localLibrary => const LocalLibrarySettingsSection(),
       _SettingsCategory.appearance => const AppearanceSettingsSection(),
       _SettingsCategory.playerLayouts => const PlayerLayoutsSettingsSection(),
       _SettingsCategory.playback => const PlaybackSettingsSection(),
@@ -231,7 +261,11 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
     List<_SettingsCategory> availableCategories,
   ) {
     final srv = srvState.activeServer;
+    final isLocal = srv?.isLocal == true;
     final isOnzoku = srv?.isOnzoku == true;
+    final hasLocalLibrary = availableCategories.contains(
+      _SettingsCategory.localLibrary,
+    );
     final hasDownloads = availableCategories.contains(
       _SettingsCategory.downloads,
     );
@@ -241,12 +275,14 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
       // Server & Account
       _SettingSearchEntry(
         title: srv?.name ?? 'Connected server',
-        subtitle: 'Switch, add, or edit server connections',
+        subtitle: isLocal
+            ? 'Local folders active — switch or connect a remote server'
+            : 'Switch, add, or edit server connections',
         category: _SettingsCategory.server,
-        icon: LucideIcons.server,
-        keywords: 'server onzoku opensubsonic url api token switch connect',
+        icon: isLocal ? LucideIcons.folderOpen : LucideIcons.server,
+        keywords: 'server onzoku opensubsonic url api token switch connect local',
       ),
-      if (srv != null) ...[
+      if (srv != null && !isLocal) ...[
         const _SettingSearchEntry(
           title: 'Account',
           subtitle: 'Manage username, email, and password',
@@ -308,6 +344,38 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
           category: _SettingsCategory.server,
           icon: LucideIcons.logOut,
           keywords: 'sign out logout disconnect remove server session',
+        ),
+      ],
+
+      // Local Music Folders
+      if (hasLocalLibrary) ...[
+        const _SettingSearchEntry(
+          title: 'Local music folders',
+          subtitle: 'Manage on-device folders for offline local playback',
+          category: _SettingsCategory.localLibrary,
+          icon: LucideIcons.folderOpen,
+          keywords: 'local music folders directory offline library storage',
+        ),
+        const _SettingSearchEntry(
+          title: 'Add music folder',
+          subtitle: 'Pick or drop a folder on this device to index audio files',
+          category: _SettingsCategory.localLibrary,
+          icon: LucideIcons.folderPlus,
+          keywords: 'add music folder local directory pick drag drop',
+        ),
+        const _SettingSearchEntry(
+          title: 'Rescan local library',
+          subtitle: 'Scan configured local folders for new or updated tracks',
+          category: _SettingsCategory.localLibrary,
+          icon: LucideIcons.refreshCw,
+          keywords: 'rescan local library scan refresh tracks metadata index',
+        ),
+        const _SettingSearchEntry(
+          title: 'Import M3U playlist',
+          subtitle: 'Import an .m3u or .m3u8 playlist into Local Music',
+          category: _SettingsCategory.localLibrary,
+          icon: LucideIcons.upload,
+          keywords: 'import m3u m3u8 playlist local music',
         ),
       ],
 
@@ -708,7 +776,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
         MaterialPageRoute<void>(
           builder: (_) => _SettingsCategoryPage(
             category: cat,
-            body: _buildCategoryContent(cat),
+            body: _buildCategoryContent(cat, isDesktop: false),
           ),
         ),
       ),
@@ -1047,7 +1115,10 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                                     title: effectiveSelected.label,
                                     description: effectiveSelected.description,
                                   ),
-                                  _buildCategoryContent(effectiveSelected),
+                                  _buildCategoryContent(
+                                    effectiveSelected,
+                                    isDesktop: true,
+                                  ),
                                 ],
                               ),
                       ),
@@ -1085,7 +1156,8 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
     SettingsState settings,
     ServersState srvState,
     DownloadsState dl,
-    List<SavedPlayerLayoutPreset> savedPresets, {
+    List<SavedPlayerLayoutPreset> savedPresets,
+    LocalLibraryIndex localIdx, {
     required bool customTitleBar,
   }) {
     final c = context.colors;
@@ -1215,6 +1287,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                         srvState,
                         dl,
                         savedPresets,
+                        localIdx,
                       ),
                       onTap: () => _openMobileCategory(cat),
                     ),
@@ -1261,6 +1334,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
     final settings = ref.watch(settingsProvider);
     final srvState = ref.watch(serversProvider);
     final dl = ref.watch(downloadsProvider);
+    final localIdx = ref.watch(localLibraryIndexProvider);
     final savedPresets = ref.watch(
       workspaceLayoutProvider.select((s) => s.savedPresets),
     );
@@ -1283,6 +1357,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
           srvState,
           dl,
           savedPresets,
+          localIdx,
           customTitleBar: customTitleBar,
         );
       },

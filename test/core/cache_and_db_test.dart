@@ -315,7 +315,7 @@ void main() {
       expect(await db.credentialStore.read('srv-b'), 'secret-b');
     });
 
-    test('schema v3 -> v4 migration adds pending_scrobbles table without data loss', () async {
+    test('schema v3 -> v5 migration adds pending_scrobbles and local library tables without data loss', () async {
       final dbFile = File(
         p.join(
           (await Directory.systemTemp.createTemp('kikite_mig_test_')).path,
@@ -331,6 +331,13 @@ void main() {
       // Seed a v3 schema database using a raw NativeDatabase executor.
       final seedDb = AppDatabase(NativeDatabase(dbFile));
       await seedDb.customStatement('DROP TABLE IF EXISTS pending_scrobbles');
+      await seedDb.customStatement('DROP TABLE IF EXISTS local_play_events');
+      await seedDb.customStatement(
+        'DROP TABLE IF EXISTS local_playlist_entries',
+      );
+      await seedDb.customStatement('DROP TABLE IF EXISTS local_playlists');
+      await seedDb.customStatement('DROP TABLE IF EXISTS local_tracks');
+      await seedDb.customStatement('DROP TABLE IF EXISTS local_folders');
       await seedDb.customStatement('PRAGMA user_version = 3');
       await seedDb.upsertServer(
         const ServerConfig(
@@ -344,7 +351,7 @@ void main() {
       );
       await seedDb.close();
 
-      // Re-open and trigger Drift migration from v3 -> v4.
+      // Re-open and trigger Drift migration from v3 -> v5.
       final migratedDb = AppDatabase(
         NativeDatabase(dbFile),
         seedDb.credentialStore,
@@ -360,7 +367,25 @@ void main() {
       expect(rows.length, 1);
       expect(rows.single.trackId, 'tr-v3');
       final uv = await migratedDb.customSelect('PRAGMA user_version').get();
-      expect(uv.single.read<int>('user_version'), 4);
+      expect(uv.single.read<int>('user_version'), 5);
+      final tableRows = await migratedDb
+          .customSelect(
+            "SELECT name FROM sqlite_master WHERE type = 'table'",
+          )
+          .get();
+      final tableNames = {
+        for (final row in tableRows) row.read<String>('name'),
+      };
+      expect(
+        tableNames,
+        containsAll(<String>[
+          'local_folders',
+          'local_tracks',
+          'local_playlists',
+          'local_playlist_entries',
+          'local_play_events',
+        ]),
+      );
     });
   });
 }

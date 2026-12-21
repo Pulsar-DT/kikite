@@ -1,0 +1,655 @@
+import 'dart:async';
+import 'dart:io' show FileSystemEntity, FileSystemEntityType, Platform;
+
+import 'package:desktop_drop/desktop_drop.dart';
+import 'package:file_selector/file_selector.dart';
+import 'package:flutter/foundation.dart' show kIsWeb;
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:path_provider/path_provider.dart';
+
+import '../../../app/providers.dart';
+import '../../../core/downloads/download_folder_service.dart';
+import '../../../core/local_library/local_library_client.dart';
+import '../../../core/persistence/app_database.dart' show LocalFolder;
+import '../../../core/theme/tokens.dart';
+import '../../playlists/playlist_dialogs.dart' show invalidatePlaylistCaches;
+import '../settings_widgets.dart';
+
+String _formatLastScanned(DateTime? dt) {
+  if (dt == null) return 'Never scanned';
+  final local = dt.toLocal();
+  final diff = DateTime.now().difference(local);
+  if (diff.inSeconds < 60) return 'Scanned just now';
+  if (diff.inMinutes < 60) return 'Scanned ${diff.inMinutes}m ago';
+  if (diff.inHours < 24) return 'Scanned ${diff.inHours}h ago';
+  if (diff.inDays < 7) return 'Scanned ${diff.inDays}d ago';
+  final y = local.year.toString().padLeft(4, '0');
+  final m = local.month.toString().padLeft(2, '0');
+  final d = local.day.toString().padLeft(2, '0');
+  return 'Scanned $y-$m-$d';
+}
+
+class LocalLibrarySettingsSection extends ConsumerStatefulWidget {
+  const LocalLibrarySettingsSection({super.key});
+
+  @override
+  ConsumerState<LocalLibrarySettingsSection> createState() =>
+      _LocalLibrarySettingsSectionState();
+}
+
+class _LocalLibrarySettingsSectionState
+    extends ConsumerState<LocalLibrarySettingsSection> {
+  bool _isDragging = false;
+  bool _busyAction = false;
+
+  bool get _isDesktop =>
+      !kIsWeb && (Platform.isLinux || Platform.isMacOS || Platform.isWindows);
+
+  bool get _isIOS => !kIsWeb && Platform.isIOS;
+
+  Future<void> _pickAndAddFolder() async {
+    if (_busyAction) return;
+    setState(() => _busyAction = true);
+    try {
+      final picked = await DownloadFolderService.pickFolder();
+      if (picked == null || !mounted) return;
+      final scanner = ref.read(localLibraryScannerProvider);
+      final folder = await scanner.addFolder(picked.uri, name: picked.label);
+      unawaited(scanner.scanAll());
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Added "${folder.name}" — scanning…')),
+        );
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Could not add folder: $e')),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _busyAction = false);
+    }
+  }
+
+  Future<void> _addIosDocumentsFolder() async {
+    if (_busyAction) return;
+    setState(() => _busyAction = true);
+    try {
+      final dir = await getApplicationDocumentsDirectory();
+      final scanner = ref.read(localLibraryScannerProvider);
+      await scanner.addFolder(dir.path, name: 'Kikite Documents');
+      unawaited(scanner.scanAll());
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('Added Kikite Documents folder — scanning…'),
+          ),
+        );
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Could not add Documents folder: $e')),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _busyAction = false);
+    }
+  }
+
+  Future<void> _handleDroppedItems(List<XFile> files) async {
+    if (files.isEmpty || !mounted) return;
+    final dirPaths = <String>[];
+    for (final file in files) {
+      final path = file.path.trim();
+      if (path.isEmpty) continue;
+      try {
+        final type = await FileSystemEntity.type(path);
+        if (type == FileSystemEntityType.directory) {
+          dirPaths.add(path);
+        }
+      } catch (_) {}
+    }
+    if (!mounted) return;
+    if (dirPaths.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Drop one or more folders to add them to Local Music.'),
+        ),
+      );
+      return;
+    }
+    final scanner = ref.read(localLibraryScannerProvider);
+    for (final dirPath in dirPaths) {
+      await scanner.addFolder(dirPath);
+    }
+    unawaited(scanner.scanAll());
+    if (mounted) {
+      final count = dirPaths.length;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            'Added $count ${count == 1 ? 'folder' : 'folders'} — scanning…',
+          ),
+        ),
+      );
+    }
+  }
+
+  Future<void> _importM3uPlaylist() async {
+    final client = ref.read(subsonicClientProvider);
+    if (client is! LocalLibraryClient || _busyAction) return;
+    setState(() => _busyAction = true);
+    try {
+      final file = await openFile(
+        acceptedTypeGroups: const [
+          XTypeGroup(label: 'M3U Playlists', extensions: ['m3u', 'm3u8']),
+        ],
+      );
+      if (file == null || file.path.trim().isEmpty || !mounted) return;
+      final playlist = await client.importM3uFile(file.path);
+      if (!mounted) return;
+      invalidatePlaylistCaches(ref, playlistId: playlist.id);
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            'Imported "${playlist.name}" (${playlist.songCount} ${playlist.songCount == 1 ? 'track' : 'tracks'})',
+          ),
+        ),
+      );
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Failed to import M3U playlist: $e')),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _busyAction = false);
+    }
+  }
+
+  Future<void> _confirmRemoveFolder(LocalFolder folder) async {
+    final c = context.colors;
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogCtx) => AlertDialog(
+        backgroundColor: c.elevated,
+        title: const Text('Remove local folder?'),
+        content: Text(
+          'Remove "${folder.name}" from Kikite\'s local library index?\n\n'
+          'Your audio files on disk will not be deleted.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(dialogCtx).pop(false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            style: FilledButton.styleFrom(
+              backgroundColor: c.err,
+              foregroundColor: Colors.white,
+            ),
+            onPressed: () => Navigator.of(dialogCtx).pop(true),
+            child: const Text('Remove'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
+    await ref.read(localLibraryScannerProvider).removeFolder(folder.id);
+    if (mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Removed "${folder.name}" from Local Music')),
+      );
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.colors;
+    final hPad = SettingsLayoutScope.rowHorizontalPadding(context);
+    final index = ref.watch(localLibraryIndexProvider);
+    final scanProgress = ref.watch(localLibraryScanProgressProvider);
+    final activeServer = ref.watch(activeServerProvider);
+    final client = ref.watch(subsonicClientProvider);
+    final isLocalActive = activeServer?.isLocal == true;
+    final canImportM3u = isLocalActive && client is LocalLibraryClient;
+    final scanner = ref.read(localLibraryScannerProvider);
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Padding(
+          padding: EdgeInsets.fromLTRB(hPad, 16, hPad, 12),
+          child: Container(
+            padding: const EdgeInsets.all(AppTokens.spaceMd),
+            decoration: BoxDecoration(
+              color: c.elevated,
+              borderRadius: BorderRadius.circular(AppTokens.radiusMd),
+              border: Border.all(
+                color: isLocalActive ? c.accentLine : c.line,
+              ),
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Row(
+                  children: [
+                    Container(
+                      width: 38,
+                      height: 38,
+                      decoration: BoxDecoration(
+                        color: isLocalActive ? c.accentDim : c.card,
+                        borderRadius: BorderRadius.circular(AppTokens.radiusSm),
+                      ),
+                      child: Icon(
+                        LucideIcons.folderOpen,
+                        size: 19,
+                        color: isLocalActive ? c.accent : c.dim,
+                      ),
+                    ),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Row(
+                            children: [
+                              Flexible(
+                                child: Text(
+                                  'Local Music Library',
+                                  style: TextStyle(
+                                    color: c.text,
+                                    fontSize: 15,
+                                    fontWeight: FontWeight.w700,
+                                  ),
+                                ),
+                              ),
+                              if (isLocalActive) ...[
+                                const SizedBox(width: 8),
+                                Container(
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 7,
+                                    vertical: 2,
+                                  ),
+                                  decoration: BoxDecoration(
+                                    color: c.accentDim,
+                                    borderRadius: BorderRadius.circular(999),
+                                  ),
+                                  child: Text(
+                                    'Active',
+                                    style: TextStyle(
+                                      fontSize: 10.5,
+                                      fontWeight: FontWeight.w700,
+                                      color: c.accent,
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ],
+                          ),
+                          const SizedBox(height: 2),
+                          Text(
+                            '${index.trackCount} ${index.trackCount == 1 ? 'track' : 'tracks'} · '
+                            '${index.enabledFolderCount} ${index.enabledFolderCount == 1 ? 'folder' : 'folders'} enabled'
+                            '${index.folderCount > index.enabledFolderCount ? ' (${index.folderCount} total)' : ''}',
+                            style: TextStyle(color: c.dim, fontSize: 12.5),
+                          ),
+                        ],
+                      ),
+                    ),
+                    if (!isLocalActive)
+                      FilledButton.icon(
+                        key: const Key('local-library-switch-mode-button'),
+                        onPressed: () async {
+                          await ref
+                              .read(serversProvider.notifier)
+                              .enableLocalLibraryMode();
+                          if (context.mounted) {
+                            ScaffoldMessenger.of(context).showSnackBar(
+                              const SnackBar(
+                                content: Text('Switched to Local Music'),
+                              ),
+                            );
+                          }
+                        },
+                        icon: const Icon(LucideIcons.folderOpen, size: 15),
+                        label: const Text('Switch to Local Music'),
+                      ),
+                  ],
+                ),
+                if (scanProgress.scanning) ...[
+                  const SizedBox(height: 14),
+                  ClipRRect(
+                    borderRadius: BorderRadius.circular(999),
+                    child: LinearProgressIndicator(
+                      value: scanProgress.totalFiles > 0
+                          ? scanProgress.fraction
+                          : null,
+                      minHeight: 5,
+                    ),
+                  ),
+                  const SizedBox(height: 6),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: Text(
+                          scanProgress.currentFolder.isNotEmpty
+                              ? 'Scanning "${scanProgress.currentFolder}"…'
+                              : 'Discovering audio files…',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(color: c.dim, fontSize: 12),
+                        ),
+                      ),
+                      if (scanProgress.totalFiles > 0) ...[
+                        const SizedBox(width: 8),
+                        Text(
+                          '${scanProgress.processedFiles} / ${scanProgress.totalFiles}',
+                          style: TextStyle(
+                            color: c.text,
+                            fontSize: 12,
+                            fontWeight: FontWeight.w600,
+                            fontFeatures: const [FontFeature.tabularFigures()],
+                          ),
+                        ),
+                      ],
+                    ],
+                  ),
+                ],
+                if (scanProgress.error != null &&
+                    scanProgress.error!.isNotEmpty) ...[
+                  const SizedBox(height: 10),
+                  Text(
+                    scanProgress.error!,
+                    style: TextStyle(color: c.err, fontSize: 12),
+                  ),
+                ],
+                const SizedBox(height: 14),
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
+                  children: [
+                    FilledButton.tonalIcon(
+                      key: const Key('local-library-add-folder-button'),
+                      onPressed: _busyAction
+                          ? null
+                          : () => unawaited(_pickAndAddFolder()),
+                      icon: const Icon(LucideIcons.folderPlus, size: 15),
+                      label: const Text('Add Folder'),
+                    ),
+                    OutlinedButton.icon(
+                      key: const Key('local-library-rescan-button'),
+                      onPressed:
+                          scanProgress.scanning ||
+                              index.enabledFolderCount == 0
+                          ? null
+                          : () => unawaited(scanner.scanAll()),
+                      icon: const Icon(LucideIcons.refreshCw, size: 15),
+                      label: Text(
+                        scanProgress.scanning ? 'Scanning…' : 'Rescan',
+                      ),
+                    ),
+                    OutlinedButton.icon(
+                      key: const Key('local-library-full-rescan-button'),
+                      onPressed:
+                          scanProgress.scanning ||
+                              index.enabledFolderCount == 0
+                          ? null
+                          : () =>
+                                unawaited(scanner.scanAll(forceRescan: true)),
+                      icon: const Icon(LucideIcons.rotateCw, size: 15),
+                      label: const Text('Full Rescan'),
+                    ),
+                    if (canImportM3u)
+                      OutlinedButton.icon(
+                        key: const Key('local-library-import-m3u-button'),
+                        onPressed: _busyAction
+                            ? null
+                            : () => unawaited(_importM3uPlaylist()),
+                        icon: const Icon(LucideIcons.upload, size: 15),
+                        label: const Text('Import M3U Playlist'),
+                      ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+        ),
+        if (_isDesktop)
+          Padding(
+            padding: EdgeInsets.fromLTRB(hPad, 0, hPad, 12),
+            child: DropTarget(
+              onDragEntered: (_) {
+                if (mounted && !_isDragging) {
+                  setState(() => _isDragging = true);
+                }
+              },
+              onDragExited: (_) {
+                if (mounted && _isDragging) {
+                  setState(() => _isDragging = false);
+                }
+              },
+              onDragDone: (details) {
+                if (mounted && _isDragging) {
+                  setState(() => _isDragging = false);
+                }
+                unawaited(_handleDroppedItems(details.files));
+              },
+              child: AnimatedContainer(
+                duration: const Duration(milliseconds: 140),
+                padding: const EdgeInsets.symmetric(
+                  horizontal: AppTokens.spaceMd,
+                  vertical: 16,
+                ),
+                decoration: BoxDecoration(
+                  color: _isDragging
+                      ? c.accentDim
+                      : c.elevated.withValues(alpha: 0.45),
+                  borderRadius: BorderRadius.circular(AppTokens.radiusMd),
+                  border: Border.all(
+                    color: _isDragging ? c.accent : c.line,
+                    width: _isDragging ? 1.5 : 1,
+                  ),
+                ),
+                child: Row(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    Icon(
+                      LucideIcons.folderPlus,
+                      size: 18,
+                      color: _isDragging ? c.accent : c.dim,
+                    ),
+                    const SizedBox(width: 10),
+                    Flexible(
+                      child: Text(
+                        _isDragging
+                            ? 'Drop music folders to add and scan'
+                            : 'Drag and drop music folders here to add them',
+                        style: TextStyle(
+                          color: _isDragging ? c.accent : c.dim,
+                          fontSize: 13,
+                          fontWeight: _isDragging
+                              ? FontWeight.w600
+                              : FontWeight.w500,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        if (_isIOS)
+          Padding(
+            padding: EdgeInsets.fromLTRB(hPad, 0, hPad, 12),
+            child: Container(
+              padding: const EdgeInsets.all(AppTokens.spaceMd),
+              decoration: BoxDecoration(
+                color: c.elevated,
+                borderRadius: BorderRadius.circular(AppTokens.radiusMd),
+                border: Border.all(color: c.line),
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    children: [
+                      Icon(LucideIcons.smartphone, size: 16, color: c.accent),
+                      const SizedBox(width: 8),
+                      Text(
+                        'iOS Files App Folder',
+                        style: TextStyle(
+                          color: c.text,
+                          fontSize: 13.5,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 6),
+                  Text(
+                    'Copy or move music into "On My iPhone / iPad → Kikite" in the Apple Files app, then add Kikite\'s Documents folder below.',
+                    style: TextStyle(color: c.dim, fontSize: 12.5),
+                  ),
+                  const SizedBox(height: 10),
+                  FilledButton.tonalIcon(
+                    onPressed: _busyAction
+                        ? null
+                        : () => unawaited(_addIosDocumentsFolder()),
+                    icon: const Icon(LucideIcons.folderPlus, size: 15),
+                    label: const Text('Add Kikite Documents Folder'),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        SettingsEditorialList(
+          subheading: 'Music folders',
+          topPadding: 8,
+          children: [
+            if (index.folders.isEmpty)
+              Padding(
+                padding: EdgeInsets.symmetric(horizontal: hPad, vertical: 20),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      'No local folders configured',
+                      style: TextStyle(
+                        color: c.text,
+                        fontSize: 14,
+                        fontWeight: FontWeight.w500,
+                      ),
+                    ),
+                    const SizedBox(height: 4),
+                    Text(
+                      'Add one or more folders containing FLAC, MP3, Opus, M4A, or WAV files to browse and play them offline.',
+                      style: TextStyle(color: c.dim, fontSize: 12.5),
+                    ),
+                  ],
+                ),
+              )
+            else
+              for (final folder in index.folders)
+                _LocalFolderRow(
+                  folder: folder,
+                  scanning: scanProgress.scanning,
+                  onToggleEnabled: (v) =>
+                      unawaited(scanner.setFolderEnabled(folder.id, v)),
+                  onRescan: () => unawaited(scanner.scanFolder(folder)),
+                  onDelete: () => unawaited(_confirmRemoveFolder(folder)),
+                ),
+          ],
+        ),
+      ],
+    );
+  }
+}
+
+class _LocalFolderRow extends StatelessWidget {
+  const _LocalFolderRow({
+    required this.folder,
+    required this.scanning,
+    required this.onToggleEnabled,
+    required this.onRescan,
+    required this.onDelete,
+  });
+
+  final LocalFolder folder;
+  final bool scanning;
+  final ValueChanged<bool> onToggleEnabled;
+  final VoidCallback onRescan;
+  final VoidCallback onDelete;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.colors;
+    final hPad = SettingsLayoutScope.rowHorizontalPadding(context);
+
+    return Padding(
+      padding: EdgeInsets.symmetric(horizontal: hPad, vertical: 12),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.center,
+        children: [
+          Icon(
+            folder.enabled ? LucideIcons.folderOpen : LucideIcons.folder,
+            size: 18,
+            color: folder.enabled ? c.accent : c.faint,
+          ),
+          const SizedBox(width: 14),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  folder.name,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    color: folder.enabled ? c.text : c.dim,
+                    fontSize: 14,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+                const SizedBox(height: 2),
+                Text(
+                  folder.path,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(color: c.faint, fontSize: 12),
+                ),
+                const SizedBox(height: 3),
+                Text(
+                  '${folder.trackCount} ${folder.trackCount == 1 ? 'track' : 'tracks'} · ${_formatLastScanned(folder.lastScannedAt)}',
+                  style: TextStyle(color: c.dim, fontSize: 12),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(width: 8),
+          Switch(value: folder.enabled, onChanged: onToggleEnabled),
+          IconButton(
+            tooltip: 'Rescan folder',
+            visualDensity: VisualDensity.compact,
+            onPressed: scanning || !folder.enabled ? null : onRescan,
+            icon: Icon(
+              LucideIcons.refreshCw,
+              size: 16,
+              color: scanning || !folder.enabled ? c.faint : c.dim,
+            ),
+          ),
+          IconButton(
+            tooltip: 'Remove folder',
+            visualDensity: VisualDensity.compact,
+            onPressed: onDelete,
+            icon: Icon(LucideIcons.trash2, size: 16, color: c.err),
+          ),
+        ],
+      ),
+    );
+  }
+}

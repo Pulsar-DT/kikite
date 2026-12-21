@@ -4,7 +4,8 @@ import 'package:flutter/foundation.dart';
 enum AuthMode {
   apiKey('apiKey', 'API Token'),
   token('token', 'Username & Password'),
-  legacy('legacy', 'Legacy u/p');
+  legacy('legacy', 'Legacy u/p'),
+  local('local', 'Local Folders');
 
   const AuthMode(this.id, this.label);
   final String id;
@@ -31,6 +32,21 @@ bool _stringMapsEqual(Map<String, String> a, Map<String, String> b) {
 /// Configured server profile persisted in Drift.
 @immutable
 class ServerConfig {
+  static const String localServerId = 'local-library';
+  static const String localBaseUrl = 'local://library';
+
+  static ServerConfig localProfile({String name = 'Local Music'}) =>
+      ServerConfig(
+        id: localServerId,
+        name: name,
+        baseUrl: localBaseUrl,
+        authMode: AuthMode.local,
+        credential: '',
+        isActive: true,
+        serverType: 'local',
+        serverVersion: '1.0',
+      );
+
   const ServerConfig({
     required this.id,
     required this.name,
@@ -103,6 +119,9 @@ class ServerConfig {
     if (local == null || resolved == null || resolved.isEmpty) return false;
     return resolved == local;
   }
+
+  bool get isLocal =>
+      authMode == AuthMode.local || serverType.toLowerCase() == 'local';
 
   bool get isOnzoku =>
       onzokuVersion.isNotEmpty ||

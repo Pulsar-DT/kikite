@@ -35,6 +35,9 @@ import '../core/desktop/window_controls.dart';
 import '../core/downloads/download_folder_service.dart';
 import '../core/downloads/download_manager.dart';
 import '../core/downloads/download_storage.dart';
+import '../core/local_library/local_library_client.dart';
+import '../core/local_library/local_library_index.dart';
+import '../core/local_library/local_library_scanner.dart';
 import '../core/logging/app_logger.dart';
 import '../core/mix/mix_engine.dart';
 import '../core/mobile/android_auto_service.dart';
@@ -54,6 +57,9 @@ import '../core/theme/tokens.dart';
 import '../core/updates/update_checker.dart' hide compareSemver;
 import '../core/web/web_settings.dart';
 
+export '../core/local_library/local_library_index.dart' show LocalLibraryIndex;
+export '../core/local_library/local_library_scanner.dart'
+    show LocalLibraryScanner, LocalScanProgress;
 export '../core/platform/tv_mode.dart' show TvModePreference;
 
 /// Core singletons initialized before runApp or overridden in widget tests.
@@ -2735,23 +2741,45 @@ class ServersNotifier extends Notifier<ServersState> {
       activeServer: active,
       clearActive: active == null,
       loaded: true,
-      reachable: switched ? true : null,
-      clearAuthError: switched || active == null,
+      reachable: (switched || (active?.isLocal ?? false)) ? true : null,
+      clearAuthError: switched || active == null || active.isLocal,
+      clearScan: active?.isLocal == true,
     );
-    unawaited(
-      AndroidMediaProviderBridge.setAllowedOrigins([
-        for (final s in list) ...[
-          s.baseUrl,
-          if (s.normalizedLocalUrl != null) s.normalizedLocalUrl!,
-        ],
-      ]),
-    );
-    _startReachabilityMonitor();
+    if (active == null || !active.isLocal) {
+      unawaited(
+        AndroidMediaProviderBridge.setAllowedOrigins([
+          for (final s in list)
+            if (!s.isLocal) ...[
+              s.baseUrl,
+              if (s.normalizedLocalUrl != null) s.normalizedLocalUrl!,
+            ],
+        ]),
+      );
+    }
+    if (active?.isLocal == true) {
+      _pingTimer?.cancel();
+      _pingTimer = null;
+    } else {
+      _startReachabilityMonitor();
+    }
     if (switched) {
       await ref.read(playbackControllerProvider).onServerSwitched();
       if (!ref.mounted) return;
     }
     if (active != null) {
+      if (active.isLocal) {
+        if (!kIsWeb) {
+          unawaited(_scanLocalFoldersIfAny());
+        }
+        if (!switched) {
+          unawaited(
+            ref
+                .read(playbackControllerProvider)
+                .restoreLocalQueueOnLaunch(force: false),
+          );
+        }
+        return;
+      }
       unawaited(refreshActiveStatus(fullProbe: true));
       unawaited(() async {
         final ctrl = ref.read(playbackControllerProvider);
@@ -2784,11 +2812,104 @@ class ServersNotifier extends Notifier<ServersState> {
     }
   }
 
+  Future<void> _scanLocalFoldersIfAny() async {
+    if (kIsWeb || !ref.mounted) return;
+    try {
+      final folders = await ref
+          .read(appDatabaseProvider)
+          .loadLocalFolders(enabledOnly: true);
+      if (!ref.mounted || folders.isEmpty) return;
+      await ref.read(localLibraryScannerProvider).scanAll();
+    } catch (e) {
+      if (ref.mounted) {
+        ref
+            .read(appLoggerProvider)
+            .warn('[local-scan] Background scan failed: $e');
+      }
+    }
+  }
+
+  /// Enables (or switches to) the local folder library profile without any
+  /// network calls, and triggers a quiet background scan if folders exist.
+  Future<ServerConfig> enableLocalLibraryMode({
+    String name = 'Local Music',
+  }) async {
+    final db = ref.read(appDatabaseProvider);
+    var existing = state.servers.where((s) => s.isLocal).firstOrNull;
+    if (existing == null && !state.loaded) {
+      final persisted = await db.loadServers();
+      if (!ref.mounted) return ServerConfig.localProfile(name: name);
+      existing = persisted.where((s) => s.isLocal).firstOrNull;
+    }
+    if (existing != null) {
+      if (state.activeServer?.id != existing.id) {
+        await switchServer(existing.id);
+      } else if (!state.reachable || state.authError != null) {
+        state = state.copyWith(reachable: true, clearAuthError: true);
+      }
+      if (ref.mounted && !kIsWeb) {
+        unawaited(_scanLocalFoldersIfAny());
+      }
+      return state.activeServer ?? existing;
+    }
+
+    final prevId = state.activeServer?.id;
+    final profile = ServerConfig.localProfile(name: name);
+    await db.upsertServer(profile);
+    await db.setActiveServer(profile.id);
+    if (!ref.mounted) return profile;
+
+    final list = await db.loadServers();
+    if (!ref.mounted) return profile;
+    final activeLocal =
+        list.where((s) => s.id == profile.id).firstOrNull ?? profile;
+    final switched =
+        _lastActiveServerId != null && _lastActiveServerId != activeLocal.id;
+    _lastActiveServerId = activeLocal.id;
+
+    if (prevId != null && prevId != activeLocal.id) {
+      ref.read(serverCacheProvider).invalidateServer(prevId);
+    }
+    ref.read(serverCacheProvider).invalidateServer(activeLocal.id);
+    ref.read(lyricsSelectionProvider.notifier).clear();
+    ref.read(lyricsTimingOffsetProvider.notifier).clearActive();
+
+    state = state.copyWith(
+      servers: list,
+      activeServer: activeLocal,
+      loaded: true,
+      reachable: true,
+      clearAuthError: true,
+      clearScan: true,
+    );
+    _pingTimer?.cancel();
+    _pingTimer = null;
+
+    if (switched) {
+      await ref.read(playbackControllerProvider).onServerSwitched();
+      if (!ref.mounted) return activeLocal;
+    }
+    ref
+        .read(appLoggerProvider)
+        .info('[servers] Enabled Local Folders mode ("${activeLocal.name}")');
+    if (!kIsWeb) {
+      unawaited(_scanLocalFoldersIfAny());
+    }
+    return activeLocal;
+  }
+
   void _startReachabilityMonitor() {
     _pingTimer?.cancel();
+    if (state.activeServer?.isLocal == true) {
+      _pingTimer = null;
+      return;
+    }
     _pingTimer = Timer.periodic(
       const Duration(seconds: 30),
-      (_) => unawaited(refreshActiveStatus(fullProbe: false)),
+      (_) {
+        if (state.activeServer?.isLocal == true) return;
+        unawaited(refreshActiveStatus(fullProbe: false));
+      },
     );
   }
 
@@ -2873,6 +2994,12 @@ class ServersNotifier extends Notifier<ServersState> {
   Future<void> _doRefreshActiveStatus({required bool fullProbe}) async {
     var srv = state.activeServer;
     if (srv == null) return;
+    if (srv.isLocal) {
+      if (!state.reachable || state.authError != null) {
+        state = state.copyWith(reachable: true, clearAuthError: true);
+      }
+      return;
+    }
     if (srv.normalizedLocalUrl != null) {
       final resolver = ref.read(serverUrlResolverProvider);
       final resolvedSrv = await resolver.resolveServer(
@@ -3013,6 +3140,39 @@ class ServersNotifier extends Notifier<ServersState> {
   }) async {
     final prevServer = state.activeServer;
     final prevId = prevServer?.id;
+    if (draft.isLocal) {
+      final verified = draft.copyWith(
+        isActive: true,
+        serverType: 'local',
+        serverVersion:
+            draft.serverVersion.isNotEmpty ? draft.serverVersion : '1.0',
+        clearLocalUrl: true,
+        clearResolvedBaseUrl: true,
+      );
+      final db = ref.read(appDatabaseProvider);
+      await db.upsertServer(verified);
+      await db.setActiveServer(verified.id);
+      await db.clearUiCacheForServer(verified.id);
+      if (!ref.mounted) return verified;
+      if (prevId != null && prevId != verified.id) {
+        ref.read(serverCacheProvider).invalidateServer(prevId);
+      }
+      clearSessionTokenCache(verified.id);
+      ref.read(serverCacheProvider).invalidateServer(verified.id);
+      ref.read(lyricsSelectionProvider.notifier).clear();
+      ref.read(lyricsTimingOffsetProvider.notifier).clearActive();
+      ref
+          .read(appLoggerProvider)
+          .info('[servers] Connected to local library "${verified.name}"');
+      if (reload) {
+        await load(force: true);
+        if (!ref.mounted) return verified;
+      }
+      if (!state.reachable || state.authError != null) {
+        state = state.copyWith(reachable: true, clearAuthError: true);
+      }
+      return verified;
+    }
     final rawLocal = draft.normalizedLocalUrl;
     final normalizedLocal =
         rawLocal != null ? normalizeServerUrl(rawLocal) : null;
@@ -3107,7 +3267,7 @@ class ServersNotifier extends Notifier<ServersState> {
     logger.info('[servers] Switching active server to "$targetName" ($serverId)');
     await db.setActiveServer(serverId);
     if (!ref.mounted) return;
-    if (target != null) {
+    if (target != null && !target.isLocal) {
       final probeClient = SubsonicClient(target, logger: logger);
       try {
         final probe = await probeClient
@@ -3207,22 +3367,134 @@ final _apiActivityCallbacksProvider = Provider<List<void Function()>>(
   (_) => <void Function()>[],
 );
 
+class LocalLibraryScanProgressNotifier extends Notifier<LocalScanProgress> {
+  @override
+  LocalScanProgress build() => const LocalScanProgress();
+
+  void update(LocalScanProgress p) => state = p;
+}
+
+final localLibraryScanProgressProvider =
+    NotifierProvider<LocalLibraryScanProgressNotifier, LocalScanProgress>(
+      LocalLibraryScanProgressNotifier.new,
+    );
+
+class LocalLibraryIndexNotifier extends Notifier<LocalLibraryIndex> {
+  StreamSubscription<List<LocalTrack>>? _tracksSub;
+  StreamSubscription<List<LocalFolder>>? _foldersSub;
+  List<LocalTrack> _latestTracks = const <LocalTrack>[];
+  List<LocalFolder> _latestFolders = const <LocalFolder>[];
+
+  @override
+  LocalLibraryIndex build() {
+    final db = ref.watch(appDatabaseProvider);
+    _tracksSub?.cancel();
+    _foldersSub?.cancel();
+    _latestTracks = const <LocalTrack>[];
+    _latestFolders = const <LocalFolder>[];
+
+    _tracksSub = db.watchLocalTracks().listen(
+      (tracks) {
+        if (!ref.mounted) return;
+        _latestTracks = tracks;
+        state = LocalLibraryIndex.fromRows(_latestTracks, _latestFolders);
+      },
+      onError: (_) {},
+    );
+    _foldersSub = db.watchLocalFolders().listen(
+      (folders) {
+        if (!ref.mounted) return;
+        _latestFolders = folders;
+        state = LocalLibraryIndex.fromRows(_latestTracks, _latestFolders);
+      },
+      onError: (_) {},
+    );
+
+    ref.onDispose(() {
+      unawaited(_tracksSub?.cancel());
+      unawaited(_foldersSub?.cancel());
+      _tracksSub = null;
+      _foldersSub = null;
+    });
+
+    return const LocalLibraryIndex.empty();
+  }
+
+  Future<void> reload() async {
+    if (!ref.mounted) return;
+    final db = ref.read(appDatabaseProvider);
+    try {
+      final results = await Future.wait<Object>([
+        db.loadLocalTracks(includeDisabledFolders: true),
+        db.loadLocalFolders(),
+      ]);
+      if (!ref.mounted) return;
+      _latestTracks = results[0] as List<LocalTrack>;
+      _latestFolders = results[1] as List<LocalFolder>;
+      state = LocalLibraryIndex.fromRows(_latestTracks, _latestFolders);
+    } catch (_) {
+      // Ignore transient errors during database teardown.
+    }
+  }
+}
+
+final localLibraryIndexProvider =
+    NotifierProvider<LocalLibraryIndexNotifier, LocalLibraryIndex>(
+      LocalLibraryIndexNotifier.new,
+    );
+
+final localLibraryScannerProvider = Provider<LocalLibraryScanner>((ref) {
+  final db = ref.watch(appDatabaseProvider);
+  final logger = ref.read(appLoggerProvider);
+  return LocalLibraryScanner(
+    db,
+    logger: logger,
+    onProgress: (p) {
+      if (!ref.mounted) return;
+      ref.read(localLibraryScanProgressProvider.notifier).update(p);
+    },
+    onLibraryChanged: () {
+      if (!ref.mounted) return;
+      unawaited(ref.read(localLibraryIndexProvider.notifier).reload());
+      ref.read(serverCacheProvider).invalidateServer(ServerConfig.localServerId);
+      if (ref.read(activeServerProvider)?.isLocal ?? false) {
+        ref.invalidate(homeFeedProvider);
+        ref.invalidate(libraryOverviewProvider);
+        ref.invalidate(playlistsProvider);
+        ref.invalidate(starredProvider);
+      }
+    },
+  );
+});
+
 final Provider<SubsonicClient?> subsonicClientProvider =
     Provider<SubsonicClient?>((ref) {
   final srv = ref.watch(activeServerProvider);
   if (srv == null) return null;
-  final extFormPost = ref.watch(settingsProvider.select((s) => s.extFormPost));
   final apiActivityCallbacks = ref.read(_apiActivityCallbacksProvider);
+  void notifyApiSuccess() {
+    if (!ref.mounted) return;
+    for (final cb in List<void Function()>.of(apiActivityCallbacks)) {
+      cb();
+    }
+  }
+  if (srv.isLocal) {
+    final client = LocalLibraryClient(
+      server: srv,
+      db: ref.read(appDatabaseProvider),
+      scanner: ref.read(localLibraryScannerProvider),
+      logger: ref.read(appLoggerProvider),
+      onApiSuccess: notifyApiSuccess,
+    );
+    ref.onDispose(client.close);
+    return client;
+  }
+  final extFormPost = ref.watch(settingsProvider.select((s) => s.extFormPost));
   final client = SubsonicClient(
     srv,
     preferFormPost: extFormPost && srv.supportsExtension('formPost'),
     logger: ref.read(appLoggerProvider),
-    onApiSuccess: () {
-      if (!ref.mounted) return;
-      for (final cb in List<void Function()>.of(apiActivityCallbacks)) {
-        cb();
-      }
-    },
+    onApiSuccess: notifyApiSuccess,
   );
   ref.onDispose(client.close);
   return client;
@@ -4093,14 +4365,19 @@ NetworkCondition classifyConnectivityResults(List<ConnectivityResult> results) {
 }
 
 /// True when manual Offline Mode is enabled OR the OS reports no active
-/// network interface (`ConnectivityResult.none`).
-final isDeviceOfflineProvider = Provider<bool>(
-  (ref) => ref.watch(
+/// network interface (`ConnectivityResult.none`), except when the active
+/// profile is Local Folders mode (which is always available offline).
+final isDeviceOfflineProvider = Provider<bool>((ref) {
+  final isLocal = ref.watch(
+    activeServerProvider.select((s) => s?.isLocal ?? false),
+  );
+  if (isLocal) return false;
+  return ref.watch(
     settingsProvider.select(
       (s) => s.offlineMode || s.networkCondition == NetworkCondition.offline,
     ),
-  ),
-);
+  );
+});
 
 /// Platform audio engine provider; overridden with `FakePlayerService` in tests.
 final playerServiceProvider = Provider<PlayerService>((ref) {
@@ -4623,13 +4900,29 @@ final Provider<PlaybackController> playbackControllerProvider =
     getTranscodeOffsetEnabled: () =>
         ref.read(settingsProvider).extTranscodeOffset,
     getLocalAudioPath: (trackId) =>
-        ref.read(downloadManagerProvider).state.localAudioPath(trackId),
+        ref.read(downloadManagerProvider).state.localAudioPath(trackId) ??
+        ref.read(localLibraryIndexProvider).localAudioPath(trackId),
     getLocalTrackMetadata: (trackId) =>
-        ref.read(downloadManagerProvider).state.localTrackMetadata(trackId),
-    getLocalCoverPath: (track) =>
-        ref.read(downloadManagerProvider).state.localCoverPathFor(
-          track.coverArt.isNotEmpty ? track.coverArt : track.id,
-        ),
+        ref.read(downloadManagerProvider).state.localTrackMetadata(trackId) ??
+        ref.read(localLibraryIndexProvider).localTrackMetadata(trackId),
+    getLocalCoverPath: (track) {
+      final dl = ref.read(downloadManagerProvider).state;
+      final localIdx = ref.read(localLibraryIndexProvider);
+      if (track.coverArt.isNotEmpty) {
+        final byCover =
+            dl.localCoverPathFor(track.coverArt) ??
+            localIdx.localCoverPathFor(track.coverArt);
+        if (byCover != null) return byCover;
+      }
+      if (track.albumId.isNotEmpty) {
+        final byAlbum =
+            dl.localCoverPathFor('al-${track.albumId}') ??
+            localIdx.localCoverPathFor('al-${track.albumId}');
+        if (byAlbum != null) return byAlbum;
+      }
+      return dl.localCoverPathFor(track.id) ??
+          localIdx.localCoverPathFor(track.id);
+    },
     prefetchCoverArt: (uri, sizeBucket) async {
       if (kIsWeb) {
         _precacheNetworkCoverInImageCache(uri);
@@ -4970,6 +5263,24 @@ final trackLyricsProvider =
     }
   }
   if (srv == null) return offlineLyrics;
+
+  if (srv.isLocal) {
+    final cache = ref.read(serverCacheProvider);
+    final key = lyricsCacheKey(trackId, structured: true, enhanced: true);
+    final cached = cache.get<List<StructuredLyrics>>(srv.id, key);
+    if (cached != null) return cached;
+    final client = ref.watch(subsonicClientProvider);
+    if (client == null) return const [];
+    try {
+      final res = await client.getLyricsBySongId(trackId, enhanced: true);
+      if (!ref.mounted) return res;
+      cache.set(srv.id, key, res);
+      return res;
+    } catch (e) {
+      logger.warn('[lyrics] Local fetch error track=$trackId: $e');
+      return const [];
+    }
+  }
 
   final wantStructured = lyricsFlags.$1;
   final wantEnhanced = lyricsFlags.$2;
@@ -5565,7 +5876,7 @@ final selectedMusicFolderIdProvider =
 final uploadSupportedProvider = FutureProvider<bool>((ref) async {
   final srv = ref.watch(activeServerProvider);
   final client = ref.watch(subsonicClientProvider);
-  if (srv == null || client == null) return false;
+  if (srv == null || srv.isLocal || client == null) return false;
   final cache = ref.read(serverCacheProvider);
   final cached = cache.get<bool>(srv.id, 'supportsUpload');
   if (cached != null) return cached;
@@ -5687,9 +5998,15 @@ Future<AmbiencePalette?> _extractTrackAmbience(Ref ref, Track track) async {
       ? track.coverArt
       : (track.albumId.isNotEmpty ? 'al-${track.albumId}' : '');
   final localLookupKey = coverId.isNotEmpty ? coverId : track.id;
-  final localPath = ref.watch(
+  final dlLocalPath = ref.watch(
     downloadsProvider.select((d) => d.localCoverPathFor(localLookupKey)),
   );
+  final libLocalPath = ref.watch(
+    localLibraryIndexProvider.select(
+      (idx) => idx.localCoverPathFor(localLookupKey),
+    ),
+  );
+  final localPath = dlLocalPath ?? libLocalPath;
   final extractor = ref.read(ambienceExtractorProvider);
   if (!kIsWeb && localPath != null && localPath.isNotEmpty) {
     final localKey = 'file::$localPath';
@@ -5788,9 +6105,15 @@ Future<ImageProvider<Object>?> _resolveTrackCoverImageProvider(
       ? track.coverArt
       : (track.albumId.isNotEmpty ? 'al-${track.albumId}' : '');
   final localLookupKey = coverId.isNotEmpty ? coverId : track.id;
-  final localPath = ref.watch(
+  final dlLocalPath = ref.watch(
     downloadsProvider.select((d) => d.localCoverPathFor(localLookupKey)),
   );
+  final libLocalPath = ref.watch(
+    localLibraryIndexProvider.select(
+      (idx) => idx.localCoverPathFor(localLookupKey),
+    ),
+  );
+  final localPath = dlLocalPath ?? libLocalPath;
   if (!kIsWeb && localPath != null && localPath.isNotEmpty) {
     final localProvider = DownloadStorage.localImageProvider(localPath);
     if (localProvider != null) return localProvider;
@@ -5919,13 +6242,16 @@ final desktopCoordinatorProvider = Provider<DesktopIntegrationCoordinator>((ref)
     getSubsonicClient: () => ref.read(subsonicClientProvider),
     getLocalCoverPath: (track) {
       final dl = ref.read(downloadManagerProvider).state;
-      return dl.localCoverPathFor(
-            track.coverArt.isNotEmpty ? track.coverArt : track.id,
-          ) ??
+      final localIdx = ref.read(localLibraryIndexProvider);
+      final primaryKey = track.coverArt.isNotEmpty ? track.coverArt : track.id;
+      return dl.localCoverPathFor(primaryKey) ??
+          localIdx.localCoverPathFor(primaryKey) ??
           (track.albumId.isNotEmpty
-              ? dl.localCoverPathFor('al-${track.albumId}')
+              ? (dl.localCoverPathFor('al-${track.albumId}') ??
+                    localIdx.localCoverPathFor('al-${track.albumId}'))
               : null) ??
-          dl.localCoverPathFor(track.id);
+          dl.localCoverPathFor(track.id) ??
+          localIdx.localCoverPathFor(track.id);
     },
     getTrackLyrics: (trackId) => ref.read(trackLyricsProvider(trackId).future),
     onVolumeSaved: (vol) => ref.read(settingsProvider.notifier).setVolume(vol),

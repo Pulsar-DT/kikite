@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:math' as math;
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/scheduler.dart';
@@ -45,7 +46,7 @@ class _LyricsOptionsDialogState extends ConsumerState<_LyricsOptionsDialog> {
   Future<void> _refetch() async {
     final client = ref.read(subsonicClientProvider);
     final srv = ref.read(activeServerProvider);
-    if (client == null || srv == null || _refetching) return;
+    if (client == null || srv == null || !srv.isOnzoku || _refetching) return;
     final cache = ref.read(serverCacheProvider);
     final dm = ref.read(downloadManagerProvider);
     setState(() {
@@ -87,6 +88,8 @@ class _LyricsOptionsDialogState extends ConsumerState<_LyricsOptionsDialog> {
     final sel = ref.watch(lyricsSelectionProvider);
     final srv = ref.watch(activeServerProvider);
     final isOnzoku = srv?.isOnzoku ?? false;
+    final isLocalEditable = (srv?.isLocal ?? false) && !kIsWeb;
+    final canEditLyrics = isOnzoku || isLocalEditable;
     final entries =
         ref.watch(trackLyricsProvider(widget.trackId)).asData?.value ??
         const [];
@@ -260,14 +263,14 @@ class _LyricsOptionsDialogState extends ConsumerState<_LyricsOptionsDialog> {
             Divider(height: 1, color: c.line),
             const SizedBox(height: AppTokens.spaceMd),
             FilledButton.tonalIcon(
-              onPressed: isOnzoku ? _openEditor : null,
+              onPressed: canEditLyrics ? _openEditor : null,
               icon: const Icon(LucideIcons.slidersHorizontal, size: 15),
               label: const Text('Open Synced Lyrics Editor'),
             ),
-            if (!isOnzoku) ...[
+            if (!canEditLyrics) ...[
               const SizedBox(height: 6),
               Text(
-                'Synced Lyrics Editor requires an Onzoku server.',
+                'Synced Lyrics Editor requires an Onzoku server or Local Folders mode.',
                 style: TextStyle(fontSize: 11.5, color: c.dim),
               ),
             ],
@@ -1402,18 +1405,20 @@ class _LyricsViewState extends ConsumerState<LyricsView>
       },
       data: (entries) {
         final activeSrv = ref.watch(activeServerProvider);
-        final canManageOnzokuLyrics =
+        final isOnzoku = activeSrv?.isOnzoku == true;
+        final isLocalEditable = activeSrv?.isLocal == true && !kIsWeb;
+        final canEditLyrics =
             !widget.readOnly &&
-            activeSrv?.isOnzoku == true &&
+            (isOnzoku || isLocalEditable) &&
             !track.id.startsWith('fed:');
         final canRefetchOnzokuLyrics =
             !widget.readOnly &&
-            activeSrv?.isOnzoku == true &&
+            isOnzoku &&
             !track.id.startsWith('fed:');
         final onRefetch = canRefetchOnzokuLyrics && !_refetchingLyrics
             ? () => unawaited(_onTapInlineRefetch(track.id))
             : null;
-        final onEdit = canManageOnzokuLyrics
+        final onEdit = canEditLyrics
             ? () {
                 final router = GoRouter.maybeOf(context);
                 if (router != null) {
@@ -1781,7 +1786,7 @@ class _LyricsViewState extends ConsumerState<LyricsView>
                       ),
                     ),
                   ),
-                if (sourceLabel.isNotEmpty || canManageOnzokuLyrics)
+                if (sourceLabel.isNotEmpty || canEditLyrics)
                   Padding(
                     padding: const EdgeInsets.only(top: 28, bottom: 16),
                     child: Wrap(
@@ -1804,7 +1809,7 @@ class _LyricsViewState extends ConsumerState<LyricsView>
                               color: c.text.withValues(alpha: 0.34),
                             ),
                           ),
-                        if (canManageOnzokuLyrics) ...[
+                        if (canEditLyrics) ...[
                           if (canRefetchOnzokuLyrics)
                             InkWell(
                               borderRadius: BorderRadius.circular(999),
@@ -2216,6 +2221,7 @@ String _prettyLyricsSource(String raw) {
   if (s == 'netease') return 'NetEase';
   if (s == 'qq') return 'QQ Music';
   if (s == 'sidecar' ||
+      s.startsWith('sidecar-') ||
       s == 'stored:sidecar' ||
       s.startsWith('stored:sidecar:')) {
     return 'Local lyrics file';

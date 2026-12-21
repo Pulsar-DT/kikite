@@ -219,3 +219,50 @@ Future<void> deleteTempFile(String path) async {
     }
   } catch (_) {}
 }
+
+Future<List<SafFileEntry>> listFilesInTree(String treeUri) async {
+  if (treeUri.isEmpty || !Platform.isAndroid) return const [];
+  try {
+    final rawList = await DownloadFolderService.channel
+        .invokeListMethod<Object?>(
+          'listFilesInTree',
+          <String, Object?>{'treeUri': treeUri},
+        );
+    if (rawList == null || rawList.isEmpty) return const [];
+    final entries = <SafFileEntry>[];
+    for (final item in rawList) {
+      if (item is! Map) continue;
+      final uri = (item['uri'] as String?)?.trim() ?? '';
+      final name = (item['name'] as String?)?.trim() ?? '';
+      if (uri.isEmpty || name.isEmpty) continue;
+      final relativePath = (item['relativePath'] as String?)?.trim() ?? name;
+      final rawSize = item['size'];
+      final size = rawSize is int
+          ? rawSize
+          : (rawSize is num ? rawSize.toInt() : 0);
+      final rawModified = item['lastModified'];
+      final lastModified = rawModified is int
+          ? rawModified
+          : (rawModified is num ? rawModified.toInt() : 0);
+      final mimeType = (item['mimeType'] as String?)?.trim() ?? '';
+      entries.add(
+        SafFileEntry(
+          uri: uri,
+          name: name,
+          relativePath: relativePath.isEmpty ? name : relativePath,
+          size: size,
+          lastModified: lastModified,
+          mimeType: mimeType,
+        ),
+      );
+    }
+    return entries;
+  } on MissingPluginException {
+    return const [];
+  } on PlatformException catch (e) {
+    _logFolderDebug(
+      'listFilesInTree failed for $treeUri: ${e.code} ${e.message}',
+    );
+    return const [];
+  }
+}

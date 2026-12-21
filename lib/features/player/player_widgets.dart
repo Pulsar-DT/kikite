@@ -57,8 +57,15 @@ class QualityChip extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final c = context.colors;
-    final label = ref.watch(playbackProvider.select((s) => s.qualityChipLabel));
-    final isHiResOrOffline = label == 'MAX' || label == 'DOWNLOADED';
+    final rawLabel = ref.watch(
+      playbackProvider.select((s) => s.qualityChipLabel),
+    );
+    final isLocal = ref.watch(
+      activeServerProvider.select((s) => s?.isLocal ?? false),
+    );
+    final label = (isLocal && rawLabel == 'DOWNLOADED') ? 'LOCAL' : rawLabel;
+    final isHiResOrOffline =
+        label == 'MAX' || label == 'DOWNLOADED' || label == 'LOCAL';
     final chipAccent = accentColor ?? c.accent;
     final tintWithAccent = isHiResOrOffline || accentColor != null;
 
@@ -71,7 +78,7 @@ class QualityChip extends ConsumerWidget {
       borderRadius: BorderRadius.circular(999),
       child: InkWell(
         borderRadius: BorderRadius.circular(999),
-        onTap: () => showQualityPicker(context, ref),
+        onTap: isLocal ? null : () => showQualityPicker(context, ref),
         child: Container(
           padding: EdgeInsets.symmetric(
             horizontal: dense ? 7 : 9,

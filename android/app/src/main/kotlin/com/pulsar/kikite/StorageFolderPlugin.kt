@@ -121,6 +121,23 @@ class StorageFolderPlugin(
                     mainHandler.post { result.success(path) }
                 }
             }
+            "listFilesInTree" -> {
+                val treeUri = call.argument<String>("treeUri")
+                if (treeUri.isNullOrBlank()) {
+                    result.success(emptyList<Map<String, Any?>>())
+                    return
+                }
+                ioExecutor.execute {
+                    try {
+                        val files = listFilesInTree(treeUri)
+                        mainHandler.post { result.success(files) }
+                    } catch (e: Exception) {
+                        mainHandler.post {
+                            result.error("LIST_FAILED", e.message ?: e.toString(), null)
+                        }
+                    }
+                }
+            }
             else -> result.notImplemented()
         }
     }
@@ -439,6 +456,67 @@ class StorageFolderPlugin(
             outFile.absolutePath
         } catch (_: Exception) {
             null
+        }
+    }
+
+    private fun listFilesInTree(treeUriStr: String): List<Map<String, Any?>> {
+        val resolver = activity.contentResolver
+        val treeUri = Uri.parse(treeUriStr)
+        val rootDocId = DocumentsContract.getTreeDocumentId(treeUri) ?: return emptyList()
+        val out = mutableListOf<Map<String, Any?>>()
+        val visitedDirs = mutableSetOf<String>(rootDocId)
+        collectFilesInTree(resolver, treeUri, rootDocId, "", out, visitedDirs)
+        return out
+    }
+
+    private fun collectFilesInTree(
+        resolver: ContentResolver,
+        treeUri: Uri,
+        parentDocId: String,
+        prefix: String,
+        out: MutableList<Map<String, Any?>>,
+        visitedDirs: MutableSet<String>,
+    ) {
+        val childrenUri = DocumentsContract.buildChildDocumentsUriUsingTree(treeUri, parentDocId)
+        val projection = arrayOf(
+            DocumentsContract.Document.COLUMN_DOCUMENT_ID,
+            DocumentsContract.Document.COLUMN_DISPLAY_NAME,
+            DocumentsContract.Document.COLUMN_MIME_TYPE,
+            DocumentsContract.Document.COLUMN_SIZE,
+            DocumentsContract.Document.COLUMN_LAST_MODIFIED,
+        )
+        try {
+            resolver.query(childrenUri, projection, null, null, null)?.use { cursor ->
+                while (cursor.moveToNext()) {
+                    val id = cursor.getString(0) ?: continue
+                    val name = cursor.getString(1)?.trim() ?: continue
+                    if (name.isEmpty()) continue
+                    val mime = cursor.getString(2) ?: ""
+                    val size = if (cursor.isNull(3)) 0L else cursor.getLong(3)
+                    val lastModified = if (cursor.isNull(4)) 0L else cursor.getLong(4)
+                    val relativePath = if (prefix.isEmpty()) name else "$prefix/$name"
+                    if (mime == DocumentsContract.Document.MIME_TYPE_DIR) {
+                        if (name.startsWith(".")) continue
+                        if (visitedDirs.add(id)) {
+                            collectFilesInTree(resolver, treeUri, id, relativePath, out, visitedDirs)
+                        }
+                    } else {
+                        val docUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, id)
+                        out.add(
+                            mapOf(
+                                "uri" to docUri.toString(),
+                                "name" to name,
+                                "relativePath" to relativePath,
+                                "size" to size,
+                                "lastModified" to lastModified,
+                                "mimeType" to mime,
+                            ),
+                        )
+                    }
+                }
+            }
+        } catch (_: Exception) {
+            // Skip unreadable subdirectories without failing the entire tree walk.
         }
     }
 }

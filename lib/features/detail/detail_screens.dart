@@ -1,9 +1,16 @@
 import 'dart:async';
+import 'dart:convert';
 
+import 'package:file_selector/file_selector.dart';
+import 'package:flutter/foundation.dart'
+    show TargetPlatform, defaultTargetPlatform, kIsWeb;
+import 'package:flutter/services.dart' show Clipboard, ClipboardData, Uint8List;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:path_provider/path_provider.dart';
+import 'package:share_plus/share_plus.dart' show ShareParams, SharePlus;
 
 import '../../app/providers.dart';
 import '../../app/shell.dart';
@@ -11,6 +18,7 @@ import '../../core/api/onzoku_models.dart';
 import '../../core/api/subsonic_auth.dart';
 import '../../core/api/subsonic_models.dart';
 import '../../core/downloads/download_storage.dart';
+import '../../core/local_library/local_library_client.dart';
 import '../../core/mix/mix_engine.dart';
 import '../../core/theme/haptics.dart';
 import '../../core/theme/tokens.dart';
@@ -98,22 +106,29 @@ void syncDetailAmbience(
   BuildContext? context,
 }) {
   if (coverIdOrUrl.isEmpty) return;
-  final uri = buildCoverArtUri(srv, coverIdOrUrl, size: 128);
-  if (uri == null) return;
-  final url = uri.toString();
+  final localPath =
+      ref.read(downloadsProvider).localCoverPathFor(coverIdOrUrl) ??
+      ref.read(localLibraryIndexProvider).localCoverPathFor(coverIdOrUrl);
+  final dlProvider = localPath != null
+      ? DownloadStorage.localImageProvider(localPath)
+      : null;
+  final uri = dlProvider == null
+      ? buildCoverArtUri(srv, coverIdOrUrl, size: 128)
+      : null;
+  if (dlProvider == null && uri == null) return;
+  final url = uri?.toString();
   final key = '${cacheScope ?? srv?.id ?? 'public'}:$coverIdOrUrl';
   final token = ++_detailAmbienceRequestToken;
   final extractor = ref.read(ambienceExtractorProvider);
-  final diskCache = ref.read(coverDiskCacheProvider);
-  final localPath = ref.read(downloadsProvider).localCoverPathFor(coverIdOrUrl);
+  final diskCache = dlProvider == null
+      ? ref.read(coverDiskCacheProvider)
+      : null;
   unawaited(() async {
-    ImageProvider<Object>? provider = localPath != null
-        ? DownloadStorage.localImageProvider(localPath)
-        : null;
-    if (provider == null && diskCache.isSupported) {
+    ImageProvider<Object>? provider = dlProvider;
+    if (provider == null && diskCache != null && diskCache.isSupported) {
       final cachedPath =
-          diskCache.getCachedPathSync(url, 256) ??
-          await diskCache.getOrFetch(uri, 256);
+          diskCache.getCachedPathSync(url!, 256) ??
+          await diskCache.getOrFetch(uri!, 256);
       if (cachedPath != null) {
         provider = DownloadStorage.localImageProvider(cachedPath);
       }
@@ -121,7 +136,7 @@ void syncDetailAmbience(
     if (!isMounted() || token != _detailAmbienceRequestToken) return;
     final palette = await extractor.extract(
       key,
-      provider ?? NetworkImage(url),
+      provider ?? NetworkImage(url!),
       imageUrl: url,
     );
     if (!isMounted() || palette == null) return;
@@ -2221,10 +2236,98 @@ class _PlaylistDetailScreenState extends ConsumerState<PlaylistDetailScreen> {
     }
   }
 
+  Future<void> _exportLocalPlaylistM3u8(Playlist pl) async {
+    final client = ref.read(subsonicClientProvider);
+    if (client is! LocalLibraryClient) return;
+    try {
+      final m3uText = await client.exportPlaylistAsM3u8(pl.id);
+      if (!mounted) return;
+      final sanitized = pl.name
+          .trim()
+          .replaceAll(RegExp(r'[<>:"/\\|?*\x00-\x1F]+'), '_')
+          .replaceAll(RegExp(r'\s+'), ' ')
+          .trim();
+      final filename = '${sanitized.isEmpty ? 'playlist' : sanitized}.m3u8';
+      final bytes = Uint8List.fromList(utf8.encode(m3uText));
+      final isDesktop =
+          !kIsWeb &&
+          (defaultTargetPlatform == TargetPlatform.linux ||
+              defaultTargetPlatform == TargetPlatform.windows ||
+              defaultTargetPlatform == TargetPlatform.macOS);
+      final isMobile =
+          !kIsWeb &&
+          (defaultTargetPlatform == TargetPlatform.android ||
+              defaultTargetPlatform == TargetPlatform.iOS);
+
+      if (isDesktop) {
+        final loc = await getSaveLocation(
+          suggestedName: filename,
+          acceptedTypeGroups: const [
+            XTypeGroup(label: 'M3U8 Playlists', extensions: ['m3u8', 'm3u']),
+          ],
+        );
+        if (loc == null) return;
+        await XFile.fromData(
+          bytes,
+          name: filename,
+          mimeType: 'audio/x-mpegurl',
+        ).saveTo(loc.path);
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(content: Text('Exported "$filename" to ${loc.path}')),
+          );
+        }
+        return;
+      }
+
+      if (isMobile) {
+        final tempDir = await getTemporaryDirectory();
+        final savePath = '${tempDir.path}/$filename';
+        await XFile.fromData(
+          bytes,
+          name: filename,
+          mimeType: 'audio/x-mpegurl',
+        ).saveTo(savePath);
+        if (!mounted) return;
+        Rect? shareOrigin;
+        final box = context.findRenderObject() as RenderBox?;
+        if (box != null && box.hasSize) {
+          shareOrigin = box.localToGlobal(Offset.zero) & box.size;
+        }
+        await SharePlus.instance.share(
+          ShareParams(
+            files: [XFile(savePath, mimeType: 'audio/x-mpegurl')],
+            subject: pl.name,
+            sharePositionOrigin: shareOrigin,
+          ),
+        );
+        return;
+      }
+
+      await Clipboard.setData(ClipboardData(text: m3uText));
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              'Copied M3U8 export for "${pl.name}" to clipboard',
+            ),
+          ),
+        );
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Failed to export M3U8: $e')),
+        );
+      }
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final c = context.colors;
     final srv = ref.watch(activeServerProvider);
+    final client = ref.watch(subsonicClientProvider);
     final plAsync = ref.watch(playlistDetailProvider(widget.playlistId));
     final mediaSize = MediaQuery.sizeOf(context);
     final layout = AppLayoutClass.fromWidth(mediaSize.width);
@@ -2317,6 +2420,9 @@ class _PlaylistDetailScreenState extends ConsumerState<PlaylistDetailScreen> {
         final busy = _removing || _reordering;
         final isTouchLayout = !layout.isDesktopShell;
 
+        final isLocal = srv?.isLocal == true;
+        final canExportLocalM3u8 = isLocal && client is LocalLibraryClient;
+
         Widget buildActionPills({bool centered = false}) => ActionPills(
           centered: centered,
           onPlay: entries.isNotEmpty
@@ -2333,7 +2439,7 @@ class _PlaylistDetailScreenState extends ConsumerState<PlaylistDetailScreen> {
                     pickRandomStart: true,
                   )
               : null,
-          onDownload: onDownloadPlaylist,
+          onDownload: isLocal ? null : onDownloadPlaylist,
           isDownloaded: isPlaylistSaved,
           onRadio: entries.isNotEmpty
               ? () => unawaited(
@@ -2345,7 +2451,7 @@ class _PlaylistDetailScreenState extends ConsumerState<PlaylistDetailScreen> {
                       ),
                 )
               : null,
-          onShare: entries.isNotEmpty
+          onShare: (!isLocal && entries.isNotEmpty)
               ? () => showCreateShareDialog(
                     context,
                     ref,
@@ -2361,7 +2467,9 @@ class _PlaylistDetailScreenState extends ConsumerState<PlaylistDetailScreen> {
                 ),
           onExportM3U8: srv?.isOnzoku == true
               ? () => unawaited(exportPlaylistM3U8Action(context, ref, pl))
-              : null,
+              : (canExportLocalM3u8
+                    ? () => unawaited(_exportLocalPlaylistM3u8(pl))
+                    : null),
           onEdit: () => editPlaylistOrSmart(context, ref, pl),
           onRemoveDuplicates: (!isSmartPlaylist && entries.length >= 2)
               ? () => unawaited(

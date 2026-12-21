@@ -4113,7 +4113,7 @@ class PlaybackController {
       }
     }
 
-    if (client == null || _isOffline()) {
+    if (client == null || (_isOffline() && !client.server.isLocal)) {
       await enqueueIfSubmit();
       return;
     }
@@ -4753,6 +4753,7 @@ class PlaybackController {
             : Uri.file(standaloneLocalPath).toString(),
         quality: quality,
         localPath: standaloneLocalPath,
+        localCoverPath: _getLocalCoverPath?.call(item.track),
       );
     }
     final localPath = _getLocalAudioPath?.call(item.track.id);
@@ -5261,7 +5262,7 @@ class PlaybackController {
   Future<bool> loadServerQueueFromServer({bool force = false}) async {
     if (!force && !_state.queue.isEmpty) return false;
     final client = _getClient();
-    if (client == null) return false;
+    if (client == null || client.server.isLocal) return false;
     final epoch = _serverEpoch;
     final mutationSeq = _queueMutationSeq;
     try {
@@ -5403,7 +5404,7 @@ class PlaybackController {
       return false;
     }
     final client = _getClient();
-    if (client == null) return false;
+    if (client == null || client.server.isLocal) return false;
     _resumingServerQueueSync = true;
     final epoch = _serverEpoch;
     final mutationSeq = _queueMutationSeq;
@@ -5565,7 +5566,7 @@ class PlaybackController {
   }) async {
     await saveLocalQueueSnapshot();
     final client = _getClient();
-    if (client == null) return false;
+    if (client == null || client.server.isLocal) return false;
     final sessState = _sharedSession?.state;
     final sess = sessState?.session;
     final isNonSoloSharedSession =

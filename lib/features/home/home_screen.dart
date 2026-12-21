@@ -57,29 +57,35 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
       return;
     }
 
-    final uri = buildCoverArtUri(srv, coverId, size: 128);
-    if (uri == null) return;
-    final diskCache = ref.read(coverDiskCacheProvider);
-    final url = uri.toString();
+    final localPath =
+        ref.read(downloadsProvider).localCoverPathFor(coverId) ??
+        ref.read(localLibraryIndexProvider).localCoverPathFor(coverId);
+    final dlProvider = localPath != null
+        ? DownloadStorage.localImageProvider(localPath)
+        : null;
+    final uri = dlProvider == null
+        ? buildCoverArtUri(srv, coverId, size: 128)
+        : null;
+    if (dlProvider == null && uri == null) return;
+    final diskCache = dlProvider == null
+        ? ref.read(coverDiskCacheProvider)
+        : null;
+    final url = uri?.toString();
     unawaited(() async {
       ImageProvider<Object> provider;
-      final localPath = ref.read(downloadsProvider).localCoverPathFor(coverId);
-      final dlProvider = localPath != null
-          ? DownloadStorage.localImageProvider(localPath)
-          : null;
       if (dlProvider != null) {
         provider = dlProvider;
-      } else if (diskCache.isSupported) {
+      } else if (diskCache != null && diskCache.isSupported) {
         final cachedPath =
-            diskCache.getCachedPathSync(url, 256) ??
-            await diskCache.getOrFetch(uri, 256);
+            diskCache.getCachedPathSync(url!, 256) ??
+            await diskCache.getOrFetch(uri!, 256);
         provider =
             (cachedPath != null
                 ? DownloadStorage.localImageProvider(cachedPath)
                 : null) ??
             NetworkImage(url);
       } else {
-        provider = NetworkImage(url);
+        provider = NetworkImage(url!);
       }
       if (!mounted || _lastHeroCoverKey != key) return;
       final palette = await extractor.extract(key, provider, imageUrl: url);
@@ -323,9 +329,26 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                 Center(
                   child: Padding(
                     padding: const EdgeInsets.all(AppTokens.space2xl),
-                    child: Text(
-                      'No library items returned by server yet.',
-                      style: TextStyle(color: c.dim),
+                    child: Builder(
+                      builder: (context) {
+                        final isLocal = ref.watch(
+                          activeServerProvider.select((s) => s?.isLocal ?? false),
+                        );
+                        final scanning = ref.watch(
+                          localLibraryScanProgressProvider.select(
+                            (p) => p.scanning,
+                          ),
+                        );
+                        final msg = isLocal
+                            ? (scanning
+                                  ? 'Scanning local music folders…'
+                                  : 'No audio files found in your local folders yet.')
+                            : 'No library items returned by server yet.';
+                        return Text(
+                          msg,
+                          style: TextStyle(color: c.dim),
+                        );
+                      },
                     ),
                   ),
                 ),
@@ -512,21 +535,28 @@ class _HeroBannerState extends ConsumerState<_HeroBanner> {
       final ambienceKey = '${srv.id}:$coverId';
       if (extractor.cached(ambienceKey) == null &&
           _prefetchedAmbienceKeys.add(ambienceKey)) {
-        final uri = buildCoverArtUri(srv, coverId, size: 128);
-        if (uri != null) {
-          final url = uri.toString();
-          final localPath = ref
-              .read(downloadsProvider)
-              .localCoverPathFor(coverId);
-          final diskCache = ref.read(coverDiskCacheProvider);
+        final localPath =
+            ref.read(downloadsProvider).localCoverPathFor(coverId) ??
+            ref.read(localLibraryIndexProvider).localCoverPathFor(coverId);
+        final dlProvider = localPath != null
+            ? DownloadStorage.localImageProvider(localPath)
+            : null;
+        final uri = dlProvider == null
+            ? buildCoverArtUri(srv, coverId, size: 128)
+            : null;
+        if (dlProvider != null || uri != null) {
+          final url = uri?.toString();
+          final diskCache = dlProvider == null
+              ? ref.read(coverDiskCacheProvider)
+              : null;
           unawaited(() async {
-            ImageProvider<Object>? provider = localPath != null
-                ? DownloadStorage.localImageProvider(localPath)
-                : null;
-            if (provider == null && diskCache.isSupported) {
+            ImageProvider<Object>? provider = dlProvider;
+            if (provider == null &&
+                diskCache != null &&
+                diskCache.isSupported) {
               final cachedPath =
-                  diskCache.getCachedPathSync(url, 256) ??
-                  await diskCache.getOrFetch(uri, 256);
+                  diskCache.getCachedPathSync(url!, 256) ??
+                  await diskCache.getOrFetch(uri!, 256);
               if (cachedPath != null) {
                 provider = DownloadStorage.localImageProvider(cachedPath);
               }
@@ -534,7 +564,7 @@ class _HeroBannerState extends ConsumerState<_HeroBanner> {
             if (!mounted) return;
             await extractor.extract(
               ambienceKey,
-              provider ?? NetworkImage(url),
+              provider ?? NetworkImage(url!),
               imageUrl: url,
             );
           }());
@@ -549,7 +579,9 @@ class _HeroBannerState extends ConsumerState<_HeroBanner> {
     int bucketPx,
   ) async {
     if (!mounted) return;
-    final localPath = ref.read(downloadsProvider).localCoverPathFor(coverId);
+    final localPath =
+        ref.read(downloadsProvider).localCoverPathFor(coverId) ??
+        ref.read(localLibraryIndexProvider).localCoverPathFor(coverId);
     ImageProvider? provider = localPath != null
         ? DownloadStorage.localImageProvider(localPath)
         : null;

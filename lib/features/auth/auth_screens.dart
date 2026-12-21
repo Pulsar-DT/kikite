@@ -1,19 +1,92 @@
+import 'dart:async';
 import 'dart:math';
 
-import 'package:flutter/foundation.dart' show kIsWeb;
+import 'package:flutter/foundation.dart'
+    show TargetPlatform, defaultTargetPlatform, kIsWeb;
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
+import 'package:path_provider/path_provider.dart';
 
 import '../../app/providers.dart';
 import '../../core/api/server_http_client.dart';
 import '../../core/api/subsonic_client.dart';
 import '../../core/api/subsonic_models.dart';
+import '../../core/downloads/download_folder_service.dart';
 import '../../core/routing/deep_link.dart';
 import '../../core/theme/tokens.dart';
 import '../../core/theme/widgets.dart';
 import '../sessions/guest_join_dialog.dart';
+
+Future<void> _enterLocalMusicDirectly(
+  BuildContext context,
+  WidgetRef ref,
+) async {
+  await ref.read(serversProvider.notifier).enableLocalLibraryMode();
+  if (context.mounted) {
+    context.go('/');
+  }
+}
+
+Future<void> _enterLocalMusicWithPickedFolder(
+  BuildContext context,
+  WidgetRef ref,
+) async {
+  try {
+    final picked = await DownloadFolderService.pickFolder();
+    if (!context.mounted) return;
+    if (picked == null) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: const Text(
+            'No folder selected. You can add folders anytime in Settings.',
+          ),
+          action: SnackBarAction(
+            label: 'Open Local Mode',
+            onPressed: () => unawaited(_enterLocalMusicDirectly(context, ref)),
+          ),
+        ),
+      );
+      return;
+    }
+    final scanner = ref.read(localLibraryScannerProvider);
+    await scanner.addFolder(picked.uri, name: picked.label);
+    await ref.read(serversProvider.notifier).enableLocalLibraryMode();
+    unawaited(scanner.scanAll());
+    if (context.mounted) {
+      context.go('/');
+    }
+  } catch (e) {
+    if (context.mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Could not open folder picker: $e')),
+      );
+    }
+  }
+}
+
+Future<void> _enterLocalMusicWithIosDocuments(
+  BuildContext context,
+  WidgetRef ref,
+) async {
+  try {
+    final dir = await getApplicationDocumentsDirectory();
+    final scanner = ref.read(localLibraryScannerProvider);
+    await scanner.addFolder(dir.path, name: 'Kikite Documents');
+    await ref.read(serversProvider.notifier).enableLocalLibraryMode();
+    unawaited(scanner.scanAll());
+    if (context.mounted) {
+      context.go('/');
+    }
+  } catch (e) {
+    if (context.mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Could not access Documents folder: $e')),
+      );
+    }
+  }
+}
 
 /// Shows an explicit confirmation dialog before saving an incoming
 /// `kikite://add-server?...&apiKey=...` deep link. Never silently saves a
@@ -219,6 +292,17 @@ class ServerListScreen extends ConsumerWidget {
                     icon: const Icon(LucideIcons.plus, size: 18),
                     label: const Text('Add server'),
                   ),
+                  if (!kIsWeb && !serverLocked) ...[
+                    const SizedBox(height: AppTokens.spaceSm),
+                    OutlinedButton.icon(
+                      key: const Key('server-list-empty-local-folders-button'),
+                      onPressed: () => unawaited(
+                        _enterLocalMusicWithPickedFolder(context, ref),
+                      ),
+                      icon: const Icon(LucideIcons.folderOpen, size: 17),
+                      label: const Text('Use Local Music Folders'),
+                    ),
+                  ],
                   const Spacer(),
                 ] else ...[
                   Expanded(
@@ -242,11 +326,17 @@ class ServerListScreen extends ConsumerWidget {
                           child: ListTile(
                             leading: CircleAvatar(
                               backgroundColor: active ? c.accentDim : c.card,
-                              child: ServerBrandIcon(
-                                isOnzoku: s.isOnzoku,
-                                size: 18,
-                                color: active ? c.accent : c.dim,
-                              ),
+                              child: s.isLocal
+                                  ? Icon(
+                                      LucideIcons.folderOpen,
+                                      size: 18,
+                                      color: active ? c.accent : c.dim,
+                                    )
+                                  : ServerBrandIcon(
+                                      isOnzoku: s.isOnzoku,
+                                      size: 18,
+                                      color: active ? c.accent : c.dim,
+                                    ),
                             ),
                             title: Row(
                               children: [
@@ -256,7 +346,27 @@ class ServerListScreen extends ConsumerWidget {
                                     overflow: TextOverflow.ellipsis,
                                   ),
                                 ),
-                                if (s.isOnzoku) ...[
+                                if (s.isLocal) ...[
+                                  const SizedBox(width: 6),
+                                  Container(
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 6,
+                                      vertical: 2,
+                                    ),
+                                    decoration: BoxDecoration(
+                                      color: c.accentDim,
+                                      borderRadius: BorderRadius.circular(10),
+                                    ),
+                                    child: Text(
+                                      'Local',
+                                      style: TextStyle(
+                                        fontSize: 10,
+                                        fontWeight: FontWeight.w700,
+                                        color: c.accent,
+                                      ),
+                                    ),
+                                  ),
+                                ] else if (s.isOnzoku) ...[
                                   const SizedBox(width: 6),
                                   Container(
                                     padding: const EdgeInsets.symmetric(
@@ -280,7 +390,9 @@ class ServerListScreen extends ConsumerWidget {
                               ],
                             ),
                             subtitle: Text(
-                              '${s.baseUrl} · ${s.authMode.label}',
+                              s.isLocal
+                                  ? 'Local folders on this device'
+                                  : '${s.baseUrl} · ${s.authMode.label}',
                               maxLines: 1,
                               overflow: TextOverflow.ellipsis,
                               style: TextStyle(color: c.dim, fontSize: 12),
@@ -295,24 +407,44 @@ class ServerListScreen extends ConsumerWidget {
                                     color: c.accent,
                                   ),
                                 if (!serverLocked) ...[
-                                  IconButton(
-                                    tooltip: 'Edit server',
-                                    visualDensity: VisualDensity.compact,
-                                    padding: EdgeInsets.zero,
-                                    constraints: const BoxConstraints.tightFor(
-                                      width: 34,
-                                      height: 34,
+                                  if (s.isLocal)
+                                    IconButton(
+                                      tooltip: 'Manage local folders',
+                                      visualDensity: VisualDensity.compact,
+                                      padding: EdgeInsets.zero,
+                                      constraints: const BoxConstraints.tightFor(
+                                        width: 34,
+                                        height: 34,
+                                      ),
+                                      onPressed: () =>
+                                          context.push('/settings'),
+                                      icon: Icon(
+                                        LucideIcons.settings,
+                                        size: 16,
+                                        color: c.dim,
+                                      ),
+                                    )
+                                  else
+                                    IconButton(
+                                      tooltip: 'Edit server',
+                                      visualDensity: VisualDensity.compact,
+                                      padding: EdgeInsets.zero,
+                                      constraints: const BoxConstraints.tightFor(
+                                        width: 34,
+                                        height: 34,
+                                      ),
+                                      onPressed: () =>
+                                          context.push('/auth/add', extra: s),
+                                      icon: Icon(
+                                        LucideIcons.pencil,
+                                        size: 16,
+                                        color: c.dim,
+                                      ),
                                     ),
-                                    onPressed: () =>
-                                        context.push('/auth/add', extra: s),
-                                    icon: Icon(
-                                      LucideIcons.pencil,
-                                      size: 16,
-                                      color: c.dim,
-                                    ),
-                                  ),
                                   IconButton(
-                                    tooltip: 'Remove server',
+                                    tooltip: s.isLocal
+                                        ? 'Remove Local Music profile'
+                                        : 'Remove server',
                                     visualDensity: VisualDensity.compact,
                                     padding: EdgeInsets.zero,
                                     constraints: const BoxConstraints.tightFor(
@@ -323,9 +455,15 @@ class ServerListScreen extends ConsumerWidget {
                                       final confirmed = await showDialog<bool>(
                                         context: context,
                                         builder: (ctx) => AlertDialog(
-                                          title: const Text('Remove server?'),
+                                          title: Text(
+                                            s.isLocal
+                                                ? 'Remove Local Music?'
+                                                : 'Remove server?',
+                                          ),
                                           content: Text(
-                                            'Remove "${s.name}" (${s.baseUrl}) from your saved servers?',
+                                            s.isLocal
+                                                ? 'Remove "${s.name}" from your saved libraries? Your audio files on disk will not be deleted.'
+                                                : 'Remove "${s.name}" (${s.baseUrl}) from your saved servers?',
                                           ),
                                           actions: [
                                             TextButton(
@@ -384,6 +522,52 @@ class ServerListScreen extends ConsumerWidget {
                     ),
                   ),
                   if (!serverLocked) ...[
+                    if (!kIsWeb && !state.servers.any((s) => s.isLocal)) ...[
+                      const SizedBox(height: AppTokens.spaceMd),
+                      Material(
+                        key: const Key('server-list-local-folders-card'),
+                        color: c.elevated,
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(
+                            AppTokens.radiusMd,
+                          ),
+                          side: BorderSide(color: c.line),
+                        ),
+                        clipBehavior: Clip.antiAlias,
+                        child: ListTile(
+                          leading: CircleAvatar(
+                            backgroundColor: c.accentDim,
+                            child: Icon(
+                              LucideIcons.folderOpen,
+                              size: 18,
+                              color: c.accent,
+                            ),
+                          ),
+                          title: const Text('Local Music Folders'),
+                          subtitle: Text(
+                            'Play audio directly from folders on this device',
+                            style: TextStyle(color: c.dim, fontSize: 12),
+                          ),
+                          trailing: Icon(
+                            LucideIcons.chevronRight,
+                            size: 16,
+                            color: c.faint,
+                          ),
+                          onTap: () {
+                            final hasFolders =
+                                ref.read(localLibraryIndexProvider).folderCount >
+                                0;
+                            if (hasFolders) {
+                              unawaited(_enterLocalMusicDirectly(context, ref));
+                            } else {
+                              unawaited(
+                                _enterLocalMusicWithPickedFolder(context, ref),
+                              );
+                            }
+                          },
+                        ),
+                      ),
+                    ],
                     const SizedBox(height: AppTokens.spaceMd),
                     OutlinedButton.icon(
                       onPressed: () => context.push('/auth/add'),
@@ -474,6 +658,37 @@ class OnboardingScreen extends ConsumerWidget {
                   ),
                 ),
                 SizedBox(height: compact ? 10 : AppTokens.spaceMd),
+                if (!kIsWeb && !serverLocked) ...[
+                  OutlinedButton.icon(
+                    key: const Key('onboarding-local-folders-button'),
+                    onPressed: () => unawaited(
+                      _enterLocalMusicWithPickedFolder(context, ref),
+                    ),
+                    icon: const Icon(LucideIcons.folderOpen, size: 17),
+                    label: const Text('Use Local Music Folders'),
+                  ),
+                  if (defaultTargetPlatform == TargetPlatform.iOS) ...[
+                    const SizedBox(height: 6),
+                    Center(
+                      child: TextButton.icon(
+                        key: const Key('onboarding-ios-documents-button'),
+                        onPressed: () => unawaited(
+                          _enterLocalMusicWithIosDocuments(context, ref),
+                        ),
+                        icon: Icon(
+                          LucideIcons.smartphone,
+                          size: 14,
+                          color: c.dim,
+                        ),
+                        label: Text(
+                          'Use Kikite Documents Folder',
+                          style: TextStyle(fontSize: 12.5, color: c.dim),
+                        ),
+                      ),
+                    ),
+                  ],
+                  SizedBox(height: compact ? 4 : 6),
+                ],
                 Center(
                   child: TextButton.icon(
                     key: const Key('onboarding-join-guest-button'),

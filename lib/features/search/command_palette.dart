@@ -425,6 +425,7 @@ class _CommandPaletteDialogState extends ConsumerState<CommandPaletteDialog> {
       ),
     );
     final srv = ref.watch(activeServerProvider);
+    final isLocal = srv?.isLocal == true;
     final settings = ref.watch(
       settingsProvider.select(
         (s) => (
@@ -539,7 +540,7 @@ class _CommandPaletteDialogState extends ConsumerState<CommandPaletteDialog> {
           }
         }),
       ),
-      if (srv != null)
+      if (srv != null && !isLocal)
         _PaletteAction(
           icon: LucideIcons.radio,
           title: 'Listening Sessions',
@@ -656,58 +657,78 @@ class _CommandPaletteDialogState extends ConsumerState<CommandPaletteDialog> {
         keywords: 'history scrobbles played recent timeline log',
         onTap: () => _runAndClose(() => unawaited(router.push('/history'))),
       ),
-      _PaletteAction(
-        icon: LucideIcons.activity,
-        title: 'Live Server Activity',
-        subtitle: 'See what listeners are currently playing on the server',
-        keywords: 'live activity now playing listeners server stream',
-        onTap: () => _runAndClose(() => unawaited(router.push('/activity'))),
-      ),
-      _PaletteAction(
-        icon: LucideIcons.bookmark,
-        title: 'Bookmarks',
-        subtitle: 'Resume tracks from saved playback positions',
-        keywords: 'bookmarks saved positions resume timestamps',
-        onTap: () => _runAndClose(() => unawaited(router.push('/bookmarks'))),
-      ),
-      if (srv != null &&
-          pb.currentTrack != null &&
-          !pb.currentTrack!.id.startsWith('radio:'))
+      if (isLocal && !kIsWeb) ...[
         _PaletteAction(
-          icon: LucideIcons.bookmarkPlus,
-          title: 'Save Bookmark…',
-          subtitle: 'Bookmark the current position in "${pb.currentTrack!.title}"',
-          keywords: 'save bookmark position timestamp note',
-          onTap: () => _runAndClose(() {
-            final navCtx = rootNavigatorKey.currentContext;
-            final current = ref.read(playbackProvider);
-            final activeTrack = current.currentTrack;
-            if (navCtx != null && navCtx.mounted && activeTrack != null) {
-              unawaited(
-                showSaveBookmarkDialog(
-                  navCtx,
-                  ref,
-                  track: activeTrack,
-                  position: current.position,
-                ),
-              );
-            }
-          }),
+          icon: LucideIcons.refreshCw,
+          title: 'Rescan Local Library',
+          subtitle: 'Scan local music folders for new or updated audio files',
+          keywords: 'rescan scan local library folders refresh index',
+          onTap: () => _runAndClose(
+            () => unawaited(ref.read(localLibraryScannerProvider).scanAll()),
+          ),
         ),
-      _PaletteAction(
-        icon: LucideIcons.radio,
-        title: 'Internet Radio',
-        subtitle: 'Stream live internet radio stations from your server',
-        keywords: 'radio stations live streams broadcast',
-        onTap: () => _runAndClose(() => unawaited(router.push('/radio'))),
-      ),
-      _PaletteAction(
-        icon: LucideIcons.podcast,
-        title: 'Podcasts',
-        subtitle: 'Browse subscribed podcast channels and episodes',
-        keywords: 'podcasts episodes rss channels feeds',
-        onTap: () => _runAndClose(() => unawaited(router.push('/podcasts'))),
-      ),
+        _PaletteAction(
+          icon: LucideIcons.folderOpen,
+          title: 'Local Music Folders',
+          subtitle: 'Manage local folders and M3U playlists in Settings',
+          keywords: 'local music folders settings directory manage',
+          onTap: () => _runAndClose(() => unawaited(router.push('/settings'))),
+        ),
+      ],
+      if (!isLocal) ...[
+        _PaletteAction(
+          icon: LucideIcons.activity,
+          title: 'Live Server Activity',
+          subtitle: 'See what listeners are currently playing on the server',
+          keywords: 'live activity now playing listeners server stream',
+          onTap: () => _runAndClose(() => unawaited(router.push('/activity'))),
+        ),
+        _PaletteAction(
+          icon: LucideIcons.bookmark,
+          title: 'Bookmarks',
+          subtitle: 'Resume tracks from saved playback positions',
+          keywords: 'bookmarks saved positions resume timestamps',
+          onTap: () => _runAndClose(() => unawaited(router.push('/bookmarks'))),
+        ),
+        if (srv != null &&
+            pb.currentTrack != null &&
+            !pb.currentTrack!.id.startsWith('radio:'))
+          _PaletteAction(
+            icon: LucideIcons.bookmarkPlus,
+            title: 'Save Bookmark…',
+            subtitle: 'Bookmark the current position in "${pb.currentTrack!.title}"',
+            keywords: 'save bookmark position timestamp note',
+            onTap: () => _runAndClose(() {
+              final navCtx = rootNavigatorKey.currentContext;
+              final current = ref.read(playbackProvider);
+              final activeTrack = current.currentTrack;
+              if (navCtx != null && navCtx.mounted && activeTrack != null) {
+                unawaited(
+                  showSaveBookmarkDialog(
+                    navCtx,
+                    ref,
+                    track: activeTrack,
+                    position: current.position,
+                  ),
+                );
+              }
+            }),
+          ),
+        _PaletteAction(
+          icon: LucideIcons.radio,
+          title: 'Internet Radio',
+          subtitle: 'Stream live internet radio stations from your server',
+          keywords: 'radio stations live streams broadcast',
+          onTap: () => _runAndClose(() => unawaited(router.push('/radio'))),
+        ),
+        _PaletteAction(
+          icon: LucideIcons.podcast,
+          title: 'Podcasts',
+          subtitle: 'Browse subscribed podcast channels and episodes',
+          keywords: 'podcasts episodes rss channels feeds',
+          onTap: () => _runAndClose(() => unawaited(router.push('/podcasts'))),
+        ),
+      ],
       if (srv?.isOnzoku == true)
         _PaletteAction(
           icon: LucideIcons.server,
