@@ -37,6 +37,7 @@ makedepends=(
   'cmake'
   'ffmpeg'
   'git'
+  'libglvnd' # compile-time GLES2/gl2.h header for ivi-homescreen; never linked
   'ninja'
   'pkgconf'
   'pugixml'
