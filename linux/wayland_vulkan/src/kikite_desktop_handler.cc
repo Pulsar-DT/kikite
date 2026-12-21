@@ -527,6 +527,11 @@ void KikiteDesktopHandler::HandleWindowMethodCall(
     result->Success(flutter::EncodableValue(true));
     return;
   }
+  if (method == "quit") {
+    RequestShutdown();
+    result->Success(flutter::EncodableValue(true));
+    return;
+  }
   if (method == "setAlwaysOnTop") {
     is_always_on_top_ = bool_arg();
     result->Success(flutter::EncodableValue(true));

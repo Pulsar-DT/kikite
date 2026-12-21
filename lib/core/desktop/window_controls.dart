@@ -191,6 +191,24 @@ abstract final class DesktopWindow {
     }
   }
 
+  /// Requests a clean process shutdown via the native runner (bypassing
+  /// minimize-to-tray), falling back to `exit(0)` on platforms that do not
+  /// implement the native `quit` method.
+  static Future<void> quit() async {
+    if (!isSupported) return;
+    try {
+      final handled = await _channel.invokeMethod<bool>('quit');
+      if (handled == true) return;
+    } on MissingPluginException {
+      // Fall back below when runner does not handle `quit`.
+    } on PlatformException {
+      // Fall back below.
+    }
+    if (!Platform.environment.containsKey('FLUTTER_TEST')) {
+      exit(0);
+    }
+  }
+
   /// Sets native fullscreen state on desktop platforms.
   static Future<void> setFullscreen(bool enabled) async {
     if (!isSupported) return;

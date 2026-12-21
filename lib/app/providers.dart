@@ -6255,7 +6255,7 @@ final desktopCoordinatorProvider = Provider<DesktopIntegrationCoordinator>((ref)
       await coordinator
           .dispose()
           .timeout(const Duration(seconds: 2), onTimeout: () {});
-      exit(0);
+      await DesktopWindow.quit();
     },
     coverDiskCache: ref.read(coverDiskCacheProvider),
     enabled: enabled,
@@ -6321,7 +6321,7 @@ final desktopCoordinatorProvider = Provider<DesktopIntegrationCoordinator>((ref)
                 await coordinator
                     .dispose()
                     .timeout(const Duration(seconds: 2), onTimeout: () {});
-                exit(0);
+                await DesktopWindow.quit();
               }());
           }
         })
@@ -6521,7 +6521,7 @@ class DesktopUpdateNotifier extends Notifier<DesktopUpdateUiState> {
                 installMethod == KikiteInstallMethod.windowsInstaller) &&
             !kIsWeb &&
             !Platform.environment.containsKey('FLUTTER_TEST')) {
-          exit(0);
+          await DesktopWindow.quit();
         }
       }
     } catch (e) {

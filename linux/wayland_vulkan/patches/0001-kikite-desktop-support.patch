@@ -34,10 +34,62 @@ index e33c9a2..ea534d9 100644
              # multi-contact batching has a unit test (test/unit_test/
              # touch_frame-test); display.cc needs a live compositor.
 diff --git a/shell/backend/wayland_vulkan/wayland_vulkan.cc b/shell/backend/wayland_vulkan/wayland_vulkan.cc
-index 606538d..1ea7d43 100644
+index 606538d..0ad4528 100644
 --- a/shell/backend/wayland_vulkan/wayland_vulkan.cc
 +++ b/shell/backend/wayland_vulkan/wayland_vulkan.cc
-@@ -958,36 +958,57 @@ bool WaylandVulkanBackend::SurfaceQueryOk(const char* call,
+@@ -32,6 +32,7 @@
+ #include "config/common.h"
+ #include "engine.h"
+ #include "logging.h"
++#include "shutdown_flag.h"
+ #include "profiling/frame_profile.h"
+ #include "profiling/pv_latency.h"
+ #include "shell/platform/homescreen/flutter_desktop_texture_registrar.h"
+@@ -404,20 +405,26 @@ WaylandVulkanBackend::~WaylandVulkanBackend() {
+       }
+       swapchain_ = VK_NULL_HANDLE;
+     }
+-    // The engine has been shut down and the queue drained
+-    // (vkDeviceWaitIdle above); drop the interposer registration before the
+-    // queue's device — and with it the queue handle — goes away. Any
+-    // stale-handle call after this point (there should be none) passes
+-    // through unlocked rather than dereferencing a dead mutex mapping.
+-    ihs::vulkan::QueueInterposer::UnregisterQueue(queue_);
+-    if (!left_to_process_exit) {
++    // Keep VkDevice and VkInstance alive during process shutdown (running == 0):
++    // FlutterEngineShutdown stops the rasterizer, but Dart VM worker threads
++    // (DartWorker) outlive FlutterEngineShutdown and can still execute Impeller
++    // vk::UniqueHandle destructors (vkDestroyImage/vkDestroyBuffer/etc.)
++    // concurrently. Calling vkDestroyDevice/vkDestroyInstance underneath those
++    // threads faults inside NVIDIA's libnvidia-glcore.so (SIGSEGV). Swapchain
++    // and VkSurfaceKHR are still torn down cleanly so WSI wl_buffers are
++    // returned before wl_display_disconnect; the kernel reclaims device_ and
++    // instance_ on process exit.
++    const bool keep_device_for_process_exit =
++        left_to_process_exit || (running == 0);
++    if (!keep_device_for_process_exit) {
++      ihs::vulkan::QueueInterposer::UnregisterQueue(queue_);
+       d().vkDestroyDevice(device_, nullptr);
+     }
+   }
+   if (surface_ != nullptr && !left_to_process_exit) {
+     d().vkDestroySurfaceKHR(instance_, surface_, nullptr);
+   }
+-  if (enable_validation_layers_) {
++  if (enable_validation_layers_ && running != 0) {
+     if (mDebugCallback) {
+       d().vkDestroyDebugReportCallbackEXT(instance_, mDebugCallback, VKALLOC);
+     }
+@@ -425,7 +432,7 @@ WaylandVulkanBackend::~WaylandVulkanBackend() {
+       d().vkDestroyDebugUtilsMessengerEXT(instance_, mDebugMessenger, VKALLOC);
+     }
+   }
+-  if (instance_ != nullptr && !left_to_process_exit) {
++  if (instance_ != nullptr && !left_to_process_exit && running != 0) {
+     d().vkDestroyInstance(instance_, nullptr);
+   }
+   if (!enabled_instance_extensions_.empty()) {
+@@ -958,36 +965,57 @@ bool WaylandVulkanBackend::SurfaceQueryOk(const char* call,
    return false;
  }
  
@@ -111,7 +163,7 @@ index 606538d..1ea7d43 100644
      for (auto view : swapchain_image_views_) {
        if (view != VK_NULL_HANDLE) {
          d().vkDestroyImageView(device_, view, nullptr);
-@@ -1004,11 +1025,9 @@ bool WaylandVulkanBackend::InitializeSwapChain() {
+@@ -1004,11 +1032,9 @@ bool WaylandVulkanBackend::InitializeSwapChain() {
        hud_->DropFramebuffers();  // views it cached were just freed
      }
  #endif
@@ -126,7 +178,7 @@ index 606538d..1ea7d43 100644
      for (auto sem : present_transition_semaphores_) {
        if (sem != nullptr) {
          d().vkDestroySemaphore(device_, sem, nullptr);
-@@ -1017,47 +1036,52 @@ bool WaylandVulkanBackend::InitializeSwapChain() {
+@@ -1017,47 +1043,52 @@ bool WaylandVulkanBackend::InitializeSwapChain() {
      present_transition_semaphores_.clear();
    }
  
@@ -201,7 +253,7 @@ index 606538d..1ea7d43 100644
 +                physical_device_, surface_, &format_count, formats.data()))) {
 +      destroy_old_swapchain();
 +      return false;
-     }
++    }
 +    assert(!formats.empty());
 +    surface_format_ = formats[0];
 +    for (const auto& format : formats) {
@@ -210,12 +262,12 @@ index 606538d..1ea7d43 100644
 +        surface_format_ = format;
 +        break;
 +      }
-+    }
+     }
 +    surface_format_cached_ = true;
    }
  
    // --------------------------------------------------------------------------
-@@ -1069,13 +1093,14 @@ bool WaylandVulkanBackend::InitializeSwapChain() {
+@@ -1069,13 +1100,14 @@ bool WaylandVulkanBackend::InitializeSwapChain() {
    if (!SurfaceQueryOk("vkGetPhysicalDeviceSurfaceCapabilitiesKHR",
                        d().vkGetPhysicalDeviceSurfaceCapabilitiesKHR(
                            physical_device_, surface_, &surface_capabilities))) {
@@ -231,7 +283,7 @@ index 606538d..1ea7d43 100644
  
    // --------------------------------------------------------------------------
    // Desired image count
-@@ -1085,9 +1110,6 @@ bool WaylandVulkanBackend::InitializeSwapChain() {
+@@ -1085,9 +1117,6 @@ bool WaylandVulkanBackend::InitializeSwapChain() {
    const uint32_t minImageCount = surface_capabilities.minImageCount;
    uint32_t desiredImageCount = minImageCount + 1;
  
@@ -241,7 +293,7 @@ index 606538d..1ea7d43 100644
    if (maxImageCount != 0 && desiredImageCount > maxImageCount) {
      ihs::log::error("Swap chain does not support {} images.",
                      desiredImageCount);
-@@ -1095,75 +1117,72 @@ bool WaylandVulkanBackend::InitializeSwapChain() {
+@@ -1095,75 +1124,72 @@ bool WaylandVulkanBackend::InitializeSwapChain() {
    }
  
    // --------------------------------------------------------------------------
@@ -372,7 +424,7 @@ index 606538d..1ea7d43 100644
    // --------------------------------------------------------------------------
    VkSwapchainCreateInfoKHR info{};
    info.sType = VK_STRUCTURE_TYPE_SWAPCHAIN_CREATE_INFO_KHR;
-@@ -1175,12 +1194,6 @@ bool WaylandVulkanBackend::InitializeSwapChain() {
+@@ -1175,12 +1201,6 @@ bool WaylandVulkanBackend::InitializeSwapChain() {
    swapchain_extent_ =
        clientSize;  // the extent the images (and views) are made at
    info.imageArrayLayers = 1;
@@ -385,7 +437,7 @@ index 606538d..1ea7d43 100644
    info.imageUsage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT;
    if (surface_capabilities.supportedUsageFlags &
        VK_IMAGE_USAGE_TRANSFER_DST_BIT) {
-@@ -1192,14 +1205,26 @@ bool WaylandVulkanBackend::InitializeSwapChain() {
+@@ -1192,14 +1212,26 @@ bool WaylandVulkanBackend::InitializeSwapChain() {
                           VK_COMPOSITE_ALPHA_INHERIT_BIT_KHR)
                              ? VK_COMPOSITE_ALPHA_INHERIT_BIT_KHR
                              : VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR;
@@ -414,7 +466,7 @@ index 606538d..1ea7d43 100644
  
    // --------------------------------------------------------------------------
    // Fetch swap chain images
-@@ -1367,9 +1392,16 @@ FlutterVulkanImage WaylandVulkanBackend::GetNextImageCallback(
+@@ -1367,9 +1399,16 @@ FlutterVulkanImage WaylandVulkanBackend::GetNextImageCallback(
      };
    };
  
@@ -432,7 +484,7 @@ index 606538d..1ea7d43 100644
      return scratch();
    }
  
-@@ -1378,7 +1410,8 @@ FlutterVulkanImage WaylandVulkanBackend::GetNextImageCallback(
+@@ -1378,7 +1417,8 @@ FlutterVulkanImage WaylandVulkanBackend::GetNextImageCallback(
    // that ignores the acquire timeout (Adreno's) would not come back from the
    // acquire below. The engine needs an image regardless, so this frame goes
    // into the scratch image.
@@ -442,7 +494,7 @@ index 606538d..1ea7d43 100644
    if (b->scratch_frame_) {
      return scratch();
    }
-@@ -1395,11 +1428,8 @@ FlutterVulkanImage WaylandVulkanBackend::GetNextImageCallback(
+@@ -1395,11 +1435,8 @@ FlutterVulkanImage WaylandVulkanBackend::GetNextImageCallback(
      }
      b->NoteAcquireFailure(acquired);
      if (acquired == VK_ERROR_OUT_OF_DATE_KHR) {
@@ -456,7 +508,7 @@ index 606538d..1ea7d43 100644
          return scratch();
        }
      } else if (acquired != VK_TIMEOUT && acquired != VK_NOT_READY) {
-@@ -1425,8 +1455,12 @@ bool WaylandVulkanBackend::PresentCallback(
+@@ -1425,8 +1462,12 @@ bool WaylandVulkanBackend::PresentCallback(
    const auto state = static_cast<FlutterDesktopEngineState*>(user_data);
    const auto b = reinterpret_cast<WaylandVulkanBackend*>(
        state->view_controller->view->GetBackend());
@@ -469,7 +521,7 @@ index 606538d..1ea7d43 100644
      return true;
    }
  
-@@ -1485,16 +1519,21 @@ bool WaylandVulkanBackend::PresentCallback(
+@@ -1485,16 +1526,21 @@ bool WaylandVulkanBackend::PresentCallback(
    // before recreating them; rebuilding here would skip that teardown and leak
    // them. Mirrors the compositor path (PresentLayersImpl).
    if (result == VK_SUBOPTIMAL_KHR || result == VK_ERROR_OUT_OF_DATE_KHR) {
@@ -494,7 +546,7 @@ index 606538d..1ea7d43 100644
  }
  
  void* WaylandVulkanBackend::GetInstanceProcAddressCallback(
-@@ -1876,6 +1915,9 @@ void WaylandVulkanBackend::ArmFrameCallback(wl_surface* surface) {
+@@ -1876,6 +1922,9 @@ void WaylandVulkanBackend::ArmFrameCallback(wl_surface* surface) {
    frame_callback_ = wl_surface_frame(surface);
    wl_callback_add_listener(frame_callback_, &kFrameListener, this);
    frame_ready_ = false;
@@ -504,7 +556,7 @@ index 606538d..1ea7d43 100644
  }
  
  void WaylandVulkanBackend::DisarmFrameCallback() {
-@@ -1984,16 +2026,18 @@ void WaylandVulkanBackend::Resize(size_t /* index */,
+@@ -1984,16 +2033,18 @@ void WaylandVulkanBackend::Resize(size_t /* index */,
                                    Engine* engine,
                                    const int32_t width,
                                    const int32_t height) {
@@ -532,7 +584,7 @@ index 606538d..1ea7d43 100644
      }
    }
  }
-@@ -2599,7 +2643,7 @@ bool WaylandVulkanBackend::PresentLayersImpl(const FlutterLayer** layers,
+@@ -2599,7 +2650,7 @@ bool WaylandVulkanBackend::PresentLayersImpl(const FlutterLayer** layers,
        device_, swapchain_, kAcquireTimeoutNs, slot.image_available,
        VK_NULL_HANDLE, &image_index);
    if (acquired == VK_SUBOPTIMAL_KHR || acquired == VK_ERROR_OUT_OF_DATE_KHR) {
@@ -541,7 +593,7 @@ index 606538d..1ea7d43 100644
    }
    if (acquired != VK_SUCCESS && acquired != VK_SUBOPTIMAL_KHR) {
      NoteAcquireFailure(acquired);
-@@ -2862,10 +2906,10 @@ bool WaylandVulkanBackend::PresentLayersImpl(const FlutterLayer** layers,
+@@ -2862,10 +2913,10 @@ bool WaylandVulkanBackend::PresentLayersImpl(const FlutterLayer** layers,
    }
    FinishPresentation(feedback, presented);
    if (result == VK_SUBOPTIMAL_KHR || result == VK_ERROR_OUT_OF_DATE_KHR) {
@@ -802,10 +854,18 @@ index 2e2d031..7095bd7 100644
 +      std::make_shared<std::atomic<bool>>(true)};
  };
 diff --git a/shell/main.cc b/shell/main.cc
-index 597d1d9..0517a24 100644
+index 597d1d9..2ea0013 100644
 --- a/shell/main.cc
 +++ b/shell/main.cc
-@@ -35,6 +35,7 @@
+@@ -14,6 +14,7 @@
+ 
+ #include <chrono>
+ #include <csignal>
++#include <cstdio>
+ #include <cstdlib>
+ #include <cstring>
+ #include <memory>
+@@ -35,6 +36,7 @@
  #include "backend/wayland_leased_drm/lease_client.h"
  #endif
  #include "configuration/configuration.h"
@@ -813,7 +873,7 @@ index 597d1d9..0517a24 100644
  #if ENABLE_OSGI
  #include "osgi/app_bundle_host.h"
  #include "osgi/bridge_registry.h"
-@@ -174,7 +175,7 @@ void PublishIhsConfig(const std::vector<Configuration::Config>& configs) {
+@@ -174,7 +176,7 @@ void PublishIhsConfig(const std::vector<Configuration::Config>& configs) {
   * @relation
   * wayland, flutter
   */
@@ -822,7 +882,7 @@ index 597d1d9..0517a24 100644
    // Bound glibc's malloc arenas before anything spawns a thread.
    //
    // glibc hands a thread its own 64-128 MB heap whenever it finds every
-@@ -232,6 +233,13 @@ int main(const int argc, char** argv) {
+@@ -232,6 +234,13 @@ int main(const int argc, char** argv) {
    }
  #endif
  
@@ -836,6 +896,18 @@ index 597d1d9..0517a24 100644
    const auto configs = Configuration::ParseArgcArgv(argc, argv);
  #if ENABLE_OSGI
    // A pure-OSGi config has no [[view]]: the bundles become the views, and they
+@@ -560,5 +569,10 @@ int main(const int argc, char** argv) {
+   (void)crash_handler.release();
+ #endif
+ 
+-  return EXIT_SUCCESS;
++  // All application cleanup (FlutterView, KikiteDesktopHandler socket unlink,
++  // Wayland disconnect, logs, watchdog) has already completed above. Exit via
++  // std::_Exit so glibc __cxa_finalize does not tear down Vulkan/NVIDIA/mpv
++  // static globals underneath surviving DartWorker/libmpv threads.
++  std::fflush(nullptr);
++  std::_Exit(EXIT_SUCCESS);
+ }
 diff --git a/shell/platform/homescreen/platform_handler.cc b/shell/platform/homescreen/platform_handler.cc
 index 84aa556..4a06f01 100644
 --- a/shell/platform/homescreen/platform_handler.cc
