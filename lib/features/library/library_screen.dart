@@ -20,6 +20,7 @@ import '../../core/theme/haptics.dart';
 import '../../core/theme/tokens.dart';
 import '../../core/theme/widgets.dart';
 import '../../core/utils/formatters.dart';
+import '../../l10n/l10n.dart';
 import '../../shared/bulk_track_selection.dart';
 import '../../shared/widgets/music_folder_filter_pill.dart';
 import '../player/player_widgets.dart';
@@ -42,6 +43,17 @@ enum LibraryTab {
   const LibraryTab(this.label);
   final String label;
 
+  String localizedLabel(BuildContext context) => switch (this) {
+    LibraryTab.albums => context.l10n.libraryAlbums,
+    LibraryTab.artists => context.l10n.libraryArtists,
+    LibraryTab.tracks => label,
+    LibraryTab.genres => context.l10n.libraryGenres,
+    LibraryTab.decades => label,
+    LibraryTab.folders => context.l10n.libraryFolders,
+    LibraryTab.favorites => context.l10n.libraryStarred,
+    LibraryTab.playlists => context.l10n.libraryPlaylists,
+  };
+
   static LibraryTab fromId(String? id) => values.firstWhere(
     (e) => e.name == id,
     orElse: () => LibraryTab.albums,
@@ -62,6 +74,12 @@ enum AlbumSortMode {
 
   const AlbumSortMode(this.label);
   final String label;
+
+  String localizedLabel(BuildContext context) => switch (this) {
+    AlbumSortMode.playsDesc => context.l10n.librarySortMostPlayed,
+    AlbumSortMode.recent => context.l10n.homeRecentlyPlayed,
+    _ => label,
+  };
 }
 
 enum ArtistSortMode {
@@ -766,7 +784,7 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
       return Center(
         child: FilledButton(
           onPressed: () => context.push('/auth'),
-          child: const Text('Connect a server'),
+          child: Text(context.l10n.onboardingConnectServer),
         ),
       );
     }
@@ -858,7 +876,7 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
                                 ),
                               ),
                               child: Text(
-                                tab.label,
+                                tab.localizedLabel(context),
                                 style: TextStyle(
                                   fontSize: 12,
                                   fontWeight: _tab == tab
@@ -1015,7 +1033,7 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
                   const SizedBox(width: 8),
                   _LibraryQuickLinkChip(
                     icon: LucideIcons.chartColumn,
-                    label: 'Stats',
+                    label: context.l10n.navStats,
                     onTap: () => unawaited(context.push('/stats')),
                   ),
                 ],
@@ -1354,7 +1372,7 @@ class _LibraryToolbar<T> extends StatelessWidget {
     final sortButton = PopupMenuButton<T>(
       initialValue: sortMode,
       onSelected: onSortChanged,
-      tooltip: 'Sort order',
+      tooltip: context.l10n.librarySortBy,
       color: c.elevated,
       itemBuilder: (_) => [
         for (final opt in sortOptions)
@@ -1428,8 +1446,8 @@ class _LibraryToolbar<T> extends StatelessWidget {
             isTableView != null && onToggleViewMode != null
             ? IconButton(
                 tooltip: isTableView!
-                    ? 'Switch to grid view'
-                    : 'Switch to table view',
+                    ? context.l10n.libraryViewGrid
+                    : context.l10n.libraryViewTable,
                 visualDensity: VisualDensity.compact,
                 style: IconButton.styleFrom(
                   backgroundColor: c.elevated,
@@ -1662,7 +1680,7 @@ class _AlbumGridState extends ConsumerState<_AlbumGrid> {
           countLabel: countText,
           sortMode: widget.sortMode,
           sortOptions: AlbumSortMode.values,
-          labelOf: (m) => m.label,
+          labelOf: (m) => m.localizedLabel(context),
           onSortChanged: widget.onSortChanged,
           filterController: widget.filterController,
           filterHint: 'Filter albums…',
@@ -2292,7 +2310,7 @@ class _TrackListState extends ConsumerState<_TrackList> {
                               onPressed: () =>
                                   unawaited(widget.onRetryInitial()),
                               icon: const Icon(LucideIcons.refreshCw, size: 15),
-                              label: const Text('Retry'),
+                              label: Text(context.l10n.commonRetry),
                             ),
                           ],
                         ),
@@ -2805,7 +2823,7 @@ class _PlaylistsViewState extends ConsumerState<_PlaylistsView> {
               FilledButton.tonalIcon(
                 onPressed: () => showCreatePlaylistDialog(context, ref),
                 icon: const Icon(LucideIcons.plus, size: 15),
-                label: const Text('New playlist'),
+                label: Text(context.l10n.actionCreatePlaylist),
               ),
             ],
           ),
@@ -2850,7 +2868,7 @@ class _PlaylistsViewState extends ConsumerState<_PlaylistsView> {
                 const SizedBox(width: 6),
               ],
               IconButton.filledTonal(
-                tooltip: 'New playlist',
+                tooltip: context.l10n.actionCreatePlaylist,
                 visualDensity: VisualDensity.compact,
                 style: IconButton.styleFrom(
                   minimumSize: const Size(34, 34),
@@ -2981,7 +2999,7 @@ class _PlaylistsViewState extends ConsumerState<_PlaylistsView> {
                           ],
                         ),
                         subtitle: Text(
-                          '${pl.songCount} tracks',
+                          context.l10n.trackCountLabel(pl.songCount),
                           style: TextStyle(color: c.dim, fontSize: 12.5),
                         ),
                         trailing: Builder(
@@ -3116,7 +3134,7 @@ class _AlbumTableView extends ConsumerWidget {
                   Expanded(
                     flex: 3,
                     child: _TableHeaderCell(
-                      label: 'TITLE',
+                      label: context.l10n.librarySortTitle.toUpperCase(),
                       active:
                           sortMode == AlbumSortMode.nameAsc ||
                           sortMode == AlbumSortMode.nameDesc,
@@ -3132,7 +3150,7 @@ class _AlbumTableView extends ConsumerWidget {
                   Expanded(
                     flex: 2,
                     child: _TableHeaderCell(
-                      label: 'ARTIST',
+                      label: context.l10n.librarySortArtist.toUpperCase(),
                       active: sortMode == AlbumSortMode.artistAsc,
                       ascending: true,
                       onTap: () => onSortChanged(AlbumSortMode.artistAsc),
@@ -3145,7 +3163,7 @@ class _AlbumTableView extends ConsumerWidget {
                       child: Align(
                         alignment: Alignment.centerRight,
                         child: _TableHeaderCell(
-                          label: 'YEAR',
+                          label: context.l10n.librarySortYear.toUpperCase(),
                           active:
                               sortMode == AlbumSortMode.yearDesc ||
                               sortMode == AlbumSortMode.yearAsc,
@@ -3478,7 +3496,7 @@ class _PlaylistTableView extends ConsumerWidget {
                   Expanded(
                     flex: 3,
                     child: _TableHeaderCell(
-                      label: 'TITLE',
+                      label: context.l10n.librarySortTitle.toUpperCase(),
                       active:
                           sortMode == PlaylistSortMode.nameAsc ||
                           sortMode == PlaylistSortMode.nameDesc,

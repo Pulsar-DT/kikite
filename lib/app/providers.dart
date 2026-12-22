@@ -253,6 +253,7 @@ class SettingsState {
     this.lightThemeMode = AppThemeMode.light,
     this.darkThemeMode = AppThemeMode.dark,
     this.accent = AppAccent.teal,
+    this.appLocale,
     this.dynamicAppIcon = false,
     this.ambienceStyle = AmbienceStyle.blur,
     this.audioQuality = AudioQualityPreset.max,
@@ -347,6 +348,9 @@ class SettingsState {
   final AppThemeMode lightThemeMode;
   final AppThemeMode darkThemeMode;
   final AppAccent accent;
+  /// Persisted UI locale code (e.g. `'en'`, `'zh'`, `'zh_TW'`, `'ja'`, ...),
+  /// or `null` to follow the operating system locale.
+  final String? appLocale;
   final bool dynamicAppIcon;
   final AmbienceStyle ambienceStyle;
   final AudioQualityPreset audioQuality;
@@ -472,6 +476,8 @@ class SettingsState {
     AppThemeMode? lightThemeMode,
     AppThemeMode? darkThemeMode,
     AppAccent? accent,
+    String? appLocale,
+    bool clearAppLocale = false,
     bool? dynamicAppIcon,
     AmbienceStyle? ambienceStyle,
     AudioQualityPreset? audioQuality,
@@ -571,6 +577,7 @@ class SettingsState {
     lightThemeMode: lightThemeMode ?? this.lightThemeMode,
     darkThemeMode: darkThemeMode ?? this.darkThemeMode,
     accent: accent ?? this.accent,
+    appLocale: clearAppLocale ? null : (appLocale ?? this.appLocale),
     dynamicAppIcon: dynamicAppIcon ?? this.dynamicAppIcon,
     ambienceStyle: ambienceStyle ?? this.ambienceStyle,
     audioQuality: audioQuality ?? this.audioQuality,
@@ -762,6 +769,7 @@ class SettingsNotifier extends Notifier<SettingsState> {
   static const _kSessionDeviceName = 'sessions.deviceName';
   static const _kGuestDisplayName = 'sessions.guestDisplayName';
   static const _kAccent = 'appearance.accent';
+  static const _kLocale = 'appearance.locale';
   static const _kDynamicAppIcon = 'appearance.dynamicAppIcon';
   static const _kAmbience = 'appearance.ambience';
   static const _kQuality = 'playback.quality';
@@ -1347,6 +1355,9 @@ class SettingsNotifier extends Notifier<SettingsState> {
       sessionDeviceName: sessionDeviceName,
       guestDisplayName: guestDisplayName,
       tvModePreference: TvModePreference.fromId(map[_kTvMode]),
+      appLocale: (map[_kLocale]?.trim().isNotEmpty ?? false)
+          ? map[_kLocale]!.trim()
+          : null,
       tvScreensaverSeconds: tvScreensaverRaw < 0 ? 0 : tvScreensaverRaw,
       tvOledBurnInShift: map[_kTvOledBurnInShift] != 'false',
       tvAutoAdvertiseSession: map[_kTvAutoAdvertiseSession] != 'false',
@@ -1756,6 +1767,17 @@ class SettingsNotifier extends Notifier<SettingsState> {
     if (!ref.mounted) return;
     if (state.dynamicAppIcon) {
       await AppIconService.syncLauncherIcon(enabled: true, accent: accent);
+    }
+  }
+
+  Future<void> setAppLocale(String? localeCode) async {
+    final normalized = localeCode?.trim();
+    if (normalized == null || normalized.isEmpty) {
+      state = state.copyWith(clearAppLocale: true);
+      await _persistDeviceSetting(_kLocale, '');
+    } else {
+      state = state.copyWith(appLocale: normalized);
+      await _persistDeviceSetting(_kLocale, normalized);
     }
   }
 

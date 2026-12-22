@@ -11,6 +11,7 @@ import '../../app/providers.dart';
 import '../../core/api/subsonic_models.dart';
 import '../../core/theme/tokens.dart';
 import '../../core/theme/widgets.dart';
+import '../../l10n/l10n.dart';
 import '../player/player_widgets.dart';
 import 'tv_focus_widgets.dart';
 import 'tv_now_playing_screen.dart';
@@ -27,6 +28,15 @@ enum TvTab {
   const TvTab(this.label, this.icon);
   final String label;
   final IconData icon;
+
+  String localizedLabel(BuildContext context) => switch (this) {
+    TvTab.home => context.l10n.navHome,
+    TvTab.library => context.l10n.tvLibrary,
+    TvTab.search => context.l10n.tvSearch,
+    TvTab.nowPlaying => context.l10n.tvNowPlaying,
+    TvTab.pairTv => label,
+    TvTab.settings => context.l10n.tvSettings,
+  };
 }
 
 enum _TvLibraryFilter {
@@ -38,6 +48,13 @@ enum _TvLibraryFilter {
   const _TvLibraryFilter(this.label, this.icon);
   final String label;
   final IconData icon;
+
+  String localizedLabel(BuildContext context) => switch (this) {
+    _TvLibraryFilter.albums => context.l10n.libraryAlbums,
+    _TvLibraryFilter.artists => context.l10n.libraryArtists,
+    _TvLibraryFilter.playlists => context.l10n.libraryPlaylists,
+    _TvLibraryFilter.favorites => context.l10n.libraryStarred,
+  };
 }
 
 sealed class _TvDrillTarget {
@@ -534,8 +551,8 @@ class _TvNavRail extends StatelessWidget {
                         TvFocusableButton(
                           focusNode: activeTab == tab ? activeItemFocusNode : null,
                           icon: tab.icon,
-                          label: showExpanded ? tab.label : null,
-                          tooltip: showExpanded ? null : tab.label,
+                          label: showExpanded ? tab.localizedLabel(context) : null,
+                          tooltip: showExpanded ? null : tab.localizedLabel(context),
                           selected: activeTab == tab,
                           autofocus: tab == TvTab.home && activeTab == TvTab.home,
                           size: 50,
@@ -692,7 +709,7 @@ class _TvHomeTab extends ConsumerWidget {
               autofocus: true,
               isPrimary: true,
               icon: LucideIcons.refreshCw,
-              label: 'Retry',
+              label: context.l10n.commonRetry,
               onPressed: () => unawaited(ref.read(homeFeedProvider.notifier).refresh()),
             ),
           ],
@@ -709,7 +726,7 @@ class _TvHomeTab extends ConsumerWidget {
             Row(
               children: [
                 Text(
-                  'Home',
+                  context.l10n.navHome,
                   style: TextStyle(
                     fontSize: 32,
                     fontWeight: FontWeight.w800,
@@ -720,7 +737,7 @@ class _TvHomeTab extends ConsumerWidget {
                 const Spacer(),
                 TvFocusableButton(
                   icon: LucideIcons.refreshCw,
-                  label: 'Refresh',
+                  label: context.l10n.commonRefresh,
                   onPressed: () =>
                       unawaited(ref.read(homeFeedProvider.notifier).refresh()),
                 ),
@@ -752,7 +769,7 @@ class _TvHomeTab extends ConsumerWidget {
             ],
             if (albumsShelf.isNotEmpty) ...[
               _TvHorizontalShelf<Album>(
-                title: 'Albums',
+                title: context.l10n.libraryAlbums,
                 items: albumsShelf,
                 itemBuilder: (album, _) => _TvAlbumCard(
                   album: album,
@@ -763,7 +780,7 @@ class _TvHomeTab extends ConsumerWidget {
             ],
             if (feed.playlists.isNotEmpty)
               _TvHorizontalShelf<Playlist>(
-                title: 'Playlists',
+                title: context.l10n.libraryPlaylists,
                 items: feed.playlists,
                 itemBuilder: (playlist, _) => _TvPlaylistCard(
                   playlist: playlist,
@@ -823,7 +840,7 @@ class _TvLibraryTabState extends ConsumerState<_TvLibraryTab> {
           child: Row(
             children: [
               Text(
-                'Library',
+                context.l10n.tvLibrary,
                 style: TextStyle(
                   fontSize: 32,
                   fontWeight: FontWeight.w800,
@@ -841,7 +858,7 @@ class _TvLibraryTabState extends ConsumerState<_TvLibraryTab> {
                     for (final f in _TvLibraryFilter.values)
                       TvFocusableButton(
                         icon: f.icon,
-                        label: f.label,
+                        label: f.localizedLabel(context),
                         selected: _filter == f,
                         onPressed: () => setState(() => _filter = f),
                       ),
@@ -1089,7 +1106,7 @@ class _TvSearchTabState extends ConsumerState<_TvSearchTab> {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           Text(
-            'Search',
+            context.l10n.tvSearch,
             style: TextStyle(
               fontSize: 32,
               fontWeight: FontWeight.w800,
@@ -1140,7 +1157,7 @@ class _TvSearchTabState extends ConsumerState<_TvSearchTab> {
                 TvFocusableButton(
                   isPrimary: true,
                   icon: LucideIcons.search,
-                  label: 'Search',
+                  label: context.l10n.commonSearch,
                   onPressed: () => unawaited(_runSearch(_queryCtrl.text)),
                 ),
               ],
@@ -1175,7 +1192,7 @@ class _TvSearchTabState extends ConsumerState<_TvSearchTab> {
                     children: [
                       if (_result.songs.isNotEmpty) ...[
                         _TvHorizontalShelf<Track>(
-                          title: 'Songs',
+                          title: context.l10n.searchTracks,
                           items: _result.songs,
                           itemBuilder: (track, idx) => _TvTrackCard(
                             track: track,
@@ -1193,7 +1210,7 @@ class _TvSearchTabState extends ConsumerState<_TvSearchTab> {
                       ],
                       if (_result.albums.isNotEmpty) ...[
                         _TvHorizontalShelf<Album>(
-                          title: 'Albums',
+                          title: context.l10n.searchAlbums,
                           items: _result.albums,
                           itemBuilder: (album, _) => _TvAlbumCard(
                             album: album,
@@ -1204,7 +1221,7 @@ class _TvSearchTabState extends ConsumerState<_TvSearchTab> {
                       ],
                       if (_result.artists.isNotEmpty)
                         _TvHorizontalShelf<Artist>(
-                          title: 'Artists',
+                          title: context.l10n.searchArtists,
                           items: _result.artists,
                           itemBuilder: (artist, _) => _TvArtistCard(
                             artist: artist,
@@ -1276,7 +1293,7 @@ class _TvSettingsTab extends ConsumerWidget {
         TvFocusableTile(
           autofocus: true,
           leading: Icon(LucideIcons.logOut, size: 22, color: c.accent),
-          title: const Text('Exit TV Mode'),
+          title: Text(context.l10n.tvExitTvMode),
           subtitle: const Text('Return to the standard Kikite interface'),
           trailing: Icon(LucideIcons.chevronRight, size: 20, color: c.dim),
           onTap: onExitTvMode,
@@ -1572,7 +1589,7 @@ class _TvAlbumCard extends StatelessWidget {
     final cover = album.coverArt.isNotEmpty ? album.coverArt : 'al-${album.id}';
     final subtitle = album.formattedArtist.isNotEmpty
         ? album.formattedArtist
-        : (album.year > 0 ? '${album.year}' : 'Album');
+        : (album.year > 0 ? '${album.year}' : context.l10n.librarySortAlbum);
     return _TvMediaCardShell(
       title: album.name,
       subtitle: subtitle,
@@ -1606,7 +1623,7 @@ class _TvPlaylistCard extends StatelessWidget {
         : playlist.entries.length;
     return _TvMediaCardShell(
       title: playlist.name,
-      subtitle: '$count ${count == 1 ? 'track' : 'tracks'}',
+      subtitle: context.l10n.trackCountLabel(count),
       fillGrid: fillGrid,
       onTap: onTap,
       artworkBuilder: (size) => PlaylistCoverArt(
@@ -1634,8 +1651,8 @@ class _TvArtistCard extends StatelessWidget {
     return _TvMediaCardShell(
       title: artist.name,
       subtitle: artist.albumCount > 0
-          ? '${artist.albumCount} ${artist.albumCount == 1 ? 'album' : 'albums'}'
-          : 'Artist',
+          ? context.l10n.albumCountLabel(artist.albumCount)
+          : context.l10n.librarySortArtist,
       fillGrid: fillGrid,
       onTap: onTap,
       artworkBuilder: (size) => CoverArtView(
@@ -1807,7 +1824,7 @@ class _TvCollectionHeaderState extends State<_TvCollectionHeader> {
               TvFocusableButton(
                 focusNode: _backFocus,
                 icon: LucideIcons.arrowLeft,
-                label: 'Back',
+                label: context.l10n.commonBack,
                 onPressed: widget.onBack,
               ),
               const SizedBox(height: AppTokens.spaceMd),
@@ -1846,7 +1863,7 @@ class _TvCollectionHeaderState extends State<_TvCollectionHeader> {
                   if (widget.onShuffleAll != null)
                     TvFocusableButton(
                       icon: LucideIcons.shuffle,
-                      label: 'Shuffle',
+                      label: context.l10n.commonShuffle,
                       onPressed: widget.onShuffleAll,
                     ),
                   if (widget.extraAction != null) widget.extraAction!,
@@ -1896,7 +1913,7 @@ class _TvAlbumDetailView extends ConsumerWidget {
             if (resolvedAlbum.formattedArtist.isNotEmpty)
               resolvedAlbum.formattedArtist,
             if (resolvedAlbum.year > 0) '${resolvedAlbum.year}',
-            if (tracks.isNotEmpty) '${tracks.length} tracks',
+            if (tracks.isNotEmpty) context.l10n.trackCountLabel(tracks.length),
           ].join(' · '),
           artwork: CoverArtView(
             coverIdOrUrl: cover,
@@ -1995,7 +2012,7 @@ class _TvPlaylistDetailView extends ConsumerWidget {
       children: [
         _TvCollectionHeader(
           title: resolved.name,
-          subtitle: '${tracks.length} ${tracks.length == 1 ? 'track' : 'tracks'}',
+          subtitle: context.l10n.trackCountLabel(tracks.length),
           artwork: PlaylistCoverArt(
             playlist: resolved,
             size: 196,
@@ -2085,7 +2102,7 @@ class _TvArtistDetailView extends ConsumerWidget {
           title: resolvedArtist.name,
           subtitle: albums.isNotEmpty
               ? '${albums.length} ${albums.length == 1 ? 'release' : 'releases'}'
-              : 'Artist',
+              : context.l10n.librarySortArtist,
           artwork: CoverArtView(
             coverIdOrUrl: resolvedArtist.preferredCoverId,
             size: 184,

@@ -18,6 +18,7 @@ import '../../core/theme/haptics.dart';
 import '../../core/theme/tokens.dart';
 import '../../core/theme/widgets.dart';
 import '../../core/web/web_platform.dart';
+import '../../l10n/l10n.dart';
 import '../../shared/widgets/star_rating.dart';
 import '../library/tag_editor_dialog.dart';
 import '../media/bookmarks_screen.dart';
@@ -47,6 +48,14 @@ String trackCoverId(Track track) => track.coverArt.isNotEmpty
 
 /// Formats a [Duration] into `m:ss` (or `h:mm:ss` when >= 1 hour).
 String formatPlayerDuration(Duration d) => formatDuration(d);
+
+/// Localized tooltip/label for [RepeatMode].
+String localizedRepeatLabel(BuildContext context, RepeatMode mode) =>
+    switch (mode) {
+      RepeatMode.off => context.l10n.playerRepeatOff,
+      RepeatMode.all => context.l10n.playerRepeatAll,
+      RepeatMode.one => context.l10n.playerRepeatOne,
+    };
 
 class QualityChip extends ConsumerWidget {
   const QualityChip({super.key, this.dense = false, this.accentColor});
@@ -243,7 +252,7 @@ class _QualityPickerContent extends ConsumerWidget {
                 ),
               ),
               IconButton(
-                tooltip: 'Close',
+                tooltip: context.l10n.commonClose,
                 visualDensity:
                     MediaQuery.sizeOf(context).width < AppLayoutClass.compactMax ||
                         isMobilePlatform
@@ -617,7 +626,9 @@ class MiniPlayerBar extends ConsumerWidget {
                       mainAxisAlignment: MainAxisAlignment.center,
                       children: [
                         IconButton(
-                          tooltip: shuffled ? 'Shuffle on' : 'Shuffle off',
+                          tooltip: shuffled
+                              ? context.l10n.playerShuffleOn
+                              : context.l10n.playerShuffleOff,
                           visualDensity: iconDensity,
                           onPressed: track != null ? ctrl.toggleShuffle : null,
                           icon: Icon(
@@ -627,7 +638,7 @@ class MiniPlayerBar extends ConsumerWidget {
                           ),
                         ),
                         IconButton(
-                          tooltip: 'Previous',
+                          tooltip: context.l10n.commonPrevious,
                           visualDensity: iconDensity,
                           onPressed: track != null ? ctrl.previous : null,
                           icon: Icon(
@@ -638,10 +649,14 @@ class MiniPlayerBar extends ConsumerWidget {
                         ),
                         SizedBox(width: 4 * s),
                         Semantics(
-                          label: playing ? 'Pause' : 'Play',
+                          label: playing
+                              ? context.l10n.commonPause
+                              : context.l10n.commonPlay,
                           button: true,
                           child: Tooltip(
-                            message: playing ? 'Pause' : 'Play',
+                            message: playing
+                                ? context.l10n.commonPause
+                                : context.l10n.commonPlay,
                             excludeFromSemantics: true,
                             child: FilledButton(
                               onPressed:
@@ -672,7 +687,7 @@ class MiniPlayerBar extends ConsumerWidget {
                         ),
                         SizedBox(width: 4 * s),
                         IconButton(
-                          tooltip: 'Next',
+                          tooltip: context.l10n.commonNext,
                           visualDensity: iconDensity,
                           onPressed: track != null && hasNext
                               ? () => ctrl.next()
@@ -684,7 +699,7 @@ class MiniPlayerBar extends ConsumerWidget {
                           ),
                         ),
                         IconButton(
-                          tooltip: repeatMode.label,
+                          tooltip: localizedRepeatLabel(context, repeatMode),
                           visualDensity: iconDensity,
                           onPressed: track != null ? ctrl.cycleRepeatMode : null,
                           icon: Icon(
@@ -710,7 +725,9 @@ class MiniPlayerBar extends ConsumerWidget {
                   children: [
                     _MiniBarStarButton(track: track),
                     IconButton(
-                      tooltip: volume > 0 ? 'Mute' : 'Unmute',
+                      tooltip: volume > 0
+                          ? context.l10n.playerMute
+                          : context.l10n.playerUnmute,
                       visualDensity: iconDensity,
                       onPressed: () {
                         final target = volume > 0 ? 0.0 : 1.0;
@@ -739,7 +756,7 @@ class MiniPlayerBar extends ConsumerWidget {
                             scale: s,
                           ),
                           child: Semantics(
-                            label: 'Volume',
+                            label: context.l10n.playerVolume,
                             child: Slider(
                               value: volume,
                               semanticFormatterCallback: (v) =>
@@ -823,7 +840,7 @@ class MiniPlayerBar extends ConsumerWidget {
                       ),
                     ),
                     IconButton(
-                      tooltip: 'Expand player (F)',
+                      tooltip: '${context.l10n.playerExpand} (F)',
                       visualDensity: iconDensity,
                       onPressed: track != null
                           ? () => ref
@@ -1431,7 +1448,9 @@ class MiniPlayerCard extends ConsumerWidget {
                             ),
                           ),
                           IconButton(
-                            tooltip: playing ? 'Pause' : 'Play',
+                            tooltip: playing
+                                ? context.l10n.commonPause
+                                : context.l10n.commonPlay,
                             constraints: const BoxConstraints(
                               minWidth: 48,
                               minHeight: 48,
@@ -1868,7 +1887,7 @@ Future<String?> _showAdaptiveActionMenu({
                       ),
                     ),
                     IconButton(
-                      tooltip: 'Close',
+                      tooltip: sheetCtx.l10n.commonClose,
                       constraints: const BoxConstraints(
                         minWidth: 48,
                         minHeight: 48,
@@ -1947,19 +1966,19 @@ Future<void> showTrackContextMenuAt({
     fallbackIcon: LucideIcons.music,
     actions: [
       if (canPlayFromList)
-        const _AdaptiveMenuAction(
+        _AdaptiveMenuAction(
           value: 'play',
-          label: 'Play',
+          label: context.l10n.commonPlay,
           icon: LucideIcons.play,
         ),
-      const _AdaptiveMenuAction(
+      _AdaptiveMenuAction(
         value: 'next',
-        label: 'Play next',
+        label: context.l10n.actionPlayNext,
         icon: LucideIcons.listStart,
       ),
-      const _AdaptiveMenuAction(
+      _AdaptiveMenuAction(
         value: 'queue',
-        label: 'Add to queue',
+        label: context.l10n.actionAddToQueue,
         icon: LucideIcons.listPlus,
       ),
       if (hasAccount) ...[
@@ -1979,14 +1998,14 @@ Future<void> showTrackContextMenuAt({
       if (hasAccount && DownloadStorage.isSupported)
         _AdaptiveMenuAction(
           value: 'download',
-          label: isTrackOffline ? 'Remove download' : 'Download',
+          label: isTrackOffline ? 'Remove download' : context.l10n.commonDownload,
           icon: isTrackOffline ? LucideIcons.trash2 : LucideIcons.download,
           destructive: isTrackOffline,
         ),
       if (hasAccount) ...[
-        const _AdaptiveMenuAction(
+        _AdaptiveMenuAction(
           value: 'playlist',
-          label: 'Add to playlist…',
+          label: '${context.l10n.actionAddToPlaylist}…',
           icon: LucideIcons.listMusic,
         ),
         if (canBookmark)
@@ -1995,9 +2014,9 @@ Future<void> showTrackContextMenuAt({
             label: 'Save Bookmark…',
             icon: LucideIcons.bookmarkPlus,
           ),
-        const _AdaptiveMenuAction(
+        _AdaptiveMenuAction(
           value: 'radio',
-          label: 'Start radio',
+          label: context.l10n.actionStartRadio,
           icon: LucideIcons.radio,
         ),
         if (activeSrv.isOnzoku && !track.id.startsWith('fed:'))
@@ -2006,9 +2025,9 @@ Future<void> showTrackContextMenuAt({
             label: 'Build Acoustic Bridge…',
             icon: LucideIcons.waypoints,
           ),
-        const _AdaptiveMenuAction(
+        _AdaptiveMenuAction(
           value: 'share',
-          label: 'Share…',
+          label: '${context.l10n.commonShare}…',
           icon: LucideIcons.share2,
         ),
       ],
@@ -2018,21 +2037,21 @@ Future<void> showTrackContextMenuAt({
         icon: LucideIcons.info,
       ),
       if (canEditTags)
-        const _AdaptiveMenuAction(
+        _AdaptiveMenuAction(
           value: 'edit_tags',
-          label: 'Edit tags…',
+          label: '${context.l10n.actionEditTags}…',
           icon: LucideIcons.tags,
         ),
       if (hasAccount && includeAlbumAction && track.albumId.isNotEmpty)
-        const _AdaptiveMenuAction(
+        _AdaptiveMenuAction(
           value: 'album',
-          label: 'Go to album',
+          label: context.l10n.actionGoToAlbum,
           icon: LucideIcons.disc3,
         ),
       if (hasAccount && track.navigableArtists.any((a) => a.id.isNotEmpty))
-        const _AdaptiveMenuAction(
+        _AdaptiveMenuAction(
           value: 'artist',
-          label: 'Go to artist',
+          label: context.l10n.actionGoToArtist,
           icon: LucideIcons.user,
         ),
     ],
@@ -2253,20 +2272,24 @@ Future<void> showAlbumContextMenu(
     coverId: album.coverArt,
     fallbackIcon: LucideIcons.disc3,
     actions: [
-      const _AdaptiveMenuAction(value: 'play', label: 'Play', icon: LucideIcons.play),
-      const _AdaptiveMenuAction(
+      _AdaptiveMenuAction(
+        value: 'play',
+        label: context.l10n.commonPlay,
+        icon: LucideIcons.play,
+      ),
+      _AdaptiveMenuAction(
         value: 'shuffle',
-        label: 'Shuffle',
+        label: context.l10n.commonShuffle,
         icon: LucideIcons.shuffle,
       ),
-      const _AdaptiveMenuAction(
+      _AdaptiveMenuAction(
         value: 'next',
-        label: 'Play next',
+        label: context.l10n.actionPlayNext,
         icon: LucideIcons.listStart,
       ),
-      const _AdaptiveMenuAction(
+      _AdaptiveMenuAction(
         value: 'queue',
-        label: 'Add to queue',
+        label: context.l10n.actionAddToQueue,
         icon: LucideIcons.listPlus,
       ),
       _AdaptiveMenuAction(
@@ -2288,30 +2311,30 @@ Future<void> showAlbumContextMenu(
           icon: isAlbumSaved ? LucideIcons.trash2 : LucideIcons.download,
           destructive: isAlbumSaved,
         ),
-      const _AdaptiveMenuAction(
+      _AdaptiveMenuAction(
         value: 'playlist',
-        label: 'Add to playlist…',
+        label: '${context.l10n.actionAddToPlaylist}…',
         icon: LucideIcons.listMusic,
       ),
-      const _AdaptiveMenuAction(
+      _AdaptiveMenuAction(
         value: 'radio',
-        label: 'Start radio',
+        label: context.l10n.actionStartRadio,
         icon: LucideIcons.radio,
       ),
-      const _AdaptiveMenuAction(
+      _AdaptiveMenuAction(
         value: 'share',
-        label: 'Share…',
+        label: '${context.l10n.commonShare}…',
         icon: LucideIcons.share2,
       ),
       if (canEditTags)
-        const _AdaptiveMenuAction(
+        _AdaptiveMenuAction(
           value: 'edit_tags',
-          label: 'Edit tags…',
+          label: '${context.l10n.actionEditTags}…',
           icon: LucideIcons.tags,
         ),
-      const _AdaptiveMenuAction(
+      _AdaptiveMenuAction(
         value: 'open',
-        label: 'Go to album',
+        label: context.l10n.actionGoToAlbum,
         icon: LucideIcons.arrowUpRight,
       ),
     ],
@@ -2421,24 +2444,28 @@ Future<void> showPlaylistContextMenu(
     context: context,
     globalPos: globalPos,
     title: playlist.name,
-    subtitle: '${playlist.songCount} tracks',
+    subtitle: context.l10n.trackCountLabel(playlist.songCount),
     coverId: playlist.displayCoverArt,
     fallbackIcon: LucideIcons.listMusic,
     actions: [
-      const _AdaptiveMenuAction(value: 'play', label: 'Play', icon: LucideIcons.play),
-      const _AdaptiveMenuAction(
+      _AdaptiveMenuAction(
+        value: 'play',
+        label: context.l10n.commonPlay,
+        icon: LucideIcons.play,
+      ),
+      _AdaptiveMenuAction(
         value: 'shuffle',
-        label: 'Shuffle',
+        label: context.l10n.commonShuffle,
         icon: LucideIcons.shuffle,
       ),
-      const _AdaptiveMenuAction(
+      _AdaptiveMenuAction(
         value: 'next',
-        label: 'Play next',
+        label: context.l10n.actionPlayNext,
         icon: LucideIcons.listStart,
       ),
-      const _AdaptiveMenuAction(
+      _AdaptiveMenuAction(
         value: 'queue',
-        label: 'Add to queue',
+        label: context.l10n.actionAddToQueue,
         icon: LucideIcons.listPlus,
       ),
       if (DownloadStorage.isSupported)
@@ -2459,9 +2486,9 @@ Future<void> showPlaylistContextMenu(
           label: 'Export M3U8…',
           icon: LucideIcons.fileDown,
         ),
-      const _AdaptiveMenuAction(
+      _AdaptiveMenuAction(
         value: 'share',
-        label: 'Share…',
+        label: '${context.l10n.commonShare}…',
         icon: LucideIcons.share2,
       ),
       const _AdaptiveMenuAction(
@@ -2469,9 +2496,9 @@ Future<void> showPlaylistContextMenu(
         label: 'Go to playlist',
         icon: LucideIcons.arrowUpRight,
       ),
-      const _AdaptiveMenuAction(
+      _AdaptiveMenuAction(
         value: 'delete',
-        label: 'Delete playlist',
+        label: context.l10n.actionDeletePlaylist,
         icon: LucideIcons.trash2,
         destructive: true,
       ),
@@ -2587,7 +2614,7 @@ Future<bool> deletePlaylistOrSmart(
       actions: [
         TextButton(
           onPressed: () => Navigator.of(ctx).pop(false),
-          child: const Text('Cancel'),
+          child: Text(ctx.l10n.commonCancel),
         ),
         FilledButton(
           style: FilledButton.styleFrom(
@@ -2595,7 +2622,7 @@ Future<bool> deletePlaylistOrSmart(
             foregroundColor: AppAccent.onAccentFor(c.err),
           ),
           onPressed: () => Navigator.of(ctx).pop(true),
-          child: const Text('Delete'),
+          child: Text(ctx.l10n.commonDelete),
         ),
       ],
     ),
@@ -2684,14 +2711,14 @@ Future<void> showArtistContextMenu(
         icon: Icons.star_outline_rounded,
       ),
       if (canEditTags)
-        const _AdaptiveMenuAction(
+        _AdaptiveMenuAction(
           value: 'edit_tags',
-          label: 'Edit tags…',
+          label: '${context.l10n.actionEditTags}…',
           icon: LucideIcons.tags,
         ),
-      const _AdaptiveMenuAction(
+      _AdaptiveMenuAction(
         value: 'open',
-        label: 'Go to artist',
+        label: context.l10n.actionGoToArtist,
         icon: LucideIcons.arrowUpRight,
       ),
     ],
@@ -2831,9 +2858,9 @@ Future<void> showQueueItemContextMenu(
         label: 'Play now',
         icon: LucideIcons.play,
       ),
-      const _AdaptiveMenuAction(
+      _AdaptiveMenuAction(
         value: 'next',
-        label: 'Play next',
+        label: context.l10n.actionPlayNext,
         icon: LucideIcons.listStart,
       ),
       if (canMoveUp)
@@ -2855,9 +2882,9 @@ Future<void> showQueueItemContextMenu(
               : 'Rate…',
           icon: Icons.star_outline_rounded,
         ),
-        const _AdaptiveMenuAction(
+        _AdaptiveMenuAction(
           value: 'playlist',
-          label: 'Add to playlist…',
+          label: '${context.l10n.actionAddToPlaylist}…',
           icon: LucideIcons.listMusic,
         ),
         if (canBookmark)
@@ -2866,9 +2893,9 @@ Future<void> showQueueItemContextMenu(
             label: 'Save Bookmark…',
             icon: LucideIcons.bookmarkPlus,
           ),
-        const _AdaptiveMenuAction(
+        _AdaptiveMenuAction(
           value: 'radio',
-          label: 'Start radio',
+          label: context.l10n.actionStartRadio,
           icon: LucideIcons.radio,
         ),
         if (activeSrv.isOnzoku && !track.id.startsWith('fed:'))
@@ -2877,9 +2904,9 @@ Future<void> showQueueItemContextMenu(
             label: 'Build Acoustic Bridge…',
             icon: LucideIcons.waypoints,
           ),
-        const _AdaptiveMenuAction(
+        _AdaptiveMenuAction(
           value: 'share',
-          label: 'Share…',
+          label: '${context.l10n.commonShare}…',
           icon: LucideIcons.share2,
         ),
       ],
@@ -2889,15 +2916,15 @@ Future<void> showQueueItemContextMenu(
         icon: LucideIcons.info,
       ),
       if (hasAccount && track.albumId.isNotEmpty)
-        const _AdaptiveMenuAction(
+        _AdaptiveMenuAction(
           value: 'album',
-          label: 'Go to album',
+          label: context.l10n.actionGoToAlbum,
           icon: LucideIcons.disc3,
         ),
       if (hasAccount && track.navigableArtists.any((a) => a.id.isNotEmpty))
-        const _AdaptiveMenuAction(
+        _AdaptiveMenuAction(
           value: 'artist',
-          label: 'Go to artist',
+          label: context.l10n.actionGoToArtist,
           icon: LucideIcons.user,
         ),
       const _AdaptiveMenuAction(

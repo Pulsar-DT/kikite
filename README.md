@@ -24,6 +24,10 @@
     <a href="https://github.com/Pulsar-DT/onzoku">Onzoku Server</a> •
     <a href="PRIVACY.md">Privacy</a>
   </p>
+
+  <p>
+    <strong>English</strong> | <a href="README.zh-CN.md">简体中文</a>
+  </p>
 </div>
 
 <p align="center">

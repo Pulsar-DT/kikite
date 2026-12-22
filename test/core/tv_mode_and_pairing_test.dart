@@ -245,6 +245,8 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(find.text('TV / 10-Foot Mode'), findsOneWidget);
+      await tester.ensureVisible(find.text('On'));
+      await tester.pumpAndSettle();
       await tester.tap(find.text('On'));
       await tester.pumpAndSettle();
 

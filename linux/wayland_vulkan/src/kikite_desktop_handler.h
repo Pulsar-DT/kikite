@@ -27,6 +27,9 @@ namespace kikite {
 // Reads persisted frameless preference (~/.config/kikite/frameless).
 bool ReadFramelessPref();
 
+// Reads persisted transparent preference (~/.config/kikite/transparent).
+bool ReadTransparentPref();
+
 // Prepares argv for ivi-homescreen when invoked directly as `kikite`.
 // - Sets KIKITE_RUNNER=wayland-vulkan in environment.
 // - If another Kikite instance is already listening on the single-instance

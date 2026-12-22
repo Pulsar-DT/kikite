@@ -17,6 +17,7 @@ import '../../core/theme/display_topology.dart';
 import '../../core/theme/haptics.dart';
 import '../../core/theme/tokens.dart';
 import '../../core/theme/widgets.dart';
+import '../../l10n/l10n.dart';
 import '../../shared/widgets/music_folder_filter_pill.dart';
 import '../player/player_widgets.dart';
 
@@ -98,6 +99,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
   @override
   Widget build(BuildContext context) {
     final c = context.colors;
+    final l10n = context.l10n;
     final srv = ref.watch(activeServerProvider);
     final feedAsync = ref.watch(homeFeedProvider);
 
@@ -106,7 +108,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
         child: FilledButton.icon(
           onPressed: () => context.push('/auth'),
           icon: const Icon(LucideIcons.server, size: 18),
-          label: const Text('Choose a server'),
+          label: Text(l10n.onboardingConnectServer),
         ),
       );
     }
@@ -116,15 +118,15 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
       child: feedAsync.when(
         loading: () => ListView(
           padding: const EdgeInsets.all(AppTokens.spaceLg),
-          children: const [
-            SectionHeader(title: 'Recently played'),
-            SkeletonCardRow(),
-            SizedBox(height: AppTokens.spaceLg),
-            SectionHeader(title: 'Newly added'),
-            SkeletonCardRow(),
-            SizedBox(height: AppTokens.spaceLg),
-            SectionHeader(title: 'Most played'),
-            SkeletonCardRow(),
+          children: [
+            SectionHeader(title: l10n.homeRecentlyPlayed),
+            const SkeletonCardRow(),
+            const SizedBox(height: AppTokens.spaceLg),
+            SectionHeader(title: l10n.homeRecentlyAdded),
+            const SkeletonCardRow(),
+            const SizedBox(height: AppTokens.spaceLg),
+            SectionHeader(title: l10n.homeMostPlayed),
+            const SkeletonCardRow(),
           ],
         ),
         error: (err, _) => NetworkErrorView(
@@ -214,7 +216,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
               ],
               if (feed.recent.isNotEmpty) ...[
                 _AlbumRowSection(
-                  title: 'Recently played',
+                  title: l10n.homeRecentlyPlayed,
                   albums: feed.recent,
                   cardSize: cardSize,
                   onRefresh: refreshFeed,
@@ -223,7 +225,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
               ],
               if (feed.frequent.isNotEmpty) ...[
                 _AlbumRowSection(
-                  title: 'Most played',
+                  title: l10n.homeMostPlayed,
                   albums: feed.frequent,
                   cardSize: cardSize,
                   onRefresh: refreshFeed,
@@ -232,7 +234,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
               ],
               if (feed.newest.isNotEmpty) ...[
                 _AlbumRowSection(
-                  title: 'Newly added',
+                  title: l10n.homeRecentlyAdded,
                   albums: feed.newest,
                   cardSize: cardSize,
                   onRefresh: refreshFeed,
@@ -241,7 +243,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
               ],
               if (feed.random.isNotEmpty) ...[
                 _AlbumRowSection(
-                  title: 'Random picks',
+                  title: l10n.homeRandomAlbums,
                   albums: feed.random,
                   cardSize: cardSize,
                   onRefresh: refreshFeed,
@@ -250,7 +252,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
               ],
               if (feed.playlists.isNotEmpty) ...[
                 _HorizontalCarouselSection(
-                  title: 'Playlists',
+                  title: l10n.homePinnedPlaylists,
                   itemCount: feed.playlists.length,
                   height:
                       cardSize + MediaQuery.textScalerOf(context).scale(46) + 10,
@@ -310,7 +312,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                                 ],
                               ),
                               Text(
-                                '${pl.songCount} tracks',
+                                l10n.trackCountLabel(pl.songCount),
                                 style: TextStyle(color: c.dim, fontSize: 12),
                               ),
                             ],
@@ -342,8 +344,8 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                         final msg = isLocal
                             ? (scanning
                                   ? 'Scanning local music folders…'
-                                  : 'No audio files found in your local folders yet.')
-                            : 'No library items returned by server yet.';
+                                  : l10n.homeLocalEmptyTitle)
+                            : l10n.homeEmptySubtitle;
                         return Text(
                           msg,
                           style: TextStyle(color: c.dim),
@@ -413,7 +415,7 @@ class _ListeningStatsEntryCard extends StatelessWidget {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(
-                      'Listening Stats',
+                      context.l10n.navListeningStats,
                       style: TextStyle(
                         color: c.text,
                         fontSize: 15,
@@ -745,7 +747,7 @@ class _HeroBannerState extends ConsumerState<_HeroBanner> {
                           color: Colors.black.withValues(alpha: 0.42),
                           shape: const CircleBorder(),
                           child: IconButton(
-                            tooltip: 'Refresh featured picks',
+                            tooltip: context.l10n.commonRefresh,
                             visualDensity: VisualDensity.compact,
                             onPressed: widget.onRefresh,
                             icon: const Icon(
@@ -766,7 +768,7 @@ class _HeroBannerState extends ConsumerState<_HeroBanner> {
                             color: Colors.black.withValues(alpha: 0.42),
                             shape: const CircleBorder(),
                             child: IconButton(
-                              tooltip: 'Previous slide',
+                              tooltip: context.l10n.commonPrevious,
                               visualDensity: VisualDensity.compact,
                               onPressed: () => _goToPage(_index - 1),
                               icon: const Icon(
@@ -787,7 +789,7 @@ class _HeroBannerState extends ConsumerState<_HeroBanner> {
                             color: Colors.black.withValues(alpha: 0.42),
                             shape: const CircleBorder(),
                             child: IconButton(
-                              tooltip: 'Next slide',
+                              tooltip: context.l10n.commonNext,
                               visualDensity: VisualDensity.compact,
                               onPressed: () => _goToPage(_index + 1),
                               icon: const Icon(
@@ -1172,7 +1174,7 @@ class _HeroAlbumSlide extends ConsumerWidget {
                       FilledButton.icon(
                         onPressed: () => unawaited(playAlbum(shuffle: false)),
                         icon: const Icon(Icons.play_arrow_rounded, size: 22),
-                        label: const Text('Play'),
+                        label: Text(context.l10n.commonPlay),
                         style: FilledButton.styleFrom(
                           backgroundColor: c.accent,
                           foregroundColor: c.onAccent,
@@ -1186,7 +1188,7 @@ class _HeroAlbumSlide extends ConsumerWidget {
                       OutlinedButton.icon(
                         onPressed: () => unawaited(playAlbum(shuffle: true)),
                         icon: const Icon(LucideIcons.shuffle, size: 16),
-                        label: const Text('Shuffle'),
+                        label: Text(context.l10n.commonShuffle),
                         style: OutlinedButton.styleFrom(
                           foregroundColor: c.text,
                           side: BorderSide(color: c.line),
@@ -1198,7 +1200,7 @@ class _HeroAlbumSlide extends ConsumerWidget {
                       ),
                     ] else
                       IconButton(
-                        tooltip: 'Play album',
+                        tooltip: context.l10n.commonPlay,
                         onPressed: () => unawaited(playAlbum(shuffle: false)),
                         style: IconButton.styleFrom(
                           backgroundColor: c.accent,
@@ -1311,7 +1313,7 @@ class _HorizontalCarouselSectionState
                   children: [
                     if (widget.onRefresh != null)
                       IconButton(
-                        tooltip: 'Refresh ${widget.title}',
+                        tooltip: '${context.l10n.commonRefresh} ${widget.title}',
                         visualDensity: VisualDensity.compact,
                         onPressed: () {
                           if (_scrollCtrl.hasClients && _scrollCtrl.offset > 0) {
@@ -1436,7 +1438,7 @@ class _QuickPicksSection extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final c = context.colors;
     return _HorizontalCarouselSection(
-      title: 'Quick picks',
+      title: context.l10n.homeQuickPicks,
       itemCount: picks.length,
       height: cardSize + MediaQuery.textScalerOf(context).scale(46) + 10,
       onRefresh: onRefresh,
@@ -1538,7 +1540,7 @@ class _CollageCover extends StatelessWidget {
                 behavior: HitTestBehavior.opaque,
                 onTap: onStartRadio,
                 child: Tooltip(
-                  message: 'Start radio',
+                  message: context.l10n.actionStartRadio,
                   child: SizedBox(
                     width: isCompact ? 48 : 34,
                     height: isCompact ? 48 : 34,
@@ -2013,7 +2015,7 @@ class _MixCompactTile extends StatelessWidget {
                     if (canFitPlayCircle || loading) ...[
                       const SizedBox(width: 6),
                       Tooltip(
-                        message: 'Play ${mix.title}',
+                        message: '${context.l10n.commonPlay} ${mix.title}',
                         child: Container(
                           width: playSize,
                           height: playSize,
@@ -2306,7 +2308,7 @@ class _QuickMixBuilderSheetState extends ConsumerState<_QuickMixBuilderSheet> {
                 ),
               ),
               IconButton(
-                tooltip: 'Close',
+                tooltip: context.l10n.commonClose,
                 visualDensity: VisualDensity.compact,
                 onPressed: () => Navigator.of(context).pop(),
                 icon: Icon(LucideIcons.x, size: 18, color: c.dim),
@@ -2471,7 +2473,7 @@ class _QuickMixBuilderSheetState extends ConsumerState<_QuickMixBuilderSheet> {
                   children: [
                     for (final count in _trackCountOptions)
                       ChoiceChip(
-                        label: Text('$count tracks'),
+                        label: Text(context.l10n.trackCountLabel(count)),
                         selected: _trackCount == count,
                         onSelected: (_) => setState(() => _trackCount = count),
                       ),

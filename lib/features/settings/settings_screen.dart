@@ -16,6 +16,7 @@ import '../../core/downloads/download_storage.dart';
 import '../../core/theme/tokens.dart';
 import '../../core/theme/widgets.dart';
 import '../../core/updates/update_checker.dart' hide compareSemver;
+import '../../l10n/l10n.dart';
 import '../../shared/desktop_window_chrome.dart';
 import '../downloads/downloads_screen.dart';
 import '../onzoku/onzoku_manager_screen.dart';
@@ -93,6 +94,21 @@ enum _SettingsCategory {
   final String label;
   final String description;
   final IconData icon;
+
+  String localizedLabel(AppLocalizations l10n) => switch (this) {
+    _SettingsCategory.server => l10n.settingsCategoryServer,
+    _SettingsCategory.localLibrary => l10n.settingsCategoryLocalLibrary,
+    _SettingsCategory.appearance => l10n.settingsCategoryAppearance,
+    _SettingsCategory.playerLayouts =>
+      l10n.localeName == 'en' ? label : l10n.settingsCategoryPlayerLayouts,
+    _SettingsCategory.playback => l10n.settingsCategoryPlayback,
+    _SettingsCategory.downloads => l10n.settingsCategoryDownloads,
+    _SettingsCategory.discord =>
+      l10n.localeName == 'en' ? label : l10n.settingsCategoryDiscord,
+    _SettingsCategory.advanced => l10n.settingsCategoryAdvanced,
+    _SettingsCategory.about =>
+      l10n.localeName == 'en' ? label : l10n.settingsCategoryAbout,
+  };
 }
 
 class _SettingSearchEntry {
@@ -114,7 +130,7 @@ class _SettingSearchEntry {
   final VoidCallback? directAction;
   final bool isExternalLink;
 
-  bool matches(String query) {
+  bool matches(String query, AppLocalizations l10n) {
     final tokens = query
         .trim()
         .toLowerCase()
@@ -122,7 +138,7 @@ class _SettingSearchEntry {
         .where((t) => t.isNotEmpty);
     if (tokens.isEmpty) return true;
     final haystack =
-        '${title.toLowerCase()} ${subtitle.toLowerCase()} ${category.label.toLowerCase()} ${keywords.toLowerCase()}';
+        '${title.toLowerCase()} ${subtitle.toLowerCase()} ${category.label.toLowerCase()} ${category.localizedLabel(l10n).toLowerCase()} ${keywords.toLowerCase()}';
     return tokens.every(haystack.contains);
   }
 }
@@ -181,6 +197,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
   }
 
   String _categorySubtitle(
+    BuildContext context,
     _SettingsCategory cat,
     SettingsState settings,
     ServersState srvState,
@@ -188,24 +205,25 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
     List<SavedPlayerLayoutPreset> savedPresets,
     LocalLibraryIndex localIdx,
   ) {
+    final l10n = context.l10n;
     final srv = srvState.activeServer;
     return switch (cat) {
       _SettingsCategory.server =>
         srv == null
-            ? 'No server connected'
+            ? l10n.settingsNoServerConnected
             : srv.isLocal
-            ? '${srv.name} · Local folders'
+            ? '${srv.name} · ${l10n.settingsLocalFoldersBadge}'
             : (srv.username.isNotEmpty
                   ? '${srv.name} · ${srv.username}'
                   : srv.name),
       _SettingsCategory.localLibrary =>
         localIdx.folderCount == 0
-            ? 'No folders added'
-            : '${localIdx.trackCount} ${localIdx.trackCount == 1 ? 'track' : 'tracks'} · '
-                  '${localIdx.enabledFolderCount} ${localIdx.enabledFolderCount == 1 ? 'folder' : 'folders'}',
+            ? l10n.settingsNoFoldersAdded
+            : '${l10n.trackCountLabel(localIdx.trackCount)} · '
+                  '${l10n.folderCountLabel(localIdx.enabledFolderCount)}',
       _SettingsCategory.appearance =>
         settings.followSystemTheme
-            ? 'Auto (${settings.lightThemeMode.label} / ${settings.darkThemeMode.label}) · ${settings.accent.label}'
+            ? '${l10n.commonAuto} (${settings.lightThemeMode.label} / ${settings.darkThemeMode.label}) · ${settings.accent.label}'
             : '${settings.themeMode.label} · ${settings.accent.label}',
       _SettingsCategory.playerLayouts => playerLayoutLabel(
         settings.expandedPlayerLayout,
@@ -214,13 +232,15 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
       _SettingsCategory.playback =>
         '${settings.serverTranscodeProfile?.label ?? settings.audioQuality.label}${settings.gaplessEnabled ? ' · Gapless' : ''}',
       _SettingsCategory.downloads =>
-        '${formatDownloadBytes(dl.totalCompletedBytes)} used · ${dl.completedTracks.length} tracks',
+        '${formatDownloadBytes(dl.totalCompletedBytes)} used · ${l10n.trackCountLabel(dl.completedTracks.length)}',
       _SettingsCategory.discord =>
-        settings.discordRpcEnabled ? 'Connected' : 'Rich Presence',
+        settings.discordRpcEnabled
+            ? l10n.settingsConnected
+            : l10n.settingsRichPresence,
       _SettingsCategory.advanced =>
         isDesktopOS
-            ? 'Extensions, shortcuts & logs'
-            : 'Extensions, logs & diagnostics',
+            ? l10n.settingsAdvancedDesktopSubtitle
+            : l10n.settingsAdvancedMobileSubtitle,
       _SettingsCategory.about => 'v${UpdateChecker.defaultAppVersion}',
     };
   }
@@ -260,6 +280,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
     ServersState srvState,
     List<_SettingsCategory> availableCategories,
   ) {
+    final l10n = context.l10n;
     final srv = srvState.activeServer;
     final isLocal = srv?.isLocal == true;
     final isOnzoku = srv?.isOnzoku == true;
@@ -338,8 +359,8 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                 'server admin users keys sonic transcode logs onzoku',
             directAction: () => context.push('/admin'),
           ),
-        const _SettingSearchEntry(
-          title: 'Sign out',
+        _SettingSearchEntry(
+          title: l10n.commonSignOut,
           subtitle: 'Remove server and clear active session',
           category: _SettingsCategory.server,
           icon: LucideIcons.logOut,
@@ -356,8 +377,8 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
           icon: LucideIcons.folderOpen,
           keywords: 'local music folders directory offline library storage',
         ),
-        const _SettingSearchEntry(
-          title: 'Add music folder',
+        _SettingSearchEntry(
+          title: l10n.onboardingAddFolder,
           subtitle: 'Pick or drop a folder on this device to index audio files',
           category: _SettingsCategory.localLibrary,
           icon: LucideIcons.folderPlus,
@@ -448,22 +469,22 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
       ],
 
       // Appearance
-      const _SettingSearchEntry(
-        title: 'Theme',
-        subtitle: 'Choose the base surface palette across Kikite',
+      _SettingSearchEntry(
+        title: l10n.settingsTheme,
+        subtitle: l10n.settingsThemeSubtitle,
         category: _SettingsCategory.appearance,
         icon: LucideIcons.palette,
         keywords: 'theme dark light amoled midnight surface palette',
       ),
-      const _SettingSearchEntry(
-        title: 'Accent color',
+      _SettingSearchEntry(
+        title: l10n.settingsAccentColor,
         subtitle: 'Highlight color for controls and focus states',
         category: _SettingsCategory.appearance,
         icon: LucideIcons.paintbrush,
         keywords: 'accent color teal violet blue tint highlight',
       ),
-      const _SettingSearchEntry(
-        title: 'Background ambience',
+      _SettingSearchEntry(
+        title: l10n.settingsBackgroundAmbience,
         subtitle: 'Artwork-derived backdrop style behind views',
         category: _SettingsCategory.appearance,
         icon: LucideIcons.sparkles,
@@ -478,8 +499,8 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
             'player layout presets modular editor workspace custom export import base64 aspect ratio colors sub-layouts',
       ),
       if (!kIsWeb && defaultTargetPlatform == TargetPlatform.android)
-        const _SettingSearchEntry(
-          title: 'Dynamic app icon',
+        _SettingSearchEntry(
+          title: l10n.settingsDynamicAppIcon,
           subtitle: 'Match launcher icon to accent color',
           category: _SettingsCategory.appearance,
           icon: LucideIcons.sparkles,
@@ -489,24 +510,24 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
           defaultTargetPlatform == TargetPlatform.linux ||
           defaultTargetPlatform == TargetPlatform.macOS ||
           defaultTargetPlatform == TargetPlatform.windows)
-        const _SettingSearchEntry(
-          title: 'Desktop top bar search',
+        _SettingSearchEntry(
+          title: l10n.settingsTopSearchBar,
           subtitle: 'Show the floating search bar at the top of the shell',
           category: _SettingsCategory.appearance,
           icon: LucideIcons.search,
           keywords: 'desktop top bar search command floating',
         ),
       if (isDesktopOS)
-        const _SettingSearchEntry(
-          title: 'Custom window titlebar (frameless)',
+        _SettingSearchEntry(
+          title: l10n.settingsCustomTitleBar,
           subtitle: 'Hide OS window frame and use the top bar window controls',
           category: _SettingsCategory.appearance,
           icon: LucideIcons.appWindow,
           keywords: 'custom window titlebar frameless chrome border',
         ),
       if (isDesktopOS)
-        const _SettingSearchEntry(
-          title: 'Minimize to system tray',
+        _SettingSearchEntry(
+          title: l10n.settingsMinimizeToTray,
           subtitle: 'Keep Kikite running in the system tray on window close',
           category: _SettingsCategory.appearance,
           icon: LucideIcons.panelBottomClose,
@@ -595,8 +616,8 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
           keywords: 'keep screen on wake lock wakelock sleep mobile',
         ),
       ],
-      const _SettingSearchEntry(
-        title: 'Sleep timer',
+      _SettingSearchEntry(
+        title: l10n.playerSleepTimer,
         subtitle: 'Automatically pause playback after a duration or track',
         category: _SettingsCategory.playback,
         icon: LucideIcons.timer,
@@ -612,8 +633,8 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
           icon: LucideIcons.hardDrive,
           keywords: 'offline storage limit cap eviction gb cache',
         ),
-        const _SettingSearchEntry(
-          title: 'Wi-Fi only downloads',
+        _SettingSearchEntry(
+          title: l10n.downloadsWifiOnly,
           subtitle: 'Defer offline downloads when on metered mobile data',
           category: _SettingsCategory.downloads,
           icon: LucideIcons.wifi,
@@ -646,8 +667,8 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
 
       // Discord (Desktop local IPC)
       if (hasDiscord && isDesktopOS) ...[
-        const _SettingSearchEntry(
-          title: 'Discord Rich Presence',
+        _SettingSearchEntry(
+          title: l10n.settingsCategoryDiscord,
           subtitle: 'Broadcast current track to the local Discord client',
           category: _SettingsCategory.discord,
           icon: LucideIcons.radio,
@@ -689,8 +710,8 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
       ),
 
       // About & Updates
-      const _SettingSearchEntry(
-        title: 'Kikite',
+      _SettingSearchEntry(
+        title: l10n.appTitle,
         subtitle: 'v${UpdateChecker.defaultAppVersion} · App version info',
         category: _SettingsCategory.about,
         icon: LucideIcons.info,
@@ -849,6 +870,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
     required bool isDesktop,
   }) {
     final c = context.colors;
+    final l10n = context.l10n;
     if (results.isEmpty) {
       return Padding(
         padding: EdgeInsets.symmetric(
@@ -868,7 +890,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
           SettingsActionRow(
             icon: entry.icon,
             title: entry.title,
-            subtitle: '${entry.category.label} · ${entry.subtitle}',
+            subtitle: '${entry.category.localizedLabel(l10n)} · ${entry.subtitle}',
             trailing: entry.isExternalLink
                 ? Icon(LucideIcons.externalLink, size: 15, color: c.dim)
                 : null,
@@ -893,6 +915,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
     required bool customTitleBar,
   }) {
     final c = context.colors;
+    final l10n = context.l10n;
     final srv = srvState.activeServer;
     final categories = _availableCategories(srv);
     final effectiveSelected = categories.contains(_selectedCategory)
@@ -901,7 +924,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
     final isSearching = _filter.trim().isNotEmpty;
     final searchResults = isSearching
         ? _buildSearchEntries(context, srvState, categories)
-              .where((e) => e.matches(_filter))
+              .where((e) => e.matches(_filter, l10n))
               .toList()
         : const <_SettingSearchEntry>[];
     final matchedCategories = {for (final r in searchResults) r.category};
@@ -927,7 +950,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                   child: Row(
                     children: [
                       IconButton(
-                        tooltip: 'Back',
+                        tooltip: l10n.commonBack,
                         onPressed: _exitSettings,
                         icon: const Icon(
                           LucideIcons.chevronLeft,
@@ -938,7 +961,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                       const SizedBox(width: 2),
                       Expanded(
                         child: Text(
-                          'Settings',
+                          l10n.settingsTitle,
                           style: TextStyle(
                             color: c.text,
                             fontSize: 16,
@@ -1065,7 +1088,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                           for (final cat in categories)
                             _DesktopCategoryRailItem(
                               icon: cat.icon,
-                              label: cat.label,
+                              label: cat.localizedLabel(l10n),
                               selected: !isSearching && effectiveSelected == cat,
                               dimmed:
                                   isSearching &&
@@ -1112,7 +1135,9 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                                 crossAxisAlignment: CrossAxisAlignment.stretch,
                                 children: [
                                   SettingsCategoryHeader(
-                                    title: effectiveSelected.label,
+                                    title: effectiveSelected.localizedLabel(
+                                      l10n,
+                                    ),
                                     description: effectiveSelected.description,
                                   ),
                                   _buildCategoryContent(
@@ -1138,9 +1163,9 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
               ? Column(
                   children: [
                     DesktopStandaloneTitleBar(
-                      title: 'Settings',
+                      title: l10n.settingsTitle,
                       onBack: _exitSettings,
-                      backTooltip: 'Back',
+                      backTooltip: l10n.commonBack,
                     ),
                     Expanded(child: splitBody),
                   ],
@@ -1161,12 +1186,13 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
     required bool customTitleBar,
   }) {
     final c = context.colors;
+    final l10n = context.l10n;
     final srv = srvState.activeServer;
     final categories = _availableCategories(srv);
     final isSearching = _filter.trim().isNotEmpty;
     final searchResults = isSearching
         ? _buildSearchEntries(context, srvState, categories)
-              .where((e) => e.matches(_filter))
+              .where((e) => e.matches(_filter, l10n))
               .toList()
         : const <_SettingSearchEntry>[];
 
@@ -1280,8 +1306,9 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                     SettingsActionRow(
                       key: Key('settings-hub-cat-${cat.name}'),
                       icon: cat.icon,
-                      title: cat.label,
+                      title: cat.localizedLabel(l10n),
                       subtitle: _categorySubtitle(
+                        context,
                         cat,
                         settings,
                         srvState,
@@ -1307,19 +1334,19 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                 backgroundColor: c.bg,
                 surfaceTintColor: Colors.transparent,
                 leading: IconButton(
-                  tooltip: 'Back',
+                  tooltip: l10n.commonBack,
                   onPressed: _exitSettings,
                   icon: const Icon(LucideIcons.chevronLeft, size: 20),
                 ),
-                title: const Text('Settings'),
+                title: Text(l10n.settingsTitle),
               ),
         body: customTitleBar
             ? Column(
                 children: [
                   DesktopStandaloneTitleBar(
-                    title: 'Settings',
+                    title: l10n.settingsTitle,
                     onBack: _exitSettings,
-                    backTooltip: 'Back',
+                    backTooltip: l10n.commonBack,
                   ),
                   Expanded(child: listBody),
                 ],
@@ -1374,6 +1401,7 @@ class _SettingsCategoryPage extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final c = context.colors;
+    final l10n = context.l10n;
     final customTitleBar = isDesktopCustomTitleBarActive(ref);
     final content = ListView(
       padding: const EdgeInsets.only(bottom: AppTokens.spaceXl),
@@ -1389,19 +1417,19 @@ class _SettingsCategoryPage extends ConsumerWidget {
                 backgroundColor: c.bg,
                 surfaceTintColor: Colors.transparent,
                 leading: IconButton(
-                  tooltip: 'Back',
+                  tooltip: l10n.commonBack,
                   onPressed: () => Navigator.of(context).pop(),
                   icon: const Icon(LucideIcons.chevronLeft, size: 20),
                 ),
-                title: Text(category.label),
+                title: Text(category.localizedLabel(l10n)),
               ),
         body: customTitleBar
             ? Column(
                 children: [
                   DesktopStandaloneTitleBar(
-                    title: category.label,
+                    title: category.localizedLabel(l10n),
                     onBack: () => Navigator.of(context).pop(),
-                    backTooltip: 'Back',
+                    backTooltip: l10n.commonBack,
                   ),
                   Expanded(child: content),
                 ],

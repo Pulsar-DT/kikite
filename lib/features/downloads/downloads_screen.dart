@@ -13,6 +13,7 @@ import '../../core/theme/haptics.dart';
 import '../../core/theme/tokens.dart';
 import '../../core/theme/widgets.dart';
 import '../../core/utils/formatters.dart';
+import '../../l10n/l10n.dart';
 import '../player/player_widgets.dart';
 
 const List<int> kDownloadCapPresetsMb = [512, 1024, 2048, 4096, 8192, 16384, 0];
@@ -130,6 +131,7 @@ class _DownloadsScreenState extends ConsumerState<DownloadsScreen> {
   @override
   Widget build(BuildContext context) {
     final c = context.colors;
+    final l10n = context.l10n;
     final dl = ref.watch(downloadsProvider);
     final settings = ref.watch(settingsProvider);
     final width = MediaQuery.sizeOf(context).width;
@@ -198,7 +200,7 @@ class _DownloadsScreenState extends ConsumerState<DownloadsScreen> {
           children: [
             if (isDesktop)
               Text(
-                'Downloads',
+                l10n.downloadsTitle,
                 style: Theme.of(context).textTheme.headlineMedium,
               )
             else
@@ -215,8 +217,8 @@ class _DownloadsScreenState extends ConsumerState<DownloadsScreen> {
                       : LucideIcons.cloud,
                   iconColor: settings.offlineMode ? c.warn : c.dim,
                   label: settings.offlineMode
-                      ? 'Offline Mode: ON'
-                      : 'Offline Mode',
+                      ? '${l10n.downloadsOfflineMode}: ON'
+                      : l10n.downloadsOfflineMode,
                   selected: settings.offlineMode,
                   accentColor: c.warn,
                   onTap: () {
@@ -240,7 +242,11 @@ class _DownloadsScreenState extends ConsumerState<DownloadsScreen> {
                       dl.isPaused ? LucideIcons.play : LucideIcons.pause,
                       size: 15,
                     ),
-                    label: Text(dl.isPaused ? 'Resume All' : 'Pause All'),
+                    label: Text(
+                      dl.isPaused
+                          ? l10n.downloadsResumeAll
+                          : l10n.downloadsPauseAll,
+                    ),
                   ),
                 if (DownloadStorage.isSupported &&
                     dl.containers.isNotEmpty &&
@@ -274,7 +280,7 @@ class _DownloadsScreenState extends ConsumerState<DownloadsScreen> {
                       );
                     },
                     icon: const Icon(Icons.play_arrow_rounded, size: 18),
-                    label: const Text('Play all'),
+                    label: Text(l10n.commonPlayAll),
                   ),
               ],
             ),
@@ -395,7 +401,7 @@ class _DownloadsScreenState extends ConsumerState<DownloadsScreen> {
                 for (final kind in OfflineFilterKind.values) ...[
                   _DownloadsPillToggle(
                     key: Key('downloads-filter-${kind.name}'),
-                    label: _chipLabel(kind, dl),
+                    label: _chipLabel(l10n, kind, dl),
                     selected: _filter == kind,
                     accentColor: c.accent,
                     onTap: () {
@@ -425,19 +431,23 @@ class _DownloadsScreenState extends ConsumerState<DownloadsScreen> {
     );
   }
 
-  String _chipLabel(OfflineFilterKind kind, DownloadsState dl) => switch (kind) {
-    OfflineFilterKind.all => 'All',
-    OfflineFilterKind.albums => 'Albums',
-    OfflineFilterKind.playlists => 'Playlists',
-    OfflineFilterKind.tracks => 'Tracks',
+  String _chipLabel(
+    AppLocalizations l10n,
+    OfflineFilterKind kind,
+    DownloadsState dl,
+  ) => switch (kind) {
+    OfflineFilterKind.all => l10n.commonAll,
+    OfflineFilterKind.albums => l10n.libraryAlbums,
+    OfflineFilterKind.playlists => l10n.libraryPlaylists,
+    OfflineFilterKind.tracks => l10n.librarySongs,
     OfflineFilterKind.active =>
       dl.inProgressTransfers.isNotEmpty
-          ? 'Active · ${dl.inProgressTransfers.length}'
-          : 'Active',
+          ? '${l10n.downloadsActive} · ${dl.inProgressTransfers.length}'
+          : l10n.downloadsActive,
     OfflineFilterKind.failed =>
       dl.failedTransfers.isNotEmpty
-          ? 'Failed · ${dl.failedTransfers.length}'
-          : 'Failed',
+          ? '${l10n.downloadsFailed} · ${dl.failedTransfers.length}'
+          : l10n.downloadsFailed,
   };
 
   List<Widget> _buildFilteredBody({
@@ -452,6 +462,7 @@ class _DownloadsScreenState extends ConsumerState<DownloadsScreen> {
     required List<OfflineTrackEntry> filteredAllTransfers,
   }) {
     final c = context.colors;
+    final l10n = context.l10n;
     final hasQuery = _searchQuery.trim().isNotEmpty;
 
     Widget buildTransferSection(
@@ -560,7 +571,7 @@ class _DownloadsScreenState extends ConsumerState<DownloadsScreen> {
             entries: filteredCompletedTracks,
             emptyLabel: hasQuery
                 ? 'No matching downloaded tracks.'
-                : 'No downloaded tracks yet.',
+                : l10n.downloadsEmptyTitle,
             offlineMode: offlineMode,
             onRedownload: (entry) => unawaited(_redownloadTrack(context, entry)),
           ),
@@ -580,7 +591,7 @@ class _DownloadsScreenState extends ConsumerState<DownloadsScreen> {
         if (filteredAlbums.isNotEmpty) {
           sections.add(
             Text(
-              'Albums (${filteredAlbums.length})',
+              '${l10n.libraryAlbums} (${filteredAlbums.length})',
               style: Theme.of(context).textTheme.titleMedium,
             ),
           );
@@ -610,7 +621,7 @@ class _DownloadsScreenState extends ConsumerState<DownloadsScreen> {
         if (filteredPlaylists.isNotEmpty) {
           sections.add(
             Text(
-              'Playlists (${filteredPlaylists.length})',
+              '${l10n.libraryPlaylists} (${filteredPlaylists.length})',
               style: Theme.of(context).textTheme.titleMedium,
             ),
           );
@@ -640,7 +651,7 @@ class _DownloadsScreenState extends ConsumerState<DownloadsScreen> {
         if (filteredCompletedTracks.isNotEmpty) {
           sections.add(
             Text(
-              'Tracks (${filteredCompletedTracks.length})',
+              '${l10n.librarySongs} (${filteredCompletedTracks.length})',
               style: Theme.of(context).textTheme.titleMedium,
             ),
           );
@@ -660,12 +671,29 @@ class _DownloadsScreenState extends ConsumerState<DownloadsScreen> {
             Padding(
               padding: const EdgeInsets.symmetric(vertical: AppTokens.spaceXl),
               child: Center(
-                child: Text(
-                  hasQuery
-                      ? 'No downloaded items match "$_searchQuery".'
-                      : 'No downloaded items yet.',
-                  style: TextStyle(color: c.dim),
-                ),
+                child: hasQuery
+                    ? Text(
+                        'No downloaded items match "$_searchQuery".',
+                        style: TextStyle(color: c.dim),
+                      )
+                    : Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Text(
+                            l10n.downloadsEmptyTitle,
+                            style: TextStyle(
+                              color: c.text,
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                          const SizedBox(height: 4),
+                          Text(
+                            l10n.downloadsEmptySubtitle,
+                            textAlign: TextAlign.center,
+                            style: TextStyle(color: c.dim, fontSize: 13),
+                          ),
+                        ],
+                      ),
               ),
             ),
           );
@@ -691,7 +719,7 @@ class _DownloadsScreenState extends ConsumerState<DownloadsScreen> {
         actions: [
           TextButton(
             onPressed: () => Navigator.of(ctx).pop(false),
-            child: const Text('Cancel'),
+            child: Text(ctx.l10n.commonCancel),
           ),
           FilledButton(
             style: FilledButton.styleFrom(
@@ -699,7 +727,7 @@ class _DownloadsScreenState extends ConsumerState<DownloadsScreen> {
               foregroundColor: Colors.white,
             ),
             onPressed: () => Navigator.of(ctx).pop(true),
-            child: const Text('Remove'),
+            child: Text(ctx.l10n.commonRemove),
           ),
         ],
       ),
@@ -722,11 +750,11 @@ class _DownloadsScreenState extends ConsumerState<DownloadsScreen> {
         actions: [
           TextButton(
             onPressed: () => Navigator.of(ctx).pop(false),
-            child: const Text('Cancel'),
+            child: Text(ctx.l10n.commonCancel),
           ),
           FilledButton(
             onPressed: () => Navigator.of(ctx).pop(true),
-            child: const Text('Clear all'),
+            child: Text(ctx.l10n.downloadsClearAll),
           ),
         ],
       ),
@@ -848,7 +876,10 @@ class _StorageSummaryCard extends StatelessWidget {
                 OutlinedButton.icon(
                   onPressed: onClearAll,
                   icon: Icon(LucideIcons.trash2, size: 15, color: c.err),
-                  label: Text('Clear all', style: TextStyle(color: c.err)),
+                  label: Text(
+                    context.l10n.downloadsClearAll,
+                    style: TextStyle(color: c.err),
+                  ),
                 ),
             ],
           ),
@@ -874,14 +905,15 @@ class _TransferTile extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final c = context.colors;
+    final l10n = context.l10n;
     final statusLabel = switch (entry.status) {
-      DownloadTaskStatus.queued => isPaused ? 'Paused' : 'Queued',
+      DownloadTaskStatus.queued => isPaused ? 'Paused' : l10n.downloadsQueued,
       DownloadTaskStatus.downloading =>
         entry.totalBytes > 0
-            ? 'Downloading · ${formatDownloadBytes(entry.bytesReceived)} / ${formatDownloadBytes(entry.totalBytes)}'
-            : 'Downloading…',
+            ? '${l10n.commonDownloading} · ${formatDownloadBytes(entry.bytesReceived)} / ${formatDownloadBytes(entry.totalBytes)}'
+            : '${l10n.commonDownloading}…',
       DownloadTaskStatus.failed => entry.errorMessage ?? 'Download failed',
-      DownloadTaskStatus.completed => 'Completed',
+      DownloadTaskStatus.completed => l10n.downloadsCompleted,
     };
     return Container(
       margin: const EdgeInsets.only(bottom: 8),
@@ -938,12 +970,12 @@ class _TransferTile extends StatelessWidget {
           ),
           if (entry.status == DownloadTaskStatus.failed)
             IconButton(
-              tooltip: 'Retry',
+              tooltip: l10n.commonRetry,
               onPressed: onRetry,
               icon: const Icon(LucideIcons.rotateCw, size: 16),
             ),
           IconButton(
-            tooltip: 'Remove',
+            tooltip: l10n.commonRemove,
             onPressed: onRemove,
             icon: const Icon(LucideIcons.x, size: 16),
           ),
@@ -1089,7 +1121,7 @@ class _ContainerCard extends StatelessWidget {
             ),
           ),
           IconButton(
-            tooltip: 'Play',
+            tooltip: context.l10n.commonPlay,
             constraints: const BoxConstraints.tightFor(width: 34, height: 34),
             padding: EdgeInsets.zero,
             visualDensity: VisualDensity.compact,
@@ -1099,7 +1131,7 @@ class _ContainerCard extends StatelessWidget {
             icon: const Icon(Icons.play_arrow_rounded, size: 20),
           ),
           IconButton(
-            tooltip: 'Shuffle',
+            tooltip: context.l10n.commonShuffle,
             constraints: const BoxConstraints.tightFor(width: 34, height: 34),
             padding: EdgeInsets.zero,
             visualDensity: VisualDensity.compact,

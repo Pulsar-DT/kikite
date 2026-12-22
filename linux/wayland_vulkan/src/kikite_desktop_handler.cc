@@ -14,6 +14,7 @@
 #include <fstream>
 #include <sstream>
 
+#include "backend/backend.h"
 #include "logging/logging.h"
 #include "shutdown_flag.h"
 #include "view/flutter_view.h"
@@ -129,6 +130,10 @@ bool HasFlag(const std::vector<std::string>& args,
 
 bool ReadFramelessPref() {
   return ReadBoolPref("frameless");
+}
+
+bool ReadTransparentPref() {
+  return ReadBoolPref("transparent");
 }
 
 bool PrepareKikiteLauncherArgs(int& argc,
@@ -483,6 +488,9 @@ void KikiteDesktopHandler::HandleWindowMethodCall(
     const bool transparent = bool_arg();
     WriteBoolPref("transparent", transparent);
     is_transparent_ = transparent;
+    if (auto* backend = view_->GetBackend()) {
+      backend->SetTransparent(transparent);
+    }
     result->Success(flutter::EncodableValue(true));
     return;
   }

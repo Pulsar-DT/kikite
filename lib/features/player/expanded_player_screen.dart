@@ -20,6 +20,7 @@ import '../../core/theme/display_topology.dart';
 import '../../core/theme/haptics.dart';
 import '../../core/theme/tokens.dart';
 import '../../core/theme/widgets.dart';
+import '../../l10n/l10n.dart';
 import '../../shared/desktop_window_chrome.dart';
 import '../../shared/widgets/star_rating.dart';
 import '../media/bookmarks_screen.dart';
@@ -832,7 +833,7 @@ class _MinimalModularHeader extends ConsumerWidget {
             centerMiddle: true,
             middleSpacing: 8,
             leading: IconButton(
-              tooltip: 'Collapse player (Esc)',
+              tooltip: '${context.l10n.playerCollapse} (Esc)',
               onPressed: onCollapse,
               icon: Icon(
                 LucideIcons.chevronDown,
@@ -848,7 +849,7 @@ class _MinimalModularHeader extends ConsumerWidget {
                 child: Text(
                   isCastConnected && castDeviceName != null
                       ? 'CASTING · ${castDeviceName.toUpperCase()}'
-                      : 'NOW PLAYING',
+                      : context.l10n.navNowPlaying.toUpperCase(),
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   textAlign: TextAlign.center,
@@ -1370,7 +1371,9 @@ class _PlayerHeader extends ConsumerWidget {
                     ),
                   ),
                   IconButton(
-                    tooltip: playing ? 'Pause' : 'Play',
+                    tooltip: playing
+                        ? context.l10n.commonPause
+                        : context.l10n.commonPlay,
                     visualDensity: VisualDensity.compact,
                     constraints: compactIconConstraints,
                     padding: compactIconPadding,
@@ -1445,7 +1448,7 @@ class _PlayerHeader extends ConsumerWidget {
                   centerMiddle: true,
                   middleSpacing: 8,
                   leading: IconButton(
-                    tooltip: 'Collapse player (Esc)',
+                    tooltip: '${context.l10n.playerCollapse} (Esc)',
                     constraints: compactIconConstraints,
                     padding: compactIconPadding,
                     style: compactIconStyle,
@@ -1469,7 +1472,7 @@ class _PlayerHeader extends ConsumerWidget {
                       child: Text(
                         isCastConnected && castDeviceName != null
                             ? 'CASTING · ${castDeviceName.toUpperCase()}'
-                            : 'NOW PLAYING',
+                            : context.l10n.navNowPlaying.toUpperCase(),
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                         textAlign: TextAlign.center,
@@ -1961,14 +1964,15 @@ class _SplitRightPanel extends StatelessWidget {
                                   child: Row(
                                     children: [
                                       _PanelTabButton(
-                                        label: 'Queue ($queueCount)',
+                                        label:
+                                            '${context.l10n.navQueue} ($queueCount)',
                                         selected: rightTab == 0,
                                         accentColor: dynamicAccent,
                                         onTap: () => onSelectTab(0),
                                       ),
                                       const SizedBox(width: 8),
                                       _PanelTabButton(
-                                        label: 'Lyrics',
+                                        label: context.l10n.playerLyrics,
                                         selected: rightTab == 1,
                                         accentColor: dynamicAccent,
                                         onTap: () => onSelectTab(1),
@@ -2290,7 +2294,7 @@ class _TabletopSplitBody extends ConsumerWidget {
                         mainAxisAlignment: MainAxisAlignment.spaceAround,
                         children: [
                           IconButton(
-                            tooltip: 'Queue ($queueCount)',
+                            tooltip: '${context.l10n.navQueue} ($queueCount)',
                             onPressed: () {
                               AppHaptics.light();
                               onToggleQueue();
@@ -2304,7 +2308,7 @@ class _TabletopSplitBody extends ConsumerWidget {
                             ),
                           ),
                           IconButton(
-                            tooltip: 'Lyrics',
+                            tooltip: context.l10n.playerLyrics,
                             onPressed: () {
                               AppHaptics.light();
                               onToggleLyrics();
@@ -2357,7 +2361,7 @@ class _TabletopSplitBody extends ConsumerWidget {
                             ),
                           if (castSupported)
                             IconButton(
-                              tooltip: 'Cast',
+                              tooltip: context.l10n.playerCast,
                               onPressed: () {
                                 AppHaptics.light();
                                 unawaited(showCastSheet(context, ref));
@@ -2498,7 +2502,7 @@ class _CompactCoverBody extends ConsumerWidget {
                 mainAxisAlignment: MainAxisAlignment.spaceAround,
                 children: [
                   IconButton(
-                    tooltip: 'Queue ($queueCount)',
+                    tooltip: '${context.l10n.navQueue} ($queueCount)',
                     onPressed: () {
                       AppHaptics.light();
                       onOpenQueue();
@@ -2510,7 +2514,7 @@ class _CompactCoverBody extends ConsumerWidget {
                     ),
                   ),
                   IconButton(
-                    tooltip: 'Lyrics',
+                    tooltip: context.l10n.playerLyrics,
                     onPressed: () {
                       AppHaptics.light();
                       onOpenLyrics();
@@ -2560,7 +2564,7 @@ class _CompactCoverBody extends ConsumerWidget {
                     ),
                   if (ref.watch(castProvider.select((s) => s.isSupported)))
                     IconButton(
-                      tooltip: 'Cast',
+                      tooltip: context.l10n.playerCast,
                       onPressed: () {
                         AppHaptics.light();
                         unawaited(showCastSheet(context, ref));
@@ -2790,7 +2794,9 @@ class _InlineTransportControls extends ConsumerWidget {
                   mainAxisAlignment: MainAxisAlignment.spaceBetween,
                   children: [
                     IconButton(
-                      tooltip: shuffled ? 'Shuffle on' : 'Shuffle off',
+                      tooltip: shuffled
+                          ? context.l10n.playerShuffleOn
+                          : context.l10n.playerShuffleOff,
                       onPressed: () {
                         AppHaptics.selection();
                         unawaited(ctrl.toggleShuffle());
@@ -2804,7 +2810,7 @@ class _InlineTransportControls extends ConsumerWidget {
                       ),
                     ),
                     IconButton(
-                      tooltip: 'Previous',
+                      tooltip: context.l10n.commonPrevious,
                       onPressed: () {
                         AppHaptics.light();
                         unawaited(ctrl.previous());
@@ -2816,10 +2822,14 @@ class _InlineTransportControls extends ConsumerWidget {
                       ),
                     ),
                     Semantics(
-                      label: playing ? 'Pause' : 'Play',
+                      label: playing
+                          ? context.l10n.commonPause
+                          : context.l10n.commonPlay,
                       button: true,
                       child: Tooltip(
-                        message: playing ? 'Pause' : 'Play',
+                        message: playing
+                            ? context.l10n.commonPause
+                            : context.l10n.commonPlay,
                         excludeFromSemantics: true,
                         child: FilledButton(
                           onPressed: () {
@@ -2852,7 +2862,7 @@ class _InlineTransportControls extends ConsumerWidget {
                       ),
                     ),
                     IconButton(
-                      tooltip: 'Next',
+                      tooltip: context.l10n.commonNext,
                       onPressed: hasNext
                           ? () {
                               AppHaptics.light();
@@ -2868,7 +2878,7 @@ class _InlineTransportControls extends ConsumerWidget {
                       ),
                     ),
                     IconButton(
-                      tooltip: repeatMode.label,
+                      tooltip: localizedRepeatLabel(context, repeatMode),
                       onPressed: () {
                         AppHaptics.selection();
                         unawaited(ctrl.cycleRepeatMode());
@@ -2903,7 +2913,7 @@ class _InlineTransportControls extends ConsumerWidget {
                             thumbColor: dynamicAccent,
                           ),
                           child: Semantics(
-                            label: 'Volume',
+                            label: context.l10n.playerVolume,
                             child: Slider(
                               value: volume,
                               semanticFormatterCallback: (v) =>
@@ -5007,7 +5017,9 @@ class _DockedBottomTransportBar extends ConsumerWidget {
       mainAxisSize: MainAxisSize.min,
       children: [
         IconButton(
-          tooltip: shuffled ? 'Shuffle on' : 'Shuffle off',
+          tooltip: shuffled
+              ? context.l10n.playerShuffleOn
+              : context.l10n.playerShuffleOff,
           visualDensity: iconDensity,
           onPressed: () {
             AppHaptics.selection();
@@ -5021,7 +5033,7 @@ class _DockedBottomTransportBar extends ConsumerWidget {
         ),
         if (!tightCompact) SizedBox(width: 4 * s),
         IconButton(
-          tooltip: 'Previous',
+          tooltip: context.l10n.commonPrevious,
           visualDensity: iconDensity,
           onPressed: () {
             AppHaptics.light();
@@ -5031,10 +5043,14 @@ class _DockedBottomTransportBar extends ConsumerWidget {
         ),
         SizedBox(width: tightCompact ? 2 : 6 * s),
         Semantics(
-          label: playing ? 'Pause' : 'Play',
+          label: playing
+              ? context.l10n.commonPause
+              : context.l10n.commonPlay,
           button: true,
           child: Tooltip(
-            message: playing ? 'Pause' : 'Play',
+            message: playing
+                ? context.l10n.commonPause
+                : context.l10n.commonPlay,
             excludeFromSemantics: true,
             child: FilledButton(
               onPressed: () {
@@ -5066,7 +5082,7 @@ class _DockedBottomTransportBar extends ConsumerWidget {
         ),
         SizedBox(width: tightCompact ? 2 : 6 * s),
         IconButton(
-          tooltip: 'Next',
+          tooltip: context.l10n.commonNext,
           visualDensity: iconDensity,
           onPressed: hasNext
               ? () {
@@ -5082,7 +5098,7 @@ class _DockedBottomTransportBar extends ConsumerWidget {
         ),
         if (!tightCompact) SizedBox(width: 4 * s),
         IconButton(
-          tooltip: repeatMode.label,
+          tooltip: localizedRepeatLabel(context, repeatMode),
           visualDensity: iconDensity,
           onPressed: () {
             AppHaptics.selection();
@@ -5221,7 +5237,7 @@ class _DockedBottomTransportBar extends ConsumerWidget {
                           ],
                           if (castInfo.supported) ...[
                             IconButton(
-                              tooltip: 'Cast',
+                              tooltip: context.l10n.playerCast,
                               visualDensity: iconDensity,
                               onPressed: () {
                                 AppHaptics.light();
@@ -5255,7 +5271,7 @@ class _DockedBottomTransportBar extends ConsumerWidget {
                                   thumbColor: dynamicAccent,
                                 ),
                                 child: Semantics(
-                                  label: 'Volume',
+                                  label: context.l10n.playerVolume,
                                   child: Slider(
                                     value: volume,
                                     semanticFormatterCallback: (v) =>
@@ -5307,7 +5323,7 @@ class _DockedBottomTransportBar extends ConsumerWidget {
                                 ),
                               if (castInfo.supported)
                                 IconButton(
-                                  tooltip: 'Cast',
+                                  tooltip: context.l10n.playerCast,
                                   visualDensity: iconDensity,
                                   onPressed: () {
                                     AppHaptics.light();
@@ -5575,7 +5591,7 @@ class _SleepTimerButton extends StatelessWidget {
           playbackProvider.select((s) => s.sleepTimer.formattedRemaining),
         );
         return Tooltip(
-          message: 'Sleep timer ($remaining)',
+          message: '${context.l10n.playerSleepTimer} ($remaining)',
           child: Material(
             color: accentColor.withValues(alpha: 0.18),
             shape: RoundedRectangleBorder(
@@ -5719,7 +5735,10 @@ class _SleepAndSpeedSheet extends ConsumerWidget {
                       minimumSize: const Size(0, 28),
                       tapTargetSize: MaterialTapTargetSize.shrinkWrap,
                     ),
-                    child: const Text('Reset', style: TextStyle(fontSize: 12)),
+                    child: Text(
+                      context.l10n.commonReset,
+                      style: const TextStyle(fontSize: 12),
+                    ),
                   ),
                 ],
               ],
@@ -5772,7 +5791,7 @@ class _SleepAndSpeedSheet extends ConsumerWidget {
                 ),
                 const SizedBox(width: 8),
                 Text(
-                  'Sleep Timer',
+                  context.l10n.playerSleepTimer,
                   style: TextStyle(
                     fontSize: 15,
                     fontWeight: FontWeight.w700,

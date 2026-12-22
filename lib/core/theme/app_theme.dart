@@ -4,6 +4,32 @@ import 'package:material_ui/material_ui.dart';
 
 import 'tokens.dart';
 
+/// Cross-platform CJK, Cyrillic, and European fallback font stack layered
+/// behind `Inter` so Chinese (SC/TC), Japanese, Korean, and extended Latin
+/// scripts render crisply on Linux Wayland+Vulkan (including Denial), Windows,
+/// macOS, Android, iOS, and Web.
+const List<String> kKikiteFontFamilyFallback = <String>[
+  'Noto Sans CJK SC',
+  'Noto Sans CJK TC',
+  'Noto Sans CJK JP',
+  'Noto Sans CJK KR',
+  'Noto Sans SC',
+  'Noto Sans TC',
+  'Noto Sans JP',
+  'Noto Sans KR',
+  'PingFang SC',
+  'PingFang TC',
+  'Hiragino Sans',
+  'Apple SD Gothic Neo',
+  'Microsoft YaHei UI',
+  'Microsoft JhengHei UI',
+  'Yu Gothic UI',
+  'Malgun Gothic',
+  'WenQuanYi Micro Hei',
+  'Noto Sans',
+  'sans-serif',
+];
+
 final Map<(AppThemeMode, AppAccent), ThemeData> _themeCache = {};
 
 /// Builds (and caches) the Material ThemeData from Kikite's token set.
@@ -117,6 +143,7 @@ ThemeData _buildAppThemeUncached(
     useMaterial3: true,
     brightness: brightness,
     fontFamily: 'Inter',
+    fontFamilyFallback: kKikiteFontFamilyFallback,
     scaffoldBackgroundColor: c.bg,
     colorScheme: colorScheme,
     extensions: [c],

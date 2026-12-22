@@ -17,6 +17,7 @@ import '../../core/downloads/download_folder_service.dart';
 import '../../core/routing/deep_link.dart';
 import '../../core/theme/tokens.dart';
 import '../../core/theme/widgets.dart';
+import '../../l10n/l10n.dart';
 import '../sessions/guest_join_dialog.dart';
 
 Future<void> _enterLocalMusicDirectly(
@@ -148,7 +149,7 @@ Future<bool> showConfirmApiKeyServerDialog(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(
-                      'SERVER URL',
+                      ctx.l10n.onboardingServerUrl.toUpperCase(),
                       style: Theme.of(ctx).textTheme.labelSmall,
                     ),
                     const SizedBox(height: 2),
@@ -163,7 +164,7 @@ Future<bool> showConfirmApiKeyServerDialog(
                     if (username.isNotEmpty) ...[
                       const SizedBox(height: AppTokens.spaceSm),
                       Text(
-                        'USERNAME',
+                        ctx.l10n.onboardingUsername.toUpperCase(),
                         style: Theme.of(ctx).textTheme.labelSmall,
                       ),
                       const SizedBox(height: 2),
@@ -190,11 +191,11 @@ Future<bool> showConfirmApiKeyServerDialog(
         actions: [
           TextButton(
             onPressed: () => Navigator.of(ctx).pop(false),
-            child: const Text('Cancel'),
+            child: Text(ctx.l10n.commonCancel),
           ),
           FilledButton(
             onPressed: () => Navigator.of(ctx).pop(true),
-            child: const Text('Sign in'),
+            child: Text(ctx.l10n.onboardingSignIn),
           ),
         ],
       );
@@ -247,6 +248,7 @@ class ServerListScreen extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final c = context.colors;
+    final l10n = context.l10n;
     final state = ref.watch(serversProvider);
     final serverLocked = ref.watch(webSettingsProvider.select((w) => w.serverLock));
 
@@ -257,7 +259,7 @@ class ServerListScreen extends ConsumerWidget {
         title: const Text('Servers'),
         actions: [
           IconButton(
-            tooltip: 'Settings',
+            tooltip: l10n.navSettings,
             onPressed: () => context.push('/settings'),
             icon: const Icon(LucideIcons.settings),
           ),
@@ -276,13 +278,15 @@ class ServerListScreen extends ConsumerWidget {
                   Icon(LucideIcons.server, size: 48, color: c.accent),
                   const SizedBox(height: AppTokens.spaceMd),
                   Text(
-                    'Connect to a music server',
+                    l10n.localeName == 'en'
+                        ? 'Connect to a music server'
+                        : l10n.onboardingConnectServer,
                     textAlign: TextAlign.center,
                     style: Theme.of(context).textTheme.titleLarge,
                   ),
                   const SizedBox(height: AppTokens.spaceXs),
                   Text(
-                    'Works with Onzoku or any OpenSubsonic-compatible server.',
+                    l10n.onboardingSubtitle,
                     textAlign: TextAlign.center,
                     style: Theme.of(context).textTheme.bodySmall,
                   ),
@@ -300,7 +304,7 @@ class ServerListScreen extends ConsumerWidget {
                         _enterLocalMusicWithPickedFolder(context, ref),
                       ),
                       icon: const Icon(LucideIcons.folderOpen, size: 17),
-                      label: const Text('Use Local Music Folders'),
+                      label: Text(l10n.onboardingLocalFolders),
                     ),
                   ],
                   const Spacer(),
@@ -378,7 +382,7 @@ class ServerListScreen extends ConsumerWidget {
                                       borderRadius: BorderRadius.circular(10),
                                     ),
                                     child: Text(
-                                      'Onzoku',
+                                      l10n.navOnzoku,
                                       style: TextStyle(
                                         fontSize: 10,
                                         fontWeight: FontWeight.w700,
@@ -469,7 +473,9 @@ class ServerListScreen extends ConsumerWidget {
                                             TextButton(
                                               onPressed: () =>
                                                   Navigator.of(ctx).pop(false),
-                                              child: const Text('Cancel'),
+                                              child: Text(
+                                                ctx.l10n.commonCancel,
+                                              ),
                                             ),
                                             FilledButton(
                                               style: FilledButton.styleFrom(
@@ -478,7 +484,9 @@ class ServerListScreen extends ConsumerWidget {
                                               ),
                                               onPressed: () =>
                                                   Navigator.of(ctx).pop(true),
-                                              child: const Text('Remove'),
+                                              child: Text(
+                                                ctx.l10n.commonRemove,
+                                              ),
                                             ),
                                           ],
                                         ),
@@ -543,9 +551,9 @@ class ServerListScreen extends ConsumerWidget {
                               color: c.accent,
                             ),
                           ),
-                          title: const Text('Local Music Folders'),
+                          title: Text(l10n.navLocalFoldersMode),
                           subtitle: Text(
-                            'Play audio directly from folders on this device',
+                            l10n.onboardingLocalFoldersSubtitle,
                             style: TextStyle(color: c.dim, fontSize: 12),
                           ),
                           trailing: Icon(
@@ -592,6 +600,7 @@ class OnboardingScreen extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final c = context.colors;
+    final l10n = context.l10n;
     final webCfg = ref.watch(webSettingsProvider);
     final serverLocked =
         webCfg.serverLock && webCfg.effectiveServerUrl.isNotEmpty;
@@ -607,7 +616,7 @@ class OnboardingScreen extends ConsumerWidget {
         surfaceTintColor: c.text,
         actions: [
           IconButton(
-            tooltip: 'Settings',
+            tooltip: l10n.navSettings,
             onPressed: () => context.push('/settings'),
             icon: const Icon(LucideIcons.settings, size: 20),
           ),
@@ -631,7 +640,9 @@ class OnboardingScreen extends ConsumerWidget {
                 Text(
                   serverLocked
                       ? 'Sign in to ${webCfg.serverName}'
-                      : 'Connect to a music server',
+                      : (l10n.localeName == 'en'
+                            ? 'Connect to a music server'
+                            : l10n.onboardingConnectServer),
                   textAlign: TextAlign.center,
                   style: Theme.of(context).textTheme.titleLarge,
                 ),
@@ -639,7 +650,7 @@ class OnboardingScreen extends ConsumerWidget {
                 Text(
                   serverLocked
                       ? 'Enter your credentials to start listening.'
-                      : 'Add Onzoku or any OpenSubsonic-compatible server to start browsing.',
+                      : l10n.onboardingSubtitle,
                   textAlign: TextAlign.center,
                   style: Theme.of(context).textTheme.bodySmall,
                 ),
@@ -665,7 +676,7 @@ class OnboardingScreen extends ConsumerWidget {
                       _enterLocalMusicWithPickedFolder(context, ref),
                     ),
                     icon: const Icon(LucideIcons.folderOpen, size: 17),
-                    label: const Text('Use Local Music Folders'),
+                    label: Text(l10n.onboardingLocalFolders),
                   ),
                   if (defaultTargetPlatform == TargetPlatform.iOS) ...[
                     const SizedBox(height: 6),
@@ -949,6 +960,7 @@ class _ServerConnectFormState extends ConsumerState<_ServerConnectForm> {
   @override
   Widget build(BuildContext context) {
     final c = context.colors;
+    final l10n = context.l10n;
     final webCfg = ref.watch(webSettingsProvider);
     final serverLocked = webCfg.serverLock && webCfg.effectiveServerUrl.isNotEmpty;
     final compact = MediaQuery.sizeOf(context).height < 900;
@@ -973,7 +985,12 @@ class _ServerConnectFormState extends ConsumerState<_ServerConnectForm> {
             decoration: fieldDecoration('Onzoku Home'),
           ),
           SizedBox(height: fieldGap),
-          Text('URL', style: Theme.of(context).textTheme.labelSmall),
+          Text(
+            l10n.localeName == 'en'
+                ? 'URL'
+                : l10n.onboardingServerUrl.toUpperCase(),
+            style: Theme.of(context).textTheme.labelSmall,
+          ),
           SizedBox(height: labelGap),
           TextField(
             controller: _urlCtrl,
@@ -1059,7 +1076,7 @@ class _ServerConnectFormState extends ConsumerState<_ServerConnectForm> {
         SizedBox(height: fieldGap),
         if (!_useApiToken) ...[
           Text(
-            'USERNAME',
+            l10n.onboardingUsername.toUpperCase(),
             style: Theme.of(context).textTheme.labelSmall,
           ),
           SizedBox(height: labelGap),
@@ -1071,7 +1088,7 @@ class _ServerConnectFormState extends ConsumerState<_ServerConnectForm> {
           SizedBox(height: fieldGap),
         ],
         Text(
-          _useApiToken ? 'API TOKEN' : 'PASSWORD',
+          _useApiToken ? 'API TOKEN' : l10n.onboardingPassword.toUpperCase(),
           style: Theme.of(context).textTheme.labelSmall,
         ),
         SizedBox(height: labelGap),
@@ -1134,7 +1151,7 @@ class _ServerConnectFormState extends ConsumerState<_ServerConnectForm> {
                   height: 18,
                   child: CircularProgressIndicator(strokeWidth: 2),
                 )
-              : const Text('Connect'),
+              : Text(l10n.commonConnect),
         ),
         if (!serverLocked) ...[
           SizedBox(height: compact ? 6 : AppTokens.spaceSm),

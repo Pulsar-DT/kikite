@@ -1,10 +1,10 @@
 import 'dart:async';
-import 'dart:ui' show PlatformDispatcher;
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../app/providers.dart';
+import 'linux_portal_brightness_provider.dart';
 import 'system_material_theme.dart';
 import 'tokens.dart';
 
@@ -41,10 +41,10 @@ class SystemMaterialThemeNotifier extends Notifier<SystemMaterialPalette?> {
         ),
       ),
     );
+    final portalBrightness = ref.watch(linuxPortalBrightnessProvider);
+    final effectiveBrightness = resolvePlatformBrightness(portalBrightness);
     final mode = prefs.$2
-        ? (PlatformDispatcher.instance.platformBrightness == Brightness.light
-              ? prefs.$3
-              : prefs.$4)
+        ? (effectiveBrightness == Brightness.light ? prefs.$3 : prefs.$4)
         : prefs.$1;
     final accent = prefs.$5;
 
@@ -72,8 +72,9 @@ class SystemMaterialThemeNotifier extends Notifier<SystemMaterialPalette?> {
     final gen = ++_loadGeneration;
     final service = ref.read(systemMaterialThemeServiceProvider);
 
-    Brightness currentBrightness() =>
-        forceDark ? Brightness.dark : PlatformDispatcher.instance.platformBrightness;
+    Brightness currentBrightness() => forceDark
+        ? Brightness.dark
+        : resolvePlatformBrightness(ref.read(linuxPortalBrightnessProvider));
 
     Color fallbackSeed() => currentBrightness() == Brightness.light
         ? accent.lightColor
@@ -112,12 +113,14 @@ class SystemMaterialThemeNotifier extends Notifier<SystemMaterialPalette?> {
   /// resume from background).
   Future<void> refresh() async {
     final settings = ref.read(settingsProvider);
-    final activeMode = settings.effectiveThemeMode;
+    final effectiveBrightness = resolvePlatformBrightness(
+      ref.read(linuxPortalBrightnessProvider),
+    );
+    final activeMode = settings.effectiveThemeModeFor(effectiveBrightness);
     if (!activeMode.isMaterialYou) return;
     final service = ref.read(systemMaterialThemeServiceProvider);
     final forceDark = activeMode == AppThemeMode.materialYouAmoled;
-    final brightness =
-        forceDark ? Brightness.dark : PlatformDispatcher.instance.platformBrightness;
+    final brightness = forceDark ? Brightness.dark : effectiveBrightness;
     final seed = brightness == Brightness.light
         ? settings.accent.lightColor
         : settings.accent.color;

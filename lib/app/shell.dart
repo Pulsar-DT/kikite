@@ -27,6 +27,7 @@ import '../features/playlists/playlist_dialogs.dart';
 import '../features/search/command_palette.dart';
 import '../features/sessions/sessions_sheet.dart';
 import '../features/tv/tv_shell.dart';
+import '../l10n/l10n.dart';
 import '../shared/desktop_window_chrome.dart';
 import 'providers.dart';
 import 'router.dart';
@@ -41,6 +42,13 @@ enum NavDest {
   final String path;
   final String label;
   final IconData icon;
+
+  String localizedLabel(AppLocalizations l10n) => switch (this) {
+    NavDest.home => l10n.navHome,
+    NavDest.search => l10n.navSearch,
+    NavDest.library => l10n.navLibrary,
+    NavDest.downloads => l10n.navDownloads,
+  };
 
   static NavDest fromLocation(String loc) {
     final path = Uri.tryParse(loc)?.path ?? loc;
@@ -433,16 +441,16 @@ class _AppShellState extends ConsumerState<AppShell> {
       _path == '/stats' ||
       _path.startsWith('/stats/');
 
-  String get _mobileTitle {
-    if (_path.startsWith('/album/')) return 'Album';
-    if (_path.startsWith('/artist/')) return 'Artist';
+  String _mobileTitle(AppLocalizations l10n) {
+    if (_path.startsWith('/album/')) return l10n.librarySortAlbum;
+    if (_path.startsWith('/artist/')) return l10n.librarySortArtist;
     if (_path.startsWith('/playlist/')) return 'Playlist';
     if (_path.startsWith('/quick-pick/')) return 'Quick Pick';
-    if (_path.startsWith('/share/')) return 'Share';
+    if (_path.startsWith('/share/')) return l10n.commonShare;
     if (_path == '/stats' || _path.startsWith('/stats/')) {
-      return 'Listening Stats';
+      return l10n.navListeningStats;
     }
-    return NavDest.fromLocation(_path).label;
+    return NavDest.fromLocation(_path).localizedLabel(l10n);
   }
 
   void _selectDest(int index) {
@@ -464,6 +472,7 @@ class _AppShellState extends ConsumerState<AppShell> {
         ? NavDest.home
         : (_isDetailRoute ? NavDest.library : NavDest.fromLocation(_path));
     final c = context.colors;
+    final l10n = context.l10n;
     final srvInfo = ref.watch(
       serversProvider.select(
         (s) => (
@@ -597,7 +606,7 @@ class _AppShellState extends ConsumerState<AppShell> {
             _UpdateBanner(
               version: availableUpdate.version,
               actionLabel: updateDownloading
-                  ? 'Downloading…'
+                  ? '${l10n.commonDownloading}…'
                   : installMethod.updateActionLabel,
               onDownload: updateDownloading
                   ? null
@@ -843,7 +852,7 @@ class _AppShellState extends ConsumerState<AppShell> {
           surfaceTintColor: Colors.transparent,
           leading: _isDetailRoute
               ? IconButton(
-                  tooltip: 'Back',
+                  tooltip: l10n.navBack,
                   onPressed: () {
                     if (GoRouter.of(context).canPop()) {
                       context.pop();
@@ -854,7 +863,7 @@ class _AppShellState extends ConsumerState<AppShell> {
                   icon: const Icon(LucideIcons.chevronLeft, size: 22),
                 )
               : null,
-          title: Text(_mobileTitle),
+          title: Text(_mobileTitle(l10n)),
           actions: [
             Consumer(
               builder: (context, ref, _) {
@@ -880,7 +889,7 @@ class _AppShellState extends ConsumerState<AppShell> {
               TextButton.icon(
                 onPressed: () => context.go('/onboarding'),
                 icon: const Icon(LucideIcons.logIn, size: 16),
-                label: const Text('Sign in'),
+                label: Text(l10n.onboardingSignIn),
               ),
             if (isNarrowMobile) ...[
               if (!isLocal &&
@@ -966,13 +975,13 @@ class _AppShellState extends ConsumerState<AppShell> {
                         ],
                       ),
                     ),
-                  const PopupMenuItem<String>(
+                  PopupMenuItem<String>(
                     value: 'settings',
                     child: Row(
                       children: [
-                        Icon(LucideIcons.settings, size: 18),
-                        SizedBox(width: 10),
-                        Text('Settings'),
+                        const Icon(LucideIcons.settings, size: 18),
+                        const SizedBox(width: 10),
+                        Text(l10n.navSettings),
                       ],
                     ),
                   ),
@@ -1019,7 +1028,7 @@ class _AppShellState extends ConsumerState<AppShell> {
                   ),
                 ),
               IconButton(
-                tooltip: 'Settings',
+                tooltip: l10n.navSettings,
                 onPressed: () => context.push('/settings'),
                 icon: const Icon(LucideIcons.settings, size: 20),
               ),
@@ -1061,7 +1070,7 @@ class _AppShellState extends ConsumerState<AppShell> {
                         NavigationDestination(
                           icon: Icon(d.icon, size: 19, color: c.faint),
                           selectedIcon: Icon(d.icon, size: 19, color: c.accent),
-                          label: d.label,
+                          label: d.localizedLabel(l10n),
                         ),
                     ],
                   );
@@ -1153,6 +1162,7 @@ class _DesktopTopBar extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final c = context.colors;
+    final l10n = context.l10n;
     final srv = activeServer;
     final shortcutLabel =
         defaultTargetPlatform == TargetPlatform.macOS ? '⌘K' : 'Ctrl K';
@@ -1168,7 +1178,7 @@ class _DesktopTopBar extends StatelessWidget {
               const KikiteLogo(size: 24),
               const SizedBox(width: 8),
               Text(
-                'Kikite',
+                l10n.appTitle,
                 style: TextStyle(
                   fontWeight: FontWeight.w800,
                   fontSize: 14.5,
@@ -1179,8 +1189,8 @@ class _DesktopTopBar extends StatelessWidget {
               const SizedBox(width: 10),
               IconButton(
                 tooltip: sidebarCollapsed
-                    ? 'Expand sidebar'
-                    : 'Collapse sidebar',
+                    ? l10n.navExpandSidebar
+                    : l10n.navCollapseSidebar,
                 visualDensity: VisualDensity.compact,
                 onPressed: onToggleSidebar,
                 icon: Icon(
@@ -1192,7 +1202,7 @@ class _DesktopTopBar extends StatelessWidget {
                 ),
               ),
               IconButton(
-                tooltip: 'Back',
+                tooltip: l10n.navBack,
                 visualDensity: VisualDensity.compact,
                 onPressed: canGoBack ? onBack : null,
                 icon: Icon(
@@ -1204,7 +1214,7 @@ class _DesktopTopBar extends StatelessWidget {
                 ),
               ),
               IconButton(
-                tooltip: 'Forward',
+                tooltip: l10n.navForward,
                 visualDensity: VisualDensity.compact,
                 onPressed: canGoForward ? onForward : null,
                 icon: Icon(
@@ -1249,7 +1259,7 @@ class _DesktopTopBar extends StatelessWidget {
                                     const SizedBox(width: 8),
                                     Expanded(
                                       child: Text(
-                                        'Search tracks, albums, artists...',
+                                        l10n.navSearchPlaceholder,
                                         maxLines: 1,
                                         overflow: TextOverflow.ellipsis,
                                         style: TextStyle(
@@ -1378,7 +1388,7 @@ class _DesktopTopBar extends StatelessWidget {
                                 constraints: const BoxConstraints(maxWidth: 130),
                                 child: Text(
                                   srv == null
-                                      ? 'Sign in'
+                                      ? l10n.onboardingSignIn
                                       : 'Scanning (${scanInfo.scanCount})',
                                   maxLines: 1,
                                   overflow: TextOverflow.ellipsis,
@@ -1440,7 +1450,7 @@ class _CompactDesktopTitleBar extends StatelessWidget {
                 const KikiteLogo(size: 18),
                 const SizedBox(width: 8),
                 Text(
-                  'Kikite',
+                  context.l10n.appTitle,
                   style: TextStyle(
                     fontWeight: FontWeight.w700,
                     fontSize: 13,
@@ -1531,6 +1541,7 @@ class _DockedRightPanel extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final c = context.colors;
+    final l10n = context.l10n;
     final activeTab = ref.watch(desktopRightPanelTabProvider);
     final queueCount = ref.watch(
       playbackProvider.select((s) => s.queue.items.length),
@@ -1566,7 +1577,9 @@ class _DockedRightPanel extends ConsumerWidget {
                         Expanded(
                           child: _PanelSegmentButton(
                             icon: LucideIcons.listMusic,
-                            label: queueCount > 0 ? 'Queue ($queueCount)' : 'Queue',
+                            label: queueCount > 0
+                                ? '${l10n.navQueue} ($queueCount)'
+                                : l10n.navQueue,
                             selected: activeTab == DesktopRightPanelTab.queue,
                             onTap: () => ref
                                 .read(desktopRightPanelTabProvider.notifier)
@@ -1577,7 +1590,7 @@ class _DockedRightPanel extends ConsumerWidget {
                         Expanded(
                           child: _PanelSegmentButton(
                             icon: LucideIcons.micVocal,
-                            label: 'Lyrics',
+                            label: l10n.navLyrics,
                             selected: activeTab == DesktopRightPanelTab.lyrics,
                             onTap: () => ref
                                 .read(desktopRightPanelTabProvider.notifier)
@@ -1726,7 +1739,7 @@ class _OfflineBanner extends StatelessWidget {
             ),
           TextButton(
             onPressed: onTapDownloads,
-            child: const Text('Downloads'),
+            child: Text(context.l10n.navDownloads),
           ),
         ],
       ),
@@ -1835,28 +1848,28 @@ class _DesktopSidebar extends ConsumerWidget {
   final ValueChanged<String> onNavigateRoute;
   final VoidCallback onCreatePlaylist;
 
-  List<_DesktopNavItem> get _navItems => [
+  List<_DesktopNavItem> _navItems(AppLocalizations l10n) => [
     _DesktopNavItem(
-      label: 'Home',
+      label: l10n.navHome,
       icon: LucideIcons.house,
       route: '/',
       isSelected: (p, _) => p == '/' || p == '/home',
     ),
     if (showSearchItem)
       _DesktopNavItem(
-        label: 'Search',
+        label: l10n.navSearch,
         icon: LucideIcons.search,
         route: '/search',
         isSelected: (p, _) => p.startsWith('/search'),
       ),
     _DesktopNavItem(
-      label: 'Favorites',
+      label: l10n.navFavorites,
       icon: LucideIcons.heart,
       route: '/library?tab=favorites',
       isSelected: (p, q) => p == '/library' && q['tab'] == 'favorites',
     ),
     _DesktopNavItem(
-      label: 'Albums',
+      label: l10n.navAlbums,
       icon: LucideIcons.disc3,
       route: '/library?tab=albums',
       isSelected: (p, q) =>
@@ -1864,26 +1877,26 @@ class _DesktopSidebar extends ConsumerWidget {
           (q['tab'] == null || q['tab']!.isEmpty || q['tab'] == 'albums'),
     ),
     _DesktopNavItem(
-      label: 'Tracks',
+      label: l10n.navSongs,
       icon: LucideIcons.music,
       route: '/library?tab=tracks',
       isSelected: (p, q) => p == '/library' && q['tab'] == 'tracks',
     ),
     _DesktopNavItem(
-      label: 'Artists',
+      label: l10n.navArtists,
       icon: LucideIcons.users,
       route: '/library?tab=artists',
       isSelected: (p, q) => p == '/library' && q['tab'] == 'artists',
     ),
     _DesktopNavItem(
-      label: 'Playlists',
+      label: l10n.navPlaylists,
       icon: LucideIcons.listMusic,
       route: '/library?tab=playlists',
       isSelected: (p, q) => p == '/library' && q['tab'] == 'playlists',
     ),
     if (showDownloadsItem)
       _DesktopNavItem(
-        label: 'Downloads',
+        label: l10n.navDownloads,
         icon: LucideIcons.download,
         route: '/downloads',
         isSelected: (p, _) => p.startsWith('/downloads'),
@@ -1893,9 +1906,10 @@ class _DesktopSidebar extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final c = context.colors;
+    final l10n = context.l10n;
     final srv = activeServer;
     final width = collapsed ? 82.0 : 236.0;
-    final items = _navItems;
+    final items = _navItems(l10n);
     final playlists = ref.watch(
       homeFeedProvider.select(
         (a) => a.asData?.value.playlists ?? const <Playlist>[],
@@ -1945,7 +1959,7 @@ class _DesktopSidebar extends ConsumerWidget {
                         if (srv != null)
                           Center(
                             child: IconButton(
-                              tooltip: 'New playlist',
+                              tooltip: l10n.actionCreatePlaylist,
                               visualDensity: VisualDensity.compact,
                               padding: EdgeInsets.zero,
                               constraints: const BoxConstraints(
@@ -1993,12 +2007,12 @@ class _DesktopSidebar extends ConsumerWidget {
                           children: [
                             Expanded(
                               child: Text(
-                                'PLAYLISTS',
+                                l10n.navPlaylists.toUpperCase(),
                                 style: Theme.of(context).textTheme.labelSmall,
                               ),
                             ),
                             IconButton(
-                              tooltip: 'New playlist',
+                              tooltip: l10n.actionCreatePlaylist,
                               visualDensity: VisualDensity.compact,
                               padding: EdgeInsets.zero,
                               constraints: const BoxConstraints(
@@ -2026,7 +2040,7 @@ class _DesktopSidebar extends ConsumerWidget {
                                   vertical: 2,
                                 ),
                                 child: Text(
-                                  'See all',
+                                  l10n.commonSeeAll,
                                   style: TextStyle(
                                     fontSize: 10.5,
                                     fontWeight: FontWeight.w600,
@@ -2092,7 +2106,7 @@ class _DesktopSidebar extends ConsumerWidget {
                                 mainAxisSize: MainAxisSize.min,
                                 children: [
                                   Text(
-                                    'Sign in',
+                                    l10n.onboardingSignIn,
                                     maxLines: 1,
                                     overflow: TextOverflow.ellipsis,
                                     style: TextStyle(
@@ -2161,15 +2175,15 @@ class _DesktopSidebar extends ConsumerWidget {
                                     ? 'Scanning (${localScan.processed}/${localScan.total})'
                                     : 'Scanning folders…')
                               : (localTrackCount > 0
-                                    ? 'Local folders · $localTrackCount ${localTrackCount == 1 ? 'track' : 'tracks'}'
-                                    : 'Local folders'))
+                                    ? '${l10n.settingsLocalFoldersBadge} · ${l10n.trackCountLabel(localTrackCount)}'
+                                    : l10n.settingsLocalFoldersBadge))
                         : (scanInfo.scanning
                               ? 'Scanning (${scanInfo.scanCount})'
                               : (srv.serverType.isNotEmpty
                                     ? '${srv.serverType} ${srv.serverVersion}'
                                           .trim()
                                     : Uri.tryParse(srv.baseUrl)?.host ??
-                                          'Connected'));
+                                          l10n.settingsConnected));
                     return Material(
                       color: c.elevated,
                       shape: RoundedRectangleBorder(
@@ -2265,7 +2279,7 @@ class _DesktopSidebar extends ConsumerWidget {
               const SizedBox(height: 4),
               _SidebarNavItem(
                 icon: LucideIcons.settings,
-                label: 'Settings',
+                label: l10n.navSettings,
                 selected: false,
                 collapsed: !showExpanded,
                 onTap: () => context.push('/settings'),
@@ -2371,7 +2385,7 @@ class _SidebarPlaylistItem extends StatelessWidget {
                       ),
                       const SizedBox(height: 1),
                       Text(
-                        '${playlist.songCount} ${playlist.songCount == 1 ? 'track' : 'tracks'} · ${_formatPlaylistDuration(playlist.duration)}',
+                        '${context.l10n.trackCountLabel(playlist.songCount)} · ${_formatPlaylistDuration(playlist.duration)}',
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                         style: TextStyle(color: c.dim, fontSize: 10.5),

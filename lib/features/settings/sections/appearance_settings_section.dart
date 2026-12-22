@@ -7,8 +7,10 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../../app/providers.dart';
 import '../../../core/desktop/desktop_shortcuts.dart';
+import '../../../core/theme/linux_portal_brightness_provider.dart';
 import '../../../core/theme/system_material_theme_provider.dart';
 import '../../../core/theme/tokens.dart';
+import '../../../l10n/l10n.dart';
 import '../settings_widgets.dart';
 
 class AppearanceSettingsSection extends ConsumerWidget {
@@ -17,8 +19,13 @@ class AppearanceSettingsSection extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final c = context.colors;
+    final l10n = context.l10n;
     final settings = ref.watch(settingsProvider);
-    final platformBrightness = MediaQuery.platformBrightnessOf(context);
+    final portalBrightness = ref.watch(linuxPortalBrightnessProvider);
+    final platformBrightness = resolvePlatformBrightness(
+      portalBrightness,
+      MediaQuery.platformBrightnessOf(context),
+    );
     final activeMode = settings.effectiveThemeModeFor(platformBrightness);
     final needsSystemPalette = settings.followSystemTheme
         ? (settings.lightThemeMode.isMaterialYou ||
@@ -113,13 +120,65 @@ class AppearanceSettingsSection extends ConsumerWidget {
       return mode.subtitle!;
     }
 
+    final selectedLocaleCode = canonicalAppLocaleCode(settings.appLocale);
+
     return SettingsEditorialList(
       children: [
+        SettingsControlRow(
+          title: l10n.settingsLanguage,
+          subtitle: l10n.settingsLanguageSubtitle,
+          desktopControlWidth: 260,
+          control: DropdownButtonFormField<String>(
+            key: const Key('settings-appearance-language'),
+            initialValue: selectedLocaleCode ?? '',
+            isExpanded: true,
+            decoration: InputDecoration(
+              isDense: true,
+              contentPadding: const EdgeInsets.symmetric(
+                horizontal: 12,
+                vertical: 10,
+              ),
+              filled: true,
+              fillColor: c.card,
+              border: OutlineInputBorder(
+                borderRadius: BorderRadius.circular(AppTokens.radiusMd),
+                borderSide: BorderSide(color: c.line),
+              ),
+              enabledBorder: OutlineInputBorder(
+                borderRadius: BorderRadius.circular(AppTokens.radiusMd),
+                borderSide: BorderSide(color: c.line),
+              ),
+            ),
+            items: [
+              DropdownMenuItem<String>(
+                value: '',
+                child: Text(
+                  l10n.languageSystem,
+                  overflow: TextOverflow.ellipsis,
+                ),
+              ),
+              for (final opt in kSupportedAppLocales)
+                DropdownMenuItem<String>(
+                  value: opt.code,
+                  child: Text(
+                    opt.nativeLabel,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                ),
+            ],
+            onChanged: (value) => unawaited(
+              ref
+                  .read(settingsProvider.notifier)
+                  .setAppLocale(
+                    (value == null || value.isEmpty) ? null : value,
+                  ),
+            ),
+          ),
+        ),
         SettingsToggleRow(
           icon: LucideIcons.sunMoon,
-          title: 'Follow system light/dark',
-          subtitle:
-              'Automatically switch between your chosen Light and Dark themes when OS appearance changes',
+          title: l10n.settingsFollowSystemTheme,
+          subtitle: l10n.settingsFollowSystemThemeSubtitle,
           value: settings.followSystemTheme,
           onChanged: (v) => unawaited(
             ref.read(settingsProvider.notifier).setFollowSystemTheme(v),
@@ -127,10 +186,10 @@ class AppearanceSettingsSection extends ConsumerWidget {
         ),
         if (!settings.followSystemTheme)
           SettingsControlRow(
-            title: 'Theme',
+            title: l10n.settingsTheme,
             subtitle: themeSubtitle(
               settings.themeMode,
-              'Choose the base surface palette across Kikite',
+              l10n.settingsThemeSubtitle,
             ),
             alwaysStacked: true,
             control: Wrap(
@@ -150,10 +209,10 @@ class AppearanceSettingsSection extends ConsumerWidget {
           )
         else ...[
           SettingsControlRow(
-            title: 'Light mode theme',
+            title: l10n.settingsLightModeTheme,
             subtitle: themeSubtitle(
               settings.lightThemeMode,
-              'Used when your system is in Light mode',
+              l10n.settingsLightModeThemeSubtitle,
             ),
             alwaysStacked: true,
             control: Wrap(
@@ -176,10 +235,10 @@ class AppearanceSettingsSection extends ConsumerWidget {
             ),
           ),
           SettingsControlRow(
-            title: 'Dark mode theme',
+            title: l10n.settingsDarkModeTheme,
             subtitle: themeSubtitle(
               settings.darkThemeMode,
-              'Used when your system is in Dark mode',
+              l10n.settingsDarkModeThemeSubtitle,
             ),
             alwaysStacked: true,
             control: Wrap(
@@ -203,10 +262,10 @@ class AppearanceSettingsSection extends ConsumerWidget {
           ),
         ],
         SettingsControlRow(
-          title: 'Accent color',
+          title: l10n.settingsAccentColor,
           subtitle: activeMode.isMaterialYou
-              ? 'Fallback seed color when the OS does not expose a dynamic accent'
-              : 'Highlight color for active controls, indicators, and focus states',
+              ? l10n.settingsAccentColorFallbackSubtitle
+              : l10n.settingsAccentColorSubtitle,
           alwaysStacked: true,
           control: Wrap(
             spacing: 10,
@@ -255,9 +314,8 @@ class AppearanceSettingsSection extends ConsumerWidget {
           ),
         ),
         SettingsControlRow(
-          title: 'Background ambience',
-          subtitle:
-              'Artwork-derived backdrop style behind detail and player views',
+          title: l10n.settingsBackgroundAmbience,
+          subtitle: l10n.settingsBackgroundAmbienceSubtitle,
           desktopControlWidth: 420,
           control: SegmentedButton<AmbienceStyle>(
             showSelectedIcon: false,
@@ -284,9 +342,8 @@ class AppearanceSettingsSection extends ConsumerWidget {
           ),
         ),
         SettingsControlRow(
-          title: 'TV / 10-Foot Mode',
-          subtitle:
-              'Leanback D-pad interface for televisions and big screens',
+          title: l10n.settingsTvMode,
+          subtitle: l10n.settingsTvModeSubtitle,
           desktopControlWidth: 300,
           control: SegmentedButton<TvModePreference>(
             key: const Key('settings-appearance-tv-mode'),
@@ -321,9 +378,8 @@ class AppearanceSettingsSection extends ConsumerWidget {
             defaultTargetPlatform == TargetPlatform.windows)
           SettingsToggleRow(
             icon: LucideIcons.search,
-            title: 'Desktop top bar search',
-            subtitle:
-                'Show the floating search bar at the top of the desktop shell',
+            title: l10n.settingsTopSearchBar,
+            subtitle: l10n.settingsTopSearchBarSubtitle,
             value: settings.showDesktopTopSearchBar,
             onChanged: (v) => unawaited(
               ref
@@ -334,10 +390,10 @@ class AppearanceSettingsSection extends ConsumerWidget {
         if (isDesktopOS)
           SettingsToggleRow(
             icon: LucideIcons.appWindow,
-            title: 'Custom window titlebar (frameless)',
+            title: l10n.settingsCustomTitleBar,
             subtitle: settings.desktopCustomTitleBarRestartPending
-                ? 'Restart Kikite to apply the new window titlebar style.'
-                : 'Hide the OS window frame and use the top bar to drag, minimize, maximize, and close the window.',
+                ? l10n.settingsCustomTitleBarRestart
+                : l10n.settingsCustomTitleBarSubtitle,
             value: settings.desktopCustomTitleBar,
             onChanged: (v) => unawaited(
               ref
@@ -348,9 +404,8 @@ class AppearanceSettingsSection extends ConsumerWidget {
         if (isDesktopOS)
           SettingsToggleRow(
             icon: LucideIcons.layers,
-            title: 'Transparent window',
-            subtitle:
-                'Make window surfaces translucent on desktop (works with any theme and compositor blur)',
+            title: l10n.settingsTransparentWindow,
+            subtitle: l10n.settingsTransparentWindowSubtitle,
             value: settings.desktopWindowTransparent,
             onChanged: (v) => unawaited(
               ref
@@ -360,9 +415,10 @@ class AppearanceSettingsSection extends ConsumerWidget {
           ),
         if (isDesktopOS && settings.desktopWindowTransparent)
           SettingsControlRow(
-            title: 'Window opacity',
-            subtitle:
-                'Surface opacity when window transparency is enabled (${(settings.desktopWindowOpacity * 100).round()}%)',
+            title: l10n.settingsWindowOpacity,
+            subtitle: l10n.settingsWindowOpacitySubtitle(
+              (settings.desktopWindowOpacity * 100).round(),
+            ),
             desktopControlWidth: 320,
             control: Row(
               children: [
@@ -399,9 +455,8 @@ class AppearanceSettingsSection extends ConsumerWidget {
         if (isDesktopOS)
           SettingsToggleRow(
             icon: LucideIcons.panelBottomClose,
-            title: 'Minimize to system tray',
-            subtitle:
-                'Keep Kikite running in the system tray when closing the window',
+            title: l10n.settingsMinimizeToTray,
+            subtitle: l10n.settingsMinimizeToTraySubtitle,
             value: settings.minimizeToTray,
             onChanged: (v) => unawaited(
               ref.read(settingsProvider.notifier).setMinimizeToTray(v),
@@ -410,9 +465,8 @@ class AppearanceSettingsSection extends ConsumerWidget {
         if (!kIsWeb && defaultTargetPlatform == TargetPlatform.android)
           SettingsToggleRow(
             icon: LucideIcons.sparkles,
-            title: 'Dynamic app icon',
-            subtitle:
-                'Match launcher icon to accent color (brief launcher refresh on change)',
+            title: l10n.settingsDynamicAppIcon,
+            subtitle: l10n.settingsDynamicAppIconSubtitle,
             value: settings.dynamicAppIcon,
             onChanged: (v) =>
                 ref.read(settingsProvider.notifier).setDynamicAppIcon(v),

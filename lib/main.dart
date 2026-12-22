@@ -24,6 +24,8 @@ import 'core/persistence/app_database.dart';
 import 'core/persistence/theme_bootstrap_cache.dart';
 import 'core/routing/deep_link.dart';
 import 'core/theme/app_theme.dart';
+import 'core/theme/linux_portal_brightness.dart';
+import 'core/theme/linux_portal_brightness_provider.dart';
 import 'core/theme/system_material_theme_provider.dart';
 import 'core/theme/tokens.dart';
 import 'features/auth/auth_screens.dart';
@@ -31,6 +33,7 @@ import 'features/lyrics/lrclib_publisher.dart';
 import 'features/sessions/guest_join_dialog.dart';
 import 'features/player/expanded_player_screen.dart';
 import 'features/player/player_widgets.dart';
+import 'l10n/l10n.dart';
 
 Future<void> main(List<String> args) async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -102,9 +105,22 @@ Future<void> main(List<String> args) async {
       // Never stall startup if local SQLite read times out or fails.
     }
   }
+  Brightness? initialLinuxBrightness;
+  if (!kIsWeb && Platform.isLinux) {
+    try {
+      initialLinuxBrightness = await const LinuxPortalBrightnessService()
+          .readCurrent()
+          .timeout(const Duration(milliseconds: 150));
+    } catch (_) {}
+  }
+
   final container = ProviderContainer(
     overrides: [
       externalLyricsPublisherOverride,
+      if (initialLinuxBrightness != null)
+        linuxPortalInitialBrightnessProvider.overrideWithValue(
+          initialLinuxBrightness,
+        ),
       if (preloadedDb != null) ...[
         appDatabaseProvider.overrideWith((ref) {
           ref.onDispose(preloadedDb!.close);
@@ -161,7 +177,10 @@ class _KikiteAppState extends ConsumerState<KikiteApp>
       onResume: () {
         if (!mounted) return;
         final currentSettings = ref.read(settingsProvider);
-        if (currentSettings.effectiveThemeMode.isMaterialYou) {
+        final activeMode = currentSettings.effectiveThemeModeFor(
+          resolvePlatformBrightness(ref.read(linuxPortalBrightnessProvider)),
+        );
+        if (activeMode.isMaterialYou) {
           unawaited(ref.read(systemMaterialThemeProvider.notifier).refresh());
         }
         if (currentSettings.offlineMode) return;
@@ -608,6 +627,7 @@ class _KikiteAppState extends ConsumerState<KikiteApp>
           s.accent,
           s.desktopWindowTransparent,
           s.desktopWindowOpacity,
+          s.appLocale,
         ),
       ),
     );
@@ -619,6 +639,7 @@ class _KikiteAppState extends ConsumerState<KikiteApp>
     ref.watch(networkMonitorProvider);
     ref.watch(automotiveCoordinatorProvider);
     ref.watch(lyricsPreloaderProvider);
+    final portalBrightness = ref.watch(linuxPortalBrightnessProvider);
     final followSystem = themePrefs.$2;
     final needsSystemPalette = followSystem
         ? (themePrefs.$3.isMaterialYou || themePrefs.$4.isMaterialYou)
@@ -655,7 +676,12 @@ class _KikiteAppState extends ConsumerState<KikiteApp>
             themePrefs.$3,
             brightnessOverride: Brightness.light,
           )
-        : buildResolvedTheme(themePrefs.$1);
+        : buildResolvedTheme(
+            themePrefs.$1,
+            brightnessOverride: themePrefs.$1 == AppThemeMode.materialYou
+                ? portalBrightness
+                : null,
+          );
     final darkTheme = followSystem
         ? buildResolvedTheme(
             themePrefs.$4,
@@ -742,6 +768,10 @@ class _KikiteAppState extends ConsumerState<KikiteApp>
     return MaterialApp.router(
       title: 'Kikite',
       debugShowCheckedModeBanner: false,
+      locale: parseAppLocaleCode(themePrefs.$8),
+      localizationsDelegates: kKikiteLocalizationsDelegates,
+      supportedLocales: AppLocalizations.supportedLocales,
+      localeListResolutionCallback: resolveKikiteLocale,
       scrollBehavior: const MaterialScrollBehavior().copyWith(
         dragDevices: const {
           PointerDeviceKind.touch,
@@ -750,7 +780,10 @@ class _KikiteAppState extends ConsumerState<KikiteApp>
           PointerDeviceKind.unknown,
         },
       ),
-      themeMode: followSystem ? ThemeMode.system : ThemeMode.light,
+      themeMode: resolveAppThemeMode(
+        followSystem: followSystem,
+        portalBrightness: portalBrightness,
+      ),
       theme: theme,
       darkTheme: darkTheme,
       themeAnimationDuration: Duration.zero,

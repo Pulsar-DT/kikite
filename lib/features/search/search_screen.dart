@@ -11,6 +11,7 @@ import '../../core/api/subsonic_models.dart';
 import '../../core/desktop/desktop_shortcuts.dart';
 import '../../core/theme/tokens.dart';
 import '../../core/theme/widgets.dart';
+import '../../l10n/l10n.dart';
 import '../../shared/bulk_track_selection.dart';
 import '../player/player_widgets.dart';
 
@@ -369,6 +370,7 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
   @override
   Widget build(BuildContext context) {
     final c = context.colors;
+    final l10n = context.l10n;
     ref.listen<String?>(activeServerProvider.select((s) => s?.id), (prev, next) {
       if (prev != next && next != _loadedHistoryServerId) {
         _resetPaginationFor('');
@@ -418,11 +420,11 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
             onChanged: _applyQuery,
             onSubmitted: (v) => _applyQuery(v, immediate: true),
             decoration: InputDecoration(
-              hintText: 'Search artists, albums, songs…',
+              hintText: l10n.searchHint,
               prefixIcon: Icon(LucideIcons.search, size: 18, color: c.dim),
               suffixIcon: _ctrl.text.isNotEmpty
                   ? IconButton(
-                      tooltip: 'Clear search',
+                      tooltip: l10n.commonClear,
                       onPressed: () {
                         _debounce?.cancel();
                         _ctrl.clear();
@@ -467,7 +469,7 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
                     if (artists.isEmpty && albums.isEmpty && songs.isEmpty) {
                       return Center(
                         child: Text(
-                          'No results for "$query"',
+                          l10n.searchNoResultsFor(query),
                           style: TextStyle(color: c.dim),
                         ),
                       );
@@ -512,7 +514,7 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
                                 child: Row(
                                   children: [
                                     ChoiceChip(
-                                      label: const Text('All'),
+                                      label: Text(l10n.searchFilterAll),
                                       selected:
                                           _filterType == _SearchFilterType.all,
                                       onSelected: (_) => setState(
@@ -521,7 +523,9 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
                                     ),
                                     const SizedBox(width: 6),
                                     ChoiceChip(
-                                      label: Text('Artists (${artists.length})'),
+                                      label: Text(
+                                        '${l10n.searchArtists} (${artists.length})',
+                                      ),
                                       selected:
                                           _filterType ==
                                           _SearchFilterType.artists,
@@ -532,7 +536,9 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
                                     ),
                                     const SizedBox(width: 6),
                                     ChoiceChip(
-                                      label: Text('Albums (${albums.length})'),
+                                      label: Text(
+                                        '${l10n.searchAlbums} (${albums.length})',
+                                      ),
                                       selected:
                                           _filterType ==
                                           _SearchFilterType.albums,
@@ -543,7 +549,9 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
                                     ),
                                     const SizedBox(width: 6),
                                     ChoiceChip(
-                                      label: Text('Songs (${songs.length})'),
+                                      label: Text(
+                                        '${l10n.searchTracks} (${songs.length})',
+                                      ),
                                       selected:
                                           _filterType ==
                                           _SearchFilterType.songs,
@@ -563,7 +571,7 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
                                         mainAxisSize: MainAxisSize.min,
                                         children: [
                                           Text(
-                                            'No matching items in this category.',
+                                            l10n.searchNoResults,
                                             style: TextStyle(color: c.dim),
                                           ),
                                           const SizedBox(height: 10),
@@ -593,7 +601,7 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
                                               children: [
                                                 if (showArtists) ...[
                                                   SectionHeader(
-                                                    title: 'Artists',
+                                                    title: l10n.searchArtists,
                                                     trailing: canLoadMoreArtists
                                                         ? TextButton.icon(
                                                             onPressed:
@@ -720,7 +728,7 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
                                                 ],
                                                 if (showAlbums) ...[
                                                   SectionHeader(
-                                                    title: 'Albums',
+                                                    title: l10n.searchAlbums,
                                                     trailing: canLoadMoreAlbums
                                                         ? TextButton.icon(
                                                             onPressed:
@@ -814,7 +822,7 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
                                                 ],
                                                 if (showSongs)
                                                   SectionHeader(
-                                                    title: 'Songs',
+                                                    title: l10n.searchTracks,
                                                     trailing:
                                                         BulkSelectToggleButton(
                                                           controller:
@@ -911,6 +919,7 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
   }
 
   Widget _buildEmptyOrHistory(BuildContext context, AppColors c) {
+    final l10n = context.l10n;
     if (_recentQueries.isEmpty) {
       return Center(
         child: Column(
@@ -939,7 +948,7 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
           children: [
             Expanded(
               child: Text(
-                'Recent searches',
+                l10n.searchRecent,
                 style: Theme.of(context).textTheme.titleMedium?.copyWith(
                   fontWeight: FontWeight.w700,
                 ),
@@ -947,7 +956,7 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
             ),
             TextButton(
               onPressed: () => unawaited(_clearHistory()),
-              child: const Text('Clear'),
+              child: Text(l10n.commonClear),
             ),
           ],
         ),
