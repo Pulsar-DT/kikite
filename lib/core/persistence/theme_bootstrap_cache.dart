@@ -15,6 +15,7 @@ class BootAppearanceCache {
     this.accentId,
     this.ambienceId,
     this.showVisualizer,
+    this.localeCode,
   });
 
   final String? themeId;
@@ -24,6 +25,7 @@ class BootAppearanceCache {
   final String? accentId;
   final String? ambienceId;
   final bool? showVisualizer;
+  final String? localeCode;
 
   bool get isEmpty =>
       themeId == null &&
@@ -32,7 +34,8 @@ class BootAppearanceCache {
       darkThemeId == null &&
       accentId == null &&
       ambienceId == null &&
-      showVisualizer == null;
+      showVisualizer == null &&
+      localeCode == null;
 }
 
 /// Reads the cached appearance synchronously (from `window.localStorage` on
@@ -50,6 +53,7 @@ void writeBootAppearanceSync({
   String? accentId,
   String? ambienceId,
   bool? showVisualizer,
+  String? localeCode,
 }) => impl.writeBootAppearanceSync(
   themeId: themeId,
   followSystemTheme: followSystemTheme,
@@ -58,4 +62,5 @@ void writeBootAppearanceSync({
   accentId: accentId,
   ambienceId: ambienceId,
   showVisualizer: showVisualizer,
+  localeCode: localeCode,
 );

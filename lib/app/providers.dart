@@ -779,6 +779,7 @@ class SettingsNotifier extends Notifier<SettingsState> {
   static const _kBootAccent = 'boot.accent';
   static const _kBootAmbience = 'boot.ambience';
   static const _kBootShowVisualizer = 'boot.showVisualizer';
+  static const _kBootLocale = 'boot.locale';
 
   static const _kTheme = 'appearance.theme';
   static const _kFollowSystemTheme = 'appearance.followSystemTheme';
@@ -882,6 +883,7 @@ class SettingsNotifier extends Notifier<SettingsState> {
     _kLightTheme,
     _kDarkTheme,
     _kAccent,
+    _kLocale,
     _kAmbience,
     _kQuality,
     _kReplayGain,
@@ -993,6 +995,7 @@ class SettingsNotifier extends Notifier<SettingsState> {
       accent: AppAccent.fromId(boot.accentId),
       ambienceStyle: AmbienceStyle.fromId(boot.ambienceId),
       expandedShowVisualizer: boot.showVisualizer ?? false,
+      appLocale: boot.localeCode,
     );
   }
 
@@ -1065,6 +1068,14 @@ class SettingsNotifier extends Notifier<SettingsState> {
         await db.setSetting(kLegacyUserPrefsMigratedKey, 'true');
       }
     }
+    // Migrate legacy device-local or pre-login appearance.locale into the
+    // active user's scope when they do not yet have a scoped locale value.
+    if (!userMap.containsKey(_kLocale) && all.containsKey(_kLocale)) {
+      final legacyLocale = all[_kLocale]!;
+      await db.setSetting('$prefix$_kLocale', legacyLocale);
+      await db.deleteSetting(_kLocale);
+      userMap[_kLocale] = legacyLocale;
+    }
     return userMap;
   }
 
@@ -1107,6 +1118,7 @@ class SettingsNotifier extends Notifier<SettingsState> {
     final bootAccent = (bootFallbackMap?[_kBootAccent] ?? '').trim();
     final bootAmbience = (bootFallbackMap?[_kBootAmbience] ?? '').trim();
     final bootViz = (bootFallbackMap?[_kBootShowVisualizer] ?? '').trim();
+    final bootLocale = (bootFallbackMap?[_kBootLocale] ?? '').trim();
 
     final resolvedTheme = userMap.containsKey(_kTheme)
         ? AppThemeMode.fromId(userMap[_kTheme])
@@ -1182,6 +1194,14 @@ class SettingsNotifier extends Notifier<SettingsState> {
                           ? bootViz == 'true'
                           : base.expandedShowVisualizer))
               : false);
+    final rawUserLocale = (userMap[_kLocale] ?? '').trim();
+    final String? resolvedLocale = userMap.containsKey(_kLocale)
+        ? (rawUserLocale.isEmpty ? null : rawUserLocale)
+        : (preserveAppearanceWhenUnset
+              ? (_bootAppearance.localeCode != null
+                    ? base.appLocale
+                    : (bootLocale.isNotEmpty ? bootLocale : base.appLocale))
+              : null);
     final vizBarCountRaw =
         int.tryParse(userMap[_kVisualizerBarCount] ?? '') ??
         kDefaultVisualizerBarCount;
@@ -1202,6 +1222,8 @@ class SettingsNotifier extends Notifier<SettingsState> {
       darkThemeMode: resolvedDarkTheme,
       accent: resolvedAccent,
       ambienceStyle: resolvedAmbience,
+      appLocale: resolvedLocale,
+      clearAppLocale: resolvedLocale == null,
       audioQuality: AudioQualityPreset.fromId(userMap[_kQuality]),
       replayGainMode: ReplayGainMode.fromId(userMap[_kReplayGain]),
       replayGainPreAmpDb: rgPreAmpRaw.isFinite
@@ -1374,9 +1396,6 @@ class SettingsNotifier extends Notifier<SettingsState> {
       sessionDeviceName: sessionDeviceName,
       guestDisplayName: guestDisplayName,
       tvModePreference: TvModePreference.fromId(map[_kTvMode]),
-      appLocale: (map[_kLocale]?.trim().isNotEmpty ?? false)
-          ? map[_kLocale]!.trim()
-          : null,
       tvScreensaverSeconds: tvScreensaverRaw < 0 ? 0 : tvScreensaverRaw,
       tvOledBurnInShift: map[_kTvOledBurnInShift] != 'false',
       tvAutoAdvertiseSession: map[_kTvAutoAdvertiseSession] != 'false',
@@ -1441,7 +1460,12 @@ class SettingsNotifier extends Notifier<SettingsState> {
       if (!ref.mounted || gen != _scopeGeneration) return;
       final userMap = await _resolveUserScopedMap(db, all, srv);
       if (!ref.mounted || gen != _scopeGeneration) return;
-      state = _applyUserSettingsMap(state, userMap);
+      state = _applyUserSettingsMap(
+        state,
+        userMap,
+        preserveAppearanceWhenUnset: srv == null,
+        bootFallbackMap: all,
+      );
       if (srv != null) {
         unawaited(_persistBootAppearance(state));
       }
@@ -1525,6 +1549,7 @@ class SettingsNotifier extends Notifier<SettingsState> {
       _kLightTheme: s.lightThemeMode.id,
       _kDarkTheme: s.darkThemeMode.id,
       _kAccent: s.accent.id,
+      _kLocale: s.appLocale ?? '',
       _kAmbience: s.ambienceStyle.id,
       _kQuality: s.audioQuality.id,
       _kReplayGain: s.replayGainMode.id,
@@ -1637,6 +1662,14 @@ class SettingsNotifier extends Notifier<SettingsState> {
         if (syncedWorkspaceJson != null) {
           _onWorkspaceLayoutSynced?.call(syncedWorkspaceJson);
         }
+        // If this user already has other synced preferences on Onzoku from an
+        // older version, but has no synced locale yet while a local/pre-login
+        // locale is set, push it up so other devices receive it.
+        if (!res.preferences.containsKey(_kLocale) &&
+            state.appLocale != null &&
+            state.appLocale!.isNotEmpty) {
+          _dirtyKeys.add(_kLocale);
+        }
         if (_dirtyKeys.isNotEmpty) {
           _schedulePushToOnzoku();
         }
@@ -1705,7 +1738,8 @@ class SettingsNotifier extends Notifier<SettingsState> {
         prev.darkThemeId == s.darkThemeMode.id &&
         prev.accentId == s.accent.id &&
         prev.ambienceId == s.ambienceStyle.id &&
-        prev.showVisualizer == s.expandedShowVisualizer) {
+        prev.showVisualizer == s.expandedShowVisualizer &&
+        prev.localeCode == s.appLocale) {
       return;
     }
     final nextBoot = BootAppearanceCache(
@@ -1716,6 +1750,7 @@ class SettingsNotifier extends Notifier<SettingsState> {
       accentId: s.accent.id,
       ambienceId: s.ambienceStyle.id,
       showVisualizer: s.expandedShowVisualizer,
+      localeCode: s.appLocale,
     );
     _bootAppearance = nextBoot;
     _persistedBootAppearance = nextBoot;
@@ -1727,6 +1762,7 @@ class SettingsNotifier extends Notifier<SettingsState> {
       accentId: s.accent.id,
       ambienceId: s.ambienceStyle.id,
       showVisualizer: s.expandedShowVisualizer,
+      localeCode: s.appLocale ?? '',
     );
     try {
       final db = ref.read(appDatabaseProvider);
@@ -1738,6 +1774,7 @@ class SettingsNotifier extends Notifier<SettingsState> {
         _kBootAccent: s.accent.id,
         _kBootAmbience: s.ambienceStyle.id,
         _kBootShowVisualizer: s.expandedShowVisualizer ? 'true' : 'false',
+        _kBootLocale: s.appLocale ?? '',
       });
     } catch (_) {
       // Best-effort boot mirror persistence.
@@ -1793,10 +1830,12 @@ class SettingsNotifier extends Notifier<SettingsState> {
     final normalized = localeCode?.trim();
     if (normalized == null || normalized.isEmpty) {
       state = state.copyWith(clearAppLocale: true);
-      await _persistDeviceSetting(_kLocale, '');
+      await _persistBootAppearance(state);
+      await _persistUserSetting(_kLocale, '');
     } else {
       state = state.copyWith(appLocale: normalized);
-      await _persistDeviceSetting(_kLocale, normalized);
+      await _persistBootAppearance(state);
+      await _persistUserSetting(_kLocale, normalized);
     }
   }
 

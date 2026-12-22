@@ -489,6 +489,7 @@ class _AppShellState extends ConsumerState<AppShell> {
           rightPanelOpen: s.rightPanelOpen,
           rightPanelWidth: s.rightPanelWidth,
           desktopCustomTitleBar: s.effectiveDesktopCustomTitleBar,
+          desktopWindowTransparent: s.desktopWindowTransparent,
         ),
       ),
     );
@@ -1088,11 +1089,20 @@ class _AppShellState extends ConsumerState<AppShell> {
           : mobileScaffold;
     }
 
+    final hideBehindPlayer =
+        !isMiniSurface &&
+        DesktopWindow.isSupported &&
+        shellSettings.desktopWindowTransparent;
+
     return AnnotatedRegion<SystemUiOverlayStyle>(
       value: _systemOverlayStyle(c.isLight),
-      child: TickerMode(
-        enabled: isMiniSurface,
-        child: shellScaffold,
+      child: Visibility(
+        visible: !hideBehindPlayer,
+        maintainState: true,
+        child: TickerMode(
+          enabled: isMiniSurface,
+          child: shellScaffold,
+        ),
       ),
     );
   }

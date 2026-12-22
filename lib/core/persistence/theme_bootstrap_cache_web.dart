@@ -10,6 +10,7 @@ const String _kWebBootDarkTheme = 'kikite.boot.darkTheme';
 const String _kWebBootAccent = 'kikite.boot.accent';
 const String _kWebBootAmbience = 'kikite.boot.ambience';
 const String _kWebBootShowVisualizer = 'kikite.boot.showVisualizer';
+const String _kWebBootLocale = 'kikite.boot.locale';
 
 JSObject? _localStorage() {
   try {
@@ -40,6 +41,14 @@ void _writeKey(JSObject storage, String key, String value) {
   }
 }
 
+void _removeKey(JSObject storage, String key) {
+  try {
+    storage.callMethod<JSAny?>('removeItem'.toJS, key.toJS);
+  } catch (_) {
+    // Ignore private-browsing storage errors.
+  }
+}
+
 BootAppearanceCache readBootAppearanceSync() {
   try {
     final storage = _localStorage();
@@ -51,6 +60,7 @@ BootAppearanceCache readBootAppearanceSync() {
     final accentId = _readKey(storage, _kWebBootAccent);
     final ambienceId = _readKey(storage, _kWebBootAmbience);
     final rawViz = _readKey(storage, _kWebBootShowVisualizer);
+    final localeCode = _readKey(storage, _kWebBootLocale);
     return BootAppearanceCache(
       themeId: themeId,
       followSystemTheme: rawFollow == null ? null : rawFollow == 'true',
@@ -59,6 +69,7 @@ BootAppearanceCache readBootAppearanceSync() {
       accentId: accentId,
       ambienceId: ambienceId,
       showVisualizer: rawViz == null ? null : rawViz == 'true',
+      localeCode: localeCode,
     );
   } catch (_) {
     return const BootAppearanceCache();
@@ -73,6 +84,7 @@ void writeBootAppearanceSync({
   String? accentId,
   String? ambienceId,
   bool? showVisualizer,
+  String? localeCode,
 }) {
   try {
     final storage = _localStorage();
@@ -105,6 +117,14 @@ void writeBootAppearanceSync({
         _kWebBootShowVisualizer,
         showVisualizer ? 'true' : 'false',
       );
+    }
+    if (localeCode != null) {
+      final trimmed = localeCode.trim();
+      if (trimmed.isEmpty) {
+        _removeKey(storage, _kWebBootLocale);
+      } else {
+        _writeKey(storage, _kWebBootLocale, trimmed);
+      }
     }
   } catch (_) {
     // Ignore private-browsing / disabled localStorage errors.

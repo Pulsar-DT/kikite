@@ -710,6 +710,17 @@ class _ExpandedPlayerOverlayState extends ConsumerState<ExpandedPlayerOverlay> {
             ),
           );
 
+    final usesModularBackdrop = isModularLayout && resolvedHeaderTheme != null;
+    final hasActiveFullBleedAmbience = usesModularBackdrop
+        ? (resolvedHeaderTheme.ambienceStyle != null ||
+              (modularStyle.bgMode == WorkspaceBgMode.theme &&
+                  layoutCfg.ambienceStyle != AmbienceStyle.none))
+        : layoutCfg.ambienceStyle != AmbienceStyle.none;
+    final skipOuterSolidFill =
+        (usesModularBackdrop &&
+            resolvedHeaderTheme.solidBackgroundColor != null) ||
+        (c.bg.a < 0.999 && hasActiveFullBleedAmbience);
+
     final hasInternalBackState = _hasInternalBackState;
     final Widget popHandledBody = PopScope(
       canPop: !hasInternalBackState,
@@ -735,8 +746,10 @@ class _ExpandedPlayerOverlayState extends ConsumerState<ExpandedPlayerOverlay> {
             ),
             child: RepaintBoundary(
               child: Material(
-                color: resolvedHeaderTheme?.solidBackgroundColor ?? c.bg,
-                child: isModularLayout && resolvedHeaderTheme != null
+                color: skipOuterSolidFill
+                    ? Colors.transparent
+                    : (resolvedHeaderTheme?.solidBackgroundColor ?? c.bg),
+                child: usesModularBackdrop
                     ? WorkspaceStyleBackdrop(
                         baseColors: c,
                         style: modularStyle,

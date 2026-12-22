@@ -90,6 +90,9 @@ Future<void> main(List<String> args) async {
         'boot.followSystemTheme',
         'appearance.followSystemTheme',
       );
+      final rawLocale = map.containsKey('boot.locale')
+          ? (map['boot.locale'] ?? '').trim()
+          : (map['appearance.locale'] ?? '').trim();
       preloadedBootCache = BootAppearanceCache(
         themeId: pick('boot.theme', 'appearance.theme'),
         followSystemTheme: rawFollowSystem == null
@@ -100,6 +103,7 @@ Future<void> main(List<String> args) async {
         accentId: pick('boot.accent', 'appearance.accent'),
         ambienceId: pick('boot.ambience', 'appearance.ambience'),
         showVisualizer: rawViz == null ? null : rawViz == 'true',
+        localeCode: rawLocale.isEmpty ? null : rawLocale,
       );
     } catch (_) {
       // Never stall startup if local SQLite read times out or fails.
@@ -569,8 +573,11 @@ class _KikiteAppState extends ConsumerState<KikiteApp>
           ? MediaQuery.sizeOf(rootNavigatorKey.currentContext!).width
           : 800.0;
       final isCompact = ctxWidth < AppLayoutClass.compactMax;
+      final isTransparentWindow =
+          DesktopWindow.isSupported &&
+          ref.read(settingsProvider).desktopWindowTransparent;
       final route = PageRouteBuilder<void>(
-        opaque: false,
+        opaque: isTransparentWindow,
         transitionDuration: const Duration(milliseconds: 280),
         reverseTransitionDuration: const Duration(milliseconds: 240),
         pageBuilder: (_, _, _) =>

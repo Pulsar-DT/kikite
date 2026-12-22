@@ -1054,6 +1054,15 @@ ResolvedWorkspaceTheme resolveWorkspaceTheme({
       onAccent = AppAccent.onAccentFor(accent);
   }
 
+  final effectiveSolidBackground =
+      solidBackgroundColor != null &&
+          style.bgMode != WorkspaceBgMode.theme &&
+          base.bg.a < 0.999
+      ? solidBackgroundColor.withValues(
+          alpha: (solidBackgroundColor.a * base.bg.a).clamp(0.0, 1.0),
+        )
+      : solidBackgroundColor;
+
   return ResolvedWorkspaceTheme(
     colors: base.copyWith(
       bg: effectiveBg,
@@ -1070,7 +1079,7 @@ ResolvedWorkspaceTheme resolveWorkspaceTheme({
       isLight: isLight,
     ),
     ambienceStyle: ambienceStyle,
-    solidBackgroundColor: solidBackgroundColor,
+    solidBackgroundColor: effectiveSolidBackground,
     scrimOpacity: scrim,
     previewSwatchColor: previewSwatchColor,
   );
@@ -1152,7 +1161,11 @@ class WorkspaceStyleBackdrop extends StatelessWidget {
               IgnorePointer(
                 child: ColoredBox(
                   color: Colors.black.withValues(
-                    alpha: resolvedTheme.scrimOpacity,
+                    alpha:
+                        resolvedTheme.scrimOpacity *
+                        (baseColors.bg.a < 0.999
+                            ? baseColors.bg.a.clamp(0.0, 1.0)
+                            : 1.0),
                   ),
                 ),
               ),

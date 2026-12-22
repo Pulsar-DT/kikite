@@ -659,50 +659,57 @@ class _AmbienceBackdropState extends State<AmbienceBackdrop>
     if (useCoverBlur) {
       final effectiveScrim =
           (widget.scrimOpacity ?? kDefaultCoverBlurScrim).clamp(0.0, 0.9);
+      final Widget coverStack = Stack(
+        fit: StackFit.expand,
+        children: [
+          if (_toPalette != null)
+            RepaintBoundary(
+              child: CustomPaint(
+                painter: _BackdropCrossfadePainter(
+                  fromStyle: AmbienceStyle.none,
+                  toStyle: AmbienceStyle.blur,
+                  from: null,
+                  to: _toPalette,
+                  progress: 1.0,
+                  bg: c.bg,
+                  isLight: c.isLight,
+                  isDesktop: widget.isDesktop,
+                  fullBleed: widget.fullBleed,
+                ),
+                child: const SizedBox.expand(),
+              ),
+            ),
+          CoverBlurLayer(
+            coverImageProvider: effectiveCover,
+            blurSigma: widget.blurSigma,
+          ),
+          if (widget.fullBleed) ...[
+            if (effectiveScrim > 0)
+              ColoredBox(
+                color: Colors.black.withValues(alpha: effectiveScrim),
+              ),
+          ] else
+            CustomPaint(
+              painter: _CoverBlurCosineScrimPainter(
+                bg: c.bg,
+                isLight: c.isLight,
+                isDesktop: widget.isDesktop,
+              ),
+              child: const SizedBox.expand(),
+            ),
+        ],
+      );
+      final translucentFullBleed = widget.fullBleed && c.bg.a < 0.999;
       return Stack(
         children: [
           Positioned.fill(
             child: IgnorePointer(
-              child: Stack(
-                fit: StackFit.expand,
-                children: [
-                  if (_toPalette != null)
-                    RepaintBoundary(
-                      child: CustomPaint(
-                        painter: _BackdropCrossfadePainter(
-                          fromStyle: AmbienceStyle.none,
-                          toStyle: AmbienceStyle.blur,
-                          from: null,
-                          to: _toPalette,
-                          progress: 1.0,
-                          bg: c.bg,
-                          isLight: c.isLight,
-                          isDesktop: widget.isDesktop,
-                          fullBleed: widget.fullBleed,
-                        ),
-                        child: const SizedBox.expand(),
-                      ),
-                    ),
-                  CoverBlurLayer(
-                    coverImageProvider: effectiveCover,
-                    blurSigma: widget.blurSigma,
-                  ),
-                  if (widget.fullBleed) ...[
-                    if (effectiveScrim > 0)
-                      ColoredBox(
-                        color: Colors.black.withValues(alpha: effectiveScrim),
-                      ),
-                  ] else
-                    CustomPaint(
-                      painter: _CoverBlurCosineScrimPainter(
-                        bg: c.bg,
-                        isLight: c.isLight,
-                        isDesktop: widget.isDesktop,
-                      ),
-                      child: const SizedBox.expand(),
-                    ),
-                ],
-              ),
+              child: translucentFullBleed
+                  ? Opacity(
+                      opacity: c.bg.a.clamp(0.0, 1.0),
+                      child: coverStack,
+                    )
+                  : coverStack,
             ),
           ),
           widget.child,
@@ -846,7 +853,9 @@ class _BackdropCrossfadePainter extends CustomPainter {
   void paint(Canvas canvas, Size size) {
     if (size.isEmpty) return;
     final rect = Offset.zero & size;
-    final washStrength = isLight ? 0.36 : (fullBleed ? 0.88 : 0.70);
+    final windowAlpha = fullBleed ? bg.a.clamp(0.0, 1.0) : 1.0;
+    final washStrength =
+        (isLight ? 0.36 : (fullBleed ? 0.88 : 0.70)) * windowAlpha;
 
     final fromActive = _fromActive;
     final toActive = _toActive;
@@ -860,14 +869,46 @@ class _BackdropCrossfadePainter extends CustomPainter {
           Color.lerp(from!.primary, to!.primary, progress)!,
           Color.lerp(from!.secondary, to!.secondary, progress)!,
         );
-        _paintPalette(canvas, rect, toStyle, blended, 1.0, washStrength);
+        _paintPalette(
+          canvas,
+          rect,
+          toStyle,
+          blended,
+          1.0,
+          washStrength,
+          windowAlpha,
+        );
       } else {
-        _paintPalette(canvas, rect, fromStyle, from!, 1.0, washStrength);
-        _paintPalette(canvas, rect, toStyle, to!, progress, washStrength);
+        _paintPalette(
+          canvas,
+          rect,
+          fromStyle,
+          from!,
+          1.0,
+          washStrength,
+          windowAlpha,
+        );
+        _paintPalette(
+          canvas,
+          rect,
+          toStyle,
+          to!,
+          progress,
+          washStrength,
+          windowAlpha,
+        );
       }
     } else if (toActive) {
       final alpha = progress < 1.0 ? progress : 1.0;
-      _paintPalette(canvas, rect, toStyle, to!, alpha, washStrength);
+      _paintPalette(
+        canvas,
+        rect,
+        toStyle,
+        to!,
+        alpha,
+        washStrength,
+        windowAlpha,
+      );
     } else if (fromActive && progress < 1.0) {
       _paintPalette(
         canvas,
@@ -876,6 +917,7 @@ class _BackdropCrossfadePainter extends CustomPainter {
         from!,
         1.0 - progress,
         washStrength,
+        windowAlpha,
       );
     }
 
@@ -883,7 +925,10 @@ class _BackdropCrossfadePainter extends CustomPainter {
     if (fullBleed) {
       canvas.drawRect(
         rect,
-        Paint()..color = bg.withValues(alpha: isLight ? 0.60 : 0.48),
+        Paint()
+          ..color = bg.withValues(
+            alpha: (isLight ? 0.60 : 0.48) * windowAlpha,
+          ),
       );
     } else {
       _paintCosineScrim(canvas, rect);
@@ -944,6 +989,7 @@ class _BackdropCrossfadePainter extends CustomPainter {
     AmbiencePalette p,
     double alpha,
     double washStrength,
+    double windowAlpha,
   ) {
     if (alpha <= 0.001) return;
     switch (style) {
@@ -955,7 +1001,7 @@ class _BackdropCrossfadePainter extends CustomPainter {
             Size(img.width.toDouble(), img.height.toDouble()),
             rect.size,
           );
-          final tintAlpha = (isLight ? 0.48 : 0.92) * alpha;
+          final tintAlpha = (isLight ? 0.48 : 0.92) * alpha * windowAlpha;
           final paint = Paint()
             ..filterQuality = FilterQuality.low
             ..color = Color.fromRGBO(255, 255, 255, tintAlpha.clamp(0.0, 1.0));

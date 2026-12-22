@@ -10,4 +10,5 @@ void writeBootAppearanceSync({
   String? accentId,
   String? ambienceId,
   bool? showVisualizer,
+  String? localeCode,
 }) {}

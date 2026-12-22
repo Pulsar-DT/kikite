@@ -8,16 +8,20 @@ import 'package:go_router/go_router.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:kikite/app/providers.dart';
+import 'package:kikite/app/shell.dart';
 import 'package:kikite/core/api/subsonic_client.dart';
 import 'package:kikite/core/api/subsonic_models.dart';
+import 'package:kikite/core/audio/queue_engine.dart';
 import 'package:kikite/core/persistence/app_database.dart';
 import 'package:kikite/core/sessions/shared_session_controller.dart';
 import 'package:kikite/core/sessions/shared_session_models.dart';
+import 'package:kikite/core/theme/ambience.dart';
 import 'package:kikite/core/theme/app_theme.dart';
 import 'package:kikite/core/theme/tokens.dart';
 import 'package:kikite/features/admin/admin_sonic_view.dart';
 import 'package:kikite/features/admin/admin_tagger_view.dart';
 import 'package:kikite/features/player/lyrics_view.dart';
+import 'package:kikite/features/player/player_widgets.dart';
 import 'package:kikite/features/sessions/sessions_sheet.dart';
 import 'package:kikite/features/settings/qr_code_widget.dart';
 import 'package:kikite/features/settings/sections/appearance_settings_section.dart';
@@ -769,6 +773,160 @@ void main() {
         final darkCtx = tester.element(find.byType(AppearanceSettingsSection));
         expect(darkCtx.colors.isLight, isFalse);
         expect(darkCtx.colors.bg, const Color(0xFF000000));
+      },
+    );
+  });
+
+  group('Transparent window player overlay isolation', () {
+    testWidgets(
+      'AppShell hides behind expanded and fullscreen player when desktopWindowTransparent is enabled',
+      (tester) async {
+        tester.view.physicalSize = const Size(1280, 900);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(tester.view.resetPhysicalSize);
+        addTearDown(tester.view.resetDevicePixelRatio);
+
+        final db = await _seedServerDb();
+        addTearDown(db.close);
+        final fakePlayer = FakePlayerService();
+        addTearDown(fakePlayer.dispose);
+
+        final container = ProviderContainer(
+          overrides: [
+            appDatabaseProvider.overrideWithValue(db),
+            playerServiceProvider.overrideWithValue(fakePlayer),
+            homeFeedProvider.overrideWithBuild((_, _) => const HomeFeedData()),
+          ],
+        );
+        addTearDown(container.dispose);
+
+        await tester.pumpWidget(
+          UncontrolledProviderScope(
+            container: container,
+            child: const KikiteApp(enableSplash: false),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        // Seed a playing track so ExpandedPlayerOverlay stays open.
+        container
+            .read(playbackProvider.notifier)
+            .state = container.read(playbackProvider).copyWith(
+          queue: container.read(playbackProvider).queue.copyWith(
+            items: const [
+              QueueItem(
+                uid: 'q-1',
+                track: Track(
+                  id: 'tr-1',
+                  title: 'Glass Song',
+                  artist: 'Artist',
+                  album: 'Album',
+                  duration: 180,
+                ),
+              ),
+            ],
+            currentIndex: 0,
+          ),
+        );
+        await tester.pump();
+
+        // Enable desktop transparent window.
+        await tester.runAsync(
+          () => container
+              .read(settingsProvider.notifier)
+              .setDesktopWindowTransparent(true),
+        );
+        await tester.pump();
+
+        Visibility shellVisibility() => tester.widget<Visibility>(
+          find
+              .descendant(
+                of: find.byType(AppShell, skipOffstage: false),
+                matching: find.byType(Visibility, skipOffstage: false),
+                skipOffstage: false,
+              )
+              .first,
+        );
+
+        // Mini mode: shell is visible and onstage.
+        expect(find.byType(AppShell), findsOneWidget);
+        expect(shellVisibility().visible, isTrue);
+
+        // Expanded player mode: shell is offstaged/hidden behind the translucent player.
+        container.read(playerSurfaceProvider.notifier).openExpanded();
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 350));
+        expect(find.byType(AppShell), findsNothing);
+        expect(shellVisibility().visible, isFalse);
+
+        // Fullscreen player mode: shell remains offstaged/hidden.
+        container.read(playerSurfaceProvider.notifier).openFullscreen();
+        await tester.pump();
+        expect(find.byType(AppShell), findsNothing);
+        expect(shellVisibility().visible, isFalse);
+
+        // Collapsing back to mini restores the shell onstage.
+        container.read(playerSurfaceProvider.notifier).collapseToMini();
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 300));
+        expect(find.byType(AppShell), findsOneWidget);
+        expect(shellVisibility().visible, isTrue);
+
+        // With transparent window disabled, shell stays visible behind overlay.
+        await tester.runAsync(
+          () => container
+              .read(settingsProvider.notifier)
+              .setDesktopWindowTransparent(false),
+        );
+        await tester.pump();
+        container.read(playerSurfaceProvider.notifier).openExpanded();
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 350));
+        expect(find.byType(AppShell), findsOneWidget);
+        expect(shellVisibility().visible, isTrue);
+        container.read(playerSurfaceProvider.notifier).collapseToMini();
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 300));
+      },
+    );
+
+    test(
+      'resolveWorkspaceTheme scales solid backdrop alpha by translucent base.bg.a',
+      () {
+        final opaqueBase = AppColors.from(AppThemeMode.dark, AppAccent.teal);
+        final translucentBase = opaqueBase.withWindowOpacity(0.50);
+        const palette = AmbiencePalette(
+          Color(0xFF336699),
+          Color(0xFF112233),
+        );
+
+        final staticOpaque = resolveWorkspaceTheme(
+          base: opaqueBase,
+          style: const WorkspaceStyleConfig(
+            bgMode: WorkspaceBgMode.staticColor,
+            bgHex: '#203040',
+          ),
+          palette: palette,
+        );
+        final staticTranslucent = resolveWorkspaceTheme(
+          base: translucentBase,
+          style: const WorkspaceStyleConfig(
+            bgMode: WorkspaceBgMode.staticColor,
+            bgHex: '#203040',
+          ),
+          palette: palette,
+        );
+        expect(staticOpaque.solidBackgroundColor!.a, closeTo(1.0, 0.01));
+        expect(staticTranslucent.solidBackgroundColor!.a, closeTo(0.50, 0.02));
+
+        final coverTranslucent = resolveWorkspaceTheme(
+          base: translucentBase,
+          style: const WorkspaceStyleConfig(
+            bgMode: WorkspaceBgMode.coverDominant,
+          ),
+          palette: palette,
+        );
+        expect(coverTranslucent.solidBackgroundColor!.a, closeTo(0.50, 0.02));
       },
     );
   });

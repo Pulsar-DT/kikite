@@ -394,6 +394,196 @@ void main() {
         expect(remoteByUser['bob']?['appearance.theme'], 'dark');
       },
     );
+
+    test(
+      'syncs appearance.locale across pull, push, system-default reset, and per-user isolation',
+      () async {
+        final db = AppDatabase(NativeDatabase.memory());
+        addTearDown(db.close);
+
+        final remoteByUser = <String, Map<String, dynamic>>{
+          'alice': {
+            'appearance.theme': 'dark',
+            'appearance.locale': 'zh',
+          },
+          'bob': {
+            'appearance.theme': 'light',
+            'appearance.locale': 'fr',
+          },
+        };
+
+        final activeServerCtrl = NotifierProvider<
+          _TestActiveServerNotifier,
+          ServerConfig?
+        >(() => _TestActiveServerNotifier(_onzokuAlice));
+
+        final container = ProviderContainer(
+          overrides: [
+            appDatabaseProvider.overrideWithValue(db),
+            activeServerProvider.overrideWith(
+              (ref) => ref.watch(activeServerCtrl),
+            ),
+            userPreferencesClientFactoryProvider.overrideWithValue((srv) {
+              return SubsonicClient(
+                srv,
+                httpClient: MockClient((req) async {
+                  final body = req.body.isNotEmpty
+                      ? jsonDecode(req.body) as Map<String, dynamic>
+                      : null;
+                  if (req.method == 'GET' &&
+                      req.url.path.endsWith('/rest/onzoku/user/preferences')) {
+                    return http.Response(
+                      jsonEncode({
+                        'preferences': remoteByUser[srv.username] ?? {},
+                        'updatedAt': 1700000000,
+                      }),
+                      200,
+                    );
+                  }
+                  if (req.method == 'PUT' &&
+                      req.url.path.endsWith('/rest/onzoku/user/preferences')) {
+                    final prefs =
+                        body?['preferences'] as Map<String, dynamic>? ?? {};
+                    final merge = body?['merge'] == true;
+                    if (merge) {
+                      remoteByUser[srv.username] = {
+                        ...?remoteByUser[srv.username],
+                        ...prefs,
+                      };
+                    } else {
+                      remoteByUser[srv.username] = Map<String, dynamic>.from(
+                        prefs,
+                      );
+                    }
+                    return http.Response(jsonEncode({'ok': true}), 200);
+                  }
+                  return http.Response('{}', 200);
+                }),
+              );
+            }),
+          ],
+        );
+        addTearDown(container.dispose);
+
+        container.listen(settingsProvider, (_, _) {});
+        await Future<void>.delayed(const Duration(milliseconds: 60));
+
+        // Pulls Alice's synced locale and mirrors it to boot.locale.
+        expect(container.read(settingsProvider).appLocale, 'zh');
+        expect((await db.loadAllSettings())['boot.locale'], 'zh');
+
+        // Updating Alice's locale pushes to Onzoku and updates boot.locale.
+        await container.read(settingsProvider.notifier).setAppLocale('ja');
+        await Future<void>.delayed(const Duration(milliseconds: 80));
+        expect(container.read(settingsProvider).appLocale, 'ja');
+        expect(remoteByUser['alice']?['appearance.locale'], 'ja');
+        expect((await db.loadAllSettings())['boot.locale'], 'ja');
+
+        // Switching to System default (null) pushes '' so other devices clear too.
+        await container.read(settingsProvider.notifier).setAppLocale(null);
+        await Future<void>.delayed(const Duration(milliseconds: 80));
+        expect(container.read(settingsProvider).appLocale, isNull);
+        expect(remoteByUser['alice']?['appearance.locale'], '');
+        expect((await db.loadAllSettings())['boot.locale'], '');
+
+        // Switching to Bob loads Bob's own synced locale without leaking Alice's.
+        container.read(activeServerCtrl.notifier).setServer(_onzokuBob);
+        await Future<void>.delayed(const Duration(milliseconds: 80));
+        expect(container.read(settingsProvider).appLocale, 'fr');
+        expect((await db.loadAllSettings())['boot.locale'], 'fr');
+
+        // Logging out keeps the last boot locale on the login screen.
+        container.read(activeServerCtrl.notifier).setServer(null);
+        await Future<void>.delayed(const Duration(milliseconds: 60));
+        expect(container.read(settingsProvider).appLocale, 'fr');
+      },
+    );
+
+    test(
+      'migrates pre-login/legacy locale to server when unset, while existing server locale wins',
+      () async {
+        final db = AppDatabase(NativeDatabase.memory());
+        addTearDown(db.close);
+        await db.setSetting(kLegacyUserPrefsMigratedKey, 'true');
+
+        final remoteByUser = <String, Map<String, dynamic>>{
+          // Alice has older synced preferences without appearance.locale yet.
+          'alice': {'appearance.theme': 'amoled'},
+          // Bob already has a synced locale on Onzoku.
+          'bob': {'appearance.theme': 'dark', 'appearance.locale': 'ko'},
+        };
+
+        final activeServerCtrl = NotifierProvider<
+          _TestActiveServerNotifier,
+          ServerConfig?
+        >(() => _TestActiveServerNotifier(null));
+
+        final container = ProviderContainer(
+          overrides: [
+            appDatabaseProvider.overrideWithValue(db),
+            activeServerProvider.overrideWith(
+              (ref) => ref.watch(activeServerCtrl),
+            ),
+            userPreferencesClientFactoryProvider.overrideWithValue((srv) {
+              return SubsonicClient(
+                srv,
+                httpClient: MockClient((req) async {
+                  final body = req.body.isNotEmpty
+                      ? jsonDecode(req.body) as Map<String, dynamic>
+                      : null;
+                  if (req.method == 'GET' &&
+                      req.url.path.endsWith('/rest/onzoku/user/preferences')) {
+                    return http.Response(
+                      jsonEncode({
+                        'preferences': remoteByUser[srv.username] ?? {},
+                        'updatedAt': 1700000000,
+                      }),
+                      200,
+                    );
+                  }
+                  if (req.method == 'PUT' &&
+                      req.url.path.endsWith('/rest/onzoku/user/preferences')) {
+                    final prefs =
+                        body?['preferences'] as Map<String, dynamic>? ?? {};
+                    remoteByUser[srv.username] = Map<String, dynamic>.from(
+                      prefs,
+                    );
+                    return http.Response(jsonEncode({'ok': true}), 200);
+                  }
+                  return http.Response('{}', 200);
+                }),
+              );
+            }),
+          ],
+        );
+        addTearDown(container.dispose);
+
+        container.listen(settingsProvider, (_, _) {});
+        await Future<void>.delayed(const Duration(milliseconds: 40));
+
+        // User picks zh_TW on the login screen before signing in as Alice.
+        await container.read(settingsProvider.notifier).setAppLocale('zh_TW');
+        expect(container.read(settingsProvider).appLocale, 'zh_TW');
+
+        // Signing in as Alice preserves zh_TW and pushes it to Onzoku since
+        // Alice's server preferences did not have appearance.locale yet.
+        container.read(activeServerCtrl.notifier).setServer(_onzokuAlice);
+        await Future<void>.delayed(const Duration(milliseconds: 120));
+        expect(container.read(settingsProvider).themeMode, AppThemeMode.amoled);
+        expect(container.read(settingsProvider).appLocale, 'zh_TW');
+        expect(remoteByUser['alice']?['appearance.locale'], 'zh_TW');
+
+        // Logging out, picking 'es' on the login screen, then signing in as Bob
+        // lets Bob's existing Onzoku preference ('ko') win.
+        container.read(activeServerCtrl.notifier).setServer(null);
+        await Future<void>.delayed(const Duration(milliseconds: 40));
+        await container.read(settingsProvider.notifier).setAppLocale('es');
+        container.read(activeServerCtrl.notifier).setServer(_onzokuBob);
+        await Future<void>.delayed(const Duration(milliseconds: 120));
+        expect(container.read(settingsProvider).appLocale, 'ko');
+        expect(remoteByUser['bob']?['appearance.locale'], 'ko');
+      },
+    );
   });
 
   group('Boot appearance cache & startup race prevention', () {
@@ -436,6 +626,14 @@ void main() {
           ),
           'true',
         );
+        await db.setSetting(
+          scopedUserSettingKey(
+            _aliceServer.id,
+            _aliceServer.username,
+            'appearance.locale',
+          ),
+          'ja',
+        );
 
         final activeServerCtrl = NotifierProvider<
           _TestActiveServerNotifier,
@@ -451,6 +649,7 @@ void main() {
                 accentId: 'pink',
                 ambienceId: 'gradient',
                 showVisualizer: true,
+                localeCode: 'ja',
               ),
             ),
             activeServerProvider.overrideWith(
@@ -468,6 +667,7 @@ void main() {
         expect(initial.accent, AppAccent.pink);
         expect(initial.ambienceStyle, AmbienceStyle.gradient);
         expect(initial.expandedShowVisualizer, isTrue);
+        expect(initial.appLocale, 'ja');
 
         // Let _load() complete while activeServerProvider is still null.
         await Future<void>.delayed(const Duration(milliseconds: 40));
@@ -477,6 +677,7 @@ void main() {
         expect(afterNullLoad.accent, AppAccent.pink);
         expect(afterNullLoad.ambienceStyle, AmbienceStyle.gradient);
         expect(afterNullLoad.expandedShowVisualizer, isTrue);
+        expect(afterNullLoad.appLocale, 'ja');
 
         // Once ServersNotifier resolves activeServerProvider -> Alice loads and mirrors boot.* keys.
         container.read(activeServerCtrl.notifier).setServer(_aliceServer);
@@ -486,12 +687,14 @@ void main() {
         expect(afterAlice.accent, AppAccent.pink);
         expect(afterAlice.ambienceStyle, AmbienceStyle.gradient);
         expect(afterAlice.expandedShowVisualizer, isTrue);
+        expect(afterAlice.appLocale, 'ja');
 
         final allSettings = await db.loadAllSettings();
         expect(allSettings['boot.theme'], 'light');
         expect(allSettings['boot.accent'], 'pink');
         expect(allSettings['boot.ambience'], 'gradient');
         expect(allSettings['boot.showVisualizer'], 'true');
+        expect(allSettings['boot.locale'], 'ja');
       },
     );
 
