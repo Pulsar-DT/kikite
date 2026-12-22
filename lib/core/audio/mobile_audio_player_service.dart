@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:io';
 import 'dart:math' as math;
+import 'dart:ui' show Locale;
 
 import 'package:audio_service/audio_service.dart' as asvc;
 import 'package:audio_session/audio_session.dart';
@@ -8,6 +9,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:just_audio/just_audio.dart' as ja;
 
+import '../../l10n/l10n.dart';
 import '../api/subsonic_auth.dart';
 import '../api/subsonic_models.dart';
 import '../logging/app_logger.dart';
@@ -48,6 +50,7 @@ ja.AudioSource buildMobileAudioSource(
 class KikiteMobileAudioHandler extends asvc.BaseAudioHandler
     with asvc.QueueHandler, asvc.SeekHandler {
   KikiteMobileAudioHandler({
+    this._localeCode,
     @visibleForTesting ja.AudioPlayer? player,
     @visibleForTesting ja.AndroidEqualizer? androidEqualizer,
     @visibleForTesting ja.AndroidLoudnessEnhancer? androidLoudnessEnhancer,
@@ -148,6 +151,18 @@ class KikiteMobileAudioHandler extends asvc.BaseAudioHandler
   AndroidAutoBrowseDelegate? browseDelegate;
   Completer<AndroidAutoBrowseDelegate>? _browseDelegateReady;
   AppLogger? logger;
+  String? _localeCode;
+
+  void setLocaleCode(String? code) {
+    if (_localeCode == code) return;
+    _localeCode = code;
+    _rebroadcastPlaybackState();
+  }
+
+  AppLocalizations _resolveL10n() {
+    final locale = parseAppLocaleCode(_localeCode) ?? const Locale('en');
+    return lookupAppLocalizations(locale);
+  }
 
   void _logInfo(String message) {
     final l = logger;
@@ -742,6 +757,7 @@ class KikiteMobileAudioHandler extends asvc.BaseAudioHandler
         ? rawIndex - _queueWindowStart
         : null;
 
+    final l10n = _resolveL10n();
     playbackState.add(
       playbackState.value.copyWith(
         controls: [
@@ -753,12 +769,14 @@ class KikiteMobileAudioHandler extends asvc.BaseAudioHandler
               androidIcon: _isCurrentTrackStarred
                   ? 'drawable/ic_media_favorite'
                   : 'drawable/ic_media_favorite_border',
-              label: _isCurrentTrackStarred ? 'Unfavorite' : 'Favorite',
+              label: _isCurrentTrackStarred
+                  ? l10n.coreCMobileUnfavorite
+                  : l10n.wsActionFavorite,
               name: AndroidAutoCustomActions.toggleFavorite,
             ),
             asvc.MediaControl.custom(
               androidIcon: 'drawable/ic_media_mix',
-              label: 'Start Mix',
+              label: l10n.coreCMobileStartMix,
               name: AndroidAutoCustomActions.startMix,
             ),
           ],
@@ -1177,12 +1195,18 @@ class MobileAudioPlayerService implements PlayerService {
     required ServerConfig? Function() getActiveServer,
     KikiteMobileAudioHandler? handler,
     AppLogger? logger,
+    String? localeCode,
     @visibleForTesting this._isAndroidOverride,
     @visibleForTesting this._isIosOverride,
     @visibleForTesting this._standbyPlayerFactory,
   }) : _handler = handler ?? _sharedHandler ?? KikiteMobileAudioHandler() {
     if (logger != null) {
       _handler.logger = logger;
+    }
+    if (localeCode != null) {
+      _handler.setLocaleCode(localeCode);
+    } else if (_pendingLocaleCode != null) {
+      _handler.setLocaleCode(_pendingLocaleCode);
     }
     _handler.getActiveServer = getActiveServer;
     _ownsHandler = _sharedHandler == null && handler == null;
@@ -1226,6 +1250,7 @@ class MobileAudioPlayerService implements PlayerService {
 
   static KikiteMobileAudioHandler? _sharedHandler;
   static AndroidAutoBrowseDelegate? _pendingBrowseDelegate;
+  static String? _pendingLocaleCode;
   static bool _initAttempted = false;
 
   static String? lastInitError;
@@ -1238,10 +1263,23 @@ class MobileAudioPlayerService implements PlayerService {
     _sharedHandler?.setBrowseDelegate(delegate);
   }
 
-  static Future<void> ensureInitialized() async {
+  static void setSharedLocaleCode(String? code) {
+    _pendingLocaleCode = code;
+    _sharedHandler?.setLocaleCode(code);
+  }
+
+  void setLocaleCode(String? code) {
+    _handler.setLocaleCode(code);
+  }
+
+  static Future<void> ensureInitialized({String? localeCode}) async {
     if (_initAttempted || kIsWeb) return;
     if (!Platform.isAndroid && !Platform.isIOS) return;
     _initAttempted = true;
+    final effectiveLocaleCode = localeCode ?? _pendingLocaleCode;
+    final l10n = lookupAppLocalizations(
+      parseAppLocaleCode(effectiveLocaleCode) ?? const Locale('en'),
+    );
     try {
       final session = await AudioSession.instance.timeout(
         const Duration(seconds: 4),
@@ -1255,17 +1293,20 @@ class MobileAudioPlayerService implements PlayerService {
           )
           .timeout(const Duration(seconds: 4));
       _sharedHandler = await asvc.AudioService.init(
-        builder: KikiteMobileAudioHandler.new,
-        config: const asvc.AudioServiceConfig(
+        builder: () => KikiteMobileAudioHandler(
+          localeCode: effectiveLocaleCode,
+        ),
+        config: asvc.AudioServiceConfig(
           androidNotificationChannelId: 'com.pulsar.kikite.channel.audio',
-          androidNotificationChannelName: 'Kikite Playback',
+          androidNotificationChannelName:
+              l10n.coreCMobileNotificationChannelName,
           androidNotificationChannelDescription:
-              'Media playback controls and lock screen controls',
+              l10n.coreCMobileNotificationChannelDesc,
           androidNotificationIcon: 'drawable/ic_stat_kikite',
-          notificationColor: Color(0xFF2DD4BF),
+          notificationColor: const Color(0xFF2DD4BF),
           androidNotificationOngoing: false,
           androidStopForegroundOnPause: false,
-          androidBrowsableRootExtras: <String, dynamic>{
+          androidBrowsableRootExtras: const <String, dynamic>{
             asvc.AndroidContentStyle.supportedKey: true,
             asvc.AndroidContentStyle.browsableHintKey:
                 asvc.AndroidContentStyle.listItemHintValue,
@@ -1279,6 +1320,9 @@ class MobileAudioPlayerService implements PlayerService {
       if (_pendingBrowseDelegate != null) {
         _sharedHandler?.setBrowseDelegate(_pendingBrowseDelegate);
       }
+      if (_pendingLocaleCode != null) {
+        _sharedHandler?.setLocaleCode(_pendingLocaleCode);
+      }
       debugPrint('[mobile-audio] Initialized AudioSession + AudioService');
     } catch (e, st) {
       lastInitError = '$e\n$st';
@@ -1287,9 +1331,14 @@ class MobileAudioPlayerService implements PlayerService {
         'falling back to direct AudioPlayer: $e',
       );
       // Fall back to direct in-process AudioPlayer if running headless/unhosted.
-      _sharedHandler ??= KikiteMobileAudioHandler();
+      _sharedHandler ??= KikiteMobileAudioHandler(
+        localeCode: effectiveLocaleCode,
+      );
       if (_pendingBrowseDelegate != null) {
         _sharedHandler?.setBrowseDelegate(_pendingBrowseDelegate);
+      }
+      if (_pendingLocaleCode != null) {
+        _sharedHandler?.setLocaleCode(_pendingLocaleCode);
       }
     }
   }

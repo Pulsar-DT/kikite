@@ -3,6 +3,7 @@ import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 
+import '../../l10n/l10n.dart';
 import '../api/subsonic_auth.dart';
 import '../api/subsonic_client.dart';
 import '../api/subsonic_models.dart';
@@ -35,6 +36,8 @@ class DesktopIntegrationCoordinator {
     this.onVolumeSaved,
     this.onOpenUriRequested,
     this.coverDiskCache,
+    this.getAppLocale,
+    AppLocalizations? l10n,
     DesktopMediaControls? mediaControls,
     LinuxMprisService? mpris,
     LinuxSniTrayService? linuxSniTray,
@@ -47,6 +50,7 @@ class DesktopIntegrationCoordinator {
   }) : _wakeLock = wakeLock ?? DesktopWakeLockService(),
        _discordRpc = discordRpc ?? DiscordRpcService(),
        _coverResolver = coverResolver ?? DiscordCoverResolver(),
+       _l10nOverride = l10n,
        _linuxSniTrayOverride = linuxSniTray,
        _ipcServerOverride = ipcServer,
        _enabled = enabled && !kIsWeb && _isDesktopPlatform {
@@ -75,8 +79,10 @@ class DesktopIntegrationCoordinator {
   final Future<void> Function(double volume01)? onVolumeSaved;
   final Future<void> Function(String uri)? onOpenUriRequested;
   final CoverDiskCache? coverDiskCache;
+  final String? Function()? getAppLocale;
 
   late final DesktopMediaControls _mediaControls;
+  final AppLocalizations? _l10nOverride;
   final LinuxSniTrayService? _linuxSniTrayOverride;
   LinuxSniTrayService? _linuxSniTray;
   final KikiteIpcServer? _ipcServerOverride;
@@ -117,6 +123,8 @@ class DesktopIntegrationCoordinator {
   bool? _lastTrayHasTrack;
   bool? _lastTrayPlaying;
   bool? _lastTrayStarred;
+  String? _lastTrayLocaleName;
+  String? _appLocale;
   bool _disposed = false;
   DateTime _lastDiscordTick = DateTime.fromMillisecondsSinceEpoch(0);
 
@@ -176,14 +184,19 @@ class DesktopIntegrationCoordinator {
     required bool wakeLockEnabled,
     required DiscordRpcConfig discordConfig,
     bool? minimizeToTray,
+    String? appLocale,
   }) async {
     final discordChanged = _discordConfig != discordConfig;
     final trayChanged =
         minimizeToTray != null && _minimizeToTray != minimizeToTray;
+    final localeChanged = appLocale != null && _appLocale != appLocale;
     _wakeLockEnabled = wakeLockEnabled;
     _discordConfig = discordConfig;
     if (minimizeToTray != null) {
       _minimizeToTray = minimizeToTray;
+    }
+    if (appLocale != null) {
+      _appLocale = appLocale;
     }
     if (!_enabled || _disposed) return;
 
@@ -195,13 +208,38 @@ class DesktopIntegrationCoordinator {
     if (trayChanged) {
       await _syncLinuxSniTray();
       await _syncTrayState(state, force: true);
+    } else if (localeChanged) {
+      await _syncTrayState(state, force: true);
     }
+  }
+
+  /// Updates the active app display locale code (`null` for System default)
+  /// and refreshes localized desktop tray labels.
+  Future<void> updateAppLocale(String? appLocale) async {
+    if (_appLocale == appLocale) return;
+    _appLocale = appLocale;
+    if (!_enabled || _disposed) return;
+    await _syncTrayState(controller.state, force: true);
+  }
+
+  AppLocalizations _resolveL10n() {
+    final explicit = _l10nOverride;
+    if (explicit != null) return explicit;
+    final code = getAppLocale?.call() ?? _appLocale;
+    final locale =
+        parseAppLocaleCode(code) ??
+        resolveKikiteLocale(
+          PlatformDispatcher.instance.locales,
+          AppLocalizations.supportedLocales,
+        );
+    return lookupAppLocalizations(locale);
   }
 
   LinuxSniTrayService _ensureLinuxSniTray() {
     return _linuxSniTray ??=
         _linuxSniTrayOverride ??
         LinuxSniTrayService(
+          l10n: _resolveL10n(),
           handlers: LinuxSniTrayHandlers(
             onPlayPause: () => controller.togglePlayPause(),
             onPrevious: () => controller.previous(),
@@ -244,8 +282,9 @@ class DesktopIntegrationCoordinator {
     }
   }
 
-  static String formatNowPlayingLabel(Track? track) {
-    if (track == null) return 'Not Playing';
+  static String formatNowPlayingLabel(Track? track, {AppLocalizations? l10n}) {
+    final fallback = l10n?.coreATrayNotPlaying ?? 'Not Playing';
+    if (track == null) return fallback;
     final title = track.title.trim();
     final artist = track.formattedArtist.trim().isNotEmpty
         ? track.formattedArtist.trim()
@@ -253,14 +292,15 @@ class DesktopIntegrationCoordinator {
     if (title.isNotEmpty && artist.isNotEmpty) {
       return '$title — $artist';
     }
-    return title.isNotEmpty ? title : 'Not Playing';
+    return title.isNotEmpty ? title : fallback;
   }
 
   Future<void> _syncTrayState(PlaybackState state, {bool force = false}) async {
     if (!_enabled || _disposed) return;
+    final l10n = _resolveL10n();
     final track = state.currentTrack;
     final hasTrack = track != null;
-    final nowPlaying = formatNowPlayingLabel(track);
+    final nowPlaying = formatNowPlayingLabel(track, l10n: l10n);
     final playing = state.playing;
     final isStarred = track != null && track.starred.isNotEmpty;
 
@@ -269,16 +309,19 @@ class DesktopIntegrationCoordinator {
         nowPlaying != _lastTrayNowPlaying ||
         hasTrack != _lastTrayHasTrack ||
         playing != _lastTrayPlaying ||
-        isStarred != _lastTrayStarred;
+        isStarred != _lastTrayStarred ||
+        l10n.localeName != _lastTrayLocaleName;
     if (!changed) return;
 
     _lastTrayNowPlaying = nowPlaying;
     _lastTrayHasTrack = hasTrack;
     _lastTrayPlaying = playing;
     _lastTrayStarred = isStarred;
+    _lastTrayLocaleName = l10n.localeName;
 
     final sni = _linuxSniTray;
     if (sni != null && sni.isRunning) {
+      await sni.updateLabels(LinuxSniTrayLabels.fromL10n(l10n));
       await sni.updateState(
         LinuxSniTrayState(
           nowPlaying: nowPlaying,

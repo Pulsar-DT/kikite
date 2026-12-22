@@ -19941,6 +19941,948 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Could not play playlist: {error}'**
   String finPlaybackCouldNotPlayPlaylist(String error);
+
+  /// No description provided for @coreAShortcutSeekBack5s.
+  ///
+  /// In en, this message translates to:
+  /// **'Seek -5s'**
+  String get coreAShortcutSeekBack5s;
+
+  /// No description provided for @coreAShortcutSeekForward5s.
+  ///
+  /// In en, this message translates to:
+  /// **'Seek +5s'**
+  String get coreAShortcutSeekForward5s;
+
+  /// No description provided for @coreAShortcutSeekBack10s.
+  ///
+  /// In en, this message translates to:
+  /// **'Seek -10s'**
+  String get coreAShortcutSeekBack10s;
+
+  /// No description provided for @coreAShortcutSeekForward10s.
+  ///
+  /// In en, this message translates to:
+  /// **'Seek +10s'**
+  String get coreAShortcutSeekForward10s;
+
+  /// No description provided for @coreAShortcutVolumeUp.
+  ///
+  /// In en, this message translates to:
+  /// **'Volume +5%'**
+  String get coreAShortcutVolumeUp;
+
+  /// No description provided for @coreAShortcutVolumeDown.
+  ///
+  /// In en, this message translates to:
+  /// **'Volume -5%'**
+  String get coreAShortcutVolumeDown;
+
+  /// No description provided for @coreAShortcutToggleQueuePanel.
+  ///
+  /// In en, this message translates to:
+  /// **'Toggle queue panel'**
+  String get coreAShortcutToggleQueuePanel;
+
+  /// No description provided for @coreAShortcutToggleExpandedPlayer.
+  ///
+  /// In en, this message translates to:
+  /// **'Toggle expanded / fullscreen player'**
+  String get coreAShortcutToggleExpandedPlayer;
+
+  /// No description provided for @coreAShortcutCommandCenter.
+  ///
+  /// In en, this message translates to:
+  /// **'Command Center / Search'**
+  String get coreAShortcutCommandCenter;
+
+  /// No description provided for @coreAShortcutStepBackPlayerView.
+  ///
+  /// In en, this message translates to:
+  /// **'Step back player view'**
+  String get coreAShortcutStepBackPlayerView;
+
+  /// No description provided for @coreAUpdateDownloadAndRestart.
+  ///
+  /// In en, this message translates to:
+  /// **'Download & Restart'**
+  String get coreAUpdateDownloadAndRestart;
+
+  /// No description provided for @coreAUpdateDownloadAndInstall.
+  ///
+  /// In en, this message translates to:
+  /// **'Download & Install'**
+  String get coreAUpdateDownloadAndInstall;
+
+  /// No description provided for @coreAUpdateDownloadAndOpenDmg.
+  ///
+  /// In en, this message translates to:
+  /// **'Download & Open DMG'**
+  String get coreAUpdateDownloadAndOpenDmg;
+
+  /// No description provided for @coreAUpdateViewRelease.
+  ///
+  /// In en, this message translates to:
+  /// **'View Release'**
+  String get coreAUpdateViewRelease;
+
+  /// No description provided for @coreAUpdateReload.
+  ///
+  /// In en, this message translates to:
+  /// **'Reload'**
+  String get coreAUpdateReload;
+
+  /// No description provided for @coreATrayNotPlaying.
+  ///
+  /// In en, this message translates to:
+  /// **'Not Playing'**
+  String get coreATrayNotPlaying;
+
+  /// No description provided for @coreATrayAddToFavorites.
+  ///
+  /// In en, this message translates to:
+  /// **'Add to Favorites'**
+  String get coreATrayAddToFavorites;
+
+  /// No description provided for @coreATrayRemoveFromFavorites.
+  ///
+  /// In en, this message translates to:
+  /// **'Remove from Favorites'**
+  String get coreATrayRemoveFromFavorites;
+
+  /// No description provided for @coreATrayShowKikite.
+  ///
+  /// In en, this message translates to:
+  /// **'Show Kikite'**
+  String get coreATrayShowKikite;
+
+  /// No description provided for @coreATrayHideKikite.
+  ///
+  /// In en, this message translates to:
+  /// **'Hide Kikite'**
+  String get coreATrayHideKikite;
+
+  /// No description provided for @coreATrayQuit.
+  ///
+  /// In en, this message translates to:
+  /// **'Quit'**
+  String get coreATrayQuit;
+
+  /// No description provided for @coreATrayTooltipDefault.
+  ///
+  /// In en, this message translates to:
+  /// **'Kikite Music Player'**
+  String get coreATrayTooltipDefault;
+
+  /// No description provided for @coreBSessionLinuxDesktop.
+  ///
+  /// In en, this message translates to:
+  /// **'Linux Desktop'**
+  String get coreBSessionLinuxDesktop;
+
+  /// No description provided for @coreBSessionWeb.
+  ///
+  /// In en, this message translates to:
+  /// **'Web'**
+  String get coreBSessionWeb;
+
+  /// No description provided for @coreBSessionErrUnsupportedOrOffline.
+  ///
+  /// In en, this message translates to:
+  /// **'Server does not support sessions or is offline.'**
+  String get coreBSessionErrUnsupportedOrOffline;
+
+  /// No description provided for @coreBSessionErrCodeRequired.
+  ///
+  /// In en, this message translates to:
+  /// **'Enter a 6-character session code.'**
+  String get coreBSessionErrCodeRequired;
+
+  /// No description provided for @coreBSessionErrDeviceOffline.
+  ///
+  /// In en, this message translates to:
+  /// **'Device is offline.'**
+  String get coreBSessionErrDeviceOffline;
+
+  /// No description provided for @coreBSessionErrInvalidServerUrl.
+  ///
+  /// In en, this message translates to:
+  /// **'Enter a valid server URL.'**
+  String get coreBSessionErrInvalidServerUrl;
+
+  /// No description provided for @coreBSessionErrInvalidGuestToken.
+  ///
+  /// In en, this message translates to:
+  /// **'Server did not return a valid guest session token.'**
+  String get coreBSessionErrInvalidGuestToken;
+
+  /// No description provided for @coreBSessionErrNotFound.
+  ///
+  /// In en, this message translates to:
+  /// **'Session not found.'**
+  String get coreBSessionErrNotFound;
+
+  /// No description provided for @coreBSessionErrNoControlPermission.
+  ///
+  /// In en, this message translates to:
+  /// **'You do not have permission to control this session.'**
+  String get coreBSessionErrNoControlPermission;
+
+  /// No description provided for @coreBSessionErrPrivateOrUnavailable.
+  ///
+  /// In en, this message translates to:
+  /// **'This session is private or cannot be joined.'**
+  String get coreBSessionErrPrivateOrUnavailable;
+
+  /// No description provided for @coreBEqPresetFlat.
+  ///
+  /// In en, this message translates to:
+  /// **'Flat'**
+  String get coreBEqPresetFlat;
+
+  /// No description provided for @coreBEqPresetBassBoost.
+  ///
+  /// In en, this message translates to:
+  /// **'Bass Boost'**
+  String get coreBEqPresetBassBoost;
+
+  /// No description provided for @coreBEqPresetVocal.
+  ///
+  /// In en, this message translates to:
+  /// **'Vocal'**
+  String get coreBEqPresetVocal;
+
+  /// No description provided for @coreBEqPresetElectronic.
+  ///
+  /// In en, this message translates to:
+  /// **'Electronic'**
+  String get coreBEqPresetElectronic;
+
+  /// No description provided for @coreBEqPresetRock.
+  ///
+  /// In en, this message translates to:
+  /// **'Rock'**
+  String get coreBEqPresetRock;
+
+  /// No description provided for @coreBEqPresetAcoustic.
+  ///
+  /// In en, this message translates to:
+  /// **'Acoustic'**
+  String get coreBEqPresetAcoustic;
+
+  /// No description provided for @coreBEqPresetLateNight.
+  ///
+  /// In en, this message translates to:
+  /// **'Late Night'**
+  String get coreBEqPresetLateNight;
+
+  /// No description provided for @coreBSmartRuleAllTracks.
+  ///
+  /// In en, this message translates to:
+  /// **'All tracks'**
+  String get coreBSmartRuleAllTracks;
+
+  /// No description provided for @coreBSmartRuleAnd.
+  ///
+  /// In en, this message translates to:
+  /// **'AND'**
+  String get coreBSmartRuleAnd;
+
+  /// No description provided for @coreBSmartRuleOr.
+  ///
+  /// In en, this message translates to:
+  /// **'OR'**
+  String get coreBSmartRuleOr;
+
+  /// No description provided for @coreBSmartFieldPlays.
+  ///
+  /// In en, this message translates to:
+  /// **'plays'**
+  String get coreBSmartFieldPlays;
+
+  /// No description provided for @coreBSmartFieldNeverPlayed.
+  ///
+  /// In en, this message translates to:
+  /// **'never played'**
+  String get coreBSmartFieldNeverPlayed;
+
+  /// No description provided for @coreBSmartFieldAddedWithinDays.
+  ///
+  /// In en, this message translates to:
+  /// **'added within (days)'**
+  String get coreBSmartFieldAddedWithinDays;
+
+  /// No description provided for @coreBSmartFieldPlayedWithinDays.
+  ///
+  /// In en, this message translates to:
+  /// **'played within (days)'**
+  String get coreBSmartFieldPlayedWithinDays;
+
+  /// No description provided for @coreBSmartFieldSampleRate.
+  ///
+  /// In en, this message translates to:
+  /// **'sample rate'**
+  String get coreBSmartFieldSampleRate;
+
+  /// No description provided for @coreBSmartFieldBitDepth.
+  ///
+  /// In en, this message translates to:
+  /// **'bit depth'**
+  String get coreBSmartFieldBitDepth;
+
+  /// No description provided for @coreBSmartFieldHasLyrics.
+  ///
+  /// In en, this message translates to:
+  /// **'has lyrics'**
+  String get coreBSmartFieldHasLyrics;
+
+  /// No description provided for @coreBSmartFieldExplicit.
+  ///
+  /// In en, this message translates to:
+  /// **'explicit'**
+  String get coreBSmartFieldExplicit;
+
+  /// No description provided for @coreBSmartFieldInPlaylist.
+  ///
+  /// In en, this message translates to:
+  /// **'in playlist'**
+  String get coreBSmartFieldInPlaylist;
+
+  /// No description provided for @coreBSmartFieldNotInPlaylist.
+  ///
+  /// In en, this message translates to:
+  /// **'not in playlist'**
+  String get coreBSmartFieldNotInPlaylist;
+
+  /// No description provided for @coreBSmartFieldLibrary.
+  ///
+  /// In en, this message translates to:
+  /// **'library'**
+  String get coreBSmartFieldLibrary;
+
+  /// No description provided for @coreBSmartOpNotContains.
+  ///
+  /// In en, this message translates to:
+  /// **'not contains'**
+  String get coreBSmartOpNotContains;
+
+  /// No description provided for @coreBMbOAuthReceivedTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'MusicBrainz login received'**
+  String get coreBMbOAuthReceivedTitle;
+
+  /// No description provided for @coreBMbOAuthFailedTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'MusicBrainz login could not be completed'**
+  String get coreBMbOAuthFailedTitle;
+
+  /// No description provided for @coreBMbOAuthReceivedDetail.
+  ///
+  /// In en, this message translates to:
+  /// **'You can close this browser tab and return to Kikite.'**
+  String get coreBMbOAuthReceivedDetail;
+
+  /// No description provided for @coreBMbOAuthFailedDetail.
+  ///
+  /// In en, this message translates to:
+  /// **'Please return to Kikite and try signing in again.'**
+  String get coreBMbOAuthFailedDetail;
+
+  /// No description provided for @coreBMbOAuthMissingStateOrCode.
+  ///
+  /// In en, this message translates to:
+  /// **'Missing OAuth state or authorization code.'**
+  String get coreBMbOAuthMissingStateOrCode;
+
+  /// No description provided for @coreBMbOAuthErrConfigureClientId.
+  ///
+  /// In en, this message translates to:
+  /// **'Configure a MetaBrainz OAuth Client ID first.'**
+  String get coreBMbOAuthErrConfigureClientId;
+
+  /// No description provided for @coreBMbOAuthErrNoClientId.
+  ///
+  /// In en, this message translates to:
+  /// **'No MetaBrainz OAuth Client ID is configured. Register an Installed application on metabrainz.org and enter its Client ID.'**
+  String get coreBMbOAuthErrNoClientId;
+
+  /// No description provided for @coreBMbOAuthErrLoopbackListener.
+  ///
+  /// In en, this message translates to:
+  /// **'Could not start a local loopback listener to receive the MusicBrainz login redirect.'**
+  String get coreBMbOAuthErrLoopbackListener;
+
+  /// No description provided for @coreBMbOAuthErrOpenBrowser.
+  ///
+  /// In en, this message translates to:
+  /// **'Could not open the MusicBrainz login page in your browser.'**
+  String get coreBMbOAuthErrOpenBrowser;
+
+  /// No description provided for @coreBMbOAuthErrStateMismatch.
+  ///
+  /// In en, this message translates to:
+  /// **'MusicBrainz login state verification failed. Please try again.'**
+  String get coreBMbOAuthErrStateMismatch;
+
+  /// No description provided for @coreBMbOAuthErrRejected.
+  ///
+  /// In en, this message translates to:
+  /// **'MusicBrainz login rejected: {reason}'**
+  String coreBMbOAuthErrRejected(String reason);
+
+  /// No description provided for @coreBMbOAuthErrNoCode.
+  ///
+  /// In en, this message translates to:
+  /// **'MusicBrainz did not return an authorization code.'**
+  String get coreBMbOAuthErrNoCode;
+
+  /// No description provided for @coreBMbOAuthErrTimedOut.
+  ///
+  /// In en, this message translates to:
+  /// **'MusicBrainz login timed out waiting for browser approval.'**
+  String get coreBMbOAuthErrTimedOut;
+
+  /// No description provided for @coreBMbOAuthErrCancelled.
+  ///
+  /// In en, this message translates to:
+  /// **'MusicBrainz login was cancelled.'**
+  String get coreBMbOAuthErrCancelled;
+
+  /// No description provided for @coreBMbOAuthErrTokenExchangeFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'Token exchange failed'**
+  String get coreBMbOAuthErrTokenExchangeFailed;
+
+  /// No description provided for @coreBMbOAuthErrUnexpectedTokenResp.
+  ///
+  /// In en, this message translates to:
+  /// **'Unexpected response from MetaBrainz token endpoint.'**
+  String get coreBMbOAuthErrUnexpectedTokenResp;
+
+  /// No description provided for @coreBMbOAuthErrMissingTokens.
+  ///
+  /// In en, this message translates to:
+  /// **'MetaBrainz token response was missing access or refresh token.'**
+  String get coreBMbOAuthErrMissingTokens;
+
+  /// No description provided for @coreBMbOAuthErrMissingAccessToken.
+  ///
+  /// In en, this message translates to:
+  /// **'Missing MusicBrainz access token.'**
+  String get coreBMbOAuthErrMissingAccessToken;
+
+  /// No description provided for @coreBMbOAuthErrFetchProfileFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'Failed to fetch MusicBrainz account profile'**
+  String get coreBMbOAuthErrFetchProfileFailed;
+
+  /// No description provided for @coreBMbOAuthErrUnexpectedUserinfoResp.
+  ///
+  /// In en, this message translates to:
+  /// **'Unexpected response from MetaBrainz userinfo endpoint.'**
+  String get coreBMbOAuthErrUnexpectedUserinfoResp;
+
+  /// No description provided for @coreBMbOAuthErrMissingUsername.
+  ///
+  /// In en, this message translates to:
+  /// **'MetaBrainz userinfo response did not include a username.'**
+  String get coreBMbOAuthErrMissingUsername;
+
+  /// No description provided for @coreBMbOAuthErrRevokeFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'Could not revoke MusicBrainz token'**
+  String get coreBMbOAuthErrRevokeFailed;
+
+  /// No description provided for @coreBMbOAuthErrHttpStatus.
+  ///
+  /// In en, this message translates to:
+  /// **'{message} (HTTP {statusCode})'**
+  String coreBMbOAuthErrHttpStatus(String message, int statusCode);
+
+  /// No description provided for @coreCAutoForYou.
+  ///
+  /// In en, this message translates to:
+  /// **'For You'**
+  String get coreCAutoForYou;
+
+  /// No description provided for @coreCAutoQuickPicks.
+  ///
+  /// In en, this message translates to:
+  /// **'Quick Picks'**
+  String get coreCAutoQuickPicks;
+
+  /// No description provided for @coreCAutoStarredTracks.
+  ///
+  /// In en, this message translates to:
+  /// **'Starred Tracks'**
+  String get coreCAutoStarredTracks;
+
+  /// No description provided for @coreCAutoYourFavoriteSongs.
+  ///
+  /// In en, this message translates to:
+  /// **'Your favorite songs'**
+  String get coreCAutoYourFavoriteSongs;
+
+  /// No description provided for @coreCAutoShuffleAll.
+  ///
+  /// In en, this message translates to:
+  /// **'Shuffle All'**
+  String get coreCAutoShuffleAll;
+
+  /// No description provided for @coreCAutoShuffleDownloads.
+  ///
+  /// In en, this message translates to:
+  /// **'Shuffle Downloads'**
+  String get coreCAutoShuffleDownloads;
+
+  /// No description provided for @coreCAutoDownloadedAlbums.
+  ///
+  /// In en, this message translates to:
+  /// **'Downloaded Albums'**
+  String get coreCAutoDownloadedAlbums;
+
+  /// No description provided for @coreCUnknownAlbum.
+  ///
+  /// In en, this message translates to:
+  /// **'Unknown Album'**
+  String get coreCUnknownAlbum;
+
+  /// No description provided for @coreCCarPlayNoOfflineTracksYet.
+  ///
+  /// In en, this message translates to:
+  /// **'No offline tracks yet'**
+  String get coreCCarPlayNoOfflineTracksYet;
+
+  /// No description provided for @coreCCarPlayDownloadedTracksCount.
+  ///
+  /// In en, this message translates to:
+  /// **'{count, plural, =1{1 downloaded track} other{{count} downloaded tracks}}'**
+  String coreCCarPlayDownloadedTracksCount(int count);
+
+  /// No description provided for @coreCCarPlayTracksAvailableOffline.
+  ///
+  /// In en, this message translates to:
+  /// **'{count, plural, =1{1 track available offline} other{{count} tracks available offline}}'**
+  String coreCCarPlayTracksAvailableOffline(int count);
+
+  /// No description provided for @coreCCarPlayDailyOnzokuPicks.
+  ///
+  /// In en, this message translates to:
+  /// **'Daily Onzoku picks'**
+  String get coreCCarPlayDailyOnzokuPicks;
+
+  /// No description provided for @coreCCarPlayInstantPersonalMix.
+  ///
+  /// In en, this message translates to:
+  /// **'Instant personal mix'**
+  String get coreCCarPlayInstantPersonalMix;
+
+  /// No description provided for @coreCCarPlayInstantLibraryRadio.
+  ///
+  /// In en, this message translates to:
+  /// **'Instant library radio'**
+  String get coreCCarPlayInstantLibraryRadio;
+
+  /// No description provided for @coreCCarPlayTracksReadyOffline.
+  ///
+  /// In en, this message translates to:
+  /// **'{count, plural, =1{1 track ready offline} other{{count} tracks ready offline}}'**
+  String coreCCarPlayTracksReadyOffline(int count);
+
+  /// No description provided for @coreCCarPlayQuickActions.
+  ///
+  /// In en, this message translates to:
+  /// **'Quick Actions'**
+  String get coreCCarPlayQuickActions;
+
+  /// No description provided for @coreCCarPlayForYouEmptySubtitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Connect to your server or download music for offline listening.'**
+  String get coreCCarPlayForYouEmptySubtitle;
+
+  /// No description provided for @coreCCarPlayNoAlbums.
+  ///
+  /// In en, this message translates to:
+  /// **'No Albums'**
+  String get coreCCarPlayNoAlbums;
+
+  /// No description provided for @coreCCarPlayNoAlbumsSubtitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Your albums will appear here.'**
+  String get coreCCarPlayNoAlbumsSubtitle;
+
+  /// No description provided for @coreCCarPlayNoArtists.
+  ///
+  /// In en, this message translates to:
+  /// **'No Artists'**
+  String get coreCCarPlayNoArtists;
+
+  /// No description provided for @coreCCarPlayNoArtistsSubtitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Your artists will appear here.'**
+  String get coreCCarPlayNoArtistsSubtitle;
+
+  /// No description provided for @coreCCarPlayNoPlaylists.
+  ///
+  /// In en, this message translates to:
+  /// **'No Playlists'**
+  String get coreCCarPlayNoPlaylists;
+
+  /// No description provided for @coreCCarPlayNoPlaylistsSubtitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Your playlists will appear here.'**
+  String get coreCCarPlayNoPlaylistsSubtitle;
+
+  /// No description provided for @coreCCarPlayArtistNoAlbumsSubtitle.
+  ///
+  /// In en, this message translates to:
+  /// **'No albums found for this artist.'**
+  String get coreCCarPlayArtistNoAlbumsSubtitle;
+
+  /// No description provided for @coreCCarPlayNoTracks.
+  ///
+  /// In en, this message translates to:
+  /// **'No Tracks'**
+  String get coreCCarPlayNoTracks;
+
+  /// No description provided for @coreCCarPlayNoTracksSubtitle.
+  ///
+  /// In en, this message translates to:
+  /// **'No tracks available to play.'**
+  String get coreCCarPlayNoTracksSubtitle;
+
+  /// No description provided for @coreCAutoShuffleDownloadsSubtitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Play downloaded music in random order'**
+  String get coreCAutoShuffleDownloadsSubtitle;
+
+  /// No description provided for @coreCAutoQuickPicksSubtitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Daily mixes & recommendations'**
+  String get coreCAutoQuickPicksSubtitle;
+
+  /// No description provided for @coreCAutoShuffleAllSubtitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Play random songs from your library'**
+  String get coreCAutoShuffleAllSubtitle;
+
+  /// No description provided for @coreCAutoAvailableOffline.
+  ///
+  /// In en, this message translates to:
+  /// **'Available offline'**
+  String get coreCAutoAvailableOffline;
+
+  /// No description provided for @coreCAutoShuffleAlbum.
+  ///
+  /// In en, this message translates to:
+  /// **'Shuffle Album'**
+  String get coreCAutoShuffleAlbum;
+
+  /// No description provided for @coreCAutoShufflePlaylist.
+  ///
+  /// In en, this message translates to:
+  /// **'Shuffle Playlist'**
+  String get coreCAutoShufflePlaylist;
+
+  /// No description provided for @coreCMobileUnfavorite.
+  ///
+  /// In en, this message translates to:
+  /// **'Unfavorite'**
+  String get coreCMobileUnfavorite;
+
+  /// No description provided for @coreCMobileStartMix.
+  ///
+  /// In en, this message translates to:
+  /// **'Start Mix'**
+  String get coreCMobileStartMix;
+
+  /// No description provided for @coreCMobileNotificationChannelName.
+  ///
+  /// In en, this message translates to:
+  /// **'Kikite Playback'**
+  String get coreCMobileNotificationChannelName;
+
+  /// No description provided for @coreCMobileNotificationChannelDesc.
+  ///
+  /// In en, this message translates to:
+  /// **'Media playback controls and lock screen controls'**
+  String get coreCMobileNotificationChannelDesc;
+
+  /// No description provided for @coreCErrServerUrlEmpty.
+  ///
+  /// In en, this message translates to:
+  /// **'Server URL is empty'**
+  String get coreCErrServerUrlEmpty;
+
+  /// No description provided for @coreCErrInvalidServerUrl.
+  ///
+  /// In en, this message translates to:
+  /// **'Invalid server URL: {url}'**
+  String coreCErrInvalidServerUrl(String url);
+
+  /// No description provided for @coreCErrShareNotFound.
+  ///
+  /// In en, this message translates to:
+  /// **'Share not found'**
+  String get coreCErrShareNotFound;
+
+  /// No description provided for @coreCErrRequestTimedOut.
+  ///
+  /// In en, this message translates to:
+  /// **'Request timed out'**
+  String get coreCErrRequestTimedOut;
+
+  /// No description provided for @coreCErrRequestTimedOutAfter30s.
+  ///
+  /// In en, this message translates to:
+  /// **'Request timed out after 30s'**
+  String get coreCErrRequestTimedOutAfter30s;
+
+  /// No description provided for @coreCErrServerUnreachable.
+  ///
+  /// In en, this message translates to:
+  /// **'Server unreachable: {error}'**
+  String coreCErrServerUnreachable(String error);
+
+  /// No description provided for @coreCErrNetworkError.
+  ///
+  /// In en, this message translates to:
+  /// **'Network error: {error}'**
+  String coreCErrNetworkError(String error);
+
+  /// No description provided for @coreCErrHttpFromServer.
+  ///
+  /// In en, this message translates to:
+  /// **'HTTP {statusCode} from server'**
+  String coreCErrHttpFromServer(int statusCode);
+
+  /// No description provided for @coreCErrHttpAuthFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'HTTP {statusCode} authentication failed'**
+  String coreCErrHttpAuthFailed(int statusCode);
+
+  /// No description provided for @coreCErrInvalidServerResponse.
+  ///
+  /// In en, this message translates to:
+  /// **'Invalid server response: {error}'**
+  String coreCErrInvalidServerResponse(String error);
+
+  /// No description provided for @coreCErrMissingSubsonicEnvelope.
+  ///
+  /// In en, this message translates to:
+  /// **'Missing subsonic-response envelope'**
+  String get coreCErrMissingSubsonicEnvelope;
+
+  /// No description provided for @coreCErrUnknownOpenSubsonic.
+  ///
+  /// In en, this message translates to:
+  /// **'Unknown OpenSubsonic error'**
+  String get coreCErrUnknownOpenSubsonic;
+
+  /// No description provided for @coreCErrAlbumNotFound.
+  ///
+  /// In en, this message translates to:
+  /// **'Album not found'**
+  String get coreCErrAlbumNotFound;
+
+  /// No description provided for @coreCErrArtistNotFound.
+  ///
+  /// In en, this message translates to:
+  /// **'Artist not found'**
+  String get coreCErrArtistNotFound;
+
+  /// No description provided for @coreCErrPlaylistNotFound.
+  ///
+  /// In en, this message translates to:
+  /// **'Playlist not found'**
+  String get coreCErrPlaylistNotFound;
+
+  /// No description provided for @coreCErrSongNotFound.
+  ///
+  /// In en, this message translates to:
+  /// **'Song not found'**
+  String get coreCErrSongNotFound;
+
+  /// No description provided for @coreCErrShareCreationEmpty.
+  ///
+  /// In en, this message translates to:
+  /// **'Share creation returned empty response'**
+  String get coreCErrShareCreationEmpty;
+
+  /// No description provided for @coreCErrUploadTimedOut.
+  ///
+  /// In en, this message translates to:
+  /// **'Upload timed out'**
+  String get coreCErrUploadTimedOut;
+
+  /// No description provided for @coreCErrUploadNetworkError.
+  ///
+  /// In en, this message translates to:
+  /// **'Upload network error: {error}'**
+  String coreCErrUploadNetworkError(String error);
+
+  /// No description provided for @coreCErrUploadError.
+  ///
+  /// In en, this message translates to:
+  /// **'Upload error: {error}'**
+  String coreCErrUploadError(String error);
+
+  /// No description provided for @coreCErrServerNoUpload.
+  ///
+  /// In en, this message translates to:
+  /// **'Server does not support upload.view'**
+  String get coreCErrServerNoUpload;
+
+  /// No description provided for @coreCErrUploadAuthFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'Upload authentication failed (HTTP {statusCode})'**
+  String coreCErrUploadAuthFailed(int statusCode);
+
+  /// No description provided for @coreCErrUploadTooLarge.
+  ///
+  /// In en, this message translates to:
+  /// **'Upload rejected: file too large (HTTP 413)'**
+  String get coreCErrUploadTooLarge;
+
+  /// No description provided for @coreCErrUploadFailedHttpFromServer.
+  ///
+  /// In en, this message translates to:
+  /// **'Upload failed: HTTP {statusCode} from server'**
+  String coreCErrUploadFailedHttpFromServer(int statusCode);
+
+  /// No description provided for @coreCErrUploadFailedHttp.
+  ///
+  /// In en, this message translates to:
+  /// **'Upload failed (HTTP {statusCode})'**
+  String coreCErrUploadFailedHttp(int statusCode);
+
+  /// No description provided for @coreCErrInvalidUploadResponse.
+  ///
+  /// In en, this message translates to:
+  /// **'Invalid upload response: {error}'**
+  String coreCErrInvalidUploadResponse(String error);
+
+  /// No description provided for @coreCErrUploadFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'Upload failed'**
+  String get coreCErrUploadFailed;
+
+  /// No description provided for @coreCErrUploadBatchFinalizeTimedOut.
+  ///
+  /// In en, this message translates to:
+  /// **'Upload batch finalize timed out'**
+  String get coreCErrUploadBatchFinalizeTimedOut;
+
+  /// No description provided for @coreCErrUploadBatchFinalizeNetworkError.
+  ///
+  /// In en, this message translates to:
+  /// **'Upload batch finalize network error: {error}'**
+  String coreCErrUploadBatchFinalizeNetworkError(String error);
+
+  /// No description provided for @coreCErrUploadBatchFinalizeError.
+  ///
+  /// In en, this message translates to:
+  /// **'Upload batch finalize error: {error}'**
+  String coreCErrUploadBatchFinalizeError(String error);
+
+  /// No description provided for @coreCErrUploadBatchFinalizeFailedHttp.
+  ///
+  /// In en, this message translates to:
+  /// **'Upload batch finalize failed (HTTP {statusCode})'**
+  String coreCErrUploadBatchFinalizeFailedHttp(int statusCode);
+
+  /// No description provided for @coreCErrInvalidUploadBatchFinalizeResponse.
+  ///
+  /// In en, this message translates to:
+  /// **'Invalid upload batch finalize response: {error}'**
+  String coreCErrInvalidUploadBatchFinalizeResponse(String error);
+
+  /// No description provided for @coreCErrUploadBatchFinalizeFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'Upload batch finalize failed'**
+  String get coreCErrUploadBatchFinalizeFailed;
+
+  /// No description provided for @coreCErrNoKeyReturned.
+  ///
+  /// In en, this message translates to:
+  /// **'No key returned'**
+  String get coreCErrNoKeyReturned;
+
+  /// No description provided for @coreCLabelLogDownload.
+  ///
+  /// In en, this message translates to:
+  /// **'Log download'**
+  String get coreCLabelLogDownload;
+
+  /// No description provided for @coreCLabelPlaylistExport.
+  ///
+  /// In en, this message translates to:
+  /// **'Playlist export'**
+  String get coreCLabelPlaylistExport;
+
+  /// No description provided for @coreCErrLabeledTimedOut.
+  ///
+  /// In en, this message translates to:
+  /// **'{label} timed out'**
+  String coreCErrLabeledTimedOut(String label);
+
+  /// No description provided for @coreCErrLabeledNetworkError.
+  ///
+  /// In en, this message translates to:
+  /// **'{label} network error: {error}'**
+  String coreCErrLabeledNetworkError(String label, String error);
+
+  /// No description provided for @coreCErrLabeledError.
+  ///
+  /// In en, this message translates to:
+  /// **'{label} error: {error}'**
+  String coreCErrLabeledError(String label, String error);
+
+  /// No description provided for @coreCErrLabeledFailedHttp.
+  ///
+  /// In en, this message translates to:
+  /// **'{label} failed (HTTP {statusCode})'**
+  String coreCErrLabeledFailedHttp(String label, int statusCode);
+
+  /// No description provided for @coreCErrLabeledAuthFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'{label} authentication failed (HTTP {statusCode})'**
+  String coreCErrLabeledAuthFailed(String label, int statusCode);
+
+  /// No description provided for @coreCErrLocalEndpointUnsupported.
+  ///
+  /// In en, this message translates to:
+  /// **'Endpoint \"{endpoint}\" is not supported in Local Folders mode'**
+  String coreCErrLocalEndpointUnsupported(String endpoint);
+
+  /// No description provided for @coreCLocalUntitledPlaylist.
+  ///
+  /// In en, this message translates to:
+  /// **'Untitled Playlist'**
+  String get coreCLocalUntitledPlaylist;
+
+  /// No description provided for @coreCErrLocalReadPlaylistFile.
+  ///
+  /// In en, this message translates to:
+  /// **'Unable to read playlist file \"{path}\": {error}'**
+  String coreCErrLocalReadPlaylistFile(String path, String error);
 }
 
 class _AppLocalizationsDelegate

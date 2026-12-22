@@ -124,10 +124,10 @@ class SessionStatusStrip extends ConsumerWidget {
     final isRemote = s.isRemoteControlling;
     final isGuest = s.isGuestSession;
     final session = s.session;
-    final remoteName =
-        s.primaryRemoteOutputDevice?.name ??
-        session?.name ??
-        l10n.miscDeviceFallback;
+    final rawRemoteName = s.primaryRemoteOutputDevice?.name ?? session?.name;
+    final remoteName = rawRemoteName != null && rawRemoteName.isNotEmpty
+        ? localizedSessionDeviceName(l10n, rawRemoteName)
+        : l10n.miscDeviceFallback;
     final count = session?.totalListenerCount ?? 0;
     final isFederated = session?.isFederated ?? false;
     final remoteServerHost = isGuest ? s.guestServerHost : session?.remoteServerHost;
@@ -1172,8 +1172,9 @@ class _CurrentSessionCard extends StatelessWidget {
     final c = context.colors;
     final l10n = context.l10n;
     final isSolo = session.totalListenerCount <= 1;
-    final sessionName =
-        session.name.isNotEmpty ? session.name : l10n.sessionTitle;
+    final sessionName = session.name.isNotEmpty
+        ? localizedSessionDeviceName(l10n, session.name)
+        : l10n.sessionTitle;
     final listenerLabel = isSolo
         ? l10n.miscSolo
         : l10n.miscListenerCount(session.totalListenerCount);
@@ -1385,7 +1386,7 @@ class _SessionDeviceRow extends StatelessWidget {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Text(
-                    device.name,
+                    localizedSessionDeviceName(l10n, device.name),
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     style: TextStyle(
@@ -1445,7 +1446,9 @@ class _AvailableSessionRow extends StatelessWidget {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text(
-                  session.name,
+                  session.name.isNotEmpty
+                      ? localizedSessionDeviceName(l10n, session.name)
+                      : l10n.sessionTitle,
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: const TextStyle(

@@ -1,8 +1,11 @@
+import 'dart:ui' show Locale;
+
 import 'package:audio_service/audio_service.dart' as asvc;
 import 'package:flutter/foundation.dart'
     show TargetPlatform, defaultTargetPlatform, kDebugMode, kIsWeb;
 import 'package:flutter/services.dart' show MethodChannel;
 
+import '../../l10n/l10n.dart';
 import '../api/subsonic_auth.dart';
 import '../api/subsonic_client.dart';
 import '../api/subsonic_models.dart';
@@ -204,6 +207,7 @@ class AndroidAutoBrowseDelegate implements AndroidAutoMediaHandler {
     this.getCurrentTrackId,
     this.getCurrentTrack,
     String? contentProviderAuthority,
+    this.localeCodeProvider,
     this.logger,
   }) : isOffline = isOffline ?? _defaultOnline,
        contentProviderAuthority =
@@ -235,7 +239,21 @@ class AndroidAutoBrowseDelegate implements AndroidAutoMediaHandler {
   final String? Function()? getCurrentTrackId;
   final Track? Function()? getCurrentTrack;
   final String contentProviderAuthority;
+  final String? Function()? localeCodeProvider;
   final AppLogger? logger;
+
+  String? _localeCodeOverride;
+
+  /// Updates the display locale used for Android Auto browse titles and labels.
+  void setLocaleCode(String? code) {
+    _localeCodeOverride = code;
+  }
+
+  AppLocalizations _resolveL10n() {
+    final code = _localeCodeOverride ?? localeCodeProvider?.call();
+    final locale = parseAppLocaleCode(code) ?? const Locale('en');
+    return lookupAppLocalizations(locale);
+  }
 
   final Map<String, QuickPick> _cachedQuickPicks = {};
 
@@ -658,72 +676,76 @@ class AndroidAutoBrowseDelegate implements AndroidAutoMediaHandler {
     }
   }
 
-  List<asvc.MediaItem> _rootCategories() => const [
-    asvc.MediaItem(
-      id: AndroidAutoMediaIds.forYou,
-      title: 'For You',
-      playable: false,
-      extras: _listStyleExtras,
-    ),
-    asvc.MediaItem(
-      id: AndroidAutoMediaIds.albums,
-      title: 'Albums',
-      playable: false,
-      extras: _listStyleExtras,
-    ),
-    asvc.MediaItem(
-      id: AndroidAutoMediaIds.artists,
-      title: 'Artists',
-      playable: false,
-      extras: _listStyleExtras,
-    ),
-    asvc.MediaItem(
-      id: AndroidAutoMediaIds.playlists,
-      title: 'Playlists',
-      playable: false,
-      extras: _listStyleExtras,
-    ),
-  ];
+  List<asvc.MediaItem> _rootCategories() {
+    final l10n = _resolveL10n();
+    return [
+      asvc.MediaItem(
+        id: AndroidAutoMediaIds.forYou,
+        title: l10n.coreCAutoForYou,
+        playable: false,
+        extras: _listStyleExtras,
+      ),
+      asvc.MediaItem(
+        id: AndroidAutoMediaIds.albums,
+        title: l10n.libraryAlbums,
+        playable: false,
+        extras: _listStyleExtras,
+      ),
+      asvc.MediaItem(
+        id: AndroidAutoMediaIds.artists,
+        title: l10n.libraryArtists,
+        playable: false,
+        extras: _listStyleExtras,
+      ),
+      asvc.MediaItem(
+        id: AndroidAutoMediaIds.playlists,
+        title: l10n.libraryPlaylists,
+        playable: false,
+        extras: _listStyleExtras,
+      ),
+    ];
+  }
 
   Future<List<asvc.MediaItem>> _loadForYou() async {
+    final l10n = _resolveL10n();
     if (_effectiveOffline) {
       return [
-        const asvc.MediaItem(
+        asvc.MediaItem(
           id: AndroidAutoMediaIds.shuffleDownloads,
-          title: 'Shuffle Downloads',
-          displaySubtitle: 'Play downloaded music in random order',
+          title: l10n.coreCAutoShuffleDownloads,
+          displaySubtitle: l10n.coreCAutoShuffleDownloadsSubtitle,
           playable: true,
         ),
         for (final album in _offlineAlbums())
-          _albumToMediaItem(album, groupTitle: 'Downloaded Albums'),
+          _albumToMediaItem(album, groupTitle: l10n.coreCAutoDownloadedAlbums),
       ];
     }
 
     final items = <asvc.MediaItem>[
-      const asvc.MediaItem(
+      asvc.MediaItem(
         id: AndroidAutoMediaIds.quickPicks,
-        title: 'Quick Picks',
-        displaySubtitle: 'Daily mixes & recommendations',
+        title: l10n.coreCAutoQuickPicks,
+        displaySubtitle: l10n.coreCAutoQuickPicksSubtitle,
         playable: false,
         extras: _listStyleExtras,
       ),
-      const asvc.MediaItem(
+      asvc.MediaItem(
         id: AndroidAutoMediaIds.starred,
-        title: 'Starred Tracks',
-        displaySubtitle: 'Your favorite songs',
+        title: l10n.coreCAutoStarredTracks,
+        displaySubtitle: l10n.coreCAutoYourFavoriteSongs,
         playable: false,
         extras: _listStyleExtras,
       ),
-      const asvc.MediaItem(
+      asvc.MediaItem(
         id: AndroidAutoMediaIds.shuffleAll,
-        title: 'Shuffle All',
-        displaySubtitle: 'Play random songs from your library',
+        title: l10n.coreCAutoShuffleAll,
+        displaySubtitle: l10n.coreCAutoShuffleAllSubtitle,
         playable: true,
       ),
-      const asvc.MediaItem(
+      asvc.MediaItem(
         id: AndroidAutoMediaIds.downloads,
-        title: 'Downloads',
-        displaySubtitle: 'Available offline',
+        title: l10n.navDownloads,
+        displaySubtitle: l10n.coreCAutoAvailableOffline,
         playable: false,
         extras: _listStyleExtras,
       ),
@@ -737,7 +759,9 @@ class AndroidAutoBrowseDelegate implements AndroidAutoMediaHandler {
           size: 25,
         );
         for (final album in recentAlbums) {
-          items.add(_albumToMediaItem(album, groupTitle: 'Recently Played'));
+          items.add(
+            _albumToMediaItem(album, groupTitle: l10n.miscRecentlyPlayedTitle),
+          );
         }
       } catch (e) {
         logger?.warn('[android-auto] Recent albums fetch failed: $e');
@@ -830,21 +854,22 @@ class AndroidAutoBrowseDelegate implements AndroidAutoMediaHandler {
   }
 
   List<asvc.MediaItem> _loadDownloadsItems() {
+    final l10n = _resolveL10n();
     final completed = _downloadsState.completedTracks;
     final albums = _offlineAlbums();
     final items = <asvc.MediaItem>[];
     if (completed.isNotEmpty) {
       items.add(
-        const asvc.MediaItem(
+        asvc.MediaItem(
           id: AndroidAutoMediaIds.shuffleDownloads,
-          title: 'Shuffle Downloads',
-          displaySubtitle: 'Play downloaded music in random order',
+          title: l10n.coreCAutoShuffleDownloads,
+          displaySubtitle: l10n.coreCAutoShuffleDownloadsSubtitle,
           playable: true,
         ),
       );
     }
     for (final album in albums) {
-      items.add(_albumToMediaItem(album, groupTitle: 'Albums'));
+      items.add(_albumToMediaItem(album, groupTitle: l10n.libraryAlbums));
     }
     if (albums.isEmpty) {
       for (final entry in completed) {
@@ -879,11 +904,12 @@ class AndroidAutoBrowseDelegate implements AndroidAutoMediaHandler {
         ),
       ];
     }
-    return const [
+    final l10n = _resolveL10n();
+    return [
       asvc.MediaItem(
         id: AndroidAutoMediaIds.shuffleAll,
-        title: 'Shuffle All',
-        displaySubtitle: 'Play random songs from your library',
+        title: l10n.coreCAutoShuffleAll,
+        displaySubtitle: l10n.coreCAutoShuffleAllSubtitle,
         playable: true,
       ),
     ];
@@ -981,11 +1007,12 @@ class AndroidAutoBrowseDelegate implements AndroidAutoMediaHandler {
   Future<List<asvc.MediaItem>> _loadAlbumTrackItems(String albumId) async {
     final tracks = await _loadAlbumTracks(albumId);
     if (tracks.isEmpty) return const [];
+    final l10n = _resolveL10n();
     return [
       asvc.MediaItem(
         id: AndroidAutoMediaIds.albumShuffleId(albumId),
-        title: 'Shuffle Album',
-        displaySubtitle: '${tracks.length} tracks',
+        title: l10n.coreCAutoShuffleAlbum,
+        displaySubtitle: l10n.trackCountLabel(tracks.length),
         playable: true,
       ),
       for (var i = 0; i < tracks.length; i++)
@@ -1034,11 +1061,12 @@ class AndroidAutoBrowseDelegate implements AndroidAutoMediaHandler {
   ) async {
     final tracks = await _loadPlaylistTracks(playlistId);
     if (tracks.isEmpty) return const [];
+    final l10n = _resolveL10n();
     return [
       asvc.MediaItem(
         id: AndroidAutoMediaIds.playlistShuffleId(playlistId),
-        title: 'Shuffle Playlist',
-        displaySubtitle: '${tracks.length} tracks',
+        title: l10n.coreCAutoShufflePlaylist,
+        displaySubtitle: l10n.trackCountLabel(tracks.length),
         playable: true,
       ),
       for (var i = 0; i < tracks.length; i++)
@@ -1225,13 +1253,14 @@ class AndroidAutoBrowseDelegate implements AndroidAutoMediaHandler {
       if (albumId.isEmpty || seenIds.contains(albumId)) continue;
       grouped.putIfAbsent(albumId, () => []).add(entry.track);
     }
+    final unknownAlbumTitle = _resolveL10n().coreCUnknownAlbum;
     for (final kv in grouped.entries) {
       final tracks = kv.value..sort(_compareAlbumTracks);
       final first = tracks.first;
       out.add(
         Album(
           id: kv.key,
-          name: first.album.isNotEmpty ? first.album : 'Unknown Album',
+          name: first.album.isNotEmpty ? first.album : unknownAlbumTitle,
           artist: first.formattedArtist,
           artistId: first.artistId,
           coverArt: first.coverArt,
@@ -1347,7 +1376,7 @@ class AndroidAutoBrowseDelegate implements AndroidAutoMediaHandler {
     return asvc.MediaItem(
       id: AndroidAutoMediaIds.playlistId(playlist.id),
       title: playlist.name,
-      displaySubtitle: '${playlist.songCount} tracks',
+      displaySubtitle: _resolveL10n().trackCountLabel(playlist.songCount),
       artUri: _resolveCoverArtUri(playlist.displayCoverArt),
       playable: false,
     );

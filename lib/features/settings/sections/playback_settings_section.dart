@@ -415,17 +415,23 @@ class PlaybackSettingsSection extends ConsumerWidget {
         SettingsActionRow(
           icon: LucideIcons.monitorSpeaker,
           title: l10n.settingsDeviceName,
-          subtitle: settings.sessionDeviceName.isNotEmpty
-              ? settings.sessionDeviceName
-              : defaultSessionDeviceName(),
+          subtitle: localizedSessionDeviceName(
+            l10n,
+            settings.sessionDeviceName.isNotEmpty
+                ? settings.sessionDeviceName
+                : defaultSessionDeviceName(),
+          ),
           trailing: Icon(LucideIcons.pencil, size: 15, color: c.faint),
           onTap: () => unawaited(
             _editSessionDeviceName(
               context,
               ref,
-              settings.sessionDeviceName.isNotEmpty
-                  ? settings.sessionDeviceName
-                  : defaultSessionDeviceName(),
+              localizedSessionDeviceName(
+                l10n,
+                settings.sessionDeviceName.isNotEmpty
+                    ? settings.sessionDeviceName
+                    : defaultSessionDeviceName(),
+              ),
             ),
           ),
         ),
@@ -742,7 +748,10 @@ class _SessionDeviceNameDialogState extends State<_SessionDeviceNameDialog> {
         autofocus: true,
         maxLength: 48,
         decoration: InputDecoration(
-          hintText: defaultSessionDeviceName(),
+          hintText: localizedSessionDeviceName(
+            l10n,
+            defaultSessionDeviceName(),
+          ),
           helperText: l10n.setBDeviceNameHelper,
         ),
         onSubmitted: (v) => Navigator.of(context).pop(v),

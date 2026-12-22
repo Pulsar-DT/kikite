@@ -58,6 +58,8 @@ class LocalLibraryClient extends SubsonicClient {
     required this.scanner,
     super.logger,
     super.onApiSuccess,
+    super.localeCode,
+    super.l10n,
   }) : super(server, httpClient: _NoopHttpClient());
 
   final AppDatabase db;
@@ -165,7 +167,7 @@ class LocalLibraryClient extends SubsonicClient {
       default:
         throw SubsonicException(
           code: 0,
-          message: 'Endpoint "$name" is not supported in Local Folders mode',
+          message: l10n.coreCErrLocalEndpointUnsupported(name),
         );
     }
   }
@@ -475,7 +477,7 @@ class LocalLibraryClient extends SubsonicClient {
   Future<Album> getAlbum(String id) async {
     final rows = await db.loadLocalTracksByAlbum(id);
     if (rows.isEmpty) {
-      throw const SubsonicException(code: 70, message: 'Album not found');
+      throw SubsonicException(code: 70, message: l10n.coreCErrAlbumNotFound);
     }
     final starredAlbums = await _loadStarredMap(_starredAlbumsKey);
     final ratings = await _loadRatingsMap();
@@ -513,7 +515,7 @@ class LocalLibraryClient extends SubsonicClient {
   Future<Artist> getArtist(String id) async {
     final rows = await db.loadLocalTracksByArtist(id);
     if (rows.isEmpty) {
-      throw const SubsonicException(code: 70, message: 'Artist not found');
+      throw SubsonicException(code: 70, message: l10n.coreCErrArtistNotFound);
     }
     final starredAlbums = await _loadStarredMap(_starredAlbumsKey);
     final starredArtists = await _loadStarredMap(_starredArtistsKey);
@@ -587,7 +589,7 @@ class LocalLibraryClient extends SubsonicClient {
   Future<Track> getSong(String id) async {
     final row = await db.getLocalTrack(id);
     if (row == null) {
-      throw const SubsonicException(code: 70, message: 'Song not found');
+      throw SubsonicException(code: 70, message: l10n.coreCErrSongNotFound);
     }
     return localTrackToTrack(row);
   }
@@ -976,7 +978,10 @@ class LocalLibraryClient extends SubsonicClient {
   Future<Playlist> getPlaylist(String id) async {
     final pl = await db.getLocalPlaylist(id);
     if (pl == null) {
-      throw const SubsonicException(code: 70, message: 'Playlist not found');
+      throw SubsonicException(
+        code: 70,
+        message: l10n.coreCErrPlaylistNotFound,
+      );
     }
     final rows = await db.loadLocalPlaylistTracks(id);
     final entries = <Track>[for (final r in rows) localTrackToTrack(r)];
@@ -1006,7 +1011,9 @@ class LocalLibraryClient extends SubsonicClient {
     required String name,
     List<String> songIds = const [],
   }) async {
-    final cleanName = name.trim().isEmpty ? 'Untitled Playlist' : name.trim();
+    final cleanName = name.trim().isEmpty
+        ? l10n.coreCLocalUntitledPlaylist
+        : name.trim();
     final now = DateTime.now();
     final id =
         'lp_${now.microsecondsSinceEpoch}_${_random.nextInt(1 << 20).toRadixString(16)}';
@@ -1036,7 +1043,10 @@ class LocalLibraryClient extends SubsonicClient {
   }) async {
     final existing = await db.getLocalPlaylist(playlistId);
     if (existing == null) {
-      throw const SubsonicException(code: 70, message: 'Playlist not found');
+      throw SubsonicException(
+        code: 70,
+        message: l10n.coreCErrPlaylistNotFound,
+      );
     }
     if (name != null || comment != null) {
       await db.updateLocalPlaylistMeta(
@@ -1074,7 +1084,7 @@ class LocalLibraryClient extends SubsonicClient {
     } catch (e) {
       throw SubsonicException(
         code: 70,
-        message: 'Unable to read playlist file "$m3uFilePath": $e',
+        message: l10n.coreCErrLocalReadPlaylistFile(m3uFilePath, e.toString()),
       );
     }
 
@@ -1086,7 +1096,9 @@ class LocalLibraryClient extends SubsonicClient {
         ? nameOverride.trim()
         : (headerName != null && headerName.isNotEmpty
               ? headerName
-              : (fallbackName.isNotEmpty ? fallbackName : 'Imported Playlist'));
+              : (fallbackName.isNotEmpty
+                    ? fallbackName
+                    : l10n.brwImportedPlaylistDefault));
 
     final allTracks = await db.loadLocalTracks();
     final byExactPath = <String, LocalTrack>{};
@@ -1666,13 +1678,14 @@ class LocalLibraryClient extends SubsonicClient {
         });
 
       final first = group.first;
-      final albumName =
-          first.album.trim().isNotEmpty ? first.album.trim() : 'Unknown Album';
+      final albumName = first.album.trim().isNotEmpty
+          ? first.album.trim()
+          : l10n.coreCUnknownAlbum;
       final albumArtist = first.albumArtist.trim().isNotEmpty
           ? first.albumArtist.trim()
           : (first.artist.trim().isNotEmpty
                 ? first.artist.trim()
-                : 'Unknown Artist');
+                : l10n.miscUnknownArtist);
       final artistId = first.artistId;
 
       var coverArt = '';
@@ -1797,7 +1810,7 @@ class LocalLibraryClient extends SubsonicClient {
           ? first.albumArtist.trim()
           : (first.artist.trim().isNotEmpty
                 ? first.artist.trim()
-                : 'Unknown Artist');
+                : l10n.miscUnknownArtist);
 
       var coverArt = '';
       final albumIds = <String>{};

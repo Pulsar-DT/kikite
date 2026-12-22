@@ -10,6 +10,7 @@ import 'package:kikite/core/logging/app_logger.dart';
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 
+import '../../l10n/l10n.dart';
 import '../version.dart';
 import '../web/web_platform.dart';
 
@@ -73,6 +74,20 @@ enum KikiteInstallMethod {
     KikiteInstallMethod.macOsManaged ||
     KikiteInstallMethod.iosManaged => 'View Release',
     KikiteInstallMethod.web => 'Reload',
+  };
+
+  /// Localized primary action button label shown in update banners and settings.
+  String localizedUpdateActionLabel(AppLocalizations l10n) => switch (this) {
+    KikiteInstallMethod.linuxAppImage => l10n.coreAUpdateDownloadAndRestart,
+    KikiteInstallMethod.windowsInstaller ||
+    KikiteInstallMethod.androidSideload => l10n.coreAUpdateDownloadAndInstall,
+    KikiteInstallMethod.macOsAppBundle => l10n.coreAUpdateDownloadAndOpenDmg,
+    KikiteInstallMethod.linuxStandalone ||
+    KikiteInstallMethod.windowsPortable => l10n.commonDownload,
+    KikiteInstallMethod.linuxPackageManager ||
+    KikiteInstallMethod.macOsManaged ||
+    KikiteInstallMethod.iosManaged => l10n.coreAUpdateViewRelease,
+    KikiteInstallMethod.web => l10n.coreAUpdateReload,
   };
 }
 

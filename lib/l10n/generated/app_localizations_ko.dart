@@ -11672,4 +11672,564 @@ class AppLocalizationsKo extends AppLocalizations {
   String finPlaybackCouldNotPlayPlaylist(String error) {
     return '플레이리스트를 재생할 수 없습니다: $error';
   }
+
+  @override
+  String get coreAShortcutSeekBack5s => '-5초 탐색';
+
+  @override
+  String get coreAShortcutSeekForward5s => '+5초 탐색';
+
+  @override
+  String get coreAShortcutSeekBack10s => '-10초 탐색';
+
+  @override
+  String get coreAShortcutSeekForward10s => '+10초 탐색';
+
+  @override
+  String get coreAShortcutVolumeUp => '볼륨 +5%';
+
+  @override
+  String get coreAShortcutVolumeDown => '볼륨 -5%';
+
+  @override
+  String get coreAShortcutToggleQueuePanel => '대기열 패널 전환';
+
+  @override
+  String get coreAShortcutToggleExpandedPlayer => '확장 / 전체 화면 플레이어 전환';
+
+  @override
+  String get coreAShortcutCommandCenter => '명령 센터 / 검색';
+
+  @override
+  String get coreAShortcutStepBackPlayerView => '플레이어 보기 한 단계 뒤로';
+
+  @override
+  String get coreAUpdateDownloadAndRestart => '다운로드 및 재시작';
+
+  @override
+  String get coreAUpdateDownloadAndInstall => '다운로드 및 설치';
+
+  @override
+  String get coreAUpdateDownloadAndOpenDmg => '다운로드 및 DMG 열기';
+
+  @override
+  String get coreAUpdateViewRelease => '릴리스 보기';
+
+  @override
+  String get coreAUpdateReload => '새로 고침';
+
+  @override
+  String get coreATrayNotPlaying => '재생 중 아님';
+
+  @override
+  String get coreATrayAddToFavorites => '즐겨찾기에 추가';
+
+  @override
+  String get coreATrayRemoveFromFavorites => '즐겨찾기에서 제거';
+
+  @override
+  String get coreATrayShowKikite => 'Kikite 표시';
+
+  @override
+  String get coreATrayHideKikite => 'Kikite 숨기기';
+
+  @override
+  String get coreATrayQuit => '종료';
+
+  @override
+  String get coreATrayTooltipDefault => 'Kikite 음악 플레이어';
+
+  @override
+  String get coreBSessionLinuxDesktop => 'Linux 데스크톱';
+
+  @override
+  String get coreBSessionWeb => '웹';
+
+  @override
+  String get coreBSessionErrUnsupportedOrOffline =>
+      '서버가 세션을 지원하지 않거나 오프라인 상태입니다.';
+
+  @override
+  String get coreBSessionErrCodeRequired => '6자리 세션 코드를 입력하세요.';
+
+  @override
+  String get coreBSessionErrDeviceOffline => '기기가 오프라인 상태입니다.';
+
+  @override
+  String get coreBSessionErrInvalidServerUrl => '올바른 서버 URL을 입력하세요.';
+
+  @override
+  String get coreBSessionErrInvalidGuestToken =>
+      '서버에서 유효한 게스트 세션 토큰을 반환하지 않았습니다.';
+
+  @override
+  String get coreBSessionErrNotFound => '세션을 찾을 수 없습니다.';
+
+  @override
+  String get coreBSessionErrNoControlPermission => '이 세션을 제어할 권한이 없습니다.';
+
+  @override
+  String get coreBSessionErrPrivateOrUnavailable => '이 세션은 비공개이거나 참여할 수 없습니다.';
+
+  @override
+  String get coreBEqPresetFlat => '플랫';
+
+  @override
+  String get coreBEqPresetBassBoost => '저음 강조';
+
+  @override
+  String get coreBEqPresetVocal => '보컬';
+
+  @override
+  String get coreBEqPresetElectronic => '일렉트로닉';
+
+  @override
+  String get coreBEqPresetRock => '록';
+
+  @override
+  String get coreBEqPresetAcoustic => '어쿠스틱';
+
+  @override
+  String get coreBEqPresetLateNight => '심야';
+
+  @override
+  String get coreBSmartRuleAllTracks => '모든 트랙';
+
+  @override
+  String get coreBSmartRuleAnd => 'AND';
+
+  @override
+  String get coreBSmartRuleOr => 'OR';
+
+  @override
+  String get coreBSmartFieldPlays => '재생 횟수';
+
+  @override
+  String get coreBSmartFieldNeverPlayed => '재생한 적 없음';
+
+  @override
+  String get coreBSmartFieldAddedWithinDays => '최근 추가 기간 (일)';
+
+  @override
+  String get coreBSmartFieldPlayedWithinDays => '최근 재생 기간 (일)';
+
+  @override
+  String get coreBSmartFieldSampleRate => '샘플레이트';
+
+  @override
+  String get coreBSmartFieldBitDepth => '비트 심도';
+
+  @override
+  String get coreBSmartFieldHasLyrics => '가사 있음';
+
+  @override
+  String get coreBSmartFieldExplicit => '유해 콘텐츠';
+
+  @override
+  String get coreBSmartFieldInPlaylist => '플레이리스트에 포함';
+
+  @override
+  String get coreBSmartFieldNotInPlaylist => '플레이리스트에 미포함';
+
+  @override
+  String get coreBSmartFieldLibrary => '라이브러리';
+
+  @override
+  String get coreBSmartOpNotContains => '포함하지 않음';
+
+  @override
+  String get coreBMbOAuthReceivedTitle => 'MusicBrainz 로그인 수신됨';
+
+  @override
+  String get coreBMbOAuthFailedTitle => 'MusicBrainz 로그인을 완료할 수 없습니다';
+
+  @override
+  String get coreBMbOAuthReceivedDetail => '이 브라우저 탭을 닫고 Kikite로 돌아가셔도 됩니다.';
+
+  @override
+  String get coreBMbOAuthFailedDetail => 'Kikite로 돌아가 다시 로그인해 주세요.';
+
+  @override
+  String get coreBMbOAuthMissingStateOrCode => 'OAuth 상태 값 또는 인증 코드가 누락되었습니다.';
+
+  @override
+  String get coreBMbOAuthErrConfigureClientId =>
+      '먼저 MetaBrainz OAuth Client ID를 구성하세요.';
+
+  @override
+  String get coreBMbOAuthErrNoClientId =>
+      '구성된 MetaBrainz OAuth Client ID가 없습니다. metabrainz.org에서 설치형 애플리케이션(Installed application)을 등록하고 Client ID를 입력하세요.';
+
+  @override
+  String get coreBMbOAuthErrLoopbackListener =>
+      'MusicBrainz 로그인 리디렉션을 수신할 로컬 루프백 리스너를 시작할 수 없습니다.';
+
+  @override
+  String get coreBMbOAuthErrOpenBrowser =>
+      '브라우저에서 MusicBrainz 로그인 페이지를 열 수 없습니다.';
+
+  @override
+  String get coreBMbOAuthErrStateMismatch =>
+      'MusicBrainz 로그인 상태 확인에 실패했습니다. 다시 시도해 주세요.';
+
+  @override
+  String coreBMbOAuthErrRejected(String reason) {
+    return 'MusicBrainz 로그인이 거부되었습니다: $reason';
+  }
+
+  @override
+  String get coreBMbOAuthErrNoCode => 'MusicBrainz에서 인증 코드를 반환하지 않았습니다.';
+
+  @override
+  String get coreBMbOAuthErrTimedOut =>
+      '브라우저 승인을 기다리던 중 MusicBrainz 로그인 시간이 초과되었습니다.';
+
+  @override
+  String get coreBMbOAuthErrCancelled => 'MusicBrainz 로그인이 취소되었습니다.';
+
+  @override
+  String get coreBMbOAuthErrTokenExchangeFailed => '토큰 교환 실패';
+
+  @override
+  String get coreBMbOAuthErrUnexpectedTokenResp =>
+      'MetaBrainz 토큰 엔드포인트에서 예기치 않은 응답을 받았습니다.';
+
+  @override
+  String get coreBMbOAuthErrMissingTokens =>
+      'MetaBrainz 토큰 응답에 액세스 토큰 또는 새로고침 토큰이 누락되었습니다.';
+
+  @override
+  String get coreBMbOAuthErrMissingAccessToken =>
+      'MusicBrainz 액세스 토큰이 누락되었습니다.';
+
+  @override
+  String get coreBMbOAuthErrFetchProfileFailed =>
+      'MusicBrainz 계정 프로필을 가져오지 못했습니다';
+
+  @override
+  String get coreBMbOAuthErrUnexpectedUserinfoResp =>
+      'MetaBrainz userinfo 엔드포인트에서 예기치 않은 응답을 받았습니다.';
+
+  @override
+  String get coreBMbOAuthErrMissingUsername =>
+      'MetaBrainz userinfo 응답에 사용자 이름이 포함되어 있지 않습니다.';
+
+  @override
+  String get coreBMbOAuthErrRevokeFailed => 'MusicBrainz 토큰을 폐기할 수 없습니다';
+
+  @override
+  String coreBMbOAuthErrHttpStatus(String message, int statusCode) {
+    return '$message (HTTP $statusCode)';
+  }
+
+  @override
+  String get coreCAutoForYou => '맞춤 추천';
+
+  @override
+  String get coreCAutoQuickPicks => '빠른 선곡';
+
+  @override
+  String get coreCAutoStarredTracks => '즐겨찾는 트랙';
+
+  @override
+  String get coreCAutoYourFavoriteSongs => '즐겨찾는 곡';
+
+  @override
+  String get coreCAutoShuffleAll => '전체 셔플';
+
+  @override
+  String get coreCAutoShuffleDownloads => '다운로드 항목 셔플';
+
+  @override
+  String get coreCAutoDownloadedAlbums => '다운로드한 앨범';
+
+  @override
+  String get coreCUnknownAlbum => '알 수 없는 앨범';
+
+  @override
+  String get coreCCarPlayNoOfflineTracksYet => '아직 오프라인 트랙이 없습니다';
+
+  @override
+  String coreCCarPlayDownloadedTracksCount(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '다운로드한 트랙 $count개',
+      one: '다운로드한 트랙 1개',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String coreCCarPlayTracksAvailableOffline(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '오프라인에서 재생 가능한 트랙 $count개',
+      one: '오프라인에서 재생 가능한 트랙 1개',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get coreCCarPlayDailyOnzokuPicks => '오늘의 Onzoku 추천';
+
+  @override
+  String get coreCCarPlayInstantPersonalMix => '즉시 맞춤 믹스';
+
+  @override
+  String get coreCCarPlayInstantLibraryRadio => '즉시 라이브러리 라디오';
+
+  @override
+  String coreCCarPlayTracksReadyOffline(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '오프라인 준비 완료 트랙 $count개',
+      one: '오프라인 준비 완료 트랙 1개',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get coreCCarPlayQuickActions => '빠른 작업';
+
+  @override
+  String get coreCCarPlayForYouEmptySubtitle =>
+      '서버에 연결하거나 오프라인 감상을 위해 음악을 다운로드하세요.';
+
+  @override
+  String get coreCCarPlayNoAlbums => '앨범 없음';
+
+  @override
+  String get coreCCarPlayNoAlbumsSubtitle => '앨범이 여기에 표시됩니다.';
+
+  @override
+  String get coreCCarPlayNoArtists => '아티스트 없음';
+
+  @override
+  String get coreCCarPlayNoArtistsSubtitle => '아티스트가 여기에 표시됩니다.';
+
+  @override
+  String get coreCCarPlayNoPlaylists => '플레이리스트 없음';
+
+  @override
+  String get coreCCarPlayNoPlaylistsSubtitle => '플레이리스트가 여기에 표시됩니다.';
+
+  @override
+  String get coreCCarPlayArtistNoAlbumsSubtitle => '이 아티스트의 앨범을 찾을 수 없습니다.';
+
+  @override
+  String get coreCCarPlayNoTracks => '트랙 없음';
+
+  @override
+  String get coreCCarPlayNoTracksSubtitle => '재생할 수 있는 트랙이 없습니다.';
+
+  @override
+  String get coreCAutoShuffleDownloadsSubtitle => '다운로드한 음악을 무작위 순서로 재생';
+
+  @override
+  String get coreCAutoQuickPicksSubtitle => '매일 추천 믹스 및 선곡';
+
+  @override
+  String get coreCAutoShuffleAllSubtitle => '라이브러리의 곡을 무작위로 재생';
+
+  @override
+  String get coreCAutoAvailableOffline => '오프라인 사용 가능';
+
+  @override
+  String get coreCAutoShuffleAlbum => '앨범 셔플';
+
+  @override
+  String get coreCAutoShufflePlaylist => '플레이리스트 셔플';
+
+  @override
+  String get coreCMobileUnfavorite => '즐겨찾기 해제';
+
+  @override
+  String get coreCMobileStartMix => '믹스 시작';
+
+  @override
+  String get coreCMobileNotificationChannelName => 'Kikite 재생';
+
+  @override
+  String get coreCMobileNotificationChannelDesc => '미디어 재생 컨트롤 및 잠금 화면 컨트롤';
+
+  @override
+  String get coreCErrServerUrlEmpty => '서버 URL이 비어 있습니다';
+
+  @override
+  String coreCErrInvalidServerUrl(String url) {
+    return '잘못된 서버 URL: $url';
+  }
+
+  @override
+  String get coreCErrShareNotFound => '공유 항목을 찾을 수 없습니다';
+
+  @override
+  String get coreCErrRequestTimedOut => '요청 시간이 초과되었습니다';
+
+  @override
+  String get coreCErrRequestTimedOutAfter30s => '30초 후 요청 시간이 초과되었습니다';
+
+  @override
+  String coreCErrServerUnreachable(String error) {
+    return '서버에 연결할 수 없습니다: $error';
+  }
+
+  @override
+  String coreCErrNetworkError(String error) {
+    return '네트워크 오류: $error';
+  }
+
+  @override
+  String coreCErrHttpFromServer(int statusCode) {
+    return '서버에서 HTTP $statusCode 오류 반환';
+  }
+
+  @override
+  String coreCErrHttpAuthFailed(int statusCode) {
+    return 'HTTP $statusCode 인증 실패';
+  }
+
+  @override
+  String coreCErrInvalidServerResponse(String error) {
+    return '잘못된 서버 응답: $error';
+  }
+
+  @override
+  String get coreCErrMissingSubsonicEnvelope => 'subsonic-response 래퍼가 누락되었습니다';
+
+  @override
+  String get coreCErrUnknownOpenSubsonic => '알 수 없는 OpenSubsonic 오류';
+
+  @override
+  String get coreCErrAlbumNotFound => '앨범을 찾을 수 없습니다';
+
+  @override
+  String get coreCErrArtistNotFound => '아티스트를 찾을 수 없습니다';
+
+  @override
+  String get coreCErrPlaylistNotFound => '플레이리스트를 찾을 수 없습니다';
+
+  @override
+  String get coreCErrSongNotFound => '곡을 찾을 수 없습니다';
+
+  @override
+  String get coreCErrShareCreationEmpty => '공유 생성 시 빈 응답이 반환되었습니다';
+
+  @override
+  String get coreCErrUploadTimedOut => '업로드 시간이 초과되었습니다';
+
+  @override
+  String coreCErrUploadNetworkError(String error) {
+    return '업로드 네트워크 오류: $error';
+  }
+
+  @override
+  String coreCErrUploadError(String error) {
+    return '업로드 오류: $error';
+  }
+
+  @override
+  String get coreCErrServerNoUpload => '서버가 upload.view를 지원하지 않습니다';
+
+  @override
+  String coreCErrUploadAuthFailed(int statusCode) {
+    return '업로드 인증 실패 (HTTP $statusCode)';
+  }
+
+  @override
+  String get coreCErrUploadTooLarge => '업로드 거부됨: 파일이 너무 큽니다 (HTTP 413)';
+
+  @override
+  String coreCErrUploadFailedHttpFromServer(int statusCode) {
+    return '업로드 실패: 서버에서 HTTP $statusCode 반환';
+  }
+
+  @override
+  String coreCErrUploadFailedHttp(int statusCode) {
+    return '업로드 실패 (HTTP $statusCode)';
+  }
+
+  @override
+  String coreCErrInvalidUploadResponse(String error) {
+    return '잘못된 업로드 응답: $error';
+  }
+
+  @override
+  String get coreCErrUploadFailed => '업로드 실패';
+
+  @override
+  String get coreCErrUploadBatchFinalizeTimedOut => '업로드 일괄 완료 처리 시간이 초과되었습니다';
+
+  @override
+  String coreCErrUploadBatchFinalizeNetworkError(String error) {
+    return '업로드 일괄 완료 네트워크 오류: $error';
+  }
+
+  @override
+  String coreCErrUploadBatchFinalizeError(String error) {
+    return '업로드 일괄 완료 오류: $error';
+  }
+
+  @override
+  String coreCErrUploadBatchFinalizeFailedHttp(int statusCode) {
+    return '업로드 일괄 완료 실패 (HTTP $statusCode)';
+  }
+
+  @override
+  String coreCErrInvalidUploadBatchFinalizeResponse(String error) {
+    return '잘못된 업로드 일괄 완료 응답: $error';
+  }
+
+  @override
+  String get coreCErrUploadBatchFinalizeFailed => '업로드 일괄 완료 실패';
+
+  @override
+  String get coreCErrNoKeyReturned => '반환된 키가 없습니다';
+
+  @override
+  String get coreCLabelLogDownload => '로그 다운로드';
+
+  @override
+  String get coreCLabelPlaylistExport => '플레이리스트 내보내기';
+
+  @override
+  String coreCErrLabeledTimedOut(String label) {
+    return '$label 시간이 초과되었습니다';
+  }
+
+  @override
+  String coreCErrLabeledNetworkError(String label, String error) {
+    return '$label 네트워크 오류: $error';
+  }
+
+  @override
+  String coreCErrLabeledError(String label, String error) {
+    return '$label 오류: $error';
+  }
+
+  @override
+  String coreCErrLabeledFailedHttp(String label, int statusCode) {
+    return '$label 실패 (HTTP $statusCode)';
+  }
+
+  @override
+  String coreCErrLabeledAuthFailed(String label, int statusCode) {
+    return '$label 인증 실패 (HTTP $statusCode)';
+  }
+
+  @override
+  String coreCErrLocalEndpointUnsupported(String endpoint) {
+    return '로컬 폴더 모드에서는 \"$endpoint\" 엔드포인트를 지원하지 않습니다';
+  }
+
+  @override
+  String get coreCLocalUntitledPlaylist => '제목 없는 플레이리스트';
+
+  @override
+  String coreCErrLocalReadPlaylistFile(String path, String error) {
+    return '플레이리스트 파일 \"$path\"을(를) 읽을 수 없습니다: $error';
+  }
 }

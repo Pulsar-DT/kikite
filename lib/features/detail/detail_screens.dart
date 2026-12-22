@@ -2447,7 +2447,10 @@ class _PlaylistDetailScreenState extends ConsumerState<PlaylistDetailScreen> {
           });
         }
         final smartRuleSummary = isSmartPlaylist && _smartPlaylistMeta != null
-            ? summarizeSmartPlaylistRules(_smartPlaylistMeta!.rules)
+            ? summarizeSmartPlaylistRules(
+                _smartPlaylistMeta!.rules,
+                l10n: context.l10n,
+              )
             : '';
         final canReorder =
             !isSmartPlaylist &&

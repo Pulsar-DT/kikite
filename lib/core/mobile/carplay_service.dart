@@ -1,10 +1,12 @@
 import 'dart:async';
 import 'dart:io' show Platform;
+import 'dart:ui' show Locale;
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_carplay/flutter_carplay.dart';
 
+import '../../l10n/l10n.dart';
 import '../api/subsonic_auth.dart';
 import '../api/subsonic_client.dart';
 import '../api/subsonic_models.dart';
@@ -88,6 +90,7 @@ class CarPlayService {
     this.onStartSimilarMix,
     required this.isOffline,
     this.playbackStateStream,
+    this.localeCodeProvider,
     this.logger,
   });
 
@@ -110,7 +113,25 @@ class CarPlayService {
   final Future<void> Function(Track track)? onStartSimilarMix;
   final bool Function() isOffline;
   final Stream<PlaybackState>? playbackStateStream;
+  final String? Function()? localeCodeProvider;
   final AppLogger? logger;
+
+  String? _localeCodeOverride;
+
+  /// Updates the display locale used for CarPlay tabs, labels, and empty views.
+  void setLocaleCode(String? code) {
+    if (_localeCodeOverride == code) return;
+    _localeCodeOverride = code;
+    if (_initialized && !_disposed) {
+      unawaited(_refreshRootTemplate());
+    }
+  }
+
+  AppLocalizations _resolveL10n() {
+    final code = _localeCodeOverride ?? localeCodeProvider?.call();
+    final locale = parseAppLocaleCode(code) ?? const Locale('en');
+    return lookupAppLocalizations(locale);
+  }
 
   FlutterCarplay? _carplay;
   StreamSubscription<PlaybackState>? _playbackSub;
@@ -283,29 +304,36 @@ class CarPlayService {
   /// Builds the data for all 4 CarPlay root tabs (For You, Albums, Artists, Playlists),
   /// seamlessly adapting between online (Subsonic/Onzoku) and offline (`DownloadManager`) mode.
   Future<CarPlayRootTabData> buildRootTabData() async {
+    final l10n = _resolveL10n();
     final client = getClient();
     final offline = isOffline() || client == null;
     final downloads = getDownloads()?.state;
     final downloadedTracks = _completedTracksFrom(downloads);
 
     if (offline) {
-      final offlineAlbums = _buildOfflineAlbums(downloads, downloadedTracks);
+      final offlineAlbums = _buildOfflineAlbums(
+        downloads,
+        downloadedTracks,
+        unknownAlbumTitle: l10n.coreCUnknownAlbum,
+      );
       final offlineArtists = _buildOfflineArtists(downloadedTracks);
       final offlinePlaylists = _buildOfflinePlaylists(downloads);
 
       final quickActions = <CarPlayQuickAction>[
         CarPlayQuickAction(
           kind: CarPlayQuickActionKind.shuffleDownloads,
-          title: 'Shuffle Downloads',
+          title: l10n.coreCAutoShuffleDownloads,
           subtitle: downloadedTracks.isEmpty
-              ? 'No offline tracks yet'
-              : '${downloadedTracks.length} downloaded tracks',
+              ? l10n.coreCCarPlayNoOfflineTracksYet
+              : l10n.coreCCarPlayDownloadedTracksCount(downloadedTracks.length),
           systemIcon: 'shuffle',
         ),
         CarPlayQuickAction(
           kind: CarPlayQuickActionKind.downloads,
-          title: 'Downloads',
-          subtitle: '${downloadedTracks.length} tracks available offline',
+          title: l10n.navDownloads,
+          subtitle: l10n.coreCCarPlayTracksAvailableOffline(
+            downloadedTracks.length,
+          ),
           systemIcon: 'arrow.down.circle.fill',
         ),
       ];
@@ -350,28 +378,30 @@ class CarPlayService {
     final quickActions = <CarPlayQuickAction>[
       CarPlayQuickAction(
         kind: CarPlayQuickActionKind.quickPicks,
-        title: 'Quick Picks',
-        subtitle: isOnzoku ? 'Daily Onzoku picks' : 'Instant personal mix',
+        title: l10n.coreCAutoQuickPicks,
+        subtitle: isOnzoku
+            ? l10n.coreCCarPlayDailyOnzokuPicks
+            : l10n.coreCCarPlayInstantPersonalMix,
         systemIcon: 'wand.and.stars',
       ),
-      const CarPlayQuickAction(
+      CarPlayQuickAction(
         kind: CarPlayQuickActionKind.starred,
-        title: 'Starred Tracks',
-        subtitle: 'Your favorite songs',
+        title: l10n.coreCAutoStarredTracks,
+        subtitle: l10n.coreCAutoYourFavoriteSongs,
         systemIcon: 'heart.fill',
       ),
-      const CarPlayQuickAction(
+      CarPlayQuickAction(
         kind: CarPlayQuickActionKind.shuffleAll,
-        title: 'Shuffle All',
-        subtitle: 'Instant library radio',
+        title: l10n.coreCAutoShuffleAll,
+        subtitle: l10n.coreCCarPlayInstantLibraryRadio,
         systemIcon: 'shuffle',
       ),
       CarPlayQuickAction(
         kind: CarPlayQuickActionKind.downloads,
-        title: 'Downloads',
+        title: l10n.navDownloads,
         subtitle: downloadedTracks.isEmpty
-            ? 'No downloaded tracks'
-            : '${downloadedTracks.length} tracks ready offline',
+            ? l10n.downloadsEmptyTitle
+            : l10n.coreCCarPlayTracksReadyOffline(downloadedTracks.length),
         systemIcon: 'arrow.down.circle.fill',
       ),
     ];
@@ -584,7 +614,11 @@ class CarPlayService {
 
     final downloads = getDownloads()?.state;
     final completed = _completedTracksFrom(downloads);
-    final allOfflineAlbums = _buildOfflineAlbums(downloads, completed);
+    final allOfflineAlbums = _buildOfflineAlbums(
+      downloads,
+      completed,
+      unknownAlbumTitle: _resolveL10n().coreCUnknownAlbum,
+    );
     final lowerName = artist.name.toLowerCase();
     return allOfflineAlbums
         .where(
@@ -717,6 +751,7 @@ class CarPlayService {
   }
 
   CPListTemplate _buildForYouTab(CarPlayRootTabData data) {
+    final l10n = _resolveL10n();
     final quickItems = <CPListItem>[
       for (final action in data.quickActions)
         CPListItem(
@@ -741,23 +776,23 @@ class CarPlayService {
     ];
 
     final sections = <CPListSection>[
-      CPListSection(header: 'Quick Actions', items: quickItems),
+      CPListSection(header: l10n.coreCCarPlayQuickActions, items: quickItems),
       if (recentItems.isNotEmpty)
         CPListSection(
-          header: data.isOffline ? 'Downloaded Albums' : 'Recently Played',
+          header: data.isOffline
+              ? l10n.coreCAutoDownloadedAlbums
+              : l10n.miscRecentlyPlayedTitle,
           items: recentItems,
         ),
     ];
 
     return CPListTemplate(
-      title: 'For You',
-      tabTitle: 'For You',
+      title: l10n.coreCAutoForYou,
+      tabTitle: l10n.coreCAutoForYou,
       systemIcon: 'sparkles',
       sections: sections,
-      emptyViewTitleVariants: const ['Nothing here yet'],
-      emptyViewSubtitleVariants: const [
-        'Connect to your server or download music for offline listening.',
-      ],
+      emptyViewTitleVariants: [l10n.libraryEmpty],
+      emptyViewSubtitleVariants: [l10n.coreCCarPlayForYouEmptySubtitle],
     );
   }
 
@@ -787,22 +822,24 @@ class CarPlayService {
   }
 
   CPListTemplate _buildAlbumsTab(List<Album> albums) {
+    final l10n = _resolveL10n();
     return CPListTemplate(
-      title: 'Albums',
-      tabTitle: 'Albums',
+      title: l10n.libraryAlbums,
+      tabTitle: l10n.libraryAlbums,
       systemIcon: 'square.stack',
       sections: [
         CPListSection(items: [for (final album in albums) _buildAlbumItem(album)]),
       ],
-      emptyViewTitleVariants: const ['No Albums'],
-      emptyViewSubtitleVariants: const ['Your albums will appear here.'],
+      emptyViewTitleVariants: [l10n.coreCCarPlayNoAlbums],
+      emptyViewSubtitleVariants: [l10n.coreCCarPlayNoAlbumsSubtitle],
     );
   }
 
   CPListTemplate _buildArtistsTab(List<Artist> artists) {
+    final l10n = _resolveL10n();
     return CPListTemplate(
-      title: 'Artists',
-      tabTitle: 'Artists',
+      title: l10n.libraryArtists,
+      tabTitle: l10n.libraryArtists,
       systemIcon: 'music.mic',
       sections: [
         CPListSection(
@@ -811,7 +848,7 @@ class CarPlayService {
               CPListItem(
                 text: artist.name,
                 detailText: artist.albumCount > 0
-                    ? '${artist.albumCount} ${artist.albumCount == 1 ? 'album' : 'albums'}'
+                    ? l10n.albumCountLabel(artist.albumCount)
                     : null,
                 image: _resolveCoverImage(artist.preferredCoverId),
                 accessoryType: CPListItemAccessoryType.disclosureIndicator,
@@ -826,15 +863,16 @@ class CarPlayService {
           ],
         ),
       ],
-      emptyViewTitleVariants: const ['No Artists'],
-      emptyViewSubtitleVariants: const ['Your artists will appear here.'],
+      emptyViewTitleVariants: [l10n.coreCCarPlayNoArtists],
+      emptyViewSubtitleVariants: [l10n.coreCCarPlayNoArtistsSubtitle],
     );
   }
 
   CPListTemplate _buildPlaylistsTab(List<Playlist> playlists) {
+    final l10n = _resolveL10n();
     return CPListTemplate(
-      title: 'Playlists',
-      tabTitle: 'Playlists',
+      title: l10n.libraryPlaylists,
+      tabTitle: l10n.libraryPlaylists,
       systemIcon: 'music.note.list',
       sections: [
         CPListSection(
@@ -843,7 +881,7 @@ class CarPlayService {
               CPListItem(
                 text: playlist.name,
                 detailText: playlist.songCount > 0
-                    ? '${playlist.songCount} ${playlist.songCount == 1 ? 'track' : 'tracks'}'
+                    ? l10n.trackCountLabel(playlist.songCount)
                     : null,
                 image: _resolveCoverImage(playlist.displayCoverArt),
                 accessoryType: CPListItemAccessoryType.disclosureIndicator,
@@ -858,8 +896,8 @@ class CarPlayService {
           ],
         ),
       ],
-      emptyViewTitleVariants: const ['No Playlists'],
-      emptyViewSubtitleVariants: const ['Your playlists will appear here.'],
+      emptyViewTitleVariants: [l10n.coreCCarPlayNoPlaylists],
+      emptyViewSubtitleVariants: [l10n.coreCCarPlayNoPlaylistsSubtitle],
     );
   }
 
@@ -894,24 +932,26 @@ class CarPlayService {
   Future<void> _pushDownloadsTemplate() async {
     final tracks = loadDownloadedTracks().take(maxItems).toList(growable: false);
     await _pushTrackListTemplate(
-      CarPlayTrackListData(title: 'Downloads', tracks: tracks),
+      CarPlayTrackListData(title: _resolveL10n().navDownloads, tracks: tracks),
     );
   }
 
   Future<void> _pushArtistAlbumsTemplate(Artist artist) async {
+    final l10n = _resolveL10n();
     final albums = await loadArtistAlbums(artist);
     final template = CPListTemplate(
       title: artist.name,
       sections: [
         CPListSection(items: [for (final album in albums) _buildAlbumItem(album)]),
       ],
-      emptyViewTitleVariants: const ['No Albums'],
-      emptyViewSubtitleVariants: const ['No albums found for this artist.'],
+      emptyViewTitleVariants: [l10n.coreCCarPlayNoAlbums],
+      emptyViewSubtitleVariants: [l10n.coreCCarPlayArtistNoAlbumsSubtitle],
     );
     await FlutterCarplay.push(template: template, animated: true);
   }
 
   Future<void> _pushTrackListTemplate(CarPlayTrackListData data) async {
+    final l10n = _resolveL10n();
     final tracks = data.tracks;
     final currentTrackId = _latestPlaybackState?.currentTrack?.id;
     final sections = <CPListSection>[];
@@ -921,9 +961,8 @@ class CarPlayService {
         CPListSection(
           items: [
             CPListItem(
-              text: 'Shuffle',
-              detailText:
-                  '${tracks.length} ${tracks.length == 1 ? 'track' : 'tracks'}',
+              text: l10n.commonShuffle,
+              detailText: l10n.trackCountLabel(tracks.length),
               image: 'sfsymbol:shuffle',
               onPress: (complete, _) async {
                 try {
@@ -966,8 +1005,8 @@ class CarPlayService {
     final template = CPListTemplate(
       title: data.title,
       sections: sections,
-      emptyViewTitleVariants: const ['No Tracks'],
-      emptyViewSubtitleVariants: const ['No tracks available to play.'],
+      emptyViewTitleVariants: [l10n.coreCCarPlayNoTracks],
+      emptyViewSubtitleVariants: [l10n.coreCCarPlayNoTracksSubtitle],
     );
     await FlutterCarplay.push(template: template, animated: true);
   }
@@ -1001,8 +1040,9 @@ class CarPlayService {
 
   static List<Album> _buildOfflineAlbums(
     DownloadsState? downloads,
-    List<Track> completedTracks,
-  ) {
+    List<Track> completedTracks, {
+    String unknownAlbumTitle = 'Unknown Album',
+  }) {
     final byId = <String, Album>{};
     if (downloads != null) {
       for (final container in downloads.albums) {
@@ -1042,7 +1082,7 @@ class CarPlayService {
       final first = entry.value.first;
       byId[entry.key] = Album(
         id: entry.key,
-        name: first.album.isNotEmpty ? first.album : 'Unknown Album',
+        name: first.album.isNotEmpty ? first.album : unknownAlbumTitle,
         artist: first.artist,
         artistId: first.artistId,
         coverArt: first.coverArt,

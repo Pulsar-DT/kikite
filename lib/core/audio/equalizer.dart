@@ -3,6 +3,8 @@ import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart';
 
+import '../../l10n/l10n.dart';
+
 /// Standard 10-band ISO center frequencies (in Hz).
 const List<int> kEqualizerBandFrequenciesHz = <int>[
   32,
@@ -171,6 +173,21 @@ abstract final class EqualizerPresets {
 
   static List<double>? gainsFor(String name) => presets[name];
 }
+
+/// Returns the localized display label for built-in [EqualizerPresets] keys,
+/// falling back to [presetName] unchanged for user-created custom presets.
+String localizedEqualizerPresetName(AppLocalizations l10n, String presetName) =>
+    switch (presetName) {
+      EqualizerPresets.flat => l10n.coreBEqPresetFlat,
+      EqualizerPresets.bassBoost => l10n.coreBEqPresetBassBoost,
+      EqualizerPresets.vocal => l10n.coreBEqPresetVocal,
+      EqualizerPresets.electronic => l10n.coreBEqPresetElectronic,
+      EqualizerPresets.rock => l10n.coreBEqPresetRock,
+      EqualizerPresets.acoustic => l10n.coreBEqPresetAcoustic,
+      EqualizerPresets.lateNight => l10n.coreBEqPresetLateNight,
+      EqualizerPresets.custom => l10n.wsPresetCustom,
+      _ => presetName,
+    };
 
 /// Immutable 10-band equalizer configuration.
 @immutable

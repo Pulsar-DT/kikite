@@ -194,7 +194,7 @@ class _AppUpdatesTile extends ConsumerWidget {
                       unawaited(_openUrl(release.htmlUrl));
                     }
                   },
-                  child: Text(installMethod.updateActionLabel),
+                  child: Text(installMethod.localizedUpdateActionLabel(l10n)),
                 ),
               OutlinedButton(
                 onPressed: state.checking

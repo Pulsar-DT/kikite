@@ -2,10 +2,12 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data' show BytesBuilder;
+import 'dart:ui' show Locale;
 
 import 'package:flutter/foundation.dart' show Uint8List, compute, kIsWeb;
 import 'package:http/http.dart' as http;
 
+import '../../l10n/l10n.dart';
 import '../logging/app_logger.dart';
 import '../mix/mix_engine.dart';
 import '../sessions/session_sse_client.dart';
@@ -48,10 +50,13 @@ class SubsonicClient {
     this.preferFormPost = false,
     this.logger,
     this.onApiSuccess,
+    String? localeCode,
+    AppLocalizations? l10n,
   }) : _http = httpClient != null
            ? wrapInjectedHttpClient(httpClient, server)
            : createServerHttpClient(server),
-       _ownsHttpClient = httpClient == null;
+       _ownsHttpClient = httpClient == null,
+       _l10n = _resolveClientL10n(localeCode, l10n);
 
   final ServerConfig server;
   final http.Client _http;
@@ -60,6 +65,18 @@ class SubsonicClient {
   final bool preferFormPost;
   final AppLogger? logger;
   final void Function()? onApiSuccess;
+  final AppLocalizations _l10n;
+
+  AppLocalizations get l10n => _l10n;
+
+  static AppLocalizations _resolveClientL10n(
+    String? localeCode, [
+    AppLocalizations? l10n,
+  ]) {
+    if (l10n != null) return l10n;
+    final locale = parseAppLocaleCode(localeCode) ?? const Locale('en');
+    return lookupAppLocalizations(locale);
+  }
 
   static const int _slowRequestThresholdMs = 1500;
 
@@ -70,12 +87,13 @@ class SubsonicClient {
     }
   }
 
-  static Uri _parseBaseUri(String rawUrl) {
+  static Uri _parseBaseUri(String rawUrl, {AppLocalizations? l10n}) {
+    final resolvedL10n = l10n ?? _resolveClientL10n(null);
     final base = normalizeServerUrl(rawUrl);
     if (base.isEmpty) {
-      throw const SubsonicException(
+      throw SubsonicException(
         code: 0,
-        message: 'Server URL is empty',
+        message: resolvedL10n.coreCErrServerUrlEmpty,
         isNetworkError: true,
       );
     }
@@ -83,7 +101,7 @@ class SubsonicClient {
     if (uri == null || uri.host.isEmpty) {
       throw SubsonicException(
         code: 0,
-        message: 'Invalid server URL: $rawUrl',
+        message: resolvedL10n.coreCErrInvalidServerUrl(rawUrl),
         isNetworkError: true,
       );
     }
@@ -139,7 +157,7 @@ class SubsonicClient {
     Map<String, List<String>> multiParams = const {},
     bool logApiErrors = true,
   }) async {
-    final baseUri = _parseBaseUri(server.effectiveBaseUrl);
+    final baseUri = _parseBaseUri(server.effectiveBaseUrl, l10n: _l10n);
     final cleanEndpoint = endpoint.endsWith('.view')
         ? endpoint
         : '$endpoint.view';
@@ -160,6 +178,7 @@ class SubsonicClient {
         timeout,
         logger: logger,
         logApiErrors: logApiErrors,
+        l10n: _l10n,
       );
       if (rawName != 'scrobble') {
         onApiSuccess?.call();
@@ -183,6 +202,7 @@ class SubsonicClient {
       timeout,
       logger: logger,
       logApiErrors: logApiErrors,
+      l10n: _l10n,
     );
     if (rawName != 'scrobble') {
       onApiSuccess?.call();
@@ -197,8 +217,11 @@ class SubsonicClient {
     Map<String, String> params = const {},
     http.Client? httpClient,
     Duration timeout = const Duration(seconds: 30),
+    String? localeCode,
+    AppLocalizations? l10n,
   }) async {
-    final baseUri = _parseBaseUri(baseUrl);
+    final resolvedL10n = _resolveClientL10n(localeCode, l10n);
+    final baseUri = _parseBaseUri(baseUrl, l10n: resolvedL10n);
     final cleanEndpoint = endpoint.endsWith('.view')
         ? endpoint
         : '$endpoint.view';
@@ -212,7 +235,7 @@ class SubsonicClient {
     final ownedClient = httpClient == null;
     final client = httpClient ?? http.Client();
     try {
-      return await _performGet(client, uri, timeout);
+      return await _performGet(client, uri, timeout, l10n: resolvedL10n);
     } finally {
       if (ownedClient) client.close();
     }
@@ -225,7 +248,10 @@ class SubsonicClient {
     String shareId, {
     String? password,
     http.Client? httpClient,
+    String? localeCode,
+    AppLocalizations? l10n,
   }) async {
+    final resolvedL10n = _resolveClientL10n(localeCode, l10n);
     final env = await callPublic(
       baseUrl,
       'getShare',
@@ -234,10 +260,14 @@ class SubsonicClient {
         if (password != null && password.isNotEmpty) 'pass': password,
       },
       httpClient: httpClient,
+      l10n: resolvedL10n,
     );
     final box = env['share'] as Map<String, dynamic>?;
     if (box == null) {
-      throw const SubsonicException(code: 70, message: 'Share not found');
+      throw SubsonicException(
+        code: 70,
+        message: resolvedL10n.coreCErrShareNotFound,
+      );
     }
     final raw = ShareInfo.fromJson(box);
     final rewrittenEntries = [
@@ -276,6 +306,8 @@ class SubsonicClient {
     String? password,
     bool enhanced = true,
     http.Client? httpClient,
+    String? localeCode,
+    AppLocalizations? l10n,
   }) async {
     final env = await callPublic(
       baseUrl,
@@ -287,6 +319,8 @@ class SubsonicClient {
         if (enhanced) 'enhanced': 'true',
       },
       httpClient: httpClient,
+      localeCode: localeCode,
+      l10n: l10n,
     );
     return _parseLyricsList(env);
   }
@@ -300,8 +334,10 @@ class SubsonicClient {
     Object? jsonBody,
     http.Client? httpClient,
     Duration timeout = const Duration(seconds: 30),
+    AppLocalizations? l10n,
   }) async {
-    final baseUri = _parseBaseUri(serverUrl);
+    final resolvedL10n = l10n ?? _resolveClientL10n(null);
+    final baseUri = _parseBaseUri(serverUrl, l10n: resolvedL10n);
     final cleanEndpoint = endpoint.startsWith('/')
         ? endpoint.substring(1)
         : endpoint;
@@ -331,21 +367,21 @@ class SubsonicClient {
         resp = await client.get(uri).timeout(timeout);
       }
     } on TimeoutException {
-      throw const SubsonicException(
+      throw SubsonicException(
         code: 0,
-        message: 'Request timed out',
+        message: resolvedL10n.coreCErrRequestTimedOut,
         isNetworkError: true,
       );
     } on SocketException catch (e) {
       throw SubsonicException(
         code: 0,
-        message: 'Server unreachable: ${e.message}',
+        message: resolvedL10n.coreCErrServerUnreachable(e.message),
         isNetworkError: true,
       );
     } on http.ClientException catch (e) {
       throw SubsonicException(
         code: 0,
-        message: 'Network error: ${e.message}',
+        message: resolvedL10n.coreCErrNetworkError(e.message),
         isNetworkError: true,
       );
     } finally {
@@ -366,13 +402,13 @@ class SubsonicClient {
         if (resp.statusCode >= 400) {
           throw SubsonicException(
             code: resp.statusCode,
-            message: 'HTTP ${resp.statusCode} from server',
+            message: resolvedL10n.coreCErrHttpFromServer(resp.statusCode),
             isNetworkError: resp.statusCode >= 500,
           );
         }
         throw SubsonicException(
           code: 0,
-          message: 'Invalid server response: ${e.message}',
+          message: resolvedL10n.coreCErrInvalidServerResponse(e.message),
         );
       }
     }
@@ -383,7 +419,8 @@ class SubsonicClient {
         final errObj = envelope['error'] as Map<String, dynamic>?;
         final code = (errObj?['code'] as num?)?.toInt() ?? resp.statusCode;
         final msg =
-            errObj?['message']?.toString() ?? 'Unknown OpenSubsonic error';
+            errObj?['message']?.toString() ??
+            resolvedL10n.coreCErrUnknownOpenSubsonic;
         throw SubsonicException(code: code, message: msg);
       }
       return envelope;
@@ -395,7 +432,7 @@ class SubsonicClient {
       final errMsg =
           decoded['error']?.toString() ??
           decoded['message']?.toString() ??
-          'HTTP ${resp.statusCode} from server';
+          resolvedL10n.coreCErrHttpFromServer(resp.statusCode);
       throw SubsonicException(
         code: resp.statusCode,
         message: errMsg,
@@ -412,6 +449,8 @@ class SubsonicClient {
     String serverUrl,
     String token, {
     http.Client? httpClient,
+    String? localeCode,
+    AppLocalizations? l10n,
   }) async {
     final data = await _callPublicOnzokuJson(
       serverUrl,
@@ -419,6 +458,7 @@ class SubsonicClient {
       'onzoku/invite/info',
       params: {'token': token.trim()},
       httpClient: httpClient,
+      l10n: _resolveClientL10n(localeCode, l10n),
     );
     return OnzokuInviteInfo.fromJson(data);
   }
@@ -432,6 +472,8 @@ class SubsonicClient {
     String? newUsername,
     String? email,
     http.Client? httpClient,
+    String? localeCode,
+    AppLocalizations? l10n,
   }) async {
     final trimmedUsername = newUsername?.trim();
     final body = <String, dynamic>{
@@ -447,6 +489,7 @@ class SubsonicClient {
       'onzoku/invite/accept',
       jsonBody: body,
       httpClient: httpClient,
+      l10n: _resolveClientL10n(localeCode, l10n),
     );
     return OnzokuAccountInfo.fromJson(data);
   }
@@ -457,6 +500,8 @@ class SubsonicClient {
     String baseUrl, {
     String deviceName = 'Kikite TV',
     http.Client? httpClient,
+    String? localeCode,
+    AppLocalizations? l10n,
   }) async {
     final trimmedName = deviceName.trim();
     final data = await _callPublicOnzokuJson(
@@ -467,6 +512,7 @@ class SubsonicClient {
         'deviceName': trimmedName.isEmpty ? 'Kikite TV' : trimmedName,
       },
       httpClient: httpClient,
+      l10n: _resolveClientL10n(localeCode, l10n),
     );
     return DevicePairStartResponse.fromJson(data);
   }
@@ -477,6 +523,8 @@ class SubsonicClient {
     String baseUrl,
     String pollToken, {
     http.Client? httpClient,
+    String? localeCode,
+    AppLocalizations? l10n,
   }) async {
     final data = await _callPublicOnzokuJson(
       baseUrl,
@@ -484,6 +532,7 @@ class SubsonicClient {
       'onzoku/devicePair/poll',
       params: {'pollToken': pollToken.trim()},
       httpClient: httpClient,
+      l10n: _resolveClientL10n(localeCode, l10n),
     );
     return DevicePairPollResponse.fromJson(data);
   }
@@ -503,12 +552,14 @@ class SubsonicClient {
     Duration timeout, {
     AppLogger? logger,
     bool logApiErrors = true,
+    AppLocalizations? l10n,
   }) => _sendRequest(
     () => client.get(uri).timeout(timeout),
     uri: uri,
     method: 'GET',
     logger: logger,
     logApiErrors: logApiErrors,
+    l10n: l10n,
   );
 
   static Future<Map<String, dynamic>> _performPost(
@@ -518,6 +569,7 @@ class SubsonicClient {
     Duration timeout, {
     AppLogger? logger,
     bool logApiErrors = true,
+    AppLocalizations? l10n,
   }) => _sendRequest(
     () => client
         .post(
@@ -530,6 +582,7 @@ class SubsonicClient {
     method: 'POST',
     logger: logger,
     logApiErrors: logApiErrors,
+    l10n: l10n,
   );
 
   static Future<Map<String, dynamic>> _sendRequest(
@@ -538,7 +591,9 @@ class SubsonicClient {
     required String method,
     AppLogger? logger,
     bool logApiErrors = true,
+    AppLocalizations? l10n,
   }) async {
+    final resolvedL10n = l10n ?? _resolveClientL10n(null);
     final sw = Stopwatch()..start();
     http.Response resp;
     try {
@@ -548,9 +603,9 @@ class SubsonicClient {
       logger?.warn(
         '[api] $method ${AppLogger.redactUri(uri)} timed out after ${sw.elapsedMilliseconds}ms',
       );
-      throw const SubsonicException(
+      throw SubsonicException(
         code: 0,
-        message: 'Request timed out after 30s',
+        message: resolvedL10n.coreCErrRequestTimedOutAfter30s,
         isNetworkError: true,
       );
     } on SocketException catch (e) {
@@ -560,7 +615,7 @@ class SubsonicClient {
       );
       throw SubsonicException(
         code: 0,
-        message: 'Server unreachable: ${e.message}',
+        message: resolvedL10n.coreCErrServerUnreachable(e.message),
         isNetworkError: true,
       );
     } on http.ClientException catch (e) {
@@ -570,7 +625,7 @@ class SubsonicClient {
       );
       throw SubsonicException(
         code: 0,
-        message: 'Network error: ${e.message}',
+        message: resolvedL10n.coreCErrNetworkError(e.message),
         isNetworkError: true,
       );
     }
@@ -588,7 +643,7 @@ class SubsonicClient {
       );
       throw SubsonicException(
         code: 0,
-        message: 'HTTP ${resp.statusCode} from server',
+        message: resolvedL10n.coreCErrHttpFromServer(resp.statusCode),
         isNetworkError: true,
       );
     }
@@ -598,7 +653,7 @@ class SubsonicClient {
       );
       throw SubsonicException(
         code: resp.statusCode == 401 ? 40 : 50,
-        message: 'HTTP ${resp.statusCode} authentication failed',
+        message: resolvedL10n.coreCErrHttpAuthFailed(resp.statusCode),
       );
     }
 
@@ -617,7 +672,7 @@ class SubsonicClient {
       );
       throw SubsonicException(
         code: 0,
-        message: 'Invalid server response: ${e.message}',
+        message: resolvedL10n.coreCErrInvalidServerResponse(e.message),
       );
     }
 
@@ -626,16 +681,17 @@ class SubsonicClient {
       logger?.error(
         '[api] Missing subsonic-response envelope from $method ${AppLogger.redactUri(uri)}',
       );
-      throw const SubsonicException(
+      throw SubsonicException(
         code: 0,
-        message: 'Missing subsonic-response envelope',
+        message: resolvedL10n.coreCErrMissingSubsonicEnvelope,
       );
     }
     if (envelope['status'] != 'ok') {
       final errObj = envelope['error'] as Map<String, dynamic>?;
       final code = (errObj?['code'] as num?)?.toInt() ?? 0;
       final msg =
-          errObj?['message']?.toString() ?? 'Unknown OpenSubsonic error';
+          errObj?['message']?.toString() ??
+          resolvedL10n.coreCErrUnknownOpenSubsonic;
       final err = SubsonicException(code: code, message: msg);
       if (logApiErrors) {
         if (err.isAuthError || err.isPermissionError) {
@@ -746,7 +802,7 @@ class SubsonicClient {
     final env = await call('getAlbum', params: {'id': id});
     final obj = env['album'] as Map<String, dynamic>?;
     if (obj == null) {
-      throw const SubsonicException(code: 70, message: 'Album not found');
+      throw SubsonicException(code: 70, message: _l10n.coreCErrAlbumNotFound);
     }
     return Album.fromJson(obj);
   }
@@ -785,7 +841,7 @@ class SubsonicClient {
     final env = await call('getArtist', params: {'id': id});
     final obj = env['artist'] as Map<String, dynamic>?;
     if (obj == null) {
-      throw const SubsonicException(code: 70, message: 'Artist not found');
+      throw SubsonicException(code: 70, message: _l10n.coreCErrArtistNotFound);
     }
     return Artist.fromJson(obj);
   }
@@ -820,7 +876,10 @@ class SubsonicClient {
     final env = await call('getPlaylist', params: {'id': id});
     final obj = env['playlist'] as Map<String, dynamic>?;
     if (obj == null) {
-      throw const SubsonicException(code: 70, message: 'Playlist not found');
+      throw SubsonicException(
+        code: 70,
+        message: _l10n.coreCErrPlaylistNotFound,
+      );
     }
     return Playlist.fromJson(obj);
   }
@@ -1490,7 +1549,10 @@ class SubsonicClient {
         return ShareInfo.fromJson(item);
       }
     }
-    throw const SubsonicException(code: 0, message: 'Share creation returned empty response');
+    throw SubsonicException(
+      code: 0,
+      message: _l10n.coreCErrShareCreationEmpty,
+    );
   }
 
   Future<void> updateShare({
@@ -1576,7 +1638,7 @@ class SubsonicClient {
       );
     }
 
-    final baseUri = _parseBaseUri(server.effectiveBaseUrl);
+    final baseUri = _parseBaseUri(server.effectiveBaseUrl, l10n: _l10n);
     final params = buildAuthParams(
       server,
       extra: {
@@ -1624,9 +1686,9 @@ class SubsonicClient {
       logger?.error(
         '[api] Upload timed out for "$filename" (${AppLogger.redactUri(uri)})',
       );
-      throw const SubsonicException(
+      throw SubsonicException(
         code: 0,
-        message: 'Upload timed out',
+        message: _l10n.coreCErrUploadTimedOut,
         isNetworkError: true,
       );
     } on SocketException catch (e) {
@@ -1635,7 +1697,7 @@ class SubsonicClient {
       );
       throw SubsonicException(
         code: 0,
-        message: 'Upload network error: ${e.message}',
+        message: _l10n.coreCErrUploadNetworkError(e.message),
         isNetworkError: true,
       );
     } on http.ClientException catch (e) {
@@ -1644,7 +1706,7 @@ class SubsonicClient {
       );
       throw SubsonicException(
         code: 0,
-        message: 'Upload error: ${e.message}',
+        message: _l10n.coreCErrUploadError(e.message),
         isNetworkError: true,
       );
     }
@@ -1652,9 +1714,9 @@ class SubsonicClient {
       logger?.warn(
         '[api] Upload unsupported (HTTP 404) for "$filename" (${AppLogger.redactUri(uri)})',
       );
-      throw const SubsonicException(
+      throw SubsonicException(
         code: 0,
-        message: 'Server does not support upload.view',
+        message: _l10n.coreCErrServerNoUpload,
       );
     }
     if (resp.statusCode == 401 || resp.statusCode == 403) {
@@ -1663,16 +1725,16 @@ class SubsonicClient {
       );
       throw SubsonicException(
         code: resp.statusCode == 401 ? 40 : 50,
-        message: 'Upload authentication failed (HTTP ${resp.statusCode})',
+        message: _l10n.coreCErrUploadAuthFailed(resp.statusCode),
       );
     }
     if (resp.statusCode == 413) {
       logger?.warn(
         '[api] Upload rejected (HTTP 413) for "$filename" (${AppLogger.redactUri(uri)})',
       );
-      throw const SubsonicException(
+      throw SubsonicException(
         code: 0,
-        message: 'Upload rejected: file too large (HTTP 413)',
+        message: _l10n.coreCErrUploadTooLarge,
       );
     }
     if (resp.statusCode >= 500) {
@@ -1681,7 +1743,7 @@ class SubsonicClient {
       );
       throw SubsonicException(
         code: 0,
-        message: 'Upload failed: HTTP ${resp.statusCode} from server',
+        message: _l10n.coreCErrUploadFailedHttpFromServer(resp.statusCode),
         isNetworkError: true,
       );
     }
@@ -1702,12 +1764,12 @@ class SubsonicClient {
       if (resp.statusCode < 200 || resp.statusCode >= 300) {
         throw SubsonicException(
           code: 0,
-          message: 'Upload failed (HTTP ${resp.statusCode})',
+          message: _l10n.coreCErrUploadFailedHttp(resp.statusCode),
         );
       }
       throw SubsonicException(
         code: 0,
-        message: 'Invalid upload response: ${e.message}',
+        message: _l10n.coreCErrInvalidUploadResponse(e.message),
       );
     }
 
@@ -1719,14 +1781,14 @@ class SubsonicClient {
       throw SubsonicException(
         code: 0,
         message: resp.statusCode < 200 || resp.statusCode >= 300
-            ? 'Upload failed (HTTP ${resp.statusCode})'
-            : 'Missing subsonic-response envelope',
+            ? _l10n.coreCErrUploadFailedHttp(resp.statusCode)
+            : _l10n.coreCErrMissingSubsonicEnvelope,
       );
     }
     if (env['status'] != 'ok') {
       final errObj = env['error'] as Map<String, dynamic>?;
       final code = (errObj?['code'] as num?)?.toInt() ?? 0;
-      final msg = errObj?['message']?.toString() ?? 'Upload failed';
+      final msg = errObj?['message']?.toString() ?? _l10n.coreCErrUploadFailed;
       logger?.error(
         '[api] Upload error ($code) for "$filename" (${AppLogger.redactUri(uri)}): $msg',
       );
@@ -1738,7 +1800,7 @@ class SubsonicClient {
       );
       throw SubsonicException(
         code: 0,
-        message: 'Upload failed (HTTP ${resp.statusCode})',
+        message: _l10n.coreCErrUploadFailedHttp(resp.statusCode),
       );
     }
     final rawUpload = env['upload'];
@@ -1754,7 +1816,7 @@ class SubsonicClient {
     String? folderId,
     Duration requestTimeout = const Duration(seconds: 30),
   }) async {
-    final baseUri = _parseBaseUri(server.effectiveBaseUrl);
+    final baseUri = _parseBaseUri(server.effectiveBaseUrl, l10n: _l10n);
     final params = buildAuthParams(
       server,
       extra: {
@@ -1779,21 +1841,21 @@ class SubsonicClient {
       final streamed = await _http.send(req).timeout(requestTimeout);
       resp = await _readStreamedResponse(streamed, requestTimeout);
     } on TimeoutException {
-      throw const SubsonicException(
+      throw SubsonicException(
         code: 0,
-        message: 'Upload batch finalize timed out',
+        message: _l10n.coreCErrUploadBatchFinalizeTimedOut,
         isNetworkError: true,
       );
     } on SocketException catch (e) {
       throw SubsonicException(
         code: 0,
-        message: 'Upload batch finalize network error: ${e.message}',
+        message: _l10n.coreCErrUploadBatchFinalizeNetworkError(e.message),
         isNetworkError: true,
       );
     } on http.ClientException catch (e) {
       throw SubsonicException(
         code: 0,
-        message: 'Upload batch finalize error: ${e.message}',
+        message: _l10n.coreCErrUploadBatchFinalizeError(e.message),
         isNetworkError: true,
       );
     }
@@ -1809,8 +1871,8 @@ class SubsonicClient {
       throw SubsonicException(
         code: resp.statusCode >= 400 ? resp.statusCode : 0,
         message: resp.statusCode >= 400
-            ? 'Upload batch finalize failed (HTTP ${resp.statusCode})'
-            : 'Invalid upload batch finalize response: ${e.message}',
+            ? _l10n.coreCErrUploadBatchFinalizeFailedHttp(resp.statusCode)
+            : _l10n.coreCErrInvalidUploadBatchFinalizeResponse(e.message),
       );
     }
 
@@ -1821,7 +1883,8 @@ class SubsonicClient {
           : null;
       final code = (errObj?['code'] as num?)?.toInt() ?? 0;
       final msg =
-          errObj?['message']?.toString() ?? 'Upload batch finalize failed';
+          errObj?['message']?.toString() ??
+          _l10n.coreCErrUploadBatchFinalizeFailed;
       throw SubsonicException(code: code, message: msg);
     }
     final rawUpload = env['upload'];
@@ -2094,7 +2157,7 @@ class SubsonicClient {
     final raw = box['onzokuApiKey'] as List<dynamic>? ?? const [];
     final first = raw.whereType<Map<String, dynamic>>().firstOrNull;
     if (first == null) {
-      throw const SubsonicException(code: 0, message: 'No key returned');
+      throw SubsonicException(code: 0, message: _l10n.coreCErrNoKeyReturned);
     }
     return OnzokuApiKeyItem.fromJson(first);
   }
@@ -2459,15 +2522,19 @@ class SubsonicClient {
     return OnzokuLogPage.fromJson(box);
   }
 
-  Future<String> downloadOnzokuLogsText() =>
-      _getRawText('onzoku/logs/download', label: 'Log download');
+  Future<String> downloadOnzokuLogsText() => _getRawText(
+    'onzoku/logs/download',
+    logLabel: 'Log download',
+    localizedLabel: _l10n.coreCLabelLogDownload,
+  );
 
   /// Exports a standard or smart playlist as raw M3U8 text
   /// (`GET /rest/onzoku/playlist/export.m3u8?id=<playlistId>`).
   Future<String> exportPlaylistM3U8(String playlistId) => _getRawText(
     'onzoku/playlist/export.m3u8',
     params: {'id': playlistId},
-    label: 'Playlist export',
+    logLabel: 'Playlist export',
+    localizedLabel: _l10n.coreCLabelPlaylistExport,
   );
 
   /// Imports an M3U/M3U8 playlist payload (`POST /rest/onzoku/playlist/import.m3u8`).
@@ -2499,9 +2566,10 @@ class SubsonicClient {
   Future<String> _getRawText(
     String endpoint, {
     Map<String, String> params = const {},
-    required String label,
+    required String logLabel,
+    required String localizedLabel,
   }) async {
-    final baseUri = _parseBaseUri(server.effectiveBaseUrl);
+    final baseUri = _parseBaseUri(server.effectiveBaseUrl, l10n: _l10n);
     final cleanEndpoint = endpoint.startsWith('/') ? endpoint.substring(1) : endpoint;
     final uri = baseUri.replace(
       path: '${baseUri.path}/rest/$cleanEndpoint',
@@ -2514,31 +2582,31 @@ class SubsonicClient {
     } on TimeoutException {
       sw.stop();
       logger?.error(
-        '[api] $label timed out (${sw.elapsedMilliseconds}ms): ${AppLogger.redactUri(uri)}',
+        '[api] $logLabel timed out (${sw.elapsedMilliseconds}ms): ${AppLogger.redactUri(uri)}',
       );
       throw SubsonicException(
         code: 0,
-        message: '$label timed out',
+        message: _l10n.coreCErrLabeledTimedOut(localizedLabel),
         isNetworkError: true,
       );
     } on SocketException catch (e) {
       sw.stop();
       logger?.error(
-        '[api] $label network error (${AppLogger.redactUri(uri)}): ${e.message}',
+        '[api] $logLabel network error (${AppLogger.redactUri(uri)}): ${e.message}',
       );
       throw SubsonicException(
         code: 0,
-        message: '$label network error: ${e.message}',
+        message: _l10n.coreCErrLabeledNetworkError(localizedLabel, e.message),
         isNetworkError: true,
       );
     } on http.ClientException catch (e) {
       sw.stop();
       logger?.error(
-        '[api] $label client error (${AppLogger.redactUri(uri)}): ${e.message}',
+        '[api] $logLabel client error (${AppLogger.redactUri(uri)}): ${e.message}',
       );
       throw SubsonicException(
         code: 0,
-        message: '$label error: ${e.message}',
+        message: _l10n.coreCErrLabeledError(localizedLabel, e.message),
         isNetworkError: true,
       );
     }
@@ -2550,25 +2618,34 @@ class SubsonicClient {
     }
     if (resp.statusCode >= 500) {
       logger?.error(
-        '[api] $label failed (HTTP ${resp.statusCode}): ${AppLogger.redactUri(uri)}',
+        '[api] $logLabel failed (HTTP ${resp.statusCode}): ${AppLogger.redactUri(uri)}',
       );
       throw SubsonicException(
         code: resp.statusCode,
-        message: '$label failed (HTTP ${resp.statusCode})',
+        message: _l10n.coreCErrLabeledFailedHttp(
+          localizedLabel,
+          resp.statusCode,
+        ),
         isNetworkError: true,
       );
     }
     if (resp.statusCode == 401 || resp.statusCode == 403) {
       logger?.error(
-        '[api] $label auth failure (HTTP ${resp.statusCode}): ${AppLogger.redactUri(uri)}',
+        '[api] $logLabel auth failure (HTTP ${resp.statusCode}): ${AppLogger.redactUri(uri)}',
       );
       throw SubsonicException(
         code: resp.statusCode == 401 ? 40 : 50,
-        message: '$label authentication failed (HTTP ${resp.statusCode})',
+        message: _l10n.coreCErrLabeledAuthFailed(
+          localizedLabel,
+          resp.statusCode,
+        ),
       );
     }
     if (resp.statusCode >= 400) {
-      var errMsg = '$label failed (HTTP ${resp.statusCode})';
+      var errMsg = _l10n.coreCErrLabeledFailedHttp(
+        localizedLabel,
+        resp.statusCode,
+      );
       try {
         final decoded = jsonDecode(utf8.decode(resp.bodyBytes));
         if (decoded is Map<String, dynamic>) {
@@ -2579,7 +2656,7 @@ class SubsonicClient {
         }
       } catch (_) {}
       logger?.error(
-        '[api] $label failed (HTTP ${resp.statusCode}): ${AppLogger.redactUri(uri)}',
+        '[api] $logLabel failed (HTTP ${resp.statusCode}): ${AppLogger.redactUri(uri)}',
       );
       throw SubsonicException(
         code: resp.statusCode,
@@ -2599,7 +2676,7 @@ class SubsonicClient {
     Object? jsonBody,
     bool rawApiPath = false,
   }) async {
-    final baseUri = _parseBaseUri(server.effectiveBaseUrl);
+    final baseUri = _parseBaseUri(server.effectiveBaseUrl, l10n: _l10n);
     final cleanEndpoint = endpoint.startsWith('/') ? endpoint.substring(1) : endpoint;
     final pathPrefix = rawApiPath ? '' : '/rest';
     final uri = baseUri.replace(
@@ -2640,9 +2717,9 @@ class SubsonicClient {
       logger?.warn(
         '[api] $method ${AppLogger.redactUri(uri)} timed out after ${sw.elapsedMilliseconds}ms',
       );
-      throw const SubsonicException(
+      throw SubsonicException(
         code: 0,
-        message: 'Request timed out',
+        message: _l10n.coreCErrRequestTimedOut,
         isNetworkError: true,
       );
     } on SocketException catch (e) {
@@ -2652,7 +2729,7 @@ class SubsonicClient {
       );
       throw SubsonicException(
         code: 0,
-        message: 'Server unreachable: ${e.message}',
+        message: _l10n.coreCErrServerUnreachable(e.message),
         isNetworkError: true,
       );
     } on http.ClientException catch (e) {
@@ -2662,7 +2739,7 @@ class SubsonicClient {
       );
       throw SubsonicException(
         code: 0,
-        message: 'Network error: ${e.message}',
+        message: _l10n.coreCErrNetworkError(e.message),
         isNetworkError: true,
       );
     }
@@ -2676,7 +2753,7 @@ class SubsonicClient {
     if (resp.statusCode == 401 || resp.statusCode == 403) {
       throw SubsonicException(
         code: resp.statusCode == 401 ? 40 : 50,
-        message: 'HTTP ${resp.statusCode} authentication failed',
+        message: _l10n.coreCErrHttpAuthFailed(resp.statusCode),
       );
     }
 
@@ -2694,13 +2771,13 @@ class SubsonicClient {
         if (resp.statusCode >= 400) {
           throw SubsonicException(
             code: resp.statusCode,
-            message: 'HTTP ${resp.statusCode} from server',
+            message: _l10n.coreCErrHttpFromServer(resp.statusCode),
             isNetworkError: resp.statusCode >= 500,
           );
         }
         throw SubsonicException(
           code: 0,
-          message: 'Invalid server response: ${e.message}',
+          message: _l10n.coreCErrInvalidServerResponse(e.message),
         );
       }
     }
@@ -2711,7 +2788,7 @@ class SubsonicClient {
         final errObj = envelope['error'] as Map<String, dynamic>?;
         final code = (errObj?['code'] as num?)?.toInt() ?? resp.statusCode;
         final msg =
-            errObj?['message']?.toString() ?? 'Unknown OpenSubsonic error';
+            errObj?['message']?.toString() ?? _l10n.coreCErrUnknownOpenSubsonic;
         throw SubsonicException(code: code, message: msg);
       }
       onApiSuccess?.call();
@@ -2722,7 +2799,7 @@ class SubsonicClient {
       final errMsg =
           decoded['error']?.toString() ??
           decoded['message']?.toString() ??
-          'HTTP ${resp.statusCode} from server';
+          _l10n.coreCErrHttpFromServer(resp.statusCode);
       throw SubsonicException(
         code: resp.statusCode,
         message: errMsg,
@@ -3391,7 +3468,7 @@ class SubsonicClient {
     final env = await call('getSong', params: {'id': id});
     final box = env['song'] as Map<String, dynamic>?;
     if (box == null) {
-      throw const SubsonicException(code: 70, message: 'Song not found');
+      throw SubsonicException(code: 70, message: _l10n.coreCErrSongNotFound);
     }
     return Track.fromJson(box);
   }
@@ -3583,7 +3660,7 @@ class SubsonicClient {
 
   /// Builds the authenticated SSE stream URI for `/rest/onzoku/sessions/events`.
   Uri buildSharedSessionEventsUri(String sessionId, {String? deviceId}) {
-    final baseUri = _parseBaseUri(server.effectiveBaseUrl);
+    final baseUri = _parseBaseUri(server.effectiveBaseUrl, l10n: _l10n);
     return baseUri.replace(
       path: '${baseUri.path}/rest/onzoku/sessions/events',
       queryParameters: buildAuthParams(

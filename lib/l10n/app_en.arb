@@ -7891,5 +7891,376 @@
         "type": "String"
       }
     }
+  },
+  "coreAShortcutSeekBack5s": "Seek -5s",
+  "coreAShortcutSeekForward5s": "Seek +5s",
+  "coreAShortcutSeekBack10s": "Seek -10s",
+  "coreAShortcutSeekForward10s": "Seek +10s",
+  "coreAShortcutVolumeUp": "Volume +5%",
+  "coreAShortcutVolumeDown": "Volume -5%",
+  "coreAShortcutToggleQueuePanel": "Toggle queue panel",
+  "coreAShortcutToggleExpandedPlayer": "Toggle expanded / fullscreen player",
+  "coreAShortcutCommandCenter": "Command Center / Search",
+  "coreAShortcutStepBackPlayerView": "Step back player view",
+  "coreAUpdateDownloadAndRestart": "Download & Restart",
+  "coreAUpdateDownloadAndInstall": "Download & Install",
+  "coreAUpdateDownloadAndOpenDmg": "Download & Open DMG",
+  "coreAUpdateViewRelease": "View Release",
+  "coreAUpdateReload": "Reload",
+  "coreATrayNotPlaying": "Not Playing",
+  "coreATrayAddToFavorites": "Add to Favorites",
+  "coreATrayRemoveFromFavorites": "Remove from Favorites",
+  "coreATrayShowKikite": "Show Kikite",
+  "coreATrayHideKikite": "Hide Kikite",
+  "coreATrayQuit": "Quit",
+  "coreATrayTooltipDefault": "Kikite Music Player",
+  "coreBSessionLinuxDesktop": "Linux Desktop",
+  "coreBSessionWeb": "Web",
+  "coreBSessionErrUnsupportedOrOffline": "Server does not support sessions or is offline.",
+  "coreBSessionErrCodeRequired": "Enter a 6-character session code.",
+  "coreBSessionErrDeviceOffline": "Device is offline.",
+  "coreBSessionErrInvalidServerUrl": "Enter a valid server URL.",
+  "coreBSessionErrInvalidGuestToken": "Server did not return a valid guest session token.",
+  "coreBSessionErrNotFound": "Session not found.",
+  "coreBSessionErrNoControlPermission": "You do not have permission to control this session.",
+  "coreBSessionErrPrivateOrUnavailable": "This session is private or cannot be joined.",
+  "coreBEqPresetFlat": "Flat",
+  "coreBEqPresetBassBoost": "Bass Boost",
+  "coreBEqPresetVocal": "Vocal",
+  "coreBEqPresetElectronic": "Electronic",
+  "coreBEqPresetRock": "Rock",
+  "coreBEqPresetAcoustic": "Acoustic",
+  "coreBEqPresetLateNight": "Late Night",
+  "coreBSmartRuleAllTracks": "All tracks",
+  "coreBSmartRuleAnd": "AND",
+  "coreBSmartRuleOr": "OR",
+  "coreBSmartFieldPlays": "plays",
+  "coreBSmartFieldNeverPlayed": "never played",
+  "coreBSmartFieldAddedWithinDays": "added within (days)",
+  "coreBSmartFieldPlayedWithinDays": "played within (days)",
+  "coreBSmartFieldSampleRate": "sample rate",
+  "coreBSmartFieldBitDepth": "bit depth",
+  "coreBSmartFieldHasLyrics": "has lyrics",
+  "coreBSmartFieldExplicit": "explicit",
+  "coreBSmartFieldInPlaylist": "in playlist",
+  "coreBSmartFieldNotInPlaylist": "not in playlist",
+  "coreBSmartFieldLibrary": "library",
+  "coreBSmartOpNotContains": "not contains",
+  "coreBMbOAuthReceivedTitle": "MusicBrainz login received",
+  "coreBMbOAuthFailedTitle": "MusicBrainz login could not be completed",
+  "coreBMbOAuthReceivedDetail": "You can close this browser tab and return to Kikite.",
+  "coreBMbOAuthFailedDetail": "Please return to Kikite and try signing in again.",
+  "coreBMbOAuthMissingStateOrCode": "Missing OAuth state or authorization code.",
+  "coreBMbOAuthErrConfigureClientId": "Configure a MetaBrainz OAuth Client ID first.",
+  "coreBMbOAuthErrNoClientId": "No MetaBrainz OAuth Client ID is configured. Register an Installed application on metabrainz.org and enter its Client ID.",
+  "coreBMbOAuthErrLoopbackListener": "Could not start a local loopback listener to receive the MusicBrainz login redirect.",
+  "coreBMbOAuthErrOpenBrowser": "Could not open the MusicBrainz login page in your browser.",
+  "coreBMbOAuthErrStateMismatch": "MusicBrainz login state verification failed. Please try again.",
+  "coreBMbOAuthErrRejected": "MusicBrainz login rejected: {reason}",
+  "@coreBMbOAuthErrRejected": {
+    "placeholders": {
+      "reason": {
+        "type": "String"
+      }
+    }
+  },
+  "coreBMbOAuthErrNoCode": "MusicBrainz did not return an authorization code.",
+  "coreBMbOAuthErrTimedOut": "MusicBrainz login timed out waiting for browser approval.",
+  "coreBMbOAuthErrCancelled": "MusicBrainz login was cancelled.",
+  "coreBMbOAuthErrTokenExchangeFailed": "Token exchange failed",
+  "coreBMbOAuthErrUnexpectedTokenResp": "Unexpected response from MetaBrainz token endpoint.",
+  "coreBMbOAuthErrMissingTokens": "MetaBrainz token response was missing access or refresh token.",
+  "coreBMbOAuthErrMissingAccessToken": "Missing MusicBrainz access token.",
+  "coreBMbOAuthErrFetchProfileFailed": "Failed to fetch MusicBrainz account profile",
+  "coreBMbOAuthErrUnexpectedUserinfoResp": "Unexpected response from MetaBrainz userinfo endpoint.",
+  "coreBMbOAuthErrMissingUsername": "MetaBrainz userinfo response did not include a username.",
+  "coreBMbOAuthErrRevokeFailed": "Could not revoke MusicBrainz token",
+  "coreBMbOAuthErrHttpStatus": "{message} (HTTP {statusCode})",
+  "@coreBMbOAuthErrHttpStatus": {
+    "placeholders": {
+      "message": {
+        "type": "String"
+      },
+      "statusCode": {
+        "type": "int"
+      }
+    }
+  },
+  "coreCAutoForYou": "For You",
+  "coreCAutoQuickPicks": "Quick Picks",
+  "coreCAutoStarredTracks": "Starred Tracks",
+  "coreCAutoYourFavoriteSongs": "Your favorite songs",
+  "coreCAutoShuffleAll": "Shuffle All",
+  "coreCAutoShuffleDownloads": "Shuffle Downloads",
+  "coreCAutoDownloadedAlbums": "Downloaded Albums",
+  "coreCUnknownAlbum": "Unknown Album",
+  "coreCCarPlayNoOfflineTracksYet": "No offline tracks yet",
+  "coreCCarPlayDownloadedTracksCount": "{count, plural, =1{1 downloaded track} other{{count} downloaded tracks}}",
+  "@coreCCarPlayDownloadedTracksCount": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "coreCCarPlayTracksAvailableOffline": "{count, plural, =1{1 track available offline} other{{count} tracks available offline}}",
+  "@coreCCarPlayTracksAvailableOffline": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "coreCCarPlayDailyOnzokuPicks": "Daily Onzoku picks",
+  "coreCCarPlayInstantPersonalMix": "Instant personal mix",
+  "coreCCarPlayInstantLibraryRadio": "Instant library radio",
+  "coreCCarPlayTracksReadyOffline": "{count, plural, =1{1 track ready offline} other{{count} tracks ready offline}}",
+  "@coreCCarPlayTracksReadyOffline": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "coreCCarPlayQuickActions": "Quick Actions",
+  "coreCCarPlayForYouEmptySubtitle": "Connect to your server or download music for offline listening.",
+  "coreCCarPlayNoAlbums": "No Albums",
+  "coreCCarPlayNoAlbumsSubtitle": "Your albums will appear here.",
+  "coreCCarPlayNoArtists": "No Artists",
+  "coreCCarPlayNoArtistsSubtitle": "Your artists will appear here.",
+  "coreCCarPlayNoPlaylists": "No Playlists",
+  "coreCCarPlayNoPlaylistsSubtitle": "Your playlists will appear here.",
+  "coreCCarPlayArtistNoAlbumsSubtitle": "No albums found for this artist.",
+  "coreCCarPlayNoTracks": "No Tracks",
+  "coreCCarPlayNoTracksSubtitle": "No tracks available to play.",
+  "coreCAutoShuffleDownloadsSubtitle": "Play downloaded music in random order",
+  "coreCAutoQuickPicksSubtitle": "Daily mixes & recommendations",
+  "coreCAutoShuffleAllSubtitle": "Play random songs from your library",
+  "coreCAutoAvailableOffline": "Available offline",
+  "coreCAutoShuffleAlbum": "Shuffle Album",
+  "coreCAutoShufflePlaylist": "Shuffle Playlist",
+  "coreCMobileUnfavorite": "Unfavorite",
+  "coreCMobileStartMix": "Start Mix",
+  "coreCMobileNotificationChannelName": "Kikite Playback",
+  "coreCMobileNotificationChannelDesc": "Media playback controls and lock screen controls",
+  "coreCErrServerUrlEmpty": "Server URL is empty",
+  "coreCErrInvalidServerUrl": "Invalid server URL: {url}",
+  "@coreCErrInvalidServerUrl": {
+    "placeholders": {
+      "url": {
+        "type": "String"
+      }
+    }
+  },
+  "coreCErrShareNotFound": "Share not found",
+  "coreCErrRequestTimedOut": "Request timed out",
+  "coreCErrRequestTimedOutAfter30s": "Request timed out after 30s",
+  "coreCErrServerUnreachable": "Server unreachable: {error}",
+  "@coreCErrServerUnreachable": {
+    "placeholders": {
+      "error": {
+        "type": "String"
+      }
+    }
+  },
+  "coreCErrNetworkError": "Network error: {error}",
+  "@coreCErrNetworkError": {
+    "placeholders": {
+      "error": {
+        "type": "String"
+      }
+    }
+  },
+  "coreCErrHttpFromServer": "HTTP {statusCode} from server",
+  "@coreCErrHttpFromServer": {
+    "placeholders": {
+      "statusCode": {
+        "type": "int"
+      }
+    }
+  },
+  "coreCErrHttpAuthFailed": "HTTP {statusCode} authentication failed",
+  "@coreCErrHttpAuthFailed": {
+    "placeholders": {
+      "statusCode": {
+        "type": "int"
+      }
+    }
+  },
+  "coreCErrInvalidServerResponse": "Invalid server response: {error}",
+  "@coreCErrInvalidServerResponse": {
+    "placeholders": {
+      "error": {
+        "type": "String"
+      }
+    }
+  },
+  "coreCErrMissingSubsonicEnvelope": "Missing subsonic-response envelope",
+  "coreCErrUnknownOpenSubsonic": "Unknown OpenSubsonic error",
+  "coreCErrAlbumNotFound": "Album not found",
+  "coreCErrArtistNotFound": "Artist not found",
+  "coreCErrPlaylistNotFound": "Playlist not found",
+  "coreCErrSongNotFound": "Song not found",
+  "coreCErrShareCreationEmpty": "Share creation returned empty response",
+  "coreCErrUploadTimedOut": "Upload timed out",
+  "coreCErrUploadNetworkError": "Upload network error: {error}",
+  "@coreCErrUploadNetworkError": {
+    "placeholders": {
+      "error": {
+        "type": "String"
+      }
+    }
+  },
+  "coreCErrUploadError": "Upload error: {error}",
+  "@coreCErrUploadError": {
+    "placeholders": {
+      "error": {
+        "type": "String"
+      }
+    }
+  },
+  "coreCErrServerNoUpload": "Server does not support upload.view",
+  "coreCErrUploadAuthFailed": "Upload authentication failed (HTTP {statusCode})",
+  "@coreCErrUploadAuthFailed": {
+    "placeholders": {
+      "statusCode": {
+        "type": "int"
+      }
+    }
+  },
+  "coreCErrUploadTooLarge": "Upload rejected: file too large (HTTP 413)",
+  "coreCErrUploadFailedHttpFromServer": "Upload failed: HTTP {statusCode} from server",
+  "@coreCErrUploadFailedHttpFromServer": {
+    "placeholders": {
+      "statusCode": {
+        "type": "int"
+      }
+    }
+  },
+  "coreCErrUploadFailedHttp": "Upload failed (HTTP {statusCode})",
+  "@coreCErrUploadFailedHttp": {
+    "placeholders": {
+      "statusCode": {
+        "type": "int"
+      }
+    }
+  },
+  "coreCErrInvalidUploadResponse": "Invalid upload response: {error}",
+  "@coreCErrInvalidUploadResponse": {
+    "placeholders": {
+      "error": {
+        "type": "String"
+      }
+    }
+  },
+  "coreCErrUploadFailed": "Upload failed",
+  "coreCErrUploadBatchFinalizeTimedOut": "Upload batch finalize timed out",
+  "coreCErrUploadBatchFinalizeNetworkError": "Upload batch finalize network error: {error}",
+  "@coreCErrUploadBatchFinalizeNetworkError": {
+    "placeholders": {
+      "error": {
+        "type": "String"
+      }
+    }
+  },
+  "coreCErrUploadBatchFinalizeError": "Upload batch finalize error: {error}",
+  "@coreCErrUploadBatchFinalizeError": {
+    "placeholders": {
+      "error": {
+        "type": "String"
+      }
+    }
+  },
+  "coreCErrUploadBatchFinalizeFailedHttp": "Upload batch finalize failed (HTTP {statusCode})",
+  "@coreCErrUploadBatchFinalizeFailedHttp": {
+    "placeholders": {
+      "statusCode": {
+        "type": "int"
+      }
+    }
+  },
+  "coreCErrInvalidUploadBatchFinalizeResponse": "Invalid upload batch finalize response: {error}",
+  "@coreCErrInvalidUploadBatchFinalizeResponse": {
+    "placeholders": {
+      "error": {
+        "type": "String"
+      }
+    }
+  },
+  "coreCErrUploadBatchFinalizeFailed": "Upload batch finalize failed",
+  "coreCErrNoKeyReturned": "No key returned",
+  "coreCLabelLogDownload": "Log download",
+  "coreCLabelPlaylistExport": "Playlist export",
+  "coreCErrLabeledTimedOut": "{label} timed out",
+  "@coreCErrLabeledTimedOut": {
+    "placeholders": {
+      "label": {
+        "type": "String"
+      }
+    }
+  },
+  "coreCErrLabeledNetworkError": "{label} network error: {error}",
+  "@coreCErrLabeledNetworkError": {
+    "placeholders": {
+      "label": {
+        "type": "String"
+      },
+      "error": {
+        "type": "String"
+      }
+    }
+  },
+  "coreCErrLabeledError": "{label} error: {error}",
+  "@coreCErrLabeledError": {
+    "placeholders": {
+      "label": {
+        "type": "String"
+      },
+      "error": {
+        "type": "String"
+      }
+    }
+  },
+  "coreCErrLabeledFailedHttp": "{label} failed (HTTP {statusCode})",
+  "@coreCErrLabeledFailedHttp": {
+    "placeholders": {
+      "label": {
+        "type": "String"
+      },
+      "statusCode": {
+        "type": "int"
+      }
+    }
+  },
+  "coreCErrLabeledAuthFailed": "{label} authentication failed (HTTP {statusCode})",
+  "@coreCErrLabeledAuthFailed": {
+    "placeholders": {
+      "label": {
+        "type": "String"
+      },
+      "statusCode": {
+        "type": "int"
+      }
+    }
+  },
+  "coreCErrLocalEndpointUnsupported": "Endpoint \"{endpoint}\" is not supported in Local Folders mode",
+  "@coreCErrLocalEndpointUnsupported": {
+    "placeholders": {
+      "endpoint": {
+        "type": "String"
+      }
+    }
+  },
+  "coreCLocalUntitledPlaylist": "Untitled Playlist",
+  "coreCErrLocalReadPlaylistFile": "Unable to read playlist file \"{path}\": {error}",
+  "@coreCErrLocalReadPlaylistFile": {
+    "placeholders": {
+      "path": {
+        "type": "String"
+      },
+      "error": {
+        "type": "String"
+      }
+    }
   }
 }

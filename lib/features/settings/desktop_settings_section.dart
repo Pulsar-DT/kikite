@@ -120,7 +120,9 @@ class _KeyboardShortcutsEditorDialogState
     final l10n = context.l10n;
     setState(() {
       _recordingAction = action;
-      _statusMessage = l10n.setBShortcutPressKeyCombo(action.label);
+      _statusMessage = l10n.setBShortcutPressKeyCombo(
+        action.localizedLabel(l10n),
+      );
     });
     _captureFocusNode.requestFocus();
   }
@@ -179,11 +181,14 @@ class _KeyboardShortcutsEditorDialogState
       _recordingAction = null;
       _statusMessage = conflict != null
           ? l10n.setBShortcutBoundConflict(
-              target.label,
+              target.localizedLabel(l10n),
               combo.displayLabel,
-              conflict.label,
+              conflict.localizedLabel(l10n),
             )
-          : l10n.setBShortcutBound(target.label, combo.displayLabel);
+          : l10n.setBShortcutBound(
+              target.localizedLabel(l10n),
+              combo.displayLabel,
+            );
     });
     return KeyEventResult.handled;
   }
@@ -253,7 +258,7 @@ class _KeyboardShortcutsEditorDialogState
                             unawaited(notifier.resetShortcutBinding(action));
                             setState(() {
                               _statusMessage = l10n.setBShortcutResetOne(
-                                action.label,
+                                action.localizedLabel(l10n),
                               );
                             });
                           },
@@ -308,7 +313,7 @@ class _ShortcutEditorRow extends StatelessWidget {
         children: [
           Expanded(
             child: Text(
-              action.label,
+              action.localizedLabel(context.l10n),
               style: TextStyle(color: c.text, fontSize: 13),
             ),
           ),
@@ -647,7 +652,7 @@ class DesktopUpdaterTile extends ConsumerWidget {
                           );
                         }
                       },
-                      child: Text(installMethod.updateActionLabel),
+                      child: Text(installMethod.localizedUpdateActionLabel(l10n)),
                     ),
                   OutlinedButton(
                     onPressed: res.status == DesktopUpdateStatus.checking

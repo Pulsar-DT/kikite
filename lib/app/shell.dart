@@ -607,7 +607,7 @@ class _AppShellState extends ConsumerState<AppShell> {
               version: availableUpdate.version,
               actionLabel: updateDownloading
                   ? '${l10n.commonDownloading}…'
-                  : installMethod.updateActionLabel,
+                  : installMethod.localizedUpdateActionLabel(l10n),
               onDownload: updateDownloading
                   ? null
                   : () => unawaited(() async {

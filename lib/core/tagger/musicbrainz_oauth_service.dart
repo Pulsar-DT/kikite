@@ -1,11 +1,13 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:math';
+import 'dart:ui' show Locale;
 
 import 'package:crypto/crypto.dart';
 import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
 
+import '../../l10n/l10n.dart';
 import '../persistence/secure_credential_store.dart';
 import 'musicbrainz_tagger_listener.dart';
 
@@ -177,16 +179,25 @@ class MusicBrainzOAuthService {
     Future<MusicBrainzOAuthCallbackReceiver?> Function()?
     ephemeralReceiverFactory,
     DateTime Function()? now,
+    AppLocalizations? l10n,
+    AppLocalizations Function()? l10nProvider,
   }) : _credentialStore = credentialStore, // ignore: prefer_initializing_formals
        _httpClient = httpClient ?? http.Client(),
        _ownsHttpClient = httpClient == null,
        _ephemeralReceiverFactory =
            ephemeralReceiverFactory ?? startEphemeralMusicBrainzOAuthReceiver,
        _now = now ?? DateTime.now,
+       // ignore: prefer_initializing_formals
+       _l10n = l10n,
+       // ignore: prefer_initializing_formals
+       _l10nProvider = l10nProvider,
        _state = MusicBrainzOAuthState(
          defaultClientId: defaultClientId,
          defaultClientSecret: defaultClientSecret,
        );
+
+  static AppLocalizations _defaultL10n() =>
+      lookupAppLocalizations(const Locale('en'));
 
   final SecureCredentialStore _credentialStore;
   final http.Client _httpClient;
@@ -199,6 +210,25 @@ class MusicBrainzOAuthService {
   final Future<MusicBrainzOAuthCallbackReceiver?> Function()
   _ephemeralReceiverFactory;
   final DateTime Function() _now;
+  final AppLocalizations? _l10n;
+  final AppLocalizations Function()? _l10nProvider;
+  String? _localeCode;
+
+  /// Updates the active locale code used for user-facing OAuth errors when no
+  /// explicit `l10n` or `l10nProvider` is supplied.
+  void setLocaleCode(String? localeCode) {
+    _localeCode = localeCode;
+  }
+
+  AppLocalizations _resolveL10n([AppLocalizations? override]) {
+    if (override != null) return override;
+    final provider = _l10nProvider;
+    if (provider != null) return provider();
+    if (_l10n != null) return _l10n;
+    final parsed = parseAppLocaleCode(_localeCode);
+    if (parsed != null) return lookupAppLocalizations(parsed);
+    return _defaultL10n();
+  }
 
   final StreamController<MusicBrainzOAuthState> _stateController =
       StreamController<MusicBrainzOAuthState>.broadcast();
@@ -306,12 +336,12 @@ class MusicBrainzOAuthService {
   createAuthorizationRequest({
     required String redirectUri,
     String? scopesOverride,
+    AppLocalizations? l10n,
   }) {
+    final loc = _resolveL10n(l10n);
     final clientId = _state.effectiveClientId;
     if (clientId.isEmpty) {
-      throw const MusicBrainzOAuthException(
-        'Configure a MetaBrainz OAuth Client ID first.',
-      );
+      throw MusicBrainzOAuthException(loc.coreBMbOAuthErrConfigureClientId);
     }
     final codeVerifier = createPkceCodeVerifier();
     final stateToken = createOAuthState();
@@ -345,18 +375,19 @@ class MusicBrainzOAuthService {
     required Future<bool> Function(Uri uri) launchUri,
     MusicBrainzTaggerListener? activeListener,
     Duration timeout = const Duration(minutes: 3),
+    AppLocalizations? l10n,
   }) async {
+    final loc = _resolveL10n(l10n);
     if (!_state.loaded) {
       await load();
     }
     if (!_state.hasClientId) {
-      const msg =
-          'No MetaBrainz OAuth Client ID is configured. Register an Installed application on metabrainz.org and enter its Client ID.';
+      final msg = loc.coreBMbOAuthErrNoClientId;
       _emit(_state.copyWith(lastError: msg));
-      throw const MusicBrainzOAuthException(msg);
+      throw MusicBrainzOAuthException(msg);
     }
 
-    await cancelPendingLogin();
+    await cancelPendingLogin(l10n: loc);
     _emit(_state.copyWith(isLoggingIn: true, clearError: true));
 
     try {
@@ -373,16 +404,17 @@ class MusicBrainzOAuthService {
       } else {
         final receiver = await _ephemeralReceiverFactory();
         if (receiver == null) {
-          throw const MusicBrainzOAuthException(
-            'Could not start a local loopback listener to receive the MusicBrainz login redirect.',
-          );
+          throw MusicBrainzOAuthException(loc.coreBMbOAuthErrLoopbackListener);
         }
         _activeEphemeralReceiver = receiver;
         redirectUri = receiver.redirectUri.toString();
         redirectFuture = receiver.waitForRedirect(timeout: timeout);
       }
 
-      final authReq = createAuthorizationRequest(redirectUri: redirectUri);
+      final authReq = createAuthorizationRequest(
+        redirectUri: redirectUri,
+        l10n: loc,
+      );
       final pending = _PendingAuthorization(
         state: authReq.state,
         codeVerifier: authReq.codeVerifier,
@@ -402,31 +434,25 @@ class MusicBrainzOAuthService {
 
       final opened = await launchUri(authReq.authorizationUri);
       if (!opened) {
-        throw const MusicBrainzOAuthException(
-          'Could not open the MusicBrainz login page in your browser.',
-        );
+        throw MusicBrainzOAuthException(loc.coreBMbOAuthErrOpenBrowser);
       }
 
       final redirect = await redirectFuture;
       if (redirect.state != pending.state) {
-        throw const MusicBrainzOAuthException(
-          'MusicBrainz login state verification failed. Please try again.',
-        );
+        throw MusicBrainzOAuthException(loc.coreBMbOAuthErrStateMismatch);
       }
       if (redirect.hasError) {
         final desc = redirect.errorDescription.isNotEmpty
             ? redirect.errorDescription
             : redirect.error;
-        throw MusicBrainzOAuthException('MusicBrainz login rejected: $desc');
+        throw MusicBrainzOAuthException(loc.coreBMbOAuthErrRejected(desc));
       }
       if (!redirect.hasCode) {
-        throw const MusicBrainzOAuthException(
-          'MusicBrainz did not return an authorization code.',
-        );
+        throw MusicBrainzOAuthException(loc.coreBMbOAuthErrNoCode);
       }
 
-      await _exchangeAuthorizationCode(redirect.code, pending);
-      final username = await _fetchUsername();
+      await _exchangeAuthorizationCode(redirect.code, pending, loc);
+      final username = await _fetchUsername(loc);
       _emit(
         _state.copyWith(
           loaded: true,
@@ -440,9 +466,9 @@ class MusicBrainzOAuthService {
       await _persist();
       return _state;
     } on TimeoutException {
-      const msg = 'MusicBrainz login timed out waiting for browser approval.';
+      final msg = loc.coreBMbOAuthErrTimedOut;
       _emit(_state.copyWith(isLoggingIn: false, lastError: msg));
-      throw const MusicBrainzOAuthException(msg);
+      throw MusicBrainzOAuthException(msg);
     } on MusicBrainzOAuthException catch (e) {
       _emit(_state.copyWith(isLoggingIn: false, lastError: e.message));
       rethrow;
@@ -470,12 +496,13 @@ class MusicBrainzOAuthService {
   }
 
   /// Cancels any in-progress browser login attempt cleanly.
-  Future<void> cancelPendingLogin() async {
+  Future<void> cancelPendingLogin({AppLocalizations? l10n}) async {
+    final loc = _resolveL10n(l10n);
     final completer = _activeRedirectCompleter;
     _activeRedirectCompleter = null;
     if (completer != null && !completer.isCompleted) {
       completer.completeError(
-        const MusicBrainzOAuthException('MusicBrainz login was cancelled.'),
+        MusicBrainzOAuthException(loc.coreBMbOAuthErrCancelled),
       );
     }
     await _cleanupPendingLoginResources();
@@ -496,6 +523,7 @@ class MusicBrainzOAuthService {
   Future<void> _exchangeAuthorizationCode(
     String code,
     _PendingAuthorization pending,
+    AppLocalizations loc,
   ) async {
     final resp = await _httpClient.post(
       _endpointUri('/oauth2/token'),
@@ -514,23 +542,19 @@ class MusicBrainzOAuthService {
 
     if (resp.statusCode < 200 || resp.statusCode >= 300) {
       throw MusicBrainzOAuthException(
-        _extractOAuthError(resp, 'Token exchange failed'),
+        _extractOAuthError(resp, loc.coreBMbOAuthErrTokenExchangeFailed, loc),
       );
     }
 
     final decoded = jsonDecode(resp.body);
     if (decoded is! Map<String, dynamic>) {
-      throw const MusicBrainzOAuthException(
-        'Unexpected response from MetaBrainz token endpoint.',
-      );
+      throw MusicBrainzOAuthException(loc.coreBMbOAuthErrUnexpectedTokenResp);
     }
     final accessToken = (decoded['access_token'] as String? ?? '').trim();
     final refreshToken = (decoded['refresh_token'] as String? ?? '').trim();
     final expiresIn = (decoded['expires_in'] as num?)?.toInt() ?? 3600;
     if (accessToken.isEmpty || refreshToken.isEmpty) {
-      throw const MusicBrainzOAuthException(
-        'MetaBrainz token response was missing access or refresh token.',
-      );
+      throw MusicBrainzOAuthException(loc.coreBMbOAuthErrMissingTokens);
     }
     _accessToken = accessToken;
     _refreshToken = refreshToken;
@@ -539,9 +563,9 @@ class MusicBrainzOAuthService {
         .millisecondsSinceEpoch;
   }
 
-  Future<String> _fetchUsername() async {
+  Future<String> _fetchUsername(AppLocalizations loc) async {
     if (_accessToken.isEmpty) {
-      throw const MusicBrainzOAuthException('Missing MusicBrainz access token.');
+      throw MusicBrainzOAuthException(loc.coreBMbOAuthErrMissingAccessToken);
     }
     final resp = await _httpClient.get(
       _endpointUri('/oauth2/userinfo'),
@@ -553,13 +577,13 @@ class MusicBrainzOAuthService {
     );
     if (resp.statusCode < 200 || resp.statusCode >= 300) {
       throw MusicBrainzOAuthException(
-        _extractOAuthError(resp, 'Failed to fetch MusicBrainz account profile'),
+        _extractOAuthError(resp, loc.coreBMbOAuthErrFetchProfileFailed, loc),
       );
     }
     final decoded = jsonDecode(resp.body);
     if (decoded is! Map<String, dynamic>) {
-      throw const MusicBrainzOAuthException(
-        'Unexpected response from MetaBrainz userinfo endpoint.',
+      throw MusicBrainzOAuthException(
+        loc.coreBMbOAuthErrUnexpectedUserinfoResp,
       );
     }
     // Match Picard (`picard/oauth.py`): `data.get('username', data['sub'])`.
@@ -567,9 +591,7 @@ class MusicBrainzOAuthService {
         ? (decoded['username'] as String).trim()
         : (decoded['sub'] as String? ?? '').trim();
     if (username.isEmpty) {
-      throw const MusicBrainzOAuthException(
-        'MetaBrainz userinfo response did not include a username.',
-      );
+      throw MusicBrainzOAuthException(loc.coreBMbOAuthErrMissingUsername);
     }
     return username;
   }
@@ -641,7 +663,11 @@ class MusicBrainzOAuthService {
 
   /// Logs out by revoking the refresh token grant on MetaBrainz (matching
   /// Picard's `revoke_tokens`) and clearing local tokens.
-  Future<void> logout({bool forceLocalOnError = false}) async {
+  Future<void> logout({
+    bool forceLocalOnError = false,
+    AppLocalizations? l10n,
+  }) async {
+    final loc = _resolveL10n(l10n);
     _emit(_state.copyWith(isLoggingOut: true, clearError: true));
     try {
       if (_refreshToken.isNotEmpty && _state.hasClientId) {
@@ -656,7 +682,8 @@ class MusicBrainzOAuthService {
         if (resp.statusCode < 200 || resp.statusCode >= 300) {
           final msg = _extractOAuthError(
             resp,
-            'Could not revoke MusicBrainz token',
+            loc.coreBMbOAuthErrRevokeFailed,
+            loc,
           );
           if (!forceLocalOnError) {
             _emit(_state.copyWith(isLoggingOut: false, lastError: msg));
@@ -688,7 +715,11 @@ class MusicBrainzOAuthService {
     await _persist();
   }
 
-  String _extractOAuthError(http.Response resp, String fallback) {
+  String _extractOAuthError(
+    http.Response resp,
+    String fallback,
+    AppLocalizations loc,
+  ) {
     try {
       final decoded = jsonDecode(resp.body);
       if (decoded is Map<String, dynamic>) {
@@ -698,7 +729,7 @@ class MusicBrainzOAuthService {
         if (err.isNotEmpty) return err;
       }
     } catch (_) {}
-    return '$fallback (HTTP ${resp.statusCode})';
+    return loc.coreBMbOAuthErrHttpStatus(fallback, resp.statusCode);
   }
 
   Future<void> dispose() async {

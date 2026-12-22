@@ -1639,8 +1639,8 @@ class _LayoutTileInspectorContentState
             children: [
               for (final preset in [
                 ('', l10n.commonNone),
-                ('NOW PLAYING', l10n.navNowPlaying),
-                ('PLAYING FROM ALBUM', l10n.wsFromAlbum),
+                (l10n.wsHeaderNowPlaying, l10n.navNowPlaying),
+                (l10n.wsHeaderPlayingFromAlbum, l10n.wsFromAlbum),
               ])
                 ChoiceChip(
                   label: Text(preset.$2, style: const TextStyle(fontSize: 11)),

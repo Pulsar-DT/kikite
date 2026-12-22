@@ -1,24 +1,36 @@
 import 'dart:async';
 import 'dart:io';
 import 'dart:math';
+import 'dart:ui' show Locale;
 
+import '../../l10n/l10n.dart';
 import 'musicbrainz_seeding.dart';
 import 'musicbrainz_tagger_listener.dart';
 
 bool get isMusicBrainzTaggerListenerSupported => true;
 
-MusicBrainzTaggerListener createPlatformMusicBrainzTaggerListener() =>
-    _IoMusicBrainzTaggerListener();
+AppLocalizations _defaultMbOAuthL10n() =>
+    lookupAppLocalizations(const Locale('en'));
 
-String _buildOAuthResultHtml({required bool ok, String? errorMessage}) {
+MusicBrainzTaggerListener createPlatformMusicBrainzTaggerListener({
+  AppLocalizations? l10n,
+  AppLocalizations Function()? l10nProvider,
+}) => _IoMusicBrainzTaggerListener(l10n: l10n, l10nProvider: l10nProvider);
+
+String _buildOAuthResultHtml({
+  required bool ok,
+  String? errorMessage,
+  AppLocalizations? l10n,
+}) {
+  final loc = l10n ?? _defaultMbOAuthL10n();
   final heading = ok
-      ? 'MusicBrainz login received'
-      : 'MusicBrainz login could not be completed';
+      ? loc.coreBMbOAuthReceivedTitle
+      : loc.coreBMbOAuthFailedTitle;
   final detail = ok
-      ? 'You can close this browser tab and return to Kikite.'
+      ? loc.coreBMbOAuthReceivedDetail
       : (errorMessage != null && errorMessage.isNotEmpty
             ? errorMessage
-            : 'Please return to Kikite and try signing in again.');
+            : loc.coreBMbOAuthFailedDetail);
   final escapedHeading = heading
       .replaceAll('&', '&amp;')
       .replaceAll('<', '&lt;')
@@ -27,8 +39,9 @@ String _buildOAuthResultHtml({required bool ok, String? errorMessage}) {
       .replaceAll('&', '&amp;')
       .replaceAll('<', '&lt;')
       .replaceAll('>', '&gt;');
+  final htmlLang = loc.localeName.replaceAll('_', '-');
   return '''<!DOCTYPE html>
-<html lang="en">
+<html lang="$htmlLang">
 <head>
 <meta charset="utf-8">
 <title>$escapedHeading — Kikite</title>
@@ -56,6 +69,19 @@ class _PendingSeedForm {
 }
 
 class _IoMusicBrainzTaggerListener implements MusicBrainzTaggerListener {
+  _IoMusicBrainzTaggerListener({
+    AppLocalizations? l10n,
+    AppLocalizations Function()? l10nProvider,
+  }) : _l10n = l10n, // ignore: prefer_initializing_formals
+       // ignore: prefer_initializing_formals
+       _l10nProvider = l10nProvider;
+
+  final AppLocalizations? _l10n;
+  final AppLocalizations Function()? _l10nProvider;
+
+  AppLocalizations get _resolvedL10n =>
+      _l10nProvider?.call() ?? _l10n ?? _defaultMbOAuthL10n();
+
   final StreamController<MusicBrainzTaggerEvent> _eventsController =
       StreamController<MusicBrainzTaggerEvent>.broadcast();
   final StreamController<MusicBrainzOAuthRedirect> _oauthRedirectsController =
@@ -166,6 +192,7 @@ class _IoMusicBrainzTaggerListener implements MusicBrainzTaggerListener {
     }
 
     if (path == '/auth' || path == '/auth/') {
+      final loc = _resolvedL10n;
       final redirect = parseMusicBrainzOAuthRedirectUri(request.uri);
       if (redirect == null) {
         response.statusCode = HttpStatus.badRequest;
@@ -173,7 +200,8 @@ class _IoMusicBrainzTaggerListener implements MusicBrainzTaggerListener {
         response.write(
           _buildOAuthResultHtml(
             ok: false,
-            errorMessage: 'Missing OAuth state or authorization code.',
+            errorMessage: loc.coreBMbOAuthMissingStateOrCode,
+            l10n: loc,
           ),
         );
         unawaited(response.close());
@@ -190,6 +218,7 @@ class _IoMusicBrainzTaggerListener implements MusicBrainzTaggerListener {
           errorMessage: redirect.errorDescription.isNotEmpty
               ? redirect.errorDescription
               : redirect.error,
+          l10n: loc,
         ),
       );
       unawaited(response.close());
@@ -392,17 +421,29 @@ Future<bool> launchPlatformMusicBrainzSeedPost({
 
 class _IoEphemeralOAuthCallbackReceiver
     implements MusicBrainzOAuthCallbackReceiver {
-  _IoEphemeralOAuthCallbackReceiver(this._server)
-    : redirectUri = Uri(
-        scheme: 'http',
-        host: '127.0.0.1',
-        port: _server.port,
-        path: '/auth',
-      ) {
+  _IoEphemeralOAuthCallbackReceiver(
+    this._server, {
+    AppLocalizations? l10n,
+    AppLocalizations Function()? l10nProvider,
+  }) : _l10n = l10n, // ignore: prefer_initializing_formals
+       // ignore: prefer_initializing_formals
+       _l10nProvider = l10nProvider,
+       redirectUri = Uri(
+         scheme: 'http',
+         host: '127.0.0.1',
+         port: _server.port,
+         path: '/auth',
+       ) {
     unawaited(_serve());
   }
 
   final HttpServer _server;
+  final AppLocalizations? _l10n;
+  final AppLocalizations Function()? _l10nProvider;
+
+  AppLocalizations get _resolvedL10n =>
+      _l10nProvider?.call() ?? _l10n ?? _defaultMbOAuthL10n();
+
   @override
   final Uri redirectUri;
 
@@ -417,6 +458,7 @@ class _IoEphemeralOAuthCallbackReceiver
         response.headers.set('Cache-Control', 'no-store');
         if (request.method == 'GET' &&
             (request.uri.path == '/auth' || request.uri.path == '/auth/')) {
+          final loc = _resolvedL10n;
           final parsed = parseMusicBrainzOAuthRedirectUri(request.uri);
           if (parsed == null) {
             response.statusCode = HttpStatus.badRequest;
@@ -424,7 +466,8 @@ class _IoEphemeralOAuthCallbackReceiver
             response.write(
               _buildOAuthResultHtml(
                 ok: false,
-                errorMessage: 'Missing OAuth state or authorization code.',
+                errorMessage: loc.coreBMbOAuthMissingStateOrCode,
+                l10n: loc,
               ),
             );
             await response.close();
@@ -438,6 +481,7 @@ class _IoEphemeralOAuthCallbackReceiver
               errorMessage: parsed.errorDescription.isNotEmpty
                   ? parsed.errorDescription
                   : parsed.error,
+              l10n: loc,
             ),
           );
           await response.close();
@@ -476,7 +520,7 @@ class _IoEphemeralOAuthCallbackReceiver
     _closed = true;
     if (!_completer.isCompleted) {
       _completer.completeError(
-        StateError('MusicBrainz login was cancelled'),
+        StateError(_resolvedL10n.coreBMbOAuthErrCancelled),
       );
     }
     try {
@@ -493,11 +537,18 @@ class _IoEphemeralOAuthCallbackReceiver
 const List<int> _oauthLoopbackPorts = <int>[8000, 8001, 8002, 8003, 8004];
 
 Future<MusicBrainzOAuthCallbackReceiver?>
-startPlatformEphemeralMusicBrainzOAuthReceiver() async {
+startPlatformEphemeralMusicBrainzOAuthReceiver({
+  AppLocalizations? l10n,
+  AppLocalizations Function()? l10nProvider,
+}) async {
   for (final port in _oauthLoopbackPorts) {
     try {
       final server = await HttpServer.bind(InternetAddress.loopbackIPv4, port);
-      return _IoEphemeralOAuthCallbackReceiver(server);
+      return _IoEphemeralOAuthCallbackReceiver(
+        server,
+        l10n: l10n,
+        l10nProvider: l10nProvider,
+      );
     } on SocketException {
       // Port is already in use (e.g. Picard on 8000) — try next registered port.
     } catch (_) {
@@ -506,7 +557,11 @@ startPlatformEphemeralMusicBrainzOAuthReceiver() async {
   }
   try {
     final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
-    return _IoEphemeralOAuthCallbackReceiver(server);
+    return _IoEphemeralOAuthCallbackReceiver(
+      server,
+      l10n: l10n,
+      l10nProvider: l10nProvider,
+    );
   } catch (_) {
     return null;
   }

@@ -3,6 +3,8 @@ import 'dart:convert';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 
+import '../../l10n/l10n.dart';
+
 /// All global in-app keyboard shortcut actions supported by Kikite.
 enum ShortcutAction {
   playPause('playPause', 'Play / Pause'),
@@ -29,6 +31,30 @@ enum ShortcutAction {
 
   final String id;
   final String label;
+
+  /// Localized label shown in Settings -> Desktop -> Keyboard Shortcuts.
+  String localizedLabel(AppLocalizations l10n) => switch (this) {
+    ShortcutAction.playPause => l10n.palettePlayPause,
+    ShortcutAction.seekBackward => l10n.coreAShortcutSeekBack5s,
+    ShortcutAction.seekForward => l10n.coreAShortcutSeekForward5s,
+    ShortcutAction.seekBackwardLong => l10n.coreAShortcutSeekBack10s,
+    ShortcutAction.seekForwardLong => l10n.coreAShortcutSeekForward10s,
+    ShortcutAction.previousTrack => l10n.miscPreviousTrackLower,
+    ShortcutAction.nextTrack => l10n.miscNextTrackLower,
+    ShortcutAction.volumeUp => l10n.coreAShortcutVolumeUp,
+    ShortcutAction.volumeDown => l10n.coreAShortcutVolumeDown,
+    ShortcutAction.toggleMute => l10n.brwShortcutMuteUnmute,
+    ShortcutAction.toggleShuffle => l10n.brwShortcutToggleShuffle,
+    ShortcutAction.cycleRepeat => l10n.brwShortcutCycleRepeat,
+    ShortcutAction.toggleStar => l10n.brwShortcutStarTrack,
+    ShortcutAction.toggleLyrics => l10n.brwShortcutToggleLyrics,
+    ShortcutAction.openTrackInfo => l10n.brwShortcutTrackInfo,
+    ShortcutAction.toggleQueue => l10n.coreAShortcutToggleQueuePanel,
+    ShortcutAction.toggleExpandedPlayer =>
+      l10n.coreAShortcutToggleExpandedPlayer,
+    ShortcutAction.focusSearch => l10n.brwShortcutFocusSearch,
+    ShortcutAction.commandPalette => l10n.coreAShortcutCommandCenter,
+  };
 
   static ShortcutAction? fromId(String? raw) {
     if (raw == null || raw.isEmpty) return null;

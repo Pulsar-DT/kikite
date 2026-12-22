@@ -5451,12 +5451,22 @@ class _EqualizerModule extends ConsumerWidget {
                             for (final name in EqualizerPresets.names)
                               DropdownMenuItem<String>(
                                 value: name,
-                                child: Text(name),
+                                child: Text(
+                                  localizedEqualizerPresetName(
+                                    context.l10n,
+                                    name,
+                                  ),
+                                ),
                               ),
                             if (!EqualizerPresets.names.contains(eq.presetName))
-                              const DropdownMenuItem<String>(
+                              DropdownMenuItem<String>(
                                 value: EqualizerPresets.custom,
-                                child: Text(EqualizerPresets.custom),
+                                child: Text(
+                                  localizedEqualizerPresetName(
+                                    context.l10n,
+                                    EqualizerPresets.custom,
+                                  ),
+                                ),
                               ),
                           ],
                           onChanged: (name) {

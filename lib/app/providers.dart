@@ -57,6 +57,7 @@ import '../core/theme/ambience.dart';
 import '../core/theme/tokens.dart';
 import '../core/updates/update_checker.dart' hide compareSemver;
 import '../core/web/web_settings.dart';
+import '../l10n/l10n.dart';
 
 export '../core/local_library/local_library_index.dart' show LocalLibraryIndex;
 export '../core/local_library/local_library_scanner.dart'
@@ -76,11 +77,29 @@ final secureCredentialStoreProvider = Provider<SecureCredentialStore>(
   (_) => createDefaultSecureCredentialStore(),
 );
 
+String _effectiveAppLocaleCode(String? appLocale) =>
+    appLocale ??
+    resolveKikiteLocale(
+      PlatformDispatcher.instance.locales,
+      AppLocalizations.supportedLocales,
+    ).toString();
+
+AppLocalizations _resolveAppL10n(String? appLocale) => lookupAppLocalizations(
+  parseAppLocaleCode(appLocale) ??
+      resolveKikiteLocale(
+        PlatformDispatcher.instance.locales,
+        AppLocalizations.supportedLocales,
+      ),
+);
+
 final musicBrainzOAuthServiceProvider = Provider<MusicBrainzOAuthService>((
   ref,
 ) {
   final credStore = ref.read(secureCredentialStoreProvider);
-  final svc = MusicBrainzOAuthService(credentialStore: credStore);
+  final svc = MusicBrainzOAuthService(
+    credentialStore: credStore,
+    l10nProvider: () => _resolveAppL10n(ref.read(settingsProvider).appLocale),
+  );
   ref.onDispose(() => unawaited(svc.dispose()));
   return svc;
 });
@@ -3504,6 +3523,8 @@ final Provider<SubsonicClient?> subsonicClientProvider =
       cb();
     }
   }
+  final appLocale = ref.watch(settingsProvider.select((s) => s.appLocale));
+  final localeCode = _effectiveAppLocaleCode(appLocale);
   if (srv.isLocal) {
     final client = LocalLibraryClient(
       server: srv,
@@ -3511,6 +3532,7 @@ final Provider<SubsonicClient?> subsonicClientProvider =
       scanner: ref.read(localLibraryScannerProvider),
       logger: ref.read(appLoggerProvider),
       onApiSuccess: notifyApiSuccess,
+      localeCode: localeCode,
     );
     ref.onDispose(client.close);
     return client;
@@ -3521,6 +3543,7 @@ final Provider<SubsonicClient?> subsonicClientProvider =
     preferFormPost: extFormPost && srv.supportsExtension('formPost'),
     logger: ref.read(appLoggerProvider),
     onApiSuccess: notifyApiSuccess,
+    localeCode: localeCode,
   );
   ref.onDispose(client.close);
   return client;
@@ -4408,13 +4431,24 @@ final isDeviceOfflineProvider = Provider<bool>((ref) {
 /// Platform audio engine provider; overridden with `FakePlayerService` in tests.
 final playerServiceProvider = Provider<PlayerService>((ref) {
   final isMobile = !kIsWeb && (Platform.isAndroid || Platform.isIOS);
+  final initialLocaleCode = _effectiveAppLocaleCode(
+    ref.read(settingsProvider).appLocale,
+  );
   final service = isMobile
       ? MobileAudioPlayerService(
           getActiveServer: () => ref.read(activeServerProvider),
+          localeCode: initialLocaleCode,
         )
       : MediaKitPlayerService(
           getActiveServer: () => ref.read(activeServerProvider),
         );
+  if (isMobile) {
+    ref.listen<String?>(settingsProvider.select((s) => s.appLocale), (_, next) {
+      MobileAudioPlayerService.setSharedLocaleCode(
+        _effectiveAppLocaleCode(next),
+      );
+    });
+  }
   ref.onDispose(() {
     unawaited(service.dispose());
   });
@@ -4568,6 +4602,9 @@ final automotiveCoordinatorProvider = Provider<void>((ref) {
       getCurrentTrack: () => ref.mounted
           ? ref.read(playbackControllerProvider).state.currentTrack
           : null,
+      localeCodeProvider: () => ref.mounted
+          ? _effectiveAppLocaleCode(ref.read(settingsProvider).appLocale)
+          : null,
       logger: logger,
     );
     MobileAudioPlayerService.attachSharedBrowseDelegate(delegate);
@@ -4590,9 +4627,15 @@ final automotiveCoordinatorProvider = Provider<void>((ref) {
       onStartSimilarMix: (track) => startSimilarMixById(track.id),
       isOffline: isOfflineNow,
       playbackStateStream: ctrl.stream,
+      localeCodeProvider: () => ref.mounted
+          ? _effectiveAppLocaleCode(ref.read(settingsProvider).appLocale)
+          : null,
       logger: logger,
     );
     carplay.init();
+    ref.listen<String?>(settingsProvider.select((s) => s.appLocale), (_, next) {
+      carplay.setLocaleCode(_effectiveAppLocaleCode(next));
+    });
     ref.listen<ServerConfig?>(activeServerProvider, (_, _) {
       unawaited(carplay.refreshRootTemplate());
     });
@@ -5112,6 +5155,7 @@ final Provider<SharedSessionController> sharedSessionControllerProvider =
     getVolume: () => playback.localVolume,
     deviceId: initialDeviceId,
     deviceName: initialDeviceName,
+    l10nProvider: () => _resolveAppL10n(ref.read(settingsProvider).appLocale),
     logger: ref.read(appLoggerProvider),
   );
 
@@ -6290,6 +6334,7 @@ final desktopCoordinatorProvider = Provider<DesktopIntegrationCoordinator>((ref)
       await DesktopWindow.quit();
     },
     coverDiskCache: ref.read(coverDiskCacheProvider),
+    getAppLocale: () => ref.mounted ? ref.read(settingsProvider).appLocale : null,
     enabled: enabled,
   );
 
@@ -6297,12 +6342,14 @@ final desktopCoordinatorProvider = Provider<DesktopIntegrationCoordinator>((ref)
     bool wakeLockEnabled,
     DiscordRpcConfig discordConfig,
     bool minimizeToTray,
+    String? appLocale,
   ) {
     unawaited(
       coordinator.applySettings(
         wakeLockEnabled: wakeLockEnabled,
         discordConfig: discordConfig,
         minimizeToTray: minimizeToTray,
+        appLocale: appLocale,
       ),
     );
   }
@@ -6320,13 +6367,19 @@ final desktopCoordinatorProvider = Provider<DesktopIntegrationCoordinator>((ref)
     initialSettings.wakeLockEnabled,
     initialSettings.discordRpcConfig,
     initialSettings.minimizeToTray,
+    initialSettings.appLocale,
   );
   syncSession(ref.read(sharedSessionProvider));
-  ref.listen<(bool, DiscordRpcConfig, bool)>(
+  ref.listen<(bool, DiscordRpcConfig, bool, String?)>(
     settingsProvider.select(
-      (s) => (s.wakeLockEnabled, s.discordRpcConfig, s.minimizeToTray),
+      (s) => (
+        s.wakeLockEnabled,
+        s.discordRpcConfig,
+        s.minimizeToTray,
+        s.appLocale,
+      ),
     ),
-    (_, next) => syncSettings(next.$1, next.$2, next.$3),
+    (_, next) => syncSettings(next.$1, next.$2, next.$3, next.$4),
   );
   ref.listen<SharedSessionState>(
     sharedSessionProvider,

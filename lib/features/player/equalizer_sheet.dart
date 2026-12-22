@@ -234,10 +234,18 @@ class EqualizerEditorPanel extends StatelessWidget {
                       config.enabled
                           ? (config.preampDb.abs() >= 0.05
                                 ? context.l10n.plrEqActivePresetWithPreamp(
-                                    currentPreset,
+                                    localizedEqualizerPresetName(
+                                      context.l10n,
+                                      currentPreset,
+                                    ),
                                     _formatSignedDb(config.preampDb),
                                   )
-                                : context.l10n.plrEqActivePreset(currentPreset))
+                                : context.l10n.plrEqActivePreset(
+                                    localizedEqualizerPresetName(
+                                      context.l10n,
+                                      currentPreset,
+                                    ),
+                                  ))
                           : context.l10n.plrEqOffSummary,
                       style: TextStyle(color: c.dim, fontSize: 12),
                     ),
@@ -279,7 +287,7 @@ class EqualizerEditorPanel extends StatelessWidget {
                       DropdownMenuItem<String>(
                         value: name,
                         child: Text(
-                          name,
+                          localizedEqualizerPresetName(context.l10n, name),
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
                         ),

@@ -11,6 +11,7 @@ import '../../app/router.dart';
 import '../../app/shell.dart';
 import '../../features/player/player_widgets.dart';
 import '../../features/player/track_info_sheet.dart';
+import '../../l10n/l10n.dart';
 import '../../shared/widgets/star_rating.dart';
 import '../audio/playback_controller.dart';
 import '../theme/tokens.dart';
@@ -60,6 +61,32 @@ const List<DesktopShortcutDescriptor> desktopShortcutReference = [
   DesktopShortcutDescriptor('Ctrl/Cmd + K or /', 'Command Center / Search'),
   DesktopShortcutDescriptor('Alt + Left / Right', 'Navigate back / forward'),
   DesktopShortcutDescriptor('Esc', 'Step back player view'),
+];
+
+/// Localized list of default global desktop shortcuts for UI rendering.
+List<DesktopShortcutDescriptor> localizedDesktopShortcutReference(
+  AppLocalizations l10n,
+) => [
+  DesktopShortcutDescriptor(l10n.setBShortcutSpaceOrK, l10n.palettePlayPause),
+  DesktopShortcutDescriptor('Left / Right', l10n.brwShortcutSeek5s),
+  DesktopShortcutDescriptor('J / L', l10n.brwShortcutSeek10s),
+  DesktopShortcutDescriptor(
+    'Shift + Left / Right',
+    l10n.brwShortcutPrevNextTrack,
+  ),
+  DesktopShortcutDescriptor('Up / Down', l10n.brwShortcutVolume5),
+  DesktopShortcutDescriptor('M', l10n.brwShortcutMuteUnmute),
+  DesktopShortcutDescriptor('S', l10n.brwShortcutToggleShuffle),
+  DesktopShortcutDescriptor('R', l10n.brwShortcutCycleRepeat),
+  DesktopShortcutDescriptor('H', l10n.brwShortcutStarTrack),
+  DesktopShortcutDescriptor('Y', l10n.brwShortcutToggleLyrics),
+  DesktopShortcutDescriptor('I', l10n.brwShortcutTrackInfo),
+  DesktopShortcutDescriptor('Q', l10n.coreAShortcutToggleQueuePanel),
+  DesktopShortcutDescriptor('F', l10n.coreAShortcutToggleExpandedPlayer),
+  DesktopShortcutDescriptor('Ctrl/Cmd + F', l10n.brwShortcutFocusSearch),
+  DesktopShortcutDescriptor('Ctrl/Cmd + K / /', l10n.coreAShortcutCommandCenter),
+  DesktopShortcutDescriptor('Alt + Left / Right', l10n.brwShortcutNavBackForward),
+  DesktopShortcutDescriptor('Esc', l10n.coreAShortcutStepBackPlayerView),
 ];
 
 /// Returns `true` when running on a desktop operating system (`Linux`, `Windows`, `macOS`).

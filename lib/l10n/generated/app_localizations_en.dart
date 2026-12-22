@@ -11928,4 +11928,583 @@ class AppLocalizationsEn extends AppLocalizations {
   String finPlaybackCouldNotPlayPlaylist(String error) {
     return 'Could not play playlist: $error';
   }
+
+  @override
+  String get coreAShortcutSeekBack5s => 'Seek -5s';
+
+  @override
+  String get coreAShortcutSeekForward5s => 'Seek +5s';
+
+  @override
+  String get coreAShortcutSeekBack10s => 'Seek -10s';
+
+  @override
+  String get coreAShortcutSeekForward10s => 'Seek +10s';
+
+  @override
+  String get coreAShortcutVolumeUp => 'Volume +5%';
+
+  @override
+  String get coreAShortcutVolumeDown => 'Volume -5%';
+
+  @override
+  String get coreAShortcutToggleQueuePanel => 'Toggle queue panel';
+
+  @override
+  String get coreAShortcutToggleExpandedPlayer =>
+      'Toggle expanded / fullscreen player';
+
+  @override
+  String get coreAShortcutCommandCenter => 'Command Center / Search';
+
+  @override
+  String get coreAShortcutStepBackPlayerView => 'Step back player view';
+
+  @override
+  String get coreAUpdateDownloadAndRestart => 'Download & Restart';
+
+  @override
+  String get coreAUpdateDownloadAndInstall => 'Download & Install';
+
+  @override
+  String get coreAUpdateDownloadAndOpenDmg => 'Download & Open DMG';
+
+  @override
+  String get coreAUpdateViewRelease => 'View Release';
+
+  @override
+  String get coreAUpdateReload => 'Reload';
+
+  @override
+  String get coreATrayNotPlaying => 'Not Playing';
+
+  @override
+  String get coreATrayAddToFavorites => 'Add to Favorites';
+
+  @override
+  String get coreATrayRemoveFromFavorites => 'Remove from Favorites';
+
+  @override
+  String get coreATrayShowKikite => 'Show Kikite';
+
+  @override
+  String get coreATrayHideKikite => 'Hide Kikite';
+
+  @override
+  String get coreATrayQuit => 'Quit';
+
+  @override
+  String get coreATrayTooltipDefault => 'Kikite Music Player';
+
+  @override
+  String get coreBSessionLinuxDesktop => 'Linux Desktop';
+
+  @override
+  String get coreBSessionWeb => 'Web';
+
+  @override
+  String get coreBSessionErrUnsupportedOrOffline =>
+      'Server does not support sessions or is offline.';
+
+  @override
+  String get coreBSessionErrCodeRequired => 'Enter a 6-character session code.';
+
+  @override
+  String get coreBSessionErrDeviceOffline => 'Device is offline.';
+
+  @override
+  String get coreBSessionErrInvalidServerUrl => 'Enter a valid server URL.';
+
+  @override
+  String get coreBSessionErrInvalidGuestToken =>
+      'Server did not return a valid guest session token.';
+
+  @override
+  String get coreBSessionErrNotFound => 'Session not found.';
+
+  @override
+  String get coreBSessionErrNoControlPermission =>
+      'You do not have permission to control this session.';
+
+  @override
+  String get coreBSessionErrPrivateOrUnavailable =>
+      'This session is private or cannot be joined.';
+
+  @override
+  String get coreBEqPresetFlat => 'Flat';
+
+  @override
+  String get coreBEqPresetBassBoost => 'Bass Boost';
+
+  @override
+  String get coreBEqPresetVocal => 'Vocal';
+
+  @override
+  String get coreBEqPresetElectronic => 'Electronic';
+
+  @override
+  String get coreBEqPresetRock => 'Rock';
+
+  @override
+  String get coreBEqPresetAcoustic => 'Acoustic';
+
+  @override
+  String get coreBEqPresetLateNight => 'Late Night';
+
+  @override
+  String get coreBSmartRuleAllTracks => 'All tracks';
+
+  @override
+  String get coreBSmartRuleAnd => 'AND';
+
+  @override
+  String get coreBSmartRuleOr => 'OR';
+
+  @override
+  String get coreBSmartFieldPlays => 'plays';
+
+  @override
+  String get coreBSmartFieldNeverPlayed => 'never played';
+
+  @override
+  String get coreBSmartFieldAddedWithinDays => 'added within (days)';
+
+  @override
+  String get coreBSmartFieldPlayedWithinDays => 'played within (days)';
+
+  @override
+  String get coreBSmartFieldSampleRate => 'sample rate';
+
+  @override
+  String get coreBSmartFieldBitDepth => 'bit depth';
+
+  @override
+  String get coreBSmartFieldHasLyrics => 'has lyrics';
+
+  @override
+  String get coreBSmartFieldExplicit => 'explicit';
+
+  @override
+  String get coreBSmartFieldInPlaylist => 'in playlist';
+
+  @override
+  String get coreBSmartFieldNotInPlaylist => 'not in playlist';
+
+  @override
+  String get coreBSmartFieldLibrary => 'library';
+
+  @override
+  String get coreBSmartOpNotContains => 'not contains';
+
+  @override
+  String get coreBMbOAuthReceivedTitle => 'MusicBrainz login received';
+
+  @override
+  String get coreBMbOAuthFailedTitle =>
+      'MusicBrainz login could not be completed';
+
+  @override
+  String get coreBMbOAuthReceivedDetail =>
+      'You can close this browser tab and return to Kikite.';
+
+  @override
+  String get coreBMbOAuthFailedDetail =>
+      'Please return to Kikite and try signing in again.';
+
+  @override
+  String get coreBMbOAuthMissingStateOrCode =>
+      'Missing OAuth state or authorization code.';
+
+  @override
+  String get coreBMbOAuthErrConfigureClientId =>
+      'Configure a MetaBrainz OAuth Client ID first.';
+
+  @override
+  String get coreBMbOAuthErrNoClientId =>
+      'No MetaBrainz OAuth Client ID is configured. Register an Installed application on metabrainz.org and enter its Client ID.';
+
+  @override
+  String get coreBMbOAuthErrLoopbackListener =>
+      'Could not start a local loopback listener to receive the MusicBrainz login redirect.';
+
+  @override
+  String get coreBMbOAuthErrOpenBrowser =>
+      'Could not open the MusicBrainz login page in your browser.';
+
+  @override
+  String get coreBMbOAuthErrStateMismatch =>
+      'MusicBrainz login state verification failed. Please try again.';
+
+  @override
+  String coreBMbOAuthErrRejected(String reason) {
+    return 'MusicBrainz login rejected: $reason';
+  }
+
+  @override
+  String get coreBMbOAuthErrNoCode =>
+      'MusicBrainz did not return an authorization code.';
+
+  @override
+  String get coreBMbOAuthErrTimedOut =>
+      'MusicBrainz login timed out waiting for browser approval.';
+
+  @override
+  String get coreBMbOAuthErrCancelled => 'MusicBrainz login was cancelled.';
+
+  @override
+  String get coreBMbOAuthErrTokenExchangeFailed => 'Token exchange failed';
+
+  @override
+  String get coreBMbOAuthErrUnexpectedTokenResp =>
+      'Unexpected response from MetaBrainz token endpoint.';
+
+  @override
+  String get coreBMbOAuthErrMissingTokens =>
+      'MetaBrainz token response was missing access or refresh token.';
+
+  @override
+  String get coreBMbOAuthErrMissingAccessToken =>
+      'Missing MusicBrainz access token.';
+
+  @override
+  String get coreBMbOAuthErrFetchProfileFailed =>
+      'Failed to fetch MusicBrainz account profile';
+
+  @override
+  String get coreBMbOAuthErrUnexpectedUserinfoResp =>
+      'Unexpected response from MetaBrainz userinfo endpoint.';
+
+  @override
+  String get coreBMbOAuthErrMissingUsername =>
+      'MetaBrainz userinfo response did not include a username.';
+
+  @override
+  String get coreBMbOAuthErrRevokeFailed =>
+      'Could not revoke MusicBrainz token';
+
+  @override
+  String coreBMbOAuthErrHttpStatus(String message, int statusCode) {
+    return '$message (HTTP $statusCode)';
+  }
+
+  @override
+  String get coreCAutoForYou => 'For You';
+
+  @override
+  String get coreCAutoQuickPicks => 'Quick Picks';
+
+  @override
+  String get coreCAutoStarredTracks => 'Starred Tracks';
+
+  @override
+  String get coreCAutoYourFavoriteSongs => 'Your favorite songs';
+
+  @override
+  String get coreCAutoShuffleAll => 'Shuffle All';
+
+  @override
+  String get coreCAutoShuffleDownloads => 'Shuffle Downloads';
+
+  @override
+  String get coreCAutoDownloadedAlbums => 'Downloaded Albums';
+
+  @override
+  String get coreCUnknownAlbum => 'Unknown Album';
+
+  @override
+  String get coreCCarPlayNoOfflineTracksYet => 'No offline tracks yet';
+
+  @override
+  String coreCCarPlayDownloadedTracksCount(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count downloaded tracks',
+      one: '1 downloaded track',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String coreCCarPlayTracksAvailableOffline(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count tracks available offline',
+      one: '1 track available offline',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get coreCCarPlayDailyOnzokuPicks => 'Daily Onzoku picks';
+
+  @override
+  String get coreCCarPlayInstantPersonalMix => 'Instant personal mix';
+
+  @override
+  String get coreCCarPlayInstantLibraryRadio => 'Instant library radio';
+
+  @override
+  String coreCCarPlayTracksReadyOffline(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count tracks ready offline',
+      one: '1 track ready offline',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get coreCCarPlayQuickActions => 'Quick Actions';
+
+  @override
+  String get coreCCarPlayForYouEmptySubtitle =>
+      'Connect to your server or download music for offline listening.';
+
+  @override
+  String get coreCCarPlayNoAlbums => 'No Albums';
+
+  @override
+  String get coreCCarPlayNoAlbumsSubtitle => 'Your albums will appear here.';
+
+  @override
+  String get coreCCarPlayNoArtists => 'No Artists';
+
+  @override
+  String get coreCCarPlayNoArtistsSubtitle => 'Your artists will appear here.';
+
+  @override
+  String get coreCCarPlayNoPlaylists => 'No Playlists';
+
+  @override
+  String get coreCCarPlayNoPlaylistsSubtitle =>
+      'Your playlists will appear here.';
+
+  @override
+  String get coreCCarPlayArtistNoAlbumsSubtitle =>
+      'No albums found for this artist.';
+
+  @override
+  String get coreCCarPlayNoTracks => 'No Tracks';
+
+  @override
+  String get coreCCarPlayNoTracksSubtitle => 'No tracks available to play.';
+
+  @override
+  String get coreCAutoShuffleDownloadsSubtitle =>
+      'Play downloaded music in random order';
+
+  @override
+  String get coreCAutoQuickPicksSubtitle => 'Daily mixes & recommendations';
+
+  @override
+  String get coreCAutoShuffleAllSubtitle =>
+      'Play random songs from your library';
+
+  @override
+  String get coreCAutoAvailableOffline => 'Available offline';
+
+  @override
+  String get coreCAutoShuffleAlbum => 'Shuffle Album';
+
+  @override
+  String get coreCAutoShufflePlaylist => 'Shuffle Playlist';
+
+  @override
+  String get coreCMobileUnfavorite => 'Unfavorite';
+
+  @override
+  String get coreCMobileStartMix => 'Start Mix';
+
+  @override
+  String get coreCMobileNotificationChannelName => 'Kikite Playback';
+
+  @override
+  String get coreCMobileNotificationChannelDesc =>
+      'Media playback controls and lock screen controls';
+
+  @override
+  String get coreCErrServerUrlEmpty => 'Server URL is empty';
+
+  @override
+  String coreCErrInvalidServerUrl(String url) {
+    return 'Invalid server URL: $url';
+  }
+
+  @override
+  String get coreCErrShareNotFound => 'Share not found';
+
+  @override
+  String get coreCErrRequestTimedOut => 'Request timed out';
+
+  @override
+  String get coreCErrRequestTimedOutAfter30s => 'Request timed out after 30s';
+
+  @override
+  String coreCErrServerUnreachable(String error) {
+    return 'Server unreachable: $error';
+  }
+
+  @override
+  String coreCErrNetworkError(String error) {
+    return 'Network error: $error';
+  }
+
+  @override
+  String coreCErrHttpFromServer(int statusCode) {
+    return 'HTTP $statusCode from server';
+  }
+
+  @override
+  String coreCErrHttpAuthFailed(int statusCode) {
+    return 'HTTP $statusCode authentication failed';
+  }
+
+  @override
+  String coreCErrInvalidServerResponse(String error) {
+    return 'Invalid server response: $error';
+  }
+
+  @override
+  String get coreCErrMissingSubsonicEnvelope =>
+      'Missing subsonic-response envelope';
+
+  @override
+  String get coreCErrUnknownOpenSubsonic => 'Unknown OpenSubsonic error';
+
+  @override
+  String get coreCErrAlbumNotFound => 'Album not found';
+
+  @override
+  String get coreCErrArtistNotFound => 'Artist not found';
+
+  @override
+  String get coreCErrPlaylistNotFound => 'Playlist not found';
+
+  @override
+  String get coreCErrSongNotFound => 'Song not found';
+
+  @override
+  String get coreCErrShareCreationEmpty =>
+      'Share creation returned empty response';
+
+  @override
+  String get coreCErrUploadTimedOut => 'Upload timed out';
+
+  @override
+  String coreCErrUploadNetworkError(String error) {
+    return 'Upload network error: $error';
+  }
+
+  @override
+  String coreCErrUploadError(String error) {
+    return 'Upload error: $error';
+  }
+
+  @override
+  String get coreCErrServerNoUpload => 'Server does not support upload.view';
+
+  @override
+  String coreCErrUploadAuthFailed(int statusCode) {
+    return 'Upload authentication failed (HTTP $statusCode)';
+  }
+
+  @override
+  String get coreCErrUploadTooLarge =>
+      'Upload rejected: file too large (HTTP 413)';
+
+  @override
+  String coreCErrUploadFailedHttpFromServer(int statusCode) {
+    return 'Upload failed: HTTP $statusCode from server';
+  }
+
+  @override
+  String coreCErrUploadFailedHttp(int statusCode) {
+    return 'Upload failed (HTTP $statusCode)';
+  }
+
+  @override
+  String coreCErrInvalidUploadResponse(String error) {
+    return 'Invalid upload response: $error';
+  }
+
+  @override
+  String get coreCErrUploadFailed => 'Upload failed';
+
+  @override
+  String get coreCErrUploadBatchFinalizeTimedOut =>
+      'Upload batch finalize timed out';
+
+  @override
+  String coreCErrUploadBatchFinalizeNetworkError(String error) {
+    return 'Upload batch finalize network error: $error';
+  }
+
+  @override
+  String coreCErrUploadBatchFinalizeError(String error) {
+    return 'Upload batch finalize error: $error';
+  }
+
+  @override
+  String coreCErrUploadBatchFinalizeFailedHttp(int statusCode) {
+    return 'Upload batch finalize failed (HTTP $statusCode)';
+  }
+
+  @override
+  String coreCErrInvalidUploadBatchFinalizeResponse(String error) {
+    return 'Invalid upload batch finalize response: $error';
+  }
+
+  @override
+  String get coreCErrUploadBatchFinalizeFailed =>
+      'Upload batch finalize failed';
+
+  @override
+  String get coreCErrNoKeyReturned => 'No key returned';
+
+  @override
+  String get coreCLabelLogDownload => 'Log download';
+
+  @override
+  String get coreCLabelPlaylistExport => 'Playlist export';
+
+  @override
+  String coreCErrLabeledTimedOut(String label) {
+    return '$label timed out';
+  }
+
+  @override
+  String coreCErrLabeledNetworkError(String label, String error) {
+    return '$label network error: $error';
+  }
+
+  @override
+  String coreCErrLabeledError(String label, String error) {
+    return '$label error: $error';
+  }
+
+  @override
+  String coreCErrLabeledFailedHttp(String label, int statusCode) {
+    return '$label failed (HTTP $statusCode)';
+  }
+
+  @override
+  String coreCErrLabeledAuthFailed(String label, int statusCode) {
+    return '$label authentication failed (HTTP $statusCode)';
+  }
+
+  @override
+  String coreCErrLocalEndpointUnsupported(String endpoint) {
+    return 'Endpoint \"$endpoint\" is not supported in Local Folders mode';
+  }
+
+  @override
+  String get coreCLocalUntitledPlaylist => 'Untitled Playlist';
+
+  @override
+  String coreCErrLocalReadPlaylistFile(String path, String error) {
+    return 'Unable to read playlist file \"$path\": $error';
+  }
 }

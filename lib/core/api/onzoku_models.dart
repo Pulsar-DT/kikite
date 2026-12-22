@@ -1,5 +1,6 @@
 import 'package:flutter/foundation.dart';
 
+import '../../l10n/l10n.dart';
 import '../desktop/discord_rpc_service.dart';
 import 'subsonic_models.dart';
 
@@ -281,40 +282,82 @@ class SmartPlaylistRules {
 }
 
 /// Renders a concise human-readable summary of a [SmartPlaylistRules] tree.
-String summarizeSmartPlaylistRules(SmartPlaylistRules rules) {
-  final joiner = rules.match == 'any' ? ' OR ' : ' AND ';
+///
+/// When [l10n] is provided, joiners, empty-rule text, field labels, and
+/// operator labels are localized; when omitted, English defaults are used.
+String summarizeSmartPlaylistRules(
+  SmartPlaylistRules rules, {
+  AppLocalizations? l10n,
+}) {
+  final joiner = rules.match == 'any'
+      ? (l10n != null ? ' ${l10n.coreBSmartRuleOr} ' : ' OR ')
+      : (l10n != null ? ' ${l10n.coreBSmartRuleAnd} ' : ' AND ');
   final parts = <String>[
-    for (final c in rules.conditions) _formatSmartCondition(c),
+    for (final c in rules.conditions) _formatSmartCondition(c, l10n: l10n),
     for (final g in rules.groups)
       if (g.conditions.isNotEmpty || g.groups.isNotEmpty)
-        '(${summarizeSmartPlaylistRules(g)})',
+        '(${summarizeSmartPlaylistRules(g, l10n: l10n)})',
   ];
-  if (parts.isEmpty) return 'All tracks';
+  if (parts.isEmpty) return l10n?.coreBSmartRuleAllTracks ?? 'All tracks';
   return parts.join(joiner);
 }
 
-String _formatSmartCondition(SmartPlaylistCondition c) {
-  final fieldLabel = switch (c.field) {
-    'playCount' => 'plays',
-    'neverPlayed' => 'never played',
-    'addedWithinDays' => 'added within (days)',
-    'playedWithinDays' => 'played within (days)',
-    'sampleRate' => 'sample rate',
-    'bitDepth' => 'bit depth',
-    'hasLyrics' => 'has lyrics',
-    'explicitStatus' => 'explicit',
-    'inPlaylist' => 'in playlist',
-    'notInPlaylist' => 'not in playlist',
-    'libraryId' => 'library',
-    _ => c.field,
-  };
+String _formatSmartCondition(
+  SmartPlaylistCondition c, {
+  AppLocalizations? l10n,
+}) {
+  final fieldLabel = l10n != null
+      ? switch (c.field) {
+          'genre' => l10n.tagEditorGenre,
+          'artist' => l10n.librarySortArtist,
+          'album' => l10n.librarySortAlbum,
+          'title' => l10n.librarySortTitle,
+          'year' => l10n.librarySortYear,
+          'rating' => l10n.brwSortFieldRating,
+          'starred' => l10n.brwRuleFieldStarred,
+          'bpm' => l10n.trackInfoBpm,
+          'energy' => l10n.brwRuleFieldEnergy,
+          'brightness' => l10n.brwRuleFieldBrightness,
+          'duration' => l10n.trackInfoDuration,
+          'mood' => l10n.brwRuleFieldMood,
+          'label' => l10n.brwRuleFieldRecordLabel,
+          'format' => l10n.trackInfoFormat,
+          'bitrate' => l10n.trackInfoBitrate,
+          'lossless' => l10n.brwRuleFieldLossless,
+          'playCount' => l10n.coreBSmartFieldPlays,
+          'neverPlayed' => l10n.coreBSmartFieldNeverPlayed,
+          'addedWithinDays' => l10n.coreBSmartFieldAddedWithinDays,
+          'playedWithinDays' => l10n.coreBSmartFieldPlayedWithinDays,
+          'sampleRate' => l10n.coreBSmartFieldSampleRate,
+          'bitDepth' => l10n.coreBSmartFieldBitDepth,
+          'hasLyrics' => l10n.coreBSmartFieldHasLyrics,
+          'explicitStatus' => l10n.coreBSmartFieldExplicit,
+          'inPlaylist' => l10n.coreBSmartFieldInPlaylist,
+          'notInPlaylist' => l10n.coreBSmartFieldNotInPlaylist,
+          'libraryId' => l10n.coreBSmartFieldLibrary,
+          _ => c.field,
+        }
+      : switch (c.field) {
+          'playCount' => 'plays',
+          'neverPlayed' => 'never played',
+          'addedWithinDays' => 'added within (days)',
+          'playedWithinDays' => 'played within (days)',
+          'sampleRate' => 'sample rate',
+          'bitDepth' => 'bit depth',
+          'hasLyrics' => 'has lyrics',
+          'explicitStatus' => 'explicit',
+          'inPlaylist' => 'in playlist',
+          'notInPlaylist' => 'not in playlist',
+          'libraryId' => 'library',
+          _ => c.field,
+        };
   final opLabel = switch (c.op) {
-    'contains' => 'contains',
-    'notContains' => 'not contains',
+    'contains' => l10n?.brwOpContains ?? 'contains',
+    'notContains' => l10n?.coreBSmartOpNotContains ?? 'not contains',
     'is' || 'eq' => '=',
     'isNot' || 'neq' => '!=',
-    'startsWith' => 'starts with',
-    'endsWith' => 'ends with',
+    'startsWith' => l10n?.brwOpStartsWith ?? 'starts with',
+    'endsWith' => l10n?.brwOpEndsWith ?? 'ends with',
     'gte' => '>=',
     'gt' => '>',
     'lte' => '<=',

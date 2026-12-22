@@ -1,10 +1,12 @@
 import 'dart:async';
 import 'dart:io';
 import 'dart:math';
+import 'dart:ui' show Locale;
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 
+import '../../l10n/l10n.dart';
 import '../api/subsonic_auth.dart';
 import '../api/subsonic_client.dart';
 import '../api/subsonic_models.dart';
@@ -162,6 +164,16 @@ Future<String> resolvePlatformDeviceName() async {
   }
   return defaultSessionDeviceName();
 }
+
+/// Maps generic fallback platform device names (`'Linux Desktop'`, `'Web'`) to
+/// localized labels while leaving hostnames, OS names, and custom user names
+/// untouched.
+String localizedSessionDeviceName(AppLocalizations l10n, String rawName) =>
+    switch (rawName) {
+      'Linux Desktop' => l10n.coreBSessionLinuxDesktop,
+      'Web' => l10n.coreBSessionWeb,
+      _ => rawName,
+    };
 
 /// Converts local OS [AudioOutputDevice] descriptors into Onzoku wire models.
 List<SessionAudioOutput> toSessionAudioOutputs(
@@ -416,6 +428,7 @@ class SharedSessionController {
     int Function()? nowMs,
     this._heartbeatInterval = const Duration(seconds: 35),
     this._logger,
+    AppLocalizations Function()? l10nProvider,
   }) : _getServer = getServer,
        _platform = platform ?? defaultSessionPlatform(),
        _openEvents = openEvents ?? _defaultOpenEvents,
@@ -423,6 +436,8 @@ class SharedSessionController {
        _ownsGuestClient = guestClient == null,
        _openGuestEvents = openGuestEvents ?? _defaultOpenGuestEvents,
        _nowMs = nowMs ?? _defaultNowMs,
+       // ignore: prefer_initializing_formals
+       _l10nProvider = l10nProvider,
        _state = SharedSessionState(
          supported: getServer()?.supportsSharedSessions ?? false,
          deviceId: deviceId,
@@ -443,6 +458,9 @@ class SharedSessionController {
 
   static int _defaultNowMs() => DateTime.now().toUtc().millisecondsSinceEpoch;
 
+  static AppLocalizations _defaultL10n() =>
+      lookupAppLocalizations(const Locale('en'));
+
   final ServerConfig? Function() _getServer;
   final SubsonicClient? Function() _getClient;
   final bool Function() _isOnline;
@@ -458,6 +476,22 @@ class SharedSessionController {
   final int Function() _nowMs;
   final Duration _heartbeatInterval;
   final AppLogger? _logger;
+  final AppLocalizations Function()? _l10nProvider;
+  String? _localeCode;
+
+  /// Updates the active locale code used for error messages when no custom
+  /// `l10nProvider` is supplied.
+  void setLocaleCode(String? localeCode) {
+    _localeCode = localeCode;
+  }
+
+  AppLocalizations get _l10n {
+    final provider = _l10nProvider;
+    if (provider != null) return provider();
+    final parsed = parseAppLocaleCode(_localeCode);
+    if (parsed != null) return lookupAppLocalizations(parsed);
+    return _defaultL10n();
+  }
 
   ApplyRemoteSessionCallback? _onApplyRemoteSession;
   VoidCallback? _onSessionLeft;
@@ -808,7 +842,7 @@ class SharedSessionController {
   }) async {
     final client = _getClient();
     if (!_canCommunicate || client == null || _state.deviceId.isEmpty) {
-      _emit(_state.copyWith(lastError: 'Server does not support sessions or is offline.'));
+      _emit(_state.copyWith(lastError: _l10n.coreBSessionErrUnsupportedOrOffline));
       return false;
     }
     final cleanCode = joinCode?.trim().toUpperCase();
@@ -817,7 +851,7 @@ class SharedSessionController {
     final isFederatedJoin = cleanRemote != null && cleanRemote.isNotEmpty;
     if ((cleanId == null || cleanId.isEmpty) &&
         (cleanCode == null || cleanCode.isEmpty)) {
-      _emit(_state.copyWith(lastError: 'Enter a 6-character session code.'));
+      _emit(_state.copyWith(lastError: _l10n.coreBSessionErrCodeRequired));
       return false;
     }
 
@@ -925,7 +959,7 @@ class SharedSessionController {
   }) async {
     if (_disposed) return false;
     if (!_canCommunicateAsGuest) {
-      _emit(_state.copyWith(lastError: 'Device is offline.'));
+      _emit(_state.copyWith(lastError: _l10n.coreBSessionErrDeviceOffline));
       return false;
     }
     var cleanServer = serverUrl.trim();
@@ -938,12 +972,12 @@ class SharedSessionController {
         parsedServer == null ||
         (parsedServer.scheme != 'http' && parsedServer.scheme != 'https') ||
         parsedServer.host.isEmpty) {
-      _emit(_state.copyWith(lastError: 'Enter a valid server URL.'));
+      _emit(_state.copyWith(lastError: _l10n.coreBSessionErrInvalidServerUrl));
       return false;
     }
     final cleanCode = joinCode.trim().toUpperCase();
     if (cleanCode.isEmpty) {
-      _emit(_state.copyWith(lastError: 'Enter a 6-character session code.'));
+      _emit(_state.copyWith(lastError: _l10n.coreBSessionErrCodeRequired));
       return false;
     }
     final effectiveDeviceId = _state.deviceId.isNotEmpty
@@ -992,7 +1026,7 @@ class SharedSessionController {
       if (resp.guestToken.isEmpty || resp.session.id.isEmpty) {
         _emit(
           _state.copyWith(
-            lastError: 'Server did not return a valid guest session token.',
+            lastError: _l10n.coreBSessionErrInvalidGuestToken,
           ),
         );
         return false;
@@ -2305,12 +2339,12 @@ class SharedSessionController {
 
   String _friendlyError(Object err) {
     if (err is SubsonicException) {
-      if (err.code == 404 || err.code == 70) return 'Session not found.';
+      if (err.code == 404 || err.code == 70) return _l10n.coreBSessionErrNotFound;
       if (err.code == 403 || err.code == 50) {
         if (err.message.trim().isNotEmpty) return err.message.trim();
         return _state.isInSession
-            ? 'You do not have permission to control this session.'
-            : 'This session is private or cannot be joined.';
+            ? _l10n.coreBSessionErrNoControlPermission
+            : _l10n.coreBSessionErrPrivateOrUnavailable;
       }
       return err.message;
     }

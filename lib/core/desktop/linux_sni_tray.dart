@@ -1,10 +1,13 @@
 import 'dart:async';
 import 'dart:io';
+import 'dart:ui' show Locale;
 
 import 'package:dbus/dbus.dart';
 import 'package:flutter/foundation.dart';
 import 'package:kikite/core/logging/app_logger.dart';
 import 'package:path/path.dart' as p;
+
+import '../../l10n/l10n.dart';
 
 void _logSniDebug(String message) {
   if (kDebugMode) {
@@ -88,6 +91,91 @@ class LinuxSniTrayHandlers {
   final Future<void> Function() onQuit;
 }
 
+/// Localized labels used for the Linux StatusNotifierItem tray tooltip & menu.
+@immutable
+class LinuxSniTrayLabels {
+  const LinuxSniTrayLabels({
+    required this.notPlaying,
+    required this.play,
+    required this.pause,
+    required this.playPause,
+    required this.previousTrack,
+    required this.nextTrack,
+    required this.addToFavorites,
+    required this.removeFromFavorites,
+    required this.showKikite,
+    required this.hideKikite,
+    required this.quit,
+    required this.appTitle,
+    required this.tooltipDefault,
+  });
+
+  factory LinuxSniTrayLabels.fromL10n(AppLocalizations l10n) =>
+      LinuxSniTrayLabels(
+        notPlaying: l10n.coreATrayNotPlaying,
+        play: l10n.commonPlay,
+        pause: l10n.commonPause,
+        playPause: l10n.palettePlayPause,
+        previousTrack: l10n.palettePreviousTrack,
+        nextTrack: l10n.paletteNextTrack,
+        addToFavorites: l10n.coreATrayAddToFavorites,
+        removeFromFavorites: l10n.coreATrayRemoveFromFavorites,
+        showKikite: l10n.coreATrayShowKikite,
+        hideKikite: l10n.coreATrayHideKikite,
+        quit: l10n.coreATrayQuit,
+        appTitle: l10n.appTitle,
+        tooltipDefault: l10n.coreATrayTooltipDefault,
+      );
+
+  final String notPlaying;
+  final String play;
+  final String pause;
+  final String playPause;
+  final String previousTrack;
+  final String nextTrack;
+  final String addToFavorites;
+  final String removeFromFavorites;
+  final String showKikite;
+  final String hideKikite;
+  final String quit;
+  final String appTitle;
+  final String tooltipDefault;
+
+  @override
+  bool operator ==(Object other) =>
+      other is LinuxSniTrayLabels &&
+      other.notPlaying == notPlaying &&
+      other.play == play &&
+      other.pause == pause &&
+      other.playPause == playPause &&
+      other.previousTrack == previousTrack &&
+      other.nextTrack == nextTrack &&
+      other.addToFavorites == addToFavorites &&
+      other.removeFromFavorites == removeFromFavorites &&
+      other.showKikite == showKikite &&
+      other.hideKikite == hideKikite &&
+      other.quit == quit &&
+      other.appTitle == appTitle &&
+      other.tooltipDefault == tooltipDefault;
+
+  @override
+  int get hashCode => Object.hash(
+    notPlaying,
+    play,
+    pause,
+    playPause,
+    previousTrack,
+    nextTrack,
+    addToFavorites,
+    removeFromFavorites,
+    showKikite,
+    hideKikite,
+    quit,
+    appTitle,
+    tooltipDefault,
+  );
+}
+
 /// Pure-Dart freedesktop/KDE StatusNotifierItem (`org.kde.StatusNotifierItem`)
 /// + Canonical DBusMenu (`com.canonical.dbusmenu`) tray service for Linux
 /// Wayland (GNOME AppIndicator, KDE Plasma, Hyprland/Waybar, Sway) and X11
@@ -97,8 +185,15 @@ class LinuxSniTrayService {
     required this.handlers,
     String? iconName,
     String? iconThemePath,
+    LinuxSniTrayLabels? labels,
+    AppLocalizations? l10n,
   }) : _iconName = iconName ?? _resolveDefaultIcon().$1,
-       _iconThemePath = iconThemePath ?? _resolveDefaultIcon().$2;
+       _iconThemePath = iconThemePath ?? _resolveDefaultIcon().$2,
+       _labels =
+           labels ??
+           LinuxSniTrayLabels.fromL10n(
+             l10n ?? lookupAppLocalizations(const Locale('en')),
+           );
 
   static const String watcherBusName = 'org.kde.StatusNotifierWatcher';
   static const String watcherObjectPath = '/StatusNotifierWatcher';
@@ -133,12 +228,14 @@ class LinuxSniTrayService {
   StreamSubscription<DBusNameOwnerChangedEvent>? _ownerSub;
   String? _busName;
   LinuxSniTrayState _state = const LinuxSniTrayState();
+  LinuxSniTrayLabels _labels;
   int _revision = 1;
   bool _running = false;
   bool _disposed = false;
 
   bool get isRunning => _running;
   LinuxSniTrayState get state => _state;
+  LinuxSniTrayLabels get labels => _labels;
   int get revision => _revision;
 
   static (String, String) _resolveDefaultIcon() {
@@ -260,6 +357,34 @@ class LinuxSniTrayService {
     }
   }
 
+  /// Updates localized tray menu and tooltip labels and notifies SNI hosts.
+  Future<void> updateLabels(LinuxSniTrayLabels next) async {
+    if (_labels == next) return;
+    _labels = next;
+    _revision++;
+    if (!_running || _disposed) return;
+
+    final menuObj = _menuObject;
+    if (menuObj != null) {
+      try {
+        await menuObj.emitSignal(menuInterface, 'LayoutUpdated', [
+          DBusUint32(_revision),
+          const DBusInt32(menuIdRoot),
+        ]);
+      } catch (e) {
+        _logSniDebug('Failed to emit dbusmenu LayoutUpdated: $e');
+      }
+    }
+    final itemObj = _itemObject;
+    if (itemObj != null) {
+      try {
+        await itemObj.emitSignal(itemInterface, 'NewToolTip', const []);
+      } catch (e) {
+        _logSniDebug('Failed to emit SNI NewToolTip: $e');
+      }
+    }
+  }
+
   /// Updates the tray menu and tooltip state and notifies SNI hosts.
   Future<void> updateState(LinuxSniTrayState next) async {
     if (_state == next) return;
@@ -335,13 +460,18 @@ class LinuxSniTrayService {
   @visibleForTesting
   List<(int, Map<String, DBusValue>)> buildMenuItems() {
     final s = _state;
-    final nowPlayingLabel =
-        s.nowPlaying.trim().isNotEmpty ? s.nowPlaying.trim() : 'Not Playing';
+    final l = _labels;
+    final rawNowPlaying = s.nowPlaying.trim();
+    final nowPlayingLabel = s.hasTrack && rawNowPlaying.isNotEmpty
+        ? rawNowPlaying
+        : (rawNowPlaying.isNotEmpty && rawNowPlaying != 'Not Playing'
+              ? rawNowPlaying
+              : l.notPlaying);
     final playPauseLabel =
-        s.hasTrack ? (s.playing ? 'Pause' : 'Play') : 'Play / Pause';
+        s.hasTrack ? (s.playing ? l.pause : l.play) : l.playPause;
     final favLabel =
-        s.isStarred ? 'Remove from Favorites' : 'Add to Favorites';
-    final showHideLabel = s.windowVisible ? 'Hide Kikite' : 'Show Kikite';
+        s.isStarred ? l.removeFromFavorites : l.addToFavorites;
+    final showHideLabel = s.windowVisible ? l.hideKikite : l.showKikite;
 
     return [
       (
@@ -370,7 +500,7 @@ class LinuxSniTrayService {
       (
         menuIdPrevious,
         <String, DBusValue>{
-          'label': const DBusString('Previous Track'),
+          'label': DBusString(l.previousTrack),
           'enabled': DBusBoolean(s.hasTrack),
           'visible': const DBusBoolean(true),
         },
@@ -378,7 +508,7 @@ class LinuxSniTrayService {
       (
         menuIdNext,
         <String, DBusValue>{
-          'label': const DBusString('Next Track'),
+          'label': DBusString(l.nextTrack),
           'enabled': DBusBoolean(s.hasTrack),
           'visible': const DBusBoolean(true),
         },
@@ -416,7 +546,7 @@ class LinuxSniTrayService {
       (
         menuIdQuit,
         <String, DBusValue>{
-          'label': const DBusString('Quit'),
+          'label': DBusString(l.quit),
           'enabled': const DBusBoolean(true),
           'visible': const DBusBoolean(true),
         },
@@ -520,13 +650,14 @@ class _SniItemDBusObject extends DBusObject {
 
   Map<String, DBusValue> _properties() {
     final emptyPixmaps = DBusArray(DBusSignature('(iiay)'), const []);
+    final l = _service._labels;
     final tooltipBody = _service._state.hasTrack
         ? _service._state.nowPlaying
-        : 'Kikite Music Player';
+        : l.tooltipDefault;
     return {
       'Category': const DBusString('ApplicationStatus'),
       'Id': const DBusString('kikite'),
-      'Title': const DBusString('Kikite'),
+      'Title': DBusString(l.appTitle),
       'Status': const DBusString('Active'),
       'WindowId': const DBusUint32(0),
       'IconName': DBusString(_service._iconName),
@@ -540,7 +671,7 @@ class _SniItemDBusObject extends DBusObject {
       'ToolTip': DBusStruct([
         DBusString(_service._iconName),
         emptyPixmaps,
-        const DBusString('Kikite'),
+        DBusString(l.appTitle),
         DBusString(tooltipBody),
       ]),
       'ItemIsMenu': const DBusBoolean(false),

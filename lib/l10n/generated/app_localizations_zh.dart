@@ -11540,6 +11540,555 @@ class AppLocalizationsZh extends AppLocalizations {
   String finPlaybackCouldNotPlayPlaylist(String error) {
     return '无法播放歌单：$error';
   }
+
+  @override
+  String get coreAShortcutSeekBack5s => '快退 5 秒';
+
+  @override
+  String get coreAShortcutSeekForward5s => '快进 5 秒';
+
+  @override
+  String get coreAShortcutSeekBack10s => '快退 10 秒';
+
+  @override
+  String get coreAShortcutSeekForward10s => '快进 10 秒';
+
+  @override
+  String get coreAShortcutVolumeUp => '音量 +5%';
+
+  @override
+  String get coreAShortcutVolumeDown => '音量 -5%';
+
+  @override
+  String get coreAShortcutToggleQueuePanel => '切换队列面板';
+
+  @override
+  String get coreAShortcutToggleExpandedPlayer => '切换展开 / 全屏播放器';
+
+  @override
+  String get coreAShortcutCommandCenter => '命令中心 / 搜索';
+
+  @override
+  String get coreAShortcutStepBackPlayerView => '返回上一播放器视图';
+
+  @override
+  String get coreAUpdateDownloadAndRestart => '下载并重启';
+
+  @override
+  String get coreAUpdateDownloadAndInstall => '下载并安装';
+
+  @override
+  String get coreAUpdateDownloadAndOpenDmg => '下载并打开 DMG';
+
+  @override
+  String get coreAUpdateViewRelease => '查看发行版';
+
+  @override
+  String get coreAUpdateReload => '重新加载';
+
+  @override
+  String get coreATrayNotPlaying => '未在播放';
+
+  @override
+  String get coreATrayAddToFavorites => '添加到收藏';
+
+  @override
+  String get coreATrayRemoveFromFavorites => '取消收藏';
+
+  @override
+  String get coreATrayShowKikite => '显示 Kikite';
+
+  @override
+  String get coreATrayHideKikite => '隐藏 Kikite';
+
+  @override
+  String get coreATrayQuit => '退出';
+
+  @override
+  String get coreATrayTooltipDefault => 'Kikite 音乐播放器';
+
+  @override
+  String get coreBSessionLinuxDesktop => 'Linux 桌面端';
+
+  @override
+  String get coreBSessionWeb => '网页端';
+
+  @override
+  String get coreBSessionErrUnsupportedOrOffline => '服务器不支持会话功能或当前离线。';
+
+  @override
+  String get coreBSessionErrCodeRequired => '请输入 6 位会话代码。';
+
+  @override
+  String get coreBSessionErrDeviceOffline => '设备处于离线状态。';
+
+  @override
+  String get coreBSessionErrInvalidServerUrl => '请输入有效的服务器 URL。';
+
+  @override
+  String get coreBSessionErrInvalidGuestToken => '服务器未返回有效的访客会话令牌。';
+
+  @override
+  String get coreBSessionErrNotFound => '未找到会话。';
+
+  @override
+  String get coreBSessionErrNoControlPermission => '你没有控制此会话的权限。';
+
+  @override
+  String get coreBSessionErrPrivateOrUnavailable => '此会话为私有或无法加入。';
+
+  @override
+  String get coreBEqPresetFlat => '平直';
+
+  @override
+  String get coreBEqPresetBassBoost => '低音增强';
+
+  @override
+  String get coreBEqPresetVocal => '人声';
+
+  @override
+  String get coreBEqPresetElectronic => '电子';
+
+  @override
+  String get coreBEqPresetRock => '摇滚';
+
+  @override
+  String get coreBEqPresetAcoustic => '原声';
+
+  @override
+  String get coreBEqPresetLateNight => '深夜';
+
+  @override
+  String get coreBSmartRuleAllTracks => '所有曲目';
+
+  @override
+  String get coreBSmartRuleAnd => '且';
+
+  @override
+  String get coreBSmartRuleOr => '或';
+
+  @override
+  String get coreBSmartFieldPlays => '播放次数';
+
+  @override
+  String get coreBSmartFieldNeverPlayed => '从未播放';
+
+  @override
+  String get coreBSmartFieldAddedWithinDays => '最近添加（天）';
+
+  @override
+  String get coreBSmartFieldPlayedWithinDays => '最近播放（天）';
+
+  @override
+  String get coreBSmartFieldSampleRate => '采样率';
+
+  @override
+  String get coreBSmartFieldBitDepth => '位深';
+
+  @override
+  String get coreBSmartFieldHasLyrics => '包含歌词';
+
+  @override
+  String get coreBSmartFieldExplicit => '儿童不宜';
+
+  @override
+  String get coreBSmartFieldInPlaylist => '位于歌单中';
+
+  @override
+  String get coreBSmartFieldNotInPlaylist => '不在歌单中';
+
+  @override
+  String get coreBSmartFieldLibrary => '音乐库';
+
+  @override
+  String get coreBSmartOpNotContains => '不包含';
+
+  @override
+  String get coreBMbOAuthReceivedTitle => '已收到 MusicBrainz 登录响应';
+
+  @override
+  String get coreBMbOAuthFailedTitle => '无法完成 MusicBrainz 登录';
+
+  @override
+  String get coreBMbOAuthReceivedDetail => '你可以关闭此浏览器标签页并返回 Kikite。';
+
+  @override
+  String get coreBMbOAuthFailedDetail => '请返回 Kikite 并重试登录。';
+
+  @override
+  String get coreBMbOAuthMissingStateOrCode => '缺少 OAuth state 参数或授权码。';
+
+  @override
+  String get coreBMbOAuthErrConfigureClientId =>
+      '请先配置 MetaBrainz OAuth Client ID。';
+
+  @override
+  String get coreBMbOAuthErrNoClientId =>
+      '未配置 MetaBrainz OAuth Client ID。请在 metabrainz.org 上注册一个 Installed 应用并输入其 Client ID。';
+
+  @override
+  String get coreBMbOAuthErrLoopbackListener =>
+      '无法启动本地回环监听服务以接收 MusicBrainz 登录重定向。';
+
+  @override
+  String get coreBMbOAuthErrOpenBrowser => '无法在浏览器中打开 MusicBrainz 登录页面。';
+
+  @override
+  String get coreBMbOAuthErrStateMismatch => 'MusicBrainz 登录状态验证失败，请重试。';
+
+  @override
+  String coreBMbOAuthErrRejected(String reason) {
+    return 'MusicBrainz 登录被拒绝：$reason';
+  }
+
+  @override
+  String get coreBMbOAuthErrNoCode => 'MusicBrainz 未返回授权码。';
+
+  @override
+  String get coreBMbOAuthErrTimedOut => 'MusicBrainz 登录等待浏览器授权超时。';
+
+  @override
+  String get coreBMbOAuthErrCancelled => 'MusicBrainz 登录已取消。';
+
+  @override
+  String get coreBMbOAuthErrTokenExchangeFailed => '令牌交换失败';
+
+  @override
+  String get coreBMbOAuthErrUnexpectedTokenResp => 'MetaBrainz 令牌接口返回了意外响应。';
+
+  @override
+  String get coreBMbOAuthErrMissingTokens => 'MetaBrainz 令牌响应中缺少访问令牌或刷新令牌。';
+
+  @override
+  String get coreBMbOAuthErrMissingAccessToken => '缺少 MusicBrainz 访问令牌。';
+
+  @override
+  String get coreBMbOAuthErrFetchProfileFailed => '获取 MusicBrainz 账户资料失败';
+
+  @override
+  String get coreBMbOAuthErrUnexpectedUserinfoResp =>
+      'MetaBrainz 用户信息接口返回了意外响应。';
+
+  @override
+  String get coreBMbOAuthErrMissingUsername => 'MetaBrainz 用户信息响应中未包含用户名。';
+
+  @override
+  String get coreBMbOAuthErrRevokeFailed => '无法撤销 MusicBrainz 令牌';
+
+  @override
+  String coreBMbOAuthErrHttpStatus(String message, int statusCode) {
+    return '$message (HTTP $statusCode)';
+  }
+
+  @override
+  String get coreCAutoForYou => '为你推荐';
+
+  @override
+  String get coreCAutoQuickPicks => '快速推荐';
+
+  @override
+  String get coreCAutoStarredTracks => '收藏曲目';
+
+  @override
+  String get coreCAutoYourFavoriteSongs => '你收藏的歌曲';
+
+  @override
+  String get coreCAutoShuffleAll => '全部随机播放';
+
+  @override
+  String get coreCAutoShuffleDownloads => '随机播放已下载内容';
+
+  @override
+  String get coreCAutoDownloadedAlbums => '已下载专辑';
+
+  @override
+  String get coreCUnknownAlbum => '未知专辑';
+
+  @override
+  String get coreCCarPlayNoOfflineTracksYet => '暂无离线曲目';
+
+  @override
+  String coreCCarPlayDownloadedTracksCount(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count 首已下载曲目',
+      one: '1 首已下载曲目',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String coreCCarPlayTracksAvailableOffline(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count 首曲目可离线播放',
+      one: '1 首曲目可离线播放',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get coreCCarPlayDailyOnzokuPicks => '每日 Onzoku 精选';
+
+  @override
+  String get coreCCarPlayInstantPersonalMix => '即时个性混音';
+
+  @override
+  String get coreCCarPlayInstantLibraryRadio => '即时音乐库电台';
+
+  @override
+  String coreCCarPlayTracksReadyOffline(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count 首离线曲目已就绪',
+      one: '1 首离线曲目已就绪',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get coreCCarPlayQuickActions => '快捷操作';
+
+  @override
+  String get coreCCarPlayForYouEmptySubtitle => '连接你的服务器或下载音乐以便离线收听。';
+
+  @override
+  String get coreCCarPlayNoAlbums => '暂无专辑';
+
+  @override
+  String get coreCCarPlayNoAlbumsSubtitle => '你的专辑将显示在这里。';
+
+  @override
+  String get coreCCarPlayNoArtists => '暂无艺人';
+
+  @override
+  String get coreCCarPlayNoArtistsSubtitle => '你的艺人将显示在这里。';
+
+  @override
+  String get coreCCarPlayNoPlaylists => '暂无歌单';
+
+  @override
+  String get coreCCarPlayNoPlaylistsSubtitle => '你的歌单将显示在这里。';
+
+  @override
+  String get coreCCarPlayArtistNoAlbumsSubtitle => '未找到该艺人的专辑。';
+
+  @override
+  String get coreCCarPlayNoTracks => '暂无曲目';
+
+  @override
+  String get coreCCarPlayNoTracksSubtitle => '没有可播放的曲目。';
+
+  @override
+  String get coreCAutoShuffleDownloadsSubtitle => '随机顺序播放已下载的音乐';
+
+  @override
+  String get coreCAutoQuickPicksSubtitle => '每日混音与推荐';
+
+  @override
+  String get coreCAutoShuffleAllSubtitle => '从音乐库中随机播放歌曲';
+
+  @override
+  String get coreCAutoAvailableOffline => '可离线播放';
+
+  @override
+  String get coreCAutoShuffleAlbum => '随机播放专辑';
+
+  @override
+  String get coreCAutoShufflePlaylist => '随机播放歌单';
+
+  @override
+  String get coreCMobileUnfavorite => '取消收藏';
+
+  @override
+  String get coreCMobileStartMix => '启动混音';
+
+  @override
+  String get coreCMobileNotificationChannelName => 'Kikite 播放控制';
+
+  @override
+  String get coreCMobileNotificationChannelDesc => '媒体播放控制与锁屏控制';
+
+  @override
+  String get coreCErrServerUrlEmpty => '服务器 URL 为空';
+
+  @override
+  String coreCErrInvalidServerUrl(String url) {
+    return '无效的服务器 URL：$url';
+  }
+
+  @override
+  String get coreCErrShareNotFound => '未找到分享';
+
+  @override
+  String get coreCErrRequestTimedOut => '请求超时';
+
+  @override
+  String get coreCErrRequestTimedOutAfter30s => '请求在 30 秒后超时';
+
+  @override
+  String coreCErrServerUnreachable(String error) {
+    return '无法连接服务器：$error';
+  }
+
+  @override
+  String coreCErrNetworkError(String error) {
+    return '网络错误：$error';
+  }
+
+  @override
+  String coreCErrHttpFromServer(int statusCode) {
+    return '服务器返回 HTTP $statusCode';
+  }
+
+  @override
+  String coreCErrHttpAuthFailed(int statusCode) {
+    return 'HTTP $statusCode 身份验证失败';
+  }
+
+  @override
+  String coreCErrInvalidServerResponse(String error) {
+    return '无效的服务器响应：$error';
+  }
+
+  @override
+  String get coreCErrMissingSubsonicEnvelope => '缺少 subsonic-response 响应封装';
+
+  @override
+  String get coreCErrUnknownOpenSubsonic => '未知 OpenSubsonic 错误';
+
+  @override
+  String get coreCErrAlbumNotFound => '未找到专辑';
+
+  @override
+  String get coreCErrArtistNotFound => '未找到艺人';
+
+  @override
+  String get coreCErrPlaylistNotFound => '未找到歌单';
+
+  @override
+  String get coreCErrSongNotFound => '未找到歌曲';
+
+  @override
+  String get coreCErrShareCreationEmpty => '创建分享返回了空响应';
+
+  @override
+  String get coreCErrUploadTimedOut => '上传超时';
+
+  @override
+  String coreCErrUploadNetworkError(String error) {
+    return '上传网络错误：$error';
+  }
+
+  @override
+  String coreCErrUploadError(String error) {
+    return '上传错误：$error';
+  }
+
+  @override
+  String get coreCErrServerNoUpload => '服务器不支持 upload.view';
+
+  @override
+  String coreCErrUploadAuthFailed(int statusCode) {
+    return '上传身份验证失败 (HTTP $statusCode)';
+  }
+
+  @override
+  String get coreCErrUploadTooLarge => '上传被拒绝：文件过大 (HTTP 413)';
+
+  @override
+  String coreCErrUploadFailedHttpFromServer(int statusCode) {
+    return '上传失败：服务器返回 HTTP $statusCode';
+  }
+
+  @override
+  String coreCErrUploadFailedHttp(int statusCode) {
+    return '上传失败 (HTTP $statusCode)';
+  }
+
+  @override
+  String coreCErrInvalidUploadResponse(String error) {
+    return '无效的上传响应：$error';
+  }
+
+  @override
+  String get coreCErrUploadFailed => '上传失败';
+
+  @override
+  String get coreCErrUploadBatchFinalizeTimedOut => '上传批次完成确认超时';
+
+  @override
+  String coreCErrUploadBatchFinalizeNetworkError(String error) {
+    return '上传批次完成确认网络错误：$error';
+  }
+
+  @override
+  String coreCErrUploadBatchFinalizeError(String error) {
+    return '上传批次完成确认错误：$error';
+  }
+
+  @override
+  String coreCErrUploadBatchFinalizeFailedHttp(int statusCode) {
+    return '上传批次完成确认失败 (HTTP $statusCode)';
+  }
+
+  @override
+  String coreCErrInvalidUploadBatchFinalizeResponse(String error) {
+    return '无效的上传批次完成确认响应：$error';
+  }
+
+  @override
+  String get coreCErrUploadBatchFinalizeFailed => '上传批次完成确认失败';
+
+  @override
+  String get coreCErrNoKeyReturned => '未返回密钥';
+
+  @override
+  String get coreCLabelLogDownload => '日志下载';
+
+  @override
+  String get coreCLabelPlaylistExport => '歌单导出';
+
+  @override
+  String coreCErrLabeledTimedOut(String label) {
+    return '$label超时';
+  }
+
+  @override
+  String coreCErrLabeledNetworkError(String label, String error) {
+    return '$label网络错误：$error';
+  }
+
+  @override
+  String coreCErrLabeledError(String label, String error) {
+    return '$label错误：$error';
+  }
+
+  @override
+  String coreCErrLabeledFailedHttp(String label, int statusCode) {
+    return '$label失败 (HTTP $statusCode)';
+  }
+
+  @override
+  String coreCErrLabeledAuthFailed(String label, int statusCode) {
+    return '$label身份验证失败 (HTTP $statusCode)';
+  }
+
+  @override
+  String coreCErrLocalEndpointUnsupported(String endpoint) {
+    return '本地文件夹模式不支持接口“$endpoint”';
+  }
+
+  @override
+  String get coreCLocalUntitledPlaylist => '未命名歌单';
+
+  @override
+  String coreCErrLocalReadPlaylistFile(String path, String error) {
+    return '无法读取歌单文件“$path”：$error';
+  }
 }
 
 /// The translations for Chinese, as used in Taiwan (`zh_TW`).
@@ -23082,5 +23631,554 @@ class AppLocalizationsZhTw extends AppLocalizationsZh {
   @override
   String finPlaybackCouldNotPlayPlaylist(String error) {
     return '無法播放播放清單：$error';
+  }
+
+  @override
+  String get coreAShortcutSeekBack5s => '倒轉 5 秒';
+
+  @override
+  String get coreAShortcutSeekForward5s => '快轉 5 秒';
+
+  @override
+  String get coreAShortcutSeekBack10s => '倒轉 10 秒';
+
+  @override
+  String get coreAShortcutSeekForward10s => '快轉 10 秒';
+
+  @override
+  String get coreAShortcutVolumeUp => '音量 +5%';
+
+  @override
+  String get coreAShortcutVolumeDown => '音量 -5%';
+
+  @override
+  String get coreAShortcutToggleQueuePanel => '切換佇列面板';
+
+  @override
+  String get coreAShortcutToggleExpandedPlayer => '切換展開 / 全螢幕播放器';
+
+  @override
+  String get coreAShortcutCommandCenter => '指令中心 / 搜尋';
+
+  @override
+  String get coreAShortcutStepBackPlayerView => '返回上一層播放器檢視';
+
+  @override
+  String get coreAUpdateDownloadAndRestart => '下載並重新啟動';
+
+  @override
+  String get coreAUpdateDownloadAndInstall => '下載並安裝';
+
+  @override
+  String get coreAUpdateDownloadAndOpenDmg => '下載並開啟 DMG';
+
+  @override
+  String get coreAUpdateViewRelease => '檢視發行版本';
+
+  @override
+  String get coreAUpdateReload => '重新載入';
+
+  @override
+  String get coreATrayNotPlaying => '未在播放';
+
+  @override
+  String get coreATrayAddToFavorites => '加入最愛';
+
+  @override
+  String get coreATrayRemoveFromFavorites => '從最愛移除';
+
+  @override
+  String get coreATrayShowKikite => '顯示 Kikite';
+
+  @override
+  String get coreATrayHideKikite => '隱藏 Kikite';
+
+  @override
+  String get coreATrayQuit => '結束';
+
+  @override
+  String get coreATrayTooltipDefault => 'Kikite 音樂播放器';
+
+  @override
+  String get coreBSessionLinuxDesktop => 'Linux 桌面版';
+
+  @override
+  String get coreBSessionWeb => '網頁版';
+
+  @override
+  String get coreBSessionErrUnsupportedOrOffline => '伺服器不支援工作階段功能或目前離線。';
+
+  @override
+  String get coreBSessionErrCodeRequired => '請輸入 6 碼工作階段代碼。';
+
+  @override
+  String get coreBSessionErrDeviceOffline => '裝置處於離線狀態。';
+
+  @override
+  String get coreBSessionErrInvalidServerUrl => '請輸入有效的伺服器 URL。';
+
+  @override
+  String get coreBSessionErrInvalidGuestToken => '伺服器未回傳有效的訪客工作階段權杖。';
+
+  @override
+  String get coreBSessionErrNotFound => '找不到工作階段。';
+
+  @override
+  String get coreBSessionErrNoControlPermission => '你沒有控制此工作階段的權限。';
+
+  @override
+  String get coreBSessionErrPrivateOrUnavailable => '此工作階段為私人或無法加入。';
+
+  @override
+  String get coreBEqPresetFlat => '平坦';
+
+  @override
+  String get coreBEqPresetBassBoost => '重低音增強';
+
+  @override
+  String get coreBEqPresetVocal => '人聲';
+
+  @override
+  String get coreBEqPresetElectronic => '電子';
+
+  @override
+  String get coreBEqPresetRock => '搖滾';
+
+  @override
+  String get coreBEqPresetAcoustic => '原音';
+
+  @override
+  String get coreBEqPresetLateNight => '深夜';
+
+  @override
+  String get coreBSmartRuleAllTracks => '所有曲目';
+
+  @override
+  String get coreBSmartRuleAnd => '且';
+
+  @override
+  String get coreBSmartRuleOr => '或';
+
+  @override
+  String get coreBSmartFieldPlays => '播放次數';
+
+  @override
+  String get coreBSmartFieldNeverPlayed => '從未播放';
+
+  @override
+  String get coreBSmartFieldAddedWithinDays => '最近新增（天）';
+
+  @override
+  String get coreBSmartFieldPlayedWithinDays => '最近播放（天）';
+
+  @override
+  String get coreBSmartFieldSampleRate => '取樣率';
+
+  @override
+  String get coreBSmartFieldBitDepth => '位元深度';
+
+  @override
+  String get coreBSmartFieldHasLyrics => '包含歌詞';
+
+  @override
+  String get coreBSmartFieldExplicit => '兒童不宜';
+
+  @override
+  String get coreBSmartFieldInPlaylist => '位於播放清單中';
+
+  @override
+  String get coreBSmartFieldNotInPlaylist => '不在播放清單中';
+
+  @override
+  String get coreBSmartFieldLibrary => '音樂庫';
+
+  @override
+  String get coreBSmartOpNotContains => '不包含';
+
+  @override
+  String get coreBMbOAuthReceivedTitle => '已收到 MusicBrainz 登入回應';
+
+  @override
+  String get coreBMbOAuthFailedTitle => '無法完成 MusicBrainz 登入';
+
+  @override
+  String get coreBMbOAuthReceivedDetail => '你可以關閉此瀏覽器分頁並返回 Kikite。';
+
+  @override
+  String get coreBMbOAuthFailedDetail => '請返回 Kikite 並重新嘗試登入。';
+
+  @override
+  String get coreBMbOAuthMissingStateOrCode => '缺少 OAuth state 參數或授權碼。';
+
+  @override
+  String get coreBMbOAuthErrConfigureClientId =>
+      '請先設定 MetaBrainz OAuth Client ID。';
+
+  @override
+  String get coreBMbOAuthErrNoClientId =>
+      '尚未設定 MetaBrainz OAuth Client ID。請在 metabrainz.org 註冊一個 Installed 應用程式並輸入其 Client ID。';
+
+  @override
+  String get coreBMbOAuthErrLoopbackListener =>
+      '無法啟動本機回環監聽服務以接收 MusicBrainz 登入重新導向。';
+
+  @override
+  String get coreBMbOAuthErrOpenBrowser => '無法在瀏覽器中開啟 MusicBrainz 登入頁面。';
+
+  @override
+  String get coreBMbOAuthErrStateMismatch => 'MusicBrainz 登入狀態驗證失敗，請再試一次。';
+
+  @override
+  String coreBMbOAuthErrRejected(String reason) {
+    return 'MusicBrainz 登入遭拒：$reason';
+  }
+
+  @override
+  String get coreBMbOAuthErrNoCode => 'MusicBrainz 未回傳授權碼。';
+
+  @override
+  String get coreBMbOAuthErrTimedOut => 'MusicBrainz 登入等待瀏覽器授權逾時。';
+
+  @override
+  String get coreBMbOAuthErrCancelled => '已取消 MusicBrainz 登入。';
+
+  @override
+  String get coreBMbOAuthErrTokenExchangeFailed => '權杖交換失敗';
+
+  @override
+  String get coreBMbOAuthErrUnexpectedTokenResp => 'MetaBrainz 權杖端點回傳了非預期的回應。';
+
+  @override
+  String get coreBMbOAuthErrMissingTokens => 'MetaBrainz 權杖回應中缺少存取權杖或重新整理權杖。';
+
+  @override
+  String get coreBMbOAuthErrMissingAccessToken => '缺少 MusicBrainz 存取權杖。';
+
+  @override
+  String get coreBMbOAuthErrFetchProfileFailed => '取得 MusicBrainz 帳號資料失敗';
+
+  @override
+  String get coreBMbOAuthErrUnexpectedUserinfoResp =>
+      'MetaBrainz 使用者資訊端點回傳了非預期的回應。';
+
+  @override
+  String get coreBMbOAuthErrMissingUsername => 'MetaBrainz 使用者資訊回應中未包含使用者名稱。';
+
+  @override
+  String get coreBMbOAuthErrRevokeFailed => '無法撤銷 MusicBrainz 權杖';
+
+  @override
+  String coreBMbOAuthErrHttpStatus(String message, int statusCode) {
+    return '$message (HTTP $statusCode)';
+  }
+
+  @override
+  String get coreCAutoForYou => '為你推薦';
+
+  @override
+  String get coreCAutoQuickPicks => '快速精選';
+
+  @override
+  String get coreCAutoStarredTracks => '最愛曲目';
+
+  @override
+  String get coreCAutoYourFavoriteSongs => '你最愛的歌曲';
+
+  @override
+  String get coreCAutoShuffleAll => '全部隨機播放';
+
+  @override
+  String get coreCAutoShuffleDownloads => '隨機播放已下載項目';
+
+  @override
+  String get coreCAutoDownloadedAlbums => '已下載專輯';
+
+  @override
+  String get coreCUnknownAlbum => '未知專輯';
+
+  @override
+  String get coreCCarPlayNoOfflineTracksYet => '尚無離線曲目';
+
+  @override
+  String coreCCarPlayDownloadedTracksCount(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count 首已下載曲目',
+      one: '1 首已下載曲目',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String coreCCarPlayTracksAvailableOffline(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count 首曲目可離線播放',
+      one: '1 首曲目可離線播放',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get coreCCarPlayDailyOnzokuPicks => '每日 Onzoku 精選';
+
+  @override
+  String get coreCCarPlayInstantPersonalMix => '即時個人混音';
+
+  @override
+  String get coreCCarPlayInstantLibraryRadio => '即時音樂庫電台';
+
+  @override
+  String coreCCarPlayTracksReadyOffline(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count 首離線曲目已就緒',
+      one: '1 首離線曲目已就緒',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get coreCCarPlayQuickActions => '快速操作';
+
+  @override
+  String get coreCCarPlayForYouEmptySubtitle => '連線至你的伺服器或下載音樂以便離線聆聽。';
+
+  @override
+  String get coreCCarPlayNoAlbums => '沒有專輯';
+
+  @override
+  String get coreCCarPlayNoAlbumsSubtitle => '你的專輯會顯示在這裡。';
+
+  @override
+  String get coreCCarPlayNoArtists => '沒有藝人';
+
+  @override
+  String get coreCCarPlayNoArtistsSubtitle => '你的藝人會顯示在這裡。';
+
+  @override
+  String get coreCCarPlayNoPlaylists => '沒有播放清單';
+
+  @override
+  String get coreCCarPlayNoPlaylistsSubtitle => '你的播放清單會顯示在這裡。';
+
+  @override
+  String get coreCCarPlayArtistNoAlbumsSubtitle => '找不到此藝人的專輯。';
+
+  @override
+  String get coreCCarPlayNoTracks => '沒有曲目';
+
+  @override
+  String get coreCCarPlayNoTracksSubtitle => '沒有可播放的曲目。';
+
+  @override
+  String get coreCAutoShuffleDownloadsSubtitle => '以隨機順序播放已下載的音樂';
+
+  @override
+  String get coreCAutoQuickPicksSubtitle => '每日混音與推薦';
+
+  @override
+  String get coreCAutoShuffleAllSubtitle => '從音樂庫中隨機播放歌曲';
+
+  @override
+  String get coreCAutoAvailableOffline => '可離線播放';
+
+  @override
+  String get coreCAutoShuffleAlbum => '隨機播放專輯';
+
+  @override
+  String get coreCAutoShufflePlaylist => '隨機播放播放清單';
+
+  @override
+  String get coreCMobileUnfavorite => '從最愛移除';
+
+  @override
+  String get coreCMobileStartMix => '開始混音';
+
+  @override
+  String get coreCMobileNotificationChannelName => 'Kikite 播放控制';
+
+  @override
+  String get coreCMobileNotificationChannelDesc => '媒體播放控制與鎖定畫面控制';
+
+  @override
+  String get coreCErrServerUrlEmpty => '伺服器 URL 為空';
+
+  @override
+  String coreCErrInvalidServerUrl(String url) {
+    return '無效的伺服器 URL：$url';
+  }
+
+  @override
+  String get coreCErrShareNotFound => '找不到分享';
+
+  @override
+  String get coreCErrRequestTimedOut => '請求逾時';
+
+  @override
+  String get coreCErrRequestTimedOutAfter30s => '請求在 30 秒後逾時';
+
+  @override
+  String coreCErrServerUnreachable(String error) {
+    return '無法連線至伺服器：$error';
+  }
+
+  @override
+  String coreCErrNetworkError(String error) {
+    return '網路錯誤：$error';
+  }
+
+  @override
+  String coreCErrHttpFromServer(int statusCode) {
+    return '伺服器回傳 HTTP $statusCode';
+  }
+
+  @override
+  String coreCErrHttpAuthFailed(int statusCode) {
+    return 'HTTP $statusCode 驗證失敗';
+  }
+
+  @override
+  String coreCErrInvalidServerResponse(String error) {
+    return '無效的伺服器回應：$error';
+  }
+
+  @override
+  String get coreCErrMissingSubsonicEnvelope => '缺少 subsonic-response 回應封裝';
+
+  @override
+  String get coreCErrUnknownOpenSubsonic => '未知的 OpenSubsonic 錯誤';
+
+  @override
+  String get coreCErrAlbumNotFound => '找不到專輯';
+
+  @override
+  String get coreCErrArtistNotFound => '找不到藝人';
+
+  @override
+  String get coreCErrPlaylistNotFound => '找不到播放清單';
+
+  @override
+  String get coreCErrSongNotFound => '找不到歌曲';
+
+  @override
+  String get coreCErrShareCreationEmpty => '建立分享時回傳了空回應';
+
+  @override
+  String get coreCErrUploadTimedOut => '上傳逾時';
+
+  @override
+  String coreCErrUploadNetworkError(String error) {
+    return '上傳網路錯誤：$error';
+  }
+
+  @override
+  String coreCErrUploadError(String error) {
+    return '上傳錯誤：$error';
+  }
+
+  @override
+  String get coreCErrServerNoUpload => '伺服器不支援 upload.view';
+
+  @override
+  String coreCErrUploadAuthFailed(int statusCode) {
+    return '上傳驗證失敗 (HTTP $statusCode)';
+  }
+
+  @override
+  String get coreCErrUploadTooLarge => '上傳遭拒：檔案過大 (HTTP 413)';
+
+  @override
+  String coreCErrUploadFailedHttpFromServer(int statusCode) {
+    return '上傳失敗：伺服器回傳 HTTP $statusCode';
+  }
+
+  @override
+  String coreCErrUploadFailedHttp(int statusCode) {
+    return '上傳失敗 (HTTP $statusCode)';
+  }
+
+  @override
+  String coreCErrInvalidUploadResponse(String error) {
+    return '無效的上傳回應：$error';
+  }
+
+  @override
+  String get coreCErrUploadFailed => '上傳失敗';
+
+  @override
+  String get coreCErrUploadBatchFinalizeTimedOut => '上傳批次完成確認逾時';
+
+  @override
+  String coreCErrUploadBatchFinalizeNetworkError(String error) {
+    return '上傳批次完成確認網路錯誤：$error';
+  }
+
+  @override
+  String coreCErrUploadBatchFinalizeError(String error) {
+    return '上傳批次完成確認錯誤：$error';
+  }
+
+  @override
+  String coreCErrUploadBatchFinalizeFailedHttp(int statusCode) {
+    return '上傳批次完成確認失敗 (HTTP $statusCode)';
+  }
+
+  @override
+  String coreCErrInvalidUploadBatchFinalizeResponse(String error) {
+    return '無效的上傳批次完成確認回應：$error';
+  }
+
+  @override
+  String get coreCErrUploadBatchFinalizeFailed => '上傳批次完成確認失敗';
+
+  @override
+  String get coreCErrNoKeyReturned => '未回傳金鑰';
+
+  @override
+  String get coreCLabelLogDownload => '紀錄下載';
+
+  @override
+  String get coreCLabelPlaylistExport => '播放清單匯出';
+
+  @override
+  String coreCErrLabeledTimedOut(String label) {
+    return '$label逾時';
+  }
+
+  @override
+  String coreCErrLabeledNetworkError(String label, String error) {
+    return '$label網路錯誤：$error';
+  }
+
+  @override
+  String coreCErrLabeledError(String label, String error) {
+    return '$label錯誤：$error';
+  }
+
+  @override
+  String coreCErrLabeledFailedHttp(String label, int statusCode) {
+    return '$label失敗 (HTTP $statusCode)';
+  }
+
+  @override
+  String coreCErrLabeledAuthFailed(String label, int statusCode) {
+    return '$label驗證失敗 (HTTP $statusCode)';
+  }
+
+  @override
+  String coreCErrLocalEndpointUnsupported(String endpoint) {
+    return '本機資料夾模式不支援端點「$endpoint」';
+  }
+
+  @override
+  String get coreCLocalUntitledPlaylist => '未命名播放清單';
+
+  @override
+  String coreCErrLocalReadPlaylistFile(String path, String error) {
+    return '無法讀取播放清單檔案「$path」：$error';
   }
 }
