@@ -656,6 +656,7 @@ void main() {
 
       expect(find.text('Midnight Run'), findsOneWidget);
 
+      await tester.ensureVisible(find.text('Auto-tag'));
       await tester.tap(find.text('Auto-tag'));
       await tester.pumpAndSettle();
       expect(posts.length, 1);
@@ -664,6 +665,13 @@ void main() {
         'songIds': ['s-1'],
       });
 
+      // Clear the "Queued for Auto-tag" snackbar so it doesn't sit over bottom actions.
+      ScaffoldMessenger.of(
+        tester.element(find.byType(TaggingSettingsSection)),
+      ).clearSnackBars();
+      await tester.pumpAndSettle();
+
+      await tester.ensureVisible(find.text('Edit tags'));
       await tester.tap(find.text('Edit tags'));
       await tester.pumpAndSettle();
       expect(find.text('Edit tags — Midnight Run'), findsOneWidget);

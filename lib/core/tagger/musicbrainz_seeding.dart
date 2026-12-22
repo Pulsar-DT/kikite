@@ -8,6 +8,9 @@ final RegExp _seedLeadingTrackNumPattern = RegExp(
   r'^(?:d?\d+[-.\s_]+)?\d{1,3}\s*[-._)]\s*',
   caseSensitive: false,
 );
+final RegExp _seedUuidPattern = RegExp(
+  r'^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$',
+);
 
 /// Strips audio file extensions and leading track numbers from a path or
 /// filename to produce a clean human-readable track title hint.
@@ -18,9 +21,41 @@ String stripAudioFilenameNoise(String rawPath) {
   return noNum.replaceAll('_', ' ').trim();
 }
 
-/// Safe maximum GET URL length before switching to a local auto-POST form (when
-/// available) so Windows `rundll32`/browser URL limits are never hit.
-const int kMusicBrainzSafeGetUrlLength = 1900;
+/// Formats a track duration in seconds as `M:SS` (matching Picard's
+/// `format_time` used by MusicBrainz's `/recording/create` editor).
+String formatMusicBrainzRecordingLength(int durationSeconds) {
+  if (durationSeconds <= 0) return '';
+  final minutes = durationSeconds ~/ 60;
+  final seconds = durationSeconds % 60;
+  return '$minutes:${seconds.toString().padLeft(2, '0')}';
+}
+
+/// Builds the MusicBrainz editor form action URI (`https://musicbrainz.org<path>`)
+/// with `tport=<taggerPort>` on the query string when active.
+///
+/// MusicBrainz reads `tport` from the URL query string (NOT from POST form body
+/// parameters — `ReleaseEditor.pm` rejects `tport` if sent in the POST body).
+Uri buildMusicBrainzSeedActionUri(String path, {int? taggerPort}) {
+  final normalizedPath = path.startsWith('/') ? path : '/$path';
+  final query = (taggerPort != null && taggerPort > 0)
+      ? <String, String>{'tport': '$taggerPort'}
+      : null;
+  return Uri.https('musicbrainz.org', normalizedPath, query);
+}
+
+void _addArtistCreditFields(
+  Map<String, String> fields,
+  String prefix,
+  String artistName,
+) {
+  final trimmed = artistName.trim();
+  if (trimmed.isEmpty) return;
+  // Match Picard's picard/browser/addrelease.py:
+  // - `.name` sets the "Artist as credited" string once linked
+  // - `.artist.name` pre-fills the MusicBrainz Artist entity search box
+  fields['$prefix.names.0.name'] = trimmed;
+  fields['$prefix.names.0.artist.name'] = trimmed;
+}
 
 class _SeedTrackEntry {
   const _SeedTrackEntry({
@@ -30,6 +65,8 @@ class _SeedTrackEntry {
     required this.title,
     required this.artist,
     required this.durationSeconds,
+    this.year = 0,
+    this.mbRecordingId = '',
   });
 
   final int disc;
@@ -38,28 +75,37 @@ class _SeedTrackEntry {
   final String title;
   final String artist;
   final int durationSeconds;
+  final int year;
+  final String mbRecordingId;
 }
 
-/// Builds the official MusicBrainz Release Editor seeding field map
-/// (`https://musicbrainz.org/release/add`) for [item], matching MusicBrainz
-/// Picard's "Add Cluster As Release…" workflow.
-///
-/// The resulting map works identically for both `GET` query parameters and
-/// `POST` form submissions.
-Map<String, String> buildMusicBrainzReleaseSeedFields(
+class _ExtractedSeedData {
+  const _ExtractedSeedData({
+    required this.tracks,
+    required this.releaseTitle,
+    required this.releaseArtist,
+    required this.unambiguousYear,
+  });
+
+  final List<_SeedTrackEntry> tracks;
+  final String releaseTitle;
+  final String releaseArtist;
+  final int? unambiguousYear;
+}
+
+_ExtractedSeedData _extractSeedData(
   TaggerQueueItem item, {
   TaggerCandidate? activeCandidate,
   String? overrideAlbum,
   String? overrideArtist,
   int? overrideYear,
-  String? editNote,
-  int? taggerPort,
 }) {
   final rawTracks = <_SeedTrackEntry>[];
 
   String? fallbackAlbum;
-  String? fallbackArtist;
-  var fallbackYear = 0;
+  String? fallbackAlbumArtist;
+  String? fallbackTrackArtist;
+  final distinctYears = <int>{};
 
   if (item.currentTags.isNotEmpty) {
     for (var i = 0; i < item.currentTags.length; i++) {
@@ -87,17 +133,19 @@ Map<String, String> buildMusicBrainzReleaseSeedFields(
           tag.album.trim().isNotEmpty) {
         fallbackAlbum = tag.album.trim();
       }
-      if (fallbackArtist == null || fallbackArtist.isEmpty) {
-        if (tag.albumArtist.trim().isNotEmpty) {
-          fallbackArtist = tag.albumArtist.trim();
-        } else if (artist.isNotEmpty) {
-          fallbackArtist = artist;
-        }
+      if ((fallbackAlbumArtist == null || fallbackAlbumArtist.isEmpty) &&
+          tag.albumArtist.trim().isNotEmpty) {
+        fallbackAlbumArtist = tag.albumArtist.trim();
       }
-      if (fallbackYear <= 0 && tag.year > 0) {
-        fallbackYear = tag.year;
+      if ((fallbackTrackArtist == null || fallbackTrackArtist.isEmpty) &&
+          artist.isNotEmpty) {
+        fallbackTrackArtist = artist;
+      }
+      if (tag.year >= 1900 && tag.year <= 2100) {
+        distinctYears.add(tag.year);
       }
 
+      final recId = tag.mbRecordingId.trim();
       rawTracks.add(
         _SeedTrackEntry(
           disc: tag.disc > 0 ? tag.disc : 1,
@@ -106,13 +154,19 @@ Map<String, String> buildMusicBrainzReleaseSeedFields(
           title: title.isNotEmpty ? title : 'Track ${i + 1}',
           artist: artist,
           durationSeconds: tag.duration > 0 ? tag.duration : 0,
+          year: tag.year,
+          mbRecordingId: _seedUuidPattern.hasMatch(recId)
+              ? recId.toLowerCase()
+              : '',
         ),
       );
     }
   } else if (activeCandidate != null && activeCandidate.tracks.isNotEmpty) {
     fallbackAlbum = activeCandidate.album.trim();
-    fallbackArtist = activeCandidate.artist.trim();
-    fallbackYear = activeCandidate.year;
+    fallbackAlbumArtist = activeCandidate.artist.trim();
+    if (activeCandidate.year >= 1900 && activeCandidate.year <= 2100) {
+      distinctYears.add(activeCandidate.year);
+    }
     for (var i = 0; i < activeCandidate.tracks.length; i++) {
       final match = activeCandidate.tracks[i];
       final t = match.after;
@@ -126,6 +180,9 @@ Map<String, String> buildMusicBrainzReleaseSeedFields(
           ? t.artist.trim()
           : b.artist.trim();
       final duration = t.duration > 0 ? t.duration : b.duration;
+      final recId = t.mbRecordingId.trim().isNotEmpty
+          ? t.mbRecordingId.trim()
+          : b.mbRecordingId.trim();
       rawTracks.add(
         _SeedTrackEntry(
           disc: (t.disc > 0 ? t.disc : (b.disc > 0 ? b.disc : 1)),
@@ -134,6 +191,10 @@ Map<String, String> buildMusicBrainzReleaseSeedFields(
           title: title.isNotEmpty ? title : 'Track ${i + 1}',
           artist: artist,
           durationSeconds: duration > 0 ? duration : 0,
+          year: t.year > 0 ? t.year : b.year,
+          mbRecordingId: _seedUuidPattern.hasMatch(recId)
+              ? recId.toLowerCase()
+              : '',
         ),
       );
     }
@@ -147,9 +208,9 @@ Map<String, String> buildMusicBrainzReleaseSeedFields(
         artist = split.first.trim();
         title = split.sublist(1).join(' - ').trim();
       }
-      if ((fallbackArtist == null || fallbackArtist.isEmpty) &&
+      if ((fallbackTrackArtist == null || fallbackTrackArtist.isEmpty) &&
           artist.isNotEmpty) {
-        fallbackArtist = artist;
+        fallbackTrackArtist = artist;
       }
       rawTracks.add(
         _SeedTrackEntry(
@@ -164,14 +225,18 @@ Map<String, String> buildMusicBrainzReleaseSeedFields(
     }
   }
 
+  var fallbackArtist = (fallbackAlbumArtist?.isNotEmpty == true)
+      ? fallbackAlbumArtist
+      : fallbackTrackArtist;
+
   // Fallback release name / artist from folder / queue label when tags are blank.
   final folderHint = item.label.trim().isNotEmpty
       ? item.label.trim()
       : (item.sourceDir.isNotEmpty
             ? item.sourceDir
-                  .split('/')
-                  .where((s) => s.isNotEmpty)
-                  .lastOrNull ??
+                      .split('/')
+                      .where((s) => s.isNotEmpty)
+                      .lastOrNull ??
                   ''
             : '');
   if ((fallbackAlbum == null || fallbackAlbum.isEmpty) &&
@@ -199,21 +264,59 @@ Map<String, String> buildMusicBrainzReleaseSeedFields(
   final releaseArtist = (overrideArtist?.trim().isNotEmpty == true)
       ? overrideArtist!.trim()
       : (fallbackArtist ?? '');
-  final year = (overrideYear != null && overrideYear > 0)
-      ? overrideYear
-      : fallbackYear;
+
+  final int? unambiguousYear;
+  if (overrideYear != null && overrideYear >= 1900 && overrideYear <= 2100) {
+    unambiguousYear = overrideYear;
+  } else if (distinctYears.length == 1) {
+    unambiguousYear = distinctYears.first;
+  } else {
+    unambiguousYear = null;
+  }
+
+  return _ExtractedSeedData(
+    tracks: rawTracks,
+    releaseTitle: releaseTitle,
+    releaseArtist: releaseArtist,
+    unambiguousYear: unambiguousYear,
+  );
+}
+
+/// Builds the official MusicBrainz Release Editor `POST` seeding field map
+/// (`https://musicbrainz.org/release/add`) for [item], matching MusicBrainz
+/// Picard's `picard/browser/addrelease.py` and `ReleaseEditor.pm`.
+///
+/// NOTE: MusicBrainz's `/release/add` editor ONLY reads seeded release/track
+/// parameters from the HTTP `POST` body (`$c->req->body_params`), and rejects
+/// unknown body fields like `tport` — pass `tport` on the `<form action>` URL
+/// query string via [buildMusicBrainzSeedActionUri] / [buildMusicBrainzSeedHtml].
+Map<String, String> buildMusicBrainzReleaseSeedFields(
+  TaggerQueueItem item, {
+  TaggerCandidate? activeCandidate,
+  String? overrideAlbum,
+  String? overrideArtist,
+  int? overrideYear,
+  String? editNote,
+}) {
+  final extracted = _extractSeedData(
+    item,
+    activeCandidate: activeCandidate,
+    overrideAlbum: overrideAlbum,
+    overrideArtist: overrideArtist,
+    overrideYear: overrideYear,
+  );
+  final rawTracks = extracted.tracks;
 
   final fields = <String, String>{};
-  if (releaseTitle.isNotEmpty) {
-    fields['name'] = releaseTitle;
+  if (extracted.releaseTitle.isNotEmpty) {
+    fields['name'] = extracted.releaseTitle;
   }
-  if (releaseArtist.isNotEmpty) {
-    fields['artist_credit.names.0.name'] = releaseArtist;
-  }
+  _addArtistCreditFields(fields, 'artist_credit', extracted.releaseArtist);
+
   fields['status'] = 'official';
   fields['type'] = rawTracks.length == 1 ? 'Single' : 'Album';
-  if (year >= 1900 && year <= 2100) {
-    fields['date.year'] = '$year';
+  if (extracted.unambiguousYear != null) {
+    fields['events.0.date.year'] = '${extracted.unambiguousYear}';
   }
 
   // Group tracks by disc number while preserving track order.
@@ -245,9 +348,10 @@ Map<String, String> buildMusicBrainzReleaseSeedFields(
       }
       final trackArtist = track.artist.isNotEmpty
           ? track.artist
-          : releaseArtist;
-      if (trackArtist.isNotEmpty) {
-        fields['$prefix.artist_credit.names.0.name'] = trackArtist;
+          : extracted.releaseArtist;
+      _addArtistCreditFields(fields, '$prefix.artist_credit', trackArtist);
+      if (track.mbRecordingId.isNotEmpty) {
+        fields['$prefix.recording'] = track.mbRecordingId;
       }
     }
   }
@@ -256,34 +360,46 @@ Map<String, String> buildMusicBrainzReleaseSeedFields(
       ? editNote!.trim()
       : 'Seeded from Kikite';
 
-  if (taggerPort != null && taggerPort > 0) {
-    fields['tport'] = '$taggerPort';
-  }
-
   return fields;
 }
 
-/// Builds the MusicBrainz Release Editor URL (`https://musicbrainz.org/release/add?...`)
-/// seeded with [item]'s metadata and optional [taggerPort].
-Uri buildMusicBrainzReleaseSeedUri(
+/// Builds the MusicBrainz Standalone Recording seeding field map
+/// (`https://musicbrainz.org/recording/create`) for a single-track [item],
+/// matching Picard's `_get_file_as_recording_data`.
+Map<String, String> buildMusicBrainzRecordingSeedFields(
   TaggerQueueItem item, {
   TaggerCandidate? activeCandidate,
-  String? overrideAlbum,
+  String? overrideTitle,
   String? overrideArtist,
-  int? overrideYear,
-  String? editNote,
-  int? taggerPort,
 }) {
-  final fields = buildMusicBrainzReleaseSeedFields(
+  final extracted = _extractSeedData(
     item,
     activeCandidate: activeCandidate,
-    overrideAlbum: overrideAlbum,
     overrideArtist: overrideArtist,
-    overrideYear: overrideYear,
-    editNote: editNote,
-    taggerPort: taggerPort,
   );
-  return Uri.https('musicbrainz.org', '/release/add', fields);
+  final firstTrack = extracted.tracks.isNotEmpty ? extracted.tracks.first : null;
+  final title = (overrideTitle?.trim().isNotEmpty == true)
+      ? overrideTitle!.trim()
+      : (firstTrack?.title.trim().isNotEmpty == true
+            ? firstTrack!.title.trim()
+            : extracted.releaseTitle);
+  final artist = (overrideArtist?.trim().isNotEmpty == true)
+      ? overrideArtist!.trim()
+      : (firstTrack?.artist.trim().isNotEmpty == true
+            ? firstTrack!.artist.trim()
+            : extracted.releaseArtist);
+
+  final fields = <String, String>{};
+  if (title.isNotEmpty) {
+    fields['edit-recording.name'] = title;
+  }
+  _addArtistCreditFields(fields, 'edit-recording.artist_credit', artist);
+  if (firstTrack != null && firstTrack.durationSeconds > 0) {
+    fields['edit-recording.length'] = formatMusicBrainzRecordingLength(
+      firstTrack.durationSeconds,
+    );
+  }
+  return fields;
 }
 
 /// Builds a MusicBrainz web search URL (`https://musicbrainz.org/search?...`),
@@ -332,18 +448,37 @@ String _escapeHtml(String value) => value
     .replaceAll('"', '&quot;')
     .replaceAll("'", '&#39;');
 
-/// Renders a minimal self-submitting HTML POST form for seeding large releases
-/// onto `https://musicbrainz.org/release/add` without exceeding browser or OS
-/// GET URL length limits.
-String buildMusicBrainzReleaseSeedHtml(Map<String, String> fields) {
+/// Renders a minimal self-submitting HTML `POST` form for seeding a release
+/// (`/release/add`) or standalone recording (`/recording/create`) on
+/// MusicBrainz, matching Picard's `picard/browser/addrelease.py`.
+String buildMusicBrainzSeedHtml(
+  Map<String, String> fields, {
+  String path = '/release/add',
+  int? taggerPort,
+  String? title,
+  String? submitLabel,
+}) {
+  final isRecording = path.contains('recording');
+  final effectiveTitle =
+      title ??
+      (isRecording
+          ? 'Sending recording to MusicBrainz…'
+          : 'Sending release to MusicBrainz…');
+  final effectiveLabel =
+      submitLabel ??
+      (isRecording
+          ? 'Add recording to MusicBrainz…'
+          : 'Add release to MusicBrainz…');
+  final actionUri = buildMusicBrainzSeedActionUri(path, taggerPort: taggerPort);
+
   final buf = StringBuffer()
     ..writeln('<!DOCTYPE html>')
     ..writeln('<html lang="en"><head><meta charset="utf-8">')
-    ..writeln('<title>Sending release to MusicBrainz…</title>')
+    ..writeln('<title>${_escapeHtml(effectiveTitle)}</title>')
     ..writeln('</head><body>')
-    ..writeln('<p>Opening MusicBrainz Release Editor…</p>')
+    ..writeln('<p>${_escapeHtml(effectiveTitle)}</p>')
     ..writeln(
-      '<form id="mb-seed" method="POST" action="https://musicbrainz.org/release/add">',
+      '<form id="mb-seed" method="POST" action="${_escapeHtml(actionUri.toString())}">',
     );
   for (final entry in fields.entries) {
     buf.writeln(
@@ -351,9 +486,21 @@ String buildMusicBrainzReleaseSeedHtml(Map<String, String> fields) {
     );
   }
   buf
-    ..writeln('  <noscript><button type="submit">Continue to MusicBrainz</button></noscript>')
+    ..writeln(
+      '  <noscript><button type="submit">${_escapeHtml(effectiveLabel)}</button></noscript>',
+    )
     ..writeln('</form>')
     ..writeln('<script>document.getElementById("mb-seed").submit();</script>')
     ..writeln('</body></html>');
   return buf.toString();
 }
+
+/// Convenience wrapper for rendering a Release Editor (`/release/add`) POST form.
+String buildMusicBrainzReleaseSeedHtml(
+  Map<String, String> fields, {
+  int? taggerPort,
+}) => buildMusicBrainzSeedHtml(
+  fields,
+  path: '/release/add',
+  taggerPort: taggerPort,
+);

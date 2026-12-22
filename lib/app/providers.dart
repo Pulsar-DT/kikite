@@ -43,6 +43,7 @@ import '../core/mix/mix_engine.dart';
 import '../core/mobile/android_auto_service.dart';
 import '../core/mobile/carplay_service.dart';
 import '../core/mobile/mobile_wake_lock_service.dart';
+import '../core/tagger/musicbrainz_oauth_service.dart';
 import '../core/persistence/app_database.dart';
 import '../core/persistence/secure_credential_store.dart';
 import '../core/persistence/theme_bootstrap_cache.dart';
@@ -74,6 +75,15 @@ final initialBootAppearanceProvider = Provider<BootAppearanceCache>(
 final secureCredentialStoreProvider = Provider<SecureCredentialStore>(
   (_) => createDefaultSecureCredentialStore(),
 );
+
+final musicBrainzOAuthServiceProvider = Provider<MusicBrainzOAuthService>((
+  ref,
+) {
+  final credStore = ref.read(secureCredentialStoreProvider);
+  final svc = MusicBrainzOAuthService(credentialStore: credStore);
+  ref.onDispose(() => unawaited(svc.dispose()));
+  return svc;
+});
 
 final appDatabaseProvider = Provider<AppDatabase>(
   (ref) {

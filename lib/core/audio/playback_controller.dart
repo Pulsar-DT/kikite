@@ -606,6 +606,7 @@ class PlaybackController {
   Set<String> _lastProtectedAudioCacheKeys = const <String>{};
   final Set<String> _prefetchedLyricsTrackIds = {};
   Timer? _audioPrefetchTimer;
+  bool _audioPrefetchDeferredForBuffering = false;
 
   int _suppressIndexSyncDepth = 0;
   String? _pendingJumpTargetUid;
@@ -1148,6 +1149,14 @@ class PlaybackController {
         }
         _emit(_state.copyWith(buffering: buffering));
         _syncStallWatchdog();
+        if (!buffering && _audioPrefetchDeferredForBuffering) {
+          _audioPrefetchDeferredForBuffering = false;
+          _audioPrefetchTimer?.cancel();
+          _audioPrefetchTimer = null;
+          final curQueue = _state.queue;
+          _runAudioPrefetch(curQueue);
+          _prefetchUpcomingLyrics(curQueue);
+        }
       }),
     );
 
@@ -1661,9 +1670,9 @@ class PlaybackController {
     _offsetSourceUids.clear();
     _cachedAudioUids.clear();
     _prefetchedLyricsTrackIds.clear();
-    _replayGainCache.clear();
-    _replayGainCheckedIds.clear();
-    _replayGainInFlight.clear();
+    // Preserve _replayGainCache / _replayGainCheckedIds / _replayGainInFlight
+    // across queues on the same server (cleared in onServerSwitched) so
+    // switching queues never re-blocks on getSong for already-known tracks.
     _pendingHydration = null;
     _cancelAudioPrefetch();
     ++_qualityHandoffGen;
@@ -1758,7 +1767,7 @@ class PlaybackController {
 
         _player.setShuffleModeEnabled(nextQueue.shuffled);
         _player.setCurrentTrackStarred(targetItem.track.starred.isNotEmpty);
-        await _syncReplayGain(nextQueue);
+        await _syncReplayGainForOpen(nextQueue);
         final effectiveSpeed =
             _shouldLockPlaybackSpeed ? 1.0 : _userPlaybackSpeed;
         if ((effectiveSpeed - 1.0).abs() > 0.001 || _shouldLockPlaybackSpeed) {
@@ -1883,7 +1892,7 @@ class PlaybackController {
       _player.setCurrentTrackStarred(
         currentItem?.track.starred.isNotEmpty ?? false,
       );
-      await _syncReplayGain(nextQueue);
+      await _syncReplayGainForOpen(nextQueue);
       final effectiveSpeed =
           _shouldLockPlaybackSpeed ? 1.0 : _userPlaybackSpeed;
       if ((effectiveSpeed - 1.0).abs() > 0.001 || _shouldLockPlaybackSpeed) {
@@ -3730,6 +3739,8 @@ class PlaybackController {
   static const int _lyricsPrefetchLookahead = 2;
   static const int _maxPrefetchedLyricsTrackIds = 200;
   static const Duration _audioPrefetchDebounce = Duration(milliseconds: 300);
+  static const Duration _audioPrefetchBufferingGrace =
+      Duration(milliseconds: 900);
 
   void _prefetchUpcomingCovers(QueueState queue) {
     final prefetch = _prefetchCoverArt;
@@ -3786,6 +3797,7 @@ class PlaybackController {
   void _cancelAudioPrefetch() {
     _audioPrefetchTimer?.cancel();
     _audioPrefetchTimer = null;
+    _audioPrefetchDeferredForBuffering = false;
   }
 
   void _scheduleAudioPrefetch(QueueState queue) {
@@ -3802,6 +3814,24 @@ class PlaybackController {
     }
     _audioPrefetchTimer = Timer(_audioPrefetchDebounce, () {
       _audioPrefetchTimer = null;
+      if (_disposed) return;
+      if ((_player.buffering || _state.buffering) &&
+          !_audioPrefetchDeferredForBuffering) {
+        // Hold off heavy background audio/lyrics prefetch while the active
+        // track is still establishing its initial buffer; bufferingStream
+        // fires prefetch immediately once buffering settles, or after the
+        // grace timer as a fallback.
+        _audioPrefetchDeferredForBuffering = true;
+        _audioPrefetchTimer = Timer(_audioPrefetchBufferingGrace, () {
+          _audioPrefetchTimer = null;
+          _audioPrefetchDeferredForBuffering = false;
+          if (_disposed) return;
+          final curQueue = _state.queue;
+          _runAudioPrefetch(curQueue);
+          _prefetchUpcomingLyrics(curQueue);
+        });
+        return;
+      }
       final curQueue = _state.queue;
       _runAudioPrefetch(curQueue);
       _prefetchUpcomingLyrics(curQueue);
@@ -4462,13 +4492,32 @@ class PlaybackController {
     return prevMatch || nextMatch;
   }
 
-  Future<void> _syncReplayGain([QueueState? queue]) {
+  Future<void> _syncReplayGain([QueueState? queue]) =>
+      _syncReplayGainInternal(queue, deferApply: false);
+
+  Future<void> _syncReplayGainForOpen(QueueState queue) =>
+      _syncReplayGainInternal(queue, deferApply: true);
+
+  Future<void> _syncReplayGainInternal(
+    QueueState? queue, {
+    required bool deferApply,
+  }) {
     if (_disposed || _isCasting) return Future.value();
     return _player.setReplayGain(
       _getReplayGainMode(),
       preAmpDb: _getReplayGainPreAmpDb(),
       preferAlbum: _shouldPreferAlbumReplayGain(queue),
+      deferApply: deferApply,
     );
+  }
+
+  void _markReplayGainChecked(String trackId) {
+    if (trackId.isEmpty) return;
+    if (_replayGainCheckedIds.length >= _maxReplayGainCacheEntries &&
+        !_replayGainCheckedIds.contains(trackId)) {
+      _replayGainCheckedIds.remove(_replayGainCheckedIds.first);
+    }
+    _replayGainCheckedIds.add(trackId);
   }
 
   void _cacheTrackReplayGain(Track track) {
@@ -4478,7 +4527,7 @@ class PlaybackController {
       _replayGainCache.remove(_replayGainCache.keys.first);
     }
     _replayGainCache[track.id] = track.replayGain;
-    _replayGainCheckedIds.add(track.id);
+    _markReplayGainChecked(track.id);
   }
 
   void _cacheTracksReplayGain(Iterable<Track> tracks) {
@@ -4539,7 +4588,7 @@ class PlaybackController {
             .getSong(synced.id)
             .timeout(_replayGainFetchTimeout);
         if (_disposed || _serverEpoch != epoch) return null;
-        _replayGainCheckedIds.add(synced.id);
+        _markReplayGainChecked(synced.id);
         if (full.replayGain.hasAny) {
           _cacheTrackReplayGain(full);
           return full.replayGain;
@@ -4672,7 +4721,7 @@ class PlaybackController {
     required int mutationSeq,
   }) {
     final epoch = _serverEpoch;
-    const chunkSize = 25;
+    const chunkSize = 10;
 
     late final Future<void> hydrationFuture;
     hydrationFuture = () async {
@@ -5361,7 +5410,7 @@ class PlaybackController {
         ),
       );
       _pendingResumePos = resumePos > Duration.zero ? resumePos : null;
-      await _syncReplayGain(restored);
+      await _syncReplayGainForOpen(restored);
       await _runSuppressedIndexSync(() async {
         await _player.setRepeatMode(restored.repeatMode);
         await _player.openPlaylist(
@@ -5540,7 +5589,7 @@ class PlaybackController {
         ),
       );
       _pendingResumePos = resumePos > Duration.zero ? resumePos : null;
-      await _syncReplayGain(restored);
+      await _syncReplayGainForOpen(restored);
       await _runSuppressedIndexSync(() async {
         await _player.openPlaylist(
           sources,
@@ -5708,7 +5757,7 @@ class PlaybackController {
         ),
       );
       _pendingResumePos = resumePos > Duration.zero ? resumePos : null;
-      await _syncReplayGain(restored);
+      await _syncReplayGainForOpen(restored);
       await _runSuppressedIndexSync(() async {
         await _player.openPlaylist(
           sources,
@@ -7368,7 +7417,7 @@ class PlaybackController {
               activeSource != null;
           if (useFastSessionStart) {
             final myMutationSeq = ++_queueMutationSeq;
-            await _syncReplayGain(nextQueue);
+            await _syncReplayGainForOpen(nextQueue);
             await _runSuppressedIndexSync(() async {
               await _player.openPlaylist(
                 [activeSource],
@@ -7402,7 +7451,7 @@ class PlaybackController {
             }
             return;
           }
-          await _syncReplayGain(nextQueue);
+          await _syncReplayGainForOpen(nextQueue);
           await _runSuppressedIndexSync(() async {
             await _player.openPlaylist(
               built.sources,

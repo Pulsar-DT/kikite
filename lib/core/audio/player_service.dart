@@ -212,6 +212,7 @@ abstract class PlayerService {
     ReplayGainMode mode, {
     double preAmpDb = 0.0,
     bool preferAlbum = false,
+    bool deferApply = false,
   });
   Future<void> setGapless(bool enabled);
   Future<void> setVisualizerEnabled(bool enabled) async {}

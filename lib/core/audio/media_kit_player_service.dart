@@ -144,6 +144,7 @@ class MediaKitPlayerService implements PlayerService {
   bool _suppressStreamEvents = false;
   Future<void>? _networkConfigFuture;
   int _mutatingQueueDepth = 0;
+  int _playlistGen = 0;
   int _jumpGen = 0;
   Future<void> _mutationTail = Future<void>.value();
   bool _visualizerEnabled = false;
@@ -1232,15 +1233,17 @@ class MediaKitPlayerService implements PlayerService {
     Duration initialPosition = Duration.zero,
     bool play = true,
   }) {
+    final gen = ++_playlistGen;
     ++_jumpGen;
-    return _runPlaylistMutation(
-      () => _openPlaylistUnlocked(
+    return _runPlaylistMutation(() {
+      if (gen != _playlistGen) return Future<void>.value();
+      return _openPlaylistUnlocked(
         sources,
         initialIndex: initialIndex,
         initialPosition: initialPosition,
         play: play,
-      ),
-    );
+      );
+    });
   }
 
   Future<void> _openPlaylistUnlocked(
@@ -1393,8 +1396,10 @@ class MediaKitPlayerService implements PlayerService {
   @override
   Future<void> appendSources(List<PlaybackTrackSource> sources) {
     if (sources.isEmpty) return Future<void>.value();
+    final gen = _playlistGen;
     return _runPlaylistMutation(() async {
       for (final source in sources) {
+        if (gen != _playlistGen) return;
         await _appendSourceUnlocked(source);
       }
     });
@@ -1431,19 +1436,23 @@ class MediaKitPlayerService implements PlayerService {
     List<PlaybackTrackSource> sources,
   ) {
     if (sources.isEmpty) return Future<void>.value();
+    final gen = _playlistGen;
     return _runPlaylistMutation(() async {
+      if (gen != _playlistGen) return;
       try {
         final baseIndex = clampInsertIndex(
           index,
           _player.state.playlist.medias.length,
         );
         for (var i = 0; i < sources.length; i++) {
+          if (gen != _playlistGen) return;
           final targetIdx = baseIndex + i;
           final clampedSources = clampInsertIndex(targetIdx, _sources.length);
           final source = sources[i];
           _sources.insert(clampedSources, source);
           _offsetByUid[source.uid] = source.startOffset;
           await _player.add(_toMedia(source));
+          if (gen != _playlistGen) return;
           final liveLen = _player.state.playlist.medias.length;
           final fromIdx = liveLen - 1;
           final desiredIdx = clampInsertIndex(
@@ -2186,6 +2195,7 @@ class MediaKitPlayerService implements PlayerService {
 
   @override
   Future<void> stop() {
+    ++_playlistGen;
     ++_jumpGen;
     return _runPlaylistMutation(() async {
       await _disposeCrossfadeStandbyUnlocked(bumpGen: true);
@@ -2948,45 +2958,48 @@ class MediaKitPlayerService implements PlayerService {
     final track = (idx >= 0 && idx < srcs.length) ? srcs[idx].track : null;
 
     if (_replayGainMode == ReplayGainMode.off) {
-      await _setCachedReplayGainProperty(player, 'replaygain', 'no');
-      if (!kIsWeb) {
-        await _setCachedReplayGainProperty(player, 'volume-gain', '0');
-      }
+      await Future.wait<void>([
+        _setCachedReplayGainProperty(player, 'replaygain', 'no'),
+        if (!kIsWeb) _setCachedReplayGainProperty(player, 'volume-gain', '0'),
+      ]);
       return;
     }
     if (track != null && track.replayGain.hasAny) {
-      await _setCachedReplayGainProperty(player, 'replaygain', 'no');
-      if (!kIsWeb) {
-        // libmpv's `volume` property uses a cubic curve `(v/100)^3`, which
-        // would triple every negative ReplayGain dB if multiplied into volume.
-        // Apply server-provided ReplayGain via linear dB `volume-gain` instead.
-        final effectiveDb = computeReplayGainDb(
-          track.replayGain,
-          _replayGainMode,
-          preferAlbum: _preferAlbumReplayGain,
-          preAmpDb: _replayGainPreAmpDb,
-        );
-        await _setCachedReplayGainProperty(
-          player,
-          'volume-gain',
-          effectiveDb.toStringAsFixed(2),
-        );
-      }
+      // libmpv's `volume` property uses a cubic curve `(v/100)^3`, which
+      // would triple every negative ReplayGain dB if multiplied into volume.
+      // Apply server-provided ReplayGain via linear dB `volume-gain` instead.
+      final effectiveDb = !kIsWeb
+          ? computeReplayGainDb(
+              track.replayGain,
+              _replayGainMode,
+              preferAlbum: _preferAlbumReplayGain,
+              preAmpDb: _replayGainPreAmpDb,
+            )
+          : 0.0;
+      await Future.wait<void>([
+        _setCachedReplayGainProperty(player, 'replaygain', 'no'),
+        if (!kIsWeb)
+          _setCachedReplayGainProperty(
+            player,
+            'volume-gain',
+            effectiveDb.toStringAsFixed(2),
+          ),
+      ]);
       return;
     }
-    if (!kIsWeb) {
-      await _setCachedReplayGainProperty(player, 'volume-gain', '0');
-    }
-    await _setCachedReplayGainProperty(
-      player,
-      'replaygain',
-      _nativeReplayGainMode,
-    );
-    await _setCachedReplayGainProperty(
-      player,
-      'replaygain-preamp',
-      _replayGainPreAmpDb.toStringAsFixed(1),
-    );
+    await Future.wait<void>([
+      if (!kIsWeb) _setCachedReplayGainProperty(player, 'volume-gain', '0'),
+      _setCachedReplayGainProperty(
+        player,
+        'replaygain',
+        _nativeReplayGainMode,
+      ),
+      _setCachedReplayGainProperty(
+        player,
+        'replaygain-preamp',
+        _replayGainPreAmpDb.toStringAsFixed(1),
+      ),
+    ]);
   }
 
   Future<void> _applyVolumeOnly({
@@ -3048,16 +3061,18 @@ class MediaKitPlayerService implements PlayerService {
     List<PlaybackTrackSource>? sourcesOverride,
   }) async {
     final player = target ?? _player;
-    await _applyReplayGainPropertiesOnly(
-      player,
-      index: index,
-      sourcesOverride: sourcesOverride,
-    );
-    await _applyVolumeOnly(
-      target: player,
-      index: index,
-      sourcesOverride: sourcesOverride,
-    );
+    await Future.wait<void>([
+      _applyReplayGainPropertiesOnly(
+        player,
+        index: index,
+        sourcesOverride: sourcesOverride,
+      ),
+      _applyVolumeOnly(
+        target: player,
+        index: index,
+        sourcesOverride: sourcesOverride,
+      ),
+    ]);
   }
 
   @override
@@ -3065,6 +3080,7 @@ class MediaKitPlayerService implements PlayerService {
     ReplayGainMode mode, {
     double preAmpDb = 0.0,
     bool preferAlbum = false,
+    bool deferApply = false,
   }) {
     final clampedPreAmp = preAmpDb.isFinite
         ? preAmpDb.clamp(kReplayGainMinPreAmpDb, kReplayGainMaxPreAmpDb)
@@ -3076,9 +3092,10 @@ class MediaKitPlayerService implements PlayerService {
     _replayGainMode = mode;
     _replayGainPreAmpDb = clampedPreAmp;
     _preferAlbumReplayGain = preferAlbum;
-    if (_sources.isEmpty) {
-      // No active queue yet; openPlaylist will apply ReplayGain & volume for
-      // the actual initial track without redundant IPC calls beforehand.
+    if (deferApply || _sources.isEmpty) {
+      // Caller is about to call openPlaylist (or no active queue yet);
+      // openPlaylist will apply ReplayGain & volume once for the actual
+      // incoming track without redundant IPC calls for the outgoing track.
       return Future<void>.value();
     }
     if (unchanged && _lastSentReplayGain != null) {

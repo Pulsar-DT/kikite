@@ -10,6 +10,44 @@ bool get isMusicBrainzTaggerListenerSupported => true;
 MusicBrainzTaggerListener createPlatformMusicBrainzTaggerListener() =>
     _IoMusicBrainzTaggerListener();
 
+String _buildOAuthResultHtml({required bool ok, String? errorMessage}) {
+  final heading = ok
+      ? 'MusicBrainz login received'
+      : 'MusicBrainz login could not be completed';
+  final detail = ok
+      ? 'You can close this browser tab and return to Kikite.'
+      : (errorMessage != null && errorMessage.isNotEmpty
+            ? errorMessage
+            : 'Please return to Kikite and try signing in again.');
+  final escapedHeading = heading
+      .replaceAll('&', '&amp;')
+      .replaceAll('<', '&lt;')
+      .replaceAll('>', '&gt;');
+  final escapedDetail = detail
+      .replaceAll('&', '&amp;')
+      .replaceAll('<', '&lt;')
+      .replaceAll('>', '&gt;');
+  return '''<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>$escapedHeading — Kikite</title>
+<style>
+  body { font-family: system-ui, -apple-system, sans-serif; background: #121216; color: #f2f2f7; display: flex; align-items: center; justify-content: center; min-height: 100vh; margin: 0; }
+  .card { max-width: 420px; padding: 28px 32px; border-radius: 14px; background: #1c1c24; border: 1px solid #2e2e3a; text-align: center; }
+  h1 { font-size: 18px; margin: 0 0 10px; color: ${ok ? '#34d399' : '#f87171'}; }
+  p { font-size: 14px; line-height: 1.5; margin: 0; color: #b8b8c8; }
+</style>
+</head>
+<body>
+  <div class="card">
+    <h1>$escapedHeading</h1>
+    <p>$escapedDetail</p>
+  </div>
+</body>
+</html>''';
+}
+
 class _PendingSeedForm {
   const _PendingSeedForm({required this.html, required this.expiresAt});
 
@@ -20,6 +58,8 @@ class _PendingSeedForm {
 class _IoMusicBrainzTaggerListener implements MusicBrainzTaggerListener {
   final StreamController<MusicBrainzTaggerEvent> _eventsController =
       StreamController<MusicBrainzTaggerEvent>.broadcast();
+  final StreamController<MusicBrainzOAuthRedirect> _oauthRedirectsController =
+      StreamController<MusicBrainzOAuthRedirect>.broadcast();
   final Map<String, _PendingSeedForm> _pendingSeeds =
       <String, _PendingSeedForm>{};
   final Random _rng = Random.secure();
@@ -35,6 +75,10 @@ class _IoMusicBrainzTaggerListener implements MusicBrainzTaggerListener {
 
   @override
   Stream<MusicBrainzTaggerEvent> get events => _eventsController.stream;
+
+  @override
+  Stream<MusicBrainzOAuthRedirect> get oauthRedirects =>
+      _oauthRedirectsController.stream;
 
   @override
   Future<int> start({int port = MusicBrainzTaggerListener.defaultPort}) async {
@@ -121,6 +165,37 @@ class _IoMusicBrainzTaggerListener implements MusicBrainzTaggerListener {
       return;
     }
 
+    if (path == '/auth' || path == '/auth/') {
+      final redirect = parseMusicBrainzOAuthRedirectUri(request.uri);
+      if (redirect == null) {
+        response.statusCode = HttpStatus.badRequest;
+        response.headers.contentType = ContentType.html;
+        response.write(
+          _buildOAuthResultHtml(
+            ok: false,
+            errorMessage: 'Missing OAuth state or authorization code.',
+          ),
+        );
+        unawaited(response.close());
+        return;
+      }
+      if (!_disposed && !_oauthRedirectsController.isClosed) {
+        _oauthRedirectsController.add(redirect);
+      }
+      response.statusCode = HttpStatus.ok;
+      response.headers.contentType = ContentType.html;
+      response.write(
+        _buildOAuthResultHtml(
+          ok: redirect.hasCode && !redirect.hasError,
+          errorMessage: redirect.errorDescription.isNotEmpty
+              ? redirect.errorDescription
+              : redirect.error,
+        ),
+      );
+      unawaited(response.close());
+      return;
+    }
+
     final parsed = parseMusicBrainzTaggerCallbackUri(request.uri);
     if (parsed != null) {
       if (!_disposed && !_eventsController.isClosed) {
@@ -162,7 +237,11 @@ class _IoMusicBrainzTaggerListener implements MusicBrainzTaggerListener {
   }
 
   @override
-  Uri? registerOneShotSeedPost(Map<String, String> fields) {
+  Uri? registerOneShotSeedPost(
+    Map<String, String> fields, {
+    String path = '/release/add',
+    int? taggerPort,
+  }) {
     final port = _server?.port;
     if (port == null || _disposed) return null;
     _pruneExpiredSeeds();
@@ -171,7 +250,11 @@ class _IoMusicBrainzTaggerListener implements MusicBrainzTaggerListener {
         .map((b) => b.toRadixString(16).padLeft(2, '0'))
         .join();
     _pendingSeeds[token] = _PendingSeedForm(
-      html: buildMusicBrainzReleaseSeedHtml(fields),
+      html: buildMusicBrainzSeedHtml(
+        fields,
+        path: path,
+        taggerPort: taggerPort,
+      ),
       expiresAt: DateTime.now().add(const Duration(minutes: 2)),
     );
     return Uri(
@@ -200,5 +283,231 @@ class _IoMusicBrainzTaggerListener implements MusicBrainzTaggerListener {
     if (!_eventsController.isClosed) {
       await _eventsController.close();
     }
+    if (!_oauthRedirectsController.isClosed) {
+      await _oauthRedirectsController.close();
+    }
+  }
+}
+
+Future<bool> launchPlatformMusicBrainzSeedPost({
+  required Map<String, String> fields,
+  String path = '/release/add',
+  int? taggerPort,
+  MusicBrainzTaggerListener? activeListener,
+  required Future<bool> Function(Uri uri) launchUri,
+}) async {
+  // 1. Prefer the active MusicBrainz browser integration listener when running.
+  if (activeListener != null && activeListener.isRunning) {
+    final uri = activeListener.registerOneShotSeedPost(
+      fields,
+      path: path,
+      taggerPort: taggerPort,
+    );
+    if (uri != null) {
+      return launchUri(uri);
+    }
+  }
+
+  // 2. Otherwise spin up an ephemeral one-shot loopback server (`127.0.0.1:0`)
+  // so MusicBrainz ALWAYS receives a proper HTTP POST request (never GET).
+  HttpServer? server;
+  Timer? ttlTimer;
+  try {
+    server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+    final rng = Random.secure();
+    final token = List<int>.generate(16, (_) => rng.nextInt(256))
+        .map((b) => b.toRadixString(16).padLeft(2, '0'))
+        .join();
+    final html = buildMusicBrainzSeedHtml(
+      fields,
+      path: path,
+      taggerPort: taggerPort,
+    );
+    var served = false;
+    final boundServer = server;
+
+    Future<void> closeServer() async {
+      ttlTimer?.cancel();
+      ttlTimer = null;
+      try {
+        await boundServer.close(force: true);
+      } catch (_) {}
+    }
+
+    ttlTimer = Timer(const Duration(minutes: 2), () {
+      unawaited(closeServer());
+    });
+
+    unawaited(() async {
+      try {
+        await for (final request in boundServer) {
+          final response = request.response;
+          response.headers.set('Cache-Control', 'no-store');
+          if (request.method == 'GET' &&
+              request.uri.path == '/seed' &&
+              (request.uri.queryParameters['token'] ?? '').trim() == token &&
+              !served) {
+            served = true;
+            response.statusCode = HttpStatus.ok;
+            response.headers.contentType = ContentType.html;
+            response.write(html);
+            await response.close();
+            // Brief grace delay so the browser finishes reading the response
+            // cleanly before the socket closes.
+            Timer(const Duration(milliseconds: 500), () {
+              unawaited(closeServer());
+            });
+          } else {
+            response.statusCode = HttpStatus.notFound;
+            response.headers.contentType = ContentType.text;
+            response.write('Release seed expired or not found');
+            await response.close();
+          }
+        }
+      } catch (_) {
+        // Server closed cleanly.
+      }
+    }());
+
+    final uri = Uri(
+      scheme: 'http',
+      host: '127.0.0.1',
+      port: boundServer.port,
+      path: '/seed',
+      queryParameters: {'token': token},
+    );
+    final opened = await launchUri(uri);
+    if (!opened) {
+      await closeServer();
+    }
+    return opened;
+  } catch (_) {
+    ttlTimer?.cancel();
+    try {
+      await server?.close(force: true);
+    } catch (_) {}
+    return false;
+  }
+}
+
+class _IoEphemeralOAuthCallbackReceiver
+    implements MusicBrainzOAuthCallbackReceiver {
+  _IoEphemeralOAuthCallbackReceiver(this._server)
+    : redirectUri = Uri(
+        scheme: 'http',
+        host: '127.0.0.1',
+        port: _server.port,
+        path: '/auth',
+      ) {
+    unawaited(_serve());
+  }
+
+  final HttpServer _server;
+  @override
+  final Uri redirectUri;
+
+  final Completer<MusicBrainzOAuthRedirect> _completer =
+      Completer<MusicBrainzOAuthRedirect>();
+  bool _closed = false;
+
+  Future<void> _serve() async {
+    try {
+      await for (final request in _server) {
+        final response = request.response;
+        response.headers.set('Cache-Control', 'no-store');
+        if (request.method == 'GET' &&
+            (request.uri.path == '/auth' || request.uri.path == '/auth/')) {
+          final parsed = parseMusicBrainzOAuthRedirectUri(request.uri);
+          if (parsed == null) {
+            response.statusCode = HttpStatus.badRequest;
+            response.headers.contentType = ContentType.html;
+            response.write(
+              _buildOAuthResultHtml(
+                ok: false,
+                errorMessage: 'Missing OAuth state or authorization code.',
+              ),
+            );
+            await response.close();
+            continue;
+          }
+          response.statusCode = HttpStatus.ok;
+          response.headers.contentType = ContentType.html;
+          response.write(
+            _buildOAuthResultHtml(
+              ok: parsed.hasCode && !parsed.hasError,
+              errorMessage: parsed.errorDescription.isNotEmpty
+                  ? parsed.errorDescription
+                  : parsed.error,
+            ),
+          );
+          await response.close();
+          if (!_completer.isCompleted) {
+            _completer.complete(parsed);
+          }
+          Timer(const Duration(milliseconds: 500), () {
+            unawaited(close());
+          });
+        } else {
+          response.statusCode = HttpStatus.notFound;
+          response.headers.contentType = ContentType.text;
+          response.write('Not found');
+          await response.close();
+        }
+      }
+    } catch (_) {
+      // Closed cleanly.
+    }
+  }
+
+  @override
+  Future<MusicBrainzOAuthRedirect> waitForRedirect({
+    Duration timeout = const Duration(minutes: 3),
+  }) async {
+    try {
+      return await _completer.future.timeout(timeout);
+    } finally {
+      unawaited(close());
+    }
+  }
+
+  @override
+  Future<void> close() async {
+    if (_closed) return;
+    _closed = true;
+    if (!_completer.isCompleted) {
+      _completer.completeError(
+        StateError('MusicBrainz login was cancelled'),
+      );
+    }
+    try {
+      await _server.close(force: true);
+    } catch (_) {}
+  }
+}
+
+/// Fixed loopback port range tried in order for OAuth2 `/auth` callbacks when
+/// the browser integration listener is not already running. MetaBrainz's OAuth2
+/// server requires exact string matches on registered `redirect_uris` (it does
+/// not wildcard loopback ports), so mirroring Picard's fixed port list ensures
+/// the bound URI always matches the registered app callbacks.
+const List<int> _oauthLoopbackPorts = <int>[8000, 8001, 8002, 8003, 8004];
+
+Future<MusicBrainzOAuthCallbackReceiver?>
+startPlatformEphemeralMusicBrainzOAuthReceiver() async {
+  for (final port in _oauthLoopbackPorts) {
+    try {
+      final server = await HttpServer.bind(InternetAddress.loopbackIPv4, port);
+      return _IoEphemeralOAuthCallbackReceiver(server);
+    } on SocketException {
+      // Port is already in use (e.g. Picard on 8000) — try next registered port.
+    } catch (_) {
+      break;
+    }
+  }
+  try {
+    final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+    return _IoEphemeralOAuthCallbackReceiver(server);
+  } catch (_) {
+    return null;
   }
 }

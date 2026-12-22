@@ -310,6 +310,7 @@ class _FakePlayerService
     ReplayGainMode mode, {
     double preAmpDb = 0.0,
     bool preferAlbum = false,
+    bool deferApply = false,
   }) async {}
   @override
   Future<void> setGapless(bool enabled) async {}

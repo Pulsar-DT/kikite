@@ -101,11 +101,14 @@ jobs:
           else
             echo "ORG_GRADLE_PROJECT_kikiteAllowDebugReleaseSigning=true" >> "$GITHUB_ENV"
           fi
-      - run: |
+      - env:
+          KIKITE_MB_OAUTH_CLIENT_ID: ${{ secrets.KIKITE_MB_OAUTH_CLIENT_ID }}
+          KIKITE_MB_OAUTH_CLIENT_SECRET: ${{ secrets.KIKITE_MB_OAUTH_CLIENT_SECRET }}
+        run: |
           ver="${{ needs.meta.outputs.version }}"
           build_num="${{ needs.meta.outputs.build_number }}"
           export GRADLE_OPTS="-Dorg.gradle.daemon=false -Dorg.gradle.parallel=true -Dorg.gradle.caching=true -Xmx4g"
-          flutter build apk --release --no-pub --split-per-abi --target-platform android-arm64,android-arm --build-name="$ver" --build-number="$build_num" --dart-define=KIKITE_VERSION="$ver"
+          flutter build apk --release --no-pub --split-per-abi --target-platform android-arm64,android-arm --build-name="$ver" --build-number="$build_num" --dart-define=KIKITE_VERSION="$ver" --dart-define=KIKITE_MB_OAUTH_CLIENT_ID="$KIKITE_MB_OAUTH_CLIENT_ID" --dart-define=KIKITE_MB_OAUTH_CLIENT_SECRET="$KIKITE_MB_OAUTH_CLIENT_SECRET"
           mkdir -p dist
           cp build/app/outputs/flutter-apk/app-arm64-v8a-release.apk "dist/kikite-android-arm64.apk"
           cp build/app/outputs/flutter-apk/app-armeabi-v7a-release.apk "dist/kikite-android-armv7.apk"
@@ -128,10 +131,13 @@ jobs:
       - run: |
           flutter config --no-enable-swift-package-manager
           flutter pub get
-      - run: |
+      - env:
+          KIKITE_MB_OAUTH_CLIENT_ID: ${{ secrets.KIKITE_MB_OAUTH_CLIENT_ID }}
+          KIKITE_MB_OAUTH_CLIENT_SECRET: ${{ secrets.KIKITE_MB_OAUTH_CLIENT_SECRET }}
+        run: |
           ver="${{ needs.meta.outputs.version }}"
           build_num="${{ needs.meta.outputs.build_number }}"
-          flutter build ios --release --no-pub --no-codesign --build-name="$ver" --build-number="$build_num" --dart-define=KIKITE_VERSION="$ver"
+          flutter build ios --release --no-pub --no-codesign --build-name="$ver" --build-number="$build_num" --dart-define=KIKITE_VERSION="$ver" --dart-define=KIKITE_MB_OAUTH_CLIENT_ID="$KIKITE_MB_OAUTH_CLIENT_ID" --dart-define=KIKITE_MB_OAUTH_CLIENT_SECRET="$KIKITE_MB_OAUTH_CLIENT_SECRET"
           mkdir -p dist Payload
           cp -R build/ios/iphoneos/Runner.app Payload/Runner.app
           zip -qry "dist/kikite-ios-unsigned.ipa" Payload
@@ -153,10 +159,13 @@ jobs:
           flutter-version: ${{ env.FLUTTER_VERSION }}
           channel: stable
       - run: flutter pub get
-      - run: |
+      - env:
+          KIKITE_MB_OAUTH_CLIENT_ID: ${{ secrets.KIKITE_MB_OAUTH_CLIENT_ID }}
+          KIKITE_MB_OAUTH_CLIENT_SECRET: ${{ secrets.KIKITE_MB_OAUTH_CLIENT_SECRET }}
+        run: |
           ver="${{ needs.meta.outputs.version }}"
           build_num="${{ needs.meta.outputs.build_number }}"
-          flutter build macos --release --no-pub --build-name="$ver" --build-number="$build_num" --dart-define=KIKITE_VERSION="$ver"
+          flutter build macos --release --no-pub --build-name="$ver" --build-number="$build_num" --dart-define=KIKITE_VERSION="$ver" --dart-define=KIKITE_MB_OAUTH_CLIENT_ID="$KIKITE_MB_OAUTH_CLIENT_ID" --dart-define=KIKITE_MB_OAUTH_CLIENT_SECRET="$KIKITE_MB_OAUTH_CLIENT_SECRET"
           mkdir -p dist
           (cd build/macos/Build/Products/Release && zip -qry "$GITHUB_WORKSPACE/dist/kikite-macos.zip" Kikite.app)
           STAGE="$RUNNER_TEMP/dmg-stage"
@@ -242,6 +251,9 @@ jobs:
             "$RUNNER_TEMP/flutter-engine/usr/lib/denial/flutter/data/icudtl.dat"
       - run: flutter pub get
       - name: Build zero-GTK Wayland+Vulkan+Impeller bundle, AppImage, .deb, .rpm & .pkg.tar.zst
+        env:
+          KIKITE_MB_OAUTH_CLIENT_ID: ${{ secrets.KIKITE_MB_OAUTH_CLIENT_ID }}
+          KIKITE_MB_OAUTH_CLIENT_SECRET: ${{ secrets.KIKITE_MB_OAUTH_CLIENT_SECRET }}
         run: |
           ver="${{ needs.meta.outputs.version }}"
           build_num="${{ needs.meta.outputs.build_number }}"
@@ -321,10 +333,13 @@ jobs:
           cache: true
       - run: flutter pub get
       - shell: pwsh
+        env:
+          KIKITE_MB_OAUTH_CLIENT_ID: ${{ secrets.KIKITE_MB_OAUTH_CLIENT_ID }}
+          KIKITE_MB_OAUTH_CLIENT_SECRET: ${{ secrets.KIKITE_MB_OAUTH_CLIENT_SECRET }}
         run: |
           $ver = "${{ needs.meta.outputs.version }}"
           $buildNum = "${{ needs.meta.outputs.build_number }}"
-          flutter build windows --release --no-pub --build-name="$ver" --build-number="$buildNum" --dart-define=KIKITE_VERSION="$ver"
+          flutter build windows --release --no-pub --build-name="$ver" --build-number="$buildNum" --dart-define=KIKITE_VERSION="$ver" --dart-define=KIKITE_MB_OAUTH_CLIENT_ID="$env:KIKITE_MB_OAUTH_CLIENT_ID" --dart-define=KIKITE_MB_OAUTH_CLIENT_SECRET="$env:KIKITE_MB_OAUTH_CLIENT_SECRET"
           New-Item -ItemType Directory -Force -Path dist | Out-Null
           Compress-Archive -Path "build\windows\x64\runner\Release\*" -DestinationPath "dist\kikite-windows-x64.zip" -Force
           $iscc = Get-Command iscc -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Source

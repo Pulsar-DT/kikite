@@ -161,6 +161,7 @@ class _FakeDirectStreamPlayer implements Player {
   double? lastVolume;
   int? lastJumpedIndex;
   Completer<void>? moveGate;
+  Completer<void>? addGate;
   int? staleIndexAfterMove;
 
   List<Media> get medias => List<Media>.unmodifiable(_medias);
@@ -198,6 +199,9 @@ class _FakeDirectStreamPlayer implements Player {
   @override
   Future<void> add(Media media) async {
     nativePlatform.events.add('add:${media.extras?['uid']}');
+    if (addGate != null) {
+      await addGate!.future;
+    }
     _medias.add(media);
   }
 
@@ -994,6 +998,143 @@ void main() {
 
       // Opening the first playlist applies ReplayGain & opens cleanly.
       await service.openPlaylist([_losslessSource('1')], initialIndex: 0, play: true);
+      expect(native.events, contains('open'));
+    });
+
+    test('preempts in-flight appendSources when a new openPlaylist arrives', () async {
+      final native = _FakeNativePlayer();
+      final fakePlayer = _FakeDirectStreamPlayer(nativePlatform: native);
+      final service = MediaKitPlayerService(player: fakePlayer);
+      addTearDown(service.dispose);
+
+      await service.openPlaylist([_losslessSource('old-0')], initialIndex: 0, play: true);
+      native.events.clear();
+
+      // Pause inside the first add() of a background appendSources chunk.
+      final gate = Completer<void>();
+      fakePlayer.addGate = gate;
+      final appendFuture = service.appendSources([
+        _losslessSource('old-1'),
+        _losslessSource('old-2'),
+        _losslessSource('old-3'),
+      ]);
+
+      // Wait until the first add() is in flight, then start a new playlist.
+      await Future<void>.delayed(Duration.zero);
+      final openFuture = service.openPlaylist(
+        [_losslessSource('new-0')],
+        initialIndex: 0,
+        play: true,
+      );
+
+      // Release the blocked add() and wait for both operations to settle.
+      fakePlayer.addGate = null;
+      gate.complete();
+      await Future.wait<void>([appendFuture, openFuture]);
+
+      // Remaining stale appends (old-2, old-3) must be aborted rather than
+      // running before the new playlist opens.
+      expect(native.events, contains('add:uid-old-1'));
+      expect(native.events, isNot(contains('add:uid-old-2')));
+      expect(native.events, isNot(contains('add:uid-old-3')));
+      expect(native.events, contains('open'));
+      expect(fakePlayer.medias.map((m) => m.extras?['uid']).toList(), ['uid-new-0']);
+    });
+
+    test('skips superseded openPlaylist calls during rapid queue switches', () async {
+      final native = _FakeNativePlayer();
+      final fakePlayer = _FakeDirectStreamPlayer(nativePlatform: native);
+      final service = MediaKitPlayerService(player: fakePlayer);
+      addTearDown(service.dispose);
+
+      await service.openPlaylist([_losslessSource('seed')], initialIndex: 0, play: true);
+      native.events.clear();
+
+      // Block the mutation queue behind an active appendSources call.
+      final gate = Completer<void>();
+      fakePlayer.addGate = gate;
+      final appendFuture = service.appendSources([_losslessSource('bg-1')]);
+      await Future<void>.delayed(Duration.zero);
+
+      // Queue two rapid openPlaylist calls while the lock is held.
+      final firstOpen = service.openPlaylist([_losslessSource('stale')], initialIndex: 0, play: true);
+      final secondOpen = service.openPlaylist([_losslessSource('winner')], initialIndex: 0, play: true);
+
+      fakePlayer.addGate = null;
+      gate.complete();
+      await Future.wait<void>([appendFuture, firstOpen, secondOpen]);
+
+      // Only the latest openPlaylist should actually invoke _player.open.
+      expect(native.events.where((e) => e == 'open').length, 1);
+      expect(fakePlayer.medias.map((m) => m.extras?['uid']).toList(), ['uid-winner']);
+    });
+
+    test('setReplayGain with deferApply skips redundant mpv writes for outgoing track before openPlaylist', () async {
+      final native = _FakeNativePlayer();
+      final fakePlayer = _FakeDirectStreamPlayer(nativePlatform: native);
+      final service = MediaKitPlayerService(player: fakePlayer);
+      addTearDown(service.dispose);
+
+      await service.setReplayGain(ReplayGainMode.track, preAmpDb: 0.0);
+      await service.openPlaylist(
+        [
+          PlaybackTrackSource(
+            uid: 't-old',
+            track: const Track(
+              id: 't-old',
+              title: 'Old',
+              replayGain: ReplayGainInfo(trackGain: -3.0),
+            ),
+            uri: 'https://example.com/stream?id=t-old',
+            quality: const ResolvedQuality(
+              source: PlaybackSource.stream,
+              effectiveFormat: 'flac',
+              effectiveBitrate: 0,
+              requestFormat: 'raw',
+              requestMaxBitRate: null,
+            ),
+          ),
+        ],
+        initialIndex: 0,
+        play: true,
+      );
+      native.events.clear();
+
+      // Switching preferAlbum right before openPlaylist with deferApply: true
+      // must NOT emit mpv property writes for the outgoing track.
+      await service.setReplayGain(
+        ReplayGainMode.auto,
+        preAmpDb: 1.5,
+        preferAlbum: true,
+        deferApply: true,
+      );
+      expect(native.events, isEmpty);
+
+      // The subsequent openPlaylist applies the new ReplayGain settings once
+      // for the incoming track before calling open().
+      await service.openPlaylist(
+        [
+          PlaybackTrackSource(
+            uid: 't-new',
+            track: const Track(
+              id: 't-new',
+              title: 'New',
+              replayGain: ReplayGainInfo(trackGain: -5.0, albumGain: -8.0),
+            ),
+            uri: 'https://example.com/stream?id=t-new',
+            quality: const ResolvedQuality(
+              source: PlaybackSource.stream,
+              effectiveFormat: 'flac',
+              effectiveBitrate: 0,
+              requestFormat: 'raw',
+              requestMaxBitRate: null,
+            ),
+          ),
+        ],
+        initialIndex: 0,
+        play: true,
+      );
+      expect(native.properties['volume-gain'], '-6.50');
       expect(native.events, contains('open'));
     });
   });

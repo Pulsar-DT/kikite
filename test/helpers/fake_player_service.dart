@@ -395,6 +395,7 @@ class FakePlayerService with NoOpDualDeckCrossfadeMixin implements PlayerService
     ReplayGainMode mode, {
     double preAmpDb = 0.0,
     bool preferAlbum = false,
+    bool deferApply = false,
   }) async {
     replayGainMode = mode;
     replayGainPreAmpDb = preAmpDb;

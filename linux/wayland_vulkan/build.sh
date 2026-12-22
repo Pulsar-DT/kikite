@@ -162,12 +162,20 @@ if [[ "${SKIP_FLUTTER_ASSEMBLE:-0}" != "1" ]]; then
     -dTargetFile=lib/main.dart
     -dTreeShakeIcons=true
   )
+  DART_DEFINES_LIST=()
   if [[ -n "${KIKITE_VERSION:-}" ]]; then
-    DEFINE_B64="$(printf '%s' "KIKITE_VERSION=${KIKITE_VERSION}" | base64 | tr -d '\n')"
-    ASSEMBLE_ARGS+=(
-      -dBuildName="${KIKITE_VERSION}"
-      "--DartDefines=${DEFINE_B64}"
-    )
+    DART_DEFINES_LIST+=("$(printf '%s' "KIKITE_VERSION=${KIKITE_VERSION}" | base64 | tr -d '\n')")
+    ASSEMBLE_ARGS+=(-dBuildName="${KIKITE_VERSION}")
+  fi
+  if [[ -n "${KIKITE_MB_OAUTH_CLIENT_ID:-}" ]]; then
+    DART_DEFINES_LIST+=("$(printf '%s' "KIKITE_MB_OAUTH_CLIENT_ID=${KIKITE_MB_OAUTH_CLIENT_ID}" | base64 | tr -d '\n')")
+  fi
+  if [[ -n "${KIKITE_MB_OAUTH_CLIENT_SECRET:-}" ]]; then
+    DART_DEFINES_LIST+=("$(printf '%s' "KIKITE_MB_OAUTH_CLIENT_SECRET=${KIKITE_MB_OAUTH_CLIENT_SECRET}" | base64 | tr -d '\n')")
+  fi
+  if [[ ${#DART_DEFINES_LIST[@]} -gt 0 ]]; then
+    DART_DEFINES_CSV="$(IFS=,; echo "${DART_DEFINES_LIST[*]}")"
+    ASSEMBLE_ARGS+=("--DartDefines=${DART_DEFINES_CSV}")
   fi
   if [[ -n "${KIKITE_BUILD_NUMBER:-}" ]]; then
     ASSEMBLE_ARGS+=(-dBuildNumber="${KIKITE_BUILD_NUMBER}")

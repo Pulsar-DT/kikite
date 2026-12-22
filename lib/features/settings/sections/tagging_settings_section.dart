@@ -11,6 +11,7 @@ import '../../../core/api/subsonic_client.dart';
 import '../../../core/api/subsonic_models.dart';
 import '../../../core/desktop/update_service.dart';
 import '../../../core/desktop/window_controls.dart';
+import '../../../core/tagger/musicbrainz_oauth_service.dart';
 import '../../../core/tagger/musicbrainz_seeding.dart';
 import '../../../core/tagger/musicbrainz_tagger_listener.dart';
 import '../../../core/theme/tokens.dart';
@@ -60,6 +61,9 @@ class _TaggingSettingsSectionState
   final TextEditingController _mbPortCtrl = TextEditingController(
     text: '${MusicBrainzTaggerListener.defaultPort}',
   );
+  final TextEditingController _mbOAuthClientIdCtrl = TextEditingController();
+  final TextEditingController _mbOAuthClientSecretCtrl =
+      TextEditingController();
   Timer? _searchDebounce;
 
   TaggerStatus? _status;
@@ -83,6 +87,11 @@ class _TaggingSettingsSectionState
   String? _mbLastReceivedSummary;
   String? _targetQueueItemId;
 
+  StreamSubscription<MusicBrainzOAuthState>? _mbOAuthSub;
+  MusicBrainzOAuthState _mbOAuthState = const MusicBrainzOAuthState();
+  bool _mbOAuthConfigExpanded = false;
+  bool _mbOAuthClientFieldsInitialized = false;
+
   _LibraryTagFilter _filter = _LibraryTagFilter.songs;
   String _searchQuery = '';
   bool _searching = false;
@@ -100,7 +109,9 @@ class _TaggingSettingsSectionState
   void initState() {
     super.initState();
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted) unawaited(_loadTagger());
+      if (!mounted) return;
+      unawaited(_loadTagger());
+      unawaited(_initMusicBrainzOAuth());
     });
   }
 
@@ -109,9 +120,132 @@ class _TaggingSettingsSectionState
     _searchDebounce?.cancel();
     _searchCtrl.dispose();
     _mbPortCtrl.dispose();
+    _mbOAuthClientIdCtrl.dispose();
+    _mbOAuthClientSecretCtrl.dispose();
+    unawaited(_mbOAuthSub?.cancel());
     unawaited(_mbListenerSub?.cancel());
     unawaited(_mbListener?.dispose());
     super.dispose();
+  }
+
+  Future<void> _initMusicBrainzOAuth() async {
+    final oauth = ref.read(musicBrainzOAuthServiceProvider);
+    unawaited(_mbOAuthSub?.cancel());
+    _mbOAuthSub = oauth.stateStream.listen((next) {
+      if (!mounted) return;
+      setState(() {
+        _mbOAuthState = next;
+        if (!_mbOAuthClientFieldsInitialized && next.loaded) {
+          _mbOAuthClientFieldsInitialized = true;
+          _mbOAuthClientIdCtrl.text = next.customClientId;
+          _mbOAuthClientSecretCtrl.text = next.customClientSecret;
+        }
+      });
+    });
+    final loaded = await oauth.load();
+    if (!mounted) return;
+    setState(() {
+      _mbOAuthState = loaded;
+      if (!_mbOAuthClientFieldsInitialized) {
+        _mbOAuthClientFieldsInitialized = true;
+        _mbOAuthClientIdCtrl.text = loaded.customClientId;
+        _mbOAuthClientSecretCtrl.text = loaded.customClientSecret;
+      }
+    });
+  }
+
+  Future<void> _saveMusicBrainzOAuthClientCredentials() async {
+    final oauth = ref.read(musicBrainzOAuthServiceProvider);
+    await oauth.saveCustomClientCredentials(
+      clientId: _mbOAuthClientIdCtrl.text.trim(),
+      clientSecret: _mbOAuthClientSecretCtrl.text.trim(),
+    );
+    if (!mounted) return;
+    setState(() {
+      _mbOAuthState = oauth.state;
+      if (oauth.state.hasClientId) {
+        _mbOAuthConfigExpanded = false;
+      }
+    });
+    ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+      const SnackBar(
+        content: Text('Saved MetaBrainz OAuth app credentials.'),
+      ),
+    );
+  }
+
+  Future<void> _startMusicBrainzOAuthLogin() async {
+    final oauth = ref.read(musicBrainzOAuthServiceProvider);
+    if (!oauth.state.hasClientId) {
+      final enteredId = _mbOAuthClientIdCtrl.text.trim();
+      if (enteredId.isNotEmpty) {
+        await oauth.saveCustomClientCredentials(
+          clientId: enteredId,
+          clientSecret: _mbOAuthClientSecretCtrl.text.trim(),
+        );
+      } else {
+        setState(() => _mbOAuthConfigExpanded = true);
+        return;
+      }
+    }
+    try {
+      final result = await oauth.login(
+        launchUri: _launchExternalUri,
+        activeListener: _mbListenerActive ? _mbListener : null,
+      );
+      if (!mounted) return;
+      ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+        SnackBar(
+          content: Text('Signed in to MusicBrainz as ${result.username}.'),
+        ),
+      );
+    } on MusicBrainzOAuthException catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+        SnackBar(content: Text(e.message)),
+      );
+    }
+  }
+
+  Future<void> _cancelMusicBrainzOAuthLogin() async {
+    final oauth = ref.read(musicBrainzOAuthServiceProvider);
+    await oauth.cancelPendingLogin();
+  }
+
+  Future<void> _logoutMusicBrainzOAuth() async {
+    final oauth = ref.read(musicBrainzOAuthServiceProvider);
+    try {
+      await oauth.logout();
+      if (!mounted) return;
+      ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+        const SnackBar(content: Text('Logged out of MusicBrainz.')),
+      );
+    } on MusicBrainzOAuthException catch (e) {
+      if (!mounted) return;
+      final forceClear = await showDialog<bool>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: const Text('MusicBrainz Logout Error'),
+          content: Text(
+            'Could not revoke access on MetaBrainz: ${e.message}\n\n'
+            'Remove locally stored credentials anyway?',
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(ctx).pop(false),
+              child: const Text('Cancel'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.of(ctx).pop(true),
+              child: const Text('Remove Locally'),
+            ),
+          ],
+        ),
+      );
+      if (forceClear == true) {
+        await oauth.logout(forceLocalOnError: true);
+      }
+    }
   }
 
   bool get _beetsReady =>
@@ -498,48 +632,64 @@ class _TaggingSettingsSectionState
     }
   }
 
+  bool _isSingleTrackItem(TaggerQueueItem item) {
+    final count = item.currentTags.isNotEmpty
+        ? item.currentTags.length
+        : item.files.length;
+    return count <= 1;
+  }
+
   Future<void> _openAddToMusicBrainz(
     TaggerQueueItem item, {
     TaggerCandidate? activeCandidate,
     String? overrideAlbum,
     String? overrideArtist,
+    String? overrideTitle,
     int? overrideYear,
+    bool standaloneRecording = false,
   }) async {
     if (_mbListenerActive) {
       setState(() => _targetQueueItemId = item.id);
     }
-    final fields = buildMusicBrainzReleaseSeedFields(
-      item,
-      activeCandidate: activeCandidate,
-      overrideAlbum: overrideAlbum,
-      overrideArtist: overrideArtist,
-      overrideYear: overrideYear,
+    final fields = standaloneRecording
+        ? buildMusicBrainzRecordingSeedFields(
+            item,
+            activeCandidate: activeCandidate,
+            overrideTitle: overrideTitle,
+            overrideArtist: overrideArtist,
+          )
+        : buildMusicBrainzReleaseSeedFields(
+            item,
+            activeCandidate: activeCandidate,
+            overrideAlbum: overrideAlbum,
+            overrideArtist: overrideArtist,
+            overrideYear: overrideYear,
+          );
+    final seedPath = standaloneRecording ? '/recording/create' : '/release/add';
+    final opened = await launchMusicBrainzSeedPost(
+      fields: fields,
+      path: seedPath,
       taggerPort: _activeTaggerPort,
+      activeListener: _mbListenerActive ? _mbListener : null,
+      launchUri: _launchExternalUri,
     );
-    var uri = Uri.https('musicbrainz.org', '/release/add', fields);
-    if (uri.toString().length > kMusicBrainzSafeGetUrlLength &&
-        _mbListenerActive) {
-      final localSeedUri = _mbListener?.registerOneShotSeedPost(fields);
-      if (localSeedUri != null) {
-        uri = localSeedUri;
-      }
-    }
-
-    final opened = await _launchExternalUri(uri);
     if (!mounted) return;
+    final editorLabel = standaloneRecording
+        ? 'MusicBrainz Recording Editor'
+        : 'MusicBrainz Release Editor';
     if (opened) {
       ScaffoldMessenger.maybeOf(context)?.showSnackBar(
         SnackBar(
           content: Text(
             _mbListenerActive
-                ? 'Opened MusicBrainz Release Editor for "${_queueItemTitle(item)}" (click [Tagger] after submitting to pull it straight back)'
-                : 'Opened MusicBrainz Release Editor for "${_queueItemTitle(item)}"',
+                ? 'Opened $editorLabel for "${_queueItemTitle(item)}" (click [Tagger] after submitting to pull it straight back)'
+                : 'Opened $editorLabel for "${_queueItemTitle(item)}"',
           ),
         ),
       );
     } else {
       setState(
-        () => _actionError = 'Could not open MusicBrainz Release Editor URL.',
+        () => _actionError = 'Could not open $editorLabel.',
       );
     }
   }
@@ -1057,7 +1207,7 @@ class _TaggingSettingsSectionState
               if (_canManualReview(item.status))
                 Tooltip(
                   message:
-                      'Open MusicBrainz Release Editor pre-filled with this item\'s metadata (like Picard)',
+                      'Open MusicBrainz Release Editor pre-filled with this item\'s metadata (via POST, like Picard)',
                   child: OutlinedButton.icon(
                     key: Key('tagger-add-to-mb-${item.id}'),
                     onPressed: busy
@@ -1070,6 +1220,25 @@ class _TaggingSettingsSectionState
                             ),
                     icon: const Icon(LucideIcons.filePlus2, size: 14),
                     label: const Text('Add to MusicBrainz…'),
+                  ),
+                ),
+              if (_canManualReview(item.status) && _isSingleTrackItem(item))
+                Tooltip(
+                  message:
+                      'Open MusicBrainz Standalone Recording editor pre-filled with this track (like Picard)',
+                  child: OutlinedButton.icon(
+                    key: Key('tagger-add-recording-mb-${item.id}'),
+                    onPressed: busy
+                        ? null
+                        : () => unawaited(
+                              _openAddToMusicBrainz(
+                                item,
+                                activeCandidate: activeCandidate,
+                                standaloneRecording: true,
+                              ),
+                            ),
+                    icon: const Icon(LucideIcons.disc3, size: 14),
+                    label: const Text('Add Recording…'),
                   ),
                 ),
               if (_mbListenerActive && _canManualReview(item.status))
@@ -2161,6 +2330,8 @@ class _TaggingSettingsSectionState
                   if (_browserIntegrationSupported) ...[
                     const SizedBox(height: 10),
                     _buildMusicBrainzBrowserIntegrationBar(context),
+                    const SizedBox(height: 10),
+                    _buildMusicBrainzAccountBar(context),
                   ],
                   const SizedBox(height: 12),
                   if (_loadingTagger && _queue.isEmpty)
@@ -2427,6 +2598,194 @@ class _TaggingSettingsSectionState
             Text(
               _mbListenerError!,
               key: const Key('tagger-mb-listener-error'),
+              style: TextStyle(color: c.err, fontSize: 11.5),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+
+  Widget _buildMusicBrainzAccountBar(BuildContext context) {
+    final c = context.colors;
+    final st = _mbOAuthState;
+
+    return Container(
+      key: const Key('tagger-mb-account-card'),
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+      decoration: BoxDecoration(
+        color: st.isLoggedIn
+            ? c.ok.withValues(alpha: 0.08)
+            : c.elevated.withValues(alpha: 0.45),
+        borderRadius: BorderRadius.circular(AppTokens.radiusMd),
+        border: Border.all(
+          color: st.isLoggedIn
+              ? c.ok.withValues(alpha: 0.35)
+              : c.line.withValues(alpha: 0.75),
+        ),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            children: [
+              Icon(
+                LucideIcons.userCheck,
+                size: 15,
+                color: st.isLoggedIn ? c.ok : c.dim,
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Wrap(
+                  spacing: 8,
+                  runSpacing: 4,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  children: [
+                    Text(
+                      'MusicBrainz Account',
+                      style: TextStyle(
+                        color: c.text,
+                        fontSize: 12.5,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                    _buildPill(
+                      key: const Key('tagger-mb-account-status'),
+                      label: st.isLoggedIn
+                          ? 'Logged in as ${st.username}'
+                          : (st.isLoggingIn
+                                ? 'Waiting for browser…'
+                                : 'Signed out'),
+                      color: st.isLoggedIn
+                          ? c.ok
+                          : (st.isLoggingIn ? c.accent : c.dim),
+                      showDot: st.isLoggedIn || st.isLoggingIn,
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(width: 8),
+              if (st.isLoggedIn)
+                OutlinedButton.icon(
+                  key: const Key('tagger-mb-oauth-logout'),
+                  onPressed: st.isLoggingOut
+                      ? null
+                      : () => unawaited(_logoutMusicBrainzOAuth()),
+                  icon: const Icon(LucideIcons.logOut, size: 13),
+                  label: Text(st.isLoggingOut ? 'Logging out…' : 'Log out'),
+                )
+              else if (st.isLoggingIn)
+                OutlinedButton.icon(
+                  key: const Key('tagger-mb-oauth-cancel'),
+                  onPressed: () => unawaited(_cancelMusicBrainzOAuthLogin()),
+                  icon: const Icon(LucideIcons.x, size: 13),
+                  label: const Text('Cancel'),
+                )
+              else
+                Wrap(
+                  spacing: 6,
+                  runSpacing: 6,
+                  children: [
+                    Tooltip(
+                      message: 'Configure MetaBrainz OAuth Client ID',
+                      child: OutlinedButton.icon(
+                        key: const Key('tagger-mb-oauth-config-toggle'),
+                        onPressed: () => setState(
+                          () => _mbOAuthConfigExpanded =
+                              !_mbOAuthConfigExpanded,
+                        ),
+                        icon: const Icon(LucideIcons.keyRound, size: 13),
+                        label: const Text('App ID'),
+                      ),
+                    ),
+                    FilledButton.tonalIcon(
+                      key: const Key('tagger-mb-oauth-login'),
+                      onPressed: () => unawaited(_startMusicBrainzOAuthLogin()),
+                      icon: const Icon(LucideIcons.logIn, size: 13),
+                      label: const Text('Log in…'),
+                    ),
+                  ],
+                ),
+            ],
+          ),
+          const SizedBox(height: 6),
+          Text(
+            st.isLoggedIn
+                ? 'Authorized via MetaBrainz OAuth2 (PKCE). Tokens are stored in Kikite\'s encrypted credential store.'
+                : 'Sign in with your MusicBrainz account via browser OAuth2 (PKCE + loopback redirect, matching Picard).',
+            style: TextStyle(color: c.dim, fontSize: 11.5, height: 1.35),
+          ),
+          if (_mbOAuthConfigExpanded && !st.isLoggedIn) ...[
+            const SizedBox(height: 10),
+            Text(
+              'Register an application on MetaBrainz with Redirect URIs http://127.0.0.1:8000/auth (plus 8001–8004 as fallbacks), then paste its Client ID & Secret below.',
+              style: TextStyle(color: c.dim, fontSize: 11.5, height: 1.35),
+            ),
+            const SizedBox(height: 8),
+            Row(
+              children: [
+                Expanded(
+                  child: TextField(
+                    key: const Key('tagger-mb-oauth-client-id'),
+                    controller: _mbOAuthClientIdCtrl,
+                    style: TextStyle(fontSize: 12, color: c.text),
+                    decoration: const InputDecoration(
+                      isDense: true,
+                      labelText: 'MetaBrainz OAuth Client ID',
+                      contentPadding: EdgeInsets.symmetric(
+                        horizontal: 10,
+                        vertical: 8,
+                      ),
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: TextField(
+                    key: const Key('tagger-mb-oauth-client-secret'),
+                    controller: _mbOAuthClientSecretCtrl,
+                    obscureText: true,
+                    style: TextStyle(fontSize: 12, color: c.text),
+                    decoration: const InputDecoration(
+                      isDense: true,
+                      labelText: 'Client Secret',
+                      contentPadding: EdgeInsets.symmetric(
+                        horizontal: 10,
+                        vertical: 8,
+                      ),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 8),
+            Wrap(
+              spacing: 8,
+              runSpacing: 6,
+              children: [
+                FilledButton.tonalIcon(
+                  key: const Key('tagger-mb-oauth-save-client'),
+                  onPressed: () =>
+                      unawaited(_saveMusicBrainzOAuthClientCredentials()),
+                  icon: const Icon(LucideIcons.save, size: 13),
+                  label: const Text('Save App ID'),
+                ),
+                OutlinedButton.icon(
+                  key: const Key('tagger-mb-oauth-register-link'),
+                  onPressed: () => unawaited(
+                    _launchExternalUri(Uri.parse(kMetaBrainzApplicationsUrl)),
+                  ),
+                  icon: const Icon(LucideIcons.externalLink, size: 13),
+                  label: const Text('Register on MetaBrainz'),
+                ),
+              ],
+            ),
+          ],
+          if (st.lastError != null && st.lastError!.isNotEmpty) ...[
+            const SizedBox(height: 6),
+            Text(
+              st.lastError!,
+              key: const Key('tagger-mb-oauth-error'),
               style: TextStyle(color: c.err, fontSize: 11.5),
             ),
           ],

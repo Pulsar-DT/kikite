@@ -11,6 +11,7 @@ import 'package:kikite/core/api/subsonic_client.dart';
 import 'package:kikite/core/api/subsonic_models.dart';
 import 'package:kikite/core/desktop/window_controls.dart';
 import 'package:kikite/core/persistence/app_database.dart';
+import 'package:kikite/core/persistence/secure_credential_store.dart';
 import 'package:kikite/core/tagger/musicbrainz_tagger_listener.dart';
 import 'package:kikite/core/theme/app_theme.dart';
 import 'package:kikite/core/theme/tokens.dart';
@@ -39,12 +40,16 @@ const _onzokuServer = ServerConfig(
 class _FakeMusicBrainzTaggerListener implements MusicBrainzTaggerListener {
   final StreamController<MusicBrainzTaggerEvent> _controller =
       StreamController<MusicBrainzTaggerEvent>.broadcast();
+  final StreamController<MusicBrainzOAuthRedirect> _oauthController =
+      StreamController<MusicBrainzOAuthRedirect>.broadcast();
 
   bool _running = false;
   int? _port;
   bool disposed = false;
   int startCalls = 0;
   int stopCalls = 0;
+  final List<({Map<String, String> fields, String path, int? taggerPort})>
+  registeredSeeds = [];
 
   @override
   bool get isRunning => _running;
@@ -54,6 +59,10 @@ class _FakeMusicBrainzTaggerListener implements MusicBrainzTaggerListener {
 
   @override
   Stream<MusicBrainzTaggerEvent> get events => _controller.stream;
+
+  @override
+  Stream<MusicBrainzOAuthRedirect> get oauthRedirects =>
+      _oauthController.stream;
 
   void emitEvent(MusicBrainzTaggerEvent event) {
     _controller.add(event);
@@ -75,7 +84,25 @@ class _FakeMusicBrainzTaggerListener implements MusicBrainzTaggerListener {
   }
 
   @override
-  Uri? registerOneShotSeedPost(Map<String, String> fields) => null;
+  Uri? registerOneShotSeedPost(
+    Map<String, String> fields, {
+    String path = '/release/add',
+    int? taggerPort,
+  }) {
+    if (!_running || _port == null) return null;
+    registeredSeeds.add((
+      fields: Map<String, String>.from(fields),
+      path: path,
+      taggerPort: taggerPort,
+    ));
+    return Uri(
+      scheme: 'http',
+      host: '127.0.0.1',
+      port: _port,
+      path: '/seed',
+      queryParameters: {'token': 'fake-${registeredSeeds.length}'},
+    );
+  }
 
   @override
   Future<void> dispose() async {
@@ -83,6 +110,9 @@ class _FakeMusicBrainzTaggerListener implements MusicBrainzTaggerListener {
     await stop();
     if (!_controller.isClosed) {
       await _controller.close();
+    }
+    if (!_oauthController.isClosed) {
+      await _oauthController.close();
     }
   }
 }
@@ -378,6 +408,9 @@ void main() {
         await tester.pumpWidget(
           ProviderScope(
             overrides: [
+              secureCredentialStoreProvider.overrideWithValue(
+                SecureCredentialStore.inMemory(),
+              ),
               appDatabaseProvider.overrideWithValue(db),
               playerServiceProvider.overrideWithValue(fakePlayer),
               subsonicClientProvider.overrideWithValue(fakeClient),
@@ -403,23 +436,20 @@ void main() {
         );
         await tester.pumpAndSettle();
 
+        // MusicBrainz Account card should be rendered alongside Browser Integration.
+        expect(find.byKey(const Key('tagger-mb-account-card')), findsOneWidget);
+
         // 1. Click "Add to MusicBrainz…" on q1 before enabling listener.
+        //    Must ALWAYS use POST via an ephemeral loopback seed form (never GET).
         await tester.tap(find.byKey(const Key('tagger-add-to-mb-q1')));
         await tester.pumpAndSettle();
 
         expect(launchedUris, hasLength(1));
-        expect(launchedUris.first.host, 'musicbrainz.org');
-        expect(launchedUris.first.path, '/release/add');
-        expect(launchedUris.first.queryParameters['name'], 'First Album');
-        expect(
-          launchedUris.first.queryParameters['artist_credit.names.0.name'],
-          'Artist One',
-        );
-        expect(
-          launchedUris.first.queryParameters['mediums.0.track.0.length'],
-          '210000',
-        );
-        expect(launchedUris.first.queryParameters.containsKey('tport'), isFalse);
+        expect(launchedUris.first.host, '127.0.0.1');
+        expect(launchedUris.first.path, '/seed');
+        expect(launchedUris.first.queryParameters['token'], isNotEmpty);
+        // Advance past the ephemeral seed server's TTL so its timer & socket close cleanly.
+        await tester.pump(const Duration(minutes: 2, seconds: 1));
 
         // 2. Toggle MusicBrainz Browser Integration ON.
         await tester.tap(find.byKey(const Key('tagger-mb-listener-switch')));
@@ -432,12 +462,32 @@ void main() {
         await tester.tap(find.byKey(const Key('tagger-target-q2')));
         await tester.pumpAndSettle();
 
-        // Clicking "Add to MusicBrainz…" now includes tport=8000.
+        // Clicking "Add to MusicBrainz…" now routes POST seed via active listener with tport=8000.
         await tester.tap(find.byKey(const Key('tagger-add-to-mb-q2')));
         await tester.pumpAndSettle();
         expect(launchedUris, hasLength(2));
-        expect(launchedUris.last.queryParameters['tport'], '8000');
-        expect(launchedUris.last.queryParameters['name'], 'Second Album');
+        expect(fakeListener.registeredSeeds, hasLength(1));
+        expect(fakeListener.registeredSeeds.single.path, '/release/add');
+        expect(fakeListener.registeredSeeds.single.taggerPort, 8000);
+        expect(
+          fakeListener.registeredSeeds.single.fields['name'],
+          'Second Album',
+        );
+        expect(
+          fakeListener.registeredSeeds.single.fields['artist_credit.names.0.artist.name'],
+          'Artist Two',
+        );
+
+        // Single-track item also offers "Add Recording…" (/recording/create).
+        await tester.tap(find.byKey(const Key('tagger-add-recording-mb-q2')));
+        await tester.pumpAndSettle();
+        expect(fakeListener.registeredSeeds, hasLength(2));
+        expect(fakeListener.registeredSeeds.last.path, '/recording/create');
+        expect(fakeListener.registeredSeeds.last.taggerPort, 8000);
+        expect(
+          fakeListener.registeredSeeds.last.fields['edit-recording.name'],
+          'Track Two',
+        );
 
         // 4. Simulate incoming MusicBrainz [Tagger] callback for a release UUID.
         const mbReleaseId = '11111111-2222-3333-4444-555555555555';

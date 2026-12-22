@@ -349,6 +349,122 @@ void main() {
         expect(rgBeforeMobilePlay, lessThan(jaPlay));
       },
     );
+
+    test(
+      'preserves ReplayGain cache across playTracks calls and clears it onServerSwitched',
+      () async {
+        final player = FakePlayerService();
+        var getSongCalls = 0;
+        final client = SubsonicClient(
+          _testServer,
+          httpClient: MockClient((req) async {
+            if (req.url.path.endsWith('getSong.view')) {
+              getSongCalls++;
+              final id = req.url.queryParameters['id'] ?? '';
+              return http.Response(
+                jsonEncode(
+                  _subsonicOk({
+                    'song': {
+                      'id': id,
+                      'title': 'Track $id',
+                      'duration': 200,
+                      'replayGain': {'trackGain': -6.25, 'trackPeak': 0.95},
+                    },
+                  }),
+                ),
+                200,
+              );
+            }
+            return http.Response(jsonEncode(_subsonicOk({})), 200);
+          }),
+        );
+        addTearDown(client.close);
+
+        final pb = PlaybackController(
+          player: player,
+          getServer: () => _testServer,
+          getClient: () => client,
+          getQualityPreset: () => AudioQualityPreset.max,
+          getReplayGainMode: () => ReplayGainMode.track,
+          getGaplessEnabled: () => true,
+        );
+        addTearDown(() async {
+          await pb.dispose();
+          await player.dispose();
+        });
+
+        const bareTrack = Track(
+          id: 'cached-rg-1',
+          title: 'Track cached-rg-1',
+          duration: 200,
+        );
+        const otherTrack = Track(
+          id: 'other-rg-2',
+          title: 'Other Track',
+          duration: 180,
+          replayGain: ReplayGainInfo(trackGain: -4.0),
+        );
+
+        // First queue start fetches ReplayGain once via getSong.
+        await pb.playTracks(const [bareTrack]);
+        expect(getSongCalls, 1);
+        expect(player.sources.first.track.replayGain.trackGain, -6.25);
+
+        // Switch to another queue and back to the same bare track: ReplayGain
+        // cache must persist across queues so zero extra getSong calls occur.
+        await pb.playTracks(const [otherTrack]);
+        await pb.playTracks(const [bareTrack]);
+        expect(getSongCalls, 1);
+        expect(player.sources.first.track.replayGain.trackGain, -6.25);
+
+        // Switching servers must clear the ReplayGain cache.
+        await pb.onServerSwitched();
+        await pb.playTracks(const [bareTrack]);
+        expect(getSongCalls, 2);
+        expect(player.sources.first.track.replayGain.trackGain, -6.25);
+      },
+    );
+
+    test(
+      'defers audio and lyrics prefetch while track is buffering and runs immediately when buffering settles',
+      () async {
+        final player = FakePlayerService();
+        final prefetchedLyricsIds = <String>[];
+        final pb = PlaybackController(
+          player: player,
+          getServer: () => _testServer,
+          getClient: () => null,
+          getQualityPreset: () => AudioQualityPreset.max,
+          getReplayGainMode: () => ReplayGainMode.off,
+          getGaplessEnabled: () => true,
+          prefetchLyrics: (track) async {
+            prefetchedLyricsIds.add(track.id);
+          },
+        );
+        addTearDown(() async {
+          await pb.dispose();
+          await player.dispose();
+        });
+
+        final tracks = [
+          const Track(id: 'buf-1', title: 'Track 1', duration: 200),
+          const Track(id: 'buf-2', title: 'Track 2', duration: 200),
+        ];
+        await pb.playTracks(tracks);
+        player.simulateBuffering(true);
+        await Future<void>.delayed(Duration.zero);
+
+        // Past the normal 300ms debounce, prefetch should still be deferred
+        // because track 1 is actively buffering.
+        await Future<void>.delayed(const Duration(milliseconds: 380));
+        expect(prefetchedLyricsIds, isEmpty);
+
+        // Once buffering clears, deferred prefetch fires immediately.
+        player.simulateBuffering(false);
+        await Future<void>.delayed(const Duration(milliseconds: 20));
+        expect(prefetchedLyricsIds, contains('buf-2'));
+      },
+    );
   });
 
   group('Prioritize server queue & stale background overwrite protection', () {

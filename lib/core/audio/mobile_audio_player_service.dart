@@ -1434,6 +1434,7 @@ class MobileAudioPlayerService implements PlayerService {
 
   bool get _isAndroid => _isAndroidOverride ?? (!kIsWeb && Platform.isAndroid);
   bool get _isIos => _isIosOverride ?? (!kIsWeb && Platform.isIOS);
+  int _playlistGen = 0;
   int _jumpGen = 0;
   Future<void> _mutationTail = Future<void>.value();
 
@@ -1760,15 +1761,17 @@ class MobileAudioPlayerService implements PlayerService {
     Duration initialPosition = Duration.zero,
     bool play = true,
   }) {
+    final gen = ++_playlistGen;
     ++_jumpGen;
-    return _runPlaylistMutation(
-      () => _openPlaylistUnlocked(
+    return _runPlaylistMutation(() {
+      if (gen != _playlistGen) return Future<void>.value();
+      return _openPlaylistUnlocked(
         sources,
         initialIndex: initialIndex,
         initialPosition: initialPosition,
         play: play,
-      ),
-    );
+      );
+    });
   }
 
   Future<void> _openPlaylistUnlocked(
@@ -1951,7 +1954,9 @@ class MobileAudioPlayerService implements PlayerService {
   @override
   Future<void> appendSources(List<PlaybackTrackSource> sources) {
     if (sources.isEmpty) return Future<void>.value();
+    final gen = _playlistGen;
     return _runPlaylistMutation(() async {
+      if (gen != _playlistGen) return;
       _sources.addAll(sources);
       final audioSources = <ja.AudioSource>[];
       for (final source in sources) {
@@ -1996,7 +2001,9 @@ class MobileAudioPlayerService implements PlayerService {
     List<PlaybackTrackSource> sources,
   ) {
     if (sources.isEmpty) return Future<void>.value();
+    final gen = _playlistGen;
     return _runPlaylistMutation(() async {
+      if (gen != _playlistGen) return;
       if (!_gaplessEnabled) {
         final clamped = index.clamp(0, _sources.length);
         _sources.insertAll(clamped, sources);
@@ -2960,6 +2967,7 @@ class MobileAudioPlayerService implements PlayerService {
 
   @override
   Future<void> stop() {
+    ++_playlistGen;
     ++_jumpGen;
     return _runPlaylistMutation(() async {
       await _disposeCrossfadeStandbyUnlocked(bumpGen: true);
@@ -3004,6 +3012,7 @@ class MobileAudioPlayerService implements PlayerService {
     ReplayGainMode mode, {
     double preAmpDb = 0.0,
     bool preferAlbum = false,
+    bool deferApply = false,
   }) {
     final clampedPreAmp = preAmpDb.isFinite
         ? preAmpDb.clamp(kReplayGainMinPreAmpDb, kReplayGainMaxPreAmpDb)
@@ -3015,7 +3024,7 @@ class MobileAudioPlayerService implements PlayerService {
     _replayGainMode = mode;
     _replayGainPreAmpDb = clampedPreAmp;
     _preferAlbumReplayGain = preferAlbum;
-    if (_sources.isEmpty) {
+    if (deferApply || _sources.isEmpty) {
       return Future<void>.value();
     }
     if (unchanged && _lastSentVolume != null) {
