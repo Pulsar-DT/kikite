@@ -6,8 +6,9 @@ Kikite's native **Wayland + Vulkan + Impeller** runner (`linux/wayland_vulkan/`)
 - **Zero GTK, zero GLib, zero OpenGL, zero X11** runtime dependencies.
 - **Reuses `denial-flutter-engine`** (`/usr/lib/denial/flutter/lib/libflutter_engine.so`
   and `/usr/lib/denial/flutter/data/icudtl.dat`) and pins
-  `denial-flutter-engine-abi=3.50.3.denial1` so Dart AOT snapshots (`libapp.so`)
-  always stay ABI-locked to Denial's Flutter engine.
+  `denial-flutter-dart=3.14.3` (requires Denial `0.7.7` or later) so Dart AOT
+  snapshots (`libapp.so`) stay locked to the Dart VM version without blocking
+  Denial engine updates.
 - **Denial Packages Store ready:** installs `/usr/share/swcatalog/xml/kikite.xml`,
   cached `128x128` / `64x64` / `48x48` icons under `/usr/share/swcatalog/icons/kikite/`,
   `/usr/share/metainfo/com.pulsar.kikite.metainfo.xml`, `<category>Music</category>`,
@@ -16,7 +17,7 @@ Kikite's native **Wayland + Vulkan + Impeller** runner (`linux/wayland_vulkan/`)
 
 ## Building locally with `makepkg`
 
-Ensure the Flutter SDK matching `denial-flutter-engine`'s generation (`3.50.3`)
+Ensure a Flutter SDK with Dart matching `denial-flutter-dart` (`3.14.3`)
 is on your `PATH`, then run from this directory:
 
 ```bash

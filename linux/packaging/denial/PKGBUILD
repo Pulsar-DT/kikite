@@ -8,20 +8,20 @@
 # Packages store under Music / Watch and listen.
 
 pkgname=kikite
-pkgver="${KIKITE_PKGVER:-0.0.92}"
+pkgver="${KIKITE_PKGVER:-0.0.98}"
 pkgrel="${KIKITE_PKGREL:-1}"
 pkgdesc='Native Wayland & Vulkan music player for OpenSubsonic, Onzoku, and local folders'
 arch=('x86_64' 'aarch64')
 url='https://github.com/Pulsar-DT/kikite'
 license=('GPL-3.0-only')
 
-_flutter_generation="${DENIAL_FLUTTER_GENERATION:-3.50.3.denial1}"
+_flutter_dart="${DENIAL_FLUTTER_DART:-3.14.3}"
 _ivi_tag='v3.2.1'
 
 depends=(
   'dbus'
   'denial-flutter-engine'
-  "denial-flutter-engine-abi=${_flutter_generation}"
+  "denial-flutter-dart=${_flutter_dart}"
   'gcc-libs'
   'glibc'
   'libdrm'
