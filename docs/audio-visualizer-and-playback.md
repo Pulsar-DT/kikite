@@ -1,27 +1,30 @@
 # Audio Visualizer & Playback
 
-Kikite combines native platform audio engines with aggressive multi-tier caching and an AudioMotion-inspired real-time FFT visualizer for instant skips and smooth high-refresh rendering.
+Kikite combines native platform audio engines, fast playback startup, audiophile 10-band EQ/DSP, aggressive multi-tier caching, and volume-invariant real-time FFT visualizers across **every platform**.
 
-![Kikite Wave Layout with Area Visualizer](./images/layout-wave.png)
+![Kikite 10-Band EQ, Audiophile DSP and Crossfade](./images/eq-dsp.png)
 
 ---
 
 ## Playback Engines by Platform
 
-- **Desktop (Linux, macOS, Windows) & Web:** Powered by `media_kit` (`libmpv` on native desktop, HTML5 audio on Web) with serialized playlist mutations for rock-solid queue and shuffle stability.
+- **Desktop (Linux, macOS, Windows) & Web:** Powered by `media_kit` (`libmpv` on native desktop, HTML5 audio + Web Audio API DSP graph on Web) with fast direct-stream startup, serialized queue mutations, and smooth queue switching.
 - **Android & iOS:** Powered by `just_audio` + `audio_service` (+ `audio_session`) with full background playback, lock-screen controls, and sliding-window MediaSession sync (safe for 10,000+ track queues).
 
 ---
 
-## Real-Time Audio Visualizer (7 Styles)
+## Volume-Invariant Real-Time Audio Visualizer (7 Styles)
 
-Kikite renders true low-latency FFT spectrum data across **every platform**:
-- **Desktop:** 16-band real-time FFT extraction
-- **Web:** Web Audio API `AnalyserNode`
-- **Android:** Native Android `Visualizer` API (`VisualizerPlugin.kt`) using Hann-windowed Parseval band-integrated FFT with per-band AGC scaling
-- **iOS:** Native `MTAudioProcessingTap` (`VisualizerPlugin.swift`) using Hann-windowed Parseval band-integrated FFT with clean pause/swipe-off recovery
+Kikite renders true low-latency, **volume-invariant** FFT spectrum data across **all 6 platforms** (Android, iOS, macOS, Linux, Windows, and Web) so visualizers stay lively and consistent whether you are listening quietly at night or at full volume:
+
+- **Desktop (Linux, macOS, Windows):** Pre-volume `libmpv` 16-band multi-band FFT extraction (`MediaKitPlayerService`) integrated seamlessly into the audio filter chain alongside EQ and DSP.
+- **Android:** Pure-Kotlin `VisualizerDsp` (`VisualizerPlugin.kt`) using Hann-windowed Parseval band-integrated FFT with a **strictly output-volume-invariant dB envelope** — cancels AudioFlinger post-volume attenuation, tracks `AudioManager.STREAM_MUSIC` volume ramps in lockstep so volume-button changes never dip or trigger fake beat spikes, and bridges brief AudioFlinger capture dropouts smoothly.
+- **iOS:** Native `MTAudioProcessingTap` (`VisualizerPlugin.swift`) using pre-volume Hann-windowed Parseval band-integrated FFT with clean pause/swipe-off recovery.
+- **Web:** Volume-invariant Web Audio API `AudioContext` + `AnalyserNode` (coupled with Web EQ/DSP nodes and automatic CORS-safe gating so non-CORS third-party Subsonic servers never mute).
 
 Animations are `dt`-normalized so they feel equally fluid on **60 Hz, 120 Hz, 240 Hz, and 480 Hz** displays.
+
+![Kikite Wave Layout with Area Visualizer](./images/layout-wave.png)
 
 ### Visualizer Styles & Configuration
 
@@ -42,9 +45,14 @@ Configure defaults globally in **Settings → Playback & Audio** or override the
 
 ---
 
-## Multi-Tier Caching & Zero-Stutter Skips
+## Fast Playback Startup, Queue Switching & Multi-Tier Caching
 
-Kikite uses three coordinated cache layers on native platforms (Android, iOS, macOS, Windows, Linux) so skipping tracks and browsing large libraries feels instantaneous:
+Kikite optimizes both cold starts and track skips across streaming servers and local folders:
+
+- **Fast Playback Startup & Queue Switching:** Starts direct streams immediately without stalling behind metadata waits, applies **imperative pre-play ReplayGain** before the first sample plays (preventing initial volume jumps), and smoothly handles large queue transitions and EOF re-play.
+- **Prioritize Server Queue:** Optional setting to prefer your server's saved `playQueue` on reconnect across devices.
+
+On native platforms (Android, iOS, macOS, Windows, Linux), three coordinated cache layers keep browsing and skipping instantaneous:
 
 | Cache Layer | Default Budget | How It Works |
 |---|---|---|
@@ -58,35 +66,47 @@ You can inspect cache usage and clear each cache independently in **Settings →
 
 ## Streaming Quality & Adaptive Mobile Data Picker
 
-Configure separate quality targets for **Wi-Fi / Ethernet** and **Mobile Data** in **Settings → Playback & Audio**:
+Configure separate quality targets for **Wi-Fi / Ethernet**, **Mobile Data**, and **Offline Downloads** in **Settings → Playback & Audio** and **Settings → Offline & Downloads**:
 
 - **Built-In Presets (all OpenSubsonic servers):**
   - `Max (Original)` — Raw original lossless/source file
   - `High · 320 MP3` — 320 kbps MP3
   - `Balanced · 192 OPUS` — 192 kbps Opus
   - `Data Saver · 192 MP3` — 192 kbps MP3
-- **Onzoku Server Transcode Profiles:** When connected to an Onzoku server, Kikite automatically discovers and lists your server's enabled transcode profiles right alongside `Max (Original)`.
-- **Adaptive In-Player Mobile Data Picker:** When streaming over cellular data, Kikite surfaces a quick streaming quality picker directly in the player UI so you can step bitrate up or down without leaving the Now Playing screen.
+- **Onzoku Server Transcode Profiles:** Automatically discovers and lists your Onzoku server's enabled transcode profiles alongside `Max (Original)`.
+- **Download Format Selector:** Independently choose whether offline downloads save the original lossless file or a space-saving transcoded format/bitrate.
+- **Adaptive In-Player Mobile Data Picker:** When streaming over cellular data, Kikite surfaces a quick quality picker directly in the player UI so you can adjust bitrate without leaving Now Playing.
 
 ---
 
-## Audio Processing & Playback Controls
+## 10-Band Equalizer, Audiophile DSP & Dual-Deck Crossfade
+
+### 10-Band Parametric Equalizer (Desktop, Android & Web)
+Available in **Settings → Playback & Audio**, the `Ctrl+K` Command Palette, or embedded directly inside layouts like `Console`:
+- **10 ISO Center Frequencies:** `32 Hz`, `64 Hz`, `125 Hz`, `250 Hz`, `500 Hz`, `1 kHz`, `2 kHz`, `4 kHz`, `8 kHz`, `16 kHz`
+- **Gain Range & Pre-Amp:** `-12.0 dB` to `+12.0 dB` per band, plus an independent **Pre-Amp** slider (`-12.0 dB` to `+12.0 dB`) to prevent clipping when boosting bass or treble.
+- **7 Built-In Presets + Named Custom Presets:** `Flat`, `Bass Boost`, `Vocal`, `Electronic`, `Rock`, `Acoustic`, `Late Night`, plus saveable **Custom EQ Presets**.
+- **Native Engine Integration:**
+  - **Desktop (`libmpv`):** Composed `lavfi` parametric equalizer + preamp filter chain with graceful fallback if a backend lacks `lavfi`, plus live audio output device switching.
+  - **Android:** Interpolates 10-band gains smoothly into `AndroidEqualizer` and combines positive preamp + ReplayGain boost via `AndroidLoudnessEnhancer`.
+  - **Web:** Real-time Web Audio API 10-band `BiquadFilterNode` chain + preamp/ReplayGain `GainNode`.
+
+### Audiophile DSP Controls
+Configure advanced signal processing in **Settings → Playback & Audio** (`AudioDspConfig`):
+- **Audio Exclusive Mode:** Exclusive output access on supported desktop audio backends.
+- **Skip Silence:** Automatically trims extended silence (`-45 dB` threshold) between sections or tracks.
+- **Mono Downmix:** Sums left and right channels cleanly to mono (`0.5·L + 0.5·R`) for single-earbud or mono speaker listening.
+- **Stereo Balance (L/R):** Precision channel panning from `-1.0` (Full Left) to `+1.0` (Full Right), composable with Mono Downmix.
+- **Independent Pitch Shift:** Shift musical pitch from **`-6.0` to `+6.0` semitones** (`2^(st/12)`) without changing playback tempo.
+- **A-B Looping:** Tap to set loop point `A`, tap again to set point `B`, and repeat any musical phrase seamlessly; tap a third time to clear.
 
 ### Gapless Playback & Dual-Deck Overlapping Crossfade
 - **Gapless Playback:** Hardened gapless transitions between consecutive album tracks.
-- **Dual-Deck Overlapping Crossfade:** Configurable equal-power overlapping crossfade (`0–12 s`) in **Settings → Playback & Audio**. On desktop (`media_kit`), dual-deck crossfade overlaps outgoing and incoming tracks smoothly instead of hard-cutting.
-
-### 10-Band Parametric Equalizer (Desktop & Android)
-Available in **Settings → Playback & Audio** or embedded directly inside layouts like `Console`:
-- **10 ISO Center Frequencies:** `32 Hz`, `64 Hz`, `125 Hz`, `250 Hz`, `500 Hz`, `1 kHz`, `2 kHz`, `4 kHz`, `8 kHz`, `16 kHz`
-- **Gain Range:** `-12.0 dB` to `+12.0 dB` per band
-- **7 Built-In Presets + Custom:** `Flat`, `Bass Boost`, `Vocal`, `Electronic`, `Rock`, `Acoustic`, `Late Night`, plus `Custom`.
-- **Android Hardware EQ (`AndroidEqualizer`):** Interpolates 10-band gains smoothly into Android's native `AndroidEqualizer` hardware/platform bands.
-- **Windows `lavfi` Fallback & Audio Output Routing:** Desktop gracefully falls back if `libmpv` `lavfi` filters are unsupported and lets you switch audio output devices live without restarting playback.
+- **Dual-Deck Overlapping Crossfade:** Configurable equal-power overlapping crossfade (`0–12 s`) in **Settings → Playback & Audio**. On desktop (`media_kit`), a standby crossfade deck pre-loads and overlaps outgoing and incoming tracks smoothly instead of hard-cutting.
 
 ### ReplayGain Loudness Normalization
 - Modes: **`Off`**, **`Track`**, **`Album`**, and **`Auto`** (uses Album gain when playing sequentially through an album, Track gain otherwise).
-- Supports configurable **Pre-Amp gain (dB)** and linear dB loudness scaling.
+- Works on both OpenSubsonic/Onzoku servers and **Local Folder(s) Mode** (reading embedded ReplayGain tags), with configurable **Pre-Amp gain (dB)** and imperative pre-play application before track start.
 
 ### Sleep Timer & Playback Speed
 - **Sleep Timer:** Quick presets (`15m`, `30m`, `60m`, or **End of track**) with a smooth equal-power fade-out window before pausing.
@@ -107,6 +127,6 @@ Whether you view your queue in the Expanded Player drawer, the desktop sidebar, 
 
 ## Offline Downloads, Android Auto & Chromecast
 
-- **Smart Offline Mode:** Resumable `.part` downloads, configurable storage cap with LRU eviction, Wi-Fi-only gating, auto-download starred tracks, and offline lyrics caching (**Settings → Offline & Downloads**).
+- **Smart Offline Mode:** Resumable `.part` downloads, configurable download format/bitrate selector, storage cap with LRU eviction, Wi-Fi-only gating, auto-download starred tracks, and offline lyrics caching (**Settings → Offline & Downloads**).
 - **Android Auto Queue Persistence & Auto-Resume:** Persists local playback queues across restarts, hardens cold-start browsing and patchy-signal offline fallbacks, and automatically resumes `MediaSession` state on reconnect.
 - **Chromecast (Android & iOS):** Native Google Cast with Cast-safe codec transcoding, local offline HTTP Range relay for downloaded files, bidirectional queue/playback handoff, and a persistent casting status bar.

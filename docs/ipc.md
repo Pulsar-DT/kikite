@@ -1,12 +1,26 @@
 # Kikite Desktop IPC Protocol (`v1`)
 
-Kikite exposes a lightweight, cross-platform local IPC bridge on **Linux, macOS, and Windows** so external desktop integrations — compositor widgets (Denial, Waybar, Quickshell, AGS, Eww), macOS bars/launchers (SketchyBar, Raycast, SwiftBar), Windows tools (YASB, Rainmeter, AutoHotkey, Stream Deck), OBS overlays, and CLI wrappers — can inspect playback state, stream real-time updates, fetch cover art and synced lyrics, and control playback using **one uniform HTTP/JSON + SSE protocol**.
+Kikite exposes a lightweight, cross-platform local IPC bridge on **Linux, macOS, and Windows** so external desktop integrations — status bars, compositor widgets, launchers, OBS overlays, and CLI tools — can inspect playback state, stream real-time updates, search your library, fetch cover art and synced lyrics, and control playback using **one uniform HTTP/JSON + SSE protocol**.
+
+---
+
+## Official Integrations & Go SDK (`kikite-integrations`)
+
+Looking for ready-to-use widgets, plugins, CLI tools, or an SDK? Check out the official companion repository:
+
+👉 **[`github.com/Pulsar-DT/kikite-integrations`](https://github.com/Pulsar-DT/kikite-integrations)**
+
+Includes first-party integrations and tooling built on IPC v1:
+- **Linux:** Waybar, Polybar, Hyprland, KDE Plasma, Denial
+- **macOS:** SketchyBar, macOS MenuBar
+- **Windows:** Windows integrations
+- **Streaming & Automation:** OBS Studio overlays, **`kikite-ctl`** CLI, and the **Go SDK**
 
 ---
 
 ## Discovery & Transports
 
-Every desktop platform speaks the exact same HTTP/1.1 + JSON + Server-Sent Events (SSE) contract.
+Every desktop platform speaks the exact same HTTP/1.1 + JSON + Server-Sent Events (SSE) contract (works identically with OpenSubsonic, Onzoku, and Local Folder(s) Mode).
 
 ### 1. Loopback HTTP (Linux, macOS, Windows)
 - Binds exclusively to IPv4 loopback (`127.0.0.1`), default port **`47823`** (`http://127.0.0.1:47823`).
@@ -33,7 +47,7 @@ On startup, Kikite atomically writes a JSON discovery file (and removes it on cl
 ```json
 {
   "protocolVersion": 1,
-  "appVersion": "0.0.84",
+  "appVersion": "0.0.93",
   "pid": 12345,
   "host": "127.0.0.1",
   "port": 47823,
@@ -65,7 +79,7 @@ Quick liveness and protocol version check.
 {
   "ok": true,
   "protocolVersion": 1,
-  "appVersion": "0.0.84"
+  "appVersion": "0.0.93"
 }
 ```
 
@@ -111,7 +125,7 @@ Returns the current playback snapshot (`Cache-Control: no-store`).
 - `track.coverPath` is included when a local downloaded or cached cover file is already on disk; use `GET /cover` to fetch artwork bytes reliably over HTTP on any platform.
 - `session` is included when Kikite is in an active Listen-Along session.
 - **Smooth progress bar & synced lyrics interpolation:** When `playing` is `true`, compute the live position client-side without polling:
-  ```
+  ```text
   livePositionMs = min(durationMs, positionMs + (nowMs - positionUpdatedAtMs) * speed)
   ```
 
@@ -134,9 +148,9 @@ data: {"protocolVersion":1,"playing":true,"positionMs":1200,...}
 ---
 
 ### `GET /cover[?trackId=<id>]`
-Returns the artwork image bytes (`image/jpeg`, `image/png`, `image/webp`, or `image/gif`) for the requested `trackId` (or the currently playing track when `trackId` is omitted).
+Returns the artwork image bytes (`image/jpeg`, `image/png`, `image/webp`, or `image/gif`) for the requested `trackId` (checked against the current track or active queue; defaults to the currently playing track when `trackId` is omitted).
 
-- Uses Kikite's local downloads and cover disk cache, fetching from the active server on demand if needed — external plugins never need Subsonic credentials.
+- Uses Kikite's local downloads, Local Folder(s) artwork, and cover disk cache, fetching from the active server on demand if needed — external plugins never need Subsonic credentials.
 - Returns `404 {"error":"cover unavailable"}` when no artwork exists.
 
 ---
@@ -152,7 +166,7 @@ Each item follows Kikite's structured lyrics schema (`lang`, `synced`, `offset`,
 ---
 
 ### `GET /search?q=<query>`
-Returns a JSON array of up to 20 matching tracks from the active OpenSubsonic server (`search3`, song results only).
+Returns a JSON array of up to 20 matching songs from the active library (`search3` against the active OpenSubsonic/Onzoku server or Local Folder(s) Mode index).
 
 ```json
 [
@@ -166,8 +180,8 @@ Returns a JSON array of up to 20 matching tracks from the active OpenSubsonic se
 ]
 ```
 
-- Returns `200 []` when no tracks match.
-- Returns `404 {"error":"search unavailable"}` when `q` is empty or no server is configured.
+- Returns `200 []` when no tracks match (or when no library/server is active).
+- Returns `404 {"error":"search unavailable"}` when `q` is empty or search is unavailable.
 
 ---
 
@@ -178,13 +192,15 @@ Sends a playback or window control command. Requires `Content-Type: application/
 ```json
 { "action": "<name>", "value": "<optional>" }
 ```
+*(Note: `playTrack` takes `"trackId": "<id>"` as a top-level field instead of `"value"`.)*
 
 **Response:**
 - `200 OK`: `{"ok":true}`
-- `400 Bad Request`: `{"error":"..."}` (unknown action, missing/out-of-range value, or invalid JSON)
+- `400 Bad Request`: `{"error":"..."}` (unknown action, missing/out-of-range field, or invalid JSON)
+- `413 Request Entity Too Large`: payload exceeds 16 KiB
 - `415 Unsupported Media Type`: missing `Content-Type: application/json`
 
-| Action | `value` | Description |
+| Action | Parameter | Description |
 | --- | --- | --- |
 | `play` | *(none)* | Resumes playback if paused with a track loaded |
 | `pause` | *(none)* | Pauses playback if playing |
@@ -192,14 +208,14 @@ Sends a playback or window control command. Requires `Content-Type: application/
 | `stop` | *(none)* | Pauses and seeks back to `0` ms |
 | `next` | *(none)* | Skips to the next track |
 | `previous` | *(none)* | Restarts current track or goes to previous track |
-| `seek` | number (`>= 0`, ms) | Seeks to an absolute position in milliseconds |
-| `seekRelative` | number (ms, +/-) | Seeks relative to current position (clamped to track bounds) |
-| `volume` | number (`0.0`–`1.0`) | Sets playback volume and persists the preference |
-| `shuffle` | optional `bool` | Sets shuffle state when `bool` is provided, or toggles when omitted |
-| `repeat` | optional `"off" \| "all" \| "one"` | Sets repeat mode when provided, or cycles when omitted |
-| `speed` | number (`0.5`–`2.0`) | Sets playback speed multiplier |
+| `seek` | `"value"`: number (`>= 0`, ms) | Seeks to an absolute position in milliseconds |
+| `seekRelative` | `"value"`: number (ms, +/-) | Seeks relative to current position (clamped to track bounds) |
+| `volume` | `"value"`: number (`0.0`–`1.0`) | Sets playback volume and persists the preference |
+| `shuffle` | `"value"`: optional `bool` | Sets shuffle state when `bool` is provided, or toggles when omitted |
+| `repeat` | `"value"`: optional `"off" \| "all" \| "one"` | Sets repeat mode when provided, or cycles when omitted |
+| `speed` | `"value"`: number (`0.5`–`2.0`) | Sets playback speed multiplier |
 | `toggleStar` | *(none)* | Stars/unstars the currently playing track |
-| `playTrack` | `trackId` (string) | Plays a track from the current queue by id |
+| `playTrack` | `"trackId"`: string | Plays a track from the current queue matching `trackId` |
 | `raiseWindow` | *(none)* | Brings the Kikite window to the foreground |
 | `toggleWindow` | *(none)* | Shows or hides the Kikite window |
 
@@ -221,7 +237,7 @@ curl -s http://127.0.0.1:47823/cover -o /tmp/kikite-cover.jpg
 # Fetch current track synced lyrics
 curl -s http://127.0.0.1:47823/lyrics | jq
 
-# Search the library
+# Search the active library
 curl -s 'http://127.0.0.1:47823/search?q=night' | jq
 
 # Control playback
@@ -232,6 +248,11 @@ curl -X POST http://127.0.0.1:47823/control \
 curl -X POST http://127.0.0.1:47823/control \
   -H 'Content-Type: application/json' \
   -d '{"action":"volume","value":0.6}'
+
+# Play a specific track already in the queue
+curl -X POST http://127.0.0.1:47823/control \
+  -H 'Content-Type: application/json' \
+  -d '{"action":"playTrack","trackId":"tr-101"}'
 ```
 
 ### PowerShell (Windows)

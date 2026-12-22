@@ -19,11 +19,11 @@ You can edit both buckets inside the same preset and switch between them in the 
 
 ## 10 Built-In Default Presets
 
-Kikite ships with **10 curated default presets** (each with tuned Portrait and Landscape layouts) plus two shared helper sub-layouts (`_Lyrics` and `_Queue`):
+Kikite ships with **10 curated default presets** (each with tuned Portrait and Landscape layouts) plus shared helper sub-layouts (`_Lyrics` and `_Queue`):
 
 | Preset | Style & Best For |
 |---|---|
-| **`Immersive`** | Default ambient player with full-bleed cover-art gradient ambience, crisp rounded artwork, inline audio specs, and distraction-free transport controls. |
+| **`Immersive`** | Default ambient player with full-bleed cover-art gradient ambience, crisp rounded artwork, inline audio specs, collapsible side panel, and distraction-free transport controls. |
 | **`Lumina`** | Borderless ambient lyrics experience pairing dynamic cover-art ambience with real-time synced lyrics, volume slider, and one-tap `_Queue` switching. |
 | **`Pulse`** | Modern portrait-forward layout combining bold artwork, waveform/pill seekbar, inline ratings, and quick-access controls. |
 | **`Horizon`** | Balanced multi-panel split dashboard pairing cover art, audio signal path, spotlight lyrics, and quick actions. |
@@ -53,7 +53,7 @@ Every modular layout is composed from **23 rearrangeable modules** organized int
 
 ### Media
 1. **`artwork` (Album Artwork)** — Supports `contain`/`cover` fit, shapes (`rounded`, `square`, `circle`, `vinyl` with spinning animation), edge fades (`none`, `bottom`, `radial`), and elevated shadow.
-2. **`visualizer` (Audio Visualizer)** — Full per-tile `VisualizerConfig` override (7 styles, 3 color modes, 12–1024 bands, sensitivity, smoothing, bar gap, peak hold, reflection).
+2. **`visualizer` (Audio Visualizer)** — Full per-tile `VisualizerConfig` override (volume-invariant on all platforms; 7 styles, 3 color modes, 12–1024 bands, sensitivity, smoothing, bar gap, peak hold, reflection).
 3. **`spacer` (Spacer / Backdrop)** — Visual spacing or backdrop panel (`empty`, `divider_h`, `divider_v`, `glass_card`).
 
 ### Info
@@ -78,8 +78,8 @@ Every modular layout is composed from **23 rearrangeable modules** organized int
 
 ### Panels
 18. **`lyrics` (Synced Lyrics)** — Modes (`scrolling`, `spotlight`, `caption`), alignment (`left`, `center`, `right`), karaoke word-sync toggle, scale (`0.7×`–`1.5×`), top/bottom edge fade, tap action (`seek` or `open_lyrics`), optional tabbed `Queue | Lyrics` switcher (`showQueueTab`) with independent **Lyrics tab background** (`lyricsBackgroundStyle`), and **Hide background in fullscreen** (`hideBgInFullscreen`, enabled by default).
-19. **`queue` (Queue)** — Powered by the unified `SharedQueueList` with drag-to-reorder, 1-tap remove, swipe-to-dismiss, and compact row density.
-20. **`equalizer` (10-Band Equalizer)** — Live interactive 10-band parametric EQ panel.
+19. **`queue` (Queue)** — Powered by the unified `SharedQueueList` with drag-to-reorder, 1-tap remove, swipe-to-dismiss, and configurable row density.
+20. **`equalizer` (10-Band Equalizer)** — Live interactive 10-band parametric EQ & preamp panel.
 21. **`sessions` (Listening Sessions & Outputs)** — Live Listen-Along session & audio output switcher panel.
 22. **`library` (Library & Search Browser)** — Docked library/search browser panel inside the player workspace.
 23. **`albumTracklist` (Album Tracklist)** — Tracklist for the currently playing album.
@@ -95,10 +95,11 @@ The Visual Editor supports **1×, 2×, 3×, and 4× snap grid density**:
 - Every tile stores exact normalized relative coordinates (`normX`, `normY`, `normW`, `normH` in `0.0..1.0`) alongside backward-compatible grid spans.
 - **Switching grid density never shifts existing tiles** — you can place major panels at `1×` and then switch to `2×` or `4×` to fine-tune buttons, dividers, or overlays without disturbing anything already on the canvas.
 
-### Overlapping Tiles, Z-Order & Full-Bleed
+### Overlapping Tiles, Z-Order, Auto-Hide & Full-Bleed
 
 - **Overlapping (`allowOverlap`)** & **Z-Order (`zIndex`)**: Layer tiles on top of each other (for example, placing `artwork` with `artShape: vinyl` centered over a `radial` `visualizer`, or floating a `layoutSwitch` button over artwork).
 - **Full-Bleed (`bleed`)**: Allow a tile to ignore canvas padding and extend edge-to-edge across the viewport.
+- **Inactivity Auto-Hide & Collapsible Panels:** Optionally fade controls on idle and let adjacent tiles expand cleanly when a side panel hides.
 - **Canvas Tokens**: Customize `canvasPadding` (`0–40`), `tileGap` (`0–28`), and `tileRadius` (`0–28`) per preset.
 
 ### Universal Per-Tile Colors, Surfaces & Icons
@@ -152,4 +153,4 @@ When editing a layout directly in the Visual Layout Editor:
 ## Import, Export & Syncing Presets
 
 - **Account Sync (Onzoku):** Your custom presets and active layout selection automatically sync to your Onzoku user profile across devices.
-- **Clipboard Sharing (Base64 / JSON):** Export any preset to your clipboard as a cycle-safe, compact `kikite-layout:v1:<base64>` string (or raw JSON) and import presets shared by other Kikite users directly in **Settings → Player Layouts**.
+- **Clipboard Sharing (Base64 / JSON):** One-click copy and paste of any preset via the layout clipboard as a cycle-safe, compact `kikite-layout:v1:<base64>` string (or raw JSON) directly inside **Settings → Player Layouts**.
